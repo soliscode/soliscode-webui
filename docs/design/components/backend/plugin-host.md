@@ -1,0 +1,127 @@
+# Plugin Host
+
+## Module
+
+`webui-plugin-host` (adapter role; depends on `webui-datasource-spi`, `webui-transport-spi`,
+`webui-metadata` model, `webui-common`; assembled in `webui-adapter-app` and
+`webui-monolith-app`).
+
+## Responsibility
+
+Runs data-source plugins on the Adapter Server: discovers plugin jars, instantiates one plugin
+instance per *source definition* in metadata, supervises lifecycle and health, contains
+failures, throttles inbound updates before the Internal Bus, serves snapshots, assigns sequence
+numbers, and arbitrates active/standby for singleton sources within an `adapterGroup`
+([04-system-architecture](../../system/04-system-architecture.md), adapter tier).
+
+## Public interface
+
+```java
+public interface PluginHost {
+  void loadPlugins(Path pluginDir);                       // discovery, no instantiation
+  SourceHandle startSource(DataSourceDef def);            // metadata-driven instantiation
+  void stopSource(String sourceId);
+  Collection<SourceStatus> status();                      // for /health/ready and metrics
+}
+
+public interface SourceHandle {
+  String sourceId(); SupervisionState state();
+  void demand(Set<String> tableIds);                      // from Transport demand signaling
+}
+
+enum SupervisionState { NEW, STARTING, RUNNING, DEGRADED, RESTARTING, FAILED, STANDBY }
+```
+
+## Internal design
+
+**Discovery.** Each shaded plugin jar in the configured directory gets an isolated
+**child-first classloader** (plugin classes win over host classes except for the SPI and
+`webui-common` packages, which are parent-pinned so SPI types are shared). `ServiceLoader.load
+(DataSourcePlugin.class, pluginClassLoader)` yields plugin classes; the manifest
+`SolisCode-SPI-Version` is checked against the host's SPI compatibility policy (plugin-spi.md)
+before any class is touched further. Discovery builds a registry `pluginId → factory`;
+duplicate ids across jars fail startup loudly.
+
+**Source instantiation.** For each `dataSources[]` entry in the active Application Definition
+whose `adapterGroup` matches this instance's group: resolve `${...}` placeholders from the
+environment, validate config against the plugin's declared schema, construct a fresh plugin
+instance (one plugin class → many sources, one instance per source), build its `PluginContext`
+(namespaced metrics, logger, virtual-thread scheduler scoped to the source), then
+`init → start`. Table definitions whose `source` matches are registered as the source's
+`TableSpec`s; subscriptions toward the plugin are opened lazily on bus demand (`demand()`),
+not at start.
+
+**Supervision.** A supervisor per source runs the state machine above: health is polled
+(default 10 s) via `health()`; `DEGRADED`/`DOWN` and escaped exceptions feed a restart policy —
+exponential backoff (1 s → 2 → 4 … cap 60 s), jittered, with a failure budget (default 5
+restarts / 10 min) after which the source parks in `FAILED` until operator action or metadata
+republish. Every state transition publishes **table-status** events for the source's tables onto
+the bus (`LIVE | STALE | ERROR`), which UI servers forward as `TABLE_STATUS` — staleness reaches
+panels within the doc 11 bound (< 1 s visible). `stop()` is enforced with a deadline; a hung
+stop abandons the instance (its classloader and scheduler are isolated, so leakage is bounded
+and metered).
+
+**Sequence assignment.** The host — not the plugin — assigns `seq`, per (table, partition)
+monotonic (doc 06 record model), at the point of normalization into `TableRecord`s; this is the
+basis for gap detection across the bus and downstream snapshot reconciliation.
+
+**Inbound throttle.** Per source, from metadata `inboundThrottle` (doc 07): a **token bucket**
+(rate = `maxUpdatesPerSecPerKey` × active-key estimate, plus an absolute per-source cap) in
+front of a **keyed coalescing stage** — a last-value map + dirty set per table (same structure
+as the outbound conflation, simpler policy): when the bucket is empty or the per-key rate is
+exceeded, updates merge into the pending entry instead of publishing; a drain tick (default
+100 ms) flushes coalesced records. With `coalesce: false`, excess updates are *dropped-counted*
+(`adapter.throttle.dropped{source}`) — explicit metadata choice, never silent. This protects the
+bus and cluster (C4) at the source, before fan-out multiplies cost.
+
+**Snapshot service.** Serves Transport snapshot requests per table. Strategy per capability:
+if the plugin implements `snapshot()`, delegate (streaming, chunked toward the bus, size-capped
+chunks); otherwise the host maintains a **stream-built cache** — a keyed last-state map fed by
+the subscription itself — and serves from it. Either way the host captures the per-partition
+high-water `seq` immediately **before** taking the snapshot and attaches it to the response
+(the plugin never sees seqs — the host assigns them); UI-server reconciliation replays deltas
+above the watermark (subscription-manager.md). This converges because a plugin snapshot must
+reflect every record the plugin has already emitted (the snapshot-consistency contract,
+plugin-spi.md) and keyed last-value semantics make snapshot rows newer than the watermark
+harmless. Snapshot serving runs on virtual threads off the ingest path.
+
+**adapterGroup and active/standby lease.** Instances are assigned a group by configuration;
+sources whose definition targets that group are theirs. Naturally-partitioned plugins (Kafka
+consumer) run on all group members via consumer groups. Singleton-by-nature sources (a REST
+poller) elect one active member via a **bus lease**: a compacted lock topic keyed by sourceId;
+the holder re-publishes a heartbeat lease (TTL ~3 × heartbeat) and others stay `STANDBY` with the
+plugin instantiated but not started; on lease expiry a standby acquires (fencing token = lease
+epoch carried in published records' headers so a zombie's late publishes are discardable).
+Failover bound: lease TTL + start time, within the doc 11 adapter-crash budget.
+
+## Interactions
+
+Transport SPI (publish records/status, snapshot serving, command delivery to `execute`, demand
+signaling in), Plugin SPI (everything plugin-facing), Metadata Service (source/table/command
+definitions; re-instantiation on activation of a new version), Command Router (command envelopes
+in, replies out), Notification Service (forwarding `raiseNotification`).
+
+## Failure modes
+
+- Plugin crash/exception: contained per plugin-spi.md; supervisor restarts with backoff;
+  tables stale-marked throughout — UI servers re-snapshot on recovery via seq gap detection.
+- Adapter process crash: group peer takes over (consumer group / lease); doc 11 failure table.
+- Bad metadata config (schema-invalid after env resolution): source enters `FAILED` at
+  instantiation with a publish-visible error; other sources unaffected.
+- Source backend flapping: restart budget prevents hot-looping; `FAILED` is sticky and alarmed.
+
+## Performance notes
+
+- L1 budget: adapter ingest + normalize ≤ 10 ms — normalization and seq assignment are on the
+  ingest path; throttle/coalesce drain is timer-driven and allocation-light.
+- C4: throttle holds cluster inbound to 100k/s normal, 500k/s peak; per-source counters
+  `bus.records.in{source}`, `adapter.throttle.dropped/.coalesced{source}`.
+- `adapter.ingest_latency{source}` timer; `plugin.health{plugin,source}` gauge.
+
+## Testing notes
+
+- Unit: classloader isolation (same class name, different jars), supervision state machine with
+  fake clocks, throttle token/coalesce math, lease acquire/renew/fence property tests.
+- Integration: TCK-passing simulator plugin under kill/restart chaos — assert stale propagation,
+  seq continuity or gap, snapshot watermark correctness; two-member group lease failover timing.
+- Load: simulator at C4 peak through throttle to a real Kafka transport (Testcontainers).

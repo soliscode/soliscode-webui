@@ -1,0 +1,105 @@
+# Charts
+
+**Package**: `@soliscode/components` (export `SolisChart`).
+
+## Responsibility
+
+The `chart` panelType: a thin, disciplined wrapper around Apache ECharts that binds series to
+table columns per view metadata, applies streaming updates per frame from data-layer series
+buffers, and derives its theme from the token system. It owns ECharts lifecycle and keeps all
+high-rate work off React.
+
+## Public interface
+
+```ts
+interface SolisChartProps extends PanelHostProps {
+  store: PanelStore;
+  config: ChartViewConfig;   // chart type, series bindings, history depth (doc 07)
+}
+interface ChartViewConfig {
+  chartType: 'line'|'area'|'bar'|'candlestick';  // MVP set (doc 02); Phase 2 types
+                                                 // (scatter, heatmap, …) register via
+                                                 // registerChartType + echartsOptions
+  series: SeriesDef[];       // { id, column, keyFilter?, axis?, style? }
+  xAxis: { column: string; type: 'time'|'category' };
+  historyDepth: number;      // points retained per series
+}
+// View-state schema (Workspace): { zoom?: Range; visibleSeries: string[] }
+registerChartType(name: string, builder: ChartOptionBuilder): void;  // extension point
+```
+
+## Internal design
+
+**Instance lifecycle.** One ECharts instance per chart panel, created in a `useEffect` on mount
+(`echarts.init(el, themeName, {renderer:'canvas'})`) and disposed on unmount. The instance is
+held in a ref; React renders only the container div and chart chrome (legend toggles, status
+strip). Tree-shaken ECharts imports (`echarts/core` + used charts/components only) keep bundle
+size bounded.
+
+**Series binding.** On mount the wrapper reads `config.series`, requests a `SeriesBuffer` per
+series from the PanelStore (`store.series({column, keyFilter, depth: historyDepth})`), and builds
+the base option via the chart-type builder: axes, series skeletons, `animation:false` on all
+streaming series, tooltips/dataZoom per config.
+
+**Streaming update path.** The wrapper registers a flush callback with the store (riding the
+same per-window rAF scheduler — see [data-layer](data-layer.md)); per frame, for each dirty
+buffer it calls `setOption({series:[{id, data: buf.renderData()}]}, {lazyUpdate:true,
+notMerge:false})`. For long append-only series (historical backfill, dense scatter) it uses
+`appendData` instead, avoiding re-supplying the whole array. Animations stay disabled on
+streaming series; one `setOption` per frame per chart maximum — updates between frames coalesce
+in the buffer. Hidden panels stop flushing entirely (scheduler keep-alive only).
+
+**Downsampling handoff.** LTTB downsampling lives in the data layer's `SeriesBuffer`, not here:
+the buffer downsamples raw points to ≈ 2× the panel's pixel width and `renderData()` returns the
+render array. The wrapper feeds width changes (`resize`) and zoom ranges back via
+`buf.setWindow(widthPx, range?)` so zooming re-downsamples from raw retention. ECharts'
+`sampling:'lttb'` option is left **off** — downsampling once, upstream, keeps `setOption`
+payloads small.
+
+**Theming.** `@soliscode/theme` exposes `deriveEChartsTheme(tokens): EChartsThemeObject` mapping
+CSS custom properties (`--sc-bg`, `--sc-up`, `--sc-down`, text/grid/axis colors, density-derived
+font sizes) into an ECharts theme registered as `sc-active`. On theme switch the theme engine
+emits a change event; the wrapper disposes and re-inits with the new theme (ECharts themes are
+init-time), restoring option + zoom from view state — accepted cost, themes switch rarely.
+
+**Resize handling in Dockview.** A `ResizeObserver` on the container (Dockview panel resize,
+splitter drags, floating-group changes) calls `chart.resize()` coalesced to the next rAF; width
+changes also update the buffer's downsample budget. Panel visibility events from the panel host
+contract gate flushing.
+
+## Interactions
+
+- [data-layer](data-layer.md): `SeriesBuffer` per series; flush scheduling; `status()` for the
+  stale overlay.
+- [theme-engine](theme-engine.md): token-derived ECharts theme + change events.
+- [layout-manager](layout-manager.md): panel host contract (mount, visibility, resize,
+  view-state get/set for zoom and series visibility).
+- [settings-framework](settings-framework.md): chart-scope settings (e.g. point limits) via the
+  settings accessor.
+- Protocol (indirect): subscriptions/queries for history backfill via the store.
+
+## Failure modes
+
+- Source stale/gap: chart keeps last-rendered series with the standard stale overlay + age badge;
+  on re-snapshot, buffers reset and the chart redraws (no partial mixed-epoch series).
+- Buffer overflow vs `historyDepth`: ring buffer drops oldest raw points (by design); zoom
+  beyond retention shows a truncation hint.
+- WebGL/canvas context loss: ECharts re-init on `contextlost`-equivalent error, restore from
+  view state; counted in error telemetry.
+- Misconfigured binding (unknown column): panel renders error state at mount, never throws into
+  the dock tree (caught by the panel error boundary, see [app-shell](app-shell.md)).
+
+## Performance notes
+
+L3/R2: ≤ 1 `setOption` per chart per frame, `lazyUpdate:true`, animations off, downsampled
+payloads ≈ 2× pixel width regardless of raw rate; canvas renderer. L6: visual cadence follows
+the shared scheduler (D2 cohort skipping applies to charts too). R1: raw retention bounded by
+`historyDepth`; render arrays reused. Contributes to `client.long_frames`, `client.freshness`.
+
+## Testing notes
+
+Unit: option builders (config → option snapshot), buffer→setOption coalescing with a fake rAF,
+theme derivation from a token fixture. Visual regression in `dev-harness` via Playwright
+screenshots per chart type × theme × density. Perf: simulator-fed line chart at C5-scale tick
+rate asserting frame budget; resize-storm test (continuous splitter drag) asserting no layout
+thrash.

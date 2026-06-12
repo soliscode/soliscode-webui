@@ -1,0 +1,126 @@
+# App Shell
+
+**Package**: `@soliscode/app-shell`.
+
+## Responsibility
+
+The composition root: boots a window from auth to restored workspace, interprets the Application
+Definition into menus, the view catalog, and panel instantiation, adopts `METADATA_UPDATE`s,
+owns error boundaries, and captures client telemetry and user-action audit events. Applications
+are thin entries over this package (`examples/market-app/web`).
+
+## Public interface
+
+```ts
+function createApp(opts: {
+  serverUrl: string;
+  appId: string;
+  customPanels?: Record<string, React.ComponentType<PanelHostProps>>; // 'custom' panelTypes
+  customFields?: FieldRegistration[];                                  // forms-engine
+}): { mount(el: HTMLElement): void };
+
+interface ViewCatalog {                      // built from metadata "views"
+  get(viewId: string): ViewDefinition | undefined;
+  list(filter?: { panelType?: PanelType }): ViewDefinition[];
+  onChange(cb: (diff: CatalogDiff) => void): Unsubscribe;   // METADATA_UPDATE adoption
+}
+interface AppShellContext {                  // provided to all components via React context
+  catalog: ViewCatalog; layout: LayoutManager; settings: SettingsRegistry;
+  themes: ThemeEngine; notifications: NotificationCenter; connection: ConnectionClient;
+}
+```
+
+## Internal design
+
+**Boot sequence (per window).**
+
+1. **Window identity** — read `windowId` from the URL (assigned by `window.open` for secondary
+   windows; generated for the first) and register with the connection host.
+2. **Auth** — ask the worker for auth state; if unauthenticated, the *first* window runs OIDC
+   Authorization Code + PKCE (doc 09); tokens land in worker custody; other windows just wait on
+   the worker's auth state.
+3. **Connect** — worker `HELLO`/`WELCOME` (already done if another window connected first);
+   shell renders the chrome skeleton immediately, not gated on connect.
+4. **Metadata** — `METADATA_GET {appId}` (ETag-cached); validate `metadataVersion`
+   compatibility; build menus, register views in the catalog, register themes
+   ([theme-engine](theme-engine.md)), settings declarations, sound map.
+5. **Workspace restore** — `WS_GET` last workspace (else `defaultWorkspace` from metadata);
+   [layout-manager](layout-manager.md) restores the dock tree and prompts for secondary windows;
+   panels mount without awaiting data (L7), subscriptions hydrate async (L8).
+
+**Metadata interpreter.** Menus: `menus[]` entries map to the AntD menu bar — `open-view` items
+call `layout.openPanel(viewId)`, `builtin` actions map to shell functions (settings dialog,
+notification panel, workspace save/load), unauthorized items are hidden (server remains
+authoritative, doc 09). View catalog: `views[]` keyed by id with resolved table/command
+references. **Panel instantiation by `panelType`**: a component map
+`{table: SolisGrid, chart: SolisChart, form: CommandForm, editor: CodeEditorPanel /* Phase 2 */,
+composite: CompositePanel, custom: customPanels[name]}` — `composite` lays out child views per
+its config; `custom` resolves from the compiled-in registration map (remote bundles are
+Phase 3, doc 05). The `editor` slot is reserved in MVP: until Phase 2 (doc 02,
+features/editors.md) metadata referencing it fails publish validation.
+
+**METADATA_UPDATE adoption.** On push, the shell fetches the new version and diffs the catalog:
+
+- **Additive** (minor — new views/tables/commands, new optional config): adopted live; menus and
+  catalog update in place; open panels are untouched (`CatalogDiff.added`).
+- **Breaking** (major — removed/retyped columns, removed views): affected open panels get a
+  **"reload view" badge** on the panel chrome and keep running against the old version (server
+  serves it through the grace period, doc 07); reload re-instantiates the panel on the new
+  definition. Unaffected panels adopt live. The app-level version banner appears when the grace
+  period nears expiry.
+
+**Error boundaries.** Three layers: (1) per-panel boundary inside the panel host frame — a
+crashed panel renders an error card with reload, the dock tree survives; (2) per-window boundary
+around the shell — renders a recovery screen with workspace-safe reload; (3) global handlers
+(`window.onerror`, `unhandledrejection`) feed telemetry. All boundary hits `raise()` a
+notification and ship an error report.
+
+**Client telemetry and ACTION_LOG capture.** The shell owns both batching pipelines (lowest
+priority lane, ≤ 1 batch/s, bounded local ring with loss-on-crash accepted — doc 10):
+
+- **ACTION_LOG capture points** (semantic, per doc 10): panel open/close/move (layout hooks),
+  view open (catalog/menu), sort/filter/expand changes (`SUBSCRIBE_UPDATE` interception),
+  command submitted (CommandTracker, params minus `sensitive` fields), settings changed
+  (settings bus), workspace saved/loaded, login/logout, notification interactions. Events are
+  `{ts, windowId, panelId, action, detail}`.
+- **CLIENT_METRICS**: frame drops and Long Animation Frames (scheduler), apply-latency
+  histograms (data layer), input latency (PerformanceEventTiming), freshness probes, memory
+  estimate, panel/row counts, reconnect/resume durations, restore timings (L7/L8) — the doc 10
+  client metric catalog.
+
+## Interactions
+
+- Everything: the shell wires [connection](connection.md), [data-layer](data-layer.md),
+  [layout-manager](layout-manager.md), [theme-engine](theme-engine.md),
+  [settings-framework](settings-framework.md), [notification-center](notification-center.md),
+  [forms-engine](forms-engine.md) into `AppShellContext`.
+- Protocol: `METADATA_GET`/`METADATA`/`METADATA_UPDATE`, `WS_*`, `ACTION_LOG`,
+  `CLIENT_METRICS`; auth flow per doc 09.
+
+## Failure modes
+
+- Metadata fetch fails at boot: retry with backoff over a blocking splash (nothing renders
+  meaningfully without a definition); cached ETag copy used if the server allows.
+- Invalid/incompatible `metadataVersion`: hard error screen with version detail (publish-time
+  validation makes this an ops error, not a user state).
+- Workspace restore failure: fall back to `defaultWorkspace`, notify, keep the broken workspace
+  saved under a recovery name.
+- Auth expiry mid-session: worker drives silent refresh; on failure the shell swaps to the login
+  UI without tearing down the workspace (panels stale-overlay, resume after re-auth, L9).
+- Telemetry/audit backpressure: ring buffer bounds memory; drops are counted and reported
+  (Q4 — bounded, observable, never silent).
+
+## Performance notes
+
+L7 (< 3 s interactive: chrome renders pre-connect; restore never awaits data), L8 (async
+hydration), L3 (shell work is boot-time and low-rate thereafter; telemetry batching off the
+input path), Q4 (audit capture completeness), R1 (single metadata copy shared across windows
+via the worker cache).
+
+## Testing notes
+
+Unit: interpreter (metadata fixture → menus/catalog/component map), CatalogDiff classification
+(additive vs breaking tables driven by doc 07 rules), capture-point coverage checklist against
+the doc 10 action list. Integration: boot sequence against monolith server (Playwright) —
+login → restore → hydrate with L7/L8 timing assertions; METADATA_UPDATE additive and breaking
+flows; panel-crash boundary containment. Cross-version metadata tests per Q3/ADR-0015.

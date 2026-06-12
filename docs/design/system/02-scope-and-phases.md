@@ -1,0 +1,91 @@
+# 02 — Scope and Phases
+
+## MVP scope (Phase 1)
+
+The MVP is the smallest system that demonstrates the framework's defining capability — metadata-
+driven, SLO-compliant real-time views — end to end, validated by the financial market example app.
+
+### Server (MVP)
+
+- UI server: connection gateway (WebSocket, SWP v1, Protobuf + JSON), session management with
+  resume/gap detection, subscription manager, per-connection conflation and priority scheduling.
+- View engine: server-side filter, sort, and viewport windowing over keyed tables; virtual tables
+  with filter/project/join/aggregate operators defined in metadata.
+- Unified data-source plugin SPI (subscribe / query / command capabilities) with three MVP
+  plugins: SQL (JDBC), REST, and Kafka-consumer; plus a market-data simulator plugin for the
+  example app and load testing.
+- Transport SPI with both implementations: in-process (monolith mode) and Kafka (two-tier mode).
+- Metadata service: load, validate, version, and hot-publish Application Definitions.
+- Repository SPI over standard SQL (H2 test, PostgreSQL prod): workspaces, settings, metadata,
+  audit. Audit sink SPI with SQL implementation.
+- Security: OIDC login (Keycloak), JWT validation on connect, token refresh over the socket,
+  role-based resource authorization (views, tables, commands).
+- Observability: SLF4J structured logging, Micrometer metrics (Prometheus format), OpenTelemetry
+  tracing, user-action audit ingestion. Grafana reference dashboards.
+
+### Client (MVP)
+
+- Connection layer in a SharedWorker (leader-election fallback), protocol codec, auto-reconnect
+  with resume, freshness/staleness tracking.
+- Metadata-driven app shell: load Application Definition, render menus, open views as panels.
+- Docking layout (Dockview) with multiple top-level windows sharing the connection; workspace
+  save/restore.
+- Grid component (custom, TanStack-based): virtualized rows, real-time cell updates with change
+  flashing, sorting, filtering, searching, column show/hide/reorder/resize, column groups,
+  editable columns, hierarchical (tree) rows with expand/collapse.
+- Chart component (ECharts wrapper) with streaming append/update; line, bar, area, candlestick
+  in MVP.
+- Forms engine (metadata-driven fields + validation), used by order entry and settings.
+- Notifications: toasts + notification panel (recent-notifications table); default sounds with
+  user-customizable mapping.
+- Theming: color themes (light/dark) × density themes (compact/normal/spacious), independent axes.
+- Settings framework: global settings dialog, per-view contributed settings, panel settings menu.
+- Login/logout UX against Keycloak (OIDC Authorization Code + PKCE).
+
+### Example app (MVP)
+
+Market app: instrument watchlist (high-rate updates), order blotter (hierarchical:
+order → executions), price chart panel, order-entry form with command ack/reject lifecycle,
+notifications on fills. Backed by the simulator plugin with configurable rates for SLO validation.
+
+### MVP acceptance gate
+
+All SLOs in doc 03 demonstrated against the example app under the doc-13 load model, in two-tier
+deployment, including reconnect/resume and a rolling UI-server upgrade with **no silent data
+loss**: affected views recover via explicit GAP + re-snapshot, staleness is signaled per L9, and
+in-flight commands surface as UNKNOWN outcome (R12) — per ADR-0002 and the doc 11 failure table.
+
+## Phase 2 — Hardening and breadth
+
+- Additional chart types (heatmap, scatter, gauge, treemap; full ECharts catalog exposure).
+- Text/code editor component (Monaco) and editor-backed views.
+- Additional data-source plugins: document DB (MongoDB), time-series (e.g. TimescaleDB/InfluxDB),
+  RabbitMQ.
+- Virtual table enhancements: multi-stage aggregations, table-table joins beyond stream-table,
+  window functions.
+- Query paging/cursors for very large on-demand result sets.
+- Per-panel data export (CSV), printing.
+- Settings sync conflict handling across concurrent sessions.
+- Admin UI: metadata publishing workflow, session/subscription inspector, kill-switch per source.
+- ClickHouse/OpenSearch audit sink implementation; audit query UI.
+
+## Phase 3 — Desktop and ecosystem
+
+- Electron container with native multi-window (connection in main process), tray, auto-update.
+- OpenFin / Interop.io support: FDC3 intents, channel linking between panels.
+- Client view-plugin SDK: third-party panel types loaded from metadata-referenced bundles
+  (module federation), with a versioned component contract.
+- Graph database and NoSQL plugins.
+- Row/field-level entitlements (designed-for hook exists from MVP; see doc 09).
+- Multi-deployment federation (one client, views from multiple clusters).
+
+## Out of scope (no current phase)
+
+- Mobile/touch-first layouts; offline operation.
+- Server-side rendering; SEO concerns.
+- Built-in credential storage or user management (delegated to the IdP).
+- Workflow/BPM, scheduling, or general application logic hosting — the framework hosts views and
+  routes commands; business logic lives in downstream systems behind plugins.
+- Historical data warehousing; the framework queries stores, it is not one.
+- Collaborative editing (shared cursors, CRDTs).
+- Internationalization beyond externalized strings (full l10n/RTL deferred indefinitely).

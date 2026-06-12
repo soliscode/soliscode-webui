@@ -1,0 +1,115 @@
+# 12 — Monorepo and Module Layout
+
+One repository (`gitlab.com/soliscode/soliscode-webui`) containing protocol, server, client,
+examples, deployment, and docs. Java builds with Maven (multi-module); TypeScript builds with
+pnpm workspaces + Vite + Turborepo task caching. The two build systems meet at the protocol
+codegen and at CI (GitLab CI; A11).
+
+## Tree
+
+```
+soliscode-webui/
+├── pom.xml                          # Maven parent: versions, plugins, BOM
+├── pnpm-workspace.yaml
+├── turbo.json
+├── buf.yaml / buf.gen.yaml          # protocol codegen (Java + TS)
+├── .gitlab-ci.yml
+├── docs/
+│   └── design/                      # this documentation tree
+├── protocol/
+│   └── swp/                         # .proto sources (single source of truth)
+├── server/                          # Maven modules (groupId com.soliscode.webui)
+│   ├── webui-bom/                   # dependency BOM for consumers
+│   ├── webui-common/                # record model, ids, errors, util
+│   ├── webui-protocol/              # generated Java + codec + framing
+│   ├── webui-transport-spi/         # bus abstraction
+│   ├── webui-transport-inproc/
+│   ├── webui-transport-kafka/
+│   ├── webui-datasource-spi/        # plugin SPI + plugin TCK
+│   ├── webui-view-engine/           # tables, virtual tables, views, windowing
+│   ├── webui-conflation/            # scheduler, lanes, backpressure
+│   ├── webui-session/               # sessions, resume, subscription mgr, notification fan-out
+│   ├── webui-gateway/               # WebSocket endpoint, encoding negotiation
+│   ├── webui-command/               # command router
+│   ├── webui-metadata/              # app-definition model, validation, service
+│   ├── webui-repository-spi/
+│   ├── webui-repository-sql/        # standard-SQL impl (H2 + PostgreSQL), Flyway
+│   ├── webui-audit/                 # audit model, sink SPI, SQL sink
+│   ├── webui-security/              # OIDC validation, RBAC, rate limits
+│   ├── webui-observability/         # metric names, tracing, log conventions
+│   ├── webui-plugin-host/           # adapter-role plugin loading/supervision
+│   ├── plugins/
+│   │   ├── webui-plugin-sql/
+│   │   ├── webui-plugin-rest/
+│   │   ├── webui-plugin-kafka/
+│   │   └── webui-plugin-simulator/
+│   ├── webui-server-app/            # Spring Boot assembly: UI-server role
+│   ├── webui-adapter-app/           # Spring Boot assembly: adapter role
+│   └── webui-monolith-app/          # both roles, in-proc transport
+├── client/
+│   ├── packages/                    # npm scope @soliscode
+│   │   ├── protocol/                # generated TS + codec
+│   │   ├── connection/              # SharedWorker host, window client, resume
+│   │   ├── data/                    # panel stores, view models, command tracker
+│   │   ├── components/              # grid, charts, forms, notifications, editors
+│   │   ├── layout/                  # Dockview integration, window manager
+│   │   ├── theme/                   # token sets, AntD bridge
+│   │   ├── settings/                # registry, cascade, dialogs
+│   │   └── app-shell/               # metadata interpreter, composition root
+│   └── apps/
+│       └── dev-harness/             # component playground / manual test app
+├── examples/
+│   └── market-app/
+│       ├── metadata/                # application definition JSON
+│       ├── web/                     # thin app entry using app-shell
+│       └── server/                  # simulator configs, demo plugin extensions
+├── tools/
+│   ├── loadgen/                     # headless SWP client load generator (Java)
+│   └── license-check/               # OSI allowlist enforcement
+└── deploy/
+    ├── compose/  ├── k8s/  ├── systemd/
+    └── observability/               # dashboards, alert rules
+```
+
+## Maven structure
+
+- Parent POM: Java 25, Spring Boot 4 BOM import, enforcer (dependency convergence, license
+  allowlist via `license-maven-plugin` + `tools/license-check`), Surefire/Failsafe split,
+  Checkstyle, ErrorProne. JUnit 5 + Mockito + Testcontainers managed versions.
+- Module dependency rule (enforced by ArchUnit + Maven): `*-spi` modules depend only on
+  `webui-common`; assemblies (`*-app`) are the only modules that depend on Spring Boot
+  starters — library modules use plain Spring/`jakarta` APIs so they stay framework-light.
+- Protocol generation: `buf generate` produces Java into `webui-protocol/target/generated` and
+  TS into `client/packages/protocol/src/gen` — run via Maven plugin and pnpm script
+  respectively, both invoked from CI before compile; generated code is not committed.
+- Plugins build as shaded plugin jars with a manifest declaring SPI version; the plugin TCK
+  (in `webui-datasource-spi`) is a reusable test kit every plugin module runs.
+
+## Client build
+
+- pnpm workspaces; each package builds with Vite lib mode (ESM), apps with Vite. TypeScript
+  strict; ESLint + Prettier; Vitest per package; Playwright in `client/apps/dev-harness` and the
+  example app.
+- Versioning: all `@soliscode/*` packages version in lockstep with the repo release (single
+  version, semantic; ADR-0015). Changesets not needed while versions are locked.
+- The optional unified build (`-Pwith-client` Maven profile) drives pnpm via
+  `frontend-maven-plugin` so `mvn verify` can build everything for release; day-to-day dev uses
+  the native toolchains directly.
+
+## CI pipeline (GitLab)
+
+Stages: `codegen` (buf) → `build` (maven verify | turbo build+test, parallel) → `integration`
+(Testcontainers: Kafka, PostgreSQL, Keycloak; monolith E2E; Playwright browser suite) →
+`quality` (license check, coverage gates Q2, dependency audit) → `perf` (nightly/main: load-model
+run against staging compose, SLO assertions) → `package` (images, charts) → `publish`.
+
+Merge requests must pass build+integration+quality; perf runs nightly and on release branches
+(doc 13).
+
+## Versioning and releases
+
+- Single release version for the repo (server + client + protocol artifacts), semantic
+  versioning. The **protocol version** and **metadata schema version** evolve independently and
+  more slowly; compatibility rules in ADR-0015.
+- Release branches `release/x.y`; tags `vX.Y.Z` trigger the publish pipeline (images +
+  Maven/npm artifacts to the GitLab registry).

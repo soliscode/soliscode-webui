@@ -1,0 +1,123 @@
+# Command Router
+
+## Module
+
+`webui-command` (depends on `webui-metadata` model, `webui-transport-spi`, `webui-security`,
+`webui-audit`).
+
+## Responsibility
+
+Validates `COMMAND` frames against metadata (parameter schema, required roles), manages
+correlation and per-session idempotency, routes commands over the Transport SPI to the adapter
+owning the target source, tracks the ACK→RESULT/REJECT/TIMEOUT lifecycle with defense-in-depth
+timeouts, and audits every submission. Its routing overhead is a normative SLO (L4: p99 < 25 ms,
+[03-nfr-and-slos](../../system/03-nfr-and-slos.md)).
+
+## Public interface
+
+```java
+public interface CommandRouter {
+  void submit(SessionHandle s, int subId, CommandFrame cmd);   // full lifecycle owned here
+}
+
+// transport-facing (webui-transport-spi)
+public interface CommandClient {
+  CompletionStage<Void> send(String adapterGroup, CommandEnvelope env);   // fire toward owner
+  void onReply(Consumer<CommandReply> handler);                            // RESULT | REJECT
+}
+
+record CommandEnvelope(String commandId, String sourceId, UUID routeId,
+                       long correlation, String sessionId, FieldMap params,
+                       Map<String,String> traceContext) {}
+```
+
+## Internal design
+
+**Validation.** Command definitions (doc 07) are compiled at metadata activation into
+`CompiledCommand{paramValidators, requiredRoles, sourceId, adapterGroup, timeoutMs}` — a flat,
+allocation-free validator chain (type, required, enum values, min/max). On `submit`:
+rate-limit check (session limiter) → role intersection → param validation. Failures return
+`COMMAND_REJECT{code, field_errors[]}` immediately without touching the transport; `field_errors`
+carry param ids for form mapping (doc 08).
+
+**Correlation and idempotency.** The client-assigned `correlation` is unique per session
+(doc 08). The router keeps a per-session idempotency window: `correlation → CommandState` in a
+time-bounded map (TTL = 2 × command timeout, capped count). A duplicate `correlation` inside the
+window does **not** re-route: if a terminal outcome is cached it is re-sent; if still in flight,
+the duplicate is dropped (the original's outcome will arrive). This yields at-most-once delivery
+to the plugin; exactly-once is the plugin/downstream's job if required (doc 06). The router also
+stamps a server-side `routeId` (UUID) used on the bus, so client correlation values never need
+to be globally unique.
+
+**Routing and lifecycle.** The owning adapter is resolved from metadata
+(`command.source → dataSource.adapterGroup`); the envelope (with W3C trace context, doc 10) goes
+out via `CommandClient.send`. On successful hand-off to the transport the router sends
+`COMMAND_ACK{server_ts}` on the COMMAND lane — ACK means *accepted for delivery*, not executed.
+State machine per command:
+
+```
+VALIDATED → ROUTED(ack sent) → RESULT | REJECT | TIMEOUT      (terminal, exactly one)
+```
+
+Replies arrive on the reply stream keyed by `routeId`, are matched to state, forwarded to the
+session as `COMMAND_RESULT`/`COMMAND_REJECT`, and cached in the idempotency window. **Dual
+timeouts**: the router arms `timeoutMs` from metadata (timer wheel shared with `webui-conflation`
+infrastructure) and emits `COMMAND_TIMEOUT` if no reply lands; the client independently arms its
+own timer (doc 08) so a dead UI server still yields a user-visible outcome. A late reply after
+local timeout is logged + counted, not forwarded (the terminal state already shipped).
+
+**Audit hook.** Command submission is security-critical: the audit event (user, session, command
+id, params minus `sensitive`-marked fields, outcome-so-far) is written **synchronously on the
+session's virtual thread** (doc 10) *concurrently with* transport hand-off — the two are forked
+and ACK is sent when both complete (audit durability before the user sees acceptance). Terminal
+outcomes append an async outcome event.
+
+**L4 design implications (p99 < 25 ms receive→forward).** Everything on the submit path is
+non-blocking or bounded: precompiled validators (no JSON-schema interpretation per call), role
+check against the cached entitlements snapshot, no repository reads (metadata is in memory),
+transport send is async with a bounded local buffer, and the synchronous audit insert is a
+single prepared-statement row whose latency budget (< 10 ms p99) is part of the L4 budget — if
+the audit DB degrades past budget, the router falls back to the bounded async audit buffer with
+the `audit.dropped`/degraded alarm (Q4) rather than failing or slowing commands; the fallback is
+itself audited. Measured by `swp.command.routing_overhead` (receive→forward) and
+`swp.command.ack_latency` (L5).
+
+**Unknown outcome on failover.** If the UI server dies after routing, the client receives no
+ack/result; on resume (different instance) there is no command state to recover — the client
+surfaces status `UNKNOWN` for in-flight commands and never silently retries non-idempotent
+commands (doc 11 failure table). The router supports this by design: command state is
+intentionally ephemeral and session-local; a *user-initiated* resubmit arrives as a new
+correlation and is treated as a new command.
+
+## Interactions
+
+Gateway (COMMAND lane in/out, head-of-line per D1), Session Manager (limiter, identity,
+entitlements), Metadata Service (compiled command defs, swap on activation), Transport SPI
+(command send/reply), Audit (sync submit event, async outcome), Plugin Host → plugin
+`execute(cmd, callback)` on the adapter side.
+
+## Failure modes
+
+- Transport send fails fast (bus unavailable): `COMMAND_REJECT{ROUTING_UNAVAILABLE}` — no ACK is
+  sent, so the user knows it never left.
+- Adapter crash post-delivery: router timeout fires ⇒ `COMMAND_TIMEOUT` (never silence); the
+  downstream may still have executed — explicitly surfaced as a timeout, not a failure.
+- Reply for unknown `routeId` (restart races): counted and dropped.
+- Idempotency-map pressure: count-capped per session; overflow rejects new commands with a typed
+  reject (a session legitimately exceeding it is beyond the command rate limit anyway).
+
+## Performance notes
+
+- L4: `swp.command.routing_overhead` p99 < 25 ms; L5: `swp.command.ack_latency` p95 < 150 ms /
+  p99 < 300 ms (excluding downstream per A7).
+- D1: COMMAND lane outranks all data; reject/ack frames are tiny and uncompressed.
+- Command volume is low by nature (doc 08) — the design optimizes tail latency, not throughput.
+
+## Testing notes
+
+- Unit: validator matrix from metadata fixtures; idempotency window truth table (dup before ack /
+  in flight / after terminal / after TTL); state machine exhaustive transitions; dual-timeout
+  race (reply vs. timer) — exactly one terminal frame, asserted by property test.
+- Integration (monolith + two-tier): end-to-end lifecycle against the simulator plugin; adapter
+  kill mid-command ⇒ TIMEOUT; UI-server kill ⇒ client UNKNOWN flow.
+- Perf: L4/L5 assertion under C1 load with audit DB at nominal and degraded latency.

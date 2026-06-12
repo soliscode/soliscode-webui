@@ -1,0 +1,120 @@
+# Settings Framework
+
+**Package**: `@soliscode/settings`.
+
+## Responsibility
+
+A registry of typed, schema-described settings contributed by views (metadata) and framework code,
+resolved through a scope cascade (panel → view-type → app → global → default), rendered
+generically in the global settings dialog and panel header menus, persisted server-side, and
+propagated live to consumers via an event bus.
+
+## Public interface
+
+```ts
+type Scope = 'global' | 'app' | 'view-type' | 'panel';
+
+interface SettingsRegistry {
+  register(decl: SettingDeclaration): void;     // code registration
+  registerFromMetadata(view: ViewDefinition): void; // view "settings" blocks (doc 07)
+  declarations(scope?: Scope): SettingDeclaration[];
+}
+interface SettingDeclaration {                  // subset of JSON Schema + UI hints
+  id: string; title: string;
+  type: 'string'|'integer'|'number'|'decimal'|'boolean'|'enum'   // forms field catalog (forms.md T1)
+      | 'color'|'duration'|'soundRef';                           // framework extras
+  default: unknown; values?: unknown[]; minimum?: number; maximum?: number;
+  scopes: Scope[];                              // which scopes may override
+  sensitive?: boolean;                          // masked input; value redacted in ACTION_LOG
+                                                // audit events (features/settings.md T12)
+  ui?: { group?: string; widget?: string; help?: string; order?: number };
+}
+
+interface SettingsAccessor {                    // what panels receive (layout-manager.md)
+  get<T>(id: string): T;                        // cascade-resolved for this panel's context
+  set(id: string, value: unknown, scope: Scope): Promise<void>;
+  reset(id: string, scope: Scope): Promise<void>;
+  watch<T>(id: string, cb: (v: T) => void): Unsubscribe;  // fires on effective-value change
+}
+function useSetting<T>(id: string, ctx?: SettingsContext): T;  // React hook over watch()
+```
+
+## Internal design
+
+**Registry.** Declarations come from two sources merged at boot: framework/code registrations
+(e.g. theme selection, notification sounds) and per-view `settings` arrays in the Application
+Definition (registered when the view catalog is built; `METADATA_UPDATE` re-registers
+additively). Declarations are validated against the declaration schema; duplicate ids must be
+identical declarations (idempotent re-registration) or are rejected with a logged error.
+
+**Scope cascade resolution.** Stored values live in per-scope maps:
+
+```
+panel[panelId][id] → view-type[viewId][id] → app[appId][id] → global[id] → declaration.default
+```
+
+`get` walks the cascade for the caller's context (a `SettingsAccessor` is bound to
+`{panelId, viewId, appId}` by the panel host; the global dialog uses partial contexts). A scope
+only participates if the declaration lists it in `scopes`. Effective values are cached per
+context and invalidated by the event bus, so hot-path `get` is a map hit.
+
+**Persistence.** Values persist through the Workspace/Settings service via `WS_GET`/`WS_PUT`
+request/response frames (correlation-based, see doc 08), keyed by user + scope path —
+**except** `panel`-scope values, which are part of the panel's `viewState` and travel with the
+Workspace document (so panel settings clone with cross-window moves and named workspaces).
+Writes are optimistic: apply locally, persist async, roll back + notify on rejection.
+
+**Schema-driven rendering.** A widget resolver maps declaration `type` (+ optional
+`ui.widget` override) to AntD controls: `boolean→Switch`, `enum→Select/Segmented`,
+`integer/number→InputNumber+Slider` (when min/max present), `string→Input`, `color→ColorPicker`,
+`duration→InputNumber(ms)`, `soundRef→sound picker with preview`. `ui.group`/`ui.order`
+structure sections. The same renderer serves both surfaces; custom widgets register via
+`registerSettingWidget(name, component)`.
+
+**Surfaces.** (1) **Global settings dialog** (top-level window menu, `builtin: settings` menu
+action): tabs per scope — Global, per-App, per view-type — each rendering its registered
+declarations; shows the effective value, the scope it came from, and "reset to inherited".
+(2) **Panel header menu**: declarations whose `scopes` include `panel`, rendered inline in a
+popover, bound to that panel's context.
+
+**Live propagation.** A settings event bus (per window, bridged across windows through the
+worker like the window registry) publishes `{id, scope, contextKey}` on every committed change;
+`watch`/`useSetting` subscribers re-resolve and fire only if their *effective* value changed
+(a `global` write doesn't disturb a panel that overrides at `panel` scope). The theme engine,
+sound engine, and grid (e.g. `flashDurationMs`) are the principal subscribers.
+
+## Interactions
+
+- [layout-manager](layout-manager.md): constructs panel-bound `SettingsAccessor`s; panel-scope
+  values ride `viewState` in the Workspace.
+- [connection](connection.md): `WS_GET/WS_PUT` persistence; cross-window bus bridging.
+- [theme-engine](theme-engine.md), [notification-center](notification-center.md),
+  [grid](grid.md), [charts](charts.md): consumers via `watch`/`useSetting`.
+- [app-shell](app-shell.md): registers metadata declarations; opens the dialog; ACTION_LOG
+  "settings changed" events (doc 10).
+- Metadata (doc 07): view `settings` arrays and app-level `settings` entries.
+
+## Failure modes
+
+- Persistence rejected (auth, validation): local value rolled back, inline error in the dialog +
+  notification entry.
+- Stored value violates its declaration (declaration tightened across versions): value discarded
+  to next cascade level at load, logged once.
+- Orphaned values (view removed): retained in storage but not rendered; garbage-collected by a
+  server-side retention policy, not the client.
+- Event-bus gap between windows: stores reconcile on next `WS_GET` sync; resolution is pure, so
+  convergence is guaranteed.
+
+## Performance notes
+
+`get` is cached map access — safe to call in render paths but *not* on the data plane's per-frame
+path (consumers snapshot via `watch`). Persistence is debounced per (id, scope) at 500 ms.
+No SLO is owned here directly; it must not violate L3 (no synchronous persistence on input
+handlers) and supports Q4 via settings-change audit events.
+
+## Testing notes
+
+Unit: cascade resolution table-driven across all scope combinations and `scopes` restrictions;
+idempotent re-registration; effective-value-change filtering. Component tests: widget resolver
+per type, dialog grouping, reset-to-inherited. Integration: optimistic write + rejection
+rollback against a stubbed `WS_PUT`; two-window propagation in Playwright.

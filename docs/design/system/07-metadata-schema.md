@@ -1,0 +1,203 @@
+# 07 — Metadata Schema (Application Definition)
+
+## Principles
+
+- An **Application Definition** is a versioned JSON document fully describing one application:
+  data sources, tables, virtual tables, views, commands, menus, themes, settings, and role
+  requirements. The client renders the app by interpreting it; the server uses the same document
+  to authorize, instantiate sources/virtual tables, and route commands.
+- Validated by a published **JSON Schema** (`metadata-schema/app-definition.schema.json`,
+  versioned `metadataVersion`, compatibility rules per ADR-0015). The Metadata Service rejects
+  invalid or type-incoherent definitions at publish time (expression type-check, reference check,
+  cycle check).
+- Identifiers are namespaced strings (`watchlist.equities`); references are by id. Definitions
+  are immutable per version; publishing creates a new version.
+
+## Document structure
+
+```json
+{
+  "metadataVersion": "1.0",
+  "app": {
+    "id": "market-app",
+    "version": "1.4.0",
+    "title": "Market App",
+    "requiredRoles": ["trader", "viewer"]
+  },
+  "dataSources": [ ... ],
+  "tables":      [ ... ],
+  "views":       [ ... ],
+  "commands":    [ ... ],
+  "menus":       [ ... ],
+  "themes":      [ ... ],
+  "settings":    [ ... ],
+  "sounds":      [ ... ],
+  "defaultWorkspace": { ... }
+}
+```
+
+## Data sources
+
+A source instantiates a plugin with configuration (validated against the plugin's config schema).
+
+```json
+{
+  "id": "src.marketdata",
+  "plugin": "soliscode.kafka-consumer",
+  "adapterGroup": "md-adapters",
+  "config": { "bootstrap": "${KAFKA_MD_BOOTSTRAP}", "topic": "md.quotes", "format": "json" },
+  "inboundThrottle": { "maxUpdatesPerSecPerKey": 10, "coalesce": true }
+}
+```
+
+`adapterGroup` assigns the source to an adapter-server group (static assignment, doc 04).
+`${...}` placeholders resolve from server environment at instantiation — secrets never live in
+metadata.
+
+## Tables
+
+Source tables declare schema + origin; virtual tables declare an operator pipeline.
+
+```json
+{
+  "id": "table.quotes",
+  "type": "source",
+  "source": "src.marketdata",
+  "key": ["symbol"],
+  "columns": [
+    { "id": "symbol",  "type": "string" },
+    { "id": "bid",     "type": "decimal" },
+    { "id": "ask",     "type": "decimal" },
+    { "id": "last",    "type": "decimal" },
+    { "id": "volume",  "type": "int64" },
+    { "id": "updated", "type": "timestamp" }
+  ],
+  "requiredRoles": ["viewer"]
+}
+```
+
+```json
+{
+  "id": "table.position-summary",
+  "type": "virtual",
+  "key": ["account", "symbol"],
+  "pipeline": [
+    { "op": "filter",  "input": "table.positions", "expr": "qty != 0" },
+    { "op": "join",    "right": "table.quotes", "on": { "symbol": "symbol" },
+      "select": { "last": "last" } },
+    { "op": "derive",  "columns": [
+        { "id": "mktValue", "type": "decimal", "expr": "qty * last" } ] },
+    { "op": "aggregate", "groupBy": ["account", "symbol"],
+      "aggregates": [
+        { "id": "qty", "fn": "sum", "of": "qty" },
+        { "id": "mktValue", "fn": "sum", "of": "mktValue" } ] }
+  ],
+  "requiredRoles": ["trader"]
+}
+```
+
+Expressions use CEL; the publish-time type-checker verifies them against column types. Virtual
+tables can reference other virtual tables (DAG; cycles rejected).
+
+## Views
+
+A view binds a panel type to a table/command set with configuration and contributed settings.
+
+```json
+{
+  "id": "view.watchlist",
+  "title": "Watchlist",
+  "panelType": "table",
+  "table": "table.quotes",
+  "config": {
+    "columns": [
+      { "ref": "symbol", "pinned": "left" },
+      { "ref": "bid", "format": "price", "flashOnChange": true },
+      { "ref": "ask", "format": "price", "flashOnChange": true },
+      { "ref": "last", "format": "price", "flashOnChange": true },
+      { "ref": "volume", "format": "compactInt" }
+    ],
+    "columnGroups": [ { "title": "Quote", "children": ["bid", "ask", "last"] } ],
+    "defaultSort": [ { "column": "symbol", "dir": "asc" } ],
+    "userFilter": true, "search": true,
+    "editable": [],
+    "updateCadenceMs": 100
+  },
+  "settings": [
+    { "id": "flashDurationMs", "type": "integer", "default": 400,
+      "minimum": 0, "maximum": 2000, "title": "Flash duration (ms)",
+      "scopes": ["panel", "global"] }
+  ],
+  "requiredRoles": ["viewer"]
+}
+```
+
+Hierarchical example (order blotter): `"hierarchy": { "parentKey": "parentOrderId" }` in config
+enables tree display over a self-referencing key. `panelType` is one of
+`table | chart | form | editor | composite | custom` (`custom` names a registered component).
+
+Chart view config names the chart type, series→column bindings, and history depth; form view
+config references a command and lays out its parameters.
+
+## Commands
+
+```json
+{
+  "id": "cmd.submit-order",
+  "title": "Submit Order",
+  "source": "src.oms",
+  "timeoutMs": 5000,
+  "unknownOutcomeGuidance": "Check the order blotter before resubmitting — the order may have been accepted.",
+  "requiredRoles": ["trader"],
+  "params": [
+    { "id": "symbol", "type": "string", "required": true },
+    { "id": "side", "type": "enum", "values": ["BUY", "SELL"], "required": true },
+    { "id": "qty", "type": "int64", "required": true, "minimum": 1 },
+    { "id": "limitPrice", "type": "decimal" }
+  ]
+}
+```
+
+Server validates params (types, bounds, required) before routing; the forms engine generates the
+order-entry UI from the same declaration. `unknownOutcomeGuidance` is the user-facing string the
+client shows on `COMMAND_TIMEOUT`/unknown outcome (forms.md T10, risk R12); it is required for
+every command (publish-time validation) since any command can time out during failover.
+
+## Menus, themes, settings, sounds
+
+```json
+"menus": [
+  { "id": "menu.market", "title": "Market",
+    "items": [
+      { "type": "open-view", "view": "view.watchlist" },
+      { "type": "open-view", "view": "view.blotter" },
+      { "type": "separator" },
+      { "type": "builtin", "action": "settings" } ] }
+],
+"themes": [
+  { "id": "theme.dark", "kind": "color", "mode": "dark",
+    "tokens": { "--sc-bg": "#101418", "--sc-up": "#26c281", "--sc-down": "#e8504f" } },
+  { "id": "density.compact", "kind": "density",
+    "tokens": { "--sc-row-height": "22px", "--sc-pad": "4px" } }
+],
+"settings": [
+  { "id": "app.priceFormat", "type": "enum", "values": ["fraction", "decimal"],
+    "default": "decimal", "title": "Price format", "scopes": ["global"] }
+],
+"sounds": [
+  { "event": "notification.fill", "default": "sounds/fill.ogg", "userCustomizable": true },
+  { "event": "notification.reject", "default": "sounds/reject.ogg", "userCustomizable": true }
+]
+```
+
+## Versioning and runtime updates
+
+- `app.version` is semver. **Additive** changes (new views/tables/commands, new optional config)
+  are minor and adopted live by connected clients via `METADATA_UPDATE`. **Breaking** changes
+  (removed/retyped columns, removed views) are major; open panels on affected views show
+  "reload view" and continue on the old version until reloaded (server keeps serving the prior
+  version's tables for a configured grace period).
+- The Metadata Service stores all versions (MetadataRepository); publish is
+  validate → persist → activate → push. Rollback = re-activate previous version.
+- Authorization is evaluated server-side from `requiredRoles` at subscribe/command time; the
+  client additionally hides UI for unauthorized resources (the server response is authoritative).

@@ -1,0 +1,106 @@
+# Module Designs — Spring Boot Assemblies and MVP Plugins
+
+The three assemblies are the **only** modules depending on Spring Boot starters
+([../system/12-monorepo-layout.md](../system/12-monorepo-layout.md)). They contain wiring and
+configuration only — no domain logic. Plugins depend only on `webui-datasource-spi`.
+
+## Assemblies
+
+Common to all three: Spring Boot 4, virtual threads enabled, config via environment variables +
+mounted config trees (doc 11); Micrometer Prometheus registry + OTLP tracing exporter bound
+here (libraries use APIs only). Actuator exposure is limited to `/health/live`,
+`/health/ready`, `/prometheus` on the internal network (doc 09).
+
+### webui-server-app (UI-server role)
+
+- **Wires**: `webui-gateway`, `webui-session`, `webui-view-engine`, `webui-conflation`,
+  `webui-command`, `webui-metadata`, `webui-security`, `webui-repository-sql`, `webui-audit`,
+  `webui-transport-kafka`, `webui-observability`. Image `webui-server`.
+- **Configuration surface** (prefix `webui.`):
+  - `webui.gateway.port`, `webui.gateway.heartbeat-ms=5000`, `webui.gateway.max-frame-bytes`,
+    `webui.gateway.aux-data-socket=false`
+  - `webui.transport=kafka`, `webui.kafka.bootstrap=${WEBUI_KAFKA_BOOTSTRAP}`
+  - `webui.db.url=${WEBUI_DB_URL}`, `webui.db.username=${WEBUI_DB_USER}`,
+    `webui.db.password=${WEBUI_DB_PASSWORD}`
+  - `webui.oidc.issuer=${WEBUI_OIDC_ISSUER}`, `webui.oidc.audience`,
+    `webui.oidc.roles-claim=realm_access.roles`
+  - `webui.session.resume-buffer.seconds=30`, `.max-bytes=16777216`,
+    `webui.session.idle-timeout`
+  - `webui.conflation.default-cadence-ms=100`, `webui.limits.*` (commands/sec, subscribes/sec,
+    query concurrency, max subscriptions, max subscribed rows)
+- **Health**: `/health/ready` = bus connected ∧ repository reachable ∧ metadata loaded ∧ not
+  draining; drain endpoint triggers `BYE{DRAINING}` waves (doc 11 §Rolling upgrades).
+- **Testing**: Spring context-load smoke test; security integration (Keycloak Testcontainer);
+  it is the server half of the monolith E2E and the load-model target.
+
+### webui-adapter-app (adapter role)
+
+- **Wires**: `webui-plugin-host`, `webui-datasource-spi`, `webui-transport-kafka`,
+  `webui-metadata` (read-only source definitions), `webui-observability`, `webui-audit`
+  (plugin command outcomes). Image `webui-adapter`.
+- **Configuration surface**: `webui.adapter.group=${WEBUI_ADAPTER_GROUP}` (static source
+  assignment, doc 04), `webui.plugins.dir=/opt/webui/plugins`, `webui.kafka.bootstrap=…`,
+  per-source secrets resolved from env via metadata `${...}` placeholders (doc 07 — secrets
+  never in metadata).
+- **Health**: `/health/ready` = bus connected ∧ all configured plugins started; per-plugin
+  health gauges (`plugin.health{plugin,source}`); active/standby lease state for singleton
+  sources exposed as a gauge.
+- **Testing**: context smoke; plugin-directory loading E2E with the simulator jar; failover
+  test (kill active, standby takes over, `TABLE_STATUS{STALE}` window asserted).
+
+### webui-monolith-app (both roles)
+
+- **Wires**: everything from both apps but with `webui-transport-inproc` and no Kafka; H2 by
+  default. Image `webui-monolith`. Used for dev, CI, and small deployments (ADR-0002).
+- **Configuration surface**: same keys; `webui.transport=inproc`, `webui.db.url` defaults to
+  embedded H2; `webui.plugins.dir` optional (simulator can be compiled-in for dev profile).
+- **Health**: union of both readiness conditions minus the bus.
+- **Testing**: the **monolith E2E** suite target (headless `tools/loadgen` client: subscribe/
+  snapshot/delta, viewport, commands, resume, gap, metadata push — doc 13) and the Playwright
+  CI target.
+
+## MVP plugin modules (`server/plugins/`)
+
+Common design: each module implements `DataSourcePlugin`, declares a `PluginDescriptor` with a
+JSON config schema (validated by `webui-metadata` at publish and by `PluginContext` at init),
+registers via `META-INF/services`, and runs the TCK plus source-specific tests. One plugin
+class, many configured sources (doc 06).
+
+**Packaging — shaded plugin jars**: `maven-shade-plugin` bundles and relocates all third-party
+dependencies under `com.soliscode.webui.plugins.shaded.*` (SPI + `webui-common` are
+`provided`, supplied by the host). Manifest entries:
+`SolisCode-Plugin-Id`, `SolisCode-Plugin-Version`, `SolisCode-SPI-Version` (checked by
+`webui-plugin-host` against its supported range at load).
+
+### webui-plugin-sql
+
+- **Capabilities**: `QUERY` (parameterized SQL), `SUBSCRIBE` (polling with keyed diffing),
+  `COMMAND` (DML/stored procedures).
+- **Config schema sketch**: `{ jdbcUrl, username, password, table|query, keyColumns[],
+  pollIntervalMs, commands: { <commandId>: { statement, paramOrder[] } } }`.
+- **Testing**: TCK + PostgreSQL Testcontainer (poll-diff correctness, command round-trip).
+
+### webui-plugin-rest
+
+- **Capabilities**: `QUERY`, `COMMAND`.
+- **Config schema sketch**: `{ baseUrl, auth: {type: none|basic|bearer|oauth2, ...},
+  queries: { <ref>: { path, method, params→query/body mapping, rowsPointer, keyFields[] } },
+  commands: { <commandId>: { path, method, bodyTemplate } }, timeoutMs }`.
+- **Testing**: TCK + WireMock (pagination, error mapping to `COMMAND_REJECT`, timeouts).
+
+### webui-plugin-kafka
+
+- **Capabilities**: `SUBSCRIBE` (external Kafka topics → keyed Records).
+- **Config schema sketch**: `{ bootstrap, topic, groupId?, format: json|avro,
+  keyField|keyFromRecordKey, schema: columns[] | registryUrl, startFrom: latest|earliest }`.
+- **Testing**: TCK + Kafka Testcontainer (offsets, rebalance, snapshot from compacted/replayed
+  state).
+
+### webui-plugin-simulator
+
+- **Capabilities**: `SUBSCRIBE`, `COMMAND`; the universal test source (doc 13 §Test data).
+- **Config schema sketch**: `{ seed, tables: [{id, columns[], keyCardinality, ratePerSec}],
+  scenario: [{at|every, action: burst|gap|source-down|rate, args}], commandBehavior:
+  {ackDelayMs, rejectRate} }` — deterministic by seed; rates configurable to 500k/sec for
+  load tests.
+- **Testing**: TCK + determinism tests (same seed ⇒ same stream); scenario-script unit tests.

@@ -1,0 +1,141 @@
+# Repository SPI and Audit
+
+## Module
+
+`webui-repository-spi` (interfaces; depends only on `webui-common`), `webui-repository-sql`
+(standard-SQL implementation + Flyway), `webui-audit` (audit model, `AuditSink` SPI, SQL sink).
+
+## Responsibility
+
+Persistence behind stable SPIs (ADR-0010): workspaces, settings, and metadata versions through
+repository interfaces with a vendor-neutral SQL implementation; and the audit pipeline — an
+`AuditSink` SPI with a SQL sink, asynchronous batching with bounded, observable loss (Q4), and a
+synchronous path for security-critical events
+([10-observability-and-audit](../../system/10-observability-and-audit.md)).
+
+## Public interface
+
+```java
+public interface WorkspaceRepository {
+  List<WorkspaceSummary> list(String userId);
+  Optional<Workspace> get(String userId, String workspaceId);   // owner-enforced (doc 09)
+  void put(String userId, Workspace ws);                        // upsert, optimistic version
+  void delete(String userId, String workspaceId);
+}
+
+public interface SettingsRepository {
+  SettingsBundle load(String userId, String appId);             // all scopes, one round trip
+  void put(String userId, SettingScope scope, String key, JsonNode value);  // global|app|view-type
+                                               // (panel-scope values ride the workspace viewState,
+                                               // not this repository — settings-framework.md)
+  void remove(String userId, SettingScope scope, String key);
+}
+
+public interface MetadataRepository {
+  SemVer save(String appId, SemVer version, String json, String publisher, String contentHash);
+  Optional<StoredDefinition> get(String appId, SemVer version);
+  Optional<SemVer> activeVersion(String appId);
+  boolean activate(String appId, SemVer version, SemVer expectedCurrent); // optimistic flip
+  List<VersionInfo> versions(String appId);
+}
+
+public interface AuditSink {
+  void write(List<AuditEvent> batch);          // async path, may throw on sink failure
+  void writeSync(AuditEvent event);            // security-critical path, durable on return
+}
+
+record AuditEvent(UUID id, long ts, long serverTs, String userId, String sessionId,
+                  String appId, String action, Severity severity, JsonNode detail) {}
+```
+
+## Internal design
+
+### SQL implementation (`webui-repository-sql`)
+
+Spring JDBC (`JdbcClient`, plain `jakarta` APIs — no Spring Boot dependency per the doc 12
+module rule) over **standard SQL only**: no vendor types, no upsert dialects (`MERGE` avoided;
+insert-then-update-on-conflict implemented portably via optimistic retry), JSON stored as
+`TEXT`/`CLOB` with application-side parsing. Connection pool: HikariCP; all repository calls run
+on virtual threads (request-shaped work, doc 06). Tables keyed by stable subject id (`sub`
+claim); every accessor takes `userId` and enforces ownership in the WHERE clause — cross-user
+access is structurally impossible, not just checked (doc 09 tenancy).
+
+**Flyway expand/contract discipline** (doc 11 compatibility contract): every schema change ships
+as *expand* (add nullable column/table/index; old code runs unmodified) in release N, code
+migrates in N, *contract* (drop/rename/constrain) no earlier than N+1. Migrations are
+forward-only, numbered, and reviewed against the rule by a CI check (a migration touching an
+existing column in its own release fails review tooling). Rolling upgrades therefore never need
+schema downgrade.
+
+**H2-and-PostgreSQL dual-run guarantee**: the entire repository test suite (every SPI method,
+plus concurrency tests for optimistic paths) runs against H2 (in-memory, dev/CI fast path) and
+PostgreSQL (Testcontainers) in CI; a query that works on only one fails the build. This is the
+enforcement mechanism for "standard SQL", not a style guideline.
+
+### Audit pipeline (`webui-audit`)
+
+**SQL sink schema** (doc 10): single append-only table
+`audit_event(id, ts, server_ts, user_id, session_id, app_id, action, severity, detail_json)` —
+**time-partitioned** via declarative partitioning on PostgreSQL (monthly partitions, created
+ahead by the retention job); plain table on H2 (dev scale). No updates, no deletes except
+retention; indexes on `(server_ts)`, `(user_id, server_ts)`, `(session_id)`.
+
+**Async batching path**: producers (audit ingest for `ACTION_LOG`, server-originated events)
+enqueue into a bounded MPSC buffer (default 64k events); a drainer virtual thread batches
+(≤ 500 events or 200 ms, whichever first) into multi-row inserts. **Overflow policy (Q4)**: when
+the buffer is full, events are counted into `audit.dropped{reason=overflow}` and an alert fires —
+loss is bounded and observable, never silent, and never backpressures the data path. Sink write
+failures retry with backoff while the buffer absorbs; sustained failure escalates to the
+overflow policy.
+
+**Synchronous path**: security-critical events — login/logout, auth failures, authorization
+denials, command submissions (params minus `sensitive` fields, redacted at capture per doc 09),
+metadata publishes, rate-limit violations — go through `writeSync` on the caller's virtual
+thread: single-row prepared insert, durable before the caller proceeds (the Command Router
+budgets this inside L4, command-router.md, and falls back to the async path with an alarm if the
+sink degrades past budget — the fallback event itself is audited).
+
+**Retention jobs**: scheduled (per service instance, lease-guarded so one runs): drop audit
+partitions past the retention window (policy-configurable; default 90 days per OQ8 — the
+adopting organization's compliance regime decides the final duration/immutability before
+production, doc 15), trim
+notification history (notification-service.md), and vacuum bookkeeping. H2 fallback uses
+`DELETE WHERE server_ts <` batches.
+
+**Phase 2** (doc 10): a Kafka→ClickHouse/OpenSearch sink implements the same `AuditSink`;
+the SPI's batch-of-events shape was chosen so that swap is config, not code.
+
+## Interactions
+
+Workspace/Settings Service (CRUD), Metadata Service (versioned definitions), Session Manager /
+Command Router / Metadata Service (sync audit events), Audit ingest (client `ACTION_LOG`
+enrichment then async write), retention scheduler, `webui-observability` (buffer/drop metrics).
+
+## Failure modes
+
+- Database down: sessions, streaming, and commands continue (doc 11) — workspace/settings writes
+  buffer briefly and surface "settings not saved"; async audit buffers then drop-counts;
+  sync-audit degradation follows the Command Router fallback.
+- Partition missing (job lapse): inserts route to the default partition + alert (PostgreSQL);
+  never an insert failure.
+- Optimistic conflicts (workspace concurrent save from two windows): typed conflict to the
+  client, last-writer never silently wins.
+
+## Performance notes
+
+- Q4 is the governing requirement: bounded, observable loss; `audit.dropped`, buffer depth gauge,
+  batch-size/latency timers.
+- L4 dependency: sync insert budget < 10 ms p99 — covered by the prepared single-row path and
+  measured separately (`audit.sync_write_latency`).
+- L7: workspace `get` is one row + one settings round trip; restore interactive < 3 s budget.
+- Async inserts are multi-row batches — audit volume at C1 (≈ 500 heavy users × ≤ 1 batch/s)
+  is trivial for PostgreSQL; the bound exists for pathology, not load.
+
+## Testing notes
+
+- Dual-run suite (H2 + PostgreSQL Testcontainers) over every SPI method — the portability gate.
+- Property: audit pipeline under random sink failure/latency injection — total events =
+  written + dropped (counted), no silent loss (Q4 invariant test).
+- Flyway: migration chain applied from every prior release tag's schema (expand/contract
+  verification, doc 11); concurrent optimistic-flip tests for `MetadataRepository.activate`.
+- Retention: partition-drop honors the window; never touches the active partition.

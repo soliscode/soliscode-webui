@@ -1,0 +1,30 @@
+# Build outputs
+target/
+dist/
+node_modules/
+.turbo/
+.pnpm-store/
+
+# Generated protocol sources are never committed (doc 12)
+client/packages/protocol/src/gen/
+
+# IDE
+.idea/
+*.iml
+.vscode/
+*.swp
+
+# OS
+.DS_Store
+
+# Local env
+.env
+.env.local
+
+# IDE (Eclipse/m2e)
+.project
+.classpath
+.settings/
+
+# Claude Code local settings
+.claude/

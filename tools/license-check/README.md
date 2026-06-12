@@ -1,0 +1,15 @@
+# license-check
+
+OSI allowlist enforcement (Q1, assumption A2 — docs/design/system/03-nfr-and-slos.md,
+12-monorepo-layout.md).
+
+- **Server**: `allowlist.txt` feeds `license-maven-plugin` via the `license-check` Maven
+  profile (parent POM); the CI `quality` stage runs `mvn -P license-check verify` and fails
+  on any dependency whose declared license is not on the list. Entries are `|`-separated
+  because upstream POMs name the same license inconsistently.
+- **Client**: pnpm-side enforcement (e.g. `license-checker-rseidelsohn` over the workspace)
+  is added when the first runtime dependency lands; dev-tooling-only packages are out of
+  scope for the shipped-artifact check.
+
+Copyleft (GPL/LGPL/AGPL) is not on the list by policy; adding any license requires an ADR
+note per the A2 policy.

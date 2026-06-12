@@ -1,0 +1,130 @@
+# Data Layer
+
+**Package**: `@soliscode/data`.
+
+## Responsibility
+
+The streaming-data state domain: per-panel `PanelStore`s that hold viewport rows and apply
+RecordDeltas outside React, the single per-window rAF flush scheduler, the `CommandTracker`
+command lifecycle, and series buffers for charts. This is the layer that lets the data plane
+bypass React (doc 05 layering rule) while exposing narrow bindings to renderers.
+
+## Public interface
+
+```ts
+class PanelStore {
+  constructor(channel: SubscriptionChannel, schema: ColumnSchema[]);
+  readonly totalRows: number;
+  getRow(key: RowKey): Row | undefined;
+  rowAt(viewIndex: number): Row | undefined;          // server-sorted position
+  subscribe(listener: (change: ChangeSet) => void): Unsubscribe;  // post-flush, per frame
+  bindViewport(binding: ViewportBinding): Unsubscribe; // imperative renderers (grid)
+  series(binding: SeriesBinding): SeriesBuffer;        // charts
+  status(): SubStatus;                                 // LIVE | STALE{ageMs} | GAP_RECOVERING | ERROR
+  dispose(): void;
+}
+
+interface ViewportBinding {
+  onRangeChange(first: number, last: number, total: number): void; // structure changed
+  onRowMoved(key: RowKey, from: number, to: number): void;
+  onCells(key: RowKey, changedFields: ReadonlySet<string>): void;  // patch hot path
+  onStatus(s: SubStatus): void;
+}
+
+interface ChangeSet { upserted: RowKey[]; patched: RowKey[]; deleted: RowKey[];
+                      moved: boolean; totalRows: number; freshnessTs: number; }
+
+function useViewportRows(store: PanelStore, range?: Range): Row[];  // low-rate React consumers
+
+class CommandTracker {
+  submit(ref: string, params: unknown, opts?: { timeoutMs?: number }): CommandHandle;
+}
+interface CommandHandle {
+  readonly correlation: number;
+  readonly state: CommandState; // 'sent'|'acked'|'result'|'reject'|'timeout'
+  onChange(cb: (s: CommandState, detail?: CommandDetail) => void): Unsubscribe;
+  // detail carries COMMAND_RESULT payload or COMMAND_REJECT {code, message, field_errors[]}
+}
+```
+
+## Internal design
+
+**Keyed row map.** `Map<RowKey, Row>` for the viewport + overscan only (never the full table —
+C3 rows stay server-side), plus an order array `keys: RowKey[]` indexed by position-in-viewport
+and `firstIndex` anchoring it in the server-sorted view. Rows are plain objects with a
+monotonically bumped `rev` for cheap change detection. Memory is bounded by viewport+overscan
+regardless of `total_rows` (R1).
+
+**Delta application algorithm.** `DELTA` carries server row indices (positions in the
+server-sorted view, doc 08) so the client never sorts:
+
+1. `deletes[{key}]` — remove from map; splice from order array if present.
+2. `upserts[{index, key, fields}]` — full row at a position: insert/replace in map; splice into
+   order array at `index - firstIndex` (rows pushed past the overscan edge are evicted).
+3. `patches[{index, key, changed_fields}]` — merge fields into the existing row, record the
+   changed-field set for cell-level updates; if the row is unknown (race with viewport move),
+   treat as upsert of a partial row and flag it for snapshot reconciliation.
+4. `moves[]` — relocate keys whose sort position changed within the viewport (splice old→new).
+5. Update `totalRows`, `freshnessTs`.
+
+Deltas are not applied on arrival: they append to a **pending queue**, and application happens
+inside the flush so listeners observe one coalesced `ChangeSet` per frame. Queued patches for the
+same key coalesce (union of changed fields, last value wins) — application is O(delta) and
+allocation-light. `SNAPSHOT` chunks reset the store (`GAP_RECOVERING` → swap on `done`).
+
+**rAF flush scheduler.** One `FrameScheduler` per window; PanelStores register on creation. Each
+animation frame it drains every visible panel's pending queue, applies deltas, then notifies
+listeners/bindings. Degradation: it watches Long Animation Frames (and its own flush duration);
+over budget for N consecutive frames ⇒ it partitions panels into cohorts and flushes alternate
+cohorts per frame (cadence halves per D2, input latency preserved per L3), restoring when frames
+recover. Hidden panels (background tab, collapsed group) flush at 1 Hz keep-alive only.
+
+**Subscription handle API.** `subscribe()` is the coarse path: one callback per flushed frame
+with the coalesced `ChangeSet`. `bindViewport()` is the grid's fine-grained path —
+`onCells` fires per patched row with the changed-field set so cell updaters touch only changed
+DOM. `useViewportRows()` wraps `useSyncExternalStore` with a snapshot taken at flush time,
+explicitly documented as for low-rate consumers (forms, summaries) — never the grid body.
+
+**CommandTracker lifecycle.** Allocates `correlation`, sends `COMMAND` via `ConnectionClient`,
+then drives the state machine `sent → acked → result | reject | timeout`. A client-side timer
+(command `timeoutMs` from metadata + RTT margin) covers a lost `COMMAND_TIMEOUT`; reconnect while
+in-flight ⇒ `timeout` with `detail.reason='disconnected'` (commands are never auto-retried —
+idempotency is the application's call). Handles are observable by React for inline status (L5)
+and feed the notification store on reject/timeout.
+
+**Series buffers.** Per chart series: a ring buffer of `(ts, value)` appended from deltas or
+queries, capped by history depth from view config. When `length > panelWidthBudget` (≈ 2× pixel
+width), LTTB downsampling produces a render array; raw retention is separate from render output
+so zoom can re-downsample from raw. The chart wrapper consumes `SeriesBuffer.renderData()` at
+flush time (see [charts](charts.md)).
+
+## Interactions
+
+- **Upstream**: `SubscriptionChannel` from [connection](connection.md) — `SNAPSHOT`, `DELTA`,
+  `TABLE_STATUS`, status; `COMMAND_*` for CommandTracker; `SUBSCRIBE_UPDATE`/`VIEWPORT` sent on
+  sort/filter/expand/scroll changes requested by panels.
+- **Downstream**: [grid](grid.md) via `ViewportBinding`, [charts](charts.md) via `SeriesBuffer`,
+  [forms-engine](forms-engine.md) via `CommandTracker`, panel status strips via `status()`.
+
+## Failure modes
+
+- `RESUMED{GAP}` / `D4` overflow: store enters `GAP_RECOVERING`, keeps stale rows rendered,
+  swaps atomically on snapshot completion — silent staleness is a defect (L9 note).
+- Patch for unknown key: reconcile-via-snapshot flag, never a throw on the hot path.
+- Scheduler starvation (pathological panel count): cohort skipping bounds per-frame work; cadence
+  floor ≥ 5/s per L6 peak, panels never freeze.
+- Command ack never arrives: client timer guarantees terminal state; surfaced inline + notification.
+
+## Performance notes
+
+L3 (no React on hot path; flush work bounded per frame), L6/D2 (cohort degradation), L1 (rAF
+render share of the 25 ms budget; measured via `client.apply_latency`, `client.freshness`),
+R1 (viewport-bounded memory), R2 (O(delta) apply, coalesced queues, idle panels near 0%).
+
+## Testing notes
+
+PanelStore is pure TS: property-based tests assert map+order-array equivalence to a reference
+model under random delta streams (including index races and moves). Scheduler tested with a fake
+rAF clock, asserting cohort-skip behavior and recovery. CommandTracker against scripted frame
+sequences (ack-only, reject with field_errors, lost timeout, mid-flight disconnect). LTTB output
+checked against the reference implementation. Benchmarks in `dev-harness` gate apply latency.

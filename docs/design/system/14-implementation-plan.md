@@ -1,0 +1,113 @@
+# 14 — Implementation Plan
+
+Sequenced for a solo developer driving AI-assisted implementation (A10): vertical slices that
+keep the system demonstrable at every milestone, with executable acceptance criteria (the test
+suites of doc 13 grow alongside). No calendar estimates; order and dependencies only.
+Milestones M0–M8; each lists tasks with acceptance criteria (AC).
+
+## M0 — Repo and walking skeleton
+
+1. Monorepo scaffold per doc 12 (parent POM, pnpm workspaces, turbo, CI skeleton, license
+   check). **AC**: `mvn verify` and `pnpm build` green in CI from a clean clone.
+2. Protocol bootstrap: `swp.proto` (HELLO/WELCOME/PING/PONG/ERROR only), buf codegen wired into
+   both builds. **AC**: codec round-trip tests pass in Java and TS from the same test vectors.
+3. Walking skeleton: `webui-monolith-app` accepts a WebSocket, completes HELLO/WELCOME (auth
+   stubbed), heartbeats; minimal web page connects via SharedWorker and shows connection state.
+   **AC**: Playwright test connects two windows sharing one socket.
+
+## M1 — Data path vertical slice (the riskiest path, first)
+
+4. Record model + in-proc transport + simulator plugin (subscribe capability). **AC**: transport
+   contract suite passes on in-proc.
+5. View engine v1: materialized source table, client filter, sort, viewport windowing (no
+   virtual tables yet). **AC**: property tests (view = batch recompute) pass.
+6. Conflation scheduler + priority lanes + bounded writer. **AC**: property test "latest value
+   per key always delivered"; lane preemption test (ack beats full data queue).
+7. Protocol: SUBSCRIBE/SNAPSHOT/DELTA/VIEWPORT/UNSUBSCRIBE/TABLE_STATUS. Client: connection
+   layer + PanelStore + rAF flush.
+8. Grid v1: virtualized read-only grid, imperative cell updates, change flashing, server sort.
+   **AC**: dev-harness page renders simulator table at 10k rows / 5k updates/sec with stable
+   60 fps scroll and < 25% core CPU (R2 spot check, measured in Playwright/CDP).
+
+**Milestone gate**: spike-validation of the architecture — measured freshness through the
+monolith path < 50 ms p95 at 50k/sec simulator rate (leaves budget for bus + scale per doc 03).
+
+## M2 — Sessions, resume, security
+
+9. OIDC integration (Keycloak compose service), token validation, TOKEN_REFRESH, login/logout
+   UX, SharedWorker token custody. **AC**: security integration suite (login/refresh/expiry).
+10. Session manager: resume buffers, RESUME/RESUMED/GAP, client re-snapshot flow, stale
+    indicators. **AC**: kill-and-resume E2E < 1 s (L9); buffer-overflow gap test.
+11. RBAC: roles from claims, requiredRoles enforcement on subscribe. Rate/resource limits.
+    **AC**: authz matrix test green.
+
+## M3 — Metadata and app shell
+
+12. Metadata model + JSON Schema + validation (refs, types, CEL type-check); MetadataRepository;
+    METADATA_GET/METADATA. **AC**: invalid-definition corpus rejected with precise errors.
+13. App shell: load definition, menus, view catalog, open table views in Dockview panels;
+    workspace save/restore (WS_* messages, repository). **AC**: L7/L8 measured on example
+    workspace; Playwright workspace round-trip.
+14. METADATA_UPDATE push + live adoption of additive changes. **AC**: publish new view → appears
+    in running client's menu without reload.
+
+## M4 — Two-tier and virtual tables
+
+15. Kafka transport implementation; adapter app + plugin host; sequence/gap detection across the
+    bus; snapshot service. **AC**: transport contract suite passes on Kafka; adapter kill-over
+    test shows stale→recover.
+16. Virtual tables: filter/project/derive/join/aggregate operators, runtime instantiation from
+    metadata, sharing + refcounting. **AC**: operator property tests; position-summary example
+    (doc 07) live end-to-end.
+17. SQL, REST, Kafka-consumer plugins via TCK. **AC**: TCK + per-plugin Testcontainers suites.
+
+## M5 — Commands, forms, notifications
+
+18. Command router + lifecycle + idempotency + audit; COMMAND/ACK/RESULT/REJECT/TIMEOUT;
+    simulator command capability. **AC**: L4/L5 measured in monolith; timeout and unknown-outcome
+    paths tested.
+19. Forms engine from command/params metadata; command tracker UX (inline lifecycle states).
+    **AC**: order-entry Playwright flow with reject (field errors) and fill.
+20. Notifications + sounds + notification panel; NOTIFICATION fan-out service. **AC**: toast
+    rate-limit/overflow grouping test; sound mapping settings test.
+
+## M6 — Component completeness
+
+21. Grid v2: editing, column groups, hierarchical rows (server tree + SUBSCRIBE_UPDATE expand),
+    search, user filters, column persistence in view state.
+22. Charts: ECharts wrapper with streaming buffers + downsampling; line/bar/area/candlestick;
+    chart view metadata binding.
+23. Theming (color × density axes, AntD bridge) + settings framework (registry, cascade, global
+    dialog, panel menus). **AC**: Playwright visual matrix; settings cascade unit tests.
+24. Client telemetry + ACTION_LOG audit capture; audit SQL sink; observability dashboards and
+    alert rules checked into `deploy/observability`. **AC**: SLO dashboard shows live data from a
+    load-model smoke run.
+
+## M7 — Example app and SLO validation
+
+25. Market app: metadata definition (watchlist, blotter with hierarchy, chart, order entry),
+    simulator scenario configs. **AC**: full Playwright functional suite on the example app.
+26. Load generator scenarios (doc 13 load model); staging compose deployment; nightly perf
+    pipeline with SLO assertions. **AC**: all doc-03 SLOs pass on the standard run, including
+    overload degradation phases (D1–D4).
+27. Rolling-upgrade drill: scripted drain/upgrade under load. **AC**: O1 demonstrated; cross-
+    version protocol matrix green.
+
+## M8 — Release 1.0
+
+28. Hardening: fuzzing pass, ZAP baseline, dependency/license audit clean, soak run.
+29. Docs: operator guide, plugin-author guide, application-author (metadata) guide.
+30. Release pipeline: images, charts, artifacts, tagged v1.0.0. **AC**: MVP acceptance gate
+    (doc 02) signed off.
+
+## Cross-cutting working rules
+
+- Every milestone keeps `webui-monolith-app` + dev-harness demonstrable; broken-main is not
+  acceptable (solo + agents depend on fast verification).
+- SLO-relevant code lands with its measurement (metric + perf assertion) in the same change.
+- ADR for any deviation from this design before implementing the deviation.
+
+## Phase 2/3 backlog
+
+Tracked in GitLab issues after v1.0 (doc 02): Monaco editors, more plugins and chart types,
+admin UI, ClickHouse audit sink, Electron/OpenFin containers, view-plugin SDK, entitlements.

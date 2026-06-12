@@ -1,0 +1,129 @@
+# Grid
+
+**Package**: `@soliscode/components` (export `SolisGrid`).
+
+## Responsibility
+
+The framework's table panel type: a custom high-rate grid that renders server-sorted viewports
+from a `PanelStore`, updating cells imperatively outside React. React (with TanStack Table's
+headless model) owns structure — columns, header, grouping, editing chrome; the data plane owns
+cell text, flashes, and row recycling. Implements the `table` panelType from view metadata.
+
+## Public interface
+
+```ts
+interface SolisGridProps extends PanelHostProps {        // see layout-manager.md
+  store: PanelStore;
+  config: TableViewConfig;                               // doc 07 view config block
+}
+// View-state schema (persisted in Workspace):
+interface GridViewState { columnOrder: string[]; columnWidths: Record<string, number>;
+  pinned: Record<string, 'left'|'right'>; hidden: string[];
+  sort: SortSpec[]; userFilter?: FilterSpec; expandedKeys: RowKey[]; }
+// Extension points:
+registerCellRenderer(type: string, r: CellRendererFactory): void;   // returns CellUpdater
+registerCellEditor(type: string, e: CellEditorFactory): void;
+type CellUpdater = (el: HTMLElement, row: Row, changed: ReadonlySet<string>) => void;
+```
+
+## Internal design
+
+**TanStack Table (headless).** Column defs are built from view config (`columns`,
+`columnGroups`, formats, `editable`). The table instance runs with `manualSorting`,
+`manualFiltering`, `manualPagination` — sort/filter are *server* concerns: header interactions
+mutate `GridViewState` and emit `SUBSCRIBE_UPDATE`; TanStack supplies only the column model
+(order, sizing, visibility, pinning, header groups) and header rendering state. No row models
+are materialized in TanStack — rows never enter React.
+
+**TanStack Virtual.** The row virtualizer runs over `store.totalRows` with fixed row height from
+the density token (`--sc-row-height`). Scroll → virtualizer range → `store` viewport request →
+`VIEWPORT {first,last}` (coalesced in the connection layer). Overscan matches the subscription's
+`overscan` so scrolling within it renders instantly from local rows; beyond it, pooled rows show
+a skeleton state until the next `SNAPSHOT`/`DELTA` fills them.
+
+**DOM structure and row pooling.**
+
+```
+div.sc-grid (role=grid, aria-rowcount, aria-colcount)
+├─ div.sc-grid-header (React: header groups, sort indicators, resize/drag handles)
+└─ div.sc-grid-body (overflow scroll; height = totalRows × rowHeight)
+   └─ div.sc-row × poolSize (position:absolute; translateY; role=row)
+      └─ div.sc-cell × visibleColumns (role=gridcell)
+```
+
+Row elements are **pooled**: `poolSize = visibleRows + 2×overscanRows`. Scroll/add/remove/move
+never creates or destroys row DOM — a row element is re-bound to a new `(viewIndex, rowKey)` by
+rewriting its transform and cell contents. Cells write via `textContent` only (XSS posture,
+doc 09). Pinned columns render in separate left/right body strips sharing the row pool index.
+
+**Imperative cell updater registry.** On row bind, each cell registers its `CellUpdater` in a
+registry keyed by `(rowKey, columnId)` (a `Map<RowKey, Map<columnId, CellUpdater>>`), and
+deregisters on re-bind. The grid's `ViewportBinding.onCells(key, changedFields)` callback looks
+up only the changed cells and invokes their updaters — per-delta cost is proportional to changed
+cells, independent of grid size.
+
+**Change flash.** Updaters that detect a value change (and `flashOnChange` in config) push the
+cell element into a per-frame flash batch; after DOM writes, the batch applies `.sc-flash-up` /
+`.sc-flash-down` classes in one pass, and a single shared timer (per grid, `flashDurationMs`
+setting) removes expired classes in batches — no per-cell timers, no style thrash.
+
+**Column features.** Resize (header drag, double-click autofit), reorder (header drag with drop
+indicator), pin left/right, header groups from `columnGroups`, show/hide via the panel header
+menu. All mutate `GridViewState` (persisted via the workspace) and re-render the header through
+React; body cells re-bind on the next frame.
+
+**Editing flow.** Double-click/Enter on an `editable` column opens the registered cell editor
+(anchored overlay). Commit: client-side validation from the bound command's param schema
+(mirroring server rules, see [forms-engine](forms-engine.md)) → `CommandTracker.submit()` → cell
+enters `.sc-pending` (old value shown struck-through or spinner per config). `result` clears
+pending (the authoritative value arrives as a DELTA); `reject`/`timeout` restores the value,
+applies `.sc-rejected`, and shows the message inline (tooltip + status strip) and in the
+notification panel — never toast-only (doc 05 error handling).
+
+**Hierarchical rows.** Server-flattened tree (`hierarchy.parentKey` in config): rows carry
+`depth` and `expanded` fields; the depth cell indents and renders a caret. Toggle →
+`SUBSCRIBE_UPDATE {hierarchyExpand}` — the server re-flattens; the grid treats the result as
+ordinary index-addressed deltas. `expandedKeys` persists in view state.
+
+**Selection and keyboard.** Single/range/multi row selection (click, Shift/Ctrl, drag);
+selection is keyed by `rowKey`, surviving moves. Roving tabindex with one focused cell:
+arrows/PageUp/PageDown/Home/End navigate (scrolling the virtualizer), Enter edits, Space selects,
+Ctrl+C copies selection as TSV, type-ahead jumps within the sort column. Focus is preserved
+across row re-binds by `rowKey`, not element identity.
+
+**Accessibility (Q5).** `role=grid` with `aria-rowcount`/`aria-rowindex` reflecting virtual
+positions; full keyboard operability of grid, header menus, and editors is MVP; WCAG 2.1 AA
+contrast comes from theme tokens. Full screen-reader support for streaming cells is best-effort
+(per Q5, not MVP-gating): `aria-live` is **off** for the body (update rates make it useless);
+a focused-cell live region announces the focused cell's value on change as the pragmatic middle.
+
+## Interactions
+
+- [data-layer](data-layer.md): `ViewportBinding`, `CommandTracker`, status strip from `status()`.
+- [connection](connection.md) (indirect): `SUBSCRIBE_UPDATE`, `VIEWPORT` from state changes.
+- [settings-framework](settings-framework.md): `flashDurationMs` etc. via the settings accessor.
+- [theme-engine](theme-engine.md): row height, paddings, flash colors from CSS custom properties.
+- [layout-manager](layout-manager.md): mounted via the panel host contract; view-state get/set.
+
+## Failure modes
+
+- `SUBSCRIBE_REJECT` / `TABLE_STATUS ERROR`: error state in the status strip with retry.
+- Stale/gap: dimmed overlay + age badge from store status; rows stay rendered (L9).
+- Editor commit reject: value restored, inline reason, audit via ACTION_LOG.
+- Pool exhaustion (window resize bigger): pool grows monotonically to the new max; never shrinks
+  mid-session (avoids churn).
+
+## Performance notes
+
+L3/R2: zero React reconciliation per delta; changed-cell-only writes; pooled rows; one flash
+batch and one class-removal timer per grid. L6: cadence inherited from the store's scheduler
+(cohort skipping under load, D2). L1/L2: render share of freshness budget measured by
+`client.freshness` probe rows. Budget: 25k changed cells/s sustained on a reference machine with
+< 50% of one core (R2 headroom verified in `dev-harness` benchmarks).
+
+## Testing notes
+
+Vitest + jsdom for the column model, registry bookkeeping, selection, and keyboard map; pooling
+and flash logic unit-tested with a fake flush clock. Playwright in `dev-harness`: scroll-storm
+viewport coalescing, edit→reject flow, hierarchy expand, axe-core contrast/keyboard audits (Q5).
+Perf suite drives a simulator subscription at C5 rates and asserts long-frame counts (doc 13).

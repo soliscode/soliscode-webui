@@ -1,0 +1,48 @@
+# Architecture Decision Records
+
+ADRs record the major design decisions for SolisCode WebUI, the forces behind them, the
+alternatives considered, and their consequences. They are referenced throughout the system
+documents in [`../system/`](../system/) — the decision table in
+[01-executive-summary](../system/01-executive-summary.md) is the master cross-reference.
+
+## Index
+
+| ADR | Title | Status |
+|------|-------|--------|
+| [ADR-0001](adr-0001-deployment-portability.md) | Deployment portability: portable containers, K8s as reference only | Accepted |
+| [ADR-0002](adr-0002-two-tier-topology-with-monolith-mode.md) | Two-tier topology with monolith mode | Accepted |
+| [ADR-0003](adr-0003-pluggable-transport-kafka-default.md) | Pluggable transport SPI with Kafka as production default | Accepted |
+| [ADR-0004](adr-0004-protobuf-default-wire-format.md) | Protobuf default wire format, JSON negotiable | Accepted |
+| [ADR-0005](adr-0005-sharedworker-connection-sharing.md) | SharedWorker-based connection sharing across windows | Accepted |
+| [ADR-0006](adr-0006-custom-grid-on-tanstack.md) | Custom grid on TanStack Table + TanStack Virtual | Accepted |
+| [ADR-0007](adr-0007-apache-echarts.md) | Apache ECharts behind a thin streaming wrapper | Accepted |
+| [ADR-0008](adr-0008-dockview-layout.md) | Dockview for docking layout | Accepted |
+| [ADR-0009](adr-0009-unified-datasource-plugin-spi.md) | Unified capability-based data-source plugin SPI | Accepted |
+| [ADR-0010](adr-0010-pluggable-repositories-standard-sql.md) | Pluggable repositories on standard SQL; separate audit sink | Accepted |
+| [ADR-0011](adr-0011-oidc-keycloak-rbac.md) | OIDC authentication (Keycloak default) with resource-level RBAC | Accepted |
+| [ADR-0012](adr-0012-java25-spring-boot4-server-stack.md) | Java 25 + Spring Boot 4 server stack | Accepted |
+| [ADR-0013](adr-0013-react-typescript-client-stack.md) | React 19 + TypeScript client stack | Accepted |
+| [ADR-0014](adr-0014-keyed-conflation-priority-lanes.md) | Keyed last-value conflation with priority lanes | Accepted |
+| [ADR-0015](adr-0015-versioning-and-compatibility.md) | Versioning and compatibility rules | Accepted |
+
+## Format
+
+Each ADR follows the same structure:
+
+- **Title** — `ADR-NNNN — <decision>`, numbered in the order decisions were taken.
+- **Status / Date** — `Proposed`, `Accepted`, `Superseded by ADR-XXXX`, or `Deprecated`,
+  with the date of the last status change.
+- **Context** — the forces: requirements, constraints, and assumptions driving the decision.
+  References SLO ids (`L1`, `C4`, `D1`, `O1`, `R1`, `Q1` from
+  [03-nfr-and-slos](../system/03-nfr-and-slos.md)) and assumption ids (`A2`, `A4` from
+  [01-executive-summary](../system/01-executive-summary.md)) where relevant.
+- **Decision** — what was decided, crisply, in the present tense.
+- **Alternatives considered** — each serious alternative and why it was rejected.
+- **Consequences** — positive, negative, and follow-up obligations the decision creates.
+
+Conventions: one decision per ADR; ADRs are immutable once Accepted — a change of direction is a
+new ADR that supersedes the old one. All libraries referenced must carry OSI-approved licenses
+(assumption A2, NFR Q1); license names are stated where a choice was license-sensitive. The
+canonical vocabulary from [../README.md](../README.md) (Client, UI Server, Adapter Server,
+Internal Bus, SWP, Record, Table, View, Panel, Workspace, Application Definition) is used
+throughout.

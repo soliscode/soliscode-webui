@@ -1,0 +1,180 @@
+# Data-Source Plugin SPI
+
+## Module
+
+`webui-datasource-spi` (depends only on `webui-common` per the doc 12 module rule; also ships
+the plugin TCK as a reusable test kit).
+
+## Responsibility
+
+Defines the unified, capability-based contract (ADR-0009) between the framework and data-source
+plugins: one interface family covering streaming subscribe, on-demand query, and command
+execution, plus the context services plugins use instead of owning infrastructure. Everything an
+adapter can host — JDBC, REST, Kafka, simulator, and third-party plugins — implements exactly
+this SPI ([06-backend-architecture](../../system/06-backend-architecture.md), plugin SPI).
+
+## Public interface
+
+```java
+public interface DataSourcePlugin {
+  PluginDescriptor descriptor();
+  void init(PluginContext ctx);                 // before start; ctx is valid until stop returns
+  void start();
+  void stop();                                  // idempotent; bounded time, host enforces deadline
+  HealthStatus health();                        // cheap, non-blocking; host polls
+
+  // capability: SUBSCRIBE
+  default Subscription subscribe(TableSpec table, SubscriptionListener l) { throw unsupported(); }
+  default SnapshotResult snapshot(TableSpec table, SnapshotRequest req)   { throw unsupported(); }
+  // capability: QUERY
+  default QueryCursor query(QuerySpec spec)                               { throw unsupported(); }
+  // capability: COMMAND
+  default void execute(CommandRequest cmd, CommandCallback cb)            { throw unsupported(); }
+}
+
+record PluginDescriptor(String pluginId,            // e.g. "soliscode.kafka-consumer"
+                        Version pluginVersion,
+                        Version spiVersion,         // SPI it was compiled against
+                        Set<Capability> capabilities,   // SUBSCRIBE, QUERY, COMMAND
+                        JsonSchema configSchema) {}     // validates dataSource.config (doc 07)
+
+public interface PluginContext {                    // one per source instance
+  String sourceId();
+  Config config();                                  // typed accessors; already schema-validated,
+                                                    // ${...} placeholders resolved (doc 07)
+  MeterRegistry metrics();                          // namespaced: plugin.<pluginId>.<sourceId>.*
+  Logger logger();                                  // SLF4J, correlation fields pre-bound
+  Scheduler scheduler();                            // the ONLY way to run work (below)
+  void raiseNotification(NotificationEvent e);      // → Notification Service (entitlement-checked there)
+  void tableStatus(String tableId, TableStatus s);  // LIVE | STALE | ERROR, propagated to clients
+}
+
+public interface Scheduler {                        // virtual-thread backed, host-owned
+  void execute(Runnable task);
+  ScheduledHandle scheduleAtFixedRate(Runnable task, Duration initial, Duration period);
+  ScheduledHandle schedule(Runnable task, Duration delay);
+}
+
+record TableSpec(String tableId, List<String> keyColumns, TableSchema schema,
+                 Map<String,String> sourceOptions) {}   // from metadata table definition
+
+public interface SubscriptionListener {            // plugin → host; host assigns seq downstream
+  void onRecord(RecordKey key, FieldMap fields);   // upsert (full row)
+  void onPatch(RecordKey key, FieldMap changed);   // changed fields only
+  void onDelete(RecordKey key);
+  void onClear();                                  // table reset; host triggers re-snapshot flow
+}
+public interface Subscription extends AutoCloseable { void close(); }
+
+record SnapshotRequest(Optional<FilterExpr> filter, int maxRows) {}
+public interface SnapshotResult extends AutoCloseable {
+  TableSchema schema();
+  Iterator<Map.Entry<RecordKey, FieldMap>> rows();  // streamed; host chunks toward the bus
+  boolean truncated();
+}
+
+record QuerySpec(String queryRef, FieldMap params, int pageSize) {}
+public interface QueryCursor extends AutoCloseable {
+  TableSchema schema();
+  List<FieldMap> nextPage();                        // empty = done; bounded by pageSize
+  void cancel();                                    // must be safe from any thread
+}
+
+record CommandRequest(String commandId, UUID routeId, FieldMap params,
+                      Map<String,String> traceContext, Duration timeout) {}
+public interface CommandCallback {                  // exactly one terminal call
+  void ack();                                       // optional, before terminal
+  void result(FieldMap payload);
+  void reject(String code, String message, List<FieldError> fieldErrors);
+}
+
+record HealthStatus(State state, String detail) { enum State { UP, DEGRADED, DOWN } }
+```
+
+## Internal design (contract semantics)
+
+**Capability declaration.** `descriptor().capabilities()` is the truth; the host never invokes
+an undeclared capability, and metadata referencing one (e.g. a command targeting a
+subscribe-only source) is rejected at publish time. Default methods throw, so partial plugins
+stay small.
+
+**Config schema declaration.** The descriptor's JSON Schema validates each `dataSource.config`
+block before instantiation; secrets arrive already resolved from environment placeholders —
+plugins never see `${...}` syntax and must not log config values marked `secret` in the schema
+(the `Config` accessor returns redacting `toString`s).
+
+**Snapshot consistency.** A `snapshot()` result must reflect at least every record the plugin
+has already delivered to its `SubscriptionListener` (read-your-own-emits relative to the live
+stream — e.g. a JDBC plugin must not snapshot from a replica lagging its own change feed). The
+host captures the per-partition high-water `seq` before invoking `snapshot()` and reconciles by
+replaying deltas above it (plugin-host.md), so `SnapshotResult` itself carries no sequence
+numbers — seq assignment is host-owned. The TCK's reconciliation oracle (below) asserts this
+contract.
+
+**Threading contract.** Plugins create **no raw threads, executors, or timers** — all work runs
+via `ctx.scheduler()` (virtual threads, host-owned, instrumented, and drainable at `stop`).
+Listener/callback rules: `SubscriptionListener` may be invoked from any scheduler task but calls
+for the *same key* must not be concurrent (per-key ordering is the plugin's obligation; the host
+serializes downstream anyway but relies on call order for seq assignment). `CommandCallback` is
+thread-safe and idempotence-guarded by the host (second terminal call is logged + ignored).
+`health()` and `stop()` may be called concurrently with anything.
+
+**Error containment.** Exceptions thrown from any SPI method or escaping a scheduler task are
+caught by the host: counted, logged with plugin/source tags, and mapped — subscribe-path errors
+flip table status toward `STALE`/`ERROR`; command-path errors become `reject(INTERNAL)`;
+repeated failures trigger the supervision restart policy (plugin-host.md). A plugin can degrade
+its sources; it can never take down the adapter (classloader isolation is fault containment, not
+a security sandbox — plugins are operator-installed, trusted artifacts per doc 09).
+
+**SPI versioning.** The SPI carries its own semantic version, declared in the plugin jar
+manifest (`SolisCode-SPI-Version`, doc 12) and in the descriptor. Host policy: a plugin built
+against SPI `major.minor` loads on any host with the same major and `>=` minor. Additive
+evolution uses default methods and new optional record components; breaking changes bump the
+major and ship with one dual-support release cycle (ADR-0015 pattern).
+
+## Plugin TCK (outline)
+
+A reusable JUnit 5 kit (`webui-datasource-spi` test-jar) every plugin module runs (doc 12):
+
+1. **Descriptor**: id format, capabilities non-empty, config schema valid + rejects bad config.
+2. **Lifecycle**: init→start→stop idempotence; stop within deadline; no scheduler leaks; no raw
+   threads created (asserted via thread-factory interception).
+3. **Subscribe** (if declared): listener call ordering per key; snapshot ⊕ subsequent deltas
+   converge to the same state as a late snapshot (the reconciliation oracle); `onClear` behavior.
+4. **Query** (if declared): paging exhaustion, page-size bound, cancel mid-stream releases
+   resources.
+5. **Command** (if declared): exactly-one-terminal property under concurrent completion attempts;
+   timeout honored; fieldErrors mapping.
+6. **Containment**: a listener that throws does not break subsequent deliveries; health reflects
+   induced backend failure.
+
+The TCK runs against the in-proc transport in monolith wiring, so passing it means the plugin
+behaves identically in production two-tier mode.
+
+## Interactions
+
+Plugin Host (lifecycle, supervision, scheduler provision, seq assignment, throttle —
+plugin-host.md), Metadata Service (source/table/command definitions referencing plugins),
+Notification Service (`raiseNotification`), Transport SPI (indirectly — plugins never touch the
+bus).
+
+## Failure modes
+
+Covered by containment above; the SPI's own failure design is "plugins fail loudly into the
+host, never quietly into the data" — a plugin cannot emit a record the host doesn't sequence,
+and cannot complete a command twice.
+
+## Performance notes
+
+- Adapter ingest budget (L1: 10 ms adapter hop) means `onRecord` must be cheap on the plugin
+  side; heavy normalization belongs in scheduler tasks before emit, and helper codecs in this
+  module (FieldMap builders, JSON/Avro converters per doc 06 multi-format note) are
+  allocation-conscious.
+- C4: per-source inbound throttling is host-side; plugins should still honor `sourceOptions`
+  hints to avoid producing work the throttle discards.
+
+## Testing notes
+
+The TCK *is* the testing strategy for implementors; the SPI module itself tests the TCK against
+reference good/bad plugin doubles (a conformant fake and a deliberately misbehaving one), plus
+version-compatibility loading tests (manifest matrix).

@@ -1,0 +1,159 @@
+# 08 — SWP: The Client/Server Protocol
+
+## Transport and negotiation
+
+- **Transport**: one WebSocket per client session over TLS (`wss://`). The client offers
+  subprotocols `swp.v1.proto` (Protobuf, default) and `swp.v1.json`; the server selects one —
+  this is the format negotiation. JSON is primarily for development/debugging and simple clients;
+  both encodings carry the same logical messages.
+- **Auxiliary socket** (optional, off by default): a session may open one extra data-only socket
+  (subprotocol `swp.v1.proto.data` — a plain token, since `;` is not legal in
+  `Sec-WebSocket-Protocol` values) so bulk data and command/control traffic don't share a TCP
+  stream; enabled by server policy when justified by measurements (OQ1). Same session, same
+  resume semantics — ADR-0005's "single connection" means a single session owner (the
+  SharedWorker), which also owns this socket when enabled.
+- Compression: `permessage-deflate` negotiated per connection; disabled for small frames.
+
+## Frame envelope
+
+Protobuf definitions live in the `protocol/swp/` tree — package `soliscode.swp.v1`, split into
+files by message group with the envelope in `frame.proto` (single source, layout in
+[modules/protocol.md](../modules/protocol.md)); TypeScript and Java are generated via Buf.
+Every message is a `Frame`:
+
+```protobuf
+message Frame {
+  uint64 seq        = 1;  // per-direction monotonic across the session (survives resume)
+  MsgType type      = 2;
+  uint32 sub_id     = 3;  // subscription/query/command stream id (0 = session scope)
+  uint64 correlation= 4;  // request/response correlation (client-assigned)
+  bytes  payload    = 5;  // type-specific message
+}
+```
+
+`sub_id` is a client-assigned small integer identifying a subscription, query, or command stream;
+it keeps data frames compact (no string ids on the hot path).
+
+The JSON encoding (`swp.v1.json`) is a **custom envelope**, not the standard Protobuf↔JSON
+mapping (which would base64-encode the `bytes` payload): the same `Frame` fields, with `payload`
+carried as the type-specific message rendered as a JSON object — as in the examples below.
+Canonical field names and forms for both encodings are pinned by the shared codec vector suite
+([modules/protocol.md](../modules/protocol.md)), so the two codecs cannot drift.
+
+## Message catalog
+
+### Session control
+
+| Type | Direction | Purpose |
+|------|-----------|---------|
+| `HELLO` | C→S | First frame: protocol version, access token, client info, resume token (optional), capabilities (max cadence, transferable formats) |
+| `WELCOME` | S→C | Session id + resume token, negotiated parameters, server time, heartbeat interval |
+| `RESUME` | C→S | Not a standalone frame — the `resume` field of `HELLO`: session token + last processed server `seq` per active `sub_id` |
+| `RESUMED` | S→C | Per-subscription verdict: `CONTINUOUS` (replay follows) or `GAP` (re-subscribe needed) |
+| `TOKEN_REFRESH` | C→S | New access token before expiry (doc 09) |
+| `PING` / `PONG` | both | Heartbeat with timestamps (RTT + freshness measurement); missed heartbeats ⇒ disconnect detection |
+| `BYE` | both | Graceful close with reason (incl. `DRAINING` for rolling upgrades, doc 11) |
+| `ERROR` | S→C | Session-scoped error with code + human message |
+
+### Subscriptions (streaming)
+
+| Type | Direction | Purpose |
+|------|-----------|---------|
+| `SUBSCRIBE` | C→S | `{sub_id, view_ref or table_ref, filter, sort[], viewport{first,last,overscan}, hierarchyExpand[], cadence_ms}` |
+| `SUBSCRIBED` | S→C | Confirms: schema (column ids/types), `total_rows`, initial flags |
+| `SUBSCRIBE_REJECT` | S→C | Code: `UNAUTHORIZED`, `UNKNOWN_TABLE`, `LIMIT_EXCEEDED`, `INVALID_FILTER` |
+| `SUBSCRIBE_UPDATE` | C→S | Change filter/sort/expand without teardown |
+| `VIEWPORT` | C→S | Scroll: new window `{first,last}` |
+| `SNAPSHOT` | S→C | Chunked viewport rows: `{chunk_seq, rows[], done}` — priority above deltas |
+| `DELTA` | S→C | Conflated batch: `{upserts[{index,key,fields}], patches[{index,key,changed_fields}], deletes[{index,key}], moves[], total_rows, freshness_ts}` |
+| `TABLE_STATUS` | S→C | Source health: `LIVE | STALE | ERROR` with detail — drives panel staleness UX |
+| `UNSUBSCRIBE` | C→S | Teardown |
+
+Row indices in `DELTA` are positions in the server-sorted view, so the client performs no
+sorting; `moves` relocate rows whose sort key changed within the viewport.
+
+### Queries (on-demand)
+
+`QUERY {sub_id, query_ref|table_ref, params, page_size}` → `QUERY_RESULT {chunk_seq, rows, done,
+total?}` (chunked) | `QUERY_ERROR` ; `QUERY_CANCEL` from client. Bounded page size; no conflation.
+
+### Commands
+
+`COMMAND {sub_id, command_ref, correlation, params}` →
+`COMMAND_ACK {correlation, server_ts}` → `COMMAND_RESULT {correlation, payload}` |
+`COMMAND_REJECT {correlation, code, message, field_errors[]}` | `COMMAND_TIMEOUT {correlation}`.
+Commands ride the highest-priority lane (D1); `field_errors` map to form fields.
+
+### Metadata, notifications, audit, workspace
+
+| Type | Direction | Purpose |
+|------|-----------|---------|
+| `METADATA_GET` / `METADATA` | C→S / S→C | Fetch Application Definition (by id, version optional); ETag-style caching |
+| `METADATA_UPDATE` | S→C | Push: new active version summary + diff hints |
+| `NOTIFICATION` | S→C | `{id, severity, title, body, event_class, ts, actions[]}` |
+| `ACTION_LOG` | C→S | Batched user-action audit events (doc 10); lowest priority lane |
+| `CLIENT_METRICS` | C→S | Batched client telemetry |
+| `WS_GET/WS_PUT/WS_LIST/...` | C→S | Workspace + settings CRUD (request/response via `correlation`) |
+
+## Example exchange (JSON encoding)
+
+```json
+// C→S
+{ "seq": 1, "type": "HELLO", "payload": { "proto": "1.0", "token": "eyJ...",
+  "resume": null, "client": { "app": "market-app", "ver": "1.4.0" } } }
+{ "seq": 2, "type": "SUBSCRIBE", "subId": 7, "payload": {
+  "viewRef": "view.watchlist", "filter": null,
+  "sort": [{ "column": "symbol", "dir": "asc" }],
+  "viewport": { "first": 0, "last": 49, "overscan": 10 }, "cadenceMs": 100 } }
+
+// S→C
+{ "seq": 1, "type": "WELCOME", "payload": { "session": "s-9f2", "resumeToken": "r-...",
+  "heartbeatMs": 5000, "serverTs": 1765532000123 } }
+{ "seq": 2, "type": "SUBSCRIBED", "subId": 7, "payload": { "totalRows": 3120,
+  "schema": [{ "id": "symbol", "type": "string" }, { "id": "bid", "type": "decimal" }] } }
+{ "seq": 3, "type": "SNAPSHOT", "subId": 7, "payload": { "chunkSeq": 0, "done": true,
+  "rows": [{ "index": 0, "key": "AAPL", "fields": { "symbol": "AAPL", "bid": "187.42" } }] } }
+{ "seq": 4, "type": "DELTA", "subId": 7, "payload": {
+  "patches": [{ "index": 0, "key": "AAPL", "fields": { "bid": "187.44" } }],
+  "totalRows": 3120, "freshnessTs": 1765532000180 } }
+```
+
+Command lifecycle:
+
+```json
+{ "seq": 9, "type": "COMMAND", "subId": 12, "correlation": 41, "payload": {
+  "command": "cmd.submit-order",
+  "params": { "symbol": "AAPL", "side": "BUY", "qty": 100, "limitPrice": "187.40" } } }
+{ "seq": 88, "type": "COMMAND_ACK",    "correlation": 41, "payload": { "serverTs": 1765532001005 } }
+{ "seq": 95, "type": "COMMAND_RESULT", "correlation": 41, "payload": { "orderId": "O-12345" } }
+```
+
+## Sequencing, resume, gap detection
+
+- Server `seq` is **session-scoped** monotonic: it continues across reconnects within a session,
+  so resume-buffer frames replay with their original `seq` (no re-encoding, session-manager.md).
+  The client tracks the highest contiguous `seq` processed **per `sub_id`** (data) and overall
+  (control), acked piggyback on `PING`. Client `seq` is likewise session-scoped per direction.
+- On reconnect: `HELLO{resume}` → server checks the session's resume buffer →
+  `RESUMED{CONTINUOUS}` + replay of buffered frames, or `RESUMED{GAP}` per subscription → the
+  client keeps stale data rendered (marked stale), re-subscribes, and swaps in the fresh snapshot.
+- Heartbeat `PING/PONG` every 5 s carries send/receive timestamps: drives RTT metrics, clock-skew
+  estimation (A12), and fast disconnect detection (2 missed = suspect, mark stale; socket error =
+  immediate).
+
+## Flow control
+
+- Client advertises `cadence_ms` per subscription (server clamps to policy); server conflates to
+  it (doc 06). The server monitors socket backpressure (writer queue depth / WebSocket
+  bufferedAmount equivalent) and degrades per D2.
+- The client never needs to flow-control commands (low rate by nature) but the server enforces
+  per-session command rate limits (doc 09).
+
+## Versioning and compatibility (ADR-0015)
+
+- Protocol version negotiated in `HELLO` (`major.minor`). Servers support current and previous
+  minor within a major. New optional fields = minor bump (Protobuf-safe); semantic/breaking
+  changes = major bump with dual-version support through one release cycle (enables rolling
+  upgrades, O1/O4).
+- Unknown message types: receiver responds `ERROR{UNSUPPORTED_TYPE}` without closing; unknown
+  payload fields are ignored (Protobuf default).

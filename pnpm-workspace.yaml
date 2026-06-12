@@ -1,0 +1,5 @@
+packages:
+  - client/packages/*
+  - client/apps/*
+allowBuilds:
+  esbuild: true

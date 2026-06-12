@@ -1,0 +1,96 @@
+# CI pipeline per docs/design/system/12-monorepo-layout.md §CI pipeline.
+# Stages: codegen → build → integration → quality → perf → package → publish.
+# M0 scaffold: build + quality are real; the rest are placeholders that fill in
+# as their milestones land (codegen: M0.2, integration: M0.3+, perf: M7).
+
+stages:
+  - codegen
+  - build
+  - integration
+  - quality
+  - perf
+  - package
+  - publish
+
+variables:
+  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
+  MAVEN_CLI_OPTS: "--batch-mode --no-transfer-progress"
+
+.maven:
+  image: maven:3.9-eclipse-temurin-25
+  cache:
+    key: maven
+    paths:
+      - .m2/repository
+
+.node:
+  image: node:24
+  before_script:
+    - corepack enable pnpm
+    - pnpm install --frozen-lockfile
+  cache:
+    key: pnpm
+    paths:
+      - .pnpm-store
+
+codegen:buf:
+  stage: codegen
+  image: bufbuild/buf:latest
+  script:
+    - echo "buf generate — wired in M0 step 2 (protocol bootstrap)"
+  rules:
+    - when: always
+
+build:server:
+  stage: build
+  extends: .maven
+  script:
+    - mvn $MAVEN_CLI_OPTS verify
+  artifacts:
+    reports:
+      junit:
+        - "server/**/target/surefire-reports/TEST-*.xml"
+        - "server/**/target/failsafe-reports/TEST-*.xml"
+
+build:client:
+  stage: build
+  extends: .node
+  script:
+    - pnpm build
+    - pnpm test
+
+integration:monolith:
+  stage: integration
+  extends: .maven
+  script:
+    - echo "Testcontainers + monolith E2E + Playwright — lands with M0 step 3 / M1"
+  rules:
+    - when: always
+
+quality:license:
+  stage: quality
+  extends: .maven
+  script:
+    - mvn $MAVEN_CLI_OPTS -P license-check verify
+
+perf:slo:
+  stage: perf
+  script:
+    - echo "load-model run + SLO assertions (doc 13) — lands with M7"
+  rules:
+    - if: '$CI_PIPELINE_SOURCE == "schedule"'
+    - if: '$CI_COMMIT_BRANCH =~ /^release\//'
+
+package:images:
+  stage: package
+  script:
+    - echo "images + charts — lands with M8 release pipeline"
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
+
+publish:artifacts:
+  stage: publish
+  script:
+    - echo "Maven/npm artifacts to the GitLab registry — lands with M8"
+  rules:
+    - if: '$CI_COMMIT_TAG =~ /^v\d+\.\d+\.\d+$/'
