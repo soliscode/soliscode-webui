@@ -11,7 +11,8 @@ Closes #<!-- issue number -->
 - [ ] `mvn verify` and `pnpm build && pnpm test && pnpm lint && pnpm typecheck` green
 - [ ] **Codex review** run over this MR's code changes (repo `soliscode/soliscode-webui`
       + linked issue name in the prompt); valid findings addressed, invalid ones noted below
-- [ ] Design-doc changes (if any) also Codex-reviewed
+- [ ] Significant design changes (if any) were **Codex-reviewed before implementation
+      began** (review gates implementation, not the other way around)
 - [ ] ADR added/updated if this deviates from docs/design (doc 14 working rule)
 
 ## Codex review notes
