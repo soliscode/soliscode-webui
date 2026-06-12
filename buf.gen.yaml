@@ -1,0 +1,12 @@
+# Codegen for both builds (docs/design/modules/protocol.md): Java into webui-protocol's
+# generated-sources, TypeScript (Protobuf-ES) into @soliscode/protocol src/gen.
+# Both outputs are .gitignore'd; CI runs codegen before compile (doc 12 §CI).
+version: v2
+clean: true
+plugins:
+  - remote: buf.build/protocolbuffers/java
+    out: server/webui-protocol/target/generated-sources/protobuf
+  - remote: buf.build/bufbuild/es
+    out: client/packages/protocol/src/gen
+    opt:
+      - target=ts

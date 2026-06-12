@@ -1,0 +1,18 @@
+// Shared protocol types (docs/design/modules/protocol.md).
+// M0 scope: ErrorCode only — FieldValue/Row/ColumnSchema land with M1 task 7.
+syntax = "proto3";
+
+package soliscode.swp.v1;
+
+option java_package = "com.soliscode.webui.protocol.v1";
+option java_multiple_files = true;
+
+// Error taxonomy mirrored by webui-common's error vocabulary (doc 08, ADR-0015:
+// unknown message types get ERROR with UNSUPPORTED_TYPE without closing).
+enum ErrorCode {
+  ERROR_CODE_UNSPECIFIED = 0;
+  ERROR_CODE_UNSUPPORTED_TYPE = 1;
+  ERROR_CODE_MALFORMED = 2;
+  ERROR_CODE_UNSUPPORTED_VERSION = 3;
+  ERROR_CODE_INTERNAL = 4;
+}

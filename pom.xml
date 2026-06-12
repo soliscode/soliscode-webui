@@ -15,6 +15,7 @@
   <modules>
     <module>server/webui-bom</module>
     <module>server/webui-common</module>
+    <module>server/webui-protocol</module>
   </modules>
 
   <properties>
@@ -25,6 +26,8 @@
 
     <!-- Managed third-party versions (doc 12 §Maven structure) -->
     <spring-boot.version>4.0.0</spring-boot.version>
+    <protobuf.version>4.35.0</protobuf.version>
+    <jackson.version>2.19.0</jackson.version>
     <junit.version>5.13.4</junit.version>
     <mockito.version>5.20.0</mockito.version>
     <testcontainers.version>1.21.3</testcontainers.version>
@@ -72,6 +75,27 @@
         <groupId>net.jqwik</groupId>
         <artifactId>jqwik</artifactId>
         <version>${jqwik.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.google.protobuf</groupId>
+        <artifactId>protobuf-java</artifactId>
+        <version>${protobuf.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.google.protobuf</groupId>
+        <artifactId>protobuf-java-util</artifactId>
+        <version>${protobuf.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.fasterxml.jackson.core</groupId>
+        <artifactId>jackson-databind</artifactId>
+        <version>${jackson.version}</version>
+      </dependency>
+      <!-- Converges the protobuf-java-util → {gson, direct} diamond (enforcer). -->
+      <dependency>
+        <groupId>com.google.errorprone</groupId>
+        <artifactId>error_prone_annotations</artifactId>
+        <version>${error-prone.version}</version>
       </dependency>
       <dependency>
         <groupId>com.tngtech.archunit</groupId>

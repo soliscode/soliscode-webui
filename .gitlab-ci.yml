@@ -33,19 +33,26 @@ variables:
     paths:
       - .pnpm-store
 
+# Lints protos and generates Java for the maven image (which has no buf).
+# The client side is self-contained: @soliscode/protocol's codegen script runs
+# the @bufbuild/buf devDep inside the node image.
 codegen:buf:
   stage: codegen
   image: bufbuild/buf:latest
   script:
-    - echo "buf generate — wired in M0 step 2 (protocol bootstrap)"
-  rules:
-    - when: always
+    - buf lint
+    - buf generate
+  artifacts:
+    paths:
+      - server/webui-protocol/target/generated-sources/protobuf
+    expire_in: 1 day
 
 build:server:
   stage: build
   extends: .maven
+  needs: ['codegen:buf']
   script:
-    - mvn $MAVEN_CLI_OPTS verify
+    - mvn $MAVEN_CLI_OPTS verify -Dbuf.generate.skip=true
   artifacts:
     reports:
       junit:

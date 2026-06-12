@@ -1,0 +1,44 @@
+// SWP frame envelope (docs/design/system/08-protocol.md §Frame envelope).
+// M0 scope: session-control message types only; subscription/query/command/metadata
+// groups land with their milestones (docs/design/system/14-implementation-plan.md).
+syntax = "proto3";
+
+package soliscode.swp.v1;
+
+option java_package = "com.soliscode.webui.protocol.v1";
+option java_multiple_files = true;
+
+// Message type discriminator for Frame.payload.
+// Numbering is grouped per the doc 08 message catalog so later groups extend
+// without renumbering: 1-19 session control, 20-39 subscriptions, 40-49 queries,
+// 50-59 commands, 60-79 metadata/notifications/audit/workspace.
+enum MsgType {
+  MSG_TYPE_UNSPECIFIED = 0;
+  MSG_TYPE_HELLO = 1;
+  MSG_TYPE_WELCOME = 2;
+  MSG_TYPE_PING = 3;
+  MSG_TYPE_PONG = 4;
+  MSG_TYPE_ERROR = 5;
+}
+
+// Negotiated protocol version (`major.minor`, ADR-0015). Carried in HELLO/WELCOME;
+// the current version constants live beside the generated code in each language
+// (Java SwpProtocol, TS PROTOCOL_VERSION) and are pinned by the shared vectors.
+message ProtocolVersion {
+  uint32 major = 1;
+  uint32 minor = 2;
+}
+
+// Every SWP message on the wire is a Frame (doc 08).
+message Frame {
+  // Per-direction monotonic across the session (survives resume).
+  uint64 seq = 1;
+  MsgType type = 2;
+  // Subscription/query/command stream id; 0 = session scope.
+  uint32 sub_id = 3;
+  // Request/response correlation (client-assigned).
+  uint64 correlation = 4;
+  // Type-specific message, encoded per the negotiated encoding. The JSON encoding
+  // is a custom envelope where this is a typed JSON object (doc 08 §Frame envelope).
+  bytes payload = 5;
+}

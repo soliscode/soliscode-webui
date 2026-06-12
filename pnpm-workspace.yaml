@@ -2,4 +2,5 @@ packages:
   - client/packages/*
   - client/apps/*
 allowBuilds:
+  '@bufbuild/buf': true
   esbuild: true

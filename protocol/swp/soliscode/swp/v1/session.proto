@@ -1,0 +1,56 @@
+// Session-control messages (docs/design/system/08-protocol.md §Session control).
+// M0 scope: HELLO/WELCOME/PING/PONG/ERROR. Resume (HELLO.resume, RESUMED),
+// TOKEN_REFRESH, and BYE land with M2 task 10 (doc 14).
+syntax = "proto3";
+
+package soliscode.swp.v1;
+
+import "soliscode/swp/v1/frame.proto";
+import "soliscode/swp/v1/types.proto";
+
+option java_package = "com.soliscode.webui.protocol.v1";
+option java_multiple_files = true;
+
+// First frame C→S: protocol version, access token, client info (doc 08).
+message Hello {
+  ProtocolVersion proto = 1;
+  // Access token; travels in the payload, never the URL (doc 09).
+  string token = 2;
+  ClientInfo client = 3;
+}
+
+message ClientInfo {
+  // Application id from the Application Definition (doc 07), e.g. "market-app".
+  string app = 1;
+  // Client build version (repo release version, doc 12).
+  string ver = 2;
+}
+
+// S→C reply to HELLO: session identity and negotiated parameters (doc 08).
+message Welcome {
+  string session_id = 1;
+  // Opaque token presented in a future HELLO.resume (M2).
+  string resume_token = 2;
+  uint32 heartbeat_ms = 3;
+  // Server wall-clock at send, epoch milliseconds (clock-skew estimation, A12).
+  uint64 server_ts = 4;
+}
+
+// Heartbeat, both directions: RTT + freshness measurement (doc 08).
+message Ping {
+  // Sender wall-clock at send, epoch milliseconds.
+  uint64 ts = 1;
+}
+
+message Pong {
+  // Echo of the Ping ts this answers.
+  uint64 echo_ts = 1;
+  // Responder wall-clock at send, epoch milliseconds.
+  uint64 ts = 2;
+}
+
+// Session-scoped error with code + human message (doc 08).
+message Error {
+  ErrorCode code = 1;
+  string message = 2;
+}
