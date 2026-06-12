@@ -10,9 +10,23 @@
     "build": "turbo run build",
     "test": "turbo run test",
     "lint": "turbo run lint",
-    "codegen": "turbo run codegen"
+    "typecheck": "turbo run typecheck",
+    "codegen": "turbo run codegen",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "arch": "depcruise client/packages client/apps --config .dependency-cruiser.cjs",
+    "knip": "knip",
+    "audit:client": "pnpm audit --prod --audit-level high"
   },
   "devDependencies": {
-    "turbo": "^2.5.8"
+    "@eslint/js": "^9.39.4",
+    "dependency-cruiser": "^17.4.3",
+    "eslint": "^9.39.4",
+    "eslint-plugin-jsx-a11y": "^6.10.2",
+    "eslint-plugin-react-hooks": "^7.1.1",
+    "knip": "^6.16.1",
+    "prettier": "^3.8.4",
+    "turbo": "^2.5.8",
+    "typescript-eslint": "^8.61.0"
   }
 }

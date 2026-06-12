@@ -1,0 +1,9 @@
+dist/
+coverage/
+node_modules/
+.turbo/
+target/
+src/gen/
+pnpm-lock.yaml
+docs/
+*.md

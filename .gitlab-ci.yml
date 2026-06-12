@@ -13,8 +13,8 @@ stages:
   - publish
 
 variables:
-  MAVEN_OPTS: "-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository"
-  MAVEN_CLI_OPTS: "--batch-mode --no-transfer-progress"
+  MAVEN_OPTS: '-Dmaven.repo.local=$CI_PROJECT_DIR/.m2/repository'
+  MAVEN_CLI_OPTS: '--batch-mode --no-transfer-progress'
 
 .maven:
   image: maven:3.9-eclipse-temurin-25
@@ -49,14 +49,18 @@ build:server:
   artifacts:
     reports:
       junit:
-        - "server/**/target/surefire-reports/TEST-*.xml"
-        - "server/**/target/failsafe-reports/TEST-*.xml"
+        - 'server/**/target/surefire-reports/TEST-*.xml'
+        - 'server/**/target/failsafe-reports/TEST-*.xml'
 
 build:client:
   stage: build
   extends: .node
   script:
     - pnpm build
+    - pnpm typecheck
+    - pnpm lint
+    - pnpm format:check
+    - pnpm arch
     - pnpm test
 
 integration:monolith:
@@ -72,6 +76,15 @@ quality:license:
   extends: .maven
   script:
     - mvn $MAVEN_CLI_OPTS -P license-check verify
+
+# Client hygiene + supply chain (doc 12 quality stage): dead code/unused deps,
+# CVE audit over production dependencies.
+quality:client:
+  stage: quality
+  extends: .node
+  script:
+    - pnpm knip
+    - pnpm audit:client
 
 # CVE audit (doc 12 quality stage). Set NVD_API_KEY as a masked CI/CD variable —
 # without it the NVD data download is throttled to uselessness.

@@ -10,8 +10,14 @@
       "outputs": ["dist/**"]
     },
     "test": {
-      "dependsOn": ["build"]
+      "dependsOn": ["codegen"],
+      "outputs": ["coverage/**"]
     },
-    "lint": {}
+    "typecheck": {
+      "dependsOn": ["^build", "codegen"]
+    },
+    "lint": {
+      "inputs": ["src/**", "../../../eslint.config.mjs"]
+    }
   }
 }
