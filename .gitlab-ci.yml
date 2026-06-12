@@ -73,6 +73,21 @@ quality:license:
   script:
     - mvn $MAVEN_CLI_OPTS -P license-check verify
 
+# CVE audit (doc 12 quality stage). Set NVD_API_KEY as a masked CI/CD variable —
+# without it the NVD data download is throttled to uselessness.
+quality:dependency-audit:
+  stage: quality
+  extends: .maven
+  script:
+    - mvn $MAVEN_CLI_OPTS -P dependency-audit verify -DnvdApiKey=$NVD_API_KEY
+  cache:
+    key: maven-odc
+    paths:
+      - .m2/repository
+      - .odc-cache
+  variables:
+    DC_DATA_DIRECTORY: $CI_PROJECT_DIR/.odc-cache
+
 perf:slo:
   stage: perf
   script:
