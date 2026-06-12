@@ -4,9 +4,10 @@
         "https://checkstyle.org/dtds/configuration_1_3.dtd">
 
 <!--
-    Checkstyle configuration for the Electronic Market project.
-    Rules are derived from docs/tech-design/reference/java-conventions.md
-    and docs/tech-design/reference/framework-patterns.md.
+    Checkstyle configuration for SolisCode WebUI.
+    Layering rules per docs/design/system/12-monorepo-layout.md: library modules use plain
+    Spring/jakarta APIs; Spring DI/stereotype annotations are confined to the *-app
+    assemblies (webui-server-app, webui-adapter-app, webui-monolith-app) and examples/.
 -->
 <module name="Checker">
     <property name="severity" value="error"/>
@@ -64,11 +65,12 @@
         <property name="files" value="[\\/]src[\\/]main[\\/]"/>
     </module>
 
-    <!-- Suppress NoSpringAnnotationsOutsideApp for market-app, AdminRestController, market-orchestrator
-         (a separate Spring Boot subapp), and test modules. -->
+    <!-- Suppress NoSpringAnnotationsOutsideApp for the Spring Boot assemblies (the only
+         modules allowed Boot starters per doc 12), the example app's server side, and
+         test sources (Testcontainers/integration wiring). -->
     <module name="SuppressionSingleFilter">
         <property name="id" value="NoSpringAnnotationsOutsideApp"/>
-        <property name="files" value="[\\/]market-app[\\/]|AdminRestController\.java|[\\/]market-orchestrator[\\/]|[\\/]market-test-support[\\/]|[\\/]market-system-tests[\\/]|[\\/]market-perf-tests[\\/]"/>
+        <property name="files" value="[\\/]webui-server-app[\\/]|[\\/]webui-adapter-app[\\/]|[\\/]webui-monolith-app[\\/]|[\\/]examples[\\/]|[\\/]src[\\/]test[\\/]"/>
     </module>
 
     <!-- Suppress MethodName check for test source files (BDD-style should_X_when_Y names allowed) -->
@@ -78,26 +80,14 @@
         <property name="checks" value="MethodName"/>
     </module>
 
-    <!-- BenchmarkHarness is a main-class entry point — utility-class and uncommented-main
-         rules do not apply to it. -->
+    <!-- tools/loadgen is a headless CLI (doc 12): its main() entry points and stdout
+         reporting (human-readable percentile tables per doc 13 load runs) are deliberate. -->
     <module name="SuppressionSingleFilter">
-        <property name="files" value="BenchmarkHarness\.java"/>
+        <property name="files" value="[\\/]tools[\\/]loadgen[\\/]"/>
         <property name="checks" value="HideUtilityClassConstructor|UncommentedMain"/>
     </module>
-
-    <!-- OrchestratorLauncher / OrchestratorCli main() methods are deliberate entry points. -->
     <module name="SuppressionSingleFilter">
-        <property name="files" value="OrchestratorLauncher\.java|OrchestratorCli\.java"/>
-        <property name="checks" value="UncommentedMain"/>
-    </module>
-
-    <!-- Deliberate stdout/stderr use:
-         - OrchestratorLauncher / OrchestratorCli: CLI help + boot failures before logger init.
-         - SeqNumFencedHandoffIT: smoke-trace banner.
-         - Perf-tier ITs: report human-readable percentile summaries to stdout (logger framework
-           would obscure the histogram tables). -->
-    <module name="SuppressionSingleFilter">
-        <property name="files" value="OrchestratorLauncher\.java|OrchestratorCli\.java|SeqNumFencedHandoffIT\.java|[\\/]market-perf-tests[\\/]"/>
+        <property name="files" value="[\\/]tools[\\/]loadgen[\\/]"/>
         <property name="id" value="NoSystemOutErr"/>
     </module>
 
@@ -192,9 +182,9 @@
         <!-- No redundant imports (e.g. importing from java.lang or duplicating another import) -->
         <module name="RedundantImport"/>
 
-        <!-- Import ordering: java, javax, net, org, com, quickfix (alphabetical within groups); static at bottom -->
+        <!-- Import ordering: java, javax, jakarta, net, org, com (alphabetical within groups); static at bottom -->
         <module name="ImportOrder">
-            <property name="groups" value="java,javax,jakarta,net,org,com,quickfix"/>
+            <property name="groups" value="java,javax,jakarta,net,org,com"/>
             <property name="ordered" value="true"/>
             <property name="separated" value="true"/>
             <property name="option" value="bottom"/>
@@ -206,10 +196,11 @@
         <module name="IllegalImport">
             <property name="illegalPkgs" value="javax.inject, jakarta.inject"/>
             <message key="import.illegal"
-                     value="Import of ''{0}'' is not allowed. Use Spring DI confined to market-app only."/>
+                     value="Import of ''{0}'' is not allowed. Spring DI wiring is confined to the *-app assemblies (doc 12)."/>
         </module>
 
-        <!-- Spring annotation confinement: only in market-app and AdminRestController -->
+        <!-- Spring annotation confinement (doc 12 layering rule): library modules stay
+             framework-light — DI/stereotype annotations only in the *-app assemblies. -->
         <module name="IllegalImport">
             <property name="id" value="NoSpringAnnotationsOutsideApp"/>
             <property name="illegalClasses"
@@ -217,10 +208,12 @@
                              org.springframework.stereotype.Service,
                              org.springframework.stereotype.Repository,
                              org.springframework.context.annotation.Bean,
+                             org.springframework.context.annotation.Configuration,
                              org.springframework.beans.factory.annotation.Autowired,
+                             org.springframework.boot.autoconfigure.SpringBootApplication,
                              org.springframework.scheduling.annotation.Scheduled"/>
             <message key="import.illegal"
-                     value="Spring annotation ''{0}'' is not allowed outside market-app (and AdminRestController). Confine Spring wiring to com.soliscode.market.app."/>
+                     value="Spring annotation ''{0}'' is not allowed in library modules. Confine Spring wiring to webui-server-app / webui-adapter-app / webui-monolith-app (doc 12 layering rule)."/>
         </module>
 
         <!-- =================================================================
@@ -423,13 +416,13 @@
         <module name="UpperEll"/>
 
         <!-- =================================================================
-             JAVADOC RULES (disabled — project uses /// markdown doc comments)
+             JAVADOC RULES (deferred)
              ================================================================= -->
 
-        <!-- All Javadoc rules below are disabled because the project has migrated
-             from /** Javadoc */ to /// markdown doc comments (JEP 467).
-             Checkstyle 10.17.0 does not yet recognize /// syntax. Re-enable
-             these rules once Checkstyle adds JEP 467 support. -->
+        <!-- Javadoc rules are deliberately unconfigured for now: the doc-comment
+             convention (classic /** Javadoc */ vs JEP 467 /// markdown) is decided when
+             the first public API surface lands (M1 record model / SPI modules). Public
+             SPI types must be documented either way — enforce here once chosen. -->
 
 
     </module>
