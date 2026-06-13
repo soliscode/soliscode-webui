@@ -38,7 +38,12 @@ The JSON encoding (`swp.v1.json`) is a **custom envelope**, not the standard Pro
 mapping (which would base64-encode the `bytes` payload): the same `Frame` fields, with `payload`
 carried as the type-specific message rendered as a JSON object — as in the examples below.
 Canonical field names and forms for both encodings are pinned by the shared codec vector suite
-([modules/protocol.md](../modules/protocol.md)), so the two codecs cannot drift.
+([modules/protocol.md](../modules/protocol.md)), so the two codecs cannot drift. Both codecs
+ignore unknown envelope and payload fields (forward compatibility, ADR-0015). Because JSON is a
+dev/debugging and simple-client encoding, envelope integers (`seq`, `correlation`) are bounded to
+the JS safe-integer range (2⁵³−1) in `swp.v1.json` and rejected above it; the Protobuf encoding
+carries the full `uint64` range. Production hot paths use Protobuf, so this bound is not a
+practical limit (one heavy session would need centuries of frames to reach it).
 
 ## Message catalog
 

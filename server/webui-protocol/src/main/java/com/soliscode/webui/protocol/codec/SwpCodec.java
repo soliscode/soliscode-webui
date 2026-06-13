@@ -41,15 +41,19 @@ public final class SwpCodec {
         PROTOTYPES.put(MsgType.MSG_TYPE_ERROR, Error.getDefaultInstance());
     }
 
+    /** JSON envelope numbers must be exact: bound to the JS safe-integer range (2^53 - 1). */
+    private static final long MAX_SAFE_INTEGER = 9007199254740991L;
+
     private final ObjectMapper mapper = new ObjectMapper();
     private final JsonFormat.Printer payloadPrinter =
             JsonFormat.printer().omittingInsignificantWhitespace();
-    private final JsonFormat.Parser payloadParser = JsonFormat.parser();
+    // Unknown payload fields are ignored — ADR-0015 compatibility rule, matching
+    // binary protobuf semantics.
+    private final JsonFormat.Parser payloadParser = JsonFormat.parser().ignoringUnknownFields();
 
     /** Encodes to Protobuf wire bytes ({@code swp.v1.proto}). */
     public byte[] encodeProto(final SwpFrame frame) {
-        final Message payload = frame.payload();
-        requirePrototype(frame.type());
+        final Message payload = checkedPayload(frame);
         return Frame.newBuilder()
                 .setSeq(frame.seq())
                 .setType(frame.type())
@@ -85,16 +89,15 @@ public final class SwpCodec {
 
     /** Encodes to the canonical JSON envelope ({@code swp.v1.json}): compact, fixed key order. */
     public String encodeJson(final SwpFrame frame) {
-        final Message payload = frame.payload();
-        requirePrototype(frame.type());
+        final Message payload = checkedPayload(frame);
         final ObjectNode envelope = mapper.createObjectNode();
-        envelope.put("seq", frame.seq());
+        envelope.put("seq", requireJsonSafe(frame.seq(), "seq"));
         envelope.put("type", shortName(frame.type()));
         if (frame.subId() != 0) {
             envelope.put("subId", frame.subId());
         }
         if (frame.correlation() != 0) {
-            envelope.put("correlation", frame.correlation());
+            envelope.put("correlation", requireJsonSafe(frame.correlation(), "correlation"));
         }
         if (payload != null) {
             try {
@@ -117,6 +120,9 @@ public final class SwpCodec {
         if (envelope == null || !envelope.isObject()) {
             throw new SwpCodecException("JSON frame must be an object");
         }
+        // Unknown envelope keys are deliberately ignored — same forward-compatibility
+        // rule as binary protobuf, where a new Frame field is ignored by old decoders
+        // (ADR-0015). Known fields, when present, are strictly typed.
         final MsgType type = typeFromShortName(envelope.path("type").asText());
         final Message prototype = requirePrototype(type);
         final Message.Builder builder = prototype.newBuilderForType();
@@ -128,11 +134,42 @@ public final class SwpCodec {
             }
         }
         return new SwpFrame(
-                envelope.path("seq").asLong(),
+                readUint(envelope, "seq"),
                 type,
-                envelope.path("subId").asInt(),
-                envelope.path("correlation").asLong(),
+                (int) readUint(envelope, "subId"),
+                readUint(envelope, "correlation"),
                 builder.build());
+    }
+
+    private static long readUint(final JsonNode envelope, final String field) {
+        final JsonNode node = envelope.get(field);
+        if (node == null) {
+            return 0; // proto3 parity: absent scalar == default
+        }
+        if (!node.canConvertToExactIntegral() || node.asLong() < 0
+                || node.asLong() > MAX_SAFE_INTEGER) {
+            throw new SwpCodecException(field + " must be a non-negative safe integer");
+        }
+        return node.asLong();
+    }
+
+    private static long requireJsonSafe(final long value, final String field) {
+        if (value < 0 || value > MAX_SAFE_INTEGER) {
+            throw new SwpCodecException(field + " outside the JSON-safe range: "
+                    + Long.toUnsignedString(value));
+        }
+        return value;
+    }
+
+    private static Message checkedPayload(final SwpFrame frame) {
+        final Message prototype = requirePrototype(frame.type());
+        final Message payload = frame.payload();
+        if (payload != null
+                && !payload.getDescriptorForType().equals(prototype.getDescriptorForType())) {
+            throw new SwpCodecException("payload " + payload.getDescriptorForType().getFullName()
+                    + " does not match frame type " + frame.type());
+        }
+        return payload;
     }
 
     private static Message requirePrototype(final MsgType type) {

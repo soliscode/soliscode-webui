@@ -56,6 +56,9 @@ const TYPES_BY_NAME = new Map<string, MsgType>([...TYPE_NAMES].map(([t, n]) => [
 
 export class SwpCodecError extends Error {}
 
+/** JSON envelope numbers must be exact: bound to the JS safe-integer range. */
+const MAX_SAFE = 9007199254740991n;
+
 function schemaFor(type: MsgType): DescMessage {
   const schema = SCHEMA_BY_TYPE.get(type);
   if (!schema) {
@@ -64,10 +67,37 @@ function schemaFor(type: MsgType): DescMessage {
   return schema;
 }
 
+function checkedPayload(frame: SwpFrame): Message | undefined {
+  if (frame.payload && frame.payload.$typeName !== schemaFor(frame.type).typeName) {
+    throw new SwpCodecError(
+      `payload ${frame.payload.$typeName} does not match frame type ${String(frame.type)}`
+    );
+  }
+  return frame.payload;
+}
+
+function safeUintToNumber(value: bigint, field: string): number {
+  if (value < 0n || value > MAX_SAFE) {
+    throw new SwpCodecError(`${field} outside the JSON-safe range: ${value.toString()}`);
+  }
+  return Number(value);
+}
+
+function readUint(env: Record<string, unknown>, field: string): bigint {
+  const value = env[field];
+  if (value === undefined) {
+    return 0n; // proto3 parity: absent scalar == default
+  }
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new SwpCodecError(`${field} must be a non-negative safe integer`);
+  }
+  return BigInt(value);
+}
+
 /** Encode to Protobuf wire bytes (`swp.v1.proto`). */
 export function encodeProto(frame: SwpFrame): Uint8Array {
-  const payload = frame.payload
-    ? toBinary(schemaFor(frame.type), frame.payload)
+  const payload = checkedPayload(frame)
+    ? toBinary(schemaFor(frame.type), frame.payload as Message)
     : new Uint8Array(0);
   return toBinary(
     FrameSchema,
@@ -100,16 +130,20 @@ export function encodeJson(frame: SwpFrame): string {
   if (!name) {
     throw new SwpCodecError(`unsupported message type: ${String(frame.type)}`);
   }
+  const payload = checkedPayload(frame);
   // Insertion order is the canonical key order: seq, type, subId, correlation, payload.
-  const envelope: Record<string, JsonValue> = { seq: Number(frame.seq), type: name };
+  const envelope: Record<string, JsonValue> = {
+    seq: safeUintToNumber(frame.seq, 'seq'),
+    type: name,
+  };
   if (frame.subId !== 0) {
     envelope['subId'] = frame.subId;
   }
   if (frame.correlation !== 0n) {
-    envelope['correlation'] = Number(frame.correlation);
+    envelope['correlation'] = safeUintToNumber(frame.correlation, 'correlation');
   }
-  if (frame.payload) {
-    envelope['payload'] = toJson(schemaFor(frame.type), frame.payload);
+  if (payload) {
+    envelope['payload'] = toJson(schemaFor(frame.type), payload);
   }
   return JSON.stringify(envelope);
 }
@@ -125,6 +159,9 @@ export function decodeJson(text: string): SwpFrame {
   if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
     throw new SwpCodecError('JSON frame must be an object');
   }
+  // Unknown envelope keys are deliberately ignored — same forward-compatibility
+  // rule as binary protobuf, where a new Frame field is ignored by old decoders
+  // (ADR-0015). Known fields, when present, are strictly typed.
   const env = raw as Record<string, unknown>;
   const type = TYPES_BY_NAME.get(String(env['type']));
   if (type === undefined) {
@@ -132,11 +169,13 @@ export function decodeJson(text: string): SwpFrame {
   }
   const schema = schemaFor(type);
   return {
-    seq: BigInt(typeof env['seq'] === 'number' ? env['seq'] : 0),
+    seq: readUint(env, 'seq'),
     type,
-    subId: typeof env['subId'] === 'number' ? env['subId'] : 0,
-    correlation: BigInt(typeof env['correlation'] === 'number' ? env['correlation'] : 0),
+    subId: Number(readUint(env, 'subId')),
+    correlation: readUint(env, 'correlation'),
     payload:
-      env['payload'] === undefined ? create(schema) : fromJson(schema, env['payload'] as JsonValue),
+      env['payload'] === undefined
+        ? create(schema)
+        : fromJson(schema, env['payload'] as JsonValue, { ignoreUnknownFields: true }),
   };
 }

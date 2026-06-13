@@ -26,7 +26,8 @@
 
     <!-- Managed third-party versions (doc 12 §Maven structure) -->
     <spring-boot.version>4.0.0</spring-boot.version>
-    <protobuf.version>4.35.0</protobuf.version>
+    <!-- Keep in lockstep with the pinned buf protocolbuffers/java plugin (buf.gen.yaml). -->
+    <protobuf.version>4.35.1</protobuf.version>
     <jackson.version>2.19.0</jackson.version>
     <junit.version>5.13.4</junit.version>
     <mockito.version>5.20.0</mockito.version>

@@ -65,6 +65,44 @@ final class SwpCodecEdgeTest {
     }
 
     @Test
+    void jsonEncodeRejectsUnsafeSeqAndCorrelation() {
+        final SwpFrame bigSeq = new SwpFrame(1L << 53, MsgType.MSG_TYPE_PING, 0, 0, null);
+        assertThrows(SwpCodecException.class, () -> codec.encodeJson(bigSeq));
+        final SwpFrame bigCorr = new SwpFrame(1, MsgType.MSG_TYPE_PING, 0, 1L << 53, null);
+        assertThrows(SwpCodecException.class, () -> codec.encodeJson(bigCorr));
+        // Binary stays exact for the full uint64 range.
+        assertEquals(1L << 60, codec.decodeProto(codec.encodeProto(
+                new SwpFrame(1L << 60, MsgType.MSG_TYPE_PING, 0, 0, null))).seq());
+    }
+
+    @Test
+    void jsonDecodeRejectsUnsafeOrMistypedEnvelopeNumbers() {
+        assertThrows(SwpCodecException.class,
+                () -> codec.decodeJson("{\"seq\":9007199254740992,\"type\":\"PING\"}"));
+        assertThrows(SwpCodecException.class,
+                () -> codec.decodeJson("{\"seq\":-1,\"type\":\"PING\"}"));
+        assertThrows(SwpCodecException.class,
+                () -> codec.decodeJson("{\"seq\":1.5,\"type\":\"PING\"}"));
+        assertThrows(SwpCodecException.class,
+                () -> codec.decodeJson("{\"seq\":1,\"subId\":\"3\",\"type\":\"PING\"}"));
+    }
+
+    @Test
+    void jsonDecodeIgnoresUnknownEnvelopeKeys() {
+        final SwpFrame decoded =
+                codec.decodeJson("{\"seq\":1,\"type\":\"PING\",\"sub_id\":7,\"future\":true}");
+        assertEquals(0, decoded.subId());
+    }
+
+    @Test
+    void encodeRejectsPayloadTypeMismatch() {
+        final SwpFrame mismatched =
+                SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, Ping.getDefaultInstance());
+        assertThrows(SwpCodecException.class, () -> codec.encodeProto(mismatched));
+        assertThrows(SwpCodecException.class, () -> codec.encodeJson(mismatched));
+    }
+
+    @Test
     void missingPayloadDecodesToDefaultInstance() {
         final SwpFrame decoded = codec.decodeJson("{\"seq\":3,\"type\":\"PING\"}");
         assertEquals(Ping.getDefaultInstance(), decoded.payload());

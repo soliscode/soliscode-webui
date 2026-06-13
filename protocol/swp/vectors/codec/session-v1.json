@@ -123,6 +123,17 @@
         }
       },
       "json": "{\"seq\":12,\"type\":\"ERROR\",\"subId\":3,\"correlation\":41,\"payload\":{\"code\":\"ERROR_CODE_UNSUPPORTED_TYPE\",\"message\":\"unknown message type 99\"}}"
+    },
+    {
+      "name": "forward-compat-unknown-fields.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 2,
+        "type": "PING",
+        "payload": { "ts": "1765532000500" }
+      },
+      "json": "{\"seq\":2,\"type\":\"PING\",\"futureEnvelopeField\":true,\"payload\":{\"ts\":\"1765532000500\",\"futurePayloadField\":\"x\"}}",
+      "decodedJson": "{\"seq\":2,\"type\":\"PING\",\"payload\":{\"ts\":\"1765532000500\"}}"
     }
   ]
 }

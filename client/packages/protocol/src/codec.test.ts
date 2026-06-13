@@ -70,6 +70,30 @@ describe('codec edges', () => {
     expect(decoded.type).toBe(MsgType.PING);
   });
 
+  it('json encode rejects seq/correlation above 2^53-1', () => {
+    expect(() => encodeJson({ ...ping, seq: 2n ** 53n })).toThrow(SwpCodecError);
+    expect(() => encodeJson({ ...ping, correlation: 2n ** 53n })).toThrow(SwpCodecError);
+    expect(encodeProto({ ...ping, seq: 2n ** 60n }).length).toBeGreaterThan(0); // binary is exact
+  });
+
+  it('json decode rejects unsafe or mistyped envelope numbers', () => {
+    expect(() => decodeJson('{"seq":9007199254740992,"type":"PING"}')).toThrow(SwpCodecError);
+    expect(() => decodeJson('{"seq":-1,"type":"PING"}')).toThrow(SwpCodecError);
+    expect(() => decodeJson('{"seq":1.5,"type":"PING"}')).toThrow(SwpCodecError);
+    expect(() => decodeJson('{"seq":1,"subId":"3","type":"PING"}')).toThrow(SwpCodecError);
+  });
+
+  it('json decode ignores unknown envelope keys (forward compat, ADR-0015)', () => {
+    const decoded = decodeJson('{"seq":1,"type":"PING","sub_id":7,"future":true}');
+    expect(decoded.subId).toBe(0); // sub_id is not a canonical key — ignored, not routed
+  });
+
+  it('encode rejects a payload that does not match the frame type', () => {
+    const mismatched: SwpFrame = { ...ping, type: MsgType.HELLO };
+    expect(() => encodeProto(mismatched)).toThrow(SwpCodecError);
+    expect(() => encodeJson(mismatched)).toThrow(SwpCodecError);
+  });
+
   it('zero subId/correlation are omitted from the JSON envelope; non-zero kept', () => {
     expect(encodeJson(ping)).not.toContain('subId');
     const withIds = encodeJson({ ...ping, subId: 3, correlation: 41n });

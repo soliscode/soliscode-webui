@@ -64,11 +64,15 @@ final class CodecVectorTest {
                         assertEquals(codec.encodeJson(frame), codec.encodeJson(decoded));
                     }));
         }
+        // Forward-compat vectors: json carries unknown fields (ignored on decode);
+        // re-encoding must produce decodedJson instead.
         final String pinnedJson = vector.get("json").asText();
+        final String canonical =
+                vector.has("decodedJson") ? vector.get("decodedJson").asText() : pinnedJson;
         return List.of(
                 DynamicTest.dynamicTest(name + ": encodes to canonical JSON", () ->
-                        assertEquals(pinnedJson, codec.encodeJson(frame))),
-                DynamicTest.dynamicTest(name + ": decodes canonical JSON to the frame", () ->
-                        assertEquals(pinnedJson, codec.encodeJson(codec.decodeJson(pinnedJson)))));
+                        assertEquals(canonical, codec.encodeJson(frame))),
+                DynamicTest.dynamicTest(name + ": decodes JSON to the canonical frame", () ->
+                        assertEquals(canonical, codec.encodeJson(codec.decodeJson(pinnedJson)))));
     }
 }

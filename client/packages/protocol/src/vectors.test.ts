@@ -25,6 +25,9 @@ interface Vector {
   frame: Record<string, unknown>;
   bytesB64?: string;
   json?: string;
+  /** For forward-compat vectors: json carries unknown fields (ignored on decode);
+   *  re-encoding must produce this canonical text instead of json. */
+  decodedJson?: string;
 }
 
 interface VectorFile {
@@ -65,12 +68,13 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
           expect(encodeJson(decoded)).toBe(encodeJson(loadFrame(v)));
         });
       } else {
+        const canonical = v.decodedJson ?? v.json;
         it(`${v.name}: encodes to canonical JSON`, () => {
-          expect(encodeJson(loadFrame(v))).toBe(v.json);
+          expect(encodeJson(loadFrame(v))).toBe(canonical);
         });
-        it(`${v.name}: decodes canonical JSON back to the frame`, () => {
+        it(`${v.name}: decodes JSON back to the canonical frame`, () => {
           const decoded = decodeJson(v.json ?? '');
-          expect(encodeJson(decoded)).toBe(v.json);
+          expect(encodeJson(decoded)).toBe(canonical);
         });
       }
     }

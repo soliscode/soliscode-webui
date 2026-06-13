@@ -1,12 +1,18 @@
 # Codegen for both builds (docs/design/modules/protocol.md): Java into webui-protocol's
 # generated-sources, TypeScript (Protobuf-ES) into @soliscode/protocol src/gen.
 # Both outputs are .gitignore'd; CI runs codegen before compile (doc 12 §CI).
+#
+# Plugin versions are PINNED for reproducible gencode (an unpinned plugin floats to
+# latest and drifts the gencode/runtime versions apart — caught when java v35.1
+# gencode failed against 4.35.0 runtime). Keep these in lockstep with the runtimes:
+#   protocolbuffers/java:v35.1  -> protobuf-java 4.35.1   (pom.xml protobuf.version)
+#   bufbuild/es:v2.12.0         -> @bufbuild/protobuf 2.12.0 (protocol package.json)
 version: v2
 clean: true
 plugins:
-  - remote: buf.build/protocolbuffers/java
+  - remote: buf.build/protocolbuffers/java:v35.1
     out: server/webui-protocol/target/generated-sources/protobuf
-  - remote: buf.build/bufbuild/es
+  - remote: buf.build/bufbuild/es:v2.12.0
     out: client/packages/protocol/src/gen
     opt:
       - target=ts
