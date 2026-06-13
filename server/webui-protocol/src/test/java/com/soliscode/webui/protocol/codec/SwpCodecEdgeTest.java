@@ -103,6 +103,23 @@ final class SwpCodecEdgeTest {
     }
 
     @Test
+    void subIdCarriesFullUnsignedUint32RangeThroughJson() {
+        // 4294967295 (uint32 max) is -1 as a signed int (protobuf-java convention).
+        final SwpFrame maxed = new SwpFrame(4, MsgType.MSG_TYPE_PING, -1, 0, Ping.getDefaultInstance());
+        assertEquals("{\"seq\":4,\"type\":\"PING\",\"subId\":4294967295,\"payload\":{}}",
+                codec.encodeJson(maxed));
+        assertEquals(-1, codec.decodeJson(codec.encodeJson(maxed)).subId());
+        // matches the Protobuf path (uint32 -1 bits)
+        assertEquals(-1, codec.decodeProto(codec.encodeProto(maxed)).subId());
+    }
+
+    @Test
+    void jsonDecodeRejectsSubIdAboveUint32() {
+        assertThrows(SwpCodecException.class,
+                () -> codec.decodeJson("{\"seq\":1,\"type\":\"PING\",\"subId\":4294967296}"));
+    }
+
+    @Test
     void missingPayloadDecodesToDefaultInstance() {
         final SwpFrame decoded = codec.decodeJson("{\"seq\":3,\"type\":\"PING\"}");
         assertEquals(Ping.getDefaultInstance(), decoded.payload());

@@ -94,6 +94,21 @@ describe('codec edges', () => {
     expect(() => encodeJson(mismatched)).toThrow(SwpCodecError);
   });
 
+  it('subId carries the full unsigned uint32 range identically through JSON', () => {
+    const maxed: SwpFrame = { ...ping, subId: 4294967295 };
+    expect(encodeJson(maxed)).toContain('"subId":4294967295');
+    expect(decodeJson(encodeJson(maxed)).subId).toBe(4294967295);
+    // round-trips through Protobuf too
+    expect(decodeProto(encodeProto(maxed)).subId).toBe(4294967295);
+  });
+
+  it('rejects subId outside the uint32 range on encode and decode', () => {
+    expect(() => encodeJson({ ...ping, subId: 4294967296 })).toThrow(SwpCodecError);
+    expect(() => encodeJson({ ...ping, subId: -1 })).toThrow(SwpCodecError);
+    expect(() => encodeProto({ ...ping, subId: 1.5 })).toThrow(SwpCodecError);
+    expect(() => decodeJson('{"seq":1,"type":"PING","subId":4294967296}')).toThrow(SwpCodecError);
+  });
+
   it('zero subId/correlation are omitted from the JSON envelope; non-zero kept', () => {
     expect(encodeJson(ping)).not.toContain('subId');
     const withIds = encodeJson({ ...ping, subId: 3, correlation: 41n });

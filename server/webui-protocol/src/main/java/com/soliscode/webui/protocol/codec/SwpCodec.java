@@ -43,6 +43,8 @@ public final class SwpCodec {
 
     /** JSON envelope numbers must be exact: bound to the JS safe-integer range (2^53 - 1). */
     private static final long MAX_SAFE_INTEGER = 9007199254740991L;
+    /** {@code sub_id} is a uint32 (frame.proto); carried as its unsigned value in JSON. */
+    private static final long MAX_UINT32 = 4294967295L;
 
     private final ObjectMapper mapper = new ObjectMapper();
     private final JsonFormat.Printer payloadPrinter =
@@ -94,7 +96,9 @@ public final class SwpCodec {
         envelope.put("seq", requireJsonSafe(frame.seq(), "seq"));
         envelope.put("type", shortName(frame.type()));
         if (frame.subId() != 0) {
-            envelope.put("subId", frame.subId());
+            // subId is a uint32 held in a signed int (protobuf-java convention); emit its
+            // unsigned value so the JSON matches the TS codec for the full uint32 range.
+            envelope.put("subId", Integer.toUnsignedLong(frame.subId()));
         }
         if (frame.correlation() != 0) {
             envelope.put("correlation", requireJsonSafe(frame.correlation(), "correlation"));
@@ -136,21 +140,30 @@ public final class SwpCodec {
         return new SwpFrame(
                 readUint(envelope, "seq"),
                 type,
-                (int) readUint(envelope, "subId"),
+                readUint32(envelope, "subId"),
                 readUint(envelope, "correlation"),
                 builder.build());
     }
 
     private static long readUint(final JsonNode envelope, final String field) {
+        return readUint(envelope, field, MAX_SAFE_INTEGER);
+    }
+
+    private static long readUint(final JsonNode envelope, final String field, final long max) {
         final JsonNode node = envelope.get(field);
         if (node == null) {
             return 0; // proto3 parity: absent scalar == default
         }
-        if (!node.canConvertToExactIntegral() || node.asLong() < 0
-                || node.asLong() > MAX_SAFE_INTEGER) {
-            throw new SwpCodecException(field + " must be a non-negative safe integer");
+        if (!node.canConvertToExactIntegral() || node.asLong() < 0 || node.asLong() > max) {
+            throw new SwpCodecException(field + " must be a non-negative integer <= " + max);
         }
         return node.asLong();
+    }
+
+    /** Reads a uint32 field and stores it the protobuf-java way: as a signed int whose
+     *  bits are the uint32 (so {@code 4294967295} round-trips through {@code -1}). */
+    private static int readUint32(final JsonNode envelope, final String field) {
+        return (int) readUint(envelope, field, MAX_UINT32);
     }
 
     private static long requireJsonSafe(final long value, final String field) {

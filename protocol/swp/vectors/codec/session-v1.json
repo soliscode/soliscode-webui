@@ -130,10 +130,38 @@
       "frame": {
         "seq": 2,
         "type": "PING",
-        "payload": { "ts": "1765532000500" }
+        "payload": {
+          "ts": "1765532000500"
+        }
       },
       "json": "{\"seq\":2,\"type\":\"PING\",\"futureEnvelopeField\":true,\"payload\":{\"ts\":\"1765532000500\",\"futurePayloadField\":\"x\"}}",
       "decodedJson": "{\"seq\":2,\"type\":\"PING\",\"payload\":{\"ts\":\"1765532000500\"}}"
+    },
+    {
+      "name": "subid-max-uint32.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 4,
+        "type": "PING",
+        "subId": 4294967295,
+        "payload": {
+          "ts": "1765532000500"
+        }
+      },
+      "json": "{\"seq\":4,\"type\":\"PING\",\"subId\":4294967295,\"payload\":{\"ts\":\"1765532000500\"}}"
+    },
+    {
+      "name": "subid-max-uint32.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 4,
+        "type": "PING",
+        "subId": 4294967295,
+        "payload": {
+          "ts": "1765532000500"
+        }
+      },
+      "bytesB64": "CAQQAxj/////DyoHCPTBoY+xMw=="
     }
   ]
 }

@@ -58,6 +58,8 @@ export class SwpCodecError extends Error {}
 
 /** JSON envelope numbers must be exact: bound to the JS safe-integer range. */
 const MAX_SAFE = 9007199254740991n;
+/** `sub_id` is a uint32 (frame.proto); both codecs carry its full unsigned range. */
+const MAX_UINT32 = 4294967295n;
 
 function schemaFor(type: MsgType): DescMessage {
   const schema = SCHEMA_BY_TYPE.get(type);
@@ -83,7 +85,16 @@ function safeUintToNumber(value: bigint, field: string): number {
   return Number(value);
 }
 
-function readUint(env: Record<string, unknown>, field: string): bigint {
+/** Validate a uint32 field (`sub_id`) on encode — Java models it as an unsigned
+ *  uint32, so reject anything outside [0, 2³²−1] to keep the codecs aligned. */
+function checkedSubId(subId: number): number {
+  if (!Number.isInteger(subId) || subId < 0 || subId > Number(MAX_UINT32)) {
+    throw new SwpCodecError(`subId must be a uint32 (0..4294967295): ${String(subId)}`);
+  }
+  return subId;
+}
+
+function readUint(env: Record<string, unknown>, field: string, max = MAX_SAFE): bigint {
   const value = env[field];
   if (value === undefined) {
     return 0n; // proto3 parity: absent scalar == default
@@ -91,7 +102,11 @@ function readUint(env: Record<string, unknown>, field: string): bigint {
   if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
     throw new SwpCodecError(`${field} must be a non-negative safe integer`);
   }
-  return BigInt(value);
+  const big = BigInt(value);
+  if (big > max) {
+    throw new SwpCodecError(`${field} exceeds its max (${max.toString()}): ${big.toString()}`);
+  }
+  return big;
 }
 
 /** Encode to Protobuf wire bytes (`swp.v1.proto`). */
@@ -104,7 +119,7 @@ export function encodeProto(frame: SwpFrame): Uint8Array {
     create(FrameSchema, {
       seq: frame.seq,
       type: frame.type,
-      subId: frame.subId,
+      subId: checkedSubId(frame.subId),
       correlation: frame.correlation,
       payload,
     })
@@ -137,7 +152,7 @@ export function encodeJson(frame: SwpFrame): string {
     type: name,
   };
   if (frame.subId !== 0) {
-    envelope['subId'] = frame.subId;
+    envelope['subId'] = checkedSubId(frame.subId);
   }
   if (frame.correlation !== 0n) {
     envelope['correlation'] = safeUintToNumber(frame.correlation, 'correlation');
@@ -171,7 +186,7 @@ export function decodeJson(text: string): SwpFrame {
   return {
     seq: readUint(env, 'seq'),
     type,
-    subId: Number(readUint(env, 'subId')),
+    subId: Number(readUint(env, 'subId', MAX_UINT32)),
     correlation: readUint(env, 'correlation'),
     payload:
       env['payload'] === undefined

@@ -43,7 +43,10 @@ ignore unknown envelope and payload fields (forward compatibility, ADR-0015). Be
 dev/debugging and simple-client encoding, envelope integers (`seq`, `correlation`) are bounded to
 the JS safe-integer range (2⁵³−1) in `swp.v1.json` and rejected above it; the Protobuf encoding
 carries the full `uint64` range. Production hot paths use Protobuf, so this bound is not a
-practical limit (one heavy session would need centuries of frames to reach it).
+practical limit (one heavy session would need centuries of frames to reach it). `sub_id` is a
+`uint32` and is carried as its **unsigned** value in both encodings (the JSON codec emits and
+accepts the full `0…2³²−1` range), so a server that stores it in a signed integer and a client
+that uses an unsigned number agree on every value.
 
 ## Message catalog
 
