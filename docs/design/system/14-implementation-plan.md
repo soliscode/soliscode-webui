@@ -77,15 +77,34 @@ monolith path < 50 ms p95 at 50k/sec simulator rate (leaves budget for bus + sca
     search, user filters, column persistence in view state.
 22. Charts: ECharts wrapper with streaming buffers + downsampling; line/bar/area/candlestick;
     chart view metadata binding.
-23. Theming (color × density axes, AntD bridge) + settings framework (registry, cascade, global
-    dialog, panel menus). **AC**: Playwright visual matrix; settings cascade unit tests.
+23. Theming + settings framework (ADR-0017): three-tier color tokens (seeds→semantic→component)
+    via CSS `var()` chains with seed→ramp generation (OKLCH) and concrete resolution for AntD/
+    ECharts/contrast; density axis; single-mode themes + app `defaultThemes` light/dark for OS
+    sync; settings registry, cascade, global dialog, panel menus. **AC**: Playwright visual matrix;
+    settings cascade unit tests; tier-resolution + cycle-rejection + semantic-tier contrast tests.
 24. Client telemetry + ACTION_LOG audit capture; audit SQL sink; observability dashboards and
     alert rules checked into `deploy/observability`. **AC**: SLO dashboard shows live data from a
     load-model smoke run.
+31. **User-owned themes** (ADR-0017): `ThemeRepository` over standard SQL keyed `(userId, appId)`
+    via the `WS_*` resource family; theme editor UI in `@soliscode/settings` (create/copy/edit/
+    save/delete, owner-only) feeding `@soliscode/theme`'s engine through the injected `ThemeStore`.
+    **AC**: H2+PostgreSQL repository contract tests; owner-only enforcement test; Playwright
+    copy-built-in → edit seed → save → live-switch.
+32. **Panel linking** (ADR-0016): client-only context-channel bus core in `@soliscode/connection`
+    (worker, per-type retention, echo/loop suppression, cross-window fan-out); `SelectionApi` on
+    the panel host; metadata `linking` emit/consume + `contextTypes[]`; consume reactions as
+    non-persistent overlays in `@soliscode/data`; colored link control in `@soliscode/layout`;
+    emit wiring in `@soliscode/app-shell`. **AC**: cross-window Playwright (user-select in one
+    window → linked panel re-points), loop-suppression property test, overlay clear-on-unlink.
+
+> Tasks 31–32 are M6 additions (2026-06-14) for the panel-linking and hierarchical/user-owned
+> theming features (ADR-0016/0017); task 23 above is expanded accordingly. Numbered past 30 so the
+> original 1–30 ↔ GitLab issue numbering stays stable.
 
 ## M7 — Example app and SLO validation
 
-25. Market app: metadata definition (watchlist, blotter with hierarchy, chart, order entry),
+25. Market app: metadata definition (watchlist, blotter with hierarchy, chart, order entry,
+    **panel linking** — watchlist selection re-points chart + blotter via a link group, task 32),
     simulator scenario configs. **AC**: full Playwright functional suite on the example app.
 26. Load generator scenarios (doc 13 load model); staging compose deployment; nightly perf
     pipeline with SLO assertions. **AC**: all doc-03 SLOs pass on the standard run, including
