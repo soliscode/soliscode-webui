@@ -30,6 +30,7 @@
   "commands":    [ ... ],
   "menus":       [ ... ],
   "themes":      [ ... ],
+  "defaultThemes": { "light": "...", "dark": "...", "density": "..." },
   "settings":    [ ... ],
   "sounds":      [ ... ],
   "contextTypes":[ ... ],
@@ -245,9 +246,10 @@ Color themes use the **three-tier token hierarchy** (ADR-0017,
 from ref steps (and carrying the light/dark mapping); `component` tokens defaulting from semantic.
 Token values may be literal colors or references to a higher tier (`var(--sc-ref-*)` /
 `var(--sc-color-*)`); a theme may override only `ref` for a reskin or drill into lower tiers.
-Density themes keep a flat token map. The same schema describes built-in, app, and **user-owned**
-themes — but user themes persist via the Theme service (owner-scoped `ThemeRepository`), not the
-Application Definition (themes.md). Publish/save-time validation: token names match their tier,
+Density themes keep a flat token map. `defaultThemes` names the app's default `light`/`dark` color
+theme ids (used by OS-sync, which toggles between them — themes.md T14) and the default `density`
+id. The same schema describes built-in, app, and **user-owned** themes — but user themes persist
+via the Theme service (owner-scoped `ThemeRepository`), not the Application Definition (themes.md). Publish/save-time validation: token names match their tier,
 references resolve, axes don't share tokens, and semantic text/background pairs get a WCAG AA
 contrast lint (Q5).
 

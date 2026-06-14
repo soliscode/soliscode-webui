@@ -39,12 +39,11 @@ interface LinkBus {
   onContext(panelId: string, cb: (ctx: Context, cause: string) => void): Unsubscribe; // excludes own
 }
 
-// Reported by every linkable panel via PanelHostProps.selection (layout-manager.md):
-interface SelectionApi {
-  current(): SelectionEvent | undefined;
-  onChange(cb: (sel: SelectionEvent, origin: 'user'|'link') => void): Unsubscribe;
-}
-interface SelectionEvent { rowKey?: RowKey; row?: Row; point?: unknown; origin: 'user'|'link'; }
+// Selection contract (defined on PanelHostProps.selection in layout-manager.md):
+//   report(sel)  panel -> host  (user-initiated selection; the host may broadcast)
+//   onApply(cb)  host -> panel  (link-origin selection from a consume reaction; never re-broadcast)
+//   current()    latest selection
+interface SelectionEvent { rowKey?: RowKey; row?: Row; point?: unknown; }
 
 // What app-shell wires from each view's metadata `linking` block (one shape, doc 07):
 interface LinkBinding {
@@ -68,10 +67,10 @@ latest context of each type independently (an `fdc3.instrument` and an `fdc3.tim
 `join` replays each retained type to the new member at once. Retention is in-memory and ephemeral
 (reset on worker restart; members re-sync on the next broadcast).
 
-**Emit — user-initiated only (loop safety).** A panel reports selection through
-`PanelHostProps.selection` with an `origin` of `'user'` or `'link'`. App-shell broadcasts **only
-when `origin === 'user'`** and the panel is on a channel; a selection change caused by a consume
-reaction carries `origin: 'link'` and is **never re-broadcast**. Broadcasts also carry a
+**Emit — user-initiated only (loop safety).** A panel reports user-initiated selection via
+`selection.report(sel)`; link-driven selection is pushed to the panel via `selection.onApply` and
+is **never re-broadcast**. App-shell broadcasts **only `report`ed (user) selections** when the panel
+is on a channel. Broadcasts also carry a
 **causation id**; the worker excludes the origin panel and drops a context equal (by `type` +
 canonical JSON) to the retained one. Together these make bidirectional links converge with no
 ping-pong even when a reaction normalizes/transforms the selection (the reaction-induced change

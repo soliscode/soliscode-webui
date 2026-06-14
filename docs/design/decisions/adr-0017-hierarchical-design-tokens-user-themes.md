@@ -41,7 +41,10 @@ persisted entities**.
 - **Runtime mechanism: `var()` reference chains.** A semantic token is literally
   `--sc-color-positive: var(--sc-ref-green-600)`, a component token
   `--sc-grid-up: var(--sc-color-positive)`. Overriding any tier cascades down for free, at zero
-  runtime cost — preserving the existing "variable swap" performance property. No JS resolution.
+  runtime cost — preserving the existing "variable swap" performance property. **DOM styling needs
+  no JS resolution** (the browser resolves `var()`); the **JS bridges that cannot read `var()`**
+  (AntD, ECharts, the contrast lint) consume a concrete snapshot the engine resolves once per
+  apply/edit (theme-engine.md).
 - **Authoring is reference-aware.** A theme document may set a token to a literal color or a
   reference to a higher tier (DTCG `{ref.green.600}` ⇄ `var(--sc-ref-green-600)`). A theme can
   override **only the ~12–15 seeds** for a fast reskin, or drill into semantic/component tokens.
@@ -57,8 +60,9 @@ persisted entities**.
     editing one is **copy → a private, owner-editable theme**. Users may modify **only themes they
     own**.
   - **Persistence**: a new owner-scoped **`ThemeRepository`** in the Repository SPI family
-    (ADR-0010), keyed by subject id with the same server-side tenancy as workspaces/settings
-    (doc 09) — themes follow the user across devices.
+    (ADR-0010), keyed by **`(subject id, appId)`** with the same server-side tenancy as
+    workspaces/settings (doc 09) — themes follow the user across devices, scoped per app so a theme
+    made in one app isn't surfaced in an unrelated one.
   - **Live switching** is the existing settings-event-bus variable swap.
   - **Sharing** is **Phase 2**, additive, and reuses one "share an owned resource" primitive with
     **copy semantics** (recipient owns a copy; never a live cross-user reference); app-wide

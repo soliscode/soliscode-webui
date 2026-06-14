@@ -20,7 +20,7 @@ flowchart TB
         GW["Connection Gateway → Session Manager → Subscription Manager"]
         VE["View Engine<br/>(virtual tables, filter/sort/window)"]
         CS["Conflation Scheduler<br/>(per-connection, priority lanes)"]
-        SVC["Command Router · Metadata Service ·<br/>Workspace/Settings · Audit ingest"]
+        SVC["Command Router · Metadata Service ·<br/>Workspace/Settings/Theme · Audit ingest"]
         GW --- VE
         VE --- CS
         GW --- SVC
@@ -66,7 +66,7 @@ flowchart TB
 | **Conflation Scheduler** | Per-connection keyed last-value conflation, priority lanes (D1), adaptive cadence, bounded queues (ADR-0014). |
 | **Command Router** | Validates commands against metadata + roles, assigns correlation ids, routes to the owning plugin via the transport, tracks ack/result lifecycle, enforces L4 overhead budget. |
 | **Metadata Service** | Stores, validates, versions Application Definitions; serves them on connect; pushes updates to subscribed clients. |
-| **Workspace/Settings Service** | CRUD for workspaces, user settings, view settings via Repository SPI. |
+| **Workspace/Settings/Theme Service** | Owner-scoped CRUD for workspaces, user settings, and user color themes (ADR-0017) via the Repository SPI; one `WS_*` resource family with a `workspace\|setting\|theme` kind. |
 | **Audit ingest** | Receives batched client user-action events; enriches (session, user, server time); writes via Audit Sink SPI. |
 | **Notification Service** | Server-originated notifications (system + plugin-raised) fanned out to entitled sessions. |
 

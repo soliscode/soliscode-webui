@@ -44,17 +44,24 @@ interface ThemeEngine {
   deleteTheme(id: string): Promise<void>;                // -> store.delete; owned only
 }
 
-interface ThemeDefinition {                              // doc 07 "themes" entry; user themes share it
-  id: string; kind: 'color'|'density'; mode?: 'light'|'dark'; // color themes are single-mode
-  provenance?: 'builtin'|'app'|'user'; owner?: string;  appId?: string; // user themes: (owner, appId)
-  tokens:                                                // color = three tiers; density = flat
-    | { ref?: RefTokens; semantic?: SemanticTokens; component?: ComponentTokens } // color
-    | Record<`--sc-${string}`, string>;                  // density (flat)
+// Discriminated by `kind`; user themes share these shapes (doc 07 "themes" entry).
+type ThemeDefinition = ColorThemeDefinition | DensityThemeDefinition;
+interface ThemeBase {
+  id: string;
+  provenance?: 'builtin'|'app'|'user'; owner?: string; appId?: string; // user themes: (owner, appId)
 }
-interface RefTokens {                                    // tier 1
-  seeds: Record<string, string>;                         // named seed colors -> generate ramps
-  ramps?: Record<string, string>;                        // optional overrides of generated steps
-  series?: string[];                                     // curated categorical data-viz palette
+interface ColorThemeDefinition extends ThemeBase {
+  kind: 'color'; mode: 'light'|'dark';                    // color themes are single-mode
+  tokens: { ref?: RefTokens; semantic?: SemanticTokens; component?: ComponentTokens };
+}
+interface DensityThemeDefinition extends ThemeBase {
+  kind: 'density';                                        // no mode
+  tokens: Record<`--sc-${string}`, string>;              // flat
+}
+interface RefTokens {                                     // tier 1
+  seeds: Record<string, string>;                          // named seed colors -> generate ramps
+  ramps?: Record<string, string>;                         // optional overrides of generated steps
+  series?: string[];                                      // curated categorical data-viz palette
 }
 type SemanticTokens  = Record<`--sc-color-${string}`, string>; // tier 2: literal or var(--sc-ref-*)
 type ComponentTokens = Record<`--sc-${string}`, string>;       // tier 3: literal or var(--sc-color-*)
@@ -143,7 +150,7 @@ settings; `applyTo(win)` is called by the app shell at window boot and on change
 through the worker, so all windows stay in lockstep without sharing DOM references.
 
 **ECharts derivation.** `deriveEChartsTheme` produces a theme object (background, text, axis,
-grid, palette from `--sc-series-*`, up/down colors for candlesticks) registered with
+grid, palette from `--sc-ref-series-*`, up/down colors for candlesticks) registered with
 `echarts.registerTheme('sc-active', ...)`; charts re-init on change (see [charts](charts.md)).
 
 ## Interactions

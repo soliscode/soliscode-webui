@@ -94,7 +94,8 @@ client (`CommandTracker`), which exposes per-correlation lifecycle state
 - **Top-level windows** opened via `window.open` to the app shell URL with a window id; they join
   the SharedWorker and register in a window registry (Zustand, synced via worker) so panels can
   be moved across windows (serialize panel state → close → reopen in target).
-- **Workspace** = `{windows: [{bounds, dockLayout}], panels: {panelId: {viewId, viewState}}}` —
+- **Workspace** = `{windows: [{bounds, dockLayout}], panels: {panelId: {viewId, viewState,
+  framework}}}` (`viewState` view-owned; `framework` framework-owned, e.g. `linkChannel`) —
   saved to server (debounced autosave + named save); restore opens windows (user gesture
   required by popup blockers → restore prompt lists windows to open), mounts panels, then
   hydrates subscriptions. Interactive at < 3 s (L7) because mounting does not await data;

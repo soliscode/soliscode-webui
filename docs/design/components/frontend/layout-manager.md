@@ -73,10 +73,11 @@ drop-target overlay the registry renders in each window during a cross-window dr
 broadcast via the worker).
 
 **Cross-window panel move.** Panels cannot literally move DOM across windows, so:
-`movePanelToWindow` = (1) capture `{viewId, viewState}` + dock position hint, (2) close locally
-(store disposed, subscription torn down), (3) send `PANEL_OPEN{...}` to the target window via the
-worker's window registry channel, (4) target opens the panel and hydrates a fresh subscription
-from `viewState`. Brief re-snapshot is accepted; the panel shows the standard hydrating state.
+`movePanelToWindow` = (1) capture `{viewId, viewState, framework}` (including
+`framework.linkChannel`) + dock position hint, (2) close locally (store disposed, subscription torn
+down), (3) send `PANEL_OPEN{...}` to the target window via the worker's window registry channel,
+(4) target opens the panel, rejoins its link channel, and hydrates a fresh subscription from
+`viewState`. Brief re-snapshot is accepted; the panel shows the standard hydrating state.
 
 **Window registry.** A Zustand store mirrored in every window, synced through the SharedWorker
 (registration in [connection](connection.md) doubles as registry membership). Tracks window ids,
@@ -88,11 +89,14 @@ layout fragment remains in the last-saved workspace.
 
 ```json
 { "windows": [ { "windowId": "w1", "bounds": {...}, "dockLayout": { /* Dockview toJSON */ } } ],
-  "panels": { "p-17": { "viewId": "view.watchlist", "viewState": { /* per view-state schema */ } } } }
+  "panels": { "p-17": { "viewId": "view.watchlist",
+                        "viewState": { /* view-owned, per view-state schema */ },
+                        "framework": { "linkChannel": "red" } /* framework-owned, panel-linking.md */ } } }
 ```
 
 `dockLayout` is Dockview's own serialized tree referencing panel ids; `panels` is flat so view
-state survives layout edits. Saved via `WS_PUT` (debounced autosave on `onLayoutChange` + named
+state survives layout edits. `viewState` is view-owned; `framework` is framework-owned state the
+view cannot reset (currently `linkChannel`). Saved via `WS_PUT` (debounced autosave on `onLayoutChange` + named
 saves); restore: open windows (popup blockers require a user gesture → restore prompt listing
 windows), apply each window's `dockLayout`, mount panels with stored `viewState`, then hydrate
 subscriptions asynchronously — interactivity does not await data (L7/L8).

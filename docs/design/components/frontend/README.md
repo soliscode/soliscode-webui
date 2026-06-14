@@ -44,6 +44,10 @@ Packages are defined in [12 — Monorepo Layout](../../system/12-monorepo-layout
 
 ## Dependency direction
 
-`protocol` ← `connection` ← `data` ← `components`/`layout`/`theme`/`settings` ← `app-shell`.
-Lower packages never import React except `components`/`layout`/`app-shell`; `connection` and
-`data` are plain TypeScript and run partly in the SharedWorker (no DOM access).
+`protocol` ← `connection` ← `data` ← `components`/`layout`/`theme`/`settings` ← `app-shell`
+(authoritative edge list: [../../modules/README.md](../../modules/README.md)). `protocol`,
+`connection`, and `data` are React-free plain TypeScript; `components`, `layout`, `settings`,
+`theme`, and `app-shell` use React (hooks/chrome, React as a peer dependency). **Only
+`connection` owns SharedWorker code** — the worker hosts the SWP socket, subscription registry,
+and the panel-linking bus core; `data` runs in the window and reaches the worker through
+`connection`'s proxies.
