@@ -1,0 +1,167 @@
+{
+  "description": "M0 session-control codec vectors (doc 08; modules/protocol.md §Shared test-vector suite). frame uses the canonical JSON envelope conventions; bytesB64 pins Protobuf wire bytes; json pins the canonical JSON text. Append-only within a minor version.",
+  "vectors": [
+    {
+      "name": "hello.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 1,
+        "type": "HELLO",
+        "payload": {
+          "proto": {
+            "major": 1
+          },
+          "token": "tok-dev",
+          "client": {
+            "app": "market-app",
+            "ver": "0.1.0"
+          }
+        }
+      },
+      "bytesB64": "CAEQASoiCgIIARIHdG9rLWRldhoTCgptYXJrZXQtYXBwEgUwLjEuMA=="
+    },
+    {
+      "name": "welcome.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 1,
+        "type": "WELCOME",
+        "payload": {
+          "sessionId": "s-9f2",
+          "resumeToken": "r-1",
+          "heartbeatMs": 5000,
+          "serverTs": "1765532000123"
+        }
+      },
+      "bytesB64": "CAEQAioWCgVzLTlmMhIDci0xGIgnIPu+oY+xMw=="
+    },
+    {
+      "name": "ping.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 7,
+        "type": "PING",
+        "payload": {
+          "ts": "1765532000500"
+        }
+      },
+      "bytesB64": "CAcQAyoHCPTBoY+xMw=="
+    },
+    {
+      "name": "pong.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 9,
+        "type": "PONG",
+        "payload": {
+          "echoTs": "1765532000500",
+          "ts": "1765532000502"
+        }
+      },
+      "bytesB64": "CAkQBCoOCPTBoY+xMxD2waGPsTM="
+    },
+    {
+      "name": "error-with-correlation.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 12,
+        "type": "ERROR",
+        "subId": 3,
+        "correlation": 41,
+        "payload": {
+          "code": "ERROR_CODE_UNSUPPORTED_TYPE",
+          "message": "unknown message type 99"
+        }
+      },
+      "bytesB64": "CAwQBRgDICkqGwgBEhd1bmtub3duIG1lc3NhZ2UgdHlwZSA5OQ=="
+    },
+    {
+      "name": "hello.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 1,
+        "type": "HELLO",
+        "payload": {
+          "proto": {
+            "major": 1
+          },
+          "token": "tok-dev",
+          "client": {
+            "app": "market-app",
+            "ver": "0.1.0"
+          }
+        }
+      },
+      "json": "{\"seq\":1,\"type\":\"HELLO\",\"payload\":{\"proto\":{\"major\":1},\"token\":\"tok-dev\",\"client\":{\"app\":\"market-app\",\"ver\":\"0.1.0\"}}}"
+    },
+    {
+      "name": "welcome.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 1,
+        "type": "WELCOME",
+        "payload": {
+          "sessionId": "s-9f2",
+          "resumeToken": "r-1",
+          "heartbeatMs": 5000,
+          "serverTs": "1765532000123"
+        }
+      },
+      "json": "{\"seq\":1,\"type\":\"WELCOME\",\"payload\":{\"sessionId\":\"s-9f2\",\"resumeToken\":\"r-1\",\"heartbeatMs\":5000,\"serverTs\":\"1765532000123\"}}"
+    },
+    {
+      "name": "error.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 12,
+        "type": "ERROR",
+        "subId": 3,
+        "correlation": 41,
+        "payload": {
+          "code": "ERROR_CODE_UNSUPPORTED_TYPE",
+          "message": "unknown message type 99"
+        }
+      },
+      "json": "{\"seq\":12,\"type\":\"ERROR\",\"subId\":3,\"correlation\":41,\"payload\":{\"code\":\"ERROR_CODE_UNSUPPORTED_TYPE\",\"message\":\"unknown message type 99\"}}"
+    },
+    {
+      "name": "forward-compat-unknown-fields.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 2,
+        "type": "PING",
+        "payload": {
+          "ts": "1765532000500"
+        }
+      },
+      "json": "{\"seq\":2,\"type\":\"PING\",\"futureEnvelopeField\":true,\"payload\":{\"ts\":\"1765532000500\",\"futurePayloadField\":\"x\"}}",
+      "decodedJson": "{\"seq\":2,\"type\":\"PING\",\"payload\":{\"ts\":\"1765532000500\"}}"
+    },
+    {
+      "name": "subid-max-uint32.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 4,
+        "type": "PING",
+        "subId": 4294967295,
+        "payload": {
+          "ts": "1765532000500"
+        }
+      },
+      "json": "{\"seq\":4,\"type\":\"PING\",\"subId\":4294967295,\"payload\":{\"ts\":\"1765532000500\"}}"
+    },
+    {
+      "name": "subid-max-uint32.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 4,
+        "type": "PING",
+        "subId": 4294967295,
+        "payload": {
+          "ts": "1765532000500"
+        }
+      },
+      "bytesB64": "CAQQAxj/////DyoHCPTBoY+xMw=="
+    }
+  ]
+}

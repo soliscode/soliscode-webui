@@ -1,0 +1,196 @@
+/**
+ * SWP codec (doc 08): Protobuf binary and the custom JSON envelope.
+ *
+ * JSON encoding is NOT the standard Protobuf↔JSON mapping of Frame (which would
+ * base64 the payload): the envelope carries seq/type/subId/correlation as JSON
+ * numbers (type as the short enum name, e.g. "HELLO") and payload as the typed
+ * message rendered per the proto3 JSON mapping (lowerCamel names, uint64 as
+ * string, defaults omitted). Canonical forms are pinned by protocol/swp/vectors.
+ */
+import {
+  create,
+  fromBinary,
+  fromJson,
+  toBinary,
+  toJson,
+  type DescMessage,
+  type JsonValue,
+  type Message,
+} from '@bufbuild/protobuf';
+
+import { FrameSchema, MsgType } from './gen/soliscode/swp/v1/frame_pb.js';
+import {
+  ErrorSchema,
+  HelloSchema,
+  PingSchema,
+  PongSchema,
+  WelcomeSchema,
+} from './gen/soliscode/swp/v1/session_pb.js';
+
+/** Decoded frame: envelope fields + the typed payload message. */
+export interface SwpFrame {
+  seq: bigint;
+  type: MsgType;
+  subId: number;
+  correlation: bigint;
+  payload?: Message;
+}
+
+const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
+  [MsgType.HELLO, HelloSchema],
+  [MsgType.WELCOME, WelcomeSchema],
+  [MsgType.PING, PingSchema],
+  [MsgType.PONG, PongSchema],
+  [MsgType.ERROR, ErrorSchema],
+]);
+
+const TYPE_NAMES = new Map<MsgType, string>([
+  [MsgType.HELLO, 'HELLO'],
+  [MsgType.WELCOME, 'WELCOME'],
+  [MsgType.PING, 'PING'],
+  [MsgType.PONG, 'PONG'],
+  [MsgType.ERROR, 'ERROR'],
+]);
+
+const TYPES_BY_NAME = new Map<string, MsgType>([...TYPE_NAMES].map(([t, n]) => [n, t]));
+
+export class SwpCodecError extends Error {}
+
+/** JSON envelope numbers must be exact: bound to the JS safe-integer range. */
+const MAX_SAFE = 9007199254740991n;
+/** `sub_id` is a uint32 (frame.proto); both codecs carry its full unsigned range. */
+const MAX_UINT32 = 4294967295n;
+
+function schemaFor(type: MsgType): DescMessage {
+  const schema = SCHEMA_BY_TYPE.get(type);
+  if (!schema) {
+    throw new SwpCodecError(`unsupported message type: ${String(type)}`);
+  }
+  return schema;
+}
+
+function checkedPayload(frame: SwpFrame): Message | undefined {
+  if (frame.payload && frame.payload.$typeName !== schemaFor(frame.type).typeName) {
+    throw new SwpCodecError(
+      `payload ${frame.payload.$typeName} does not match frame type ${String(frame.type)}`
+    );
+  }
+  return frame.payload;
+}
+
+function safeUintToNumber(value: bigint, field: string): number {
+  if (value < 0n || value > MAX_SAFE) {
+    throw new SwpCodecError(`${field} outside the JSON-safe range: ${value.toString()}`);
+  }
+  return Number(value);
+}
+
+/** Validate a uint32 field (`sub_id`) on encode — Java models it as an unsigned
+ *  uint32, so reject anything outside [0, 2³²−1] to keep the codecs aligned. */
+function checkedSubId(subId: number): number {
+  if (!Number.isInteger(subId) || subId < 0 || subId > Number(MAX_UINT32)) {
+    throw new SwpCodecError(`subId must be a uint32 (0..4294967295): ${String(subId)}`);
+  }
+  return subId;
+}
+
+function readUint(env: Record<string, unknown>, field: string, max = MAX_SAFE): bigint {
+  const value = env[field];
+  if (value === undefined) {
+    return 0n; // proto3 parity: absent scalar == default
+  }
+  if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
+    throw new SwpCodecError(`${field} must be a non-negative safe integer`);
+  }
+  const big = BigInt(value);
+  if (big > max) {
+    throw new SwpCodecError(`${field} exceeds its max (${max.toString()}): ${big.toString()}`);
+  }
+  return big;
+}
+
+/** Encode to Protobuf wire bytes (`swp.v1.proto`). */
+export function encodeProto(frame: SwpFrame): Uint8Array {
+  const payload = checkedPayload(frame)
+    ? toBinary(schemaFor(frame.type), frame.payload as Message)
+    : new Uint8Array(0);
+  return toBinary(
+    FrameSchema,
+    create(FrameSchema, {
+      seq: frame.seq,
+      type: frame.type,
+      subId: checkedSubId(frame.subId),
+      correlation: frame.correlation,
+      payload,
+    })
+  );
+}
+
+/** Decode Protobuf wire bytes (`swp.v1.proto`). */
+export function decodeProto(bytes: Uint8Array): SwpFrame {
+  const envelope = fromBinary(FrameSchema, bytes);
+  const schema = schemaFor(envelope.type);
+  return {
+    seq: envelope.seq,
+    type: envelope.type,
+    subId: envelope.subId,
+    correlation: envelope.correlation,
+    payload: fromBinary(schema, envelope.payload),
+  };
+}
+
+/** Encode to the canonical JSON envelope (`swp.v1.json`). Compact, fixed key order. */
+export function encodeJson(frame: SwpFrame): string {
+  const name = TYPE_NAMES.get(frame.type);
+  if (!name) {
+    throw new SwpCodecError(`unsupported message type: ${String(frame.type)}`);
+  }
+  const payload = checkedPayload(frame);
+  // Insertion order is the canonical key order: seq, type, subId, correlation, payload.
+  const envelope: Record<string, JsonValue> = {
+    seq: safeUintToNumber(frame.seq, 'seq'),
+    type: name,
+  };
+  if (frame.subId !== 0) {
+    envelope['subId'] = checkedSubId(frame.subId);
+  }
+  if (frame.correlation !== 0n) {
+    envelope['correlation'] = safeUintToNumber(frame.correlation, 'correlation');
+  }
+  if (payload) {
+    envelope['payload'] = toJson(schemaFor(frame.type), payload);
+  }
+  return JSON.stringify(envelope);
+}
+
+/** Decode the canonical JSON envelope (`swp.v1.json`). */
+export function decodeJson(text: string): SwpFrame {
+  let raw: unknown;
+  try {
+    raw = JSON.parse(text);
+  } catch (cause) {
+    throw new SwpCodecError('malformed JSON frame', { cause });
+  }
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    throw new SwpCodecError('JSON frame must be an object');
+  }
+  // Unknown envelope keys are deliberately ignored — same forward-compatibility
+  // rule as binary protobuf, where a new Frame field is ignored by old decoders
+  // (ADR-0015). Known fields, when present, are strictly typed.
+  const env = raw as Record<string, unknown>;
+  const type = TYPES_BY_NAME.get(String(env['type']));
+  if (type === undefined) {
+    throw new SwpCodecError(`unsupported message type: ${String(env['type'])}`);
+  }
+  const schema = schemaFor(type);
+  return {
+    seq: readUint(env, 'seq'),
+    type,
+    subId: Number(readUint(env, 'subId', MAX_UINT32)),
+    correlation: readUint(env, 'correlation'),
+    payload:
+      env['payload'] === undefined
+        ? create(schema)
+        : fromJson(schema, env['payload'] as JsonValue, { ignoreUnknownFields: true }),
+  };
+}

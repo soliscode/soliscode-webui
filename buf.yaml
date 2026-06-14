@@ -1,0 +1,10 @@
+# Buf module config (docs/design/modules/protocol.md §Buf configuration).
+version: v2
+modules:
+  - path: protocol/swp
+lint:
+  use:
+    - STANDARD
+breaking:
+  use:
+    - FILE

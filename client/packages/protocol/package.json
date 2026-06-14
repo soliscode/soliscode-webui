@@ -15,15 +15,21 @@
     "dist"
   ],
   "scripts": {
-    "build": "vite build && tsc --emitDeclarationOnly",
+    "codegen": "cd ../../.. && buf lint && buf generate",
+    "build": "vite build && tsc --emitDeclarationOnly -p tsconfig.build.json",
     "test": "vitest run --coverage",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
   },
   "devDependencies": {
+    "@bufbuild/buf": "^1.70.0",
+    "@types/node": "^25.9.3",
     "@vitest/coverage-v8": "^4.1.8",
     "typescript": "^5.9.3",
     "vite": "^7.3.0",
     "vitest": "^4.1.8"
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.12.0"
   }
 }

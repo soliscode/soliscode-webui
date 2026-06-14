@@ -10,7 +10,7 @@ and commands over a conflated WebSocket protocol (SWP), with a pluggable data-so
 
 ## Build
 
-Server (Java 25, Maven):
+Server (Java 25, Maven, [buf](https://buf.build) on PATH for protocol codegen):
 
 ```sh
 mvn verify
