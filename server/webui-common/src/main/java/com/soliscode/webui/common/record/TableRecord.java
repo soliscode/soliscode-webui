@@ -1,0 +1,20 @@
+package com.soliscode.webui.common.record;
+
+import java.util.Objects;
+
+import com.soliscode.webui.common.field.FieldMap;
+
+/**
+ * A normalized record on the internal bus (doc 06 §Record model). {@code seq} is per
+ * (table, partition) monotonic, assigned at the adapter — the basis of gap detection;
+ * {@code srcTimestampMicros} is the source-ingress time for freshness measurement (L1).
+ */
+public record TableRecord(
+        String tableId, RecordKey key, long seq, long srcTimestampMicros, FieldMap fields) {
+
+    public TableRecord {
+        Objects.requireNonNull(tableId, "tableId");
+        Objects.requireNonNull(key, "key");
+        Objects.requireNonNull(fields, "fields");
+    }
+}
