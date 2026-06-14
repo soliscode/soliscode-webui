@@ -311,6 +311,14 @@
                   <failBuildOnCVSS>7</failBuildOnCVSS>
                   <skipTestScope>true</skipTestScope>
                   <skipProvidedScope>true</skipProvidedScope>
+                  <!-- NVD (with NVD_API_KEY) is the authoritative source. The online
+                       Sonatype OSS Index analyzer needs an account/token and otherwise
+                       fails ("Failed to request component-reports"), which aborts the
+                       run on analyzer error — disable it to keep CI deterministic. -->
+                  <ossindexAnalyzerEnabled>false</ossindexAnalyzerEnabled>
+                  <suppressionFiles>
+                    <suppressionFile>${maven.multiModuleProjectDirectory}/tools/dependency-check/suppressions.xml</suppressionFile>
+                  </suppressionFiles>
                 </configuration>
               </execution>
             </executions>

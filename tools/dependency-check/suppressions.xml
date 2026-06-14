@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  OWASP dependency-check false-positive suppressions (CI quality stage, doc 12).
+  Every entry MUST carry a justification and a source. Suppress only verified
+  CPE false-positives or not-applicable findings — never a real vulnerability.
+-->
+<suppressions xmlns="https://jeremylong.github.io/DependencyCheck/dependency-suppression.1.3.xsd">
+  <suppress>
+    <notes><![CDATA[
+      CVE-2026-0994 is a JSON recursion-depth-bypass DoS in the PYTHON protobuf
+      package (google.protobuf.json_format.ParseDict). Per the authoritative GitHub
+      Advisory GHSA-7gcm-g887-7qv7, only the pip/PyPI `protobuf` ecosystem is affected
+      (>=6.30.0rc1,<=6.33.4 and <5.29.6; fixed in 6.33.5 / 5.29.6). The Maven
+      com.google.protobuf:protobuf-java ecosystem is NOT listed as affected — this is a
+      CPE false-positive against the generic cpe:2.3:a:google:protobuf match.
+      Re-verify if/when a protobuf-java advisory for this CVE is published.
+      Verified 2026-06-13.
+    ]]></notes>
+    <packageUrl regex="true">^pkg:maven/com\.google\.protobuf/protobuf-java(-util)?@.*$</packageUrl>
+    <cve>CVE-2026-0994</cve>
+  </suppress>
+</suppressions>

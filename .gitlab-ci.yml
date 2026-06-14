@@ -83,8 +83,9 @@ integration:monolith:
 quality:license:
   stage: quality
   extends: .maven
+  needs: ['codegen:buf']
   script:
-    - mvn $MAVEN_CLI_OPTS -P license-check verify
+    - mvn $MAVEN_CLI_OPTS -P license-check verify -Dbuf.generate.skip=true
 
 # Client hygiene + supply chain (doc 12 quality stage): dead code/unused deps,
 # CVE audit over production dependencies.
@@ -100,15 +101,13 @@ quality:client:
 quality:dependency-audit:
   stage: quality
   extends: .maven
+  needs: ['codegen:buf']
   script:
-    - mvn $MAVEN_CLI_OPTS -P dependency-audit verify -DnvdApiKey=$NVD_API_KEY
+    - mvn $MAVEN_CLI_OPTS -P dependency-audit verify -Dbuf.generate.skip=true -DnvdApiKey=$NVD_API_KEY
   cache:
     key: maven-odc
     paths:
       - .m2/repository
-      - .odc-cache
-  variables:
-    DC_DATA_DIRECTORY: $CI_PROJECT_DIR/.odc-cache
 
 perf:slo:
   stage: perf
