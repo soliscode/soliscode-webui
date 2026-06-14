@@ -1,0 +1,8 @@
+package com.soliscode.webui.transport.spi;
+
+/** Handle for an active record subscription; close to stop delivery and release resources. */
+public interface RecordSubscription extends AutoCloseable {
+
+    @Override
+    void close();
+}
