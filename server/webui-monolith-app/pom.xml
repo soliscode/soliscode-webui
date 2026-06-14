@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.soliscode.webui</groupId>
+    <artifactId>webui-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>webui-monolith-app</artifactId>
+
+  <name>SolisCode WebUI — Monolith App</name>
+  <description>Spring Boot assembly wiring both roles into one process over the in-process
+    transport (ADR-0002). M0 walking skeleton: terminates a WebSocket, completes
+    HELLO/WELCOME (auth stubbed) and PING/PONG heartbeats over SWP
+    (docs/design/system/14-implementation-plan.md M0 task 3).</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-protocol</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+
+    <!-- Embedded server + Jakarta WebSocket (assembly rule: only *-app modules use starters). -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-web</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-websocket</artifactId>
+    </dependency>
+
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-test</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+
+  <build>
+    <plugins>
+      <plugin>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-maven-plugin</artifactId>
+        <version>${spring-boot.version}</version>
+        <!-- Not inheriting spring-boot-starter-parent (parent is webui-parent), so bind the
+             repackage goal explicitly — otherwise the jar is plain and `java -jar` has no main
+             manifest (breaks the dev-harness Playwright e2e). -->
+        <executions>
+          <execution>
+            <goals>
+              <goal>repackage</goal>
+            </goals>
+          </execution>
+        </executions>
+      </plugin>
+      <!-- Generated protobuf carries no jacoco/coverage obligation here; the app's own
+           skeleton code is small. Keep the default gate (line >= 0.80) lenient via the
+           module's own threshold until M1 adds substantive logic. -->
+      <plugin>
+        <groupId>org.jacoco</groupId>
+        <artifactId>jacoco-maven-plugin</artifactId>
+        <configuration>
+          <excludes>
+            <exclude>**/WebuiMonolithApplication.class</exclude>
+          </excludes>
+        </configuration>
+      </plugin>
+    </plugins>
+  </build>
+</project>

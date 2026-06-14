@@ -56,6 +56,9 @@ build:server:
   script:
     - mvn $MAVEN_CLI_OPTS verify -Dbuf.generate.skip=true
   artifacts:
+    paths:
+      - server/webui-monolith-app/target/*.jar
+    expire_in: 1 day
     reports:
       junit:
         - 'server/**/target/surefire-reports/TEST-*.xml'
@@ -72,13 +75,27 @@ build:client:
     - pnpm arch
     - pnpm test
 
+# Walking-skeleton E2E (M0.3): start the monolith (SWP server) + the dev-harness preview and
+# run the Playwright two-window test. Uses the Java-25 maven image (to run the jar) with Node +
+# pnpm + chromium installed; consumes the monolith jar artifact from build:server.
 integration:monolith:
   stage: integration
-  extends: .maven
+  image: maven:3.9-eclipse-temurin-25
+  needs: ['build:server', 'codegen:buf']
+  cache:
+    key: pnpm
+    paths:
+      - .pnpm-store
+  before_script:
+    - curl -fsSL https://deb.nodesource.com/setup_24.x | bash -
+    - apt-get install -y nodejs
+    - corepack enable pnpm
+    - pnpm config set store-dir .pnpm-store
+    - pnpm install --frozen-lockfile
   script:
-    - echo "Testcontainers + monolith E2E + Playwright — lands with M0 step 3 / M1"
-  rules:
-    - when: always
+    - pnpm build
+    - pnpm --filter dev-harness exec playwright install --with-deps chromium
+    - pnpm --filter dev-harness e2e
 
 quality:license:
   stage: quality

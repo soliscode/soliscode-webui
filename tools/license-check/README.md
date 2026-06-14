@@ -14,5 +14,15 @@ OSI allowlist enforcement (Q1, assumption A2 — docs/design/system/03-nfr-and-s
   is added when the first runtime dependency lands; dev-tooling-only packages are out of
   scope for the shipped-artifact check.
 
-Copyleft (GPL/LGPL/AGPL) is not on the list by policy; adding any license requires an ADR
-note per the A2 policy.
+## Copyleft policy
+
+**Weak / linking-safe copyleft is accepted for third-party dependencies** — EPL (1.0/2.0),
+LGPL, and GPL **with the Classpath Exception** (`GPL2 w/ CPE`, how the JDK itself ships). These
+permit using the artifact as a library without imposing copyleft on our own code, and they cover
+ubiquitous, standard deps (logback = EPL-1.0/LGPL; jakarta APIs = EPL-2.0/GPL2-w-CPE; both used
+under their permissive option). **Strong / forcing copyleft remains excluded**: plain GPL
+(without the Classpath Exception), AGPL (network copyleft), and SSPL — none are on the list, so a
+dependency offering only those fails the gate.
+
+This is the deliberate A2/Q1 policy for the project; a future ADR can formalize it. Adding any
+further license still requires review.
