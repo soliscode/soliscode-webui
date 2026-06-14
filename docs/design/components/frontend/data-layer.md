@@ -105,6 +105,11 @@ flush time (see [charts](charts.md)).
   sort/filter/expand/scroll changes requested by panels.
 - **Downstream**: [grid](grid.md) via `ViewportBinding`, [charts](charts.md) via `SeriesBuffer`,
   [forms-engine](forms-engine.md) via `CommandTracker`, panel status strips via `status()`.
+- **Panel linking** ([panel-linking.md](panel-linking.md)): the worker-hosted bus core is in
+  `@soliscode/connection`; this layer holds the context model and the **consume translation** —
+  turning an incoming context into a non-persistent overlay (`userFilter AND linkFilter` via
+  `SUBSCRIBE_UPDATE`, a link-scoped re-subscribe, or a `PanelStore` highlight), cleared on unlink.
+  No new server protocol.
 
 ## Failure modes
 

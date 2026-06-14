@@ -112,8 +112,13 @@ of a `MessagePort`. Token custody moves to the main process (doc 09); no leader 
 - **Sends**: `HELLO`, `TOKEN_REFRESH`, `SUBSCRIBE`, `SUBSCRIBE_UPDATE`, `VIEWPORT`,
   `UNSUBSCRIBE`, `QUERY*`, `COMMAND`, `WS_*`, `ACTION_LOG`, `CLIENT_METRICS`, `PING`, `BYE`.
 - **Receives**: everything S→C; routes by `sub_id`/`correlation` to the owning window's port.
-- **Consumers**: `@soliscode/data` (PanelStore feeds, CommandTracker), `@soliscode/app-shell`
-  (metadata, workspace, auth state), `@soliscode/layout` (window registry sync).
+- **Hosts**: the **panel-linking context bus core** (worker-side: channel registry, per-type
+  retention, echo/loop suppression, cross-window fan-out like the window registry — never on the
+  wire, panel-linking.md), exposed as a proxy since only this package may touch the SharedWorker
+  (modules/README.md).
+- **Consumers**: `@soliscode/data` (PanelStore feeds, CommandTracker, link-bus proxy for consume
+  translation), `@soliscode/app-shell` (metadata, workspace, auth state, link-bus emit),
+  `@soliscode/layout` (window registry sync, link control).
 
 ## Failure modes
 

@@ -56,11 +56,13 @@ render array. The wrapper feeds width changes (`resize`) and zoom ranges back vi
 `sampling:'lttb'` option is left **off** — downsampling once, upstream, keeps `setOption`
 payloads small.
 
-**Theming.** `@soliscode/theme` exposes `deriveEChartsTheme(tokens): EChartsThemeObject` mapping
-CSS custom properties (`--sc-bg`, `--sc-up`, `--sc-down`, text/grid/axis colors, density-derived
-font sizes) into an ECharts theme registered as `sc-active`. On theme switch the theme engine
-emits a change event; the wrapper disposes and re-inits with the new theme (ECharts themes are
-init-time), restoring option + zoom from view state — accepted cost, themes switch rarely.
+**Theming.** `@soliscode/theme` exposes `deriveEChartsTheme(resolved): EChartsThemeObject` mapping
+the **concrete-resolved semantic** tokens (`--sc-color-bg`, `--sc-up`, `--sc-down`, text/grid/axis
+colors, the `--sc-ref-series-*` categorical palette, density-derived font sizes) into an ECharts
+theme registered as `sc-active` (theme-engine.md resolves the `var()` graph to concrete values for
+ECharts, which can't read `var()`). On theme switch the theme engine emits a change event; the
+wrapper disposes and re-inits with the new theme (ECharts themes are init-time), restoring option +
+zoom from view state — accepted cost, themes switch rarely.
 
 **Resize handling in Dockview.** A `ResizeObserver` on the container (Dockview panel resize,
 splitter drags, floating-group changes) calls `chart.resize()` coalesced to the next rAF; width

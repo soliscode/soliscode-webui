@@ -154,6 +154,7 @@ C3 + C5 compatible with R1/R4.
 ```java
 public interface WorkspaceRepository { ... }   // workspaces by user
 public interface SettingsRepository  { ... }   // cascaded settings values
+public interface ThemeRepository     { ... }   // user-owned color themes (ADR-0017)
 public interface MetadataRepository  { ... }   // app definitions, versioned
 public interface AuditSink           { void write(List<AuditEvent> batch); }
 ```

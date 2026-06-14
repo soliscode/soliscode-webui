@@ -99,3 +99,5 @@ Numbered for reference from other documents (A1, A2, …).
 | Client stack | React 19 + TypeScript + Vite + pnpm; Ant Design for chrome; data plane outside React | ADR-0013 |
 | Conflation strategy | Keyed last-value conflation with priority lanes, adaptive flush interval | ADR-0014 |
 | Versioning | Semantic versioning; protocol and metadata schema versioned independently | ADR-0015 |
+| Panel linking | Colored context channels, FDC3-aligned; client-only worker bus; metadata emit/consume | ADR-0016 |
+| Theming | Three-tier color design tokens (seeds→semantic→component); user-owned editable themes | ADR-0017 |

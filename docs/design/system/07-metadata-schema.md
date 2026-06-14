@@ -32,6 +32,7 @@
   "themes":      [ ... ],
   "settings":    [ ... ],
   "sounds":      [ ... ],
+  "contextTypes":[ ... ],
   "defaultWorkspace": { ... }
 }
 ```
@@ -139,6 +140,43 @@ enables tree display over a self-referencing key. `panelType` is one of
 Chart view config names the chart type, series→column bindings, and history depth; form view
 config references a command and lays out its parameters.
 
+### Panel linking (per view)
+
+A view declares how it participates in context channels (ADR-0016,
+[../features/panel-linking.md](../features/panel-linking.md)) via a `linking` block: what it
+**emits** on selection and how it **consumes** incoming context. Omit the block and the view never
+links. Context types are FDC3 (`fdc3.*`) or app-defined (`org.soliscode.*`).
+
+```json
+"linking": {
+  "emits": [
+    { "trigger": "selection", "type": "fdc3.instrument",
+      "fields": { "id.ticker": "symbol" } }          // context-path <- table column
+  ],
+  "consumes": [
+    { "type": "fdc3.instrument", "reaction": "resubscribe", "fields": { "symbol": "id.ticker" } },
+    { "type": "fdc3.instrument", "reaction": "highlight",    "fields": { "symbol": "id.ticker" } }
+  ]
+}
+```
+
+Both `emits` and `consumes` use the same `fields` map (the direction is fixed by role: emits map
+context-path ← column; consumes map column ← context-path). Reactions are `filter` | `resubscribe` |
+`highlight` (Phase 2 adds the separate intent/`open` action). The `selection` trigger emits only on
+**user-initiated** selection (loop safety, ADR-0016). Custom context types are declared once at the
+top level:
+
+```json
+"contextTypes": [
+  { "type": "org.soliscode.account", "fields": { "id": "string" } }
+]
+```
+
+Validated at publish time: emitted/consumed `fields` exist on the view's bound table schema, and
+each `type` is FDC3-standard or declared in `contextTypes[]`. Channel **membership** is
+framework-owned panel state in the Workspace (`panels[p].framework.linkChannel`), not view
+`viewState` and not Application Definition content.
+
 ## Commands
 
 ```json
@@ -176,7 +214,18 @@ every command (publish-time validation) since any command can time out during fa
 ],
 "themes": [
   { "id": "theme.dark", "kind": "color", "mode": "dark",
-    "tokens": { "--sc-bg": "#101418", "--sc-up": "#26c281", "--sc-down": "#e8504f" } },
+    "tokens": {
+      "ref": {
+        "seeds":  { "neutral": "#0f1318", "brand": "#3b82f6",
+                    "positive": "#26c281", "negative": "#e8504f" },
+        "series": ["#3b82f6", "#26c281", "#e8a33d", "#a855f7"]
+      },
+      "semantic":  { "--sc-color-bg": "var(--sc-ref-neutral-950)",
+                     "--sc-color-text": "var(--sc-ref-neutral-50)",
+                     "--sc-color-positive": "var(--sc-ref-positive-500)",
+                     "--sc-up": "var(--sc-color-positive)" },
+      "component": { "--sc-grid-up": "var(--sc-color-positive)" }
+    } },
   { "id": "density.compact", "kind": "density",
     "tokens": { "--sc-row-height": "22px", "--sc-pad": "4px" } }
 ],
@@ -189,6 +238,18 @@ every command (publish-time validation) since any command can time out during fa
   { "event": "notification.reject", "default": "sounds/reject.ogg", "userCustomizable": true }
 ]
 ```
+
+Color themes use the **three-tier token hierarchy** (ADR-0017,
+[../features/themes.md](../features/themes.md)): `ref` seeds (each generating a ramp, e.g.
+`--sc-ref-neutral-{50..950}`) plus a categorical `series` palette; `semantic` tokens defaulting
+from ref steps (and carrying the light/dark mapping); `component` tokens defaulting from semantic.
+Token values may be literal colors or references to a higher tier (`var(--sc-ref-*)` /
+`var(--sc-color-*)`); a theme may override only `ref` for a reskin or drill into lower tiers.
+Density themes keep a flat token map. The same schema describes built-in, app, and **user-owned**
+themes — but user themes persist via the Theme service (owner-scoped `ThemeRepository`), not the
+Application Definition (themes.md). Publish/save-time validation: token names match their tier,
+references resolve, axes don't share tokens, and semantic text/background pairs get a WCAG AA
+contrast lint (Q5).
 
 ## Versioning and runtime updates
 

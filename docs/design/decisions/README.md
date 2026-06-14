@@ -24,6 +24,8 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0013](adr-0013-react-typescript-client-stack.md) | React 19 + TypeScript client stack | Accepted |
 | [ADR-0014](adr-0014-keyed-conflation-priority-lanes.md) | Keyed last-value conflation with priority lanes | Accepted |
 | [ADR-0015](adr-0015-versioning-and-compatibility.md) | Versioning and compatibility rules | Accepted |
+| [ADR-0016](adr-0016-panel-linking-fdc3-channels.md) | Panel linking via FDC3-aligned context channels | Accepted |
+| [ADR-0017](adr-0017-hierarchical-design-tokens-user-themes.md) | Hierarchical color design tokens and user-owned themes | Accepted |
 
 ## Format
 

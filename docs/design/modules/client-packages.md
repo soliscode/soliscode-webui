@@ -25,9 +25,11 @@ peerDependencies wherever used. Architecture context:
 - **Public exports**: `ConnectionClient` (container-agnostic window API: subscribe, query,
   command, request/response, connection-state events), `ConnectionHost` interface (browser
   SharedWorker impl provided; Electron/OpenFin supply their own), `createSharedWorkerHost`,
-  resume/freshness state types.
-- **Internal**: worker script, subscription registry (subId → windowId), backoff machinery,
-  `navigator.locks` leader election, OIDC token storage.
+  resume/freshness state types, and the **`LinkBus` proxy** (panel-linking context channels —
+  worker-hosted core: channel registry, per-type retention, echo/loop suppression, cross-window
+  fan-out; ADR-0016, panel-linking.md). Client-only; never on the wire.
+- **Internal**: worker script, subscription registry (subId → windowId), link-bus channel/member
+  registry, backoff machinery, `navigator.locks` leader election, OIDC token storage.
 - **Dependencies**: `@soliscode/protocol`.
 - **Testing**: Vitest with mocked WebSocket/MessagePort/locks — reconnect/resume state
   machine, leader-election machine, gap handling; real multi-window behavior covered by
@@ -40,8 +42,11 @@ peerDependencies wherever used. Architecture context:
 - **Public exports**: `PanelStore` (keyed viewport row map, O(delta) apply,
   `subscribe(listener)`, `useViewportRows()` snapshot-on-rAF hook), series buffers with LTTB
   downsampling, `CommandTracker` (`sent → acked → result|reject|timeout`), the per-window rAF
-  flush scheduler (with long-frame skip policy).
-- **Internal**: delta queues, row-order index maintenance, frame-budget heuristics.
+  flush scheduler (with long-frame skip policy), the **panel-linking context model** and **consume
+  translation** (context → non-persistent subscription overlay; ADR-0016, panel-linking.md) over
+  the link-bus proxy from `@soliscode/connection`.
+- **Internal**: delta queues, row-order index maintenance, frame-budget heuristics, consume-overlay
+  composition (`userFilter AND linkFilter`).
 - **Dependencies**: `@soliscode/connection`, `@soliscode/protocol`.
 - **Testing**: Vitest property-style tests — delta application equals batch recompute;
   command-tracker lifecycle; scheduler tests with mocked rAF.
@@ -77,15 +82,23 @@ peerDependencies wherever used. Architecture context:
 
 ### @soliscode/theme
 
-- **Purpose**: the two theme axes — color and density — as CSS custom-property token sets,
-  plus the AntD ConfigProvider bridge (doc 05 §Theming).
-- **Public exports**: `applyTheme(colorTheme, densityTheme)`, token-set types (matching
-  metadata `themes` entries), `useTheme`, AntD token mapping, built-in
-  `light/dark × compact/normal/spacious`, OS dark-mode sync helper.
-- **Internal**: token → AntD mapping tables, `:root` variable writer.
-- **Dependencies**: none internal; peer AntD for the bridge entry point only.
-- **Testing**: Vitest (mapping completeness, cascade of metadata token overrides); visual
-  regression via dev-harness Playwright.
+- **Purpose**: the theme engine — color (three-tier token hierarchy via `var()` chains) and density
+  axes, seed→ramp generation, concrete-value resolution for JS consumers, and the AntD/ECharts
+  bridges (doc 05 §Theming; ADR-0017). Dependency-free (graph: theme = —): persistence is an
+  injected `ThemeStore` port and the editor UI lives in `@soliscode/settings`.
+- **Public exports**: `ThemeEngine` (`registerThemes`, `loadUserThemes`, `setColorTheme`/
+  `setDensity`, `osSyncPair`, concrete `tokens()`, `applyTo`), tiered token-set types (`ref`/
+  `semantic`/`component`; density flat), `ThemeStore` port interface, draft authoring
+  (`createTheme`/`copyTheme`/`preview`/`saveTheme`/`deleteTheme` — the last two delegate to the
+  injected store), `generateRamp` (OKLCH/HCT), `useTheme`/`useToken`, semantic-tier AntD + ECharts
+  derivations, built-in `light/dark × compact/normal/spacious`, OS dark-mode sync helper.
+- **Internal**: token-graph resolver (topological, cycle-rejecting), semantic→AntD/ECharts mapping
+  tables, `:root` variable writer, ramp generator, contrast lint.
+- **Dependencies**: none internal; peer AntD/echarts for the bridge entry points; `culori`/
+  `chroma.js` (OSI) for ramp generation.
+- **Testing**: Vitest (tier resolution + `var()` cascade, concrete resolution + cycle rejection,
+  mapping completeness, ramp generation vs reference, contrast lint, draft copy/owner rules);
+  visual regression via dev-harness Playwright.
 
 ### @soliscode/settings
 
@@ -93,9 +106,11 @@ peerDependencies wherever used. Architecture context:
   framework).
 - **Public exports**: `SettingsRegistry` (scopes `global|app|view-type|panel`; JSON-Schema-
   subset + UI hints), `resolve()` cascade (panel → view-type → app → global → default),
-  settings event bus, `SettingsDialog` and panel-scope settings menu components.
+  settings event bus, `SettingsDialog` and panel-scope settings menu components, the **theme
+  editor UI** and the **`ThemeStore` implementation** (user-theme CRUD over `WS_*` →
+  `ThemeRepository`) injected into `@soliscode/theme`'s engine (ADR-0017).
 - **Internal**: schema → AntD form rendering, persistence via `WS_*` request/response,
-  optimistic apply.
+  optimistic apply, theme-editor token controls (seed pickers + tier drill-in).
 - **Dependencies**: `@soliscode/connection` (persistence), `@soliscode/theme`; peers React,
   AntD.
 - **Testing**: Vitest — cascade resolution (the doc-13 named case), registry/live-propagation;

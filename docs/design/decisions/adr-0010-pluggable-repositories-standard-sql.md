@@ -1,7 +1,11 @@
 # ADR-0010 — Pluggable Repositories on Standard SQL; Separate Audit Sink
 
-**Status**: Accepted
+**Status**: Accepted (amended by ADR-0017)
 **Date**: 2026-06-12
+
+> **Amendment (ADR-0017, 2026-06-14):** the Repository SPI family gains a fourth owner-scoped
+> repository, `ThemeRepository` (user-owned color themes, keyed by `(userId, appId)`), following
+> the same standard-SQL, owner-enforced-tenancy pattern as `WorkspaceRepository`/`SettingsRepository`.
 
 ## Context
 

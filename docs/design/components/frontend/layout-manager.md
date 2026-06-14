@@ -28,8 +28,17 @@ interface PanelHostProps {
   store: PanelStore;                         // created per panel by the host (table/chart views)
   settings: SettingsAccessor;                // cascade-resolved, panel-scoped (settings-framework.md)
   status: PanelStatusApi;                    // set/clear status strip: live|stale|gap|error
-  viewState: { get<T>(): T; set(next: unknown): void };  // persisted in Workspace
+  viewState: { get<T>(): T; set(next: unknown): void };  // view-owned, schema-declared (Workspace)
+  selection: SelectionApi;                   // panel reports user/link-origin selection (panel-linking.md)
   visibility: { visible: boolean; onChange(cb: (v: boolean) => void): Unsubscribe };
+}
+
+// Linkable panels (grid, chart, custom) report selection through this; the host maps user-origin
+// selection to a context broadcast and applies consume reactions as link-origin selection.
+interface SelectionApi {
+  current(): SelectionEvent | undefined;
+  report(sel: SelectionEvent): void;                         // panel -> host (origin: 'user')
+  onApply(cb: (sel: SelectionEvent) => void): Unsubscribe;   // host -> panel (origin: 'link')
 }
 
 interface WindowRegistry {                   // Zustand store, synced via the worker
@@ -44,8 +53,12 @@ interface WindowRegistry {                   // Zustand store, synced via the wo
 panels, splits, floating groups, drag between groups. Panel components are registered with
 Dockview via a single generic `PanelHost` frame component that resolves the view's `panelType`
 to its implementation (from the app shell's component map) and supplies `PanelHostProps`. The
-host also renders the panel chrome shared by all types: title, status strip, panel header menu
-(panel-scope settings, close/float/move-to-window).
+host also renders the panel chrome shared by all types: title, status strip, **link-group control**
+(colored channel join/leave — panel-linking.md), panel header menu (panel-scope settings,
+close/float/move-to-window). A panel's channel is **framework-owned panel state**
+(`panels[panelId].framework.linkChannel` in the Workspace, workspaces.md) — *not* the view's
+`viewState` — so it persists and survives cross-window moves; the host calls the link bus
+`join`/`leave` on mount, restore, move, and control changes.
 
 **Panel lifecycle.** `openPanel(viewId)`: look up the view in the catalog → create the
 `PanelStore` (table/chart types; the host owns store creation and `dispose()`) → add a Dockview

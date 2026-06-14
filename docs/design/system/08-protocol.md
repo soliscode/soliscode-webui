@@ -101,7 +101,7 @@ Commands ride the highest-priority lane (D1); `field_errors` map to form fields.
 | `NOTIFICATION` | S→C | `{id, severity, title, body, event_class, ts, actions[]}` |
 | `ACTION_LOG` | C→S | Batched user-action audit events (doc 10); lowest priority lane |
 | `CLIENT_METRICS` | C→S | Batched client telemetry |
-| `WS_GET/WS_PUT/WS_LIST/...` | C→S | Workspace + settings CRUD (request/response via `correlation`) |
+| `WS_GET/WS_PUT/WS_LIST/...` | C→S | Owner-scoped resource CRUD (request/response via `correlation`): workspaces, settings, and **user color themes** (ADR-0017) — a `resource` kind selects the repository |
 
 ## Example exchange (JSON encoding)
 
