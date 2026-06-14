@@ -53,6 +53,17 @@
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
+        <version>${spring-boot.version}</version>
+        <!-- Not inheriting spring-boot-starter-parent (parent is webui-parent), so bind the
+             repackage goal explicitly — otherwise the jar is plain and `java -jar` has no main
+             manifest (breaks the dev-harness Playwright e2e). -->
+        <executions>
+          <execution>
+            <goals>
+              <goal>repackage</goal>
+            </goals>
+          </execution>
+        </executions>
       </plugin>
       <!-- Generated protobuf carries no jacoco/coverage obligation here; the app's own
            skeleton code is small. Keep the default gate (line >= 0.80) lenient via the

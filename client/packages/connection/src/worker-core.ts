@@ -86,9 +86,10 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
       if (frame.type === MsgType.WELCOME) {
         const welcome = frame.payload as Welcome | undefined;
         broadcast({ state: 'connected', sessionId: welcome?.sessionId });
+        const intervalMs = welcome?.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
         heartbeat ??= setInterval(() => {
           sendPing(ws);
-        }, DEFAULT_HEARTBEAT_MS);
+        }, intervalMs);
       }
     };
 

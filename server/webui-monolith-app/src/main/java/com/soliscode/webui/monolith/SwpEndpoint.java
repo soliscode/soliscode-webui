@@ -5,6 +5,7 @@ import java.nio.ByteBuffer;
 import java.util.UUID;
 import java.util.concurrent.atomic.AtomicLong;
 
+import jakarta.websocket.CloseReason;
 import jakarta.websocket.OnClose;
 import jakarta.websocket.OnError;
 import jakarta.websocket.OnMessage;
@@ -38,6 +39,7 @@ public final class SwpEndpoint {
     private final SwpCodec codec = new SwpCodec();
     private final AtomicLong seq = new AtomicLong(0);
     private final String sessionId = "s-" + UUID.randomUUID().toString().substring(0, 8);
+    private boolean handshaken;
 
     @OnOpen
     public void onOpen(final Session session) {
@@ -46,10 +48,22 @@ public final class SwpEndpoint {
 
     @OnMessage
     public void onMessage(final byte[] data, final Session session) {
+        // @OnMessage is single-threaded per session (Jakarta WebSocket contract), so the
+        // handshake flag needs no synchronization. First frame must be HELLO; anything else
+        // before WELCOME closes the connection (4400 protocol violation, gateway.md).
         final SwpFrame frame = codec.decodeProto(data);
+        if (!handshaken) {
+            if (frame.type() == MsgType.MSG_TYPE_HELLO) {
+                handshaken = true;
+                send(session, MsgType.MSG_TYPE_WELCOME, welcome());
+            } else {
+                close(session, "expected HELLO");
+            }
+            return;
+        }
         switch (frame.type()) {
-            case MSG_TYPE_HELLO -> send(session, MsgType.MSG_TYPE_WELCOME, welcome());
             case MSG_TYPE_PING -> send(session, MsgType.MSG_TYPE_PONG, pong(frame));
+            case MSG_TYPE_HELLO -> log.debug("SWP duplicate HELLO ignored on session={}", sessionId);
             default -> log.debug("SWP ignoring {} on session={}", frame.type(), sessionId);
         }
     }
@@ -84,6 +98,16 @@ public final class SwpEndpoint {
             session.getBasicRemote().sendBinary(ByteBuffer.wrap(bytes));
         } catch (IOException e) {
             log.warn("SWP send failed: session={}", sessionId, e);
+        }
+    }
+
+    private void close(final Session session, final String reason) {
+        log.warn("SWP protocol violation, closing session={}: {}", sessionId, reason);
+        try {
+            // 4400 = protocol violation (gateway.md close codes).
+            session.close(new CloseReason(() -> 4400, reason));
+        } catch (IOException e) {
+            log.warn("SWP close failed: session={}", sessionId, e);
         }
     }
 }
