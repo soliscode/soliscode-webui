@@ -1,0 +1,38 @@
+{
+  "name": "@soliscode/connection",
+  "version": "0.1.0",
+  "description": "SharedWorker connection layer: one WebSocket per client, SWP handshake, heartbeat, multi-window fan-out (M0 skeleton; full design in docs/design/components/frontend/connection.md).",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./worker": {
+      "types": "./dist/worker-core.d.ts",
+      "import": "./dist/worker-core.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "vite build && tsc --emitDeclarationOnly -p tsconfig.build.json",
+    "test": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
+  },
+  "dependencies": {
+    "@bufbuild/protobuf": "^2.12.0",
+    "@soliscode/protocol": "workspace:*"
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.3",
+    "@vitest/coverage-v8": "^4.1.8",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.0",
+    "vitest": "^4.1.8"
+  }
+}
