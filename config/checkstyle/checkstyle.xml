@@ -86,6 +86,13 @@
         <property name="files" value="[\\/]tools[\\/]loadgen[\\/]"/>
         <property name="checks" value="HideUtilityClassConstructor|UncommentedMain"/>
     </module>
+
+    <!-- Spring Boot entry-point classes (*Application) hold only a static main() but must be
+         Spring-instantiable, so they cannot have a private constructor. -->
+    <module name="SuppressionSingleFilter">
+        <property name="files" value="Application\.java$"/>
+        <property name="checks" value="HideUtilityClassConstructor"/>
+    </module>
     <module name="SuppressionSingleFilter">
         <property name="files" value="[\\/]tools[\\/]loadgen[\\/]"/>
         <property name="id" value="NoSystemOutErr"/>

@@ -16,6 +16,7 @@
     <module>server/webui-bom</module>
     <module>server/webui-common</module>
     <module>server/webui-protocol</module>
+    <module>server/webui-monolith-app</module>
   </modules>
 
   <properties>
