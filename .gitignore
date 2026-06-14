@@ -29,3 +29,7 @@ client/packages/protocol/src/gen/
 
 # Claude Code local settings
 .claude/
+
+# jqwik persisted failure database (regenerated per run)
+.jqwik-database
+**/.jqwik-database

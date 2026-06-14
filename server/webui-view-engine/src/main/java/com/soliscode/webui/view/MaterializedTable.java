@@ -1,0 +1,89 @@
+package com.soliscode.webui.view;
+
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.RecordKey;
+
+/**
+ * A materialized keyed source table: the current full row per key, kept up to date from a bus
+ * {@link RecordDelta} stream (view-engine.md §Materialized table store). {@code Patch} deltas are
+ * merged into the stored whole row so views always see complete rows. Each mutation fans out to the
+ * pinned {@link ViewInstance}s.
+ *
+ * <p>M1.5 is a single-writer table guarded by intrinsic locking; shard partitioning and the
+ * lock-free per-record path are a later performance milestone (the contract is identical).
+ */
+public final class MaterializedTable {
+
+    private final String tableId;
+    private final Map<RecordKey, FieldMap> rows = new HashMap<>();
+    private final List<ViewInstance> views = new ArrayList<>();
+
+    public MaterializedTable(final String id) {
+        this.tableId = id;
+    }
+
+    public String tableId() {
+        return tableId;
+    }
+
+    public synchronized int size() {
+        return rows.size();
+    }
+
+    /** Applies one delta to the stored rows and fans the effect out to pinned views. */
+    public synchronized void apply(final RecordDelta delta) {
+        switch (delta) {
+            case RecordDelta.Upsert upsert -> {
+                final FieldMap previous = rows.put(upsert.key(), upsert.fields());
+                notifyChange(upsert.key(), previous, upsert.fields());
+            }
+            case RecordDelta.Patch patch -> {
+                final FieldMap previous = rows.get(patch.key());
+                final FieldMap merged = previous == null ? patch.changed() : previous.merge(patch.changed());
+                rows.put(patch.key(), merged);
+                notifyChange(patch.key(), previous, merged);
+            }
+            case RecordDelta.Delete delete -> {
+                final FieldMap previous = rows.remove(delete.key());
+                if (previous != null) {
+                    notifyChange(delete.key(), previous, null);
+                }
+            }
+            case RecordDelta.Clear ignored -> {
+                rows.clear();
+                for (final ViewInstance view : views) {
+                    view.onClear();
+                }
+            }
+        }
+    }
+
+    /** Creates a view over this table, seeded from the current rows (emits initial deltas). */
+    public synchronized ViewInstance createView(final RowFilter filter, final List<SortKey> sort,
+            final Viewport viewport, final ViewDeltaSink sink) {
+        final ViewInstance view = new ViewInstance(this, filter, sort, viewport, sink);
+        views.add(view);
+        view.seed(rows);
+        return view;
+    }
+
+    private void notifyChange(final RecordKey key, final FieldMap previous, final FieldMap current) {
+        for (final ViewInstance view : views) {
+            view.onRowChange(key, previous, current);
+        }
+    }
+
+    synchronized Map<RecordKey, FieldMap> snapshotRows() {
+        return new HashMap<>(rows);
+    }
+
+    synchronized void removeView(final ViewInstance view) {
+        views.remove(view);
+    }
+}
