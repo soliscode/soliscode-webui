@@ -57,6 +57,7 @@ SLO IDs reference doc 03. All timers publish p50/p95/p99 histograms.
 | `client.memory_estimate`, `client.panel_count`, `client.row_count` | R1/C2/C3 |
 | `client.ws.reconnects`, `client.resume_duration` | L9 |
 | `client.workspace.restore_interactive_ms` / `.hydrated_ms` | L7/L8 |
+| `client.link.broadcasts`, `client.link.members{channel}` (panel linking, ADR-0016) | — |
 
 ### Reference dashboards
 
@@ -75,9 +76,12 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
 
 - **Client capture**: the app shell instruments semantic actions — panel open/close/move, view
   open, subscribe parameters changed (sort/filter), command submitted, settings changed,
-  workspace saved/loaded, login/logout, notification interactions. Events are
-  `{ts, windowId, panelId, action, detail}` — batched into `ACTION_LOG` frames (lowest-priority
-  lane, ≤ 1 batch/s, local ring buffer with bounded loss-on-crash).
+  workspace saved/loaded, login/logout, notification interactions, **panel link/unlink**
+  (`detail: {channel}`, ADR-0016), **theme create/copy/save/delete/select** (`detail: {themeId}`,
+  ADR-0017). Context-driven re-subscribes are *not* user actions (they are link reactions, not user
+  intent) — only the explicit link/unlink is audited. Events are `{ts, windowId, panelId, action,
+  detail}` — batched into `ACTION_LOG` frames (lowest-priority lane, ≤ 1 batch/s, local ring buffer
+  with bounded loss-on-crash).
 - **Server enrichment**: session id, user id, roles, client IP, server receive time, app/version.
   Server-originated audit events (auth, authorization denials, command routing with outcome,
   metadata publishes, rate-limit hits) join the same stream.

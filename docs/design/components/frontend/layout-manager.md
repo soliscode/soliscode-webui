@@ -28,8 +28,17 @@ interface PanelHostProps {
   store: PanelStore;                         // created per panel by the host (table/chart views)
   settings: SettingsAccessor;                // cascade-resolved, panel-scoped (settings-framework.md)
   status: PanelStatusApi;                    // set/clear status strip: live|stale|gap|error
-  viewState: { get<T>(): T; set(next: unknown): void };  // persisted in Workspace
+  viewState: { get<T>(): T; set(next: unknown): void };  // view-owned, schema-declared (Workspace)
+  selection: SelectionApi;                   // panel reports user/link-origin selection (panel-linking.md)
   visibility: { visible: boolean; onChange(cb: (v: boolean) => void): Unsubscribe };
+}
+
+// Linkable panels (grid, chart, custom) report selection through this; the host maps user-origin
+// selection to a context broadcast and applies consume reactions as link-origin selection.
+interface SelectionApi {
+  current(): SelectionEvent | undefined;
+  report(sel: SelectionEvent): void;                         // panel -> host (origin: 'user')
+  onApply(cb: (sel: SelectionEvent) => void): Unsubscribe;   // host -> panel (origin: 'link')
 }
 
 interface WindowRegistry {                   // Zustand store, synced via the worker
@@ -44,8 +53,12 @@ interface WindowRegistry {                   // Zustand store, synced via the wo
 panels, splits, floating groups, drag between groups. Panel components are registered with
 Dockview via a single generic `PanelHost` frame component that resolves the view's `panelType`
 to its implementation (from the app shell's component map) and supplies `PanelHostProps`. The
-host also renders the panel chrome shared by all types: title, status strip, panel header menu
-(panel-scope settings, close/float/move-to-window).
+host also renders the panel chrome shared by all types: title, status strip, **link-group control**
+(colored channel join/leave — panel-linking.md), panel header menu (panel-scope settings,
+close/float/move-to-window). A panel's channel is **framework-owned panel state**
+(`panels[panelId].framework.linkChannel` in the Workspace, workspaces.md) — *not* the view's
+`viewState` — so it persists and survives cross-window moves; the host calls the link bus
+`join`/`leave` on mount, restore, move, and control changes.
 
 **Panel lifecycle.** `openPanel(viewId)`: look up the view in the catalog → create the
 `PanelStore` (table/chart types; the host owns store creation and `dispose()`) → add a Dockview
@@ -60,10 +73,11 @@ drop-target overlay the registry renders in each window during a cross-window dr
 broadcast via the worker).
 
 **Cross-window panel move.** Panels cannot literally move DOM across windows, so:
-`movePanelToWindow` = (1) capture `{viewId, viewState}` + dock position hint, (2) close locally
-(store disposed, subscription torn down), (3) send `PANEL_OPEN{...}` to the target window via the
-worker's window registry channel, (4) target opens the panel and hydrates a fresh subscription
-from `viewState`. Brief re-snapshot is accepted; the panel shows the standard hydrating state.
+`movePanelToWindow` = (1) capture `{viewId, viewState, framework}` (including
+`framework.linkChannel`) + dock position hint, (2) close locally (store disposed, subscription torn
+down), (3) send `PANEL_OPEN{...}` to the target window via the worker's window registry channel,
+(4) target opens the panel, rejoins its link channel, and hydrates a fresh subscription from
+`viewState`. Brief re-snapshot is accepted; the panel shows the standard hydrating state.
 
 **Window registry.** A Zustand store mirrored in every window, synced through the SharedWorker
 (registration in [connection](connection.md) doubles as registry membership). Tracks window ids,
@@ -75,11 +89,14 @@ layout fragment remains in the last-saved workspace.
 
 ```json
 { "windows": [ { "windowId": "w1", "bounds": {...}, "dockLayout": { /* Dockview toJSON */ } } ],
-  "panels": { "p-17": { "viewId": "view.watchlist", "viewState": { /* per view-state schema */ } } } }
+  "panels": { "p-17": { "viewId": "view.watchlist",
+                        "viewState": { /* view-owned, per view-state schema */ },
+                        "framework": { "linkChannel": "red" } /* framework-owned, panel-linking.md */ } } }
 ```
 
 `dockLayout` is Dockview's own serialized tree referencing panel ids; `panels` is flat so view
-state survives layout edits. Saved via `WS_PUT` (debounced autosave on `onLayoutChange` + named
+state survives layout edits. `viewState` is view-owned; `framework` is framework-owned state the
+view cannot reset (currently `linkChannel`). Saved via `WS_PUT` (debounced autosave on `onLayoutChange` + named
 saves); restore: open windows (popup blockers require a user gesture → restore prompt listing
 windows), apply each window's `dockLayout`, mount panels with stored `viewState`, then hydrate
 subscriptions asynchronously — interactivity does not await data (L7/L8).

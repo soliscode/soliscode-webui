@@ -96,7 +96,8 @@ Transport, plugin SPI, view engine, metadata, repository, audit, plugin host. La
 
 - **Purpose**: persistence contracts for durable user/app state (ADR-0010).
 - **Key packages**: `com.soliscode.webui.repository.spi` (`WorkspaceRepository`,
-  `SettingsRepository`, `MetadataRepository`; owner-scoped access by subject id).
+  `SettingsRepository`, `ThemeRepository` (user-owned color themes, ADR-0017),
+  `MetadataRepository`; owner-scoped access by subject id).
 - **Public API vs internal**: interfaces + value types only.
 - **Dependencies**: `webui-common` only (SPI rule).
 - **Testing**: ships the repository contract suite (test-jar) that implementations run.

@@ -42,8 +42,10 @@ interface AppShellContext {                  // provided to all components via R
 3. **Connect** — worker `HELLO`/`WELCOME` (already done if another window connected first);
    shell renders the chrome skeleton immediately, not gated on connect.
 4. **Metadata** — `METADATA_GET {appId}` (ETag-cached); validate `metadataVersion`
-   compatibility; build menus, register views in the catalog, register themes
-   ([theme-engine](theme-engine.md)), settings declarations, sound map.
+   compatibility; build menus, register views in the catalog (incl. each view's `linking`
+   emit/consume bindings, panel-linking.md), register themes — built-in + app + the user's saved
+   themes loaded via the Theme service ([theme-engine](theme-engine.md)) — settings declarations,
+   sound map.
 5. **Workspace restore** — `WS_GET` last workspace (else `defaultWorkspace` from metadata);
    [layout-manager](layout-manager.md) restores the dock tree and prompts for secondary windows;
    panels mount without awaiting data (L7), subscriptions hydrate async (L8).
@@ -81,7 +83,8 @@ priority lane, ≤ 1 batch/s, bounded local ring with loss-on-crash accepted —
 - **ACTION_LOG capture points** (semantic, per doc 10): panel open/close/move (layout hooks),
   view open (catalog/menu), sort/filter/expand changes (`SUBSCRIBE_UPDATE` interception),
   command submitted (CommandTracker, params minus `sensitive` fields), settings changed
-  (settings bus), workspace saved/loaded, login/logout, notification interactions. Events are
+  (settings bus), workspace saved/loaded, login/logout, notification interactions, panel
+  link/unlink (panel-linking.md), theme create/copy/save/select (theme-engine.md). Events are
   `{ts, windowId, panelId, action, detail}`.
 - **CLIENT_METRICS**: frame drops and Long Animation Frames (scheduler), apply-latency
   histograms (data layer), input latency (PerformanceEventTiming), freshness probes, memory

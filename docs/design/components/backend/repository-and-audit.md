@@ -7,8 +7,9 @@
 
 ## Responsibility
 
-Persistence behind stable SPIs (ADR-0010): workspaces, settings, and metadata versions through
-repository interfaces with a vendor-neutral SQL implementation; and the audit pipeline — an
+Persistence behind stable SPIs (ADR-0010): workspaces, settings, metadata versions, and
+user-owned color themes (ADR-0017) through repository interfaces with a vendor-neutral SQL
+implementation; and the audit pipeline — an
 `AuditSink` SPI with a SQL sink, asynchronous batching with bounded, observable loss (Q4), and a
 synchronous path for security-critical events
 ([10-observability-and-audit](../../system/10-observability-and-audit.md)).
@@ -37,6 +38,13 @@ public interface MetadataRepository {
   Optional<SemVer> activeVersion(String appId);
   boolean activate(String appId, SemVer version, SemVer expectedCurrent); // optimistic flip
   List<VersionInfo> versions(String appId);
+}
+
+public interface ThemeRepository {             // user-owned color themes (ADR-0017)
+  List<ThemeSummary> list(String userId, String appId);          // owner's themes for this app
+  Optional<ThemeDoc> get(String userId, String appId, String themeId);  // owner-enforced (doc 09)
+  void put(String userId, String appId, ThemeDoc theme);         // upsert, optimistic version
+  void delete(String userId, String appId, String themeId);
 }
 
 public interface AuditSink {

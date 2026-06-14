@@ -15,7 +15,8 @@ meets its [SLOs](../../system/03-nfr-and-slos.md).
 | [grid](grid.md) | Custom high-rate grid: TanStack headless model + virtualizer, imperative cell updates, editing, hierarchy |
 | [charts](charts.md) | ECharts wrapper: streaming series updates, metadata-driven bindings, token-derived theming |
 | [layout-manager](layout-manager.md) | Dockview integration: dock trees, panel host contract, multi-window moves, workspace serialization |
-| [theme-engine](theme-engine.md) | Color/density token sets as CSS custom properties, metadata themes, AntD bridge |
+| [theme-engine](theme-engine.md) | Three-tier color tokens (seeds→semantic→component) via CSS `var()` chains, density axis, seed→ramp generation, user-theme editor + store, AntD/ECharts bridge |
+| [panel-linking](panel-linking.md) | Client-only context channels (FDC3-aligned): colored link groups, cross-window worker bus, retention + echo-suppression, metadata emit/consume |
 | [settings-framework](settings-framework.md) | Settings registry, scope cascade, schema-driven rendering, live propagation |
 | [notification-center](notification-center.md) | Notification store, toasts, notification panel view, sound engine, Web Notifications |
 | [forms-engine](forms-engine.md) | Metadata-driven AntD form generation, validation, command submission lifecycle |
@@ -35,6 +36,7 @@ Packages are defined in [12 — Monorepo Layout](../../system/12-monorepo-layout
 | forms-engine | `@soliscode/components` |
 | notification-center | `@soliscode/components` |
 | layout-manager | `@soliscode/layout` |
+| panel-linking | `@soliscode/connection` (worker bus core) + `@soliscode/data` (context model + consume) + `@soliscode/layout` (header control) + `@soliscode/app-shell` (emit/metadata) |
 | theme-engine | `@soliscode/theme` |
 | settings-framework | `@soliscode/settings` |
 | app-shell | `@soliscode/app-shell` |
@@ -42,6 +44,10 @@ Packages are defined in [12 — Monorepo Layout](../../system/12-monorepo-layout
 
 ## Dependency direction
 
-`protocol` ← `connection` ← `data` ← `components`/`layout`/`theme`/`settings` ← `app-shell`.
-Lower packages never import React except `components`/`layout`/`app-shell`; `connection` and
-`data` are plain TypeScript and run partly in the SharedWorker (no DOM access).
+`protocol` ← `connection` ← `data` ← `components`/`layout`/`theme`/`settings` ← `app-shell`
+(authoritative edge list: [../../modules/README.md](../../modules/README.md)). `protocol`,
+`connection`, and `data` are React-free plain TypeScript; `components`, `layout`, `settings`,
+`theme`, and `app-shell` use React (hooks/chrome, React as a peer dependency). **Only
+`connection` owns SharedWorker code** — the worker hosts the SWP socket, subscription registry,
+and the panel-linking bus core; `data` runs in the window and reaches the worker through
+`connection`'s proxies.

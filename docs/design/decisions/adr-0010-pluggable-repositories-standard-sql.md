@@ -1,7 +1,11 @@
 # ADR-0010 — Pluggable Repositories on Standard SQL; Separate Audit Sink
 
-**Status**: Accepted
+**Status**: Accepted (amended by ADR-0017)
 **Date**: 2026-06-12
+
+> **Amendment (ADR-0017, 2026-06-14):** the Repository SPI family gains a fourth owner-scoped
+> repository, `ThemeRepository` (user-owned color themes, keyed by `(userId, appId)`), following
+> the same standard-SQL, owner-enforced-tenancy pattern as `WorkspaceRepository`/`SettingsRepository`.
 
 ## Context
 
@@ -22,7 +26,8 @@ unavailability must not stop streaming ([11-deployment-and-operations](../system
 ## Decision
 
 - **Repository SPI** (`webui-repository-spi`): `WorkspaceRepository`, `SettingsRepository`,
-  `MetadataRepository` interfaces; consumers depend only on the SPI.
+  `MetadataRepository` interfaces (and `ThemeRepository`, added by ADR-0017 — see the amendment
+  above); consumers depend only on the SPI.
 - **AuditSink is a separate SPI** (`AuditSink.write(List<AuditEvent>)` in `webui-audit`), not a
   fourth repository: writes are batched and async behind a bounded buffer with an overflow
   counter — loss is observable, never silent (Q4). A **Phase 2 columnar audit sink option**

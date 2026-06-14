@@ -74,7 +74,7 @@ only for security fixes.
 
 State inventory (what can be lost, and what owns it):
 
-- **Durable (DB)**: metadata versions, workspaces, settings, audit. Backed up per standard
+- **Durable (DB)**: metadata versions, workspaces, settings, user color themes (ADR-0017), audit. Backed up per standard
   PostgreSQL practice (operator-owned).
 - **Replayable (bus)**: record streams; retention sized ≥ resume horizon + snapshot fallback.
 - **Ephemeral (UI-server memory)**: sessions, resume buffers, materialized views — by design

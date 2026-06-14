@@ -56,9 +56,10 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   concurrency, `ACTION_LOG` batch size/rate, max subscriptions, max subscribed rows (C3 cap).
   Violations get typed rejects; repeated violations close the session.
 - **Resource limits**: max frame size, max filter length, max viewport size, max query page size.
-- **Tenancy of state**: workspaces/settings are keyed by stable subject id (`sub` claim);
-  cross-user access only through explicit future sharing features, never by id guessing
-  (server-side ownership check on every access).
+- **Tenancy of state**: workspaces, settings, and user-owned themes (ADR-0017) are keyed by stable
+  subject id (`sub` claim); a user may read/modify only their own (server-side ownership check on
+  every access), never by id guessing. Cross-user access is only through the explicit future
+  sharing feature (Phase 2), which grants by copy, never a live reference.
 - **Plugin trust**: plugins are deployment-time artifacts installed by operators (not
   user-supplied). The classloader isolation (doc 06) is for fault containment, not a security
   sandbox — this is an explicit, documented trust boundary.

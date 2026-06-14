@@ -21,7 +21,7 @@ protocol/
     │   ├── query.proto          # QUERY, QUERY_RESULT, QUERY_ERROR, QUERY_CANCEL
     │   ├── command.proto        # COMMAND, COMMAND_ACK/RESULT/REJECT/TIMEOUT
     │   ├── metadata.proto       # METADATA_GET, METADATA, METADATA_UPDATE
-    │   ├── workspace.proto      # WS_GET/WS_PUT/WS_LIST/... , settings values
+    │   ├── workspace.proto      # WS_GET/WS_PUT/WS_LIST/... (resource kind: workspace|setting|theme)
     │   └── telemetry.proto      # NOTIFICATION, ACTION_LOG, CLIENT_METRICS
     └── vectors/                 # shared test-vector suite (below)
 ```

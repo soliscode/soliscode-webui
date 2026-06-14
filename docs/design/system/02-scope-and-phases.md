@@ -16,8 +16,8 @@ driven, SLO-compliant real-time views — end to end, validated by the financial
   example app and load testing.
 - Transport SPI with both implementations: in-process (monolith mode) and Kafka (two-tier mode).
 - Metadata service: load, validate, version, and hot-publish Application Definitions.
-- Repository SPI over standard SQL (H2 test, PostgreSQL prod): workspaces, settings, metadata,
-  audit. Audit sink SPI with SQL implementation.
+- Repository SPI over standard SQL (H2 test, PostgreSQL prod): workspaces, settings, user color
+  themes (owner-scoped, ADR-0017), metadata, audit. Audit sink SPI with SQL implementation.
 - Security: OIDC login (Keycloak), JWT validation on connect, token refresh over the socket,
   role-based resource authorization (views, tables, commands).
 - Observability: SLF4J structured logging, Micrometer metrics (Prometheus format), OpenTelemetry
@@ -38,7 +38,11 @@ driven, SLO-compliant real-time views — end to end, validated by the financial
 - Forms engine (metadata-driven fields + validation), used by order entry and settings.
 - Notifications: toasts + notification panel (recent-notifications table); default sounds with
   user-customizable mapping.
-- Theming: color themes (light/dark) × density themes (compact/normal/spacious), independent axes.
+- Theming: hierarchical color themes (primitive seeds → semantic → component tiers, light/dark) ×
+  density themes (compact/normal/spacious), independent axes; user-owned themes (create/copy/edit/
+  save, owner-only, live switch) alongside built-in and app themes (ADR-0017).
+- Panel linking: colored context channels (FDC3-aligned) sharing selection context across panels
+  and windows, metadata-driven emit/consume (ADR-0016).
 - Settings framework: global settings dialog, per-view contributed settings, panel settings menu.
 - Login/logout UX against Keycloak (OIDC Authorization Code + PKCE).
 
@@ -46,7 +50,9 @@ driven, SLO-compliant real-time views — end to end, validated by the financial
 
 Market app: instrument watchlist (high-rate updates), order blotter (hierarchical:
 order → executions), price chart panel, order-entry form with command ack/reject lifecycle,
-notifications on fills. Backed by the simulator plugin with configurable rates for SLO validation.
+notifications on fills, and **panel linking** (selecting a symbol in the watchlist re-points the
+chart and blotter via a shared link group). Backed by the simulator plugin with configurable rates
+for SLO validation.
 
 ### MVP acceptance gate
 
@@ -66,13 +72,18 @@ in-flight commands surface as UNKNOWN outcome (R12) — per ADR-0002 and the doc
 - Query paging/cursors for very large on-demand result sets.
 - Per-panel data export (CSV), printing.
 - Settings sync conflict handling across concurrent sessions.
+- Theme sharing between users (copy semantics, shared "owned-resource" primitive) and admin
+  app-wide theme promotion.
+- Panel-linking breadth: action **intents** (open-view / `raiseIntent`) and more context types
+  (time-range, filter/scope, position/order/portfolio).
 - Admin UI: metadata publishing workflow, session/subscription inspector, kill-switch per source.
 - ClickHouse/OpenSearch audit sink implementation; audit query UI.
 
 ## Phase 3 — Desktop and ecosystem
 
 - Electron container with native multi-window (connection in main process), tray, auto-update.
-- OpenFin / Interop.io support: FDC3 intents, channel linking between panels.
+- OpenFin / Interop.io support: FDC3 intents and **external** channel linking — a bridge exposing
+  the in-app context channels (ADR-0016) to other desktop apps, not a reimplementation.
 - Client view-plugin SDK: third-party panel types loaded from metadata-referenced bundles
   (module federation), with a versioned component contract.
 - Graph database and NoSQL plugins.

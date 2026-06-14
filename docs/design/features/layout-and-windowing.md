@@ -36,8 +36,10 @@ windowing model), ADR-0008 (Dockview).
 
 - T5. Every panel header contains, in order: panel **title** (view title, user-renamable),
   **status indicator** (live / stale-with-age / gap-recovering / error — the compact form of the
-  status strip), **settings menu** (gear: panel-scope settings per
-  [settings.md](settings.md), view-specific actions, "reset view state"), and **close**.
+  status strip), **link-group control** (colored channel join/leave for panel linking,
+  [panel-linking.md](panel-linking.md); shown only for views that declare a `linking` block),
+  **settings menu** (gear: panel-scope settings per [settings.md](settings.md), view-specific
+  actions, "reset view state"), and **close**.
 - T6. Panels with a pending "reload view" badge (breaking `METADATA_UPDATE`) show it in the
   header next to the status indicator.
 
@@ -88,5 +90,6 @@ multi-window layout for first-run users. Panel-header settings content comes fro
 ## Out of scope
 
 - Native OS-level window management (always-on-top, snap groups) — Phase 3 Electron/OpenFin.
-- FDC3 channel linking between panels (Phase 3).
+- *External* FDC3/OpenFin channel linking to other desktop apps (Phase 3). In-app panel linking
+  across this framework's own panels/windows is MVP — see [panel-linking.md](panel-linking.md).
 - Cross-origin embedding of panels.

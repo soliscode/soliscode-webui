@@ -94,7 +94,8 @@ client (`CommandTracker`), which exposes per-correlation lifecycle state
 - **Top-level windows** opened via `window.open` to the app shell URL with a window id; they join
   the SharedWorker and register in a window registry (Zustand, synced via worker) so panels can
   be moved across windows (serialize panel state → close → reopen in target).
-- **Workspace** = `{windows: [{bounds, dockLayout}], panels: {panelId: {viewId, viewState}}}` —
+- **Workspace** = `{windows: [{bounds, dockLayout}], panels: {panelId: {viewId, viewState,
+  framework}}}` (`viewState` view-owned; `framework` framework-owned, e.g. `linkChannel`) —
   saved to server (debounced autosave + named save); restore opens windows (user gesture
   required by popup blockers → restore prompt lists windows to open), mounts panels, then
   hydrates subscriptions. Interactive at < 3 s (L7) because mounting does not await data;
@@ -113,11 +114,16 @@ affected panels with "reload view".
 
 ## Theming
 
-Two independent axes (requirement): **color theme** (light/dark + named variants) and **density
-theme** (compact/normal/spacious). Both are sets of CSS custom properties on `:root`; all
-framework components consume only the variables. AntD is bridged by mapping the variables into
-its ConfigProvider token set; density maps to AntD size + spacing tokens. Themes are defined in
-metadata (named token sets) and user-selectable in settings; OS dark-mode sync optional.
+Two independent axes (requirement): **color theme** and **density theme**
+(compact/normal/spacious). The **color** axis is a **three-tier token hierarchy** (ADR-0017):
+primitive seeds → semantic → component, resolved through CSS `var()` reference chains on `:root`
+so overriding any tier cascades for free; light/dark is a semantic remap over shared ramps. All
+framework components consume only `--sc-*` variables. AntD is bridged at the **semantic tier** into
+its ConfigProvider token set; density maps to AntD size + spacing tokens. Themes come from three
+sources in one schema — built-in, app metadata, and **user-owned** (create/copy/edit/save, owner
+only, persisted via the Theme service) — selectable and editable in settings; OS dark-mode sync
+optional. Switching/editing is a `:root` variable swap (L3, R2). See
+[themes.md](../features/themes.md), [theme-engine](../components/frontend/theme-engine.md).
 
 ## Settings framework
 
@@ -126,6 +132,20 @@ schemas (subset of JSON Schema + UI hints) via metadata or code registration. Th
 dialog (top-level window menu) renders all registered scopes; panels surface their `panel`-scope
 settings in the panel header menu. Values resolve by cascade (panel → view-type → app → global →
 default), persist via the Workspace/Settings service, and propagate live via a settings event bus.
+
+## Panel linking
+
+Panels can join **colored context channels** (link groups) to share interaction context —
+selection in MVP (ADR-0016, [panel-linking.md](../features/panel-linking.md)). The model mirrors
+FDC3 (User Channels + Context Data) so the Phase-3 OpenFin/Interop bridge is a thin adapter. The
+**context signal is client-only**: broadcasts ride the SharedWorker cross-window fan-out (the same
+path as the settings bus and window registry) and **add no SWP message**. A linked panel's
+*reaction* (filter / re-subscribe / scroll-to-highlight) applies a **non-persistent overlay** via
+the existing data-layer subscription path — which does produce ordinary subscription wire traffic,
+like any view change. Channels retain context **per type** (joining syncs immediately); emit fires
+only on **user** selection (loop safety) and a panel's channel is **framework-owned panel state**
+in the Workspace (not view `viewState`). What a view emits on selection and how it consumes
+incoming context are **metadata-declared** (doc 07 `linking`).
 
 ## Notifications and sounds
 
