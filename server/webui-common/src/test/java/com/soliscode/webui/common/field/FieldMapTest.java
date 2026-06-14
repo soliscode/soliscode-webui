@@ -12,6 +12,8 @@ import org.junit.jupiter.api.Test;
 import static org.junit.jupiter.api.Assertions.assertArrayEquals;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -72,6 +74,29 @@ class FieldMapTest {
         assertEquals(FieldMap.empty(), FieldMap.builder().build());
         assertEquals(FieldMap.empty().hashCode(), FieldMap.builder().build().hashCode());
         assertEquals(0, FieldMap.empty().size());
+    }
+
+    @Test
+    void byteValuesCompareAndHashByContent() {
+        final FieldMap a = FieldMap.builder().put("blob", new byte[] {1, 2, 3}).build();
+        final FieldMap b = FieldMap.builder().put("blob", new byte[] {1, 2, 3}).build();
+        final FieldMap c = FieldMap.builder().put("blob", new byte[] {1, 2, 9}).build();
+        assertEquals(a, b);
+        assertEquals(a.hashCode(), b.hashCode());
+        assertNotEquals(a, c);
+        assertNotEquals(a, FieldMap.builder().put("blob", new byte[] {1, 2, 3}).int64("x", 1).build());
+        assertNotEquals(a, "not a field map");
+    }
+
+    @Test
+    void rawGetReturnsACopyForBytes() {
+        final FieldMap fm = FieldMap.builder().put("blob", new byte[] {1, 2, 3}).build();
+        final Object raw = fm.get("blob");
+        assertInstanceOf(byte[].class, raw);
+        ((byte[]) raw)[0] = 9;
+        assertArrayEquals(new byte[] {1, 2, 3}, (byte[]) fm.get("blob"));
+        assertEquals("AAPL", FieldMap.builder().string("s", "AAPL").build().get("s"));
+        assertNull(fm.get("missing"));
     }
 
     @Property

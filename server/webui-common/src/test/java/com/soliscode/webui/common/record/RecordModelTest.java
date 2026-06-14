@@ -32,6 +32,16 @@ class RecordModelTest {
     }
 
     @Test
+    void deltaVariantsRejectNull() {
+        final RecordKey key = RecordKey.of("k");
+        assertThrows(NullPointerException.class, () -> new Upsert(null, FieldMap.empty()));
+        assertThrows(NullPointerException.class, () -> new Upsert(key, null));
+        assertThrows(NullPointerException.class, () -> new Patch(null, FieldMap.empty()));
+        assertThrows(NullPointerException.class, () -> new Patch(key, null));
+        assertThrows(NullPointerException.class, () -> new Delete(null));
+    }
+
+    @Test
     void sealedDeltaIsExhaustiveOverSwitch() {
         final RecordKey key = RecordKey.of("k");
         for (final RecordDelta delta : new RecordDelta[] {

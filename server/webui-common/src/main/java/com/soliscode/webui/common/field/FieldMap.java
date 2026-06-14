@@ -1,6 +1,7 @@
 package com.soliscode.webui.common.field;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.Map;
@@ -45,9 +46,10 @@ public final class FieldMap {
         return values.size();
     }
 
-    /** Raw carrier value, or null if absent. */
+    /** Raw carrier value, or null if absent. Byte arrays are defensively copied. */
     public Object get(final String column) {
-        return values.get(column);
+        final Object value = values.get(column);
+        return value instanceof final byte[] bytes ? bytes.clone() : value;
     }
 
     public String getString(final String column) {
@@ -100,12 +102,37 @@ public final class FieldMap {
 
     @Override
     public boolean equals(final Object o) {
-        return o instanceof final FieldMap other && values.equals(other.values);
+        if (!(o instanceof final FieldMap other) || values.size() != other.values.size()) {
+            return false;
+        }
+        for (final Map.Entry<String, Object> e : values.entrySet()) {
+            if (!other.values.containsKey(e.getKey())
+                    || !valueEquals(e.getValue(), other.values.get(e.getKey()))) {
+                return false;
+            }
+        }
+        return true;
     }
 
     @Override
     public int hashCode() {
-        return values.hashCode();
+        int hash = 0;
+        for (final Map.Entry<String, Object> e : values.entrySet()) {
+            // Order-independent (sum) so equal maps hash equally regardless of insertion order.
+            hash += e.getKey().hashCode() ^ valueHash(e.getValue());
+        }
+        return hash;
+    }
+
+    private static boolean valueEquals(final Object a, final Object b) {
+        if (a instanceof final byte[] ba && b instanceof final byte[] bb) {
+            return Arrays.equals(ba, bb);
+        }
+        return Objects.equals(a, b);
+    }
+
+    private static int valueHash(final Object v) {
+        return v instanceof final byte[] bytes ? Arrays.hashCode(bytes) : Objects.hashCode(v);
     }
 
     @Override
@@ -122,8 +149,10 @@ public final class FieldMap {
         }
 
         public Builder put(final String column, final Object value) {
-            values.put(Objects.requireNonNull(column, "column"),
-                    Objects.requireNonNull(value, "value"));
+            Objects.requireNonNull(column, "column");
+            Objects.requireNonNull(value, "value");
+            // Clone byte arrays on ingress so the caller can't mutate stored state.
+            values.put(column, value instanceof final byte[] bytes ? bytes.clone() : value);
             return this;
         }
 

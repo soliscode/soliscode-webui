@@ -1,5 +1,7 @@
 package com.soliscode.webui.common.record;
 
+import java.util.Objects;
+
 import com.soliscode.webui.common.field.FieldMap;
 
 /**
@@ -11,13 +13,27 @@ public sealed interface RecordDelta
         permits RecordDelta.Upsert, RecordDelta.Patch, RecordDelta.Delete, RecordDelta.Clear {
 
     /** Full row at this key. */
-    record Upsert(RecordKey key, FieldMap fields) implements RecordDelta {}
+    record Upsert(RecordKey key, FieldMap fields) implements RecordDelta {
+        public Upsert {
+            Objects.requireNonNull(key, "key");
+            Objects.requireNonNull(fields, "fields");
+        }
+    }
 
     /** Only the changed fields at this key; the view engine maintains the full current row. */
-    record Patch(RecordKey key, FieldMap changed) implements RecordDelta {}
+    record Patch(RecordKey key, FieldMap changed) implements RecordDelta {
+        public Patch {
+            Objects.requireNonNull(key, "key");
+            Objects.requireNonNull(changed, "changed");
+        }
+    }
 
     /** Removes the key. */
-    record Delete(RecordKey key) implements RecordDelta {}
+    record Delete(RecordKey key) implements RecordDelta {
+        public Delete {
+            Objects.requireNonNull(key, "key");
+        }
+    }
 
     /** Resets the whole table. */
     record Clear() implements RecordDelta {}
