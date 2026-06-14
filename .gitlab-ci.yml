@@ -102,14 +102,10 @@ quality:dependency-audit:
   stage: quality
   extends: .maven
   needs: ['codegen:buf']
-  # Non-blocking: dependency-check 12.1.3 (latest) aborts the NVD update on recent
-  # NVD rows whose reference URL exceeds its embedded H2 'URL VARCHAR(1000)' column
-  # ("Value too long for column URL" — a scanner bug, not a project vulnerability),
-  # and per-MR CVE scans shouldn't hard-block on daily-changing external data. The
-  # job still runs and surfaces real findings (failBuildOnCVSS=7). Revert to blocking
-  # once dependency-check ships a fix / a nightly authoritative run is configured —
-  # tracked in the repo issues.
-  allow_failure: true
+  # Blocking gate: real CVEs (CVSS >= 7) fail the build (failBuildOnCVSS, pom). Only the
+  # dependency-check 12.1.3 NVD-update/analysis EXCEPTIONS are tolerated, via failOnError=false
+  # in the plugin config (its H2 'URL VARCHAR(1000)' column overflows on recent long-URL
+  # browser CVE rows — a scanner bug, not a project vuln). Revert failOnError when fixed.
   script:
     - mvn $MAVEN_CLI_OPTS -P dependency-audit verify -Dbuf.generate.skip=true -DnvdApiKey=$NVD_API_KEY
   cache:
