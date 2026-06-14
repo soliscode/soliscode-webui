@@ -15,7 +15,11 @@ import com.soliscode.webui.common.record.RecordKey;
 public sealed interface ViewDelta
         permits ViewDelta.Enter, ViewDelta.Leave, ViewDelta.Move, ViewDelta.Patch, ViewDelta.TotalRows {
 
-    /** A row entered the window at {@code rank}, carrying its full fields. */
+    /**
+     * A row entered the window at {@code rank}, carrying its full fields. Also re-emitted as an
+     * in-place full-row replace when an existing row's column set changes (which a field-diff
+     * {@link Patch} cannot express); the client treats Enter as set-or-replace.
+     */
     record Enter(int rank, RecordKey key, FieldMap fields) implements ViewDelta {
         public Enter {
             Objects.requireNonNull(key, "key");

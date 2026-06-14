@@ -69,7 +69,8 @@ class ViewEnginePropertyTest {
     private static void applyOp(final MaterializedTable table, final Map<RecordKey, FieldMap> state,
             final Op op) {
         switch (op.kind()) {
-            case 0 -> {
+            case 0, 3 -> {
+                // 0 = full-row upsert, 3 = shrinking upsert (fewer columns) — both replace the row.
                 table.apply(new RecordDelta.Upsert(op.key(), op.fields()));
                 state.put(op.key(), op.fields());
             }
@@ -130,13 +131,17 @@ class ViewEnginePropertyTest {
         final Arbitrary<Long> a = Arbitraries.longs().between(0, 6);
         final Arbitrary<String> b = Arbitraries.of("x", "y", "z", "w");
         final Arbitrary<Double> c = Arbitraries.doubles().between(0.0, 4.0).ofScale(1);
-        final Arbitrary<Integer> kind = Arbitraries.integers().between(0, 2);
+        final Arbitrary<Integer> kind = Arbitraries.integers().between(0, 3);
         final Arbitrary<Op> op = Combinators.combine(kind, key, a, b, c).as((kd, ky, av, bv, cv) -> {
             if (kd == 2) {
                 return new Op(2, ky, FieldMap.empty());
             }
             if (kd == 1) {
                 return new Op(1, ky, FieldMap.builder().int64("a", av).float64("c", cv).build());
+            }
+            if (kd == 3) {
+                // Shrinking upsert: omits column "b" so an in-window row's column set can change.
+                return new Op(3, ky, FieldMap.builder().int64("a", av).float64("c", cv).build());
             }
             return new Op(0, ky,
                     FieldMap.builder().int64("a", av).string("b", bv).float64("c", cv).build());

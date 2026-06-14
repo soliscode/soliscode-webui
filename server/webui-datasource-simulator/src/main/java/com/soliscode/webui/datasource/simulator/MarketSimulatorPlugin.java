@@ -7,6 +7,7 @@ import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.soliscode.webui.common.field.FieldMap;
@@ -26,8 +27,11 @@ import com.soliscode.webui.datasource.spi.Version;
  * Market-data simulator plugin (SUBSCRIBE capability, ADR-0009): a fixed instrument universe whose
  * prices follow a deterministic random walk, used for the M1 vertical slice and load tests. Each
  * subscription seeds full rows then patches a batch of instruments per tick, all via the host
- * scheduler so a misbehaving listener is contained. Determinism: a per-subscription
- * {@link Random}{@code (seed)} driven by serialized (non-overlapping) ticks.
+ * scheduler so a misbehaving listener is contained. Seeding is resilient: it advances only on a
+ * successful {@code onRecord}, so a contained listener failure resumes the universe instead of
+ * skipping to patches. Prices and sizes are deterministic in {@code seed} (a per-subscription
+ * {@link Random} driven by serialized, non-overlapping ticks); the {@code lastUpdate} field is
+ * wall-clock ingest time — intentionally not reproducible, as it feeds L1 freshness measurement.
  *
  * <p>Config keys: {@code instrumentCount} (default 100), {@code ticksPerSecond} (default 50),
  * {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42).
@@ -47,7 +51,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
 
     private final AtomicReference<HealthStatus> health =
             new AtomicReference<>(HealthStatus.down("not started"));
-    private final Set<ScheduledHandle> active = ConcurrentHashMap.newKeySet();
+    private final Set<SimSubscription> active = ConcurrentHashMap.newKeySet();
 
     private PluginContext ctx;
     private int instrumentCount;
@@ -78,8 +82,8 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
 
     @Override
     public void stop() {
-        for (final ScheduledHandle handle : active) {
-            handle.cancel();
+        for (final SimSubscription subscription : active) {
+            subscription.close();
         }
         active.clear();
         health.set(HealthStatus.down("stopped"));
@@ -104,11 +108,16 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
             askSizes[i] = 100L * (1 + rnd.nextInt(50));
         }
 
-        final AtomicBoolean seeded = new AtomicBoolean();
+        final SimSubscription subscription = new SimSubscription();
+        final AtomicInteger seedCursor = new AtomicInteger();
         final Duration period = Duration.ofNanos(1_000_000_000L / ticksPerSecond);
         final ScheduledHandle handle = ctx.scheduler().scheduleAtFixedRate(() -> {
-            if (seeded.compareAndSet(false, true)) {
-                for (int i = 0; i < instrumentCount; i++) {
+            if (seedCursor.get() < instrumentCount) {
+                while (seedCursor.get() < instrumentCount) {
+                    if (subscription.closed()) {
+                        return;
+                    }
+                    final int i = seedCursor.get();
                     listener.onRecord(keys[i], FieldMap.builder()
                             .string(COL_SYMBOL, keys[i].value())
                             .decimal(COL_PRICE, prices[i])
@@ -116,10 +125,15 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
                             .int64(COL_ASK_SIZE, askSizes[i])
                             .int64(COL_LAST_UPDATE, nowMicros())
                             .build());
+                    // Advance only after a successful delivery, so a contained failure resumes here.
+                    seedCursor.incrementAndGet();
                 }
                 return;
             }
             for (int u = 0; u < updatesPerTick; u++) {
+                if (subscription.closed()) {
+                    return;
+                }
                 final int i = rnd.nextInt(instrumentCount);
                 prices[i] = nextPrice(prices[i], rnd);
                 listener.onPatch(keys[i], FieldMap.builder()
@@ -128,12 +142,9 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
                         .build());
             }
         }, Duration.ZERO, period);
-        active.add(handle);
-
-        return () -> {
-            handle.cancel();
-            active.remove(handle);
-        };
+        subscription.bind(handle);
+        active.add(subscription);
+        return subscription;
     }
 
     private static BigDecimal nextPrice(final BigDecimal current, final Random rnd) {
@@ -149,5 +160,38 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
 
     private static long nowMicros() {
         return System.currentTimeMillis() * 1_000L;
+    }
+
+    /**
+     * A simulator subscription: a {@code closed} flag gates every callback so no delivery occurs
+     * after {@link #close()} or {@link MarketSimulatorPlugin#stop()} (even if a zero-delay tick
+     * raced ahead of registration), plus the cancellable tick handle. {@code close} is idempotent.
+     */
+    private final class SimSubscription implements Subscription {
+
+        private final AtomicBoolean closed = new AtomicBoolean();
+        private volatile ScheduledHandle handle;
+
+        void bind(final ScheduledHandle scheduledHandle) {
+            this.handle = scheduledHandle;
+            if (closed.get()) {
+                scheduledHandle.cancel();
+            }
+        }
+
+        boolean closed() {
+            return closed.get();
+        }
+
+        @Override
+        public void close() {
+            if (closed.compareAndSet(false, true)) {
+                final ScheduledHandle current = handle;
+                if (current != null) {
+                    current.cancel();
+                }
+                active.remove(this);
+            }
+        }
     }
 }

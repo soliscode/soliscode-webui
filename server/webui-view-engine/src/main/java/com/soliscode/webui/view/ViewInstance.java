@@ -162,6 +162,11 @@ public final class ViewInstance implements AutoCloseable {
             final WinEntry old = lastWindow.get(row.key());
             if (old == null) {
                 sink.onViewDelta(new ViewDelta.Enter(rank, row.key(), row.fields()));
+            } else if (!old.fields().columns().equals(row.fields().columns())) {
+                // The column set changed (e.g. a shrinking Upsert): a field-diff Patch cannot
+                // express removed columns, so re-emit the full row — Enter doubles as an in-place
+                // replace and carries the (possibly new) rank.
+                sink.onViewDelta(new ViewDelta.Enter(rank, row.key(), row.fields()));
             } else {
                 if (old.rank() != rank) {
                     sink.onViewDelta(new ViewDelta.Move(old.rank(), rank, row.key()));

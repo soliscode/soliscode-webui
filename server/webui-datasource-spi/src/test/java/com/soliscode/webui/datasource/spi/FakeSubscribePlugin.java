@@ -2,6 +2,7 @@ package com.soliscode.webui.datasource.spi;
 
 import java.time.Duration;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
 
@@ -17,6 +18,7 @@ import com.soliscode.webui.common.record.RecordKey;
 public final class FakeSubscribePlugin implements DataSourcePlugin {
 
     private final AtomicReference<HealthStatus> health = new AtomicReference<>(HealthStatus.down("not started"));
+    private final Set<ScheduledHandle> active = ConcurrentHashMap.newKeySet();
     private PluginContext ctx;
     private int count;
     private int ratePerSecond;
@@ -41,6 +43,10 @@ public final class FakeSubscribePlugin implements DataSourcePlugin {
 
     @Override
     public void stop() {
+        for (final ScheduledHandle handle : active) {
+            handle.cancel();
+        }
+        active.clear();
         health.set(HealthStatus.down("stopped"));
     }
 
@@ -66,6 +72,10 @@ public final class FakeSubscribePlugin implements DataSourcePlugin {
                         FieldMap.builder().int64("v", i + System.identityHashCode(listener)).build());
             }
         }, Duration.ZERO, period);
-        return handle::cancel;
+        active.add(handle);
+        return () -> {
+            handle.cancel();
+            active.remove(handle);
+        };
     }
 }

@@ -114,4 +114,46 @@ public abstract class AbstractDataSourcePluginTck {
             subscription.close();
         }
     }
+
+    @Test
+    void stopCancelsActiveSubscriptionsAndIsIdempotent() throws InterruptedException {
+        assumeTrue(plugin.descriptor().supports(Capability.SUBSCRIBE), "no SUBSCRIBE capability");
+        plugin.init(context);
+        plugin.start();
+        final RecordingListener listener = new RecordingListener();
+        plugin.subscribe(table(), listener);
+        assertTrue(listener.awaitTotal(3, 5_000), "expected deliveries before stop");
+        plugin.stop();
+        final int afterStop = listener.totalDeliveries();
+        assertFalse(listener.awaitTotal(afterStop + 3, 300),
+                "stop must cancel active subscriptions (no further deliveries)");
+        plugin.stop();
+    }
+
+    @Test
+    void subscriptionCloseIsIdempotent() {
+        assumeTrue(plugin.descriptor().supports(Capability.SUBSCRIBE), "no SUBSCRIBE capability");
+        plugin.init(context);
+        plugin.start();
+        final Subscription subscription = plugin.subscribe(table(), new RecordingListener());
+        subscription.close();
+        // A second close must not throw.
+        subscription.close();
+    }
+
+    @Test
+    void perKeyDeliveryIsNotConcurrent() throws InterruptedException {
+        assumeTrue(plugin.descriptor().supports(Capability.SUBSCRIBE), "no SUBSCRIBE capability");
+        plugin.init(context);
+        plugin.start();
+        final ConcurrencyDetectingListener listener = new ConcurrencyDetectingListener();
+        final Subscription subscription = plugin.subscribe(table(), listener);
+        try {
+            assertTrue(listener.awaitTotal(20, 5_000), "expected a run of deliveries");
+            assertFalse(listener.sawConcurrentSameKey(),
+                    "callbacks for the same key must not run concurrently");
+        } finally {
+            subscription.close();
+        }
+    }
 }

@@ -64,8 +64,10 @@ public final class VirtualThreadScheduler implements Scheduler, AutoCloseable {
 
     @Override
     public void close() {
+        // Cancel pending periodic/scheduled work and interrupt in-flight one-shot tasks so close
+        // drains rather than leaking running virtual threads.
         timer.shutdownNow();
-        workers.shutdown();
+        workers.shutdownNow();
     }
 
     private static Runnable contained(final Runnable task) {

@@ -45,6 +45,9 @@ public final class MaterializedTable {
             }
             case RecordDelta.Patch patch -> {
                 final FieldMap previous = rows.get(patch.key());
+                // A Patch for an unseen key (no prior Upsert/snapshot) is an ordering anomaly —
+                // it normally signals a gap. M1.5 has no snapshot/gap machinery yet (M4), so we
+                // materialize the patch as the row losslessly; gap detection will firm this up.
                 final FieldMap merged = previous == null ? patch.changed() : previous.merge(patch.changed());
                 rows.put(patch.key(), merged);
                 notifyChange(patch.key(), previous, merged);
