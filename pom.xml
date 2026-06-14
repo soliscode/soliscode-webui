@@ -12,6 +12,16 @@
   <name>SolisCode WebUI — Parent</name>
   <description>Real-time web UI framework (docs/design). Parent POM: versions, plugins, layering rules.</description>
 
+  <!-- Project license; inherited by all modules so the license check resolves our own
+       artifacts (otherwise reported as "Unknown license"). -->
+  <licenses>
+    <license>
+      <name>Apache License, Version 2.0</name>
+      <url>https://www.apache.org/licenses/LICENSE-2.0.txt</url>
+      <distribution>repo</distribution>
+    </license>
+  </licenses>
+
   <modules>
     <module>server/webui-bom</module>
     <module>server/webui-common</module>
@@ -26,7 +36,7 @@
     <project.reporting.outputEncoding>UTF-8</project.reporting.outputEncoding>
 
     <!-- Managed third-party versions (doc 12 §Maven structure) -->
-    <spring-boot.version>4.0.0</spring-boot.version>
+    <spring-boot.version>4.1.0</spring-boot.version>
     <!-- Keep in lockstep with the pinned buf protocolbuffers/java plugin (buf.gen.yaml). -->
     <protobuf.version>4.35.1</protobuf.version>
     <jackson.version>2.19.0</jackson.version>
