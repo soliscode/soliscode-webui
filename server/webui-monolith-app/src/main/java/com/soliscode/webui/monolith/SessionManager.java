@@ -1,0 +1,119 @@
+package com.soliscode.webui.monolith;
+
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import jakarta.annotation.PostConstruct;
+import jakarta.annotation.PreDestroy;
+import jakarta.websocket.Session;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.core.env.Environment;
+import org.springframework.stereotype.Component;
+
+/**
+ * Owns {@link ResumableSession}s across reconnects (doc 06 session-manager; doc 08 §resume). A fresh
+ * HELLO {@link #create}s a session; a HELLO with {@code resume} {@link #resume}s it if the token is
+ * known <em>and</em> authenticates to the same subject (so a leaked id can't hijack another user's
+ * session). On socket close a session is {@link #detach}ed and kept for a short retention window so a
+ * quick reconnect can replay; if no reconnect arrives it is torn down. Container-instantiated
+ * endpoints reach it via {@link #instance()}.
+ */
+@Component
+public final class SessionManager {
+
+    private static final Logger log = LoggerFactory.getLogger(SessionManager.class);
+    private static volatile SessionManager instance;
+
+    private final ConcurrentHashMap<String, ResumableSession> byToken = new ConcurrentHashMap<>();
+    private final ScheduledExecutorService retention =
+            Executors.newSingleThreadScheduledExecutor(r -> {
+                final Thread t = new Thread(r, "swp-session-retention");
+                t.setDaemon(true);
+                return t;
+            });
+    private final long retentionMs;
+    private final int bufferFrames;
+    private final long bufferBytes;
+
+    public SessionManager(final Environment env) {
+        this.retentionMs = env.getProperty("webui.session.retention-ms", Long.class, 30_000L);
+        this.bufferFrames = env.getProperty("webui.session.resume-buffer-frames", Integer.class, 2048);
+        this.bufferBytes = env.getProperty("webui.session.resume-buffer-bytes", Long.class, 8L << 20);
+    }
+
+    @PostConstruct
+    void register() {
+        instance = this;
+    }
+
+    @PreDestroy
+    void shutdown() {
+        instance = null;
+        retention.shutdownNow();
+        byToken.values().forEach(ResumableSession::close);
+        byToken.clear();
+    }
+
+    public static SessionManager instance() {
+        return instance;
+    }
+
+    /** Creates a fresh session bound to {@code socket}, owned by {@code principal}'s subject. */
+    ResumableSession create(final Session socket, final AuthPrincipal principal,
+            final MarketDataBackend backend) {
+        final String sessionId = "s-" + UUID.randomUUID().toString().substring(0, 8);
+        // Unguessable resume token (a guessable one would let any client claim the session).
+        final String token = "r-" + UUID.randomUUID();
+        final ResumableSession session = new ResumableSession(
+                sessionId, token, principal.subject(), backend, bufferFrames, bufferBytes);
+        byToken.put(token, session);
+        session.bind(socket);
+        log.info("SWP session created: session={}", sessionId);
+        return session;
+    }
+
+    /**
+     * Rebinds an existing session for a reconnect, or null if the token is unknown/expired or the
+     * resuming principal is a different subject (no cross-user hijack). The caller then drives
+     * {@link ResumableSession#resume}; a null return means fall back to {@link #create}.
+     */
+    ResumableSession resume(final String token, final Session socket, final AuthPrincipal principal) {
+        final ResumableSession session = byToken.get(token);
+        if (session == null || !session.subject().equals(principal.subject())) {
+            return null;
+        }
+        session.bind(socket); // bumps the bind generation, voiding any pending retention teardown
+        log.info("SWP session resumed: session={}", session.sessionId());
+        return session;
+    }
+
+    /** Socket closed: detach and schedule teardown after the retention window, unless rebound first. */
+    // The retention task self-cancels via the bind-generation check, so the future is not retained.
+    @SuppressWarnings("FutureReturnValueIgnored")
+    void detach(final ResumableSession session, final Session closing) {
+        if (!session.detach(closing)) {
+            return; // a reconnect already rebound a newer socket; this is a stale close
+        }
+        if (!byToken.containsKey(session.resumeToken())) {
+            return; // already ended (e.g. a graceful BYE)
+        }
+        final long scheduledGen = session.bindGen();
+        retention.schedule(() -> {
+            if (session.shouldTeardown(scheduledGen)) {
+                end(session);
+                log.info("SWP session retired (no resume): session={}", session.sessionId());
+            }
+        }, retentionMs, TimeUnit.MILLISECONDS);
+    }
+
+    /** Ends a session immediately (graceful BYE or retention expiry): unregister + release resources. */
+    void end(final ResumableSession session) {
+        byToken.remove(session.resumeToken());
+        session.close();
+    }
+}
