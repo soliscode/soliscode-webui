@@ -178,6 +178,9 @@ public final class SwpEndpoint {
             return;
         }
         this.principal = refreshed; // roles re-evaluated on each refresh
+        // Update the live session's RBAC roles only while this socket still owns it (atomic wrt a
+        // reconnect rebind) — a stale socket must not overwrite a resumed session's role cache.
+        session.runIfCurrent(src, () -> session.updateRoles(refreshed.roles()));
     }
 
     private void onBye(final Session src) {

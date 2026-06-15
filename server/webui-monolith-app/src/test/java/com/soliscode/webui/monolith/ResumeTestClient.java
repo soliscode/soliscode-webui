@@ -76,9 +76,14 @@ final class ResumeTestClient extends Endpoint {
         session.close();
     }
 
-    /** Sends HELLO; pass a non-null {@code resume} to rejoin a session. */
+    /** Sends HELLO with the dev token; pass a non-null {@code resume} to rejoin a session. */
     void hello(final Resume resume) throws Exception {
-        final Hello.Builder hello = Hello.newBuilder().setToken("dev")
+        hello("dev", resume);
+    }
+
+    /** Sends HELLO with an explicit access token (for RBAC/auth tests). */
+    void hello(final String token, final Resume resume) throws Exception {
+        final Hello.Builder hello = Hello.newBuilder().setToken(token)
                 .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(3));
         if (resume != null) {
             hello.setResume(resume);
