@@ -117,9 +117,8 @@ public final class SessionManager {
         }, retentionMs, TimeUnit.MILLISECONDS);
     }
 
-    /** Ends a session immediately (graceful BYE): unregister + release resources. */
-    void end(final ResumableSession session) {
-        session.endNow();
+    /** Removes a session from the registry (its resources are released by the caller via endIfCurrent). */
+    void unregister(final ResumableSession session) {
         byToken.remove(session.resumeToken());
     }
 }

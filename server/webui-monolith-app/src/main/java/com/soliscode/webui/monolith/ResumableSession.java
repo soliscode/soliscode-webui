@@ -117,6 +117,35 @@ final class ResumableSession {
         return this.socket == candidate;
     }
 
+    /**
+     * Runs a state-mutating op from {@code origin} only while it is still the bound socket, atomically
+     * with rebind/detach/teardown (under lifecycleLock) — so a reconnect can't slip in between an
+     * identity check and the mutation (TOCTOU) and let a superseded socket alter the live session.
+     */
+    @SuppressWarnings("ReferenceEquality")
+    boolean runIfCurrent(final Session origin, final Runnable action) {
+        synchronized (lifecycleLock) {
+            if (closed || this.socket != origin) {
+                return false;
+            }
+            action.run();
+            return true;
+        }
+    }
+
+    /** Ends the session iff {@code origin} is still its bound socket (graceful BYE); else a no-op. */
+    @SuppressWarnings("ReferenceEquality")
+    boolean endIfCurrent(final Session origin) {
+        synchronized (lifecycleLock) {
+            if (closed || this.socket != origin) {
+                return false;
+            }
+            closed = true;
+        }
+        closeResources();
+        return true;
+    }
+
     /** Binds the initial socket on session creation. */
     void bind(final Session newSocket) {
         synchronized (lifecycleLock) {

@@ -92,7 +92,8 @@ public final class SwpEndpoint {
             return;
         }
         // If a reconnect has already rebound the session to a newer socket, this (older) socket is
-        // defunct: ignore its late frames so they can't mutate or end the resumed session.
+        // defunct: ignore its late frames. State-mutating ops are additionally guarded atomically
+        // inside the session (runIfCurrent/endIfCurrent) to close the check-then-act race.
         if (!session.isCurrent(src)) {
             return;
         }
@@ -100,18 +101,21 @@ public final class SwpEndpoint {
             case MSG_TYPE_PING -> session.send(0, MsgType.MSG_TYPE_PONG, pong(frame));
             case MSG_TYPE_TOKEN_REFRESH -> onTokenRefresh(src, frame);
             case MSG_TYPE_BYE -> onBye(src);
-            case MSG_TYPE_SUBSCRIBE -> session.onSubscribe(frame.subId(), (Subscribe) frame.payload());
+            case MSG_TYPE_SUBSCRIBE -> {
+                final Subscribe sub = (Subscribe) frame.payload();
+                session.runIfCurrent(src, () -> session.onSubscribe(frame.subId(), sub));
+            }
             case MSG_TYPE_VIEWPORT -> {
                 if (frame.payload() instanceof final ViewportUpdate update) {
-                    session.onViewport(frame.subId(), update);
+                    session.runIfCurrent(src, () -> session.onViewport(frame.subId(), update));
                 }
             }
             case MSG_TYPE_SUBSCRIBE_UPDATE -> {
                 if (frame.payload() instanceof final SubscribeUpdate update) {
-                    session.onSubscribeUpdate(frame.subId(), update);
+                    session.runIfCurrent(src, () -> session.onSubscribeUpdate(frame.subId(), update));
                 }
             }
-            case MSG_TYPE_UNSUBSCRIBE -> session.onUnsubscribe(frame.subId());
+            case MSG_TYPE_UNSUBSCRIBE -> session.runIfCurrent(src, () -> session.onUnsubscribe(frame.subId()));
             case MSG_TYPE_HELLO -> log.debug("SWP duplicate HELLO ignored");
             default -> log.debug("SWP ignoring {}", frame.type());
         }
@@ -177,8 +181,10 @@ public final class SwpEndpoint {
     }
 
     private void onBye(final Session src) {
-        if (session != null) {
-            sessions.end(session); // graceful close: no retention
+        // End only if this socket still owns the session (atomic wrt a concurrent reconnect rebind);
+        // an old socket's stray BYE must not tear down the session a newer socket just resumed.
+        if (session != null && session.endIfCurrent(src)) {
+            sessions.unregister(session);
         }
         close(src, CLOSE_NORMAL, "bye");
     }
