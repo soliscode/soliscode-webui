@@ -65,6 +65,21 @@ final class OrderStatisticTree<T> {
         }
     }
 
+    /** The number of elements strictly less than {@code value} — its 0-based rank (O(log n)). */
+    int rank(final T value) {
+        int rank = 0;
+        Node<T> node = root;
+        while (node != null) {
+            if (comparator.compare(value, node.value) <= 0) {
+                node = node.left;
+            } else {
+                rank += size(node.left) + 1;
+                node = node.right;
+            }
+        }
+        return rank;
+    }
+
     /** Elements at ranks {@code [from, toExclusive)} in sort order. */
     List<T> range(final int from, final int toExclusive) {
         final List<T> out = new ArrayList<>(Math.max(0, toExclusive - from));

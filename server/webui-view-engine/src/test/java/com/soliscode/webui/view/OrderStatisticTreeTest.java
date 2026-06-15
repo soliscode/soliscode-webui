@@ -42,6 +42,21 @@ class OrderStatisticTreeTest {
         assertEquals(9, tree.size(), "deleting a missing value is a no-op");
     }
 
+    @Test
+    void rankCountsElementsStrictlyLessThan() {
+        final OrderStatisticTree<Integer> tree = new OrderStatisticTree<>(Comparator.naturalOrder());
+        for (final int v : new int[] {5, 3, 8, 1, 4}) {
+            tree.insert(v);
+        }
+        // sorted: 1, 3, 4, 5, 8
+        assertEquals(0, tree.rank(1), "rank of the smallest present");
+        assertEquals(2, tree.rank(4), "rank of a present middle value");
+        assertEquals(4, tree.rank(8), "rank of the largest present");
+        assertEquals(0, tree.rank(0), "absent value before all");
+        assertEquals(1, tree.rank(2), "absent value between");
+        assertEquals(5, tree.rank(100), "absent value after all");
+    }
+
     @Property
     boolean matchesTreeSetUnderChurn(@ForAll("ops") final List<int[]> ops) {
         final OrderStatisticTree<Integer> tree = new OrderStatisticTree<>(Comparator.naturalOrder());

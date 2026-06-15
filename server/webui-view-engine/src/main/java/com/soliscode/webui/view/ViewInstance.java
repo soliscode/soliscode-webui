@@ -96,6 +96,11 @@ public final class ViewInstance implements AutoCloseable {
     void onRowChange(final RecordKey key, final FieldMap previous, final FieldMap current) {
         final boolean wasMember = members.containsKey(key);
         final boolean isMember = current != null && filter.test(key, current);
+        // The rank the visible slice extends to (the target window end, so a non-full window that
+        // grows is still caught). A change is window-relevant only if its old or new rank is < this.
+        final long windowEnd = (long) viewport.offset() + viewport.limit();
+        final long oldRank = wasMember ? tree.rank(new Row(key, members.get(key))) : Long.MAX_VALUE;
+
         if (wasMember && !isMember) {
             removeMember(key);
         } else if (!wasMember && isMember) {
@@ -105,7 +110,15 @@ public final class ViewInstance implements AutoCloseable {
             removeMember(key);
             insertMember(key, current);
         }
-        emitWindow();
+        final long newRank = isMember ? tree.rank(new Row(key, current)) : Long.MAX_VALUE;
+
+        emitTotalRowsIfChanged();
+        // Boundary-only emission: recompute the window slice only when the change touches it. A
+        // change entirely below the viewport leaves the visible rows unchanged (the O(log n) rank
+        // check replaces an O(window) recompute on the dominant out-of-viewport path — M1 SLO).
+        if (oldRank < windowEnd || newRank < windowEnd) {
+            recomputeWindow();
+        }
     }
 
     void onClear() {
@@ -136,12 +149,20 @@ public final class ViewInstance implements AutoCloseable {
     }
 
     private void emitWindow() {
+        emitTotalRowsIfChanged();
+        recomputeWindow();
+    }
+
+    private void emitTotalRowsIfChanged() {
         final long total = tree.size();
         if (total != lastTotal) {
             sink.onViewDelta(new ViewDelta.TotalRows(total));
             lastTotal = total;
         }
-        final int size = (int) total;
+    }
+
+    private void recomputeWindow() {
+        final int size = tree.size();
         final int from = Math.min(viewport.offset(), size);
         final int to = (int) Math.min((long) viewport.offset() + viewport.limit(), size);
         final List<Row> window = tree.range(from, to);

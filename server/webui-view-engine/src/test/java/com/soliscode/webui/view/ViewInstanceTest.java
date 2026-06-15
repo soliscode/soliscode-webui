@@ -172,6 +172,40 @@ class ViewInstanceTest {
     }
 
     @Test
+    void offsetWindowTracksShiftsFromChangesBelowIt() {
+        // Window = ranks [2, 4) sorted by 'a' asc — exercises the boundary-only emission with
+        // offset > 0 (a change below the window must still shift the visible rows).
+        table.createView(RowFilter.all(), List.of(SortKey.asc("a")), Viewport.of(2, 2), model);
+        for (int i = 0; i < 6; i++) {
+            upsert(table, "k" + i, row(i, "x")); // a = i → ranks 0..5
+        }
+        assertEquals(List.of(k("k2"), k("k3")), model.keys());
+
+        // Delete below the window (rank 0): everyone shifts up, the window now shows k3, k4.
+        table.apply(new RecordDelta.Delete(k("k0")));
+        assertEquals(List.of(k("k3"), k("k4")), model.keys());
+        assertEquals(5, model.total());
+
+        // Re-insert below the window: the window shifts back to k2, k3.
+        upsert(table, "k0", row(0, "x"));
+        assertEquals(List.of(k("k2"), k("k3")), model.keys());
+    }
+
+    @Test
+    void nonFullOffsetWindowGrowsWhenARowAppearsWithinIt() {
+        // Window target [2, 4) but only 3 rows → just k2 visible; a row at rank 3 must enter.
+        table.createView(RowFilter.all(), List.of(SortKey.asc("a")), Viewport.of(2, 2), model);
+        upsert(table, "k0", row(0, "x"));
+        upsert(table, "k1", row(1, "x"));
+        upsert(table, "k2", row(2, "x"));
+        assertEquals(List.of(k("k2")), model.keys());
+
+        upsert(table, "k3", row(3, "x"));
+        assertEquals(List.of(k("k2"), k("k3")), model.keys());
+        assertEquals(4, model.total());
+    }
+
+    @Test
     void zeroLimitViewportReportsTotalButNoRows() {
         table.createView(RowFilter.all(), List.of(SortKey.asc("a")), Viewport.of(0, 0), model);
         upsert(table, "k1", row(1, "x"));
