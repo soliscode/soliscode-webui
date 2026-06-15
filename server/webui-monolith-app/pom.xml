@@ -84,8 +84,21 @@
     </dependency>
   </dependencies>
 
+  <properties>
+    <!-- The M1 freshness spike is a manual load measurement, not a build gate; excluded by default.
+         Run it with: mvn test -pl server/webui-monolith-app -Dspike.excludedGroups= -Dtest=M1SpikeFreshnessTest -->
+    <spike.excludedGroups>spike</spike.excludedGroups>
+  </properties>
+
   <build>
     <plugins>
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-surefire-plugin</artifactId>
+        <configuration>
+          <excludedGroups>${spike.excludedGroups}</excludedGroups>
+        </configuration>
+      </plugin>
       <plugin>
         <groupId>org.springframework.boot</groupId>
         <artifactId>spring-boot-maven-plugin</artifactId>
