@@ -63,7 +63,25 @@ type SharedWorkerScope = {
   onconnect: ((event: MessageEvent) => void) | null;
 };
 
-export function runConnectionWorker(scope: SharedWorkerScope): void {
+/**
+ * Build-time options baked into the app's SharedWorker entry (NOT supplied by window code, which is
+ * attacker-controlled under XSS).
+ */
+export interface ConnectionWorkerOptions {
+  /**
+   * Origins (e.g. `wss://api.example`) the access token may be sent to in OIDC mode. The window
+   * supplies the connect URL for convenience, but the worker only honours it when its origin is on
+   * this trusted list — otherwise page/XSS code could redirect the token to an attacker. Empty ⇒
+   * OIDC refuses to connect (fail closed). Ignored in dev mode (the dev token is not sensitive).
+   */
+  allowedWsOrigins?: string[];
+}
+
+export function runConnectionWorker(
+  scope: SharedWorkerScope,
+  options: ConnectionWorkerOptions = {}
+): void {
+  const allowedWsOrigins = options.allowedWsOrigins ?? [];
   const ports = new Set<MessagePort>();
   const subPorts = new Map<number, MessagePort>();
   const pending: Array<{ port: MessagePort; request: PortRequest }> = [];
@@ -80,6 +98,9 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
   let tokens: TokenSet | undefined;
   let auth: AuthMessage = { kind: 'auth', state: 'unauthenticated' };
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+  // Bumped on logout / expiry so an in-flight exchange or refresh that resolves afterwards is
+  // discarded instead of repopulating tokens for a session the user already ended.
+  let authEpoch = 0;
 
   const broadcast = (next: ConnStatus): void => {
     status = next;
@@ -114,14 +135,36 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
     }
   };
 
+  // Tokens are gone — clear them so a later `start` can't treat a stale/expired set as live, stop
+  // refreshing, and invalidate any in-flight exchange/refresh.
+  const expire = (state: AuthState, error?: string): void => {
+    authEpoch += 1;
+    tokens = undefined;
+    clearRefresh();
+    broadcastAuth(state, error);
+  };
+
   // Refresh the access token in the worker before it expires and tell the server (TOKEN_REFRESH).
   // A failed refresh leaves the session to expire server-side (BYE), so we just mark auth 'expired'.
   const doRefresh = async (): Promise<void> => {
     if (!oidc || !tokens?.refreshToken) {
       return;
     }
+    const epoch = authEpoch;
+    const previousRefresh = tokens.refreshToken;
+    const previousId = tokens.idToken;
     try {
-      tokens = await refreshTokens(oidc, { refreshToken: tokens.refreshToken });
+      const next = await refreshTokens(oidc, { refreshToken: previousRefresh });
+      // Logout/expiry happened while the refresh was in flight — drop the result.
+      if (epoch !== authEpoch) {
+        return;
+      }
+      // Non-rotating IdPs omit refresh_token/id_token on refresh; keep the prior values (OAuth §6).
+      tokens = {
+        ...next,
+        refreshToken: next.refreshToken ?? previousRefresh,
+        idToken: next.idToken ?? previousId,
+      };
       sendFrame(
         MsgType.TOKEN_REFRESH,
         0,
@@ -129,7 +172,9 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
       );
       scheduleRefresh();
     } catch (e) {
-      broadcastAuth('expired', errorMessage(e));
+      if (epoch === authEpoch) {
+        expire('expired', errorMessage(e));
+      }
     }
   };
 
@@ -210,12 +255,12 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
       }
       case MsgType.BYE:
         // Server ended the session (e.g. AUTH_EXPIRED grace elapsed after an un-refreshed token).
-        broadcastAuth('expired');
+        expire('expired');
         break;
       case MsgType.ERROR: {
         const err = frame.payload as SwpError | undefined;
         if (err?.code === ErrorCode.UNAUTHENTICATED || err?.code === ErrorCode.TOKEN_EXPIRED) {
-          broadcastAuth('expired', err.message || undefined);
+          expire('expired', err.message || undefined);
         }
         break;
       }
@@ -301,26 +346,56 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
     }
   };
 
+  // The token is sent in HELLO to whatever URL connects, so in OIDC mode the worker only honours a
+  // window-supplied URL whose origin is on the build-time allowlist — otherwise page/XSS code could
+  // point the socket (and thus the token) at an attacker. Dev mode skips this (dev token is benign).
+  const wsOriginAllowed = (target: string): boolean => {
+    try {
+      return allowedWsOrigins.includes(new URL(target).origin);
+    } catch {
+      return false;
+    }
+  };
+
+  // Connect once authenticated, after validating the destination origin.
+  const oidcConnect = (): void => {
+    if (!url) {
+      return;
+    }
+    if (!wsOriginAllowed(url)) {
+      expire('unauthenticated', 'connection endpoint not allowed');
+      return;
+    }
+    openSocket(url);
+  };
+
   // Window handed over a one-time {code, verifier} after the IdP redirect: exchange it for tokens
   // (in the worker — the verifier never round-trips through page code), then connect.
   const startAuthExchange = async (code: string, verifier: string): Promise<void> => {
     if (!oidc) {
       return;
     }
+    const epoch = authEpoch;
     broadcastAuth('authenticating');
     try {
-      tokens = await exchangeCode(oidc, { code, verifier });
+      const exchanged = await exchangeCode(oidc, { code, verifier });
+      // Logout happened while the exchange was in flight — discard the tokens.
+      if (epoch !== authEpoch) {
+        return;
+      }
+      tokens = exchanged;
       broadcastAuth('authenticated');
       scheduleRefresh();
-      if (url) {
-        openSocket(url);
-      }
+      oidcConnect();
     } catch (e) {
-      broadcastAuth('unauthenticated', errorMessage(e));
+      if (epoch === authEpoch) {
+        broadcastAuth('unauthenticated', errorMessage(e));
+      }
     }
   };
 
   const doLogout = (): void => {
+    authEpoch += 1;
     clearRefresh();
     if (socket && socket.readyState === WebSocket.OPEN) {
       sendFrame(MsgType.BYE, 0, create(ByeSchema, { reason: 'logout' }));
@@ -342,9 +417,9 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
           openSocket(url);
         } else if (tokens) {
           // OIDC mode, already authenticated (this window after exchange, or a sibling window that
-          // authenticated this shared worker) — connect straight away.
+          // authenticated this shared worker) — connect straight away (origin-checked).
           broadcastAuth('authenticated');
-          openSocket(url);
+          oidcConnect();
         } else {
           // OIDC mode, no token yet: wait for the window to drive login + hand over a code.
           broadcastAuth('unauthenticated');

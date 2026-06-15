@@ -77,9 +77,9 @@ function fakePort() {
 }
 
 /** Boots the worker, attaches one window port, and returns the drivers. */
-function bootWorker() {
+function bootWorker(allowedWsOrigins: string[] = ['ws://x']) {
   const scope: { onconnect: ((e: MessageEvent) => void) | null } = { onconnect: null };
-  runConnectionWorker(scope);
+  runConnectionWorker(scope, { allowedWsOrigins });
   const { port, posted, send } = fakePort();
   const event = { ports: [port] } as unknown as MessageEvent;
   scope.onconnect?.(event);
@@ -229,5 +229,74 @@ describe('worker token custody', () => {
       })
     );
     expect(authStates(posted).at(-1)).toBe('expired');
+  });
+
+  it('refuses to send the token to a WS origin not on the trusted allowlist', async () => {
+    vi.stubGlobal('fetch', tokenFetch({ access_token: 'a', refresh_token: 'r', expires_in: 300 }));
+    const { posted, send } = bootWorker(['ws://trusted']);
+    // Page/XSS code points the socket at an attacker — the worker must not connect there.
+    send({ type: 'start', url: 'ws://evil/swp', oidc: OIDC });
+    send({ type: 'authExchange', code: 'c', verifier: 'v' });
+    await vi.advanceTimersByTimeAsync(0);
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(authStates(posted).at(-1)).toBe('unauthenticated');
+  });
+
+  it('discards an exchange/refresh that resolves after logout (race)', async () => {
+    vi.stubGlobal('fetch', tokenFetch({ access_token: 'a', refresh_token: 'r', expires_in: 300 }));
+    const { posted, send } = bootWorker();
+    send({ type: 'start', url: 'ws://x/swp', oidc: OIDC });
+    send({ type: 'authExchange', code: 'c', verifier: 'v' }); // exchange now in flight
+    send({ type: 'logout' }); // logout before it resolves
+    await vi.advanceTimersByTimeAsync(0); // exchange resolves — must be dropped
+    expect(FakeWebSocket.instances).toHaveLength(0);
+    expect(authStates(posted).at(-1)).toBe('unauthenticated');
+  });
+
+  it('clears tokens on server BYE so a later start does not auto-authenticate', async () => {
+    vi.stubGlobal('fetch', tokenFetch({ access_token: 'a', refresh_token: 'r', expires_in: 300 }));
+    const { posted, send } = bootWorker();
+    send({ type: 'start', url: 'ws://x/swp', oidc: OIDC });
+    send({ type: 'authExchange', code: 'c', verifier: 'v' });
+    await vi.advanceTimersByTimeAsync(0);
+    socket().open();
+    socket().emit(
+      encodeProto({
+        seq: 1n,
+        type: MsgType.BYE,
+        subId: 0,
+        correlation: 0n,
+        payload: create(ByeSchema, { reason: 'AUTH_EXPIRED' }),
+      })
+    );
+    expect(authStates(posted).at(-1)).toBe('expired');
+
+    // A fresh window starts: with the stale token cleared it must NOT silently reconnect.
+    const before = FakeWebSocket.instances.length;
+    send({ type: 'start', url: 'ws://x/swp', oidc: OIDC });
+    expect(authStates(posted).at(-1)).toBe('unauthenticated');
+    expect(FakeWebSocket.instances).toHaveLength(before);
+  });
+
+  it('keeps refreshing when the IdP omits refresh_token on refresh (non-rotating)', async () => {
+    vi.stubGlobal(
+      'fetch',
+      tokenFetch(
+        { access_token: 'a1', refresh_token: 'r1', expires_in: 300 },
+        { access_token: 'a2', expires_in: 300 }, // no refresh_token ⇒ reuse r1
+        { access_token: 'a3', expires_in: 300 }
+      )
+    );
+    const { send } = bootWorker();
+    send({ type: 'start', url: 'ws://x/swp', oidc: OIDC });
+    send({ type: 'authExchange', code: 'c', verifier: 'v' });
+    await vi.advanceTimersByTimeAsync(0);
+    socket().open();
+
+    await vi.advanceTimersByTimeAsync(270_000); // refresh 1 → a2 (response carried no refresh_token)
+    expect((lastFrame(socket().sent).payload as TokenRefresh).token).toBe('a2');
+
+    await vi.advanceTimersByTimeAsync(270_000); // refresh 2 must still fire (r1 reused) → a3
+    expect((lastFrame(socket().sent).payload as TokenRefresh).token).toBe('a3');
   });
 });
