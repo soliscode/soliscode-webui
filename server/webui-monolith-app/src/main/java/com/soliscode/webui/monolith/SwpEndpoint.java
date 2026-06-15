@@ -1,6 +1,7 @@
 package com.soliscode.webui.monolith;
 
 import java.io.IOException;
+import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
@@ -88,6 +89,11 @@ public final class SwpEndpoint {
     public void onOpen(final Session newSession) {
         this.session = newSession;
         this.backend = MarketDataBackend.instance();
+        if (this.backend == null) {
+            // Startup/shutdown window: the data backend is not available yet.
+            close(newSession, "backend unavailable");
+            return;
+        }
         this.conflation = new ConflationScheduler(this::onConflatedFlush);
         this.conflation.start(DEFAULT_CADENCE_MS);
         log.info("SWP open: session={}", sessionId);
@@ -146,8 +152,14 @@ public final class SwpEndpoint {
                     .build());
             return;
         }
+        // A re-SUBSCRIBE on a live subId tears the old subscription down first (no leak).
+        final ViewInstance previous = views.remove(subId);
+        if (previous != null) {
+            previous.close();
+            conflation.deregister(subId);
+        }
         // Buffer the view seed; register conflation only after SUBSCRIBED so no DELTA precedes it.
-        final SubSink subSink = new SubSink();
+        final SubSink subSink = new SubSink(conflation, subId);
         final ViewInstance view = backend.table().createView(
                 RowFilter.all(), mapSort(sub.getSortList()), mapViewport(sub), subSink);
         sendRaw(subId, MsgType.MSG_TYPE_SUBSCRIBED, Subscribed.newBuilder()
@@ -269,14 +281,16 @@ public final class SwpEndpoint {
     }
 
     private void sendRaw(final int subId, final MsgType type, final Message payload) {
-        final byte[] bytes =
-                codec.encodeProto(new SwpFrame(seq.incrementAndGet(), type, subId, 0, payload));
-        // The @OnMessage thread and the conflation timer thread both write — serialize sends.
+        // The @OnMessage thread and the conflation timer thread both write. Assign seq *and* send
+        // under the same lock so wire seq is monotonic (no reordering between the two writers), and
+        // propagate failure so a failed DELTA is not committed by conflation (it retries — D2).
         synchronized (sendLock) {
+            final byte[] bytes =
+                    codec.encodeProto(new SwpFrame(seq.incrementAndGet(), type, subId, 0, payload));
             try {
                 session.getBasicRemote().sendBinary(ByteBuffer.wrap(bytes));
             } catch (final IOException e) {
-                log.warn("SWP send failed: session={}", sessionId, e);
+                throw new UncheckedIOException("SWP send failed: session=" + sessionId, e);
             }
         }
     }
@@ -291,32 +305,40 @@ public final class SwpEndpoint {
     }
 
     /**
-     * Buffers a view's seed deltas until {@link #activate} forwards them and all subsequent deltas
-     * to the conflation sink — guarding the window between view creation and conflation registration
-     * so nothing is lost and SUBSCRIBED still precedes the first DELTA.
+     * Buffers a view's seed deltas until {@link #activate}, which feeds the whole seed to conflation
+     * atomically (via {@link ConflationScheduler#acceptAll}) and then forwards subsequent deltas
+     * live. This guards the window between view creation and conflation registration so nothing is
+     * lost, SUBSCRIBED still precedes the first DELTA, and the seed is never split across DELTAs.
      */
     private static final class SubSink implements ViewDeltaSink {
 
+        private final ConflationScheduler scheduler;
+        private final int subId;
         private final List<ViewDelta> buffer = new ArrayList<>();
-        private ViewDeltaSink downstream;
+        private ViewDeltaSink liveSink;
         private boolean live;
+
+        private SubSink(final ConflationScheduler conflationScheduler, final int subscriptionId) {
+            this.scheduler = conflationScheduler;
+            this.subId = subscriptionId;
+        }
 
         @Override
         public synchronized void onViewDelta(final ViewDelta delta) {
             if (live) {
-                downstream.onViewDelta(delta);
+                liveSink.onViewDelta(delta);
             } else {
                 buffer.add(delta);
             }
         }
 
         synchronized void activate(final ViewDeltaSink sink) {
-            this.downstream = sink;
-            for (final ViewDelta delta : buffer) {
-                sink.onViewDelta(delta);
-            }
+            // Drain the buffered seed under one conflation lock, then go live (no interleave: this
+            // method and onViewDelta share the monitor, so no live delta jumps ahead of the seed).
+            scheduler.acceptAll(subId, buffer);
             buffer.clear();
-            live = true;
+            this.liveSink = sink;
+            this.live = true;
         }
     }
 }
