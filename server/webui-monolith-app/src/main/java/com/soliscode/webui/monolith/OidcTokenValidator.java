@@ -28,17 +28,32 @@ public final class OidcTokenValidator {
 
     private final ConfigurableJWTProcessor<SecurityContext> processor;
 
-    public OidcTokenValidator(final String issuer, final URL jwkSetUri) {
+    public OidcTokenValidator(final String issuer, final String audience, final URL jwkSetUri) {
+        requireSecureJwks(jwkSetUri);
         final JWKSource<SecurityContext> jwkSource = JWKSourceBuilder.create(jwkSetUri).build();
+        // RS256-only key selector: the processor gives no verifier path to HS* tokens (key
+        // confusion) and rejects unsigned/plain JWTs (alg:none).
         final JWSKeySelector<SecurityContext> keySelector =
                 new JWSVerificationKeySelector<>(JWSAlgorithm.RS256, jwkSource);
         final ConfigurableJWTProcessor<SecurityContext> jwtProcessor = new DefaultJWTProcessor<>();
         jwtProcessor.setJWSKeySelector(keySelector);
-        // Exact-match the issuer; require sub + exp (DefaultJWTClaimsVerifier enforces exp itself).
-        jwtProcessor.setJWTClaimsSetVerifier(new DefaultJWTClaimsVerifier<>(
+        // Verify audience (this resource), exact-match the issuer, and require sub + exp + aud
+        // (DefaultJWTClaimsVerifier enforces exp/nbf itself, with default clock skew).
+        jwtProcessor.setJWTClaimsSetVerifier(new DefaultJWTClaimsVerifier<SecurityContext>(
+                audience,
                 new JWTClaimsSet.Builder().issuer(issuer).build(),
-                Set.of("sub", "exp")));
+                Set.of("sub", "exp", "aud")));
         this.processor = jwtProcessor;
+    }
+
+    /** The JWKS must be fetched over TLS in production; only loopback is allowed in the clear (tests). */
+    private static void requireSecureJwks(final URL jwkSetUri) {
+        final String host = jwkSetUri.getHost();
+        final boolean loopback = "localhost".equalsIgnoreCase(host)
+                || "127.0.0.1".equals(host) || "::1".equals(host) || "[::1]".equals(host);
+        if (!"https".equalsIgnoreCase(jwkSetUri.getProtocol()) && !loopback) {
+            throw new IllegalArgumentException("JWKS URI must use https: " + jwkSetUri);
+        }
     }
 
     /** Validates {@code token} and returns its identity, or throws if it is not trustworthy. */

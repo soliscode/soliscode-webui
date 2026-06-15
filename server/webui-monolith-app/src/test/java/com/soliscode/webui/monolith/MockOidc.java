@@ -11,11 +11,13 @@ import java.util.Map;
 
 import com.nimbusds.jose.JWSAlgorithm;
 import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.MACSigner;
 import com.nimbusds.jose.crypto.RSASSASigner;
 import com.nimbusds.jose.jwk.JWKSet;
 import com.nimbusds.jose.jwk.RSAKey;
 import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
 import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.PlainJWT;
 import com.nimbusds.jwt.SignedJWT;
 import com.sun.net.httpserver.HttpServer;
 
@@ -53,18 +55,38 @@ final class MockOidc implements AutoCloseable {
     }
 
     String mint(final String subject, final String username, final List<String> roles,
-            final Instant expiry) throws Exception {
+            final String audience, final Instant expiry) throws Exception {
         final SignedJWT jwt = new SignedJWT(
                 new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(signingKey.getKeyID()).build(),
-                new JWTClaimsSet.Builder()
-                        .issuer(issuer)
-                        .subject(subject)
+                claims(subject, audience, expiry)
                         .claim("preferred_username", username)
                         .claim("realm_access", Map.of("roles", roles))
-                        .expirationTime(Date.from(expiry))
                         .build());
         jwt.sign(new RSASSASigner(signingKey));
         return jwt.serialize();
+    }
+
+    /** An unsigned (alg:none) token — an attack the validator must reject. */
+    String mintUnsigned(final String subject, final String audience, final Instant expiry) {
+        return new PlainJWT(claims(subject, audience, expiry).build()).serialize();
+    }
+
+    /** An HS256 (symmetric) token — an algorithm-confusion attack the validator must reject. */
+    String mintHs256(final String subject, final String audience, final Instant expiry,
+            final byte[] secret) throws Exception {
+        final SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.HS256).build(),
+                claims(subject, audience, expiry).build());
+        jwt.sign(new MACSigner(secret));
+        return jwt.serialize();
+    }
+
+    private JWTClaimsSet.Builder claims(final String subject, final String audience,
+            final Instant expiry) {
+        return new JWTClaimsSet.Builder()
+                .issuer(issuer)
+                .subject(subject)
+                .audience(audience)
+                .expirationTime(Date.from(expiry));
     }
 
     @Override
