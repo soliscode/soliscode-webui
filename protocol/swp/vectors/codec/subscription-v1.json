@@ -187,9 +187,7 @@
         "type": "DELTA",
         "subId": 7,
         "payload": {
-          "patches": [
-            { "key": "AAPL", "fields": { "price": { "decimalValue": "187.44" } } }
-          ],
+          "patches": [{ "key": "AAPL", "fields": { "price": { "decimalValue": "187.44" } } }],
           "deletes": [{ "index": 4, "key": "ZZZZ" }],
           "moves": [{ "fromIndex": 2, "toIndex": 1, "key": "MSFT" }],
           "totalRows": "3119",
