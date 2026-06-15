@@ -5,12 +5,14 @@ spring:
 server:
   port: 8080
 
-# Authentication (doc 09). The default (no issuer) profile is dev-only: dev-mode accepts all
-# tokens for the M0/M1 skeleton. A real deployment sets webui.oidc.issuer (+ audience + jwks-uri);
-# the 'prod' profile refuses to start in dev-mode, so accept-all auth can never reach production.
+# Authentication (doc 09). The shipped default is FAIL-CLOSED: with no issuer configured every
+# session is denied. A real deployment sets webui.oidc.issuer (+ audience + jwks-uri) to validate
+# tokens. Local accept-all is dev-only and lives in application-dev.yaml: it requires BOTH
+# webui.oidc.dev-mode=true AND the 'dev' Spring profile (run with --spring.profiles.active=dev), and
+# is rejected at startup under the 'prod' profile — so a default or production boot is never
+# silently unauthenticated.
 webui:
   oidc:
-    dev-mode: true
     # issuer: https://idp.example/realms/webui
     # audience: webui-api
     # jwks-uri: https://idp.example/realms/webui/protocol/openid-connect/certs

@@ -15,11 +15,14 @@ import org.springframework.stereotype.Component;
 
 /**
  * Authenticates SWP sessions from the OIDC access token in {@code HELLO}/{@code TOKEN_REFRESH}
- * (doc 09). It is <b>fail-closed</b>: when {@code webui.oidc.issuer} is set it validates tokens via
- * {@link OidcTokenValidator}; when it is unset it denies all connections, unless
- * {@code webui.oidc.dev-mode=true} is explicitly opted in (accept-all, for the M0/M1 skeleton +
- * tests) — and that opt-in is rejected at startup under the {@code prod} profile, so accept-all auth
- * can never run in production. Container-instantiated endpoints reach it via {@link #instance()}.
+ * (doc 09). It is <b>fail-closed by default</b>: when {@code webui.oidc.issuer} is set it validates
+ * tokens via {@link OidcTokenValidator}; when it is unset the shipped configuration denies all
+ * connections. Accept-all (for the M0/M1 skeleton + tests) requires <em>both</em> an explicit
+ * {@code webui.oidc.dev-mode=true} opt-in <em>and</em> the {@code dev} Spring profile — it lives in
+ * {@code application-dev.yaml}, never the default {@code application.yaml}. dev-mode without the
+ * {@code dev} profile, or under the {@code prod} profile, is rejected at startup, so a default or
+ * production deployment can never silently boot accept-all auth. Container-instantiated endpoints
+ * reach it via {@link #instance()}.
  */
 @Component
 public final class AuthService {
@@ -36,6 +39,7 @@ public final class AuthService {
         final String issuer = env.getProperty("webui.oidc.issuer", "");
         final boolean devMode = env.getProperty("webui.oidc.dev-mode", Boolean.class, false);
         final boolean prod = env.acceptsProfiles(Profiles.of("prod"));
+        final boolean dev = env.acceptsProfiles(Profiles.of("dev"));
         if (!issuer.isBlank()) {
             this.validator = new OidcTokenValidator(issuer,
                     env.getProperty("webui.oidc.audience", ""), jwksUri(env));
@@ -44,6 +48,9 @@ public final class AuthService {
         } else if (devMode && prod) {
             throw new IllegalStateException("webui.oidc.dev-mode must not be enabled under the "
                     + "'prod' profile — configure webui.oidc.issuer to enable real authentication");
+        } else if (devMode && !dev) {
+            throw new IllegalStateException("webui.oidc.dev-mode (accept-all auth) requires the "
+                    + "'dev' Spring profile — configure webui.oidc.issuer for a real deployment");
         } else if (devMode) {
             this.validator = null;
             this.mode = Mode.DEV;
