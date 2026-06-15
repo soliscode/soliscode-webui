@@ -7,3 +7,6 @@ src/gen/
 pnpm-lock.yaml
 docs/
 *.md
+# Codec vectors are tool-maintained fixtures (PIN_VECTORS writes JSON.stringify form);
+# keep prettier off them so pinning and format:check don't fight.
+protocol/swp/vectors/

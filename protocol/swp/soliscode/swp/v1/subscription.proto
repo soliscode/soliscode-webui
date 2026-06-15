@@ -1,0 +1,108 @@
+// Subscription (streaming) messages (docs/design/system/08-protocol.md §Subscriptions).
+// M1 task 7 scope: SUBSCRIBE/SUBSCRIBED/SUBSCRIBE_REJECT/SUBSCRIBE_UPDATE/VIEWPORT/
+// SNAPSHOT/DELTA/TABLE_STATUS/UNSUBSCRIBE. Row indices are positions in the
+// server-sorted view, so the client performs no sorting.
+syntax = "proto3";
+
+package soliscode.swp.v1;
+
+import "soliscode/swp/v1/types.proto";
+
+option java_package = "com.soliscode.webui.protocol.v1";
+option java_multiple_files = true;
+
+enum SubscribeRejectCode {
+  SUBSCRIBE_REJECT_CODE_UNSPECIFIED = 0;
+  SUBSCRIBE_REJECT_CODE_UNAUTHORIZED = 1;
+  SUBSCRIBE_REJECT_CODE_UNKNOWN_TABLE = 2;
+  SUBSCRIBE_REJECT_CODE_LIMIT_EXCEEDED = 3;
+  SUBSCRIBE_REJECT_CODE_INVALID_FILTER = 4;
+}
+
+enum TableHealth {
+  TABLE_HEALTH_UNSPECIFIED = 0;
+  TABLE_HEALTH_LIVE = 1;
+  TABLE_HEALTH_STALE = 2;
+  TABLE_HEALTH_ERROR = 3;
+}
+
+// C→S: open a subscription on a view or table; frame.sub_id identifies the stream.
+message Subscribe {
+  // Exactly one source reference (doc 08: "view_ref or table_ref").
+  oneof source {
+    string table_ref = 1;
+    string view_ref = 2;
+  }
+  string filter = 3;
+  repeated SortKey sort = 4;
+  Viewport viewport = 5;
+  uint32 cadence_ms = 6;
+  // Initially-expanded keys for tree (hierarchical) views (doc 08; subscription-manager.md).
+  repeated string hierarchy_expand = 7;
+}
+
+// S→C: subscription confirmed with the column schema and current total rows.
+message Subscribed {
+  repeated ColumnSchema schema = 1;
+  uint64 total_rows = 2;
+}
+
+// S→C: subscription rejected with a reason code.
+message SubscribeReject {
+  SubscribeRejectCode code = 1;
+  string message = 2;
+}
+
+// C→S: change the filter/sort/expansion of a live subscription without teardown.
+message SubscribeUpdate {
+  string filter = 1;
+  repeated SortKey sort = 2;
+  repeated string hierarchy_expand = 3;
+}
+
+// C→S: scroll — set a new viewport window (MSG_TYPE_VIEWPORT).
+message ViewportUpdate {
+  Viewport viewport = 1;
+}
+
+// S→C: chunked viewport rows (priority above deltas).
+message Snapshot {
+  uint32 chunk_seq = 1;
+  repeated Row rows = 2;
+  bool done = 3;
+  uint64 total_rows = 4;
+}
+
+// S→C: a conflated batch of viewport-relevant changes.
+message Delta {
+  repeated Row upserts = 1;
+  repeated Row patches = 2;
+  repeated RowRef deletes = 3;
+  repeated RowMove moves = 4;
+  uint64 total_rows = 5;
+  // Source-ingress time of the freshest row in this batch, epoch MICROSECONDS
+  // (matches the internal source timestamp; drives the L1 freshness metric).
+  uint64 freshness_ts = 6;
+}
+
+// A row removed from the viewport: its last index and key.
+message RowRef {
+  uint32 index = 1;
+  string key = 2;
+}
+
+// A row whose sort position changed within the viewport.
+message RowMove {
+  uint32 from_index = 1;
+  uint32 to_index = 2;
+  string key = 3;
+}
+
+// S→C: source health for the table behind the subscription (drives staleness UX).
+message TableStatus {
+  TableHealth health = 1;
+  string detail = 2;
+}
+
+// C→S: teardown.
+message Unsubscribe {}

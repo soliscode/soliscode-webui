@@ -10,12 +10,21 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.Message;
 import com.google.protobuf.util.JsonFormat;
+import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.Error;
 import com.soliscode.webui.protocol.v1.Frame;
 import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.Pong;
+import com.soliscode.webui.protocol.v1.Snapshot;
+import com.soliscode.webui.protocol.v1.Subscribe;
+import com.soliscode.webui.protocol.v1.SubscribeReject;
+import com.soliscode.webui.protocol.v1.SubscribeUpdate;
+import com.soliscode.webui.protocol.v1.Subscribed;
+import com.soliscode.webui.protocol.v1.TableStatus;
+import com.soliscode.webui.protocol.v1.Unsubscribe;
+import com.soliscode.webui.protocol.v1.ViewportUpdate;
 import com.soliscode.webui.protocol.v1.Welcome;
 
 /**
@@ -39,6 +48,15 @@ public final class SwpCodec {
         PROTOTYPES.put(MsgType.MSG_TYPE_PING, Ping.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_PONG, Pong.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_ERROR, Error.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_SUBSCRIBE, Subscribe.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_SUBSCRIBED, Subscribed.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_SUBSCRIBE_UPDATE, SubscribeUpdate.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_VIEWPORT, ViewportUpdate.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_SNAPSHOT, Snapshot.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_DELTA, Delta.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_TABLE_STATUS, TableStatus.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_UNSUBSCRIBE, Unsubscribe.getDefaultInstance());
     }
 
     /** JSON envelope numbers must be exact: bound to the JS safe-integer range (2^53 - 1). */

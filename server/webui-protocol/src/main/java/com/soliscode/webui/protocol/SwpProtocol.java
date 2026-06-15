@@ -7,7 +7,8 @@ package com.soliscode.webui.protocol;
 public final class SwpProtocol {
 
     public static final int VERSION_MAJOR = 1;
-    public static final int VERSION_MINOR = 0;
+    // 1.1: additive subscription message group (M1.7, doc 08 §Subscriptions; ADR-0015 minor bump).
+    public static final int VERSION_MINOR = 1;
     public static final String VERSION = VERSION_MAJOR + "." + VERSION_MINOR;
 
     /** WebSocket subprotocol tokens (doc 08, section "Transport and negotiation"). */

@@ -26,6 +26,17 @@ import {
   PongSchema,
   WelcomeSchema,
 } from './gen/soliscode/swp/v1/session_pb.js';
+import {
+  DeltaSchema,
+  SnapshotSchema,
+  SubscribeRejectSchema,
+  SubscribeSchema,
+  SubscribeUpdateSchema,
+  SubscribedSchema,
+  TableStatusSchema,
+  UnsubscribeSchema,
+  ViewportUpdateSchema,
+} from './gen/soliscode/swp/v1/subscription_pb.js';
 
 /** Decoded frame: envelope fields + the typed payload message. */
 export interface SwpFrame {
@@ -42,6 +53,15 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.PING, PingSchema],
   [MsgType.PONG, PongSchema],
   [MsgType.ERROR, ErrorSchema],
+  [MsgType.SUBSCRIBE, SubscribeSchema],
+  [MsgType.SUBSCRIBED, SubscribedSchema],
+  [MsgType.SUBSCRIBE_REJECT, SubscribeRejectSchema],
+  [MsgType.SUBSCRIBE_UPDATE, SubscribeUpdateSchema],
+  [MsgType.VIEWPORT, ViewportUpdateSchema],
+  [MsgType.SNAPSHOT, SnapshotSchema],
+  [MsgType.DELTA, DeltaSchema],
+  [MsgType.TABLE_STATUS, TableStatusSchema],
+  [MsgType.UNSUBSCRIBE, UnsubscribeSchema],
 ]);
 
 const TYPE_NAMES = new Map<MsgType, string>([
@@ -50,6 +70,15 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.PING, 'PING'],
   [MsgType.PONG, 'PONG'],
   [MsgType.ERROR, 'ERROR'],
+  [MsgType.SUBSCRIBE, 'SUBSCRIBE'],
+  [MsgType.SUBSCRIBED, 'SUBSCRIBED'],
+  [MsgType.SUBSCRIBE_REJECT, 'SUBSCRIBE_REJECT'],
+  [MsgType.SUBSCRIBE_UPDATE, 'SUBSCRIBE_UPDATE'],
+  [MsgType.VIEWPORT, 'VIEWPORT'],
+  [MsgType.SNAPSHOT, 'SNAPSHOT'],
+  [MsgType.DELTA, 'DELTA'],
+  [MsgType.TABLE_STATUS, 'TABLE_STATUS'],
+  [MsgType.UNSUBSCRIBE, 'UNSUBSCRIBE'],
 ]);
 
 const TYPES_BY_NAME = new Map<string, MsgType>([...TYPE_NAMES].map(([t, n]) => [n, t]));

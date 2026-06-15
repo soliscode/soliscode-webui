@@ -1,5 +1,5 @@
 // Shared protocol types (docs/design/modules/protocol.md).
-// M0 scope: ErrorCode only — FieldValue/Row/ColumnSchema land with M1 task 7.
+// M1 task 7 adds the row/value types (FieldValue/Row/ColumnSchema/SortKey/Viewport).
 syntax = "proto3";
 
 package soliscode.swp.v1;
@@ -15,4 +15,68 @@ enum ErrorCode {
   ERROR_CODE_MALFORMED = 2;
   ERROR_CODE_UNSUPPORTED_VERSION = 3;
   ERROR_CODE_INTERNAL = 4;
+}
+
+// A typed scalar field value — the wire form of webui-common's FieldType carriers
+// (doc 06 §Record model). DECIMAL travels as its canonical string (OQ6); TIMESTAMP
+// as epoch microseconds. In the dev JSON encoding a value renders per the proto3 JSON
+// oneof mapping (e.g. {"decimalValue":"187.42"}); doc 08's flat field example is
+// illustrative — the shared codec vectors pin the canonical form for both encodings.
+message FieldValue {
+  oneof value {
+    string string_value = 1;
+    sint64 int64_value = 2;
+    double float64_value = 3;
+    string decimal_value = 4;
+    bool bool_value = 5;
+    sint64 timestamp_micros = 6;
+    string enum_value = 7;
+    bytes bytes_value = 8;
+  }
+}
+
+// Column carrier types, parallel to webui-common FieldType.
+enum ColumnType {
+  COLUMN_TYPE_UNSPECIFIED = 0;
+  COLUMN_TYPE_STRING = 1;
+  COLUMN_TYPE_INT64 = 2;
+  COLUMN_TYPE_FLOAT64 = 3;
+  COLUMN_TYPE_DECIMAL = 4;
+  COLUMN_TYPE_BOOL = 5;
+  COLUMN_TYPE_TIMESTAMP = 6;
+  COLUMN_TYPE_ENUM = 7;
+  COLUMN_TYPE_BYTES = 8;
+}
+
+// One column of a view's schema (carried in SUBSCRIBED).
+message ColumnSchema {
+  string id = 1;
+  ColumnType type = 2;
+}
+
+enum SortDir {
+  SORT_DIR_UNSPECIFIED = 0;
+  SORT_DIR_ASC = 1;
+  SORT_DIR_DESC = 2;
+}
+
+// One sort column for a subscription's server-side sort.
+message SortKey {
+  string column = 1;
+  SortDir dir = 2;
+}
+
+// Viewport window over the server-sorted view (doc 08 §Subscriptions).
+message Viewport {
+  uint32 first = 1;
+  uint32 last = 2;
+  uint32 overscan = 3;
+}
+
+// A row in the server-sorted view: position index, stable key, and column values.
+// A DELTA patch carries only changed fields; a SNAPSHOT row / DELTA upsert is full.
+message Row {
+  uint32 index = 1;
+  string key = 2;
+  map<string, FieldValue> fields = 3;
 }
