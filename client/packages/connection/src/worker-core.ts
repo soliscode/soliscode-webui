@@ -69,6 +69,12 @@ type SharedWorkerScope = {
  */
 export interface ConnectionWorkerOptions {
   /**
+   * OIDC config used for the code-for-token exchange + refresh. It MUST come from here (the worker
+   * bundle), never from a window message — otherwise page/XSS code could point `tokenEndpoint` at
+   * an attacker and capture the auth code + verifier (and refresh tokens). Absent ⇒ dev mode.
+   */
+  oidc?: OidcConfig;
+  /**
    * Origins (e.g. `wss://api.example`) the access token may be sent to in OIDC mode. The window
    * supplies the connect URL for convenience, but the worker only honours it when its origin is on
    * this trusted list — otherwise page/XSS code could redirect the token to an attacker. Empty ⇒
@@ -81,6 +87,8 @@ export function runConnectionWorker(
   scope: SharedWorkerScope,
   options: ConnectionWorkerOptions = {}
 ): void {
+  // Trusted, build-time config. Endpoints + allowlist are never taken from window messages.
+  const oidc = options.oidc;
   const allowedWsOrigins = options.allowedWsOrigins ?? [];
   const ports = new Set<MessagePort>();
   const subPorts = new Map<number, MessagePort>();
@@ -93,7 +101,6 @@ export function runConnectionWorker(
 
   // Auth custody state (doc 09). Tokens never leave this scope.
   let url: string | undefined;
-  let oidc: OidcConfig | undefined;
   let devToken: string | undefined;
   let tokens: TokenSet | undefined;
   let auth: AuthMessage = { kind: 'auth', state: 'unauthenticated' };
@@ -409,7 +416,6 @@ export function runConnectionWorker(
     switch (request.type) {
       case 'start':
         url = request.url;
-        oidc = request.oidc;
         devToken = request.devToken;
         if (!oidc) {
           // Dev mode (no IdP): the dev-profile server accepts the dev token; no login screen.

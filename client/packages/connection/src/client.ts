@@ -134,7 +134,9 @@ export function createConnectionClient(
     }
   };
   port.start();
-  send({ type: 'start', url: opts.url, oidc, devToken: opts.devToken });
+  // The worker takes OIDC endpoints from its own build-time options, never from this message — so
+  // `start` carries only the connect URL (origin-checked worker-side) and an optional dev token.
+  send({ type: 'start', url: opts.url, devToken: opts.devToken });
   if (oidc) {
     consumeRedirect();
   }

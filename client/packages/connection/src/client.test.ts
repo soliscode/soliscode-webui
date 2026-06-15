@@ -143,7 +143,7 @@ describe('createConnectionClient', () => {
     expect(deltas).toHaveLength(1);
   });
 
-  it('passes the OIDC config (or dev token) through the start request', () => {
+  it('never sends OIDC endpoints to the worker in the start request', () => {
     const { worker, sent } = fakeWorker();
     createConnectionClient(worker, {
       url: 'ws://x/swp',
@@ -155,7 +155,10 @@ describe('createConnectionClient', () => {
     const start = sent.find(
       (m): m is Extract<PortRequest, { type: 'start' }> => (m as PortRequest).type === 'start'
     );
-    expect(start?.oidc?.clientId).toBe('webui');
+    // The worker holds its own build-time OIDC config; the window must not pass endpoints here
+    // (else XSS could redirect the token exchange). Only the connect URL travels.
+    expect(start?.url).toBe('ws://x/swp');
+    expect((start as unknown as Record<string, unknown>).oidc).toBeUndefined();
   });
 
   it('reports auth state from worker auth messages', () => {

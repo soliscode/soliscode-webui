@@ -1,5 +1,7 @@
-import { createConnectionClient, type OidcConfig, PanelStore } from '@soliscode/connection';
+import { createConnectionClient, PanelStore } from '@soliscode/connection';
 import { SolisGrid } from '@soliscode/components';
+
+import { readOidcConfig } from './oidc-env.js';
 
 const stateEl = document.querySelector('[data-testid="state"]');
 const sessionEl = document.querySelector('[data-testid="session"]');
@@ -17,20 +19,11 @@ const worker = new SharedWorker(new URL('./swp.worker.ts', import.meta.url), {
 // The monolith terminates the WebSocket on port 8080 (the page is served separately by Vite).
 const wsUrl = `ws://${location.hostname}:8080/swp`;
 
-// OIDC is opt-in via VITE_OIDC_* (a real IdP). With nothing configured the harness runs in dev mode
-// against the dev-profile server (accept-all) — the default local experience, no login screen.
-const env = import.meta.env;
-const oidc: OidcConfig | undefined =
-  env.VITE_OIDC_AUTH_ENDPOINT && env.VITE_OIDC_TOKEN_ENDPOINT && env.VITE_OIDC_CLIENT_ID
-    ? {
-        authorizationEndpoint: env.VITE_OIDC_AUTH_ENDPOINT,
-        tokenEndpoint: env.VITE_OIDC_TOKEN_ENDPOINT,
-        endSessionEndpoint: env.VITE_OIDC_END_SESSION_ENDPOINT,
-        clientId: env.VITE_OIDC_CLIENT_ID,
-        redirectUri: env.VITE_OIDC_REDIRECT_URI ?? location.origin + location.pathname,
-        postLogoutRedirectUri: location.origin + location.pathname,
-      }
-    : undefined;
+// OIDC is opt-in via VITE_OIDC_* (a real IdP); the worker entry reads the SAME config. With nothing
+// configured the harness runs in dev mode against the dev-profile server (accept-all) — the default
+// local experience, no login screen. The window only needs the config to build login/logout URLs;
+// the token exchange happens in the worker with the worker's own copy.
+const oidc = readOidcConfig();
 
 const client = createConnectionClient(worker, { url: wsUrl, oidc });
 

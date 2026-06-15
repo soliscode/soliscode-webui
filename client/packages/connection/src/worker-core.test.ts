@@ -76,10 +76,13 @@ function fakePort() {
   return { port: port as unknown as MessagePort, posted, send };
 }
 
-/** Boots the worker, attaches one window port, and returns the drivers. */
-function bootWorker(allowedWsOrigins: string[] = ['ws://x']) {
+/** Boots the worker (OIDC mode by default), attaches one window port, returns the drivers. */
+function bootWorker(opts: { oidc?: OidcConfig; allowedWsOrigins?: string[] } = { oidc: OIDC }) {
   const scope: { onconnect: ((e: MessageEvent) => void) | null } = { onconnect: null };
-  runConnectionWorker(scope, { allowedWsOrigins });
+  runConnectionWorker(scope, {
+    oidc: opts.oidc,
+    allowedWsOrigins: opts.allowedWsOrigins ?? ['ws://x'],
+  });
   const { port, posted, send } = fakePort();
   const event = { ports: [port] } as unknown as MessageEvent;
   scope.onconnect?.(event);
@@ -139,7 +142,7 @@ describe('worker token custody', () => {
   });
 
   it('dev mode connects immediately and sends the dev token in HELLO', () => {
-    const { send } = bootWorker();
+    const { send } = bootWorker({});
     send({ type: 'start', url: 'ws://x/swp', devToken: 'dev-xyz' });
 
     expect(FakeWebSocket.instances).toHaveLength(1);
@@ -158,7 +161,7 @@ describe('worker token custody', () => {
     const { posted, send } = bootWorker();
 
     // No token yet ⇒ unauthenticated, no socket.
-    send({ type: 'start', url: 'ws://x/swp', oidc: OIDC });
+    send({ type: 'start', url: 'ws://x/swp' });
     expect(FakeWebSocket.instances).toHaveLength(0);
     expect(authStates(posted)).toContain('unauthenticated');
 
@@ -182,7 +185,7 @@ describe('worker token custody', () => {
       )
     );
     const { send } = bootWorker();
-    send({ type: 'start', url: 'ws://x/swp', oidc: OIDC });
+    send({ type: 'start', url: 'ws://x/swp' });
     send({ type: 'authExchange', code: 'c', verifier: 'v' });
     await vi.advanceTimersByTimeAsync(0);
     socket().open();
@@ -201,7 +204,7 @@ describe('worker token custody', () => {
       tokenFetch({ access_token: 'access-1', refresh_token: 'r1', expires_in: 300 })
     );
     const { posted, send } = bootWorker();
-    send({ type: 'start', url: 'ws://x/swp', oidc: OIDC });
+    send({ type: 'start', url: 'ws://x/swp' });
     send({ type: 'authExchange', code: 'c', verifier: 'v' });
     await vi.advanceTimersByTimeAsync(0);
     const ws = socket();
@@ -214,7 +217,7 @@ describe('worker token custody', () => {
   });
 
   it('marks auth expired when the server sends BYE', () => {
-    const { posted, send } = bootWorker();
+    const { posted, send } = bootWorker({});
     send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
     const ws = socket();
     ws.open();
@@ -233,9 +236,9 @@ describe('worker token custody', () => {
 
   it('refuses to send the token to a WS origin not on the trusted allowlist', async () => {
     vi.stubGlobal('fetch', tokenFetch({ access_token: 'a', refresh_token: 'r', expires_in: 300 }));
-    const { posted, send } = bootWorker(['ws://trusted']);
+    const { posted, send } = bootWorker({ oidc: OIDC, allowedWsOrigins: ['ws://trusted'] });
     // Page/XSS code points the socket at an attacker — the worker must not connect there.
-    send({ type: 'start', url: 'ws://evil/swp', oidc: OIDC });
+    send({ type: 'start', url: 'ws://evil/swp' });
     send({ type: 'authExchange', code: 'c', verifier: 'v' });
     await vi.advanceTimersByTimeAsync(0);
     expect(FakeWebSocket.instances).toHaveLength(0);
@@ -245,7 +248,7 @@ describe('worker token custody', () => {
   it('discards an exchange/refresh that resolves after logout (race)', async () => {
     vi.stubGlobal('fetch', tokenFetch({ access_token: 'a', refresh_token: 'r', expires_in: 300 }));
     const { posted, send } = bootWorker();
-    send({ type: 'start', url: 'ws://x/swp', oidc: OIDC });
+    send({ type: 'start', url: 'ws://x/swp' });
     send({ type: 'authExchange', code: 'c', verifier: 'v' }); // exchange now in flight
     send({ type: 'logout' }); // logout before it resolves
     await vi.advanceTimersByTimeAsync(0); // exchange resolves — must be dropped
@@ -256,7 +259,7 @@ describe('worker token custody', () => {
   it('clears tokens on server BYE so a later start does not auto-authenticate', async () => {
     vi.stubGlobal('fetch', tokenFetch({ access_token: 'a', refresh_token: 'r', expires_in: 300 }));
     const { posted, send } = bootWorker();
-    send({ type: 'start', url: 'ws://x/swp', oidc: OIDC });
+    send({ type: 'start', url: 'ws://x/swp' });
     send({ type: 'authExchange', code: 'c', verifier: 'v' });
     await vi.advanceTimersByTimeAsync(0);
     socket().open();
@@ -273,7 +276,7 @@ describe('worker token custody', () => {
 
     // A fresh window starts: with the stale token cleared it must NOT silently reconnect.
     const before = FakeWebSocket.instances.length;
-    send({ type: 'start', url: 'ws://x/swp', oidc: OIDC });
+    send({ type: 'start', url: 'ws://x/swp' });
     expect(authStates(posted).at(-1)).toBe('unauthenticated');
     expect(FakeWebSocket.instances).toHaveLength(before);
   });
@@ -288,7 +291,7 @@ describe('worker token custody', () => {
       )
     );
     const { send } = bootWorker();
-    send({ type: 'start', url: 'ws://x/swp', oidc: OIDC });
+    send({ type: 'start', url: 'ws://x/swp' });
     send({ type: 'authExchange', code: 'c', verifier: 'v' });
     await vi.advanceTimersByTimeAsync(0);
     socket().open();

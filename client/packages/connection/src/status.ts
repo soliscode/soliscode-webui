@@ -1,5 +1,3 @@
-import type { OidcConfig } from './auth.js';
-
 /** Connection status fanned from the worker to every window. */
 export interface ConnStatus {
   state: 'connecting' | 'connected' | 'disconnected';
@@ -69,7 +67,9 @@ export interface SubStatus {
 
 /** Messages a window port sends to the worker. */
 export type PortRequest =
-  | { type: 'start'; url: string; oidc?: OidcConfig; devToken?: string }
+  // Note: OIDC endpoints are NOT sent here — the worker takes them from its own build-time options
+  // so window/XSS code can't redirect the token exchange (see ConnectionWorkerOptions).
+  | { type: 'start'; url: string; devToken?: string }
   | { type: 'authExchange'; code: string; verifier: string }
   | { type: 'logout' }
   | { type: 'subscribe'; subId: number; spec: SubscribeSpec }

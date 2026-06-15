@@ -5,6 +5,7 @@ interface ImportMetaEnv {
   readonly VITE_OIDC_END_SESSION_ENDPOINT?: string;
   readonly VITE_OIDC_CLIENT_ID?: string;
   readonly VITE_OIDC_REDIRECT_URI?: string;
+  readonly VITE_OIDC_POST_LOGOUT_REDIRECT_URI?: string;
 }
 
 interface ImportMeta {
