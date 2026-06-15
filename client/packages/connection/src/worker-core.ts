@@ -295,6 +295,7 @@ export function runConnectionWorker(
   // is fresh and no stale subscription/route/ack leaks into it.
   const forgetSession = (): void => {
     wantConnected = false;
+    ready = false;
     clearReconnect();
     resumeToken = undefined;
     sessionId = undefined;
@@ -611,9 +612,13 @@ export function runConnectionWorker(
       default:
         break;
     }
-    // Subscription requests buffer until the handshake (WELCOME) completes, then flush in order.
-    // Only buffer while a socket is actually awaiting WELCOME; with no socket, drop (no stale
-    // replay on a later reconnect — re-subscription is the caller's job in M2).
+    // Drop data requests unless we want a live connection. This covers the pre-login window AND the
+    // gap between logout/expiry (which sets wantConnected=false synchronously) and the async socket
+    // close — so a stray post-logout subscribe can't repopulate the just-forgotten session state.
+    if (!wantConnected) {
+      return;
+    }
+    // Otherwise buffer until the handshake (WELCOME/RESUMED) completes, then flush in order.
     if (ready) {
       processRequest(port, request);
     } else if (socket) {

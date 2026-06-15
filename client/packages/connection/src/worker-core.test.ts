@@ -495,4 +495,18 @@ describe('worker reconnect + resume', () => {
     );
     expect(sentTypes(socket(1)).filter((t) => t === MsgType.SUBSCRIBE)).toHaveLength(0);
   });
+
+  it('drops a subscribe arriving after logout (cannot resurrect forgotten state)', () => {
+    const { send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+    send({ type: 'logout' });
+    const sentBefore = socket().sent.length;
+    // A late subscribe (between logout and the async close) must be dropped, not processed/buffered.
+    send({ type: 'subscribe', subId: 9, spec: { tableRef: 'prices' } });
+    expect(socket().sent.length).toBe(sentBefore);
+  });
 });
