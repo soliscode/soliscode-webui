@@ -91,8 +91,9 @@ public final class MarketDataBackend {
 
         // Adapter side: run the simulator and bridge its emissions onto the bus.
         pluginScheduler = new VirtualThreadScheduler();
+        // 10k instruments at ~5k updates/sec (50 ticks × 100) — the grid v1 load target (doc 14).
         final PluginContext ctx = new SimplePluginContext(TABLE_REF + "-sim",
-                Map.of("instrumentCount", "50", "ticksPerSecond", "10", "updatesPerTick", "10"),
+                Map.of("instrumentCount", "10000", "ticksPerSecond", "50", "updatesPerTick", "100"),
                 pluginScheduler);
         simulator = new MarketSimulatorPlugin();
         simulator.init(ctx);

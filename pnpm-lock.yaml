@@ -38,6 +38,9 @@ importers:
 
   client/apps/dev-harness:
     dependencies:
+      '@soliscode/components':
+        specifier: workspace:*
+        version: link:../../packages/components
       '@soliscode/connection':
         specifier: workspace:*
         version: link:../../packages/connection
@@ -54,6 +57,28 @@ importers:
       vite:
         specifier: ^7.3.0
         version: 7.3.5(@types/node@25.9.3)(jiti@2.7.0)(yaml@2.9.0)
+
+  client/packages/components:
+    dependencies:
+      '@soliscode/connection':
+        specifier: workspace:*
+        version: link:../connection
+    devDependencies:
+      '@types/node':
+        specifier: ^25.9.3
+        version: 25.9.3
+      '@vitest/coverage-v8':
+        specifier: ^4.1.8
+        version: 4.1.8(vitest@4.1.8)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^7.3.0
+        version: 7.3.5(@types/node@25.9.3)(jiti@2.7.0)(yaml@2.9.0)
+      vitest:
+        specifier: ^4.1.8
+        version: 4.1.8(@types/node@25.9.3)(@vitest/coverage-v8@4.1.8)(vite@7.3.5(@types/node@25.9.3)(jiti@2.7.0)(yaml@2.9.0))
 
   client/packages/connection:
     dependencies:

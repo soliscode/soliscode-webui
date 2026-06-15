@@ -19,6 +19,7 @@ import {
   PROTOCOL_VERSION_MINOR,
   SortDir,
   SubscribeSchema,
+  SubscribeUpdateSchema,
   TableHealth,
   UnsubscribeSchema,
   ViewportUpdateSchema,
@@ -192,6 +193,18 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
       case 'subscribe':
         subPorts.set(request.subId, port);
         sendFrame(MsgType.SUBSCRIBE, request.subId, subscribePayload(request.spec));
+        break;
+      case 'subscribeUpdate':
+        sendFrame(
+          MsgType.SUBSCRIBE_UPDATE,
+          request.subId,
+          create(SubscribeUpdateSchema, {
+            sort: request.sort.map((s) => ({
+              column: s.column,
+              dir: s.dir === 'desc' ? SortDir.DESC : SortDir.ASC,
+            })),
+          })
+        );
         break;
       case 'viewport':
         sendFrame(

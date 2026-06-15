@@ -55,6 +55,7 @@ export interface SubStatus {
 export type PortRequest =
   | { type: 'start'; url: string }
   | { type: 'subscribe'; subId: number; spec: SubscribeSpec }
+  | { type: 'subscribeUpdate'; subId: number; sort: SortSpec[] }
   | { type: 'viewport'; subId: number; first: number; last: number }
   | { type: 'unsubscribe'; subId: number };
 
