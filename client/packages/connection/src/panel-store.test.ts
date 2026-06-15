@@ -72,13 +72,13 @@ describe('PanelStore', () => {
     expect(store.total()).toBe(2);
   });
 
-  it('treats a patch for an unknown key as an insert', () => {
+  it('drops a patch for an unknown key (a gap) rather than rendering a partial row', () => {
     const { raf, run } = fakeRaf();
     const store = new PanelStore(raf);
     store.applyDelta(delta({ patches: [row(0, 'z', { p: '5' })], totalRows: 1 }));
     run();
-    expect(store.rows().map((r) => r.key)).toEqual(['z']);
-    expect(store.rows()[0]?.fields.p).toBe('5');
+    expect(store.rows()).toEqual([]);
+    expect(store.size()).toBe(0);
   });
 
   it('flush is a no-op with nothing pending and onChange can be removed', () => {

@@ -124,6 +124,8 @@ export function createConnectionClient(worker: SharedWorker, url: string): Conne
           for (const cb of rejectCbs) {
             cb({ code: message.code, message: message.message });
           }
+          // Reject is terminal — release the channel.
+          channels.delete(subId);
           break;
         case 'tableStatus':
           for (const cb of statusCbs) {

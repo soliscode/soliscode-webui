@@ -128,6 +128,8 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
           code: reject.code,
           message: reject.message,
         });
+        // Reject is terminal — release the routing entry.
+        subPorts.delete(frame.subId);
         break;
       }
       case MsgType.TABLE_STATUS: {
@@ -213,9 +215,11 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
       return;
     }
     // Subscription requests buffer until the handshake (WELCOME) completes, then flush in order.
+    // Only buffer while a socket is actually awaiting WELCOME; with no socket, drop (no stale
+    // replay on a later reconnect — re-subscription is the caller's job in M2).
     if (ready) {
       processRequest(port, request);
-    } else {
+    } else if (socket) {
       pending.push({ port, request });
     }
   };
@@ -275,6 +279,8 @@ function decodeFieldValue(fv: FieldValue): FieldVal {
       return Number(fv.value.value);
     case 'float64Value':
     case 'boolValue':
+      return fv.value.value;
+    case 'bytesValue':
       return fv.value.value;
     default:
       return '';

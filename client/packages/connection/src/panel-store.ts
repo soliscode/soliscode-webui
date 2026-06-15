@@ -98,11 +98,12 @@ export class PanelStore {
     }
     for (const row of delta.patches) {
       const existing = this.byKey.get(row.key);
+      // A patch carries only changed fields. A patch for a key we don't have signals a missed
+      // upsert (a gap) — drop it rather than render a permanently partial row; v1 has no gap
+      // recovery, and the server only patches keys it has already sent as upserts.
       if (existing) {
         existing.index = row.index;
         Object.assign(existing.fields, row.fields);
-      } else {
-        this.byKey.set(row.key, { key: row.key, index: row.index, fields: { ...row.fields } });
       }
     }
     for (const ref of delta.deletes) {

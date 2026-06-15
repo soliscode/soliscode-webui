@@ -22,7 +22,7 @@ export interface SubscribeSpec {
 }
 
 /** A decoded scalar field value (the worker maps an SWP FieldValue → a plain JS value). */
-export type FieldVal = string | number | boolean;
+export type FieldVal = string | number | boolean | Uint8Array;
 
 /** A decoded row: its position index, stable key, and column values. */
 export interface DecodedRow {

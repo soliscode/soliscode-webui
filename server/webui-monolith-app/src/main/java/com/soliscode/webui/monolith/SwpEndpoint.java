@@ -132,10 +132,10 @@ public final class SwpEndpoint {
             view.close();
         }
         views.clear();
-        lastTotal.clear();
         if (conflation != null) {
             conflation.close();
         }
+        lastTotal.clear();
         log.info("SWP close: session={}", sessionId);
     }
 
@@ -194,8 +194,10 @@ public final class SwpEndpoint {
         if (view != null) {
             view.close();
         }
-        lastTotal.remove(subId);
+        // Deregister first (stops further flushes for this sub) before dropping its total, so an
+        // in-flight flush can't re-stamp lastTotal after removal.
         conflation.deregister(subId);
+        lastTotal.remove(subId);
     }
 
     /** Conflation flush callback (timer or explicit): encode and send one DELTA per subscription. */
