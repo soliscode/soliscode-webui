@@ -5,9 +5,9 @@
 
 /** Protocol version negotiated in HELLO (`major.minor`, ADR-0015).
  *  1.1: additive subscription message group (M1.7, doc 08 §Subscriptions). */
-export const PROTOCOL_VERSION = '1.1';
+export const PROTOCOL_VERSION = '1.2';
 export const PROTOCOL_VERSION_MAJOR = 1;
-export const PROTOCOL_VERSION_MINOR = 1;
+export const PROTOCOL_VERSION_MINOR = 2;
 
 /** WebSocket subprotocol tokens (doc 08 §Transport and negotiation). */
 export const SUBPROTOCOL_PROTO = 'swp.v1.proto';
