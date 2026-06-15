@@ -1,23 +1,26 @@
 import { expect, test } from '@playwright/test';
 
-// M1.7 acceptance: the full data path renders end to end — the window subscribes to the
-// simulator-fed "prices" table, the conflated viewport renders rows, and they live-update as
-// prices tick (SUBSCRIBE → SUBSCRIBED → DELTA → PanelStore → DOM).
-test('renders and live-updates the simulator prices table', async ({ page }) => {
+// M1.8 acceptance: the virtualized grid renders a large server-sorted viewport end to end and
+// live-updates as prices tick (SUBSCRIBE → DELTA → PanelStore → SolisGrid DOM), without
+// materializing all rows.
+test('renders and live-updates the virtualized prices grid', async ({ page }) => {
   await page.goto('/');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  // The viewport (first 0, last 19) renders 20 rows; total reflects the 50-instrument universe.
-  await expect(page.locator('[data-testid="rows"] tr')).toHaveCount(20);
-  await expect(page.getByTestId('total')).toHaveText('50');
+  // The simulator universe is 10k instruments; the grid virtualizes — only a window is in the DOM.
+  await expect(page.getByTestId('total')).toHaveText('10000', { timeout: 15_000 });
+  const rows = page.locator('.sc-grid-body .sc-row');
+  await expect.poll(() => rows.count(), { timeout: 15_000 }).toBeGreaterThan(5);
+  await expect.poll(() => rows.count()).toBeLessThan(500); // virtualized, not all 10k
 
-  // Each row carries a symbol and a price.
-  const firstRow = page.locator('[data-testid="rows"] tr').first();
-  await expect(firstRow.getByTestId('price')).not.toBeEmpty();
+  // Each rendered row carries a symbol and a price cell.
+  await expect(page.locator('.sc-grid-body .sc-row').first().locator('.sc-cell')).not.toHaveCount(
+    0
+  );
 
-  // The table live-updates: its rendered content changes as conflated DELTAs arrive.
-  const before = await page.getByTestId('rows').textContent();
+  // The grid live-updates: its body content changes as conflated DELTAs arrive.
+  const before = await page.locator('.sc-grid-body').textContent();
   await expect
-    .poll(() => page.getByTestId('rows').textContent(), { timeout: 10_000 })
+    .poll(() => page.locator('.sc-grid-body').textContent(), { timeout: 10_000 })
     .not.toBe(before);
 });

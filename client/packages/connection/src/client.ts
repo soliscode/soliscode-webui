@@ -9,6 +9,7 @@ import type {
   DecodedColumn,
   DecodedDelta,
   PortRequest,
+  SortSpec,
   SubMessage,
   SubscribeSpec,
   SubStatus,
@@ -32,6 +33,7 @@ export interface SubscriptionChannel {
   onReject(cb: (rejection: SubscribeRejection) => void): () => void;
   onStatus(cb: (status: SubStatus) => void): () => void;
   setViewport(first: number, last: number): void;
+  updateSort(sort: SortSpec[]): void;
   unsubscribe(): void;
 }
 
@@ -101,6 +103,9 @@ export function createConnectionClient(worker: SharedWorker, url: string): Conne
       },
       setViewport(first, last) {
         send({ type: 'viewport', subId, first, last });
+      },
+      updateSort(sort) {
+        send({ type: 'subscribeUpdate', subId, sort });
       },
       unsubscribe() {
         send({ type: 'unsubscribe', subId });

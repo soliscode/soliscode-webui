@@ -1,9 +1,10 @@
 import { createConnectionClient, PanelStore } from '@soliscode/connection';
+import { SolisGrid } from '@soliscode/components';
 
 const stateEl = document.querySelector('[data-testid="state"]');
 const sessionEl = document.querySelector('[data-testid="session"]');
 const totalEl = document.querySelector('[data-testid="total"]');
-const rowsEl = document.querySelector('[data-testid="rows"]');
+const gridEl = document.querySelector<HTMLElement>('[data-testid="grid"]');
 
 const worker = new SharedWorker(new URL('./swp.worker.ts', import.meta.url), {
   type: 'module',
@@ -23,13 +24,13 @@ client.onStatus((status) => {
   }
 });
 
-// Subscribe to the simulator-fed prices table and render the conflated viewport.
+// Subscribe to the simulator-fed prices table and render it in the virtualized grid.
 const store = new PanelStore();
 const channel = client.subscribe({
   tableRef: 'prices',
   sort: [{ column: 'symbol', dir: 'asc' }],
   first: 0,
-  last: 19,
+  last: 49,
   cadenceMs: 100,
 });
 channel.onDelta((delta) => {
@@ -40,19 +41,24 @@ store.onChange(() => {
   if (totalEl) {
     totalEl.textContent = String(store.total());
   }
-  if (!rowsEl) {
-    return;
-  }
-  const rows = store.rows().map((row) => {
-    const tr = document.createElement('tr');
-    tr.dataset['key'] = row.key;
-    const symbol = document.createElement('td');
-    symbol.textContent = String(row.fields['symbol'] ?? row.key);
-    const price = document.createElement('td');
-    price.dataset['testid'] = 'price';
-    price.textContent = String(row.fields['price'] ?? '');
-    tr.append(symbol, price);
-    return tr;
-  });
-  rowsEl.replaceChildren(...rows);
 });
+
+if (gridEl) {
+  new SolisGrid(gridEl, store, {
+    columns: [
+      { id: 'symbol', title: 'Symbol' },
+      { id: 'price', title: 'Price', flashOnChange: true },
+      { id: 'bidSize', title: 'Bid' },
+      { id: 'askSize', title: 'Ask' },
+    ],
+    rowHeight: 24,
+    overscan: 10,
+    initialSort: { column: 'symbol', dir: 'asc' },
+    onViewport: (first, last) => {
+      channel.setViewport(first, last);
+    },
+    onSort: (column, dir) => {
+      channel.updateSort([{ column, dir }]);
+    },
+  });
+}

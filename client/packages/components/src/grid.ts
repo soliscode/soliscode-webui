@@ -1,0 +1,344 @@
+/**
+ * SolisGrid (grid v1): a virtualized, row-pooled, imperatively-updated table that renders a
+ * server-sorted {@link PanelStore} viewport (grid.md). The body is plain DOM updated outside any
+ * framework: only changed cells are rewritten (per-delta cost ∝ changed cells, not grid size),
+ * row elements are pooled and re-bound on scroll, and numeric changes flash up/down in a single
+ * batch cleared by one shared timer. Scroll emits a viewport request; header clicks emit a server
+ * sort. Cells write via {@code textContent} only (XSS posture, doc 09).
+ *
+ * v1 is read-only (no editing/selection/tree/resize — grid v2, M6) and uses fixed row height.
+ */
+import type { FieldVal, PanelRow, PanelStore } from '@soliscode/connection';
+
+export interface GridColumn {
+  id: string;
+  title: string;
+  flashOnChange?: boolean;
+}
+
+export interface SolisGridOptions {
+  columns: GridColumn[];
+  rowHeight?: number;
+  overscan?: number;
+  flashDurationMs?: number;
+  /** The sort the subscription was opened with, so the header indicator matches the data. */
+  initialSort?: { column: string; dir: 'asc' | 'desc' };
+  onViewport?: (first: number, last: number) => void;
+  onSort?: (column: string, dir: 'asc' | 'desc') => void;
+}
+
+export interface ViewportRange {
+  first: number;
+  last: number;
+}
+
+/** Inclusive [first, last] row range to render for a scroll position (pure; unit-tested). */
+export function computeRange(
+  scrollTop: number,
+  viewportHeight: number,
+  rowHeight: number,
+  overscan: number,
+  total: number
+): ViewportRange {
+  if (total <= 0 || rowHeight <= 0) {
+    return { first: 0, last: 0 };
+  }
+  const firstVisible = Math.floor(scrollTop / rowHeight);
+  const visibleCount = Math.ceil(viewportHeight / rowHeight);
+  const maxIndex = total - 1;
+  // Clamp first to [0, maxIndex] too: a stale scrollTop after `total` shrinks must not emit a
+  // first beyond the table (which would yield an invalid huge range).
+  const first = Math.min(Math.max(0, firstVisible - overscan), maxIndex);
+  const last = Math.min(maxIndex, firstVisible + visibleCount - 1 + overscan);
+  return { first, last: Math.max(first, last) };
+}
+
+/** Parses a numeric scalar (number or plain decimal string), else NaN — rejects booleans/text. */
+function toNumeric(value: FieldVal | undefined): number {
+  if (typeof value === 'number') {
+    return value;
+  }
+  if (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value)) {
+    return Number(value);
+  }
+  return Number.NaN;
+}
+
+/** Flash direction for a numeric change, or null when unchanged/non-numeric (pure; unit-tested). */
+export function flashDirection(
+  prev: FieldVal | undefined,
+  next: FieldVal | undefined
+): 'up' | 'down' | null {
+  if (prev === undefined || prev === next) {
+    return null;
+  }
+  const a = toNumeric(prev);
+  const b = toNumeric(next);
+  if (Number.isFinite(a) && Number.isFinite(b) && a !== b) {
+    return b > a ? 'up' : 'down';
+  }
+  return null;
+}
+
+function formatCell(value: FieldVal | undefined): string {
+  if (value === undefined) {
+    return '';
+  }
+  return value instanceof Uint8Array ? '…' : String(value);
+}
+
+const STYLE_ID = 'sc-grid-styles';
+const STYLES = `
+.sc-grid{display:flex;flex-direction:column;height:100%;font:13px/1.5 system-ui,sans-serif}
+.sc-grid-header{display:flex;flex:none;border-bottom:1px solid #ccc;font-weight:600;user-select:none}
+.sc-grid-header .sc-cell{cursor:pointer}
+.sc-grid-body{flex:1;overflow:auto;position:relative}
+.sc-grid-spacer{position:relative;width:100%}
+.sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
+.sc-cell{flex:1 1 0;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sc-flash-up{background:rgba(0,160,0,0.30)}
+.sc-flash-down{background:rgba(200,0,0,0.30)}
+`;
+
+function injectStyles(): void {
+  if (typeof document === 'undefined' || document.getElementById(STYLE_ID)) {
+    return;
+  }
+  const style = document.createElement('style');
+  style.id = STYLE_ID;
+  style.textContent = STYLES;
+  document.head.appendChild(style);
+}
+
+interface BoundRow {
+  el: HTMLElement;
+  cells: HTMLElement[];
+  // Undefined marks a field the row currently has no value for, so a later reappearance with the
+  // same value is still detected as a change (vs. a missing key).
+  rendered: Record<string, FieldVal | undefined>;
+}
+
+/** A virtualized, imperatively-updated grid over a PanelStore. */
+export class SolisGrid {
+  private readonly store: PanelStore;
+  private readonly columns: GridColumn[];
+  private readonly rowHeight: number;
+  private readonly overscan: number;
+  private readonly flashDurationMs: number;
+  private readonly onViewport?: (first: number, last: number) => void;
+  private readonly onSort?: (column: string, dir: 'asc' | 'desc') => void;
+
+  private readonly body: HTMLElement;
+  private readonly spacer: HTMLElement;
+  private readonly headerCells = new Map<string, HTMLElement>();
+  private readonly bound = new Map<string, BoundRow>();
+  private readonly pool: BoundRow[] = [];
+  private readonly flashed = new Set<HTMLElement>();
+  private readonly unsubscribe: () => void;
+
+  private sortColumn?: string;
+  private sortDir: 'asc' | 'desc' = 'asc';
+  private flashTimer: ReturnType<typeof setTimeout> | undefined;
+  private lastRange: ViewportRange = { first: -1, last: -1 };
+
+  constructor(container: HTMLElement, store: PanelStore, options: SolisGridOptions) {
+    injectStyles();
+    this.store = store;
+    this.columns = options.columns;
+    this.rowHeight = options.rowHeight ?? 24;
+    this.overscan = options.overscan ?? 8;
+    this.flashDurationMs = options.flashDurationMs ?? 400;
+    this.onViewport = options.onViewport;
+    this.onSort = options.onSort;
+    if (options.initialSort) {
+      this.sortColumn = options.initialSort.column;
+      this.sortDir = options.initialSort.dir;
+    }
+
+    const root = document.createElement('div');
+    root.className = 'sc-grid';
+    root.setAttribute('role', 'grid');
+
+    const header = document.createElement('div');
+    header.className = 'sc-grid-header';
+    for (const column of this.columns) {
+      const cell = document.createElement('div');
+      cell.className = 'sc-cell';
+      cell.dataset['col'] = column.id;
+      cell.textContent = column.title;
+      cell.addEventListener('click', () => {
+        this.toggleSort(column.id);
+      });
+      this.headerCells.set(column.id, cell);
+      header.appendChild(cell);
+    }
+
+    this.body = document.createElement('div');
+    this.body.className = 'sc-grid-body';
+    this.spacer = document.createElement('div');
+    this.spacer.className = 'sc-grid-spacer';
+    this.body.appendChild(this.spacer);
+    this.body.addEventListener('scroll', () => {
+      this.onScroll();
+    });
+
+    root.append(header, this.body);
+    container.appendChild(root);
+
+    this.unsubscribe = store.onChange(() => {
+      this.render();
+    });
+    this.renderSortIndicators();
+    this.render();
+    // Emit the initial viewport from the actual rendered height, not just on the first scroll.
+    this.onScroll();
+  }
+
+  /** Detaches store/timer listeners (call on panel teardown). */
+  destroy(): void {
+    this.unsubscribe();
+    if (this.flashTimer !== undefined) {
+      clearTimeout(this.flashTimer);
+    }
+  }
+
+  private toggleSort(column: string): void {
+    if (this.sortColumn === column) {
+      this.sortDir = this.sortDir === 'asc' ? 'desc' : 'asc';
+    } else {
+      this.sortColumn = column;
+      this.sortDir = 'asc';
+    }
+    this.renderSortIndicators();
+    this.onSort?.(column, this.sortDir);
+  }
+
+  private renderSortIndicators(): void {
+    for (const [id, cell] of this.headerCells) {
+      const base = this.columns.find((c) => c.id === id)?.title ?? id;
+      cell.textContent =
+        id === this.sortColumn ? `${base} ${this.sortDir === 'asc' ? '▲' : '▼'}` : base;
+    }
+  }
+
+  private onScroll(): void {
+    const range = computeRange(
+      this.body.scrollTop,
+      this.body.clientHeight,
+      this.rowHeight,
+      this.overscan,
+      this.store.total()
+    );
+    if (range.first === this.lastRange.first && range.last === this.lastRange.last) {
+      return;
+    }
+    this.lastRange = range;
+    this.onViewport?.(range.first, range.last);
+  }
+
+  private render(): void {
+    const total = this.store.total();
+    this.spacer.style.height = `${String(total * this.rowHeight)}px`;
+
+    const rows = this.store.rows();
+    const present = new Set<string>();
+    for (const row of rows) {
+      present.add(row.key);
+    }
+    // Recycle rows that left the window.
+    for (const [key, entry] of this.bound) {
+      if (!present.has(key)) {
+        entry.el.style.display = 'none';
+        this.pool.push(entry);
+        this.bound.delete(key);
+      }
+    }
+    // Bind/update visible rows.
+    for (const row of rows) {
+      const existing = this.bound.get(row.key);
+      if (existing) {
+        this.updateRow(existing, row);
+      } else {
+        this.bound.set(row.key, this.bindRow(row));
+      }
+    }
+    this.scheduleFlashClear();
+  }
+
+  private bindRow(row: PanelRow): BoundRow {
+    const entry = this.pool.pop() ?? this.createRow();
+    entry.el.style.display = 'flex';
+    entry.el.style.transform = `translateY(${String(row.index * this.rowHeight)}px)`;
+    entry.el.dataset['key'] = row.key;
+    entry.rendered = {};
+    this.columns.forEach((column, i) => {
+      const value = row.fields[column.id];
+      const cell = entry.cells[i];
+      if (cell) {
+        cell.textContent = formatCell(value);
+        // A pooled cell may carry a stale flash from its previous key — clear it on rebind.
+        cell.classList.remove('sc-flash-up', 'sc-flash-down');
+        this.flashed.delete(cell);
+      }
+      entry.rendered[column.id] = value;
+    });
+    return entry;
+  }
+
+  private updateRow(entry: BoundRow, row: PanelRow): void {
+    entry.el.style.transform = `translateY(${String(row.index * this.rowHeight)}px)`;
+    this.columns.forEach((column, i) => {
+      const next = row.fields[column.id];
+      const prev = entry.rendered[column.id];
+      if (next === prev) {
+        return;
+      }
+      const cell = entry.cells[i];
+      if (!cell) {
+        return;
+      }
+      cell.textContent = formatCell(next);
+      if (column.flashOnChange) {
+        const dir = flashDirection(prev, next);
+        if (dir) {
+          cell.classList.remove('sc-flash-up', 'sc-flash-down');
+          cell.classList.add(dir === 'up' ? 'sc-flash-up' : 'sc-flash-down');
+          this.flashed.add(cell);
+        }
+      }
+      // Keep `rendered` in sync with what's displayed, including fields that went absent — else a
+      // field that disappears then returns with the same value would short-circuit and stay blank.
+      entry.rendered[column.id] = next;
+    });
+  }
+
+  private createRow(): BoundRow {
+    const el = document.createElement('div');
+    el.className = 'sc-row';
+    el.setAttribute('role', 'row');
+    el.style.height = `${String(this.rowHeight)}px`;
+    const cells: HTMLElement[] = this.columns.map(() => {
+      const cell = document.createElement('div');
+      cell.className = 'sc-cell';
+      cell.setAttribute('role', 'gridcell');
+      el.appendChild(cell);
+      return cell;
+    });
+    this.spacer.appendChild(el);
+    return { el, cells, rendered: {} };
+  }
+
+  private scheduleFlashClear(): void {
+    if (this.flashed.size === 0 || this.flashTimer !== undefined) {
+      return;
+    }
+    // One shared timer clears the whole flash batch — no per-cell timers.
+    this.flashTimer = setTimeout(() => {
+      for (const cell of this.flashed) {
+        cell.classList.remove('sc-flash-up', 'sc-flash-down');
+      }
+      this.flashed.clear();
+      this.flashTimer = undefined;
+    }, this.flashDurationMs);
+  }
+}
