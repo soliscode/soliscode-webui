@@ -105,25 +105,34 @@ Commands ride the highest-priority lane (D1); `field_errors` map to form fields.
 
 ## Example exchange (JSON encoding)
 
+The `swp.v1.json` payload uses the proto3 JSON mapping: enums render as their value
+name (`SORT_DIR_ASC`, `COLUMN_TYPE_STRING`), `uint64`s as strings, and a `Row.fields`
+value as its typed `FieldValue` (`{"decimalValue":"187.42"}`). `freshnessTs` is epoch
+**microseconds**. The shared codec vectors (`protocol/swp/vectors/codec`) are the
+canonical, pinned forms; the snippets below are illustrative.
+
 ```json
 // C→S
-{ "seq": 1, "type": "HELLO", "payload": { "proto": "1.0", "token": "eyJ...",
-  "resume": null, "client": { "app": "market-app", "ver": "1.4.0" } } }
+{ "seq": 1, "type": "HELLO", "payload": { "proto": { "major": 1, "minor": 1 }, "token": "eyJ...",
+  "client": { "app": "market-app", "ver": "1.4.0" } } }
 { "seq": 2, "type": "SUBSCRIBE", "subId": 7, "payload": {
-  "viewRef": "view.watchlist", "filter": null,
-  "sort": [{ "column": "symbol", "dir": "asc" }],
+  "viewRef": "view.watchlist",
+  "sort": [{ "column": "symbol", "dir": "SORT_DIR_ASC" }],
   "viewport": { "first": 0, "last": 49, "overscan": 10 }, "cadenceMs": 100 } }
 
 // S→C
-{ "seq": 1, "type": "WELCOME", "payload": { "session": "s-9f2", "resumeToken": "r-...",
-  "heartbeatMs": 5000, "serverTs": 1765532000123 } }
-{ "seq": 2, "type": "SUBSCRIBED", "subId": 7, "payload": { "totalRows": 3120,
-  "schema": [{ "id": "symbol", "type": "string" }, { "id": "bid", "type": "decimal" }] } }
-{ "seq": 3, "type": "SNAPSHOT", "subId": 7, "payload": { "chunkSeq": 0, "done": true,
-  "rows": [{ "index": 0, "key": "AAPL", "fields": { "symbol": "AAPL", "bid": "187.42" } }] } }
+{ "seq": 1, "type": "WELCOME", "payload": { "sessionId": "s-9f2", "resumeToken": "r-...",
+  "heartbeatMs": 5000, "serverTs": "1765532000123" } }
+{ "seq": 2, "type": "SUBSCRIBED", "subId": 7, "payload": { "totalRows": "3120",
+  "schema": [{ "id": "symbol", "type": "COLUMN_TYPE_STRING" },
+             { "id": "bid", "type": "COLUMN_TYPE_DECIMAL" }] } }
+{ "seq": 3, "type": "SNAPSHOT", "subId": 7, "payload": { "done": true,
+  "rows": [{ "key": "AAPL",
+    "fields": { "symbol": { "stringValue": "AAPL" }, "bid": { "decimalValue": "187.42" } } }],
+  "totalRows": "3120" } }
 { "seq": 4, "type": "DELTA", "subId": 7, "payload": {
-  "patches": [{ "index": 0, "key": "AAPL", "fields": { "bid": "187.44" } }],
-  "totalRows": 3120, "freshnessTs": 1765532000180 } }
+  "patches": [{ "key": "AAPL", "fields": { "bid": { "decimalValue": "187.44" } } }],
+  "totalRows": "3120", "freshnessTs": "1765532000180000" } }
 ```
 
 Command lifecycle:

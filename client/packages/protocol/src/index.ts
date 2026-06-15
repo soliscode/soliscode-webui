@@ -3,10 +3,11 @@
  * Generated types in ./gen (buf, never committed); codec in ./codec.
  */
 
-/** Protocol version negotiated in HELLO (`major.minor`, ADR-0015). */
-export const PROTOCOL_VERSION = '1.0';
+/** Protocol version negotiated in HELLO (`major.minor`, ADR-0015).
+ *  1.1: additive subscription message group (M1.7, doc 08 §Subscriptions). */
+export const PROTOCOL_VERSION = '1.1';
 export const PROTOCOL_VERSION_MAJOR = 1;
-export const PROTOCOL_VERSION_MINOR = 0;
+export const PROTOCOL_VERSION_MINOR = 1;
 
 /** WebSocket subprotocol tokens (doc 08 §Transport and negotiation). */
 export const SUBPROTOCOL_PROTO = 'swp.v1.proto';

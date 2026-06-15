@@ -28,12 +28,17 @@ enum TableHealth {
 
 // C→S: open a subscription on a view or table; frame.sub_id identifies the stream.
 message Subscribe {
-  string table_ref = 1;
-  string view_ref = 2;
+  // Exactly one source reference (doc 08: "view_ref or table_ref").
+  oneof source {
+    string table_ref = 1;
+    string view_ref = 2;
+  }
   string filter = 3;
   repeated SortKey sort = 4;
   Viewport viewport = 5;
   uint32 cadence_ms = 6;
+  // Initially-expanded keys for tree (hierarchical) views (doc 08; subscription-manager.md).
+  repeated string hierarchy_expand = 7;
 }
 
 // S→C: subscription confirmed with the column schema and current total rows.
@@ -48,10 +53,11 @@ message SubscribeReject {
   string message = 2;
 }
 
-// C→S: change the filter/sort of a live subscription without teardown.
+// C→S: change the filter/sort/expansion of a live subscription without teardown.
 message SubscribeUpdate {
   string filter = 1;
   repeated SortKey sort = 2;
+  repeated string hierarchy_expand = 3;
 }
 
 // C→S: scroll — set a new viewport window (MSG_TYPE_VIEWPORT).
@@ -74,6 +80,8 @@ message Delta {
   repeated RowRef deletes = 3;
   repeated RowMove moves = 4;
   uint64 total_rows = 5;
+  // Source-ingress time of the freshest row in this batch, epoch MICROSECONDS
+  // (matches the internal source timestamp; drives the L1 freshness metric).
   uint64 freshness_ts = 6;
 }
 

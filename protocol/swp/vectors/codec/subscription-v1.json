@@ -127,10 +127,10 @@
             }
           ],
           "totalRows": "3119",
-          "freshnessTs": "1765532000180"
+          "freshnessTs": "1765532000180000"
         }
       },
-      "bytesB64": "CAYQGhgHKjsSGRIEQUFQTBoRCgVwcmljZRIIIgYxODcuNDQaCAgEEgRaWlpaIgoIAhABGgRNU0ZUKK8YMLS/oY+xMw=="
+      "bytesB64": "CAYQGhgHKj0SGRIEQUFQTBoRCgVwcmljZRIIIgYxODcuNDQaCAgEEgRaWlpaIgoIAhABGgRNU0ZUKK8YMKCu153ft5ED"
     },
     {
       "name": "table-status.proto",
@@ -155,6 +155,48 @@
         "subId": 7
       },
       "bytesB64": "CAgQHBgH"
+    },
+    {
+      "name": "snapshot.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 5,
+        "type": "SNAPSHOT",
+        "subId": 7,
+        "payload": {
+          "rows": [
+            {
+              "key": "AAPL",
+              "fields": {
+                "symbol": { "stringValue": "AAPL" },
+                "price": { "decimalValue": "187.42" }
+              }
+            }
+          ],
+          "done": true,
+          "totalRows": "3120"
+        }
+      },
+      "json": "{\"seq\":5,\"type\":\"SNAPSHOT\",\"subId\":7,\"payload\":{\"rows\":[{\"key\":\"AAPL\",\"fields\":{\"symbol\":{\"stringValue\":\"AAPL\"},\"price\":{\"decimalValue\":\"187.42\"}}}],\"done\":true,\"totalRows\":\"3120\"}}"
+    },
+    {
+      "name": "delta.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 6,
+        "type": "DELTA",
+        "subId": 7,
+        "payload": {
+          "patches": [
+            { "key": "AAPL", "fields": { "price": { "decimalValue": "187.44" } } }
+          ],
+          "deletes": [{ "index": 4, "key": "ZZZZ" }],
+          "moves": [{ "fromIndex": 2, "toIndex": 1, "key": "MSFT" }],
+          "totalRows": "3119",
+          "freshnessTs": "1765532000180000"
+        }
+      },
+      "json": "{\"seq\":6,\"type\":\"DELTA\",\"subId\":7,\"payload\":{\"patches\":[{\"key\":\"AAPL\",\"fields\":{\"price\":{\"decimalValue\":\"187.44\"}}}],\"deletes\":[{\"index\":4,\"key\":\"ZZZZ\"}],\"moves\":[{\"fromIndex\":2,\"toIndex\":1,\"key\":\"MSFT\"}],\"totalRows\":\"3119\",\"freshnessTs\":\"1765532000180000\"}}"
     }
   ]
 }
