@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 
+import type { OidcConfig } from './auth.js';
 import { createConnectionClient } from './client.js';
-import type { ConnStatus, DecodedDelta, PortRequest, SubMessage } from './status.js';
+import type { AuthMessage, ConnStatus, DecodedDelta, PortRequest, SubMessage } from './status.js';
 
 // Fake SharedWorker/MessagePort — the window client is pure message-passing, no browser needed.
 function fakeWorker(): { worker: SharedWorker; emit: (data: unknown) => void; sent: unknown[] } {
@@ -24,6 +25,37 @@ function fakeWorker(): { worker: SharedWorker; emit: (data: unknown) => void; se
 
 function decoded(partial: Partial<DecodedDelta>): DecodedDelta {
   return { upserts: [], patches: [], deletes: [], moves: [], totalRows: 0, ...partial };
+}
+
+const OIDC: OidcConfig = {
+  authorizationEndpoint: 'https://idp.test/auth',
+  tokenEndpoint: 'https://idp.test/token',
+  endSessionEndpoint: 'https://idp.test/logout',
+  clientId: 'webui',
+  redirectUri: 'https://app.test/callback',
+  postLogoutRedirectUri: 'https://app.test/',
+};
+
+const PKCE_KEY = 'swp.oidc.pkce';
+
+function fakeStorage(initial: Record<string, string> = {}): Storage {
+  const map = new Map(Object.entries(initial));
+  return {
+    getItem: (k: string) => map.get(k) ?? null,
+    setItem: (k: string, v: string) => void map.set(k, v),
+    removeItem: (k: string) => void map.delete(k),
+    clear: () => {
+      map.clear();
+    },
+    key: (i: number) => [...map.keys()][i] ?? null,
+    get length() {
+      return map.size;
+    },
+  };
+}
+
+function fakeLocation(href: string) {
+  return { href, assign: vi.fn<(url: string) => void>() };
 }
 
 describe('createConnectionClient', () => {
@@ -109,5 +141,115 @@ describe('createConnectionClient', () => {
       delta: decoded({ totalRows: 9 }),
     } satisfies SubMessage);
     expect(deltas).toHaveLength(1);
+  });
+
+  it('never sends OIDC endpoints to the worker in the start request', () => {
+    const { worker, sent } = fakeWorker();
+    createConnectionClient(worker, {
+      url: 'ws://x/swp',
+      oidc: OIDC,
+      storage: fakeStorage(),
+      location: fakeLocation('https://app.test/'),
+      history: { replaceState: vi.fn() },
+    });
+    const start = sent.find(
+      (m): m is Extract<PortRequest, { type: 'start' }> => (m as PortRequest).type === 'start'
+    );
+    // The worker holds its own build-time OIDC config; the window must not pass endpoints here
+    // (else XSS could redirect the token exchange). Only the connect URL travels.
+    expect(start?.url).toBe('ws://x/swp');
+    expect((start as unknown as Record<string, unknown>).oidc).toBeUndefined();
+  });
+
+  it('reports auth state from worker auth messages', () => {
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const seen: string[] = [];
+    client.onAuth((a) => seen.push(a.state));
+    emit({ kind: 'auth', state: 'authenticated' } satisfies AuthMessage);
+    expect(client.authState()).toBe('authenticated');
+    expect(seen).toEqual(['unauthenticated', 'authenticated']); // immediate replay + update
+  });
+
+  it('login parks a PKCE verifier and redirects to the IdP authorize endpoint', async () => {
+    const { worker } = fakeWorker();
+    const storage = fakeStorage();
+    const location = fakeLocation('https://app.test/');
+    const client = createConnectionClient(worker, {
+      url: 'ws://x/swp',
+      oidc: OIDC,
+      storage,
+      location,
+      history: { replaceState: vi.fn() },
+    });
+
+    await client.login();
+
+    const parked = JSON.parse(storage.getItem(PKCE_KEY) ?? '{}') as {
+      verifier?: string;
+      state?: string;
+    };
+    expect(parked.verifier).toBeTruthy();
+    expect(parked.state).toBeTruthy();
+
+    const target = new URL(location.assign.mock.calls[0]?.[0] ?? '');
+    expect(target.origin + target.pathname).toBe(OIDC.authorizationEndpoint);
+    expect(target.searchParams.get('code_challenge_method')).toBe('S256');
+    expect(target.searchParams.get('state')).toBe(parked.state);
+    expect(target.searchParams.get('code_challenge')).toBeTruthy();
+  });
+
+  it('consumes the redirect: exchanges code+verifier, clears storage, scrubs the URL', () => {
+    const { worker, sent } = fakeWorker();
+    const storage = fakeStorage({
+      [PKCE_KEY]: JSON.stringify({ verifier: 'ver-1', state: 'st-1' }),
+    });
+    const history = { replaceState: vi.fn() };
+    createConnectionClient(worker, {
+      url: 'ws://x/swp',
+      oidc: OIDC,
+      storage,
+      location: fakeLocation('https://app.test/callback?code=auth-1&state=st-1'),
+      history,
+    });
+
+    expect(sent).toContainEqual<PortRequest>({
+      type: 'authExchange',
+      code: 'auth-1',
+      verifier: 'ver-1',
+    });
+    expect(storage.getItem(PKCE_KEY)).toBeNull(); // single-use
+    const scrubbed = history.replaceState.mock.calls[0]?.[2] as string;
+    expect(scrubbed).not.toContain('code=');
+    expect(scrubbed).not.toContain('state=');
+  });
+
+  it('drops the redirect on a state mismatch (CSRF guard)', () => {
+    const { worker, sent } = fakeWorker();
+    createConnectionClient(worker, {
+      url: 'ws://x/swp',
+      oidc: OIDC,
+      storage: fakeStorage({ [PKCE_KEY]: JSON.stringify({ verifier: 'v', state: 'expected' }) }),
+      location: fakeLocation('https://app.test/callback?code=auth-1&state=ATTACKER'),
+      history: { replaceState: vi.fn() },
+    });
+    expect(sent.some((m) => (m as PortRequest).type === 'authExchange')).toBe(false);
+  });
+
+  it('logout requests token discard and redirects to RP-initiated IdP logout', () => {
+    const { worker, sent } = fakeWorker();
+    const location = fakeLocation('https://app.test/');
+    const client = createConnectionClient(worker, {
+      url: 'ws://x/swp',
+      oidc: OIDC,
+      storage: fakeStorage(),
+      location,
+      history: { replaceState: vi.fn() },
+    });
+    client.logout();
+    expect(sent).toContainEqual<PortRequest>({ type: 'logout' });
+    const target = new URL(location.assign.mock.calls[0]?.[0] ?? '');
+    expect(target.origin + target.pathname).toBe(OIDC.endSessionEndpoint);
+    expect(target.searchParams.get('post_logout_redirect_uri')).toBe('https://app.test/');
   });
 });

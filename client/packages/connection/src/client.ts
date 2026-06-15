@@ -1,10 +1,25 @@
 /**
- * Window-side connection client (doc 14 tasks 3 + 7): attaches to the app's SharedWorker, surfaces
- * connection status, and opens subscriptions. The container supplies the already-constructed
- * `SharedWorker` so this package owns no worker-URL/bundling concern. Connection status arrives as a
- * bare {@link ConnStatus}; subscription traffic arrives as {@link SubMessage} (tagged with `kind`).
+ * Window-side connection client (doc 14 tasks 3 + 7 + 9): attaches to the app's SharedWorker,
+ * surfaces connection + auth status, drives the OIDC login/logout redirects, and opens
+ * subscriptions. The container supplies the already-constructed `SharedWorker` so this package owns
+ * no worker-URL/bundling concern.
+ *
+ * Token custody lives entirely in the worker (doc 09). This window code only: generates the PKCE
+ * pair, parks the secret verifier in `sessionStorage` across the full-page IdP redirect, and on
+ * return hands the one-time `{code, verifier}` to the worker — it never sees the tokens themselves.
+ * Connection status arrives as a bare {@link ConnStatus}; auth state as {@link AuthMessage};
+ * subscription traffic as {@link SubMessage} (both tagged with `kind`).
  */
+import {
+  buildAuthorizeUrl,
+  buildLogoutUrl,
+  createPkcePair,
+  randomToken,
+  type OidcConfig,
+} from './auth.js';
 import type {
+  AuthMessage,
+  AuthState,
   ConnStatus,
   DecodedColumn,
   DecodedDelta,
@@ -40,17 +55,55 @@ export interface SubscriptionChannel {
 export interface ConnectionClient {
   onStatus(cb: (s: ConnStatus) => void): () => void;
   status(): ConnStatus;
+  onAuth(cb: (a: AuthMessage) => void): () => void;
+  authState(): AuthState;
+  /** Starts the OIDC Authorization Code + PKCE login (full-page redirect). No-op without `oidc`. */
+  login(): Promise<void>;
+  /** Discards worker-held tokens (BYE) and redirects to RP-initiated IdP logout. */
+  logout(): void;
   subscribe(spec: SubscribeSpec): SubscriptionChannel;
+}
+
+/** The browser surface the OIDC redirect dance touches; injectable so the client unit-tests cleanly. */
+interface BrowserLocation {
+  readonly href: string;
+  assign(url: string): void;
+}
+interface BrowserHistory {
+  replaceState(data: unknown, unused: string, url?: string | null): void;
+}
+
+export interface ConnectionOptions {
+  url: string;
+  /** OIDC client config. When omitted, the worker runs in dev mode (dev token, no login UI). */
+  oidc?: OidcConfig;
+  /** Dev-mode access token sent in HELLO when `oidc` is absent (default `dev`). */
+  devToken?: string;
+  storage?: Storage;
+  location?: BrowserLocation;
+  history?: BrowserHistory;
 }
 
 interface ChannelInternals {
   dispatch: (message: SubMessage) => void;
 }
 
-export function createConnectionClient(worker: SharedWorker, url: string): ConnectionClient {
+/** sessionStorage key holding the single-use PKCE verifier + CSRF state across the IdP redirect. */
+const PKCE_STORAGE_KEY = 'swp.oidc.pkce';
+
+export function createConnectionClient(
+  worker: SharedWorker,
+  urlOrOptions: string | ConnectionOptions
+): ConnectionClient {
+  const opts: ConnectionOptions =
+    typeof urlOrOptions === 'string' ? { url: urlOrOptions } : urlOrOptions;
+  const oidc = opts.oidc;
+
   const port = worker.port;
   let current: ConnStatus = { state: 'connecting' };
+  let currentAuth: AuthState = 'unauthenticated';
   const statusListeners = new Set<(s: ConnStatus) => void>();
+  const authListeners = new Set<(a: AuthMessage) => void>();
   const channels = new Map<number, ChannelInternals>();
 
   // v1: allocate sub ids client-side from a random base + counter, unique-enough across the few
@@ -63,8 +116,15 @@ export function createConnectionClient(worker: SharedWorker, url: string): Conne
   };
 
   port.onmessage = (event: MessageEvent): void => {
-    const data = event.data as ConnStatus | SubMessage;
+    const data = event.data as ConnStatus | SubMessage | AuthMessage;
     if ('kind' in data) {
+      if (data.kind === 'auth') {
+        currentAuth = data.state;
+        for (const cb of authListeners) {
+          cb(data);
+        }
+        return;
+      }
       channels.get(data.subId)?.dispatch(data);
       return;
     }
@@ -74,7 +134,80 @@ export function createConnectionClient(worker: SharedWorker, url: string): Conne
     }
   };
   port.start();
-  send({ type: 'start', url });
+  // The worker takes OIDC endpoints from its own build-time options, never from this message — so
+  // `start` carries only the connect URL (origin-checked worker-side) and an optional dev token.
+  send({ type: 'start', url: opts.url, devToken: opts.devToken });
+  if (oidc) {
+    consumeRedirect();
+  }
+
+  // After the IdP redirect the URL carries `?code=&state=`. Validate state against the parked PKCE
+  // entry, hand the one-time code + verifier to the worker, and scrub the query so a reload can't
+  // replay it. The verifier is single-use: removed whether or not the exchange proceeds.
+  function consumeRedirect(): void {
+    if (!oidc) {
+      return;
+    }
+    const loc = browserLocation();
+    const requestUrl = new URL(loc.href);
+    const code = requestUrl.searchParams.get('code');
+    const returnedState = requestUrl.searchParams.get('state');
+    if (!code || !returnedState) {
+      return;
+    }
+    const parked = browserStorage().getItem(PKCE_STORAGE_KEY);
+    browserStorage().removeItem(PKCE_STORAGE_KEY);
+    requestUrl.searchParams.delete('code');
+    requestUrl.searchParams.delete('state');
+    browserHistory().replaceState(
+      null,
+      '',
+      requestUrl.pathname + requestUrl.search + requestUrl.hash
+    );
+    if (!parked) {
+      return;
+    }
+    const { verifier, state } = JSON.parse(parked) as { verifier: string; state: string };
+    if (returnedState !== state) {
+      return; // CSRF / a different login attempt — drop it.
+    }
+    send({ type: 'authExchange', code, verifier });
+  }
+
+  const login = async (): Promise<void> => {
+    if (!oidc) {
+      return;
+    }
+    const pair = await createPkcePair();
+    const state = randomToken(16);
+    browserStorage().setItem(PKCE_STORAGE_KEY, JSON.stringify({ verifier: pair.verifier, state }));
+    browserLocation().assign(buildAuthorizeUrl(oidc, { state, codeChallenge: pair.challenge }));
+  };
+
+  const logout = (): void => {
+    send({ type: 'logout' });
+    if (!oidc) {
+      return;
+    }
+    // RP-initiated logout. The window has no id_token (the worker holds it), so we omit
+    // id_token_hint; client_id + post_logout_redirect_uri still scope the logout for the IdP.
+    const logoutUrl = buildLogoutUrl(oidc, {});
+    if (logoutUrl) {
+      browserLocation().assign(logoutUrl);
+    } else if (oidc.postLogoutRedirectUri) {
+      browserLocation().assign(oidc.postLogoutRedirectUri);
+    }
+  };
+
+  function browserStorage(): Storage {
+    return opts.storage ?? globalThis.sessionStorage;
+  }
+  function browserLocation(): BrowserLocation {
+    return opts.location ?? globalThis.location;
+  }
+  function browserHistory(): BrowserHistory {
+    return opts.history ?? globalThis.history;
+  }
 
   const subscribe = (spec: SubscribeSpec): SubscriptionChannel => {
     const subId = idBase + ++idCounter;
@@ -154,6 +287,14 @@ export function createConnectionClient(worker: SharedWorker, url: string): Conne
       return () => statusListeners.delete(cb);
     },
     status: () => current,
+    onAuth(cb) {
+      authListeners.add(cb);
+      cb({ kind: 'auth', state: currentAuth });
+      return () => authListeners.delete(cb);
+    },
+    authState: () => currentAuth,
+    login,
+    logout,
     subscribe,
   };
 }
