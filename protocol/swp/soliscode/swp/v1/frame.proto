@@ -19,6 +19,16 @@ enum MsgType {
   MSG_TYPE_PING = 3;
   MSG_TYPE_PONG = 4;
   MSG_TYPE_ERROR = 5;
+  // Subscriptions (20-39), doc 08 §Subscriptions.
+  MSG_TYPE_SUBSCRIBE = 20;
+  MSG_TYPE_SUBSCRIBED = 21;
+  MSG_TYPE_SUBSCRIBE_REJECT = 22;
+  MSG_TYPE_SUBSCRIBE_UPDATE = 23;
+  MSG_TYPE_VIEWPORT = 24;
+  MSG_TYPE_SNAPSHOT = 25;
+  MSG_TYPE_DELTA = 26;
+  MSG_TYPE_TABLE_STATUS = 27;
+  MSG_TYPE_UNSUBSCRIBE = 28;
 }
 
 // Negotiated protocol version (`major.minor`, ADR-0015). Carried in HELLO/WELCOME;

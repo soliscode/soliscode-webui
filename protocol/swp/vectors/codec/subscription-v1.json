@@ -1,0 +1,160 @@
+{
+  "description": "M1 subscription codec vectors (doc 08 §Subscriptions; modules/protocol.md §Shared test-vector suite). Row fields use the proto3 JSON FieldValue mapping (doc 08's flat field example is illustrative). bytesB64 is pinned by the TS runner (PIN_VECTORS=1); the JUnit runner proves byte equality. Append-only within a minor version.",
+  "vectors": [
+    {
+      "name": "subscribe.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 2,
+        "type": "SUBSCRIBE",
+        "subId": 7,
+        "payload": {
+          "tableRef": "prices",
+          "sort": [
+            {
+              "column": "symbol",
+              "dir": "SORT_DIR_ASC"
+            }
+          ],
+          "viewport": {
+            "first": 0,
+            "last": 49,
+            "overscan": 10
+          },
+          "cadenceMs": 100
+        }
+      },
+      "bytesB64": "CAIQFBgHKhwKBnByaWNlcyIKCgZzeW1ib2wQASoEEDEYCjBk"
+    },
+    {
+      "name": "subscribed.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 3,
+        "type": "SUBSCRIBED",
+        "subId": 7,
+        "payload": {
+          "schema": [
+            {
+              "id": "symbol",
+              "type": "COLUMN_TYPE_STRING"
+            },
+            {
+              "id": "price",
+              "type": "COLUMN_TYPE_DECIMAL"
+            }
+          ],
+          "totalRows": "3120"
+        }
+      },
+      "bytesB64": "CAMQFRgHKhoKCgoGc3ltYm9sEAEKCQoFcHJpY2UQBBCwGA=="
+    },
+    {
+      "name": "viewport.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 4,
+        "type": "VIEWPORT",
+        "subId": 7,
+        "payload": {
+          "viewport": {
+            "first": 50,
+            "last": 99,
+            "overscan": 10
+          }
+        }
+      },
+      "bytesB64": "CAQQGBgHKggKBggyEGMYCg=="
+    },
+    {
+      "name": "snapshot.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 5,
+        "type": "SNAPSHOT",
+        "subId": 7,
+        "payload": {
+          "done": true,
+          "rows": [
+            {
+              "index": 0,
+              "key": "AAPL",
+              "fields": {
+                "symbol": {
+                  "stringValue": "AAPL"
+                },
+                "price": {
+                  "decimalValue": "187.42"
+                }
+              }
+            }
+          ],
+          "totalRows": "3120"
+        }
+      },
+      "bytesB64": "CAUQGRgHKjISKxIEQUFQTBoQCgZzeW1ib2wSBgoEQUFQTBoRCgVwcmljZRIIIgYxODcuNDIYASCwGA=="
+    },
+    {
+      "name": "delta.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 6,
+        "type": "DELTA",
+        "subId": 7,
+        "payload": {
+          "patches": [
+            {
+              "index": 0,
+              "key": "AAPL",
+              "fields": {
+                "price": {
+                  "decimalValue": "187.44"
+                }
+              }
+            }
+          ],
+          "deletes": [
+            {
+              "index": 4,
+              "key": "ZZZZ"
+            }
+          ],
+          "moves": [
+            {
+              "fromIndex": 2,
+              "toIndex": 1,
+              "key": "MSFT"
+            }
+          ],
+          "totalRows": "3119",
+          "freshnessTs": "1765532000180"
+        }
+      },
+      "bytesB64": "CAYQGhgHKjsSGRIEQUFQTBoRCgVwcmljZRIIIgYxODcuNDQaCAgEEgRaWlpaIgoIAhABGgRNU0ZUKK8YMLS/oY+xMw=="
+    },
+    {
+      "name": "table-status.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 7,
+        "type": "TABLE_STATUS",
+        "subId": 7,
+        "payload": {
+          "health": "TABLE_HEALTH_STALE",
+          "detail": "source reconnecting"
+        }
+      },
+      "bytesB64": "CAcQGxgHKhcIAhITc291cmNlIHJlY29ubmVjdGluZw=="
+    },
+    {
+      "name": "unsubscribe.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 8,
+        "type": "UNSUBSCRIBE",
+        "subId": 7
+      },
+      "bytesB64": "CAgQHBgH"
+    }
+  ]
+}
