@@ -2,14 +2,20 @@ import { create } from '@bufbuild/protobuf';
 import {
   ByeSchema,
   decodeProto,
+  DeltaSchema,
   encodeProto,
   type Hello,
   MsgType,
+  ResumedSchema,
+  ResumeVerdict,
+  SubscribedSchema,
+  SubscribeRejectSchema,
   type TokenRefresh,
+  WelcomeSchema,
 } from '@soliscode/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AuthMessage, OidcConfig, PortRequest } from './index.js';
+import type { AuthMessage, OidcConfig, PortRequest, SubMessage } from './index.js';
 import { runConnectionWorker } from './worker-core.js';
 
 const OIDC: OidcConfig = {
@@ -301,5 +307,206 @@ describe('worker token custody', () => {
 
     await vi.advanceTimersByTimeAsync(270_000); // refresh 2 must still fire (r1 reused) → a3
     expect((lastFrame(socket().sent).payload as TokenRefresh).token).toBe('a3');
+  });
+});
+
+/** A server→worker frame for the test to deliver via FakeWebSocket.emit. */
+function serverFrame(
+  seq: number,
+  type: MsgType,
+  subId: number,
+  payload: ReturnType<typeof create>
+) {
+  return encodeProto({ seq: BigInt(seq), type, subId, correlation: 0n, payload });
+}
+
+function sentTypes(ws: FakeWebSocket): MsgType[] {
+  return ws.sent.map((b) => decodeProto(b).type);
+}
+
+function tableStatusStates(posted: unknown[], subId: number): string[] {
+  return posted
+    .filter(
+      (m): m is Extract<SubMessage, { kind: 'tableStatus' }> =>
+        typeof m === 'object' &&
+        m !== null &&
+        (m as { kind?: string }).kind === 'tableStatus' &&
+        (m as { subId?: number }).subId === subId
+    )
+    .map((m) => m.status.state);
+}
+
+describe('worker reconnect + resume', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** Boots dev mode, connects, subscribes sub 7, tracks acks, then drops the socket. */
+  function connectSubscribeAndDrop() {
+    const drivers = bootWorker({});
+    drivers.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-1', resumeToken: 'r-1', heartbeatMs: 5000 })
+      )
+    );
+    drivers.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices', first: 0, last: 9 } });
+    socket().emit(
+      serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 3n }))
+    );
+    socket().emit(serverFrame(6, MsgType.DELTA, 7, create(DeltaSchema, { totalRows: 3n })));
+    socket().close(); // unexpected drop
+    return drivers;
+  }
+
+  it('reconnects after a drop and HELLOs with the resume token + per-stream acks', async () => {
+    connectSubscribeAndDrop();
+    await vi.advanceTimersByTimeAsync(250); // first backoff
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    socket(1).open();
+
+    const hello = decodeProto(socket(1).sent[0] ?? new Uint8Array());
+    expect(hello.type).toBe(MsgType.HELLO);
+    const resume = (hello.payload as Hello).resume;
+    expect(resume?.sessionToken).toBe('r-1');
+    expect(resume?.lastSeq[7]).toBe(6n); // highest data seq for sub 7
+    expect(resume?.controlSeq).toBe(1n); // WELCOME was the only control frame
+  });
+
+  it('re-subscribes a stream the server reports as GAP on resume', async () => {
+    connectSubscribeAndDrop();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(
+        7,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.GAP }] })
+      )
+    );
+    // The gapped sub is re-subscribed on the new socket (the HELLO is index 0).
+    expect(sentTypes(socket(1)).filter((t) => t === MsgType.SUBSCRIBE)).toHaveLength(1);
+  });
+
+  it('does NOT re-subscribe a stream the server reports as CONTINUOUS', async () => {
+    connectSubscribeAndDrop();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(
+        7,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.CONTINUOUS }] })
+      )
+    );
+    expect(sentTypes(socket(1)).filter((t) => t === MsgType.SUBSCRIBE)).toHaveLength(0);
+  });
+
+  it('re-subscribes everything when the reconnect yields a fresh session (WELCOME, not RESUMED)', async () => {
+    connectSubscribeAndDrop();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    // Server lost the session ⇒ a fresh WELCOME instead of RESUMED ⇒ re-subscribe all.
+    socket(1).emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-2', resumeToken: 'r-2' })
+      )
+    );
+    expect(sentTypes(socket(1)).filter((t) => t === MsgType.SUBSCRIBE)).toHaveLength(1);
+  });
+
+  it('marks subscriptions stale on drop and live again on resume', async () => {
+    const { posted } = connectSubscribeAndDrop();
+    expect(tableStatusStates(posted, 7)).toContain('stale');
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(
+        7,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.CONTINUOUS }] })
+      )
+    );
+    expect(tableStatusStates(posted, 7).at(-1)).toBe('live');
+  });
+
+  it('does not re-subscribe a stream that was rejected', async () => {
+    const { send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+    send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } });
+    send({ type: 'subscribe', subId: 8, spec: { tableRef: 'prices' } });
+    socket().emit(
+      serverFrame(
+        5,
+        MsgType.SUBSCRIBE_REJECT,
+        7,
+        create(SubscribeRejectSchema, { code: 1, message: 'no' })
+      )
+    );
+    socket().close();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-2' }))
+    );
+    const resubbed = socket(1)
+      .sent.map((b) => decodeProto(b))
+      .filter((f) => f.type === MsgType.SUBSCRIBE)
+      .map((f) => f.subId);
+    expect(resubbed).toEqual([8]); // the rejected sub 7 is forgotten, not re-subscribed
+  });
+
+  it('forgets subscriptions on logout so a new session does not re-subscribe them', () => {
+    const { send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+    send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } });
+    send({ type: 'logout' });
+
+    // A brand-new session on the same worker must not carry the logged-out subscription.
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-2' }))
+    );
+    expect(sentTypes(socket(1)).filter((t) => t === MsgType.SUBSCRIBE)).toHaveLength(0);
+  });
+
+  it('drops a subscribe arriving after logout (cannot resurrect forgotten state)', () => {
+    const { send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+    send({ type: 'logout' });
+    const sentBefore = socket().sent.length;
+    // A late subscribe (between logout and the async close) must be dropped, not processed/buffered.
+    send({ type: 'subscribe', subId: 9, spec: { tableRef: 'prices' } });
+    expect(socket().sent.length).toBe(sentBefore);
   });
 });
