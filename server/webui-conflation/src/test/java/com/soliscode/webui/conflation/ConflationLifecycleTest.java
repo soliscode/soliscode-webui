@@ -77,6 +77,38 @@ class ConflationLifecycleTest {
     }
 
     @Test
+    void aFailedFlushResendsTheLatestValueOnTheNextFlush() {
+        final AtomicInteger calls = new AtomicInteger();
+        final List<ViewDelta> delivered = new ArrayList<>();
+        final ConflationScheduler scheduler = new ConflationScheduler((subId, batch) -> {
+            if (calls.getAndIncrement() == 0) {
+                throw new IllegalStateException("first delivery fails");
+            }
+            delivered.addAll(batch);
+        });
+        final ViewDeltaSink sink = scheduler.register(1);
+        sink.onViewDelta(new ViewDelta.TotalRows(1));
+        sink.onViewDelta(new ViewDelta.Enter(0, K, FieldMap.builder().int64("a", 1).build()));
+        scheduler.flush(1);
+        assertTrue(delivered.isEmpty(), "nothing delivered when the flush fails");
+        // The dirty state was retained, so the retry resends the latest value (D2).
+        scheduler.flush(1);
+        assertTrue(delivered.stream().anyMatch(d -> d instanceof ViewDelta.Enter),
+                "latest value must be resent after a failed flush");
+    }
+
+    @Test
+    void startTwiceIsRejected() {
+        final ConflationScheduler scheduler = new ConflationScheduler((subId, batch) -> { });
+        scheduler.start(50);
+        try {
+            assertThrows(IllegalStateException.class, () -> scheduler.start(50));
+        } finally {
+            scheduler.close();
+        }
+    }
+
+    @Test
     void flushAllFlushesEverySubscription() {
         final List<Integer> flushedSubs = new ArrayList<>();
         final ConflationScheduler scheduler = new ConflationScheduler((subId, batch) -> flushedSubs.add(subId));

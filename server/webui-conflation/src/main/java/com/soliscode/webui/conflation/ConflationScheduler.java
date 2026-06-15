@@ -51,33 +51,49 @@ public final class ConflationScheduler implements AutoCloseable {
         subscriptions.put(subId, state);
         return delta -> {
             synchronized (state) {
-                state.accept(delta);
+                if (state.active) {
+                    state.accept(delta);
+                }
             }
         };
     }
 
     public void deregister(final int subId) {
-        subscriptions.remove(subId);
+        final SubState state = subscriptions.remove(subId);
+        if (state != null) {
+            synchronized (state) {
+                state.active = false;
+            }
+        }
     }
 
-    /** Flushes one subscription's accumulated dirty state to the downstream sink. */
+    /**
+     * Flushes one subscription's accumulated dirty state to the downstream sink. The client mirror
+     * is advanced (and the dirty set cleared) <em>only after</em> the downstream delivery succeeds —
+     * a failed flush retains the dirty state so the next flush resends the latest values (D2; no
+     * lost value). The lock is held across delivery in v1 (the lock-free claim hand-off is deferred).
+     */
     public void flush(final int subId) {
         final SubState state = subscriptions.get(subId);
         if (state == null) {
             return;
         }
-        final List<ViewDelta> batch;
         synchronized (state) {
-            batch = state.flush();
-        }
-        if (batch.isEmpty()) {
-            return;
-        }
-        try {
-            downstream.onFlush(subId, batch);
-        } catch (final RuntimeException e) {
-            // A downstream/encode failure fails this subscription only, never the flush loop.
-            LOG.log(Level.WARNING, "conflation flush sink failed for sub " + subId, e);
+            if (!state.active) {
+                return;
+            }
+            final List<ViewDelta> batch = state.computeBatch();
+            if (batch.isEmpty()) {
+                return;
+            }
+            try {
+                downstream.onFlush(subId, batch);
+            } catch (final RuntimeException e) {
+                // Delivery failed: do not commit — the dirty state is retained and retried (D2).
+                LOG.log(Level.WARNING, "conflation flush sink failed for sub " + subId + "; will retry", e);
+                return;
+            }
+            state.commit();
         }
     }
 
@@ -91,6 +107,9 @@ public final class ConflationScheduler implements AutoCloseable {
     public void start(final long cadenceMillis) {
         if (cadenceMillis <= 0) {
             throw new IllegalArgumentException("cadence must be positive");
+        }
+        if (timer != null) {
+            throw new IllegalStateException("scheduler already started");
         }
         final ScheduledExecutorService exec = Executors.newSingleThreadScheduledExecutor(runnable -> {
             final Thread thread = new Thread(runnable, "conflation-flush");
@@ -140,6 +159,7 @@ public final class ConflationScheduler implements AutoCloseable {
         private long total;
         private long clientTotal;
         private boolean clientTotalInit;
+        private boolean active = true;
 
         void accept(final ViewDelta delta) {
             switch (delta) {
@@ -166,24 +186,19 @@ public final class ConflationScheduler implements AutoCloseable {
             }
         }
 
-        List<ViewDelta> flush() {
+        /** Computes the net delta batch without mutating the client mirror (idempotent until commit). */
+        List<ViewDelta> computeBatch() {
             final List<ViewDelta> out = new ArrayList<>();
             if (!clientTotalInit || clientTotal != total) {
                 out.add(new ViewDelta.TotalRows(total));
-                clientTotal = total;
-                clientTotalInit = true;
             }
             for (final RecordKey key : dirty) {
                 final boolean onClient = clientRows.containsKey(key);
                 final boolean present = rows.containsKey(key);
                 if (!onClient && present) {
                     out.add(new ViewDelta.Enter(ranks.get(key), key, rows.get(key)));
-                    clientRows.put(key, rows.get(key));
-                    clientRanks.put(key, ranks.get(key));
                 } else if (onClient && !present) {
                     out.add(new ViewDelta.Leave(clientRanks.get(key), key));
-                    clientRows.remove(key);
-                    clientRanks.remove(key);
                 } else if (onClient) {
                     final int newRank = ranks.get(key);
                     final int oldRank = clientRanks.get(key);
@@ -199,12 +214,25 @@ public final class ConflationScheduler implements AutoCloseable {
                             out.add(new ViewDelta.Patch(newRank, key, changedFields(oldFields, newFields)));
                         }
                     }
-                    clientRows.put(key, newFields);
-                    clientRanks.put(key, newRank);
                 }
             }
-            dirty.clear();
             return out;
+        }
+
+        /** Advances the client mirror to the engine mirror for all dirty keys, then clears dirty. */
+        void commit() {
+            for (final RecordKey key : dirty) {
+                if (rows.containsKey(key)) {
+                    clientRows.put(key, rows.get(key));
+                    clientRanks.put(key, ranks.get(key));
+                } else {
+                    clientRows.remove(key);
+                    clientRanks.remove(key);
+                }
+            }
+            clientTotal = total;
+            clientTotalInit = true;
+            dirty.clear();
         }
     }
 }
