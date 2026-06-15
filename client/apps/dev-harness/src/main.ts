@@ -53,6 +53,7 @@ if (gridEl) {
     ],
     rowHeight: 24,
     overscan: 10,
+    initialSort: { column: 'symbol', dir: 'asc' },
     onViewport: (first, last) => {
       channel.setViewport(first, last);
     },

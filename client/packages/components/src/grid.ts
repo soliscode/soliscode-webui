@@ -21,6 +21,8 @@ export interface SolisGridOptions {
   rowHeight?: number;
   overscan?: number;
   flashDurationMs?: number;
+  /** The sort the subscription was opened with, so the header indicator matches the data. */
+  initialSort?: { column: string; dir: 'asc' | 'desc' };
   onViewport?: (first: number, last: number) => void;
   onSort?: (column: string, dir: 'asc' | 'desc') => void;
 }
@@ -43,9 +45,23 @@ export function computeRange(
   }
   const firstVisible = Math.floor(scrollTop / rowHeight);
   const visibleCount = Math.ceil(viewportHeight / rowHeight);
-  const first = Math.max(0, firstVisible - overscan);
-  const last = Math.min(total - 1, firstVisible + visibleCount - 1 + overscan);
+  const maxIndex = total - 1;
+  // Clamp first to [0, maxIndex] too: a stale scrollTop after `total` shrinks must not emit a
+  // first beyond the table (which would yield an invalid huge range).
+  const first = Math.min(Math.max(0, firstVisible - overscan), maxIndex);
+  const last = Math.min(maxIndex, firstVisible + visibleCount - 1 + overscan);
   return { first, last: Math.max(first, last) };
+}
+
+/** Parses a numeric scalar (number or plain decimal string), else NaN — rejects booleans/text. */
+function toNumeric(value: FieldVal | undefined): number {
+  if (typeof value === 'number') {
+    return value;
+  }
+  if (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value)) {
+    return Number(value);
+  }
+  return Number.NaN;
 }
 
 /** Flash direction for a numeric change, or null when unchanged/non-numeric (pure; unit-tested). */
@@ -56,8 +72,8 @@ export function flashDirection(
   if (prev === undefined || prev === next) {
     return null;
   }
-  const a = Number(prev);
-  const b = Number(next);
+  const a = toNumeric(prev);
+  const b = toNumeric(next);
   if (Number.isFinite(a) && Number.isFinite(b) && a !== b) {
     return b > a ? 'up' : 'down';
   }
@@ -97,7 +113,9 @@ function injectStyles(): void {
 interface BoundRow {
   el: HTMLElement;
   cells: HTMLElement[];
-  rendered: Record<string, FieldVal>;
+  // Undefined marks a field the row currently has no value for, so a later reappearance with the
+  // same value is still detected as a change (vs. a missing key).
+  rendered: Record<string, FieldVal | undefined>;
 }
 
 /** A virtualized, imperatively-updated grid over a PanelStore. */
@@ -132,6 +150,10 @@ export class SolisGrid {
     this.flashDurationMs = options.flashDurationMs ?? 400;
     this.onViewport = options.onViewport;
     this.onSort = options.onSort;
+    if (options.initialSort) {
+      this.sortColumn = options.initialSort.column;
+      this.sortDir = options.initialSort.dir;
+    }
 
     const root = document.createElement('div');
     root.className = 'sc-grid';
@@ -166,7 +188,10 @@ export class SolisGrid {
     this.unsubscribe = store.onChange(() => {
       this.render();
     });
+    this.renderSortIndicators();
     this.render();
+    // Emit the initial viewport from the actual rendered height, not just on the first scroll.
+    this.onScroll();
   }
 
   /** Detaches store/timer listeners (call on panel teardown). */
@@ -184,12 +209,16 @@ export class SolisGrid {
       this.sortColumn = column;
       this.sortDir = 'asc';
     }
+    this.renderSortIndicators();
+    this.onSort?.(column, this.sortDir);
+  }
+
+  private renderSortIndicators(): void {
     for (const [id, cell] of this.headerCells) {
       const base = this.columns.find((c) => c.id === id)?.title ?? id;
       cell.textContent =
         id === this.sortColumn ? `${base} ${this.sortDir === 'asc' ? '▲' : '▼'}` : base;
     }
-    this.onSort?.(column, this.sortDir);
   }
 
   private onScroll(): void {
@@ -247,10 +276,11 @@ export class SolisGrid {
       const cell = entry.cells[i];
       if (cell) {
         cell.textContent = formatCell(value);
+        // A pooled cell may carry a stale flash from its previous key — clear it on rebind.
+        cell.classList.remove('sc-flash-up', 'sc-flash-down');
+        this.flashed.delete(cell);
       }
-      if (value !== undefined) {
-        entry.rendered[column.id] = value;
-      }
+      entry.rendered[column.id] = value;
     });
     return entry;
   }
@@ -276,9 +306,9 @@ export class SolisGrid {
           this.flashed.add(cell);
         }
       }
-      if (next !== undefined) {
-        entry.rendered[column.id] = next;
-      }
+      // Keep `rendered` in sync with what's displayed, including fields that went absent — else a
+      // field that disappears then returns with the same value would short-circuit and stay blank.
+      entry.rendered[column.id] = next;
     });
   }
 

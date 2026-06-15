@@ -19,6 +19,13 @@ describe('computeRange', () => {
   it('returns an empty range for an empty table', () => {
     expect(computeRange(0, 480, 24, 8, 0)).toEqual({ first: 0, last: 0 });
   });
+
+  it('clamps a stale scroll position after the table shrinks', () => {
+    // scrolled far down, but the table is now only 10 rows — must clamp, not emit a huge range.
+    const range = computeRange(100 * 24, 480, 24, 8, 10);
+    expect(range.first).toBe(9);
+    expect(range.last).toBe(9);
+  });
 });
 
 describe('flashDirection', () => {
@@ -31,5 +38,10 @@ describe('flashDirection', () => {
     expect(flashDirection('100.00', '100.00')).toBeNull();
     expect(flashDirection(undefined, '100.00')).toBeNull();
     expect(flashDirection('AAPL', 'MSFT')).toBeNull();
+  });
+
+  it('does not flash coercible non-numbers like booleans', () => {
+    expect(flashDirection(true, false)).toBeNull();
+    expect(flashDirection('', '5')).toBeNull();
   });
 });
