@@ -20,11 +20,16 @@ public final class SessionLimits {
     private final double subscribesPerSecond;
 
     public SessionLimits(final Environment env) {
-        this.maxSubscriptions = env.getProperty("webui.limits.max-subscriptions", Integer.class, 200);
-        this.maxViewportRows = env.getProperty("webui.limits.max-viewport-rows", Integer.class, 1000);
-        this.maxFrameBytes = env.getProperty("webui.limits.max-frame-bytes", Integer.class, 1 << 20);
+        // Clamp to sane minimums so a misconfiguration (e.g. a zero/fractional rate) can't silently
+        // lock out all subscribes or admit an empty viewport/frame budget.
+        this.maxSubscriptions =
+                Math.max(1, env.getProperty("webui.limits.max-subscriptions", Integer.class, 200));
+        this.maxViewportRows =
+                Math.max(1, env.getProperty("webui.limits.max-viewport-rows", Integer.class, 1000));
+        this.maxFrameBytes =
+                Math.max(64, env.getProperty("webui.limits.max-frame-bytes", Integer.class, 1 << 20));
         this.subscribesPerSecond =
-                env.getProperty("webui.limits.subscribes-per-second", Double.class, 50.0);
+                Math.max(1.0, env.getProperty("webui.limits.subscribes-per-second", Double.class, 50.0));
         instance = this;
     }
 

@@ -486,10 +486,13 @@ final class ResumableSession {
 
     private static Viewport mapViewport(final com.soliscode.webui.protocol.v1.Viewport viewport,
             final int maxRows) {
-        final int first = viewport.getFirst();
-        final int last = viewport.getLast();
-        final int rows = last >= first ? last - first + 1 : 0;
-        return Viewport.of(first, Math.min(rows, maxRows)); // resource cap (doc 09): clamp the window
+        // first/last are proto uint32: read them unsigned in long space so a large but valid range
+        // can't overflow / go negative before the clamp (doc 09 resource cap).
+        final long first = Integer.toUnsignedLong(viewport.getFirst());
+        final long last = Integer.toUnsignedLong(viewport.getLast());
+        final long rows = last >= first ? Math.min(last - first + 1, maxRows) : 0;
+        final int offset = (int) Math.min(first, Integer.MAX_VALUE);
+        return Viewport.of(offset, (int) rows);
     }
 
     /**

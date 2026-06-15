@@ -78,6 +78,10 @@ public final class SwpEndpoint {
             close(newSocket, CLOSE_PROTOCOL, "service unavailable");
             return;
         }
+        // Make the SWP frame cap authoritative: cap the container's binary buffer to it (otherwise
+        // the container's smaller default would reject large-but-valid frames first). The explicit
+        // onMessage check is then a same-cap defense-in-depth.
+        newSocket.setMaxBinaryMessageBufferSize(limits.maxFrameBytes());
         log.debug("SWP socket open");
     }
 
