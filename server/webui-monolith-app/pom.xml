@@ -25,6 +25,42 @@
       <artifactId>webui-protocol</artifactId>
       <version>0.1.0-SNAPSHOT</version>
     </dependency>
+    <!-- The M1 data path: simulator → in-proc transport → view engine → conflation. -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-common</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-transport-spi</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-transport-inproc</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-datasource-spi</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-datasource-simulator</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-view-engine</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-conflation</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
 
     <!-- Embedded server + Jakarta WebSocket (assembly rule: only *-app modules use starters). -->
     <dependency>

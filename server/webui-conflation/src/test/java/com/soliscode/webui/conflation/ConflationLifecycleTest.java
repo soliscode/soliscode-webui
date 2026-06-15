@@ -98,6 +98,24 @@ class ConflationLifecycleTest {
     }
 
     @Test
+    void acceptAllIngestsABatchAtomicallyAndIgnoresUnknownOrInactiveSubs() {
+        final List<ViewDelta> delivered = new ArrayList<>();
+        final ConflationScheduler scheduler = new ConflationScheduler((subId, batch) -> delivered.addAll(batch));
+        scheduler.register(1);
+        scheduler.acceptAll(1, List.of(
+                new ViewDelta.TotalRows(2),
+                new ViewDelta.Enter(0, RecordKey.of("a"), FieldMap.builder().int64("v", 1).build()),
+                new ViewDelta.Enter(1, RecordKey.of("b"), FieldMap.builder().int64("v", 2).build())));
+        scheduler.flush(1);
+        assertEquals(2, delivered.stream().filter(d -> d instanceof ViewDelta.Enter).count());
+
+        // Unknown and deregistered subscriptions are no-ops.
+        scheduler.acceptAll(99, List.of(new ViewDelta.TotalRows(1)));
+        scheduler.deregister(1);
+        scheduler.acceptAll(1, List.of(new ViewDelta.Enter(2, RecordKey.of("c"), FieldMap.empty())));
+    }
+
+    @Test
     void startTwiceIsRejected() {
         final ConflationScheduler scheduler = new ConflationScheduler((subId, batch) -> { });
         scheduler.start(50);

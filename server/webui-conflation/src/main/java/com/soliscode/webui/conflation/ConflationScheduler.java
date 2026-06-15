@@ -68,6 +68,24 @@ public final class ConflationScheduler implements AutoCloseable {
     }
 
     /**
+     * Atomically accepts a batch of deltas for one subscription under a single lock, so a concurrent
+     * flush cannot observe a partial batch (used to seed a subscription without interleaving).
+     */
+    public void acceptAll(final int subId, final List<ViewDelta> deltas) {
+        final SubState state = subscriptions.get(subId);
+        if (state == null) {
+            return;
+        }
+        synchronized (state) {
+            if (state.active) {
+                for (final ViewDelta delta : deltas) {
+                    state.accept(delta);
+                }
+            }
+        }
+    }
+
+    /**
      * Flushes one subscription's accumulated dirty state to the downstream sink. The client mirror
      * is advanced (and the dirty set cleared) <em>only after</em> the downstream delivery succeeds —
      * a failed flush retains the dirty state so the next flush resends the latest values (D2; no
