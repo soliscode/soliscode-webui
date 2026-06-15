@@ -61,6 +61,7 @@ public final class SwpEndpoint {
     private MarketDataBackend backend;
     private AuthService auth;
     private SessionManager sessions;
+    private SessionLimits limits;
     private AuthPrincipal principal;
     private ResumableSession session;
     private boolean handshaken;
@@ -71,7 +72,8 @@ public final class SwpEndpoint {
         this.backend = MarketDataBackend.instance();
         this.auth = AuthService.instance();
         this.sessions = SessionManager.instance();
-        if (backend == null || auth == null || sessions == null) {
+        this.limits = SessionLimits.instance();
+        if (backend == null || auth == null || sessions == null || limits == null) {
             // Startup/shutdown window: a required service is not available yet.
             close(newSocket, CLOSE_PROTOCOL, "service unavailable");
             return;
@@ -82,6 +84,11 @@ public final class SwpEndpoint {
     @OnMessage
     public void onMessage(final byte[] data, final Session src) {
         // @OnMessage is single-threaded per session (Jakarta WebSocket contract).
+        // Resource limit (doc 09): an oversized frame is a protocol violation — close, don't decode.
+        if (data.length > limits.maxFrameBytes()) {
+            close(src, CLOSE_PROTOCOL, "frame too large");
+            return;
+        }
         final SwpFrame frame = codec.decodeProto(data);
         if (!handshaken) {
             if (frame.type() == MsgType.MSG_TYPE_HELLO) {

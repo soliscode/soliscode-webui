@@ -69,8 +69,12 @@ final class ResumableSession {
     private final String resumeToken;
     private final String subject;
     private final ResourceAuthorizer authorizer;
+    private final SessionLimits limits;
     // The session's role set (doc 09); re-evaluated on every TOKEN_REFRESH / resume.
     private volatile Set<String> roles;
+    // SUBSCRIBE rate token-bucket (touched only on the single-threaded message path).
+    private double subscribeTokens;
+    private long lastRefillNanos;
     private final MarketDataBackend backend;
     private final SwpCodec codec = new SwpCodec();
     private final AtomicLong seq = new AtomicLong(0);
@@ -90,13 +94,16 @@ final class ResumableSession {
     private final AtomicLong bindGen = new AtomicLong();
 
     ResumableSession(final String id, final String token, final AuthPrincipal principal,
-            final ResourceAuthorizer resourceAuthorizer, final MarketDataBackend dataBackend,
-            final int bufferFrames, final long bufferBytes) {
+            final ResourceAuthorizer resourceAuthorizer, final SessionLimits sessionLimits,
+            final MarketDataBackend dataBackend, final int bufferFrames, final long bufferBytes) {
         this.sessionId = id;
         this.resumeToken = token;
         this.subject = principal.subject();
         this.roles = principal.roles();
         this.authorizer = resourceAuthorizer;
+        this.limits = sessionLimits;
+        this.subscribeTokens = sessionLimits.subscribesPerSecond();
+        this.lastRefillNanos = System.nanoTime();
         this.backend = dataBackend;
         this.resumeBuffer = new ResumeBuffer(bufferFrames, bufferBytes);
         this.conflation = new ConflationScheduler(this::onConflatedFlush);
@@ -317,6 +324,16 @@ final class ResumableSession {
                     .build());
             return;
         }
+        // Rate limit (doc 09): typed reject when the SUBSCRIBE token bucket is empty.
+        if (!allowSubscribe()) {
+            rejectLimit(subId, "subscribe rate exceeded");
+            return;
+        }
+        // Max concurrent subscriptions (C3 cap); a re-SUBSCRIBE of a live sub doesn't add one.
+        if (!views.containsKey(subId) && views.size() >= limits.maxSubscriptions()) {
+            rejectLimit(subId, "subscription limit reached");
+            return;
+        }
         // A re-SUBSCRIBE on a live subId tears the old subscription down first (no leak).
         final ViewInstance previous = views.remove(subId);
         if (previous != null) {
@@ -326,7 +343,8 @@ final class ResumableSession {
         // Buffer the view seed; register conflation only after SUBSCRIBED so no DELTA precedes it.
         final SubSink subSink = new SubSink(conflation, subId);
         final ViewInstance view = backend.table().createView(
-                RowFilter.all(), mapSort(sub.getSortList()), mapViewport(sub), subSink);
+                RowFilter.all(), mapSort(sub.getSortList()),
+                mapViewport(sub, limits.maxViewportRows()), subSink);
         send(subId, MsgType.MSG_TYPE_SUBSCRIBED, Subscribed.newBuilder()
                 .addAllSchema(backend.schema())
                 .setTotalRows(view.membershipSize())
@@ -340,8 +358,28 @@ final class ResumableSession {
     void onViewport(final int subId, final ViewportUpdate update) {
         final ViewInstance view = views.get(subId);
         if (view != null) {
-            view.setViewport(mapViewport(update.getViewport()));
+            view.setViewport(mapViewport(update.getViewport(), limits.maxViewportRows()));
         }
+    }
+
+    private void rejectLimit(final int subId, final String message) {
+        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+                .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_LIMIT_EXCEEDED)
+                .setMessage(message)
+                .build());
+    }
+
+    /** Token bucket (capacity = configured subscribes/sec); false when a SUBSCRIBE must be throttled. */
+    private boolean allowSubscribe() {
+        final double rate = limits.subscribesPerSecond();
+        final long now = System.nanoTime();
+        subscribeTokens = Math.min(rate, subscribeTokens + (now - lastRefillNanos) / 1e9 * rate);
+        lastRefillNanos = now;
+        if (subscribeTokens >= 1.0) {
+            subscribeTokens -= 1.0;
+            return true;
+        }
+        return false;
     }
 
     void onSubscribeUpdate(final int subId, final SubscribeUpdate update) {
@@ -440,14 +478,18 @@ final class ResumableSession {
         return result;
     }
 
-    private static Viewport mapViewport(final Subscribe sub) {
-        return sub.hasViewport() ? mapViewport(sub.getViewport()) : Viewport.of(0, DEFAULT_LIMIT);
+    private static Viewport mapViewport(final Subscribe sub, final int maxRows) {
+        return sub.hasViewport()
+                ? mapViewport(sub.getViewport(), maxRows)
+                : Viewport.of(0, Math.min(DEFAULT_LIMIT, maxRows));
     }
 
-    private static Viewport mapViewport(final com.soliscode.webui.protocol.v1.Viewport viewport) {
+    private static Viewport mapViewport(final com.soliscode.webui.protocol.v1.Viewport viewport,
+            final int maxRows) {
         final int first = viewport.getFirst();
         final int last = viewport.getLast();
-        return Viewport.of(first, last >= first ? last - first + 1 : 0);
+        final int rows = last >= first ? last - first + 1 : 0;
+        return Viewport.of(first, Math.min(rows, maxRows)); // resource cap (doc 09): clamp the window
     }
 
     /**
