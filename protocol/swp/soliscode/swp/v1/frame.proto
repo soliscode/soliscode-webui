@@ -21,6 +21,8 @@ enum MsgType {
   MSG_TYPE_ERROR = 5;
   MSG_TYPE_TOKEN_REFRESH = 6;
   MSG_TYPE_BYE = 7;
+  // S→C per-subscription resume verdict after a reconnect's HELLO.resume (doc 08 §resume).
+  MSG_TYPE_RESUMED = 8;
   // Subscriptions (20-39), doc 08 §Subscriptions.
   MSG_TYPE_SUBSCRIBE = 20;
   MSG_TYPE_SUBSCRIBED = 21;

@@ -25,6 +25,7 @@ import {
   HelloSchema,
   PingSchema,
   PongSchema,
+  ResumedSchema,
   TokenRefreshSchema,
   WelcomeSchema,
 } from './gen/soliscode/swp/v1/session_pb.js';
@@ -57,6 +58,7 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.ERROR, ErrorSchema],
   [MsgType.TOKEN_REFRESH, TokenRefreshSchema],
   [MsgType.BYE, ByeSchema],
+  [MsgType.RESUMED, ResumedSchema],
   [MsgType.SUBSCRIBE, SubscribeSchema],
   [MsgType.SUBSCRIBED, SubscribedSchema],
   [MsgType.SUBSCRIBE_REJECT, SubscribeRejectSchema],
@@ -76,6 +78,7 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.ERROR, 'ERROR'],
   [MsgType.TOKEN_REFRESH, 'TOKEN_REFRESH'],
   [MsgType.BYE, 'BYE'],
+  [MsgType.RESUMED, 'RESUMED'],
   [MsgType.SUBSCRIBE, 'SUBSCRIBE'],
   [MsgType.SUBSCRIBED, 'SUBSCRIBED'],
   [MsgType.SUBSCRIBE_REJECT, 'SUBSCRIBE_REJECT'],

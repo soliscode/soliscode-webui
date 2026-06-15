@@ -4,10 +4,11 @@
  */
 
 /** Protocol version negotiated in HELLO (`major.minor`, ADR-0015).
- *  1.1: additive subscription message group (M1.7, doc 08 §Subscriptions). */
-export const PROTOCOL_VERSION = '1.2';
+ *  1.1: subscription message group (M1.7). 1.2: TOKEN_REFRESH/BYE + auth error codes (M2.9).
+ *  1.3: HELLO.resume + RESUMED (M2.10 session resume). All additive. */
+export const PROTOCOL_VERSION = '1.3';
 export const PROTOCOL_VERSION_MAJOR = 1;
-export const PROTOCOL_VERSION_MINOR = 2;
+export const PROTOCOL_VERSION_MINOR = 3;
 
 /** WebSocket subprotocol tokens (doc 08 §Transport and negotiation). */
 export const SUBPROTOCOL_PROTO = 'swp.v1.proto';

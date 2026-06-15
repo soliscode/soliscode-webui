@@ -199,6 +199,71 @@
         }
       },
       "bytesB64": "CAcQBSocCAUSGG1pc3Npbmcgb3IgaW52YWxpZCB0b2tlbg=="
+    },
+    {
+      "name": "hello-resume.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 10,
+        "type": "HELLO",
+        "payload": {
+          "proto": {
+            "major": 1,
+            "minor": 3
+          },
+          "token": "tok-dev",
+          "client": {
+            "app": "market-app",
+            "ver": "0.1.0"
+          },
+          "resume": {
+            "sessionToken": "r-1",
+            "lastSeq": {
+              "7": "42"
+            },
+            "controlSeq": "5"
+          }
+        }
+      },
+      "bytesB64": "CAoQASozCgQIARADEgd0b2stZGV2GhMKCm1hcmtldC1hcHASBTAuMS4wIg0KA3ItMRIECAcQKhgF"
+    },
+    {
+      "name": "resumed-continuous.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 11,
+        "type": "RESUMED",
+        "payload": {
+          "subs": [
+            {
+              "subId": 0,
+              "verdict": "RESUME_VERDICT_CONTINUOUS"
+            },
+            {
+              "subId": 7,
+              "verdict": "RESUME_VERDICT_CONTINUOUS"
+            }
+          ]
+        }
+      },
+      "bytesB64": "CAsQCCoKCgIQAQoECAcQAQ=="
+    },
+    {
+      "name": "resumed-gap.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 12,
+        "type": "RESUMED",
+        "payload": {
+          "subs": [
+            {
+              "subId": 7,
+              "verdict": "RESUME_VERDICT_GAP"
+            }
+          ]
+        }
+      },
+      "bytesB64": "CAwQCCoGCgQIBxAC"
     }
   ]
 }

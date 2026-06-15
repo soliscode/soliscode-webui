@@ -18,6 +18,7 @@ import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.Pong;
+import com.soliscode.webui.protocol.v1.Resumed;
 import com.soliscode.webui.protocol.v1.Snapshot;
 import com.soliscode.webui.protocol.v1.Subscribe;
 import com.soliscode.webui.protocol.v1.SubscribeReject;
@@ -52,6 +53,7 @@ public final class SwpCodec {
         PROTOTYPES.put(MsgType.MSG_TYPE_ERROR, Error.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_TOKEN_REFRESH, TokenRefresh.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_BYE, Bye.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_RESUMED, Resumed.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_SUBSCRIBE, Subscribe.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_SUBSCRIBED, Subscribed.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.getDefaultInstance());
