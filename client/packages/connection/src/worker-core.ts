@@ -1,17 +1,23 @@
 /**
- * SharedWorker connection core (doc 14 tasks 3 + 7). Owns a single WebSocket shared across all
+ * SharedWorker connection core (doc 14 tasks 3 + 7 + 9). Owns a single WebSocket shared across all
  * windows: completes the SWP handshake (HELLO ⇒ WELCOME), runs PING heartbeats, fans connection
  * status to every window port, and routes subscription traffic — SUBSCRIBE/VIEWPORT/UNSUBSCRIBE
  * out, SUBSCRIBED/DELTA/SUBSCRIBE_REJECT/TABLE_STATUS decoded and posted back to the owning port.
  * Protobuf decode runs only here, never on a window main thread (L3).
  *
- * Reconnect/resume and token custody land in M2 — see docs/design/components/frontend/connection.md.
- * Hosted by a per-app SharedWorker entry that calls `runConnectionWorker(self)`.
+ * It is also the OIDC token custodian (doc 09): the access/refresh tokens live ONLY here, never in
+ * window code or `localStorage`. A window hands over a one-time `{code, verifier}` after the IdP
+ * redirect; the worker performs the code-for-token exchange, sends the access token in HELLO,
+ * refreshes ahead of expiry (TOKEN_REFRESH), and clears tokens + sends BYE on logout. Windows learn
+ * only the coarse {@link AuthState}. Hosted by a per-app SharedWorker entry calling
+ * `runConnectionWorker(self)`.
  */
 import { create } from '@bufbuild/protobuf';
 import {
+  ByeSchema,
   decodeProto,
   encodeProto,
+  ErrorCode,
   HelloSchema,
   MsgType,
   PingSchema,
@@ -21,9 +27,11 @@ import {
   SubscribeSchema,
   SubscribeUpdateSchema,
   TableHealth,
+  TokenRefreshSchema,
   UnsubscribeSchema,
   ViewportUpdateSchema,
   type Delta,
+  type Error as SwpError,
   type FieldValue,
   type Row,
   type SubscribeReject,
@@ -32,8 +40,11 @@ import {
   type Welcome,
 } from '@soliscode/protocol';
 
+import { exchangeCode, refreshTokens, type OidcConfig, type TokenSet } from './auth.js';
 import {
   DEFAULT_HEARTBEAT_MS,
+  type AuthMessage,
+  type AuthState,
   type ConnStatus,
   type DecodedColumn,
   type DecodedDelta,
@@ -44,6 +55,9 @@ import {
   type SubscribeSpec,
   type SubStatus,
 } from './status.js';
+
+/** Refresh this many ms before the access token actually expires, to ride out clock skew + RTT. */
+const REFRESH_SKEW_MS = 30_000;
 
 type SharedWorkerScope = {
   onconnect: ((event: MessageEvent) => void) | null;
@@ -59,10 +73,25 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
   let ready = false;
   let heartbeat: ReturnType<typeof setInterval> | undefined;
 
+  // Auth custody state (doc 09). Tokens never leave this scope.
+  let url: string | undefined;
+  let oidc: OidcConfig | undefined;
+  let devToken: string | undefined;
+  let tokens: TokenSet | undefined;
+  let auth: AuthMessage = { kind: 'auth', state: 'unauthenticated' };
+  let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+
   const broadcast = (next: ConnStatus): void => {
     status = next;
     for (const port of ports) {
       port.postMessage(status);
+    }
+  };
+
+  const broadcastAuth = (state: AuthState, error?: string): void => {
+    auth = { kind: 'auth', state, error };
+    for (const port of ports) {
+      port.postMessage(auth);
     }
   };
 
@@ -76,6 +105,43 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
 
   const sendPing = (): void => {
     sendFrame(MsgType.PING, 0, create(PingSchema, { ts: BigInt(Date.now()) }));
+  };
+
+  const clearRefresh = (): void => {
+    if (refreshTimer) {
+      clearTimeout(refreshTimer);
+      refreshTimer = undefined;
+    }
+  };
+
+  // Refresh the access token in the worker before it expires and tell the server (TOKEN_REFRESH).
+  // A failed refresh leaves the session to expire server-side (BYE), so we just mark auth 'expired'.
+  const doRefresh = async (): Promise<void> => {
+    if (!oidc || !tokens?.refreshToken) {
+      return;
+    }
+    try {
+      tokens = await refreshTokens(oidc, { refreshToken: tokens.refreshToken });
+      sendFrame(
+        MsgType.TOKEN_REFRESH,
+        0,
+        create(TokenRefreshSchema, { token: tokens.accessToken })
+      );
+      scheduleRefresh();
+    } catch (e) {
+      broadcastAuth('expired', errorMessage(e));
+    }
+  };
+
+  const scheduleRefresh = (): void => {
+    clearRefresh();
+    if (!oidc || !tokens?.refreshToken) {
+      return;
+    }
+    const delay = Math.max(0, tokens.expiresAt - Date.now() - REFRESH_SKEW_MS);
+    refreshTimer = setTimeout(() => {
+      void doRefresh();
+    }, delay);
   };
 
   const routeInbound = (subId: number, message: SubMessage): void => {
@@ -142,6 +208,17 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
         });
         break;
       }
+      case MsgType.BYE:
+        // Server ended the session (e.g. AUTH_EXPIRED grace elapsed after an un-refreshed token).
+        broadcastAuth('expired');
+        break;
+      case MsgType.ERROR: {
+        const err = frame.payload as SwpError | undefined;
+        if (err?.code === ErrorCode.UNAUTHENTICATED || err?.code === ErrorCode.TOKEN_EXPIRED) {
+          broadcastAuth('expired', err.message || undefined);
+        }
+        break;
+      }
       default:
         break;
     }
@@ -158,6 +235,8 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
 
     ws.onopen = (): void => {
       seq += 1n;
+      // The access token travels in HELLO, never the URL (doc 09). In OIDC mode it is the token the
+      // worker holds; in dev mode it is the configured dev token (default 'dev' for the skeleton).
       ws.send(
         encodeProto({
           seq,
@@ -165,7 +244,7 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
           subId: 0,
           correlation: 0n,
           payload: create(HelloSchema, {
-            token: 'dev',
+            token: tokens?.accessToken ?? devToken ?? 'dev',
             proto: { major: PROTOCOL_VERSION_MAJOR, minor: PROTOCOL_VERSION_MINOR },
             client: { app: 'dev-harness', ver: '0.1.0' },
           }),
@@ -222,10 +301,63 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
     }
   };
 
-  const handleRequest = (port: MessagePort, request: PortRequest): void => {
-    if (request.type === 'start') {
-      openSocket(request.url);
+  // Window handed over a one-time {code, verifier} after the IdP redirect: exchange it for tokens
+  // (in the worker — the verifier never round-trips through page code), then connect.
+  const startAuthExchange = async (code: string, verifier: string): Promise<void> => {
+    if (!oidc) {
       return;
+    }
+    broadcastAuth('authenticating');
+    try {
+      tokens = await exchangeCode(oidc, { code, verifier });
+      broadcastAuth('authenticated');
+      scheduleRefresh();
+      if (url) {
+        openSocket(url);
+      }
+    } catch (e) {
+      broadcastAuth('unauthenticated', errorMessage(e));
+    }
+  };
+
+  const doLogout = (): void => {
+    clearRefresh();
+    if (socket && socket.readyState === WebSocket.OPEN) {
+      sendFrame(MsgType.BYE, 0, create(ByeSchema, { reason: 'logout' }));
+    }
+    tokens = undefined;
+    socket?.close();
+    broadcastAuth('unauthenticated');
+  };
+
+  const handleRequest = (port: MessagePort, request: PortRequest): void => {
+    switch (request.type) {
+      case 'start':
+        url = request.url;
+        oidc = request.oidc;
+        devToken = request.devToken;
+        if (!oidc) {
+          // Dev mode (no IdP): the dev-profile server accepts the dev token; no login screen.
+          broadcastAuth('authenticated');
+          openSocket(url);
+        } else if (tokens) {
+          // OIDC mode, already authenticated (this window after exchange, or a sibling window that
+          // authenticated this shared worker) — connect straight away.
+          broadcastAuth('authenticated');
+          openSocket(url);
+        } else {
+          // OIDC mode, no token yet: wait for the window to drive login + hand over a code.
+          broadcastAuth('unauthenticated');
+        }
+        return;
+      case 'authExchange':
+        void startAuthExchange(request.code, request.verifier);
+        return;
+      case 'logout':
+        doLogout();
+        return;
+      default:
+        break;
     }
     // Subscription requests buffer until the handshake (WELCOME) completes, then flush in order.
     // Only buffer while a socket is actually awaiting WELCOME; with no socket, drop (no stale
@@ -248,7 +380,12 @@ export function runConnectionWorker(scope: SharedWorkerScope): void {
     };
     port.start();
     port.postMessage(status);
+    port.postMessage(auth);
   };
+}
+
+function errorMessage(e: unknown): string {
+  return e instanceof Error ? e.message : String(e);
 }
 
 function subscribePayload(spec: SubscribeSpec): ReturnType<typeof create> {

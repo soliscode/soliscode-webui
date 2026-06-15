@@ -1,12 +1,15 @@
 export {
   createConnectionClient,
   type ConnectionClient,
+  type ConnectionOptions,
   type SubscriptionChannel,
   type SubscribedInfo,
   type SubscribeRejection,
 } from './client.js';
 export {
   type ConnStatus,
+  type AuthMessage,
+  type AuthState,
   type PortRequest,
   type SubMessage,
   type SubscribeSpec,
@@ -18,5 +21,17 @@ export {
   type SubStatus,
   DEFAULT_HEARTBEAT_MS,
 } from './status.js';
+export {
+  buildAuthorizeUrl,
+  buildLogoutUrl,
+  createPkcePair,
+  discover,
+  exchangeCode,
+  randomToken,
+  refreshTokens,
+  type OidcConfig,
+  type PkcePair,
+  type TokenSet,
+} from './auth.js';
 export { PanelStore, type PanelRow } from './panel-store.js';
 export { runConnectionWorker } from './worker-core.js';

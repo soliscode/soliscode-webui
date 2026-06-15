@@ -1,7 +1,23 @@
+import type { OidcConfig } from './auth.js';
+
 /** Connection status fanned from the worker to every window. */
 export interface ConnStatus {
   state: 'connecting' | 'connected' | 'disconnected';
   sessionId?: string;
+}
+
+/**
+ * Authentication state fanned from the worker to every window (doc 09). Tokens themselves never
+ * cross this boundary — only the coarse state a window needs to drive login/logout UX.
+ */
+export type AuthState = 'unauthenticated' | 'authenticating' | 'authenticated' | 'expired';
+
+/** Auth fan-out message; carries the `kind` discriminator so windows tell it from status/subs. */
+export interface AuthMessage {
+  kind: 'auth';
+  state: AuthState;
+  /** Present on a failed exchange/refresh, for surfacing in the login UI. */
+  error?: string;
 }
 
 export const DEFAULT_HEARTBEAT_MS = 5000;
@@ -53,7 +69,9 @@ export interface SubStatus {
 
 /** Messages a window port sends to the worker. */
 export type PortRequest =
-  | { type: 'start'; url: string }
+  | { type: 'start'; url: string; oidc?: OidcConfig; devToken?: string }
+  | { type: 'authExchange'; code: string; verifier: string }
+  | { type: 'logout' }
   | { type: 'subscribe'; subId: number; spec: SubscribeSpec }
   | { type: 'subscribeUpdate'; subId: number; sort: SortSpec[] }
   | { type: 'viewport'; subId: number; first: number; last: number }
