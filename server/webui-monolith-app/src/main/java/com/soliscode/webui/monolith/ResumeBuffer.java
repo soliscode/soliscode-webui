@@ -3,14 +3,16 @@ package com.soliscode.webui.monolith;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
 
 /**
  * Bounded ring of already-sent frames retained for session resume (doc 08 §"Sequencing, resume, gap
  * detection"). Frames keep their original session-scoped {@code seq} so a reconnecting client gets a
  * byte-for-byte replay of what it missed. When the buffer overflows its cap the oldest frames are
- * evicted and {@link #evictedThrough()} advances; a client whose last processed seq predates that
- * watermark has a <b>gap</b> ({@link #covers}) and must re-subscribe.
+ * evicted; the eviction watermark is tracked <b>per stream</b> ({@link #covers}) so a busy
+ * subscription overflowing the buffer doesn't spuriously gap an unrelated, quiet one.
  *
  * <p>Not thread-safe: the owning {@link ResumableSession} calls every method under its send lock.
  */
@@ -24,8 +26,8 @@ final class ResumeBuffer {
     private final int maxFrames;
     private final long maxBytes;
     private long bytes;
-    /** Highest seq that has been evicted; a client at or below this has lost replayable frames. */
-    private long evictedThrough;
+    /** Per stream: the highest seq evicted; a client at or below it has lost replayable frames. */
+    private final Map<Integer, Long> evictedBySub = new HashMap<>();
 
     ResumeBuffer(final int frameCap, final long byteCap) {
         this.maxFrames = Math.max(1, frameCap);
@@ -39,16 +41,16 @@ final class ResumeBuffer {
         while (frames.size() > maxFrames || (bytes > maxBytes && frames.size() > 1)) {
             final SentFrame evicted = frames.removeFirst();
             bytes -= evicted.bytes().length;
-            evictedThrough = Math.max(evictedThrough, evicted.seq());
+            evictedBySub.merge(evicted.subId(), evicted.seq(), Math::max);
         }
     }
 
     /**
-     * Whether a client that last processed {@code lastSeq} can resume continuously: true iff no frame
-     * it still needs (seq &gt; lastSeq) has been evicted, i.e. everything evicted is already in hand.
+     * Whether {@code subId} can resume continuously for a client that last processed {@code lastSeq}:
+     * true iff no frame it still needs (seq &gt; lastSeq) on that stream has been evicted.
      */
-    boolean covers(final long lastSeq) {
-        return lastSeq >= evictedThrough;
+    boolean covers(final int subId, final long lastSeq) {
+        return lastSeq >= evictedBySub.getOrDefault(subId, 0L);
     }
 
     /** Buffered frames for {@code subId} with seq &gt; {@code lastSeq}, in send order (for replay). */
@@ -62,8 +64,9 @@ final class ResumeBuffer {
         return out;
     }
 
-    long evictedThrough() {
-        return evictedThrough;
+    /** The highest evicted seq for a stream (0 if none) — exposed for tests. */
+    long evictedThrough(final int subId) {
+        return evictedBySub.getOrDefault(subId, 0L);
     }
 
     int size() {

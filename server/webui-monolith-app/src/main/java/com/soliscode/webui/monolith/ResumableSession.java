@@ -76,6 +76,9 @@ final class ResumableSession {
     private final ResumeBuffer resumeBuffer;
     private final ConflationScheduler conflation;
 
+    // Guards the socket/bound/closed lifecycle transitions (bind/rebind/detach/teardown/end) so a
+    // retention teardown can't race a reconnect. Distinct from sendLock (the per-frame write path).
+    private final Object lifecycleLock = new Object();
     private volatile Session socket;
     private volatile boolean bound;
     private volatile boolean closed;
@@ -109,16 +112,34 @@ final class ResumableSession {
         return bindGen.get();
     }
 
-    /** True iff this session is still detached at the generation captured when teardown was scheduled. */
-    boolean shouldTeardown(final long scheduledGen) {
-        return !bound && bindGen.get() == scheduledGen;
+    @SuppressWarnings("ReferenceEquality") // Session identity (same instance), not value equality.
+    boolean isCurrent(final Session candidate) {
+        return this.socket == candidate;
     }
 
+    /** Binds the initial socket on session creation. */
     void bind(final Session newSocket) {
-        synchronized (sendLock) {
+        synchronized (lifecycleLock) {
             this.socket = newSocket;
             this.bound = true;
             bindGen.incrementAndGet();
+        }
+    }
+
+    /**
+     * Rebinds for a reconnect; returns false if the session has already been torn down (the caller
+     * then starts a fresh session). Serialized with teardown so a resume and a retention expiry
+     * can't both win.
+     */
+    boolean rebind(final Session newSocket) {
+        synchronized (lifecycleLock) {
+            if (closed) {
+                return false;
+            }
+            this.socket = newSocket;
+            this.bound = true;
+            bindGen.incrementAndGet();
+            return true;
         }
     }
 
@@ -129,8 +150,8 @@ final class ResumableSession {
      */
     @SuppressWarnings("ReferenceEquality") // Session identity (same instance), not value equality.
     boolean detach(final Session closing) {
-        synchronized (sendLock) {
-            if (this.socket != closing) {
+        synchronized (lifecycleLock) {
+            if (closed || this.socket != closing) {
                 return false;
             }
             this.socket = null;
@@ -138,6 +159,33 @@ final class ResumableSession {
             bindGen.incrementAndGet();
             return true;
         }
+    }
+
+    /**
+     * Retention expiry: tear down iff still detached at the scheduled generation. The decision and
+     * the {@code closed} latch are atomic with bind/rebind/detach (under lifecycleLock); the heavy
+     * resource release runs outside the lock. Returns whether it tore down (caller unregisters).
+     */
+    boolean teardownIfStale(final long scheduledGen) {
+        synchronized (lifecycleLock) {
+            if (closed || bound || bindGen.get() != scheduledGen) {
+                return false;
+            }
+            closed = true;
+        }
+        closeResources();
+        return true;
+    }
+
+    /** Ends the session immediately (graceful BYE / shutdown), idempotently. */
+    void endNow() {
+        synchronized (lifecycleLock) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+        }
+        closeResources();
     }
 
     void sendWelcome() {
@@ -173,10 +221,11 @@ final class ResumableSession {
     }
 
     /**
-     * Reconnect (doc 08 §resume): per active subscription decide CONTINUOUS (buffer still covers the
-     * client's last seq) vs GAP (it overflowed), send RESUMED, replay the missed frames for the
-     * continuous ones, and drop the gapped ones (the client re-subscribes). Held under {@code
-     * sendLock} so no live flush interleaves between RESUMED and the replay.
+     * Reconnect (doc 08 §resume): per active subscription decide CONTINUOUS (the buffer still covers
+     * the client's last seq for that stream) vs GAP (it overflowed), send RESUMED, replay the missed
+     * frames for the continuous ones, and drop the gapped ones (the client re-subscribes). Held under
+     * {@code sendLock} so no live flush interleaves. The replay frames are captured <em>before</em>
+     * RESUMED is sent, because appending RESUMED can itself evict the oldest buffered frame.
      */
     void resume(final Map<Integer, Long> lastSeqBySub, final long controlSeq) {
         synchronized (sendLock) {
@@ -185,31 +234,29 @@ final class ResumableSession {
             verdicts.add(SubResume.newBuilder().setSubId(0)
                     .setVerdict(ResumeVerdict.RESUME_VERDICT_CONTINUOUS).build());
             final List<Integer> gapped = new ArrayList<>();
+            final List<SentFrame> toReplay = new ArrayList<>();
             for (final int subId : new ArrayList<>(views.keySet())) {
                 final long last = lastSeqBySub.getOrDefault(subId, 0L);
-                final boolean continuous = resumeBuffer.covers(last);
+                final boolean continuous = resumeBuffer.covers(subId, last);
                 verdicts.add(SubResume.newBuilder().setSubId(subId).setVerdict(continuous
                         ? ResumeVerdict.RESUME_VERDICT_CONTINUOUS
                         : ResumeVerdict.RESUME_VERDICT_GAP).build());
-                if (!continuous) {
+                if (continuous) {
+                    toReplay.addAll(resumeBuffer.replay(subId, last));
+                } else {
                     gapped.add(subId);
                 }
             }
+            // Replay in original send order across streams.
+            toReplay.sort((a, b) -> Long.compare(a.seq(), b.seq()));
             send(0, MsgType.MSG_TYPE_RESUMED, Resumed.newBuilder().addAllSubs(verdicts).build());
-            // Replay the continuous subs' missed frames with their original seq (bytes verbatim).
-            for (final int subId : new ArrayList<>(views.keySet())) {
-                if (gapped.contains(subId)) {
-                    continue;
-                }
-                for (final SentFrame frame : resumeBuffer.replay(subId, lastSeqBySub.getOrDefault(subId, 0L))) {
-                    writeBytes(frame.bytes());
-                }
+            for (final SentFrame frame : toReplay) {
+                writeBytes(frame.bytes());
             }
             for (final int subId : gapped) {
                 dropSub(subId);
             }
-            log.info("SWP resumed session={} continuous={} gap={}", sessionId,
-                    views.keySet(), gapped);
+            log.info("SWP resumed session={} controlSeq={} gap={}", sessionId, controlSeq, gapped);
         }
     }
 
@@ -280,11 +327,8 @@ final class ResumableSession {
         send(subId, MsgType.MSG_TYPE_DELTA, buildDelta(batch, total));
     }
 
-    void close() {
-        if (closed) {
-            return;
-        }
-        closed = true;
+    /** Releases views + conflation; callers latch {@code closed} under lifecycleLock before calling. */
+    private void closeResources() {
         for (final ViewInstance view : views.values()) {
             view.close();
         }

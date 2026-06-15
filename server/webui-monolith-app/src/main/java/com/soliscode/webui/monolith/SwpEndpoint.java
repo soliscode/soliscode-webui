@@ -91,6 +91,11 @@ public final class SwpEndpoint {
             }
             return;
         }
+        // If a reconnect has already rebound the session to a newer socket, this (older) socket is
+        // defunct: ignore its late frames so they can't mutate or end the resumed session.
+        if (!session.isCurrent(src)) {
+            return;
+        }
         switch (frame.type()) {
             case MSG_TYPE_PING -> session.send(0, MsgType.MSG_TYPE_PONG, pong(frame));
             case MSG_TYPE_TOKEN_REFRESH -> onTokenRefresh(src, frame);

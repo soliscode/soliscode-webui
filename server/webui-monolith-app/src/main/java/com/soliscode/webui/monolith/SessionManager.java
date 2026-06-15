@@ -55,7 +55,7 @@ public final class SessionManager {
     void shutdown() {
         instance = null;
         retention.shutdownNow();
-        byToken.values().forEach(ResumableSession::close);
+        byToken.values().forEach(ResumableSession::endNow);
         byToken.clear();
     }
 
@@ -87,7 +87,11 @@ public final class SessionManager {
         if (session == null || !session.subject().equals(principal.subject())) {
             return null;
         }
-        session.bind(socket); // bumps the bind generation, voiding any pending retention teardown
+        // rebind is serialized with retention teardown; false means it was torn down concurrently,
+        // so the caller starts a fresh session. A successful rebind voids the pending teardown.
+        if (!session.rebind(socket)) {
+            return null;
+        }
         log.info("SWP session resumed: session={}", session.sessionId());
         return session;
     }
@@ -104,16 +108,18 @@ public final class SessionManager {
         }
         final long scheduledGen = session.bindGen();
         retention.schedule(() -> {
-            if (session.shouldTeardown(scheduledGen)) {
-                end(session);
+            // teardownIfStale atomically rechecks (under the session's lifecycle lock) that no
+            // reconnect rebound it before closing, so a resume that races the timer always wins.
+            if (session.teardownIfStale(scheduledGen)) {
+                byToken.remove(session.resumeToken());
                 log.info("SWP session retired (no resume): session={}", session.sessionId());
             }
         }, retentionMs, TimeUnit.MILLISECONDS);
     }
 
-    /** Ends a session immediately (graceful BYE or retention expiry): unregister + release resources. */
+    /** Ends a session immediately (graceful BYE): unregister + release resources. */
     void end(final ResumableSession session) {
+        session.endNow();
         byToken.remove(session.resumeToken());
-        session.close();
     }
 }
