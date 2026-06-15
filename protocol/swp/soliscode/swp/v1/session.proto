@@ -1,6 +1,6 @@
 // Session-control messages (docs/design/system/08-protocol.md §Session control).
-// M0 scope: HELLO/WELCOME/PING/PONG/ERROR. Resume (HELLO.resume, RESUMED),
-// TOKEN_REFRESH, and BYE land with M2 task 10 (doc 14).
+// HELLO/WELCOME/PING/PONG/ERROR (M0), TOKEN_REFRESH/BYE (M2.9), Resume (HELLO.resume) + RESUMED
+// (M2.10).
 syntax = "proto3";
 
 package soliscode.swp.v1;
@@ -11,12 +11,28 @@ import "soliscode/swp/v1/types.proto";
 option java_package = "com.soliscode.webui.protocol.v1";
 option java_multiple_files = true;
 
-// First frame C→S: protocol version, access token, client info (doc 08).
+// First frame C→S: protocol version, access token, client info (doc 08). On a reconnect within a
+// live session it also carries `resume` so the server can replay buffered frames instead of forcing
+// a fresh subscribe.
 message Hello {
   ProtocolVersion proto = 1;
   // Access token; travels in the payload, never the URL (doc 09).
   string token = 2;
   ClientInfo client = 3;
+  // Present only on a reconnect (doc 08 §resume); absent on the first HELLO.
+  Resume resume = 4;
+}
+
+// The `resume` field of HELLO (doc 08): the session to rejoin and the highest contiguous server
+// `seq` the client has processed, per active subscription plus session-control scope. The server
+// replays everything after these from its resume buffer, or reports a GAP per subscription.
+message Resume {
+  // The opaque token issued in WELCOME.resume_token.
+  string session_token = 1;
+  // sub_id → highest contiguous server seq processed for that subscription's data stream.
+  map<uint32, uint64> last_seq = 2;
+  // Highest contiguous server seq processed on the session-control stream (sub_id 0).
+  uint64 control_seq = 3;
 }
 
 message ClientInfo {
@@ -64,4 +80,25 @@ message TokenRefresh {
 // Either direction: graceful close with a reason (doc 08); DRAINING signals a rolling upgrade.
 message Bye {
   string reason = 1;
+}
+
+// Per-subscription resume outcome (doc 08 §resume).
+enum ResumeVerdict {
+  RESUME_VERDICT_UNSPECIFIED = 0;
+  // The resume buffer still holds everything after the client's last_seq; replay follows.
+  RESUME_VERDICT_CONTINUOUS = 1;
+  // The buffer no longer covers the client's last_seq (overflowed/evicted): re-subscribe.
+  RESUME_VERDICT_GAP = 2;
+}
+
+message SubResume {
+  uint32 sub_id = 1;
+  ResumeVerdict verdict = 2;
+}
+
+// S→C reply to HELLO.resume: the per-subscription verdict (doc 08). CONTINUOUS subscriptions have
+// their buffered frames replayed (original seq) right after; GAP subscriptions must re-subscribe.
+// Session-control scope (sub_id 0) is reported as a SubResume with sub_id 0.
+message Resumed {
+  repeated SubResume subs = 1;
 }
