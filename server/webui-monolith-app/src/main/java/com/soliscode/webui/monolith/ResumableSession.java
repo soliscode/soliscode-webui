@@ -1,0 +1,467 @@
+package com.soliscode.webui.monolith;
+
+import java.io.IOException;
+import java.io.UncheckedIOException;
+import java.math.BigDecimal;
+import java.nio.ByteBuffer;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
+
+import jakarta.websocket.Session;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.google.protobuf.ByteString;
+import com.google.protobuf.Message;
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.conflation.ConflationScheduler;
+import com.soliscode.webui.monolith.ResumeBuffer.SentFrame;
+import com.soliscode.webui.protocol.codec.SwpCodec;
+import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.Delta;
+import com.soliscode.webui.protocol.v1.FieldValue;
+import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.v1.ResumeVerdict;
+import com.soliscode.webui.protocol.v1.Resumed;
+import com.soliscode.webui.protocol.v1.Row;
+import com.soliscode.webui.protocol.v1.RowMove;
+import com.soliscode.webui.protocol.v1.RowRef;
+import com.soliscode.webui.protocol.v1.SubResume;
+import com.soliscode.webui.protocol.v1.Subscribe;
+import com.soliscode.webui.protocol.v1.SubscribeReject;
+import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
+import com.soliscode.webui.protocol.v1.SubscribeUpdate;
+import com.soliscode.webui.protocol.v1.Subscribed;
+import com.soliscode.webui.protocol.v1.ViewportUpdate;
+import com.soliscode.webui.protocol.v1.Welcome;
+import com.soliscode.webui.view.RowFilter;
+import com.soliscode.webui.view.SortKey;
+import com.soliscode.webui.view.ViewDelta;
+import com.soliscode.webui.view.ViewDeltaSink;
+import com.soliscode.webui.view.ViewInstance;
+import com.soliscode.webui.view.Viewport;
+
+/**
+ * Durable per-session state that <b>outlives the WebSocket</b> (doc 06 session-manager; doc 08
+ * §resume). Owns the session-scoped {@code seq}, the per-subscription views + conflation, and a
+ * bounded {@link ResumeBuffer} of sent frames. The socket is bound on connect and re-bound on
+ * resume; while detached the conflation keeps flushing into the buffer so a quick reconnect can
+ * replay exactly what was missed, and a long one overflows the buffer into a per-subscription GAP.
+ *
+ * <p>Lock discipline: {@code seq} assignment, buffer append, and the socket write happen together
+ * under {@code sendLock} (reentrant), so wire order matches seq order across the @OnMessage thread
+ * and the conflation timer thread, and a resume's RESUMED+replay can't interleave with a live flush.
+ */
+final class ResumableSession {
+
+    private static final Logger log = LoggerFactory.getLogger(ResumableSession.class);
+    private static final int HEARTBEAT_MS = 5000;
+    private static final int DEFAULT_CADENCE_MS = 100;
+    private static final int DEFAULT_LIMIT = 100;
+
+    private final String sessionId;
+    private final String resumeToken;
+    private final String subject;
+    private final MarketDataBackend backend;
+    private final SwpCodec codec = new SwpCodec();
+    private final AtomicLong seq = new AtomicLong(0);
+    private final Map<Integer, ViewInstance> views = new ConcurrentHashMap<>();
+    private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
+    private final Object sendLock = new Object();
+    private final ResumeBuffer resumeBuffer;
+    private final ConflationScheduler conflation;
+
+    // Guards the socket/bound/closed lifecycle transitions (bind/rebind/detach/teardown/end) so a
+    // retention teardown can't race a reconnect. Distinct from sendLock (the per-frame write path).
+    private final Object lifecycleLock = new Object();
+    private volatile Session socket;
+    private volatile boolean bound;
+    private volatile boolean closed;
+    // Bumped on every bind/detach; lets a stale retention-teardown task detect it was superseded.
+    private final AtomicLong bindGen = new AtomicLong();
+
+    ResumableSession(final String id, final String token, final String subjectId,
+            final MarketDataBackend dataBackend, final int bufferFrames, final long bufferBytes) {
+        this.sessionId = id;
+        this.resumeToken = token;
+        this.subject = subjectId;
+        this.backend = dataBackend;
+        this.resumeBuffer = new ResumeBuffer(bufferFrames, bufferBytes);
+        this.conflation = new ConflationScheduler(this::onConflatedFlush);
+        this.conflation.start(DEFAULT_CADENCE_MS);
+    }
+
+    String sessionId() {
+        return sessionId;
+    }
+
+    String resumeToken() {
+        return resumeToken;
+    }
+
+    String subject() {
+        return subject;
+    }
+
+    long bindGen() {
+        return bindGen.get();
+    }
+
+    @SuppressWarnings("ReferenceEquality") // Session identity (same instance), not value equality.
+    boolean isCurrent(final Session candidate) {
+        return this.socket == candidate;
+    }
+
+    /**
+     * Runs a state-mutating op from {@code origin} only while it is still the bound socket, atomically
+     * with rebind/detach/teardown (under lifecycleLock) — so a reconnect can't slip in between an
+     * identity check and the mutation (TOCTOU) and let a superseded socket alter the live session.
+     */
+    @SuppressWarnings("ReferenceEquality")
+    boolean runIfCurrent(final Session origin, final Runnable action) {
+        synchronized (lifecycleLock) {
+            if (closed || this.socket != origin) {
+                return false;
+            }
+            action.run();
+            return true;
+        }
+    }
+
+    /** Ends the session iff {@code origin} is still its bound socket (graceful BYE); else a no-op. */
+    @SuppressWarnings("ReferenceEquality")
+    boolean endIfCurrent(final Session origin) {
+        synchronized (lifecycleLock) {
+            if (closed || this.socket != origin) {
+                return false;
+            }
+            closed = true;
+        }
+        closeResources();
+        return true;
+    }
+
+    /** Binds the initial socket on session creation. */
+    void bind(final Session newSocket) {
+        synchronized (lifecycleLock) {
+            this.socket = newSocket;
+            this.bound = true;
+            bindGen.incrementAndGet();
+        }
+    }
+
+    /**
+     * Rebinds for a reconnect; returns false if the session has already been torn down (the caller
+     * then starts a fresh session). Serialized with teardown so a resume and a retention expiry
+     * can't both win.
+     */
+    boolean rebind(final Session newSocket) {
+        synchronized (lifecycleLock) {
+            if (closed) {
+                return false;
+            }
+            this.socket = newSocket;
+            this.bound = true;
+            bindGen.incrementAndGet();
+            return true;
+        }
+    }
+
+    /**
+     * Detaches on socket close, but only if {@code closing} is still the bound socket — a reconnect
+     * may have already rebound a newer one, and that older socket's late close must not detach it.
+     * Returns whether it actually detached (so the caller schedules teardown only then).
+     */
+    @SuppressWarnings("ReferenceEquality") // Session identity (same instance), not value equality.
+    boolean detach(final Session closing) {
+        synchronized (lifecycleLock) {
+            if (closed || this.socket != closing) {
+                return false;
+            }
+            this.socket = null;
+            this.bound = false;
+            bindGen.incrementAndGet();
+            return true;
+        }
+    }
+
+    /**
+     * Retention expiry: tear down iff still detached at the scheduled generation. The decision and
+     * the {@code closed} latch are atomic with bind/rebind/detach (under lifecycleLock); the heavy
+     * resource release runs outside the lock. Returns whether it tore down (caller unregisters).
+     */
+    boolean teardownIfStale(final long scheduledGen) {
+        synchronized (lifecycleLock) {
+            if (closed || bound || bindGen.get() != scheduledGen) {
+                return false;
+            }
+            closed = true;
+        }
+        closeResources();
+        return true;
+    }
+
+    /** Ends the session immediately (graceful BYE / shutdown), idempotently. */
+    void endNow() {
+        synchronized (lifecycleLock) {
+            if (closed) {
+                return;
+            }
+            closed = true;
+        }
+        closeResources();
+    }
+
+    void sendWelcome() {
+        send(0, MsgType.MSG_TYPE_WELCOME, Welcome.newBuilder()
+                .setSessionId(sessionId)
+                .setResumeToken(resumeToken)
+                .setHeartbeatMs(HEARTBEAT_MS)
+                .setServerTs(System.currentTimeMillis())
+                .build());
+    }
+
+    /** Sends a control frame on this session's seq/buffer/socket (PONG/ERROR/etc.). */
+    void send(final int subId, final MsgType type, final Message payload) {
+        synchronized (sendLock) {
+            final long s = seq.incrementAndGet();
+            final byte[] bytes = codec.encodeProto(new SwpFrame(s, type, subId, 0, payload));
+            resumeBuffer.append(new SentFrame(s, subId, bytes));
+            writeBytes(bytes);
+        }
+    }
+
+    /** Writes already-encoded bytes to the bound socket; a no-op while detached (buffer only). */
+    private void writeBytes(final byte[] bytes) {
+        final Session sock = this.socket;
+        if (sock == null || !sock.isOpen()) {
+            return;
+        }
+        try {
+            sock.getBasicRemote().sendBinary(ByteBuffer.wrap(bytes));
+        } catch (final IOException e) {
+            throw new UncheckedIOException("SWP send failed: session=" + sessionId, e);
+        }
+    }
+
+    /**
+     * Reconnect (doc 08 §resume): per active subscription decide CONTINUOUS (the buffer still covers
+     * the client's last seq for that stream) vs GAP (it overflowed), send RESUMED, replay the missed
+     * frames for the continuous ones, and drop the gapped ones (the client re-subscribes). Held under
+     * {@code sendLock} so no live flush interleaves. The replay frames are captured <em>before</em>
+     * RESUMED is sent, because appending RESUMED can itself evict the oldest buffered frame.
+     */
+    void resume(final Map<Integer, Long> lastSeqBySub, final long controlSeq) {
+        synchronized (sendLock) {
+            final List<SubResume> verdicts = new ArrayList<>();
+            // Control scope (sub 0) is never gapped — RESUMED itself re-establishes it.
+            verdicts.add(SubResume.newBuilder().setSubId(0)
+                    .setVerdict(ResumeVerdict.RESUME_VERDICT_CONTINUOUS).build());
+            final List<Integer> gapped = new ArrayList<>();
+            final List<SentFrame> toReplay = new ArrayList<>();
+            for (final int subId : new ArrayList<>(views.keySet())) {
+                final long last = lastSeqBySub.getOrDefault(subId, 0L);
+                final boolean continuous = resumeBuffer.covers(subId, last);
+                verdicts.add(SubResume.newBuilder().setSubId(subId).setVerdict(continuous
+                        ? ResumeVerdict.RESUME_VERDICT_CONTINUOUS
+                        : ResumeVerdict.RESUME_VERDICT_GAP).build());
+                if (continuous) {
+                    toReplay.addAll(resumeBuffer.replay(subId, last));
+                } else {
+                    gapped.add(subId);
+                }
+            }
+            // Replay in original send order across streams.
+            toReplay.sort((a, b) -> Long.compare(a.seq(), b.seq()));
+            send(0, MsgType.MSG_TYPE_RESUMED, Resumed.newBuilder().addAllSubs(verdicts).build());
+            for (final SentFrame frame : toReplay) {
+                writeBytes(frame.bytes());
+            }
+            for (final int subId : gapped) {
+                dropSub(subId);
+            }
+            log.info("SWP resumed session={} controlSeq={} gap={}", sessionId, controlSeq, gapped);
+        }
+    }
+
+    void onSubscribe(final int subId, final Subscribe sub) {
+        if (!MarketDataBackend.TABLE_REF.equals(sub.getTableRef())) {
+            send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+                    .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNKNOWN_TABLE)
+                    .setMessage("unknown table: " + sub.getTableRef())
+                    .build());
+            return;
+        }
+        // A re-SUBSCRIBE on a live subId tears the old subscription down first (no leak).
+        final ViewInstance previous = views.remove(subId);
+        if (previous != null) {
+            previous.close();
+            conflation.deregister(subId);
+        }
+        // Buffer the view seed; register conflation only after SUBSCRIBED so no DELTA precedes it.
+        final SubSink subSink = new SubSink(conflation, subId);
+        final ViewInstance view = backend.table().createView(
+                RowFilter.all(), mapSort(sub.getSortList()), mapViewport(sub), subSink);
+        send(subId, MsgType.MSG_TYPE_SUBSCRIBED, Subscribed.newBuilder()
+                .addAllSchema(backend.schema())
+                .setTotalRows(view.membershipSize())
+                .build());
+        final ViewDeltaSink conflationSink = conflation.register(subId);
+        subSink.activate(conflationSink);
+        views.put(subId, view);
+        conflation.flush(subId);
+    }
+
+    void onViewport(final int subId, final ViewportUpdate update) {
+        final ViewInstance view = views.get(subId);
+        if (view != null) {
+            view.setViewport(mapViewport(update.getViewport()));
+        }
+    }
+
+    void onSubscribeUpdate(final int subId, final SubscribeUpdate update) {
+        final ViewInstance view = views.get(subId);
+        if (view != null) {
+            view.updateSort(mapSort(update.getSortList()));
+        }
+    }
+
+    void onUnsubscribe(final int subId) {
+        dropSub(subId);
+    }
+
+    private void dropSub(final int subId) {
+        final ViewInstance view = views.remove(subId);
+        if (view != null) {
+            view.close();
+        }
+        conflation.deregister(subId);
+        lastTotal.remove(subId);
+    }
+
+    /** Conflation flush callback (timer or explicit): encode and send one DELTA per subscription. */
+    private void onConflatedFlush(final int subId, final List<ViewDelta> batch) {
+        long total = lastTotal.getOrDefault(subId, 0L);
+        for (final ViewDelta event : batch) {
+            if (event instanceof final ViewDelta.TotalRows totalRows) {
+                total = totalRows.total();
+            }
+        }
+        lastTotal.put(subId, total);
+        send(subId, MsgType.MSG_TYPE_DELTA, buildDelta(batch, total));
+    }
+
+    /** Releases views + conflation; callers latch {@code closed} under lifecycleLock before calling. */
+    private void closeResources() {
+        for (final ViewInstance view : views.values()) {
+            view.close();
+        }
+        views.clear();
+        conflation.close();
+        lastTotal.clear();
+    }
+
+    static Delta buildDelta(final List<ViewDelta> batch, final long totalRows) {
+        final Delta.Builder delta = Delta.newBuilder();
+        for (final ViewDelta event : batch) {
+            switch (event) {
+                case ViewDelta.Enter enter ->
+                        delta.addUpserts(toRow(enter.rank(), enter.key(), enter.fields()));
+                case ViewDelta.Patch patch ->
+                        delta.addPatches(toRow(patch.rank(), patch.key(), patch.changed()));
+                case ViewDelta.Leave leave -> delta.addDeletes(RowRef.newBuilder()
+                        .setIndex(leave.rank()).setKey(leave.key().value()).build());
+                case ViewDelta.Move move -> delta.addMoves(RowMove.newBuilder()
+                        .setFromIndex(move.fromRank()).setToIndex(move.toRank())
+                        .setKey(move.key().value()).build());
+                case ViewDelta.TotalRows ignored -> { /* folded into totalRows by the caller */ }
+            }
+        }
+        return delta.setTotalRows(totalRows).setFreshnessTs(System.currentTimeMillis() * 1_000L).build();
+    }
+
+    private static Row toRow(final int index, final RecordKey key, final FieldMap fields) {
+        final Row.Builder row = Row.newBuilder().setIndex(index).setKey(key.value());
+        for (final String column : fields.columns()) {
+            row.putFields(column, toFieldValue(fields.get(column)));
+        }
+        return row.build();
+    }
+
+    private static FieldValue toFieldValue(final Object value) {
+        final FieldValue.Builder fv = FieldValue.newBuilder();
+        if (value instanceof final String s) {
+            fv.setStringValue(s);
+        } else if (value instanceof final Long l) {
+            fv.setInt64Value(l);
+        } else if (value instanceof final Double d) {
+            fv.setFloat64Value(d);
+        } else if (value instanceof final BigDecimal bd) {
+            fv.setDecimalValue(bd.toPlainString());
+        } else if (value instanceof final Boolean b) {
+            fv.setBoolValue(b);
+        } else if (value instanceof final byte[] bytes) {
+            fv.setBytesValue(ByteString.copyFrom(bytes));
+        }
+        return fv.build();
+    }
+
+    private static List<SortKey> mapSort(final List<com.soliscode.webui.protocol.v1.SortKey> sort) {
+        final List<SortKey> result = new ArrayList<>(sort.size());
+        for (final com.soliscode.webui.protocol.v1.SortKey key : sort) {
+            result.add(key.getDir() == com.soliscode.webui.protocol.v1.SortDir.SORT_DIR_DESC
+                    ? SortKey.desc(key.getColumn()) : SortKey.asc(key.getColumn()));
+        }
+        return result;
+    }
+
+    private static Viewport mapViewport(final Subscribe sub) {
+        return sub.hasViewport() ? mapViewport(sub.getViewport()) : Viewport.of(0, DEFAULT_LIMIT);
+    }
+
+    private static Viewport mapViewport(final com.soliscode.webui.protocol.v1.Viewport viewport) {
+        final int first = viewport.getFirst();
+        final int last = viewport.getLast();
+        return Viewport.of(first, last >= first ? last - first + 1 : 0);
+    }
+
+    /**
+     * Buffers a view's seed deltas until {@link #activate}, which feeds the whole seed to conflation
+     * atomically and then forwards subsequent deltas live — guarding the window between view
+     * creation and conflation registration so nothing is lost and the seed is never split.
+     */
+    private static final class SubSink implements ViewDeltaSink {
+
+        private final ConflationScheduler scheduler;
+        private final int subId;
+        private final List<ViewDelta> buffer = new ArrayList<>();
+        private ViewDeltaSink liveSink;
+        private boolean live;
+
+        private SubSink(final ConflationScheduler conflationScheduler, final int subscriptionId) {
+            this.scheduler = conflationScheduler;
+            this.subId = subscriptionId;
+        }
+
+        @Override
+        public synchronized void onViewDelta(final ViewDelta delta) {
+            if (live) {
+                liveSink.onViewDelta(delta);
+            } else {
+                buffer.add(delta);
+            }
+        }
+
+        synchronized void activate(final ViewDeltaSink sink) {
+            scheduler.acceptAll(subId, buffer);
+            buffer.clear();
+            this.liveSink = sink;
+            this.live = true;
+        }
+    }
+}
