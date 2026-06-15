@@ -33,6 +33,7 @@ import com.soliscode.webui.protocol.v1.ErrorCode;
 import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Ping;
+import com.soliscode.webui.protocol.v1.ProtocolVersion;
 import com.soliscode.webui.protocol.v1.TokenRefresh;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -128,7 +129,8 @@ class SwpAuthIntegrationTest {
 
     private void hello(final Session session, final String accessToken) throws Exception {
         send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO,
-                Hello.newBuilder().setToken(accessToken).build()));
+                Hello.newBuilder().setToken(accessToken)
+                        .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
     }
 
     @Test
@@ -165,6 +167,24 @@ class SwpAuthIntegrationTest {
         try {
             hello(session, token(List.of("trader"), Instant.now().minus(Duration.ofMinutes(1))));
             assertNotNull(await(client, MsgType.MSG_TYPE_ERROR, 5_000), "expired token should ERROR");
+            assertTrue(client.closed.await(5, TimeUnit.SECONDS), "connection should close");
+        } finally {
+            session.close();
+        }
+    }
+
+    @Test
+    void anUnsupportedProtocolMajorIsRejectedAndClosed() throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            // A valid token, but a future protocol major the server cannot speak.
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, Hello.newBuilder()
+                    .setToken(token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))))
+                    .setProto(ProtocolVersion.newBuilder().setMajor(2).setMinor(0)).build()));
+            final SwpFrame err = await(client, MsgType.MSG_TYPE_ERROR, 5_000);
+            assertNotNull(err, "expected ERROR");
+            assertEquals(ErrorCode.ERROR_CODE_UNSUPPORTED_VERSION, ((Error) err.payload()).getCode());
             assertTrue(client.closed.await(5, TimeUnit.SECONDS), "connection should close");
         } finally {
             session.close();

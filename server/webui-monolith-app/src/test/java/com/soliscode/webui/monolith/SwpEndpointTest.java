@@ -25,6 +25,7 @@ import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Ping;
+import com.soliscode.webui.protocol.v1.ProtocolVersion;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -74,14 +75,16 @@ class SwpEndpointTest {
         final Session session = connect(client);
         try {
             send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO,
-                    Hello.newBuilder().setToken("dev").build()));
+                    Hello.newBuilder().setToken("dev")
+                            .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
             final SwpFrame welcome = client.inbox.poll(5, TimeUnit.SECONDS);
             assertNotNull(welcome, "no WELCOME received");
             assertEquals(MsgType.MSG_TYPE_WELCOME, welcome.type());
 
             // A duplicate HELLO after the handshake is ignored (no second WELCOME).
             send(session, SwpFrame.of(2, MsgType.MSG_TYPE_HELLO,
-                    Hello.newBuilder().setToken("dev").build()));
+                    Hello.newBuilder().setToken("dev")
+                            .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
 
             send(session, SwpFrame.of(3, MsgType.MSG_TYPE_PING, Ping.newBuilder().setTs(42L).build()));
             final SwpFrame pong = client.inbox.poll(5, TimeUnit.SECONDS);

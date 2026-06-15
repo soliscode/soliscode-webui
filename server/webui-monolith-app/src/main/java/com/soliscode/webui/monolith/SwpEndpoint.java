@@ -27,6 +27,7 @@ import com.google.protobuf.Message;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.conflation.ConflationScheduler;
+import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.Delta;
@@ -139,9 +140,19 @@ public final class SwpEndpoint {
     }
 
     private void onHello(final Session src, final SwpFrame frame) {
-        final String token = frame.payload() instanceof final Hello hello ? hello.getToken() : "";
+        if (!(frame.payload() instanceof final Hello hello)) {
+            close(src, CLOSE_PROTOCOL, "malformed HELLO");
+            return;
+        }
+        // Reject an incompatible protocol major before the handshake (ADR-0015; additive minors ok).
+        if (hello.getProto().getMajor() != SwpProtocol.VERSION_MAJOR) {
+            sendRaw(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNSUPPORTED_VERSION,
+                    "unsupported protocol version"));
+            close(src, CLOSE_PROTOCOL, "unsupported protocol version");
+            return;
+        }
         try {
-            this.principal = auth.authenticate(token);
+            this.principal = auth.authenticate(hello.getToken());
         } catch (final TokenValidationException e) {
             log.info("SWP auth rejected on session={}: {}", sessionId, e.getMessage());
             sendRaw(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNAUTHENTICATED,
@@ -157,13 +168,23 @@ public final class SwpEndpoint {
 
     private void onTokenRefresh(final Session src, final SwpFrame frame) {
         final String token = frame.payload() instanceof final TokenRefresh tr ? tr.getToken() : "";
+        final AuthPrincipal refreshed;
         try {
-            this.principal = auth.authenticate(token);
+            refreshed = auth.authenticate(token);
         } catch (final TokenValidationException e) {
             sendRaw(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_TOKEN_EXPIRED,
                     "token refresh rejected"));
             close(src, CLOSE_UNAUTHORIZED, "token refresh rejected");
+            return;
         }
+        // A refresh must not switch identity on a live session (session fixation / privilege change).
+        if (!refreshed.subject().equals(principal.subject())) {
+            sendRaw(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNAUTHENTICATED,
+                    "refresh identity mismatch"));
+            close(src, CLOSE_UNAUTHORIZED, "refresh identity mismatch");
+            return;
+        }
+        this.principal = refreshed; // roles re-evaluated on each refresh
     }
 
     @OnClose

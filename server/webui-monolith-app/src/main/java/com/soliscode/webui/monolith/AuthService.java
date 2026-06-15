@@ -10,14 +10,16 @@ import jakarta.annotation.PreDestroy;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
+import org.springframework.core.env.Profiles;
 import org.springframework.stereotype.Component;
 
 /**
  * Authenticates SWP sessions from the OIDC access token in {@code HELLO}/{@code TOKEN_REFRESH}
- * (doc 09). When {@code webui.oidc.issuer} is configured it validates tokens via
- * {@link OidcTokenValidator} (signature/iss/aud/exp); when it is not, it runs in <b>dev mode</b> —
- * accepting any token as an anonymous principal — so the M0/M1 skeleton and tests keep working
- * until an IdP is wired. Container-instantiated endpoints reach it via {@link #instance()}.
+ * (doc 09). It is <b>fail-closed</b>: when {@code webui.oidc.issuer} is set it validates tokens via
+ * {@link OidcTokenValidator}; when it is unset it denies all connections, unless
+ * {@code webui.oidc.dev-mode=true} is explicitly opted in (accept-all, for the M0/M1 skeleton +
+ * tests) — and that opt-in is rejected at startup under the {@code prod} profile, so accept-all auth
+ * can never run in production. Container-instantiated endpoints reach it via {@link #instance()}.
  */
 @Component
 public final class AuthService {
@@ -25,17 +27,32 @@ public final class AuthService {
     private static final Logger log = LoggerFactory.getLogger(AuthService.class);
     private static volatile AuthService instance;
 
+    private enum Mode { VALIDATE, DEV, DENY }
+
     private final OidcTokenValidator validator;
+    private final Mode mode;
 
     public AuthService(final Environment env) {
         final String issuer = env.getProperty("webui.oidc.issuer", "");
-        if (issuer.isBlank()) {
+        final boolean devMode = env.getProperty("webui.oidc.dev-mode", Boolean.class, false);
+        final boolean prod = env.acceptsProfiles(Profiles.of("prod"));
+        if (!issuer.isBlank()) {
+            this.validator = new OidcTokenValidator(issuer,
+                    env.getProperty("webui.oidc.audience", ""), jwksUri(env));
+            this.mode = Mode.VALIDATE;
+            log.info("OIDC auth enabled: issuer={}", issuer);
+        } else if (devMode && prod) {
+            throw new IllegalStateException("webui.oidc.dev-mode must not be enabled under the "
+                    + "'prod' profile — configure webui.oidc.issuer to enable real authentication");
+        } else if (devMode) {
             this.validator = null;
-            log.warn("OIDC auth disabled (webui.oidc.issuer unset) — accepting all tokens (dev mode)");
+            this.mode = Mode.DEV;
+            log.warn("OIDC DEV MODE — accepting ALL tokens. Never enable in production.");
         } else {
-            final String audience = env.getProperty("webui.oidc.audience", "");
-            this.validator = new OidcTokenValidator(issuer, audience, jwksUri(env));
-            log.info("OIDC auth enabled: issuer={} audience={}", issuer, audience);
+            this.validator = null;
+            this.mode = Mode.DENY;
+            log.warn("OIDC not configured (webui.oidc.issuer unset, dev-mode off) — "
+                    + "denying all sessions (fail-closed).");
         }
     }
 
@@ -63,15 +80,16 @@ public final class AuthService {
         return instance;
     }
 
-    public boolean devMode() {
-        return validator == null;
-    }
-
     /** Authenticates a token, returning the identity, or throws if it is not trustworthy. */
     public AuthPrincipal authenticate(final String token) throws TokenValidationException {
-        if (validator == null) {
-            return new AuthPrincipal("dev", "dev", Set.of());
-        }
+        return switch (mode) {
+            case DEV -> new AuthPrincipal("dev", "dev", Set.of());
+            case DENY -> throw new TokenValidationException("authentication not configured", null);
+            case VALIDATE -> validateToken(token);
+        };
+    }
+
+    private AuthPrincipal validateToken(final String token) throws TokenValidationException {
         if (token == null || token.isBlank()) {
             throw new TokenValidationException("missing access token", null);
         }

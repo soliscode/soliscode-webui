@@ -5,6 +5,16 @@ spring:
 server:
   port: 8080
 
+# Authentication (doc 09). The default (no issuer) profile is dev-only: dev-mode accepts all
+# tokens for the M0/M1 skeleton. A real deployment sets webui.oidc.issuer (+ audience + jwks-uri);
+# the 'prod' profile refuses to start in dev-mode, so accept-all auth can never reach production.
+webui:
+  oidc:
+    dev-mode: true
+    # issuer: https://idp.example/realms/webui
+    # audience: webui-api
+    # jwks-uri: https://idp.example/realms/webui/protocol/openid-connect/certs
+
 logging:
   level:
     com.soliscode.webui: INFO
