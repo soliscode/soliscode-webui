@@ -27,10 +27,14 @@ import com.google.protobuf.Message;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.conflation.ConflationScheduler;
+import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.Delta;
+import com.soliscode.webui.protocol.v1.Error;
+import com.soliscode.webui.protocol.v1.ErrorCode;
 import com.soliscode.webui.protocol.v1.FieldValue;
+import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.Pong;
@@ -42,6 +46,7 @@ import com.soliscode.webui.protocol.v1.SubscribeReject;
 import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
 import com.soliscode.webui.protocol.v1.SubscribeUpdate;
 import com.soliscode.webui.protocol.v1.Subscribed;
+import com.soliscode.webui.protocol.v1.TokenRefresh;
 import com.soliscode.webui.protocol.v1.ViewportUpdate;
 import com.soliscode.webui.protocol.v1.Welcome;
 import com.soliscode.webui.view.RowFilter;
@@ -73,6 +78,10 @@ public final class SwpEndpoint {
     private static final int HEARTBEAT_MS = 5000;
     private static final int DEFAULT_CADENCE_MS = 100;
     private static final int DEFAULT_LIMIT = 100;
+    // WebSocket close codes (gateway.md): 1000 normal, 4400 protocol violation, 4401 unauthorized.
+    private static final int CLOSE_NORMAL = 1000;
+    private static final int CLOSE_PROTOCOL = 4400;
+    private static final int CLOSE_UNAUTHORIZED = 4401;
 
     private final SwpCodec codec = new SwpCodec();
     private final AtomicLong seq = new AtomicLong(0);
@@ -84,15 +93,18 @@ public final class SwpEndpoint {
     private MarketDataBackend backend;
     private Session session;
     private ConflationScheduler conflation;
+    private AuthService auth;
+    private AuthPrincipal principal;
     private boolean handshaken;
 
     @OnOpen
     public void onOpen(final Session newSession) {
         this.session = newSession;
         this.backend = MarketDataBackend.instance();
-        if (this.backend == null) {
-            // Startup/shutdown window: the data backend is not available yet.
-            close(newSession, "backend unavailable");
+        this.auth = AuthService.instance();
+        if (this.backend == null || this.auth == null) {
+            // Startup/shutdown window: the data backend / auth service is not available yet.
+            close(newSession, CLOSE_PROTOCOL, "service unavailable");
             return;
         }
         this.conflation = new ConflationScheduler(this::onConflatedFlush);
@@ -108,15 +120,16 @@ public final class SwpEndpoint {
         final SwpFrame frame = codec.decodeProto(data);
         if (!handshaken) {
             if (frame.type() == MsgType.MSG_TYPE_HELLO) {
-                handshaken = true;
-                sendRaw(0, MsgType.MSG_TYPE_WELCOME, welcome());
+                onHello(src, frame);
             } else {
-                close(src, "expected HELLO");
+                close(src, CLOSE_PROTOCOL, "expected HELLO");
             }
             return;
         }
         switch (frame.type()) {
             case MSG_TYPE_PING -> sendRaw(0, MsgType.MSG_TYPE_PONG, pong(frame));
+            case MSG_TYPE_TOKEN_REFRESH -> onTokenRefresh(src, frame);
+            case MSG_TYPE_BYE -> close(src, CLOSE_NORMAL, "bye");
             case MSG_TYPE_SUBSCRIBE -> onSubscribe(frame);
             case MSG_TYPE_VIEWPORT -> onViewport(frame);
             case MSG_TYPE_SUBSCRIBE_UPDATE -> onSubscribeUpdate(frame);
@@ -124,6 +137,54 @@ public final class SwpEndpoint {
             case MSG_TYPE_HELLO -> log.debug("SWP duplicate HELLO ignored on session={}", sessionId);
             default -> log.debug("SWP ignoring {} on session={}", frame.type(), sessionId);
         }
+    }
+
+    private void onHello(final Session src, final SwpFrame frame) {
+        if (!(frame.payload() instanceof final Hello hello)) {
+            close(src, CLOSE_PROTOCOL, "malformed HELLO");
+            return;
+        }
+        // Reject an incompatible protocol major before the handshake (ADR-0015; additive minors ok).
+        if (hello.getProto().getMajor() != SwpProtocol.VERSION_MAJOR) {
+            sendRaw(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNSUPPORTED_VERSION,
+                    "unsupported protocol version"));
+            close(src, CLOSE_PROTOCOL, "unsupported protocol version");
+            return;
+        }
+        try {
+            this.principal = auth.authenticate(hello.getToken());
+        } catch (final TokenValidationException e) {
+            log.info("SWP auth rejected on session={}: {}", sessionId, e.getMessage());
+            sendRaw(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNAUTHENTICATED,
+                    "authentication failed"));
+            close(src, CLOSE_UNAUTHORIZED, "unauthenticated");
+            return;
+        }
+        handshaken = true;
+        log.info("SWP authenticated session={} user={} roles={}",
+                sessionId, principal.username(), principal.roles());
+        sendRaw(0, MsgType.MSG_TYPE_WELCOME, welcome());
+    }
+
+    private void onTokenRefresh(final Session src, final SwpFrame frame) {
+        final String token = frame.payload() instanceof final TokenRefresh tr ? tr.getToken() : "";
+        final AuthPrincipal refreshed;
+        try {
+            refreshed = auth.authenticate(token);
+        } catch (final TokenValidationException e) {
+            sendRaw(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_TOKEN_EXPIRED,
+                    "token refresh rejected"));
+            close(src, CLOSE_UNAUTHORIZED, "token refresh rejected");
+            return;
+        }
+        // A refresh must not switch identity on a live session (session fixation / privilege change).
+        if (!refreshed.subject().equals(principal.subject())) {
+            sendRaw(0, MsgType.MSG_TYPE_ERROR, error(ErrorCode.ERROR_CODE_UNAUTHENTICATED,
+                    "refresh identity mismatch"));
+            close(src, CLOSE_UNAUTHORIZED, "refresh identity mismatch");
+            return;
+        }
+        this.principal = refreshed; // roles re-evaluated on each refresh
     }
 
     @OnClose
@@ -295,6 +356,10 @@ public final class SwpEndpoint {
         return Pong.newBuilder().setEchoTs(echo).setTs(System.currentTimeMillis()).build();
     }
 
+    private static Error error(final ErrorCode code, final String message) {
+        return Error.newBuilder().setCode(code).setMessage(message).build();
+    }
+
     private void sendRaw(final int subId, final MsgType type, final Message payload) {
         // The @OnMessage thread and the conflation timer thread both write. Assign seq *and* send
         // under the same lock so wire seq is monotonic (no reordering between the two writers), and
@@ -310,10 +375,10 @@ public final class SwpEndpoint {
         }
     }
 
-    private void close(final Session src, final String reason) {
-        log.warn("SWP protocol violation, closing session={}: {}", sessionId, reason);
+    private void close(final Session src, final int code, final String reason) {
+        log.info("SWP closing session={} ({}): {}", sessionId, code, reason);
         try {
-            src.close(new CloseReason(() -> 4400, reason));
+            src.close(new CloseReason(() -> code, reason));
         } catch (final IOException e) {
             log.warn("SWP close failed: session={}", sessionId, e);
         }

@@ -162,6 +162,43 @@
         }
       },
       "bytesB64": "CAQQAxj/////DyoHCPTBoY+xMw=="
+    },
+    {
+      "name": "token-refresh.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 5,
+        "type": "TOKEN_REFRESH",
+        "payload": {
+          "token": "new-access-token"
+        }
+      },
+      "bytesB64": "CAUQBioSChBuZXctYWNjZXNzLXRva2Vu"
+    },
+    {
+      "name": "bye.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 6,
+        "type": "BYE",
+        "payload": {
+          "reason": "draining"
+        }
+      },
+      "bytesB64": "CAYQByoKCghkcmFpbmluZw=="
+    },
+    {
+      "name": "error-unauthenticated.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 7,
+        "type": "ERROR",
+        "payload": {
+          "code": "ERROR_CODE_UNAUTHENTICATED",
+          "message": "missing or invalid token"
+        }
+      },
+      "bytesB64": "CAcQBSocCAUSGG1pc3Npbmcgb3IgaW52YWxpZCB0b2tlbg=="
     }
   ]
 }

@@ -54,3 +54,14 @@ message Error {
   ErrorCode code = 1;
   string message = 2;
 }
+
+// C→S: a fresh access token before the current one expires (doc 09 §Refresh). The server
+// re-validates and extends the session; on failure it sends ERROR and closes.
+message TokenRefresh {
+  string token = 1;
+}
+
+// Either direction: graceful close with a reason (doc 08); DRAINING signals a rolling upgrade.
+message Bye {
+  string reason = 1;
+}

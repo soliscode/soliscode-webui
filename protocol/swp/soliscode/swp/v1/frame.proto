@@ -19,6 +19,8 @@ enum MsgType {
   MSG_TYPE_PING = 3;
   MSG_TYPE_PONG = 4;
   MSG_TYPE_ERROR = 5;
+  MSG_TYPE_TOKEN_REFRESH = 6;
+  MSG_TYPE_BYE = 7;
   // Subscriptions (20-39), doc 08 §Subscriptions.
   MSG_TYPE_SUBSCRIBE = 20;
   MSG_TYPE_SUBSCRIBED = 21;

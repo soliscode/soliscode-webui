@@ -15,6 +15,9 @@ enum ErrorCode {
   ERROR_CODE_MALFORMED = 2;
   ERROR_CODE_UNSUPPORTED_VERSION = 3;
   ERROR_CODE_INTERNAL = 4;
+  // Authentication (doc 09): no/invalid token, or an expired token not refreshed in time.
+  ERROR_CODE_UNAUTHENTICATED = 5;
+  ERROR_CODE_TOKEN_EXPIRED = 6;
 }
 
 // A typed scalar field value — the wire form of webui-common's FieldType carriers

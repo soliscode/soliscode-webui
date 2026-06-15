@@ -1,0 +1,7 @@
+# Local development profile ONLY. Activate with --spring.profiles.active=dev (or
+# SPRING_PROFILES_ACTIVE=dev). Enables accept-all auth for the M0/M1 skeleton: with no issuer
+# configured, every token is accepted as the synthetic 'dev' principal. AuthService rejects this
+# opt-in under the 'prod' profile, so it can never reach production. Never activate 'dev' there.
+webui:
+  oidc:
+    dev-mode: true

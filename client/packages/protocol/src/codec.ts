@@ -20,10 +20,12 @@ import {
 
 import { FrameSchema, MsgType } from './gen/soliscode/swp/v1/frame_pb.js';
 import {
+  ByeSchema,
   ErrorSchema,
   HelloSchema,
   PingSchema,
   PongSchema,
+  TokenRefreshSchema,
   WelcomeSchema,
 } from './gen/soliscode/swp/v1/session_pb.js';
 import {
@@ -53,6 +55,8 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.PING, PingSchema],
   [MsgType.PONG, PongSchema],
   [MsgType.ERROR, ErrorSchema],
+  [MsgType.TOKEN_REFRESH, TokenRefreshSchema],
+  [MsgType.BYE, ByeSchema],
   [MsgType.SUBSCRIBE, SubscribeSchema],
   [MsgType.SUBSCRIBED, SubscribedSchema],
   [MsgType.SUBSCRIBE_REJECT, SubscribeRejectSchema],
@@ -70,6 +74,8 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.PING, 'PING'],
   [MsgType.PONG, 'PONG'],
   [MsgType.ERROR, 'ERROR'],
+  [MsgType.TOKEN_REFRESH, 'TOKEN_REFRESH'],
+  [MsgType.BYE, 'BYE'],
   [MsgType.SUBSCRIBE, 'SUBSCRIBE'],
   [MsgType.SUBSCRIBED, 'SUBSCRIBED'],
   [MsgType.SUBSCRIBE_REJECT, 'SUBSCRIBE_REJECT'],

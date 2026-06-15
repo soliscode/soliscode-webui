@@ -17,12 +17,14 @@ import jakarta.websocket.WebSocketContainer;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.context.ActiveProfiles;
 
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.v1.ProtocolVersion;
 import com.soliscode.webui.protocol.v1.Row;
 import com.soliscode.webui.protocol.v1.SortDir;
 import com.soliscode.webui.protocol.v1.SortKey;
@@ -41,6 +43,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** End-to-end M1 slice: subscribe to the simulator-fed table and receive SUBSCRIBED + DELTAs. */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
+@ActiveProfiles("dev")
 class SwpSubscriptionTest {
 
     private static final int SUB_ID = 7;
@@ -93,7 +96,8 @@ class SwpSubscriptionTest {
         final Session session = connect(client);
         try {
             send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO,
-                    Hello.newBuilder().setToken("dev").build()));
+                    Hello.newBuilder().setToken("dev")
+                            .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
             assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000), "no WELCOME");
 
             send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, SUB_ID, 0,
@@ -131,7 +135,8 @@ class SwpSubscriptionTest {
         final Session session = connect(client);
         try {
             send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO,
-                    Hello.newBuilder().setToken("dev").build()));
+                    Hello.newBuilder().setToken("dev")
+                            .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
             assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000), "no WELCOME");
 
             // Unknown table is rejected.

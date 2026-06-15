@@ -168,8 +168,12 @@
             {
               "key": "AAPL",
               "fields": {
-                "symbol": { "stringValue": "AAPL" },
-                "price": { "decimalValue": "187.42" }
+                "symbol": {
+                  "stringValue": "AAPL"
+                },
+                "price": {
+                  "decimalValue": "187.42"
+                }
               }
             }
           ],
@@ -187,9 +191,29 @@
         "type": "DELTA",
         "subId": 7,
         "payload": {
-          "patches": [{ "key": "AAPL", "fields": { "price": { "decimalValue": "187.44" } } }],
-          "deletes": [{ "index": 4, "key": "ZZZZ" }],
-          "moves": [{ "fromIndex": 2, "toIndex": 1, "key": "MSFT" }],
+          "patches": [
+            {
+              "key": "AAPL",
+              "fields": {
+                "price": {
+                  "decimalValue": "187.44"
+                }
+              }
+            }
+          ],
+          "deletes": [
+            {
+              "index": 4,
+              "key": "ZZZZ"
+            }
+          ],
+          "moves": [
+            {
+              "fromIndex": 2,
+              "toIndex": 1,
+              "key": "MSFT"
+            }
+          ],
           "totalRows": "3119",
           "freshnessTs": "1765532000180000"
         }
