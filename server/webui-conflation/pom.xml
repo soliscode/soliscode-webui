@@ -1,0 +1,50 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.soliscode.webui</groupId>
+    <artifactId>webui-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>webui-conflation</artifactId>
+
+  <name>SolisCode WebUI — Conflation Scheduler</name>
+  <description>Per-connection keyed last-value conflation with strict priority lanes (ADR-0014):
+    merges view deltas into per-subscription last-value state and flushes minimal DELTA batches at
+    the session cadence, never dropping a key's latest value. Critical path: 90% branch coverage.
+    (Protocol DELTA-frame encoding lands with M1.7.)</description>
+
+  <properties>
+    <!-- Q2 critical-path module: tighten branch coverage to 0.90 (doc 03). -->
+    <jacoco.branch.min>0.90</jacoco.branch.min>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-common</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-view-engine</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>net.jqwik</groupId>
+      <artifactId>jqwik</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

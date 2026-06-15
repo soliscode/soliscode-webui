@@ -53,6 +53,11 @@
         <artifactId>webui-view-engine</artifactId>
         <version>0.1.0-SNAPSHOT</version>
       </dependency>
+      <dependency>
+        <groupId>com.soliscode.webui</groupId>
+        <artifactId>webui-conflation</artifactId>
+        <version>0.1.0-SNAPSHOT</version>
+      </dependency>
       <!-- Modules are added here as they come into existence (doc 12 tree). -->
     </dependencies>
   </dependencyManagement>
