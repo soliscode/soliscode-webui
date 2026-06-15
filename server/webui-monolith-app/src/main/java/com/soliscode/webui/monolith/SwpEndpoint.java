@@ -178,6 +178,7 @@ public final class SwpEndpoint {
             return;
         }
         this.principal = refreshed; // roles re-evaluated on each refresh
+        session.updateRoles(refreshed.roles()); // propagate to RBAC checks on the live session
     }
 
     private void onBye(final Session src) {

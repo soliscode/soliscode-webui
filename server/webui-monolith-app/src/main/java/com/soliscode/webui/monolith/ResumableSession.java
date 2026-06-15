@@ -7,6 +7,7 @@ import java.nio.ByteBuffer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -67,6 +68,9 @@ final class ResumableSession {
     private final String sessionId;
     private final String resumeToken;
     private final String subject;
+    private final ResourceAuthorizer authorizer;
+    // The session's role set (doc 09); re-evaluated on every TOKEN_REFRESH / resume.
+    private volatile Set<String> roles;
     private final MarketDataBackend backend;
     private final SwpCodec codec = new SwpCodec();
     private final AtomicLong seq = new AtomicLong(0);
@@ -85,15 +89,23 @@ final class ResumableSession {
     // Bumped on every bind/detach; lets a stale retention-teardown task detect it was superseded.
     private final AtomicLong bindGen = new AtomicLong();
 
-    ResumableSession(final String id, final String token, final String subjectId,
-            final MarketDataBackend dataBackend, final int bufferFrames, final long bufferBytes) {
+    ResumableSession(final String id, final String token, final AuthPrincipal principal,
+            final ResourceAuthorizer resourceAuthorizer, final MarketDataBackend dataBackend,
+            final int bufferFrames, final long bufferBytes) {
         this.sessionId = id;
         this.resumeToken = token;
-        this.subject = subjectId;
+        this.subject = principal.subject();
+        this.roles = principal.roles();
+        this.authorizer = resourceAuthorizer;
         this.backend = dataBackend;
         this.resumeBuffer = new ResumeBuffer(bufferFrames, bufferBytes);
         this.conflation = new ConflationScheduler(this::onConflatedFlush);
         this.conflation.start(DEFAULT_CADENCE_MS);
+    }
+
+    /** Updates the cached role set (doc 09: re-evaluated on every TOKEN_REFRESH / resume). */
+    void updateRoles(final Set<String> newRoles) {
+        this.roles = newRoles;
     }
 
     String sessionId() {
@@ -294,6 +306,14 @@ final class ResumableSession {
             send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNKNOWN_TABLE)
                     .setMessage("unknown table: " + sub.getTableRef())
+                    .build());
+            return;
+        }
+        // Resource-level RBAC (doc 09): the session's roles must satisfy the table's requiredRoles.
+        if (!authorizer.canSubscribe(roles, sub.getTableRef())) {
+            send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+                    .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
+                    .setMessage("not entitled to " + sub.getTableRef())
                     .build());
             return;
         }
