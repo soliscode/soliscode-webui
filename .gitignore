@@ -33,3 +33,6 @@ client/packages/protocol/src/gen/
 # jqwik persisted failure database (regenerated per run)
 .jqwik-database
 **/.jqwik-database
+
+# Playwright run artifacts
+test-results/
