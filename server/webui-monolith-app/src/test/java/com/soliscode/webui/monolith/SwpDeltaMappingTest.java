@@ -33,7 +33,7 @@ class SwpDeltaMappingTest {
                 new ViewDelta.Enter(0, RecordKey.of("k0"), full),
                 new ViewDelta.Patch(1, RecordKey.of("k1"), FieldMap.builder().int64("i", 9L).build()),
                 new ViewDelta.Leave(2, RecordKey.of("k2")),
-                new ViewDelta.Move(3, 1, RecordKey.of("k3"))));
+                new ViewDelta.Move(3, 1, RecordKey.of("k3"))), 5L);
 
         assertEquals(5, delta.getTotalRows());
         assertEquals(1, delta.getUpsertsCount());

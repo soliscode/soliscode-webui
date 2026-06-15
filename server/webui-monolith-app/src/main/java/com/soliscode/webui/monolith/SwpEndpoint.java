@@ -78,6 +78,7 @@ public final class SwpEndpoint {
     private final AtomicLong seq = new AtomicLong(0);
     private final String sessionId = "s-" + UUID.randomUUID().toString().substring(0, 8);
     private final Map<Integer, ViewInstance> views = new ConcurrentHashMap<>();
+    private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
     private final Object sendLock = new Object();
 
     private MarketDataBackend backend;
@@ -134,6 +135,7 @@ public final class SwpEndpoint {
         if (conflation != null) {
             conflation.close();
         }
+        lastTotal.clear();
         log.info("SWP close: session={}", sessionId);
     }
 
@@ -192,15 +194,28 @@ public final class SwpEndpoint {
         if (view != null) {
             view.close();
         }
+        // Deregister first (stops further flushes for this sub) before dropping its total, so an
+        // in-flight flush can't re-stamp lastTotal after removal.
         conflation.deregister(subId);
+        lastTotal.remove(subId);
     }
 
     /** Conflation flush callback (timer or explicit): encode and send one DELTA per subscription. */
     private void onConflatedFlush(final int subId, final List<ViewDelta> batch) {
-        sendRaw(subId, MsgType.MSG_TYPE_DELTA, buildDelta(batch));
+        // Carry the authoritative current total on every DELTA: the conflation batch only includes
+        // a TotalRows when it changed, but a uint64 wire field defaults to 0, so stamp the tracked
+        // value or the client's total would flip to 0 on a no-membership-change flush.
+        long total = lastTotal.getOrDefault(subId, 0L);
+        for (final ViewDelta event : batch) {
+            if (event instanceof final ViewDelta.TotalRows totalRows) {
+                total = totalRows.total();
+            }
+        }
+        lastTotal.put(subId, total);
+        sendRaw(subId, MsgType.MSG_TYPE_DELTA, buildDelta(batch, total));
     }
 
-    static Delta buildDelta(final List<ViewDelta> batch) {
+    static Delta buildDelta(final List<ViewDelta> batch, final long totalRows) {
         final Delta.Builder delta = Delta.newBuilder();
         for (final ViewDelta event : batch) {
             switch (event) {
@@ -213,10 +228,10 @@ public final class SwpEndpoint {
                 case ViewDelta.Move move -> delta.addMoves(RowMove.newBuilder()
                         .setFromIndex(move.fromRank()).setToIndex(move.toRank())
                         .setKey(move.key().value()).build());
-                case ViewDelta.TotalRows total -> delta.setTotalRows(total.total());
+                case ViewDelta.TotalRows ignored -> { /* folded into totalRows by the caller */ }
             }
         }
-        return delta.setFreshnessTs(System.currentTimeMillis() * 1_000L).build();
+        return delta.setTotalRows(totalRows).setFreshnessTs(System.currentTimeMillis() * 1_000L).build();
     }
 
     private static Row toRow(final int index, final RecordKey key, final FieldMap fields) {
