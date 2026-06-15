@@ -291,7 +291,8 @@ export function runConnectionWorker(
     }, delay);
   };
 
-  // After logout/expiry there is nothing to resume — forget the session so the next connect is fresh.
+  // After logout/expiry there is nothing to resume — forget ALL session state so the next connect
+  // is fresh and no stale subscription/route/ack leaks into it.
   const forgetSession = (): void => {
     wantConnected = false;
     clearReconnect();
@@ -301,6 +302,8 @@ export function runConnectionWorker(
     reconnectAttempt = 0;
     lastSeqBySub.clear();
     subscriptions.clear();
+    subPorts.clear();
+    pending.length = 0;
   };
 
   const onMessage = (event: MessageEvent): void => {
@@ -321,8 +324,10 @@ export function runConnectionWorker(
         ready = true;
         if (everWelcomed) {
           // A reconnect produced a FRESH session (resume not honoured): the old subscriptions are
-          // gone server-side and seqs restart, so re-subscribe everything from scratch.
+          // gone server-side and seqs restart, so re-subscribe everything from scratch. Keep this
+          // WELCOME's control seq (clearing wiped the one tracked at the top of onMessage).
           lastSeqBySub.clear();
+          lastSeqBySub.set(frame.subId, frame.seq);
           resubscribeAll();
         }
         everWelcomed = true;
@@ -373,8 +378,11 @@ export function runConnectionWorker(
           code: reject.code,
           message: reject.message,
         });
-        // Reject is terminal — release the routing entry.
+        // Reject is terminal — release the routing entry and forget the stream entirely so a
+        // reconnect doesn't re-subscribe a rejected stream that has no receiving port.
         subPorts.delete(frame.subId);
+        subscriptions.delete(frame.subId);
+        lastSeqBySub.delete(frame.subId);
         break;
       }
       case MsgType.TABLE_STATUS: {

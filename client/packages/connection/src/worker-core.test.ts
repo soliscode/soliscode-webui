@@ -9,6 +9,7 @@ import {
   ResumedSchema,
   ResumeVerdict,
   SubscribedSchema,
+  SubscribeRejectSchema,
   type TokenRefresh,
   WelcomeSchema,
 } from '@soliscode/protocol';
@@ -444,5 +445,54 @@ describe('worker reconnect + resume', () => {
       )
     );
     expect(tableStatusStates(posted, 7).at(-1)).toBe('live');
+  });
+
+  it('does not re-subscribe a stream that was rejected', async () => {
+    const { send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+    send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } });
+    send({ type: 'subscribe', subId: 8, spec: { tableRef: 'prices' } });
+    socket().emit(
+      serverFrame(
+        5,
+        MsgType.SUBSCRIBE_REJECT,
+        7,
+        create(SubscribeRejectSchema, { code: 1, message: 'no' })
+      )
+    );
+    socket().close();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-2' }))
+    );
+    const resubbed = socket(1)
+      .sent.map((b) => decodeProto(b))
+      .filter((f) => f.type === MsgType.SUBSCRIBE)
+      .map((f) => f.subId);
+    expect(resubbed).toEqual([8]); // the rejected sub 7 is forgotten, not re-subscribed
+  });
+
+  it('forgets subscriptions on logout so a new session does not re-subscribe them', () => {
+    const { send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+    send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } });
+    send({ type: 'logout' });
+
+    // A brand-new session on the same worker must not carry the logged-out subscription.
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-2' }))
+    );
+    expect(sentTypes(socket(1)).filter((t) => t === MsgType.SUBSCRIBE)).toHaveLength(0);
   });
 });
