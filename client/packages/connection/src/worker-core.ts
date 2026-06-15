@@ -23,6 +23,7 @@ import {
   PingSchema,
   PROTOCOL_VERSION_MAJOR,
   PROTOCOL_VERSION_MINOR,
+  ResumeVerdict,
   SortDir,
   SubscribeSchema,
   SubscribeUpdateSchema,
@@ -33,6 +34,7 @@ import {
   type Delta,
   type Error as SwpError,
   type FieldValue,
+  type Resumed,
   type Row,
   type SubscribeReject,
   type Subscribed,
@@ -58,6 +60,9 @@ import {
 
 /** Refresh this many ms before the access token actually expires, to ride out clock skew + RTT. */
 const REFRESH_SKEW_MS = 30_000;
+/** Reconnect backoff: 250ms, 500, 1000, … capped at 5s (doc 08 §resume; kill-and-resume < 1s, L9). */
+const RECONNECT_BASE_MS = 250;
+const RECONNECT_MAX_MS = 5_000;
 
 type SharedWorkerScope = {
   onconnect: ((event: MessageEvent) => void) | null;
@@ -105,6 +110,18 @@ export function runConnectionWorker(
   let tokens: TokenSet | undefined;
   let auth: AuthMessage = { kind: 'auth', state: 'unauthenticated' };
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
+
+  // Reconnect/resume state (doc 08 §resume). The resume token + per-stream highest seq let a
+  // reconnect replay what was missed; the remembered subscribe specs re-subscribe gapped streams.
+  let sessionId: string | undefined;
+  let resumeToken: string | undefined;
+  let everWelcomed = false;
+  let wantConnected = false;
+  let reconnectAttempt = 0;
+  let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
+  let heartbeatMs = DEFAULT_HEARTBEAT_MS; // negotiated in WELCOME; reused on resume
+  const lastSeqBySub = new Map<number, bigint>(); // subId → highest seq seen (0 = control)
+  const subscriptions = new Map<number, SubscribeSpec>(); // remembered for re-subscribe
   // Bumped on logout / expiry so an in-flight exchange or refresh that resolves afterwards is
   // discarded instead of repopulating tokens for a session the user already ended.
   let authEpoch = 0;
@@ -148,6 +165,7 @@ export function runConnectionWorker(
     authEpoch += 1;
     tokens = undefined;
     clearRefresh();
+    forgetSession(); // an expired session can't be resumed — stop reconnecting, require re-auth
     broadcastAuth(state, error);
   };
 
@@ -203,22 +221,130 @@ export function runConnectionWorker(
     }
   };
 
+  const startHeartbeat = (): void => {
+    heartbeat ??= setInterval(() => {
+      sendPing();
+    }, heartbeatMs);
+  };
+
+  const stopHeartbeat = (): void => {
+    if (heartbeat) {
+      clearInterval(heartbeat);
+      heartbeat = undefined;
+    }
+  };
+
+  // Flush subscription requests buffered before the handshake (or while reconnecting), in order.
+  const flushPending = (): void => {
+    const queued = pending.splice(0);
+    for (const item of queued) {
+      processRequest(item.port, item.request);
+    }
+  };
+
+  // Tell every live subscription's window its data is stale (on disconnect) or live again (on
+  // resume) — doc 08: keep stale data rendered and marked, swap in fresh on reconnect.
+  const markAllSubs = (state: 'live' | 'stale'): void => {
+    for (const subId of subPorts.keys()) {
+      routeInbound(subId, { kind: 'tableStatus', subId, status: { state } });
+    }
+  };
+
+  // Re-issue a SUBSCRIBE from the remembered spec (a gapped stream's re-snapshot, or a fresh session).
+  const resubscribe = (subId: number): void => {
+    const spec = subscriptions.get(subId);
+    if (spec) {
+      sendFrame(MsgType.SUBSCRIBE, subId, subscribePayload(spec));
+    }
+  };
+
+  const resubscribeAll = (): void => {
+    for (const subId of subscriptions.keys()) {
+      resubscribe(subId);
+    }
+  };
+
+  const clearReconnect = (): void => {
+    if (reconnectTimer) {
+      clearTimeout(reconnectTimer);
+      reconnectTimer = undefined;
+    }
+  };
+
+  // Reconnect with exponential backoff while we still want to be connected (doc 08 §resume).
+  const scheduleReconnect = (): void => {
+    if (!wantConnected || url === undefined || reconnectTimer) {
+      return;
+    }
+    const delay = Math.min(RECONNECT_MAX_MS, RECONNECT_BASE_MS * 2 ** reconnectAttempt);
+    reconnectAttempt += 1;
+    reconnectTimer = setTimeout(() => {
+      reconnectTimer = undefined;
+      if (!wantConnected || socket || url === undefined) {
+        return;
+      }
+      // In OIDC mode only reconnect with a live token to an allowlisted endpoint.
+      if (oidc && (!tokens || !wsOriginAllowed(url))) {
+        return;
+      }
+      openSocket(url);
+    }, delay);
+  };
+
+  // After logout/expiry there is nothing to resume — forget the session so the next connect is fresh.
+  const forgetSession = (): void => {
+    wantConnected = false;
+    clearReconnect();
+    resumeToken = undefined;
+    sessionId = undefined;
+    everWelcomed = false;
+    reconnectAttempt = 0;
+    lastSeqBySub.clear();
+    subscriptions.clear();
+  };
+
   const onMessage = (event: MessageEvent): void => {
     const frame = decodeProto(new Uint8Array(event.data as ArrayBuffer));
+    // Track the highest seq per stream — the resume ack a reconnect's HELLO.resume carries.
+    if (frame.seq > (lastSeqBySub.get(frame.subId) ?? 0n)) {
+      lastSeqBySub.set(frame.subId, frame.seq);
+    }
     switch (frame.type) {
       case MsgType.WELCOME: {
         const welcome = frame.payload as Welcome | undefined;
-        broadcast({ state: 'connected', sessionId: welcome?.sessionId });
-        const intervalMs = welcome?.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
-        heartbeat ??= setInterval(() => {
-          sendPing();
-        }, intervalMs);
-        // Handshake complete: flush subscription requests buffered before the socket was ready.
+        sessionId = welcome?.sessionId ?? sessionId;
+        resumeToken = welcome?.resumeToken ?? resumeToken;
+        heartbeatMs = welcome?.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
+        broadcast({ state: 'connected', sessionId });
+        startHeartbeat();
+        reconnectAttempt = 0;
         ready = true;
-        const queued = pending.splice(0);
-        for (const item of queued) {
-          processRequest(item.port, item.request);
+        if (everWelcomed) {
+          // A reconnect produced a FRESH session (resume not honoured): the old subscriptions are
+          // gone server-side and seqs restart, so re-subscribe everything from scratch.
+          lastSeqBySub.clear();
+          resubscribeAll();
         }
+        everWelcomed = true;
+        flushPending();
+        markAllSubs('live');
+        break;
+      }
+      case MsgType.RESUMED: {
+        // Reconnect rejoined the session: continuous streams' frames replay right after; gapped
+        // ones must re-subscribe (re-snapshot). The session is live again.
+        const resumed = frame.payload as Resumed | undefined;
+        broadcast({ state: 'connected', sessionId });
+        startHeartbeat();
+        reconnectAttempt = 0;
+        ready = true;
+        for (const sub of resumed?.subs ?? []) {
+          if (sub.subId !== 0 && sub.verdict === ResumeVerdict.GAP) {
+            resubscribe(sub.subId);
+          }
+        }
+        flushPending();
+        markAllSubs('live');
         break;
       }
       case MsgType.SUBSCRIBED: {
@@ -289,6 +415,7 @@ export function runConnectionWorker(
       seq += 1n;
       // The access token travels in HELLO, never the URL (doc 09). In OIDC mode it is the token the
       // worker holds; in dev mode it is the configured dev token (default 'dev' for the skeleton).
+      // On a reconnect we carry `resume` (session token + per-stream acks) so the server replays.
       ws.send(
         encodeProto({
           seq,
@@ -299,6 +426,7 @@ export function runConnectionWorker(
             token: tokens?.accessToken ?? devToken ?? 'dev',
             proto: { major: PROTOCOL_VERSION_MAJOR, minor: PROTOCOL_VERSION_MINOR },
             client: { app: 'dev-harness', ver: '0.1.0' },
+            resume: resumePayload(),
           }),
         })
       );
@@ -309,23 +437,46 @@ export function runConnectionWorker(
     ws.onclose = (): void => {
       socket = undefined;
       ready = false;
-      subPorts.clear();
-      pending.length = 0;
-      if (heartbeat) {
-        clearInterval(heartbeat);
-        heartbeat = undefined;
-      }
+      stopHeartbeat();
       broadcast({ state: 'disconnected' });
+      // Keep subPorts/subscriptions/lastSeq so a reconnect can resume + route replayed frames.
+      // Show the data as stale meanwhile, and reconnect (with backoff) while we still want to be.
+      markAllSubs('stale');
+      if (wantConnected) {
+        scheduleReconnect();
+      }
     };
+  };
+
+  // The HELLO.resume payload for a reconnect, or undefined on the first connect (no session yet).
+  const resumePayload = ():
+    | { sessionToken: string; lastSeq: Record<number, bigint>; controlSeq: bigint }
+    | undefined => {
+    if (resumeToken === undefined) {
+      return undefined;
+    }
+    const lastSeq: Record<number, bigint> = {};
+    for (const [subId, value] of lastSeqBySub) {
+      if (subId !== 0) {
+        lastSeq[subId] = value;
+      }
+    }
+    return { sessionToken: resumeToken, lastSeq, controlSeq: lastSeqBySub.get(0) ?? 0n };
   };
 
   const processRequest = (port: MessagePort, request: PortRequest): void => {
     switch (request.type) {
       case 'subscribe':
         subPorts.set(request.subId, port);
+        // Remember the spec so a GAP / fresh-session reconnect can re-subscribe it.
+        subscriptions.set(request.subId, { ...request.spec });
         sendFrame(MsgType.SUBSCRIBE, request.subId, subscribePayload(request.spec));
         break;
-      case 'subscribeUpdate':
+      case 'subscribeUpdate': {
+        const spec = subscriptions.get(request.subId);
+        if (spec) {
+          spec.sort = request.sort; // keep the remembered spec current for re-subscribe
+        }
         sendFrame(
           MsgType.SUBSCRIBE_UPDATE,
           request.subId,
@@ -337,16 +488,25 @@ export function runConnectionWorker(
           })
         );
         break;
-      case 'viewport':
+      }
+      case 'viewport': {
+        const spec = subscriptions.get(request.subId);
+        if (spec) {
+          spec.first = request.first;
+          spec.last = request.last;
+        }
         sendFrame(
           MsgType.VIEWPORT,
           request.subId,
           create(ViewportUpdateSchema, { viewport: { first: request.first, last: request.last } })
         );
         break;
+      }
       case 'unsubscribe':
         sendFrame(MsgType.UNSUBSCRIBE, request.subId, create(UnsubscribeSchema, {}));
         subPorts.delete(request.subId);
+        subscriptions.delete(request.subId);
+        lastSeqBySub.delete(request.subId);
         break;
       default:
         break;
@@ -373,6 +533,7 @@ export function runConnectionWorker(
       expire('unauthenticated', 'connection endpoint not allowed');
       return;
     }
+    wantConnected = true; // arm auto-reconnect for transient drops
     openSocket(url);
   };
 
@@ -408,6 +569,7 @@ export function runConnectionWorker(
       sendFrame(MsgType.BYE, 0, create(ByeSchema, { reason: 'logout' }));
     }
     tokens = undefined;
+    forgetSession(); // wantConnected=false before close, so onclose won't auto-reconnect
     socket?.close();
     broadcastAuth('unauthenticated');
   };
@@ -420,6 +582,7 @@ export function runConnectionWorker(
         if (!oidc) {
           // Dev mode (no IdP): the dev-profile server accepts the dev token; no login screen.
           broadcastAuth('authenticated');
+          wantConnected = true; // arm auto-reconnect for transient drops
           openSocket(url);
         } else if (tokens) {
           // OIDC mode, already authenticated (this window after exchange, or a sibling window that
