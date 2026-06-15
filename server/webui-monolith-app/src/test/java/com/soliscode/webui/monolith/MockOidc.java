@@ -1,0 +1,96 @@
+package com.soliscode.webui.monolith;
+
+import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URL;
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.Date;
+import java.util.List;
+import java.util.Map;
+
+import com.nimbusds.jose.JWSAlgorithm;
+import com.nimbusds.jose.JWSHeader;
+import com.nimbusds.jose.crypto.MACSigner;
+import com.nimbusds.jose.crypto.RSASSASigner;
+import com.nimbusds.jose.jwk.JWKSet;
+import com.nimbusds.jose.jwk.RSAKey;
+import com.nimbusds.jose.jwk.gen.RSAKeyGenerator;
+import com.nimbusds.jwt.JWTClaimsSet;
+import com.nimbusds.jwt.PlainJWT;
+import com.nimbusds.jwt.SignedJWT;
+import com.sun.net.httpserver.HttpServer;
+
+/**
+ * An in-process OIDC issuer for tests: an RSA key pair, a JWKS endpoint served on a loopback port,
+ * and signed-JWT minting with controllable claims/expiry. Exercises the same validation code path
+ * as a real IdP (RS256 + JWKS) with no container or network — Docker-free and fast.
+ */
+final class MockOidc implements AutoCloseable {
+
+    private final String issuer;
+    private final RSAKey signingKey;
+    private final HttpServer server;
+
+    MockOidc(final String issuerUri) throws Exception {
+        this.issuer = issuerUri;
+        this.signingKey = new RSAKeyGenerator(2048)
+                .keyID("mock-key")
+                .algorithm(JWSAlgorithm.RS256)
+                .generate();
+        final byte[] jwks = new JWKSet(signingKey.toPublicJWK()).toString().getBytes(StandardCharsets.UTF_8);
+        this.server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+        this.server.createContext("/jwks", exchange -> {
+            exchange.getResponseHeaders().add("Content-Type", "application/json");
+            exchange.sendResponseHeaders(200, jwks.length);
+            try (var body = exchange.getResponseBody()) {
+                body.write(jwks);
+            }
+        });
+        this.server.start();
+    }
+
+    URL jwksUri() throws Exception {
+        return URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/jwks").toURL();
+    }
+
+    String mint(final String subject, final String username, final List<String> roles,
+            final String audience, final Instant expiry) throws Exception {
+        final SignedJWT jwt = new SignedJWT(
+                new JWSHeader.Builder(JWSAlgorithm.RS256).keyID(signingKey.getKeyID()).build(),
+                claims(subject, audience, expiry)
+                        .claim("preferred_username", username)
+                        .claim("realm_access", Map.of("roles", roles))
+                        .build());
+        jwt.sign(new RSASSASigner(signingKey));
+        return jwt.serialize();
+    }
+
+    /** An unsigned (alg:none) token — an attack the validator must reject. */
+    String mintUnsigned(final String subject, final String audience, final Instant expiry) {
+        return new PlainJWT(claims(subject, audience, expiry).build()).serialize();
+    }
+
+    /** An HS256 (symmetric) token — an algorithm-confusion attack the validator must reject. */
+    String mintHs256(final String subject, final String audience, final Instant expiry,
+            final byte[] secret) throws Exception {
+        final SignedJWT jwt = new SignedJWT(new JWSHeader.Builder(JWSAlgorithm.HS256).build(),
+                claims(subject, audience, expiry).build());
+        jwt.sign(new MACSigner(secret));
+        return jwt.serialize();
+    }
+
+    private JWTClaimsSet.Builder claims(final String subject, final String audience,
+            final Instant expiry) {
+        return new JWTClaimsSet.Builder()
+                .issuer(issuer)
+                .subject(subject)
+                .audience(audience)
+                .expirationTime(Date.from(expiry));
+    }
+
+    @Override
+    public void close() {
+        server.stop(0);
+    }
+}

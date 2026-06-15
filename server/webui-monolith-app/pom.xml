@@ -71,6 +71,13 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-websocket</artifactId>
     </dependency>
+    <!-- OIDC access-token validation (M2 task 9): JWT signature (JWKS) + iss/exp/claims. Nimbus
+         directly, not the resource-server starter — auth rides the SWP HELLO frame, not an HTTP
+         header, so no servlet security filter chain is wanted. -->
+    <dependency>
+      <groupId>com.nimbusds</groupId>
+      <artifactId>nimbus-jose-jwt</artifactId>
+    </dependency>
 
     <dependency>
       <groupId>org.springframework.boot</groupId>

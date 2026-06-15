@@ -51,6 +51,8 @@
     <testcontainers.version>1.21.3</testcontainers.version>
     <jqwik.version>1.9.3</jqwik.version>
     <archunit.version>1.4.1</archunit.version>
+    <!-- OIDC JWT validation (M2). Not managed by spring-boot-dependencies, so pinned here. -->
+    <nimbus-jose-jwt.version>10.9.1</nimbus-jose-jwt.version>
 
     <!-- Static analysis (doc 12 §Maven structure) -->
     <checkstyle.version>10.26.1</checkstyle.version>
@@ -93,6 +95,11 @@
         <groupId>net.jqwik</groupId>
         <artifactId>jqwik</artifactId>
         <version>${jqwik.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.nimbusds</groupId>
+        <artifactId>nimbus-jose-jwt</artifactId>
+        <version>${nimbus-jose-jwt.version}</version>
       </dependency>
       <dependency>
         <groupId>com.google.protobuf</groupId>
