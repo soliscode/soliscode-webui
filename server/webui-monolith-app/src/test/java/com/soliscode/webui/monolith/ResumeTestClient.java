@@ -29,6 +29,10 @@ import com.soliscode.webui.protocol.v1.SortDir;
 import com.soliscode.webui.protocol.v1.SortKey;
 import com.soliscode.webui.protocol.v1.Subscribe;
 import com.soliscode.webui.protocol.v1.Viewport;
+import com.soliscode.webui.protocol.v1.WsDelete;
+import com.soliscode.webui.protocol.v1.WsGet;
+import com.soliscode.webui.protocol.v1.WsList;
+import com.soliscode.webui.protocol.v1.WsPut;
 
 /**
  * Minimal SWP WebSocket client for the resume integration tests: decodes inbound frames, tracks the
@@ -100,6 +104,28 @@ final class ResumeTestClient extends Endpoint {
     void metadataGet(final String appId, final String etag, final long correlation) throws Exception {
         send(new SwpFrame(9, MsgType.MSG_TYPE_METADATA_GET, 0, correlation,
                 MetadataGet.newBuilder().setAppId(appId).setEtag(etag).build()));
+    }
+
+    /** Owner-scoped resource CRUD (WS_*). Replies arrive as WS_RESULT, matched by correlation. */
+    void wsPut(final String id, final String name, final String document, final long correlation)
+            throws Exception {
+        send(new SwpFrame(10, MsgType.MSG_TYPE_WS_PUT, 0, correlation, WsPut.newBuilder()
+                .setResource("workspace").setId(id).setName(name).setDocument(document).build()));
+    }
+
+    void wsGet(final String id, final long correlation) throws Exception {
+        send(new SwpFrame(11, MsgType.MSG_TYPE_WS_GET, 0, correlation,
+                WsGet.newBuilder().setResource("workspace").setId(id).build()));
+    }
+
+    void wsList(final long correlation) throws Exception {
+        send(new SwpFrame(12, MsgType.MSG_TYPE_WS_LIST, 0, correlation,
+                WsList.newBuilder().setResource("workspace").build()));
+    }
+
+    void wsDelete(final String id, final long correlation) throws Exception {
+        send(new SwpFrame(13, MsgType.MSG_TYPE_WS_DELETE, 0, correlation,
+                WsDelete.newBuilder().setResource("workspace").setId(id).build()));
     }
 
     void subscribe(final int subId) throws Exception {
