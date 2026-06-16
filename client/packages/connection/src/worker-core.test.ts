@@ -610,4 +610,24 @@ describe('worker reconnect + resume', () => {
       entries: [{ id: 'default', revision: 3, modifiedMs: 42 }],
     });
   });
+
+  it('maps each WS op to its frame type with the right fields', () => {
+    const { send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+
+    const base = { correlation: 1, resource: 'workspace', name: '', document: '' };
+    send({ ...base, type: 'wsRequest', op: 'get', id: 'ws-a' });
+    send({ ...base, type: 'wsRequest', op: 'list', id: '' });
+    send({ ...base, type: 'wsRequest', op: 'delete', id: 'ws-b' });
+
+    const frames = socket().sent.map((b) => decodeProto(b));
+    expect(frames.find((f) => f.type === MsgType.WS_GET)).toBeDefined();
+    expect(frames.find((f) => f.type === MsgType.WS_LIST)).toBeDefined();
+    const del = frames.find((f) => f.type === MsgType.WS_DELETE);
+    expect((del?.payload as { id?: string } | undefined)?.id).toBe('ws-b');
+  });
 });

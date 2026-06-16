@@ -276,6 +276,37 @@ describe('createConnectionClient', () => {
     expect((await listPromise).map((w) => w.id)).toEqual(['a', 'b']);
   });
 
+  it('routes concurrent workspace requests to their own replies by correlation', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+
+    const loadA = client.workspaces.load('a');
+    const loadB = client.workspaces.load('b');
+    const reqs = sent.filter(
+      (m): m is Extract<PortRequest, { type: 'wsRequest' }> =>
+        (m as PortRequest).type === 'wsRequest'
+    );
+    expect(reqs).toHaveLength(2);
+    expect(reqs[0]?.correlation).not.toBe(reqs[1]?.correlation);
+
+    // Reply to B first, then A — each promise resolves with its own result regardless of order.
+    emit({
+      kind: 'wsResult',
+      correlation: reqs[1]?.correlation ?? -1,
+      resource: 'workspace',
+      entries: [{ id: 'b', name: 'B', document: '{}', revision: 1, modifiedMs: 1 }],
+    } satisfies WsResultMessage);
+    emit({
+      kind: 'wsResult',
+      correlation: reqs[0]?.correlation ?? -1,
+      resource: 'workspace',
+      entries: [{ id: 'a', name: 'A', document: '{}', revision: 1, modifiedMs: 1 }],
+    } satisfies WsResultMessage);
+
+    expect((await loadA)?.id).toBe('a');
+    expect((await loadB)?.id).toBe('b');
+  });
+
   it('reports auth state from worker auth messages', () => {
     const { worker, emit } = fakeWorker();
     const client = createConnectionClient(worker, 'ws://x/swp');
