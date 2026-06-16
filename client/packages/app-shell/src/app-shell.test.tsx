@@ -50,14 +50,24 @@ const METADATA = JSON.stringify({
   ],
 });
 
-/** A fake ConnectionClient that records subscribe specs and lets the test drive SUBSCRIBED. */
-function makeConnection(): {
+interface SavedWorkspace {
+  id: string;
+  name: string;
+  document: string;
+}
+
+/** A fake ConnectionClient that records subscribe specs + workspace ops and drives SUBSCRIBED. */
+function makeConnection(savedDocument?: string): {
   client: ConnectionClient;
   subscribeSpecs: SubscribeSpec[];
   emitSubscribed: (info: SubscribedInfo) => void;
+  saves: SavedWorkspace[];
+  loadCount: () => number;
 } {
   const subscribeSpecs: SubscribeSpec[] = [];
   const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
+  const saves: SavedWorkspace[] = [];
+  let loads = 0;
 
   const client: ConnectionClient = {
     onStatus: () => () => {},
@@ -69,8 +79,18 @@ function makeConnection(): {
     getMetadata: () =>
       Promise.resolve({ appId: '', version: '', etag: '', notModified: true, definition: '' }),
     workspaces: {
-      save: () => Promise.resolve(undefined),
-      load: () => Promise.resolve(undefined),
+      save: (id, name, document) => {
+        saves.push({ id, name, document });
+        return Promise.resolve({ id, name, document, revision: saves.length, modifiedMs: 1 });
+      },
+      load: (id) => {
+        loads += 1;
+        return Promise.resolve(
+          savedDocument !== undefined
+            ? { id, name: 'Default', document: savedDocument, revision: 1, modifiedMs: 1 }
+            : undefined
+        );
+      },
       list: () => Promise.resolve([]),
       remove: () => Promise.resolve(),
     },
@@ -100,7 +120,16 @@ function makeConnection(): {
         cb(info);
       }
     },
+    saves,
+    loadCount: () => loads,
   };
+}
+
+/** Flush queued microtasks (e.g. the workspaces.load().then that wires autosave). */
+function flushMicrotasks(): Promise<void> {
+  return new Promise((resolve) => {
+    setTimeout(resolve, 0);
+  });
 }
 
 describe('AppShell', () => {
@@ -155,5 +184,47 @@ describe('AppShell', () => {
       (cell) => cell.textContent
     );
     expect(headers).toEqual(['Symbol ▲', 'Price', 'Bid Size', 'Ask Size']);
+  });
+
+  it('attempts to restore the saved workspace once the layout is ready', async () => {
+    const { client, loadCount } = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    await waitFor(() => {
+      expect(loadCount()).toBe(1);
+    });
+  });
+
+  it('autosaves the layout after a view is opened, and restores it on a fresh shell', async () => {
+    // Phase 1: open a view and capture the autosaved workspace document.
+    const first = makeConnection();
+    const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
+    await waitFor(() => {
+      expect(first.loadCount()).toBe(1);
+    });
+    await flushMicrotasks(); // let the load().then wire autosave before we make a change
+
+    const openButton = screen.getAllByRole('button', { name: 'Prices' })[0];
+    fireEvent.click(openButton as HTMLElement);
+
+    await waitFor(
+      () => {
+        expect(first.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+    const savedDocument = first.saves.at(-1)?.document ?? '';
+    // The persisted layout is the serialized dock tree carrying the opened view's content id.
+    expect(savedDocument).toContain('view.prices');
+    view.unmount();
+
+    // Phase 2: a fresh shell handed that saved document restores the view — no click needed.
+    const second = makeConnection(savedDocument);
+    render(<AppShell model={interpret(METADATA)} connection={second.client} />);
+    await waitFor(
+      () => {
+        expect(second.subscribeSpecs.map((s) => s.tableRef)).toContain('prices');
+      },
+      { timeout: 3000 }
+    );
   });
 });

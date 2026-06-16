@@ -5,9 +5,14 @@
  * table view's panel hosts a vanilla SolisGrid wired to a live subscription; the high-rate data plane
  * never flows through React (doc 05). Opening a view that is already open focuses its panel.
  */
-import { LayoutHost, type LayoutController } from '@soliscode/layout';
+import {
+  LayoutHost,
+  type LayoutController,
+  type MountForContent,
+  type WorkspaceLayout,
+} from '@soliscode/layout';
 import type { ConnectionClient } from '@soliscode/connection';
-import { useCallback, useRef, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, type ReactElement } from 'react';
 
 import { MenuBar, ViewCatalog } from './chrome.js';
 import { viewCatalog, type AppModel, type ViewModel } from './interpreter.js';
@@ -33,6 +38,12 @@ function mountView(
   return () => {};
 }
 
+/** The single auto-saved workspace id for the MVP (named save / multiple workspaces are later). */
+const DEFAULT_WORKSPACE_ID = 'default';
+const DEFAULT_WORKSPACE_NAME = 'Default';
+/** Debounce autosave so a burst of layout changes (drag, multi-open) yields one WS_PUT. */
+const AUTOSAVE_DEBOUNCE_MS = 800;
+
 const SHELL_STYLE = {
   display: 'flex',
   flexDirection: 'column',
@@ -57,6 +68,8 @@ export function AppShell({ model, connection }: AppShellProps): ReactElement {
   // The chrome is clickable before Dockview's onReady wires the controller; queue views requested in
   // that window and flush them once it is ready, so an eager first click is never silently dropped.
   const pendingViewsRef = useRef<string[]>([]);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const offChangeRef = useRef<(() => void) | undefined>(undefined);
 
   const openWith = useCallback(
     (controller: LayoutController, viewId: string): void => {
@@ -74,6 +87,33 @@ export function AppShell({ model, connection }: AppShellProps): ReactElement {
     [model, connection]
   );
 
+  // Rebuilds a restored panel's content from its persisted content id (= a view id), reusing the same
+  // mount path as opening a view. A content id with no matching view resolves to undefined, so the
+  // layout's restore renders that panel empty rather than failing.
+  const resolveMount = useCallback<MountForContent>(
+    (contentId) => {
+      const view = model.views.get(contentId);
+      return view ? (container) => mountView(container, view, connection) : undefined;
+    },
+    [model, connection]
+  );
+
+  const saveWorkspace = useCallback((): void => {
+    const controller = controllerRef.current;
+    if (!controller) {
+      return;
+    }
+    const document = JSON.stringify(controller.serialize());
+    void connection.workspaces.save(DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, document);
+  }, [connection]);
+
+  const scheduleSave = useCallback((): void => {
+    if (saveTimerRef.current !== undefined) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(saveWorkspace, AUTOSAVE_DEBOUNCE_MS);
+  }, [saveWorkspace]);
+
   const handleLayoutReady = useCallback(
     (controller: LayoutController): void => {
       controllerRef.current = controller;
@@ -82,8 +122,40 @@ export function AppShell({ model, connection }: AppShellProps): ReactElement {
       for (const viewId of queued) {
         openWith(controller, viewId);
       }
+
+      // Restore the saved workspace (unless the user already opened something in the click window),
+      // then start autosaving on layout changes. Wiring onChange *after* restore avoids re-saving the
+      // just-restored layout; a corrupt/incompatible saved document is caught and the shell starts fresh
+      // (restore leaves the live layout untouched on a malformed snapshot).
+      void connection.workspaces.load(DEFAULT_WORKSPACE_ID).then(
+        (entry) => {
+          if (entry && entry.document && controller.isEmpty()) {
+            try {
+              controller.restore(JSON.parse(entry.document) as WorkspaceLayout, resolveMount);
+            } catch {
+              // Corrupt or incompatible saved layout — ignore it and start with an empty workspace.
+            }
+          }
+          offChangeRef.current = controller.onChange(scheduleSave);
+        },
+        () => {
+          // The load failed (e.g. session ended); still enable autosave so later changes persist.
+          offChangeRef.current = controller.onChange(scheduleSave);
+        }
+      );
     },
-    [openWith]
+    [openWith, connection, resolveMount, scheduleSave]
+  );
+
+  // Tear down the autosave timer + change subscription when the shell unmounts (e.g. on logout).
+  useEffect(
+    () => () => {
+      if (saveTimerRef.current !== undefined) {
+        clearTimeout(saveTimerRef.current);
+      }
+      offChangeRef.current?.();
+    },
+    []
   );
 
   const openView = useCallback(
