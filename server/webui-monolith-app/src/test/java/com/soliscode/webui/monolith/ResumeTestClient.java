@@ -35,6 +35,7 @@ import com.soliscode.webui.protocol.v1.Viewport;
 final class ResumeTestClient extends Endpoint {
 
     final CountDownLatch closed = new CountDownLatch(1);
+    volatile int closeCode = -1;
     private final SwpCodec codec = new SwpCodec();
     private final BlockingQueue<SwpFrame> inbox = new LinkedBlockingQueue<>();
     private final Map<Integer, Long> maxSeqBySub = new ConcurrentHashMap<>();
@@ -61,6 +62,7 @@ final class ResumeTestClient extends Endpoint {
 
     @Override
     public void onClose(final Session src, final CloseReason reason) {
+        closeCode = reason.getCloseCode().getCode();
         closed.countDown();
     }
 

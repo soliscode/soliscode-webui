@@ -14,6 +14,7 @@ import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.ProtocolVersion;
 
+import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Resource limit (doc 09): an oversized inbound frame is a protocol violation and is closed. */
@@ -38,5 +39,6 @@ class SwpFrameSizeTest {
                 .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(3))
                 .build()));
         assertTrue(client.closed.await(5, TimeUnit.SECONDS), "oversized frame should close the socket");
+        assertEquals(1009, client.closeCode, "oversized frame closes with TOO_BIG (1009)");
     }
 }

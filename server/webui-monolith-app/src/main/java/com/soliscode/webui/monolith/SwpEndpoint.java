@@ -87,12 +87,9 @@ public final class SwpEndpoint {
 
     @OnMessage
     public void onMessage(final byte[] data, final Session src) {
-        // @OnMessage is single-threaded per session (Jakarta WebSocket contract).
-        // Resource limit (doc 09): an oversized frame is a protocol violation — close, don't decode.
-        if (data.length > limits.maxFrameBytes()) {
-            close(src, CLOSE_PROTOCOL, "frame too large");
-            return;
-        }
+        // @OnMessage is single-threaded per session (Jakarta WebSocket contract). The frame-size
+        // resource limit (doc 09) is enforced by the container's binary buffer cap set in onOpen,
+        // which rejects an oversized frame (close 1009) before it is fully buffered or reaches here.
         final SwpFrame frame = codec.decodeProto(data);
         if (!handshaken) {
             if (frame.type() == MsgType.MSG_TYPE_HELLO) {
