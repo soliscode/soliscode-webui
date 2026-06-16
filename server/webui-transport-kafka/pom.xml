@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.soliscode.webui</groupId>
+    <artifactId>webui-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>webui-transport-kafka</artifactId>
+
+  <name>SolisCode WebUI — Transport (Kafka)</name>
+  <description>Kafka implementation of the transport SPI (two-tier bus, doc 06; transport-spi.md):
+    record streams, gap/duplicate detection, demand, snapshots. Starts with the bus record codec —
+    RecordDelta ⇄ the BusRecord Protobuf value carried on swp.records.&lt;table&gt;.</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-common</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <!-- BusRecord + the reused SWP FieldValue (generated Protobuf) live in webui-protocol. -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-protocol</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

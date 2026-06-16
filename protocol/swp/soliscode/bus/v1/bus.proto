@@ -1,0 +1,28 @@
+// Internal transport-bus record schema (adapter → UI-server), distinct from the client SWP protocol.
+// This is the Kafka message VALUE for a single record delta on `swp.records.<table>` (doc 06; doc
+// transport-spi.md §Kafka mapping). The per-(table,partition) seq, source timestamp, and lease epoch
+// travel as transport metadata (Kafka headers / the SPI), NOT in this payload. Reuses the SWP
+// FieldValue typed-scalar carrier so field encoding stays consistent across the wire and the bus.
+syntax = "proto3";
+
+package soliscode.bus.v1;
+
+option java_package = "com.soliscode.webui.bus.v1";
+option java_multiple_files = true;
+
+import "soliscode/swp/v1/types.proto";
+
+// One keyed record delta. UPSERT/PATCH carry fields; DELETE carries only the key; CLEAR is table-wide
+// (empty key + fields).
+message BusRecord {
+  enum Kind {
+    KIND_UNSPECIFIED = 0;
+    KIND_UPSERT = 1;
+    KIND_PATCH = 2;
+    KIND_DELETE = 3;
+    KIND_CLEAR = 4;
+  }
+  Kind kind = 1;
+  string key = 2;
+  map<string, soliscode.swp.v1.FieldValue> fields = 3;
+}

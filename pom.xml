@@ -28,6 +28,7 @@
     <module>server/webui-protocol</module>
     <module>server/webui-transport-spi</module>
     <module>server/webui-transport-inproc</module>
+    <module>server/webui-transport-kafka</module>
     <module>server/webui-datasource-spi</module>
     <module>server/webui-datasource-simulator</module>
     <module>server/webui-view-engine</module>
