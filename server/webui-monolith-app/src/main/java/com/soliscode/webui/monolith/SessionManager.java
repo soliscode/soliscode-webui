@@ -40,12 +40,15 @@ public final class SessionManager {
     private final int bufferFrames;
     private final long bufferBytes;
     private final ResourceAuthorizer authorizer;
+    private final SessionLimits limits;
 
-    public SessionManager(final Environment env, final ResourceAuthorizer resourceAuthorizer) {
+    public SessionManager(final Environment env, final ResourceAuthorizer resourceAuthorizer,
+            final SessionLimits sessionLimits) {
         this.retentionMs = env.getProperty("webui.session.retention-ms", Long.class, 30_000L);
         this.bufferFrames = env.getProperty("webui.session.resume-buffer-frames", Integer.class, 2048);
         this.bufferBytes = env.getProperty("webui.session.resume-buffer-bytes", Long.class, 8L << 20);
         this.authorizer = resourceAuthorizer;
+        this.limits = sessionLimits;
     }
 
     @PostConstruct
@@ -71,8 +74,8 @@ public final class SessionManager {
         final String sessionId = "s-" + UUID.randomUUID().toString().substring(0, 8);
         // Unguessable resume token (a guessable one would let any client claim the session).
         final String token = "r-" + UUID.randomUUID();
-        final ResumableSession session = new ResumableSession(
-                sessionId, token, principal, authorizer, backend, bufferFrames, bufferBytes);
+        final ResumableSession session = new ResumableSession(sessionId, token, principal, authorizer,
+                limits, backend, bufferFrames, bufferBytes);
         byToken.put(token, session);
         session.bind(socket);
         log.info("SWP session created: session={}", sessionId);

@@ -61,6 +61,7 @@ public final class SwpEndpoint {
     private MarketDataBackend backend;
     private AuthService auth;
     private SessionManager sessions;
+    private SessionLimits limits;
     private AuthPrincipal principal;
     private ResumableSession session;
     private boolean handshaken;
@@ -71,17 +72,24 @@ public final class SwpEndpoint {
         this.backend = MarketDataBackend.instance();
         this.auth = AuthService.instance();
         this.sessions = SessionManager.instance();
-        if (backend == null || auth == null || sessions == null) {
+        this.limits = SessionLimits.instance();
+        if (backend == null || auth == null || sessions == null || limits == null) {
             // Startup/shutdown window: a required service is not available yet.
             close(newSocket, CLOSE_PROTOCOL, "service unavailable");
             return;
         }
+        // Make the SWP frame cap authoritative: cap the container's binary buffer to it (otherwise
+        // the container's smaller default would reject large-but-valid frames first). The explicit
+        // onMessage check is then a same-cap defense-in-depth.
+        newSocket.setMaxBinaryMessageBufferSize(limits.maxFrameBytes());
         log.debug("SWP socket open");
     }
 
     @OnMessage
     public void onMessage(final byte[] data, final Session src) {
-        // @OnMessage is single-threaded per session (Jakarta WebSocket contract).
+        // @OnMessage is single-threaded per session (Jakarta WebSocket contract). The frame-size
+        // resource limit (doc 09) is enforced by the container's binary buffer cap set in onOpen,
+        // which rejects an oversized frame (close 1009) before it is fully buffered or reaches here.
         final SwpFrame frame = codec.decodeProto(data);
         if (!handshaken) {
             if (frame.type() == MsgType.MSG_TYPE_HELLO) {
