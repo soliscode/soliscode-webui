@@ -54,11 +54,24 @@ public final class BusRecordCodec {
     }
 
     static RecordDelta toDelta(final BusRecord record) {
+        // Decode is defensive: the consumer reads bytes from another process/version, so reject
+        // structurally-invalid shapes rather than silently dropping payload (e.g. a DELETE carrying
+        // fields, or a table-wide CLEAR carrying a key/fields).
         return switch (record.getKind()) {
             case KIND_UPSERT -> new Upsert(RecordKey.of(record.getKey()), toFieldMap(record));
             case KIND_PATCH -> new Patch(RecordKey.of(record.getKey()), toFieldMap(record));
-            case KIND_DELETE -> new Delete(RecordKey.of(record.getKey()));
-            case KIND_CLEAR -> new Clear();
+            case KIND_DELETE -> {
+                if (record.getFieldsCount() > 0) {
+                    throw new IllegalArgumentException("DELETE BusRecord must carry no fields");
+                }
+                yield new Delete(RecordKey.of(record.getKey()));
+            }
+            case KIND_CLEAR -> {
+                if (!record.getKey().isEmpty() || record.getFieldsCount() > 0) {
+                    throw new IllegalArgumentException("CLEAR BusRecord must carry no key or fields");
+                }
+                yield new Clear();
+            }
             case KIND_UNSPECIFIED, UNRECOGNIZED ->
                 throw new IllegalArgumentException("BusRecord with unspecified kind");
         };

@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.webui.bus.v1.BusRecord;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordDelta.Clear;
@@ -79,5 +80,23 @@ class BusRecordCodecTest {
         // A clearly-invalid protobuf wire (a leading tag with a truncated varint).
         assertThrows(IllegalArgumentException.class,
                 () -> BusRecordCodec.decode(new byte[] {(byte) 0xFF, (byte) 0xFF}));
+    }
+
+    @Test
+    void decodeRejectsStructurallyInvalidShapes() {
+        // Empty bytes / unspecified kind.
+        assertThrows(IllegalArgumentException.class, () -> BusRecordCodec.decode(new byte[0]));
+        // DELETE must carry no fields.
+        final byte[] deleteWithFields = BusRecord.newBuilder()
+                .setKind(BusRecord.Kind.KIND_DELETE)
+                .setKey("AAPL")
+                .putFields("x", com.soliscode.webui.protocol.v1.FieldValue.newBuilder()
+                        .setInt64Value(1).build())
+                .build().toByteArray();
+        assertThrows(IllegalArgumentException.class, () -> BusRecordCodec.decode(deleteWithFields));
+        // CLEAR must carry no key.
+        final byte[] clearWithKey = BusRecord.newBuilder()
+                .setKind(BusRecord.Kind.KIND_CLEAR).setKey("AAPL").build().toByteArray();
+        assertThrows(IllegalArgumentException.class, () -> BusRecordCodec.decode(clearWithKey));
     }
 }
