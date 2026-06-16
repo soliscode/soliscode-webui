@@ -36,6 +36,12 @@ enum MsgType {
   // Metadata / notifications / audit / workspace (60-79), doc 08.
   MSG_TYPE_METADATA_GET = 60;
   MSG_TYPE_METADATA = 61;
+  // Owner-scoped resource CRUD (workspaces/settings/themes), doc 08 §workspace + doc 09 §Tenancy.
+  MSG_TYPE_WS_GET = 62;
+  MSG_TYPE_WS_PUT = 63;
+  MSG_TYPE_WS_LIST = 64;
+  MSG_TYPE_WS_DELETE = 65;
+  MSG_TYPE_WS_RESULT = 66;
 }
 
 // Negotiated protocol version (`major.minor`, ADR-0015). Carried in HELLO/WELCOME;

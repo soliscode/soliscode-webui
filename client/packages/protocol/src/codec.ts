@@ -41,6 +41,13 @@ import {
   UnsubscribeSchema,
   ViewportUpdateSchema,
 } from './gen/soliscode/swp/v1/subscription_pb.js';
+import {
+  WsDeleteSchema,
+  WsGetSchema,
+  WsListSchema,
+  WsPutSchema,
+  WsResultSchema,
+} from './gen/soliscode/swp/v1/workspace_pb.js';
 
 /** Decoded frame: envelope fields + the typed payload message. */
 export interface SwpFrame {
@@ -71,6 +78,11 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.UNSUBSCRIBE, UnsubscribeSchema],
   [MsgType.METADATA_GET, MetadataGetSchema],
   [MsgType.METADATA, MetadataSchema],
+  [MsgType.WS_GET, WsGetSchema],
+  [MsgType.WS_PUT, WsPutSchema],
+  [MsgType.WS_LIST, WsListSchema],
+  [MsgType.WS_DELETE, WsDeleteSchema],
+  [MsgType.WS_RESULT, WsResultSchema],
 ]);
 
 const TYPE_NAMES = new Map<MsgType, string>([
@@ -93,6 +105,11 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.UNSUBSCRIBE, 'UNSUBSCRIBE'],
   [MsgType.METADATA_GET, 'METADATA_GET'],
   [MsgType.METADATA, 'METADATA'],
+  [MsgType.WS_GET, 'WS_GET'],
+  [MsgType.WS_PUT, 'WS_PUT'],
+  [MsgType.WS_LIST, 'WS_LIST'],
+  [MsgType.WS_DELETE, 'WS_DELETE'],
+  [MsgType.WS_RESULT, 'WS_RESULT'],
 ]);
 
 const TYPES_BY_NAME = new Map<string, MsgType>([...TYPE_NAMES].map(([t, n]) => [n, t]));
