@@ -83,10 +83,12 @@ describe('interpret', () => {
     expect(view?.defaultSort).toEqual([{ column: 'symbol', dir: 'asc' }]);
   });
 
-  it('defaults a view with no configured columns to the bound table schema', () => {
+  it('leaves columns empty when none are configured (the shell renders the runtime schema)', () => {
+    // Empty columns ⇒ "render all columns from the SUBSCRIBED schema" — correct for source AND
+    // virtual tables (the latter have no static `columns` to default from).
     const view = model.views.get('view.all');
-    expect(view?.columns.map((c) => c.ref)).toEqual(['symbol', 'bid', 'ask']);
-    expect(view?.columns.every((c) => !c.flashOnChange)).toBe(true);
+    expect(view?.columns).toEqual([]);
+    expect(view?.table).toBe('table.quotes');
   });
 
   it('reads a form view command from config', () => {

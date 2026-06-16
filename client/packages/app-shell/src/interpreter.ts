@@ -129,7 +129,7 @@ export function interpret(json: string): AppModel {
     if (!id) {
       continue;
     }
-    views.set(id, interpretView(id, v, tables));
+    views.set(id, interpretView(id, v));
   }
 
   const menus: MenuModel[] = arr(root['menus'])
@@ -150,23 +150,21 @@ export function interpret(json: string): AppModel {
   return { app, tables, views, menus };
 }
 
-function interpretView(id: string, v: Json, tables: Map<string, TableModel>): ViewModel {
+function interpretView(id: string, v: Json): ViewModel {
   const config = obj(v['config']);
   const table = str(v['table']) || undefined;
-  // Columns come from the view config; if omitted, default to the bound table's full schema.
-  const configured = arr(config['columns']).map(obj);
-  const columns: ViewColumn[] =
-    configured.length > 0
-      ? configured.map((c) => ({
-          ref: str(c['ref']),
-          format: str(c['format']) || undefined,
-          flashOnChange: c['flashOnChange'] === true,
-          pinned: str(c['pinned']) || undefined,
-        }))
-      : ((table ? tables.get(table)?.columns : undefined)?.map((c) => ({
-          ref: c.id,
-          flashOnChange: false,
-        })) ?? []);
+  // Columns are a presentation overlay from the view config. An empty list means "render every
+  // column from the runtime SUBSCRIBED schema" — which is also the only correct default for virtual
+  // tables (their schema is derived from the pipeline, not a static `columns` list, doc 07).
+  const columns: ViewColumn[] = arr(config['columns'])
+    .map(obj)
+    .filter((c) => str(c['ref']) !== '')
+    .map((c) => ({
+      ref: str(c['ref']),
+      format: str(c['format']) || undefined,
+      flashOnChange: c['flashOnChange'] === true,
+      pinned: str(c['pinned']) || undefined,
+    }));
 
   const defaultSort: SortSpec[] = arr(config['defaultSort'])
     .map(obj)
