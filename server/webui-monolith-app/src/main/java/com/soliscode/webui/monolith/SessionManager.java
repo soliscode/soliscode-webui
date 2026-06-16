@@ -15,6 +15,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
+import com.google.protobuf.Message;
+import com.soliscode.webui.protocol.v1.MsgType;
+
 /**
  * Owns {@link ResumableSession}s across reconnects (doc 06 session-manager; doc 08 §resume). A fresh
  * HELLO {@link #create}s a session; a HELLO with {@code resume} {@link #resume}s it if the token is
@@ -126,5 +129,14 @@ public final class SessionManager {
     /** Removes a session from the registry (its resources are released by the caller via endIfCurrent). */
     void unregister(final ResumableSession session) {
         byToken.remove(session.resumeToken());
+    }
+
+    /**
+     * Pushes a session-scoped control frame to every session (e.g. METADATA_UPDATE fan-out, doc 08).
+     * Live sessions receive it immediately; a detached session (awaiting reconnect) buffers it and
+     * replays on resume — {@link ResumableSession#send} no-ops on a closed socket and is sendLock-safe.
+     */
+    void broadcast(final MsgType type, final Message payload) {
+        byToken.values().forEach(session -> session.send(0, type, payload));
     }
 }
