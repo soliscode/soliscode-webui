@@ -47,6 +47,34 @@
         }
       },
       "bytesB64": "CAMQPSAHKh0KCm1hcmtldC1hcHASBTEuNC4wGgZXLyJ2MyIgAQ=="
+    },
+    {
+      "name": "metadata-update.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 4,
+        "type": "METADATA_UPDATE",
+        "payload": {
+          "appId": "market-app",
+          "version": "1.5.0",
+          "etag": "W/\"v4\""
+        }
+      },
+      "bytesB64": "CAQQQyobCgptYXJrZXQtYXBwEgUxLjUuMBoGVy8idjQi"
+    },
+    {
+      "name": "metadata-update.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 4,
+        "type": "METADATA_UPDATE",
+        "payload": {
+          "appId": "market-app",
+          "version": "1.5.0",
+          "etag": "W/\"v4\""
+        }
+      },
+      "json": "{\"seq\":4,\"type\":\"METADATA_UPDATE\",\"payload\":{\"appId\":\"market-app\",\"version\":\"1.5.0\",\"etag\":\"W/\\\"v4\\\"\"}}"
     }
   ]
 }

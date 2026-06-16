@@ -1,5 +1,5 @@
 // Metadata messages (docs/design/system/08-protocol.md §Metadata; doc 07 Application Definition).
-// METADATA_GET/METADATA (M3 task 12); METADATA_UPDATE lands with task 14.
+// METADATA_GET/METADATA (M3 task 12); METADATA_UPDATE (M3 task 14, live adoption).
 syntax = "proto3";
 
 package soliscode.swp.v1;
@@ -24,4 +24,13 @@ message Metadata {
   bool not_modified = 4;
   // The Application Definition JSON document (doc 07); empty when not_modified.
   string definition = 5;
+}
+
+// S→C: pushed when an app's active metadata version changes (doc 08 §Metadata; doc 05 live adoption).
+// Carries the new version + etag; the client re-fetches the definition via METADATA_GET (presenting
+// the etag) and adopts additive changes live. A future minor may add a breaking-change summary.
+message MetadataUpdate {
+  string app_id = 1;
+  string version = 2;
+  string etag = 3;
 }

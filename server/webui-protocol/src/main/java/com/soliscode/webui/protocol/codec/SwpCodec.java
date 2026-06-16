@@ -17,6 +17,7 @@ import com.soliscode.webui.protocol.v1.Frame;
 import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.Metadata;
 import com.soliscode.webui.protocol.v1.MetadataGet;
+import com.soliscode.webui.protocol.v1.MetadataUpdate;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.Pong;
@@ -77,6 +78,7 @@ public final class SwpCodec {
         PROTOTYPES.put(MsgType.MSG_TYPE_WS_LIST, WsList.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_WS_DELETE, WsDelete.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_WS_RESULT, WsResult.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_METADATA_UPDATE, MetadataUpdate.getDefaultInstance());
     }
 
     /** JSON envelope numbers must be exact: bound to the JS safe-integer range (2^53 - 1). */
