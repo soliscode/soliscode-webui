@@ -1,5 +1,6 @@
 package com.soliscode.webui.workspace;
 
+import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
 import java.util.List;
 import java.util.Map;
@@ -17,6 +18,11 @@ import java.util.function.LongSupplier;
  */
 public final class WorkspaceRepository {
 
+    /** Resource caps (doc 09 §Resource limits) bounding this persisted per-user state against abuse. */
+    public static final int MAX_WORKSPACES_PER_SUBJECT = 50;
+    public static final int MAX_NAME_BYTES = 256;
+    public static final int MAX_DOCUMENT_BYTES = 128 * 1024;
+
     private final Map<String, Map<String, Workspace>> bySubject = new ConcurrentHashMap<>();
     private final LongSupplier clock;
 
@@ -31,19 +37,27 @@ public final class WorkspaceRepository {
 
     /**
      * Creates or replaces the caller's resource {@code id} (last-write-wins), returning the stored
-     * value with its bumped revision. Atomic per (subject, id) so concurrent saves can't lose a
-     * revision increment.
+     * value with its bumped revision — or empty when a resource cap is exceeded (oversized name/
+     * document, or a new id beyond {@link #MAX_WORKSPACES_PER_SUBJECT}). Atomic per (subject, id) so
+     * concurrent saves can't lose a revision increment; replacing an existing id never trips the count
+     * cap (it doesn't grow the set).
      */
-    public Workspace put(final String subject, final String id, final String name,
+    public Optional<Workspace> put(final String subject, final String id, final String name,
             final String document) {
         requireNonBlank(subject, "subject");
         requireNonBlank(id, "id");
+        if (utf8Length(name) > MAX_NAME_BYTES || utf8Length(document) > MAX_DOCUMENT_BYTES) {
+            return Optional.empty();
+        }
         final Map<String, Workspace> owned =
                 bySubject.computeIfAbsent(subject, key -> new ConcurrentHashMap<>());
-        return owned.compute(id, (key, previous) -> {
+        return Optional.ofNullable(owned.compute(id, (key, previous) -> {
+            if (previous == null && owned.size() >= MAX_WORKSPACES_PER_SUBJECT) {
+                return null; // at capacity for a new id — compute leaves the mapping absent
+            }
             final long revision = previous == null ? 1 : previous.revision() + 1;
             return new Workspace(id, subject, name, document, revision, clock.getAsLong());
-        });
+        }));
     }
 
     /** The caller's resource {@code id}, if they own one. */
@@ -68,5 +82,9 @@ public final class WorkspaceRepository {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " must not be blank");
         }
+    }
+
+    private static int utf8Length(final String value) {
+        return value.getBytes(StandardCharsets.UTF_8).length;
     }
 }

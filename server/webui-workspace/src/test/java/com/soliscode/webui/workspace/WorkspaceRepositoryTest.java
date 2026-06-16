@@ -19,13 +19,14 @@ class WorkspaceRepositoryTest {
     @Test
     void putStoresAtRevisionOneThenBumpsAndStampsTime() {
         now.set(1_000);
-        final Workspace first = repository.put("user-1", "ws-1", "Trading", "{\"v\":1}");
+        final Workspace first = repository.put("user-1", "ws-1", "Trading", "{\"v\":1}").orElseThrow();
         assertEquals(1, first.revision());
         assertEquals("user-1", first.subject());
         assertEquals(1_000, first.modifiedMs());
 
         now.set(2_000);
-        final Workspace second = repository.put("user-1", "ws-1", "Trading", "{\"v\":2}");
+        final Workspace second =
+                repository.put("user-1", "ws-1", "Trading", "{\"v\":2}").orElseThrow();
         assertEquals(2, second.revision(), "re-put bumps the revision (last-write-wins)");
         assertEquals(2_000, second.modifiedMs());
         assertEquals("{\"v\":2}", repository.get("user-1", "ws-1").orElseThrow().document());
@@ -69,8 +70,33 @@ class WorkspaceRepositoryTest {
     @Test
     void defaultConstructorStampsWallClockTime() {
         final long before = System.currentTimeMillis();
-        final Workspace stored = new WorkspaceRepository().put("user-1", "ws-1", "n", "{}");
+        final Workspace stored =
+                new WorkspaceRepository().put("user-1", "ws-1", "n", "{}").orElseThrow();
         assertTrue(stored.modifiedMs() >= before, "default clock stamps wall-clock time");
+    }
+
+    @Test
+    void rejectsOversizedNameOrDocument() {
+        final String hugeName = "x".repeat(WorkspaceRepository.MAX_NAME_BYTES + 1);
+        assertTrue(repository.put("user-1", "ws-1", hugeName, "{}").isEmpty(), "oversized name");
+        final String hugeDoc = "y".repeat(WorkspaceRepository.MAX_DOCUMENT_BYTES + 1);
+        assertTrue(repository.put("user-1", "ws-1", "ok", hugeDoc).isEmpty(), "oversized document");
+        // Nothing was stored.
+        assertTrue(repository.get("user-1", "ws-1").isEmpty());
+    }
+
+    @Test
+    void capsTheNumberOfWorkspacesPerSubjectButStillAllowsReplacingExisting() {
+        for (int i = 0; i < WorkspaceRepository.MAX_WORKSPACES_PER_SUBJECT; i++) {
+            assertTrue(repository.put("user-1", "ws-" + i, "n", "{}").isPresent());
+        }
+        // A new id beyond the cap is rejected...
+        assertTrue(repository.put("user-1", "overflow", "n", "{}").isEmpty(), "new id past the cap");
+        assertEquals(WorkspaceRepository.MAX_WORKSPACES_PER_SUBJECT, repository.list("user-1").size());
+        // ...but replacing an existing id is always allowed (it doesn't grow the set).
+        assertTrue(repository.put("user-1", "ws-0", "renamed", "{}").isPresent());
+        // The cap is per subject — another user has their own budget.
+        assertTrue(repository.put("user-2", "ws-0", "n", "{}").isPresent());
     }
 
     @Test

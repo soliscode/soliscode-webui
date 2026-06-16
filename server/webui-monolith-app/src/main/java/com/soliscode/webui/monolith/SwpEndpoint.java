@@ -143,10 +143,13 @@ public final class SwpEndpoint {
             }
             case MSG_TYPE_UNSUBSCRIBE -> session.runIfCurrent(src, () -> session.onUnsubscribe(frame.subId()));
             case MSG_TYPE_METADATA_GET -> onMetadataGet(frame);
-            case MSG_TYPE_WS_GET -> onWsGet(frame);
-            case MSG_TYPE_WS_PUT -> onWsPut(frame);
-            case MSG_TYPE_WS_LIST -> onWsList(frame);
-            case MSG_TYPE_WS_DELETE -> onWsDelete(frame);
+            // WS_* read and mutate owner-scoped state and reply on this socket; guard atomically (like
+            // the subscription ops) so a stale socket that loses the session to a reconnect mid-flight
+            // can't still persist/serve through the newly bound one (runIfCurrent holds the lifecycleLock).
+            case MSG_TYPE_WS_GET -> session.runIfCurrent(src, () -> onWsGet(frame));
+            case MSG_TYPE_WS_PUT -> session.runIfCurrent(src, () -> onWsPut(frame));
+            case MSG_TYPE_WS_LIST -> session.runIfCurrent(src, () -> onWsList(frame));
+            case MSG_TYPE_WS_DELETE -> session.runIfCurrent(src, () -> onWsDelete(frame));
             case MSG_TYPE_HELLO -> log.debug("SWP duplicate HELLO ignored");
             default -> log.debug("SWP ignoring {}", frame.type());
         }
@@ -255,9 +258,11 @@ public final class SwpEndpoint {
         final WsResult.Builder reply = WsResult.newBuilder().setResource(put.getResource());
         if (workspaces != null && WORKSPACE_RESOURCE.equals(put.getResource())
                 && !put.getId().isBlank()) {
-            final Workspace stored = workspaces.put(session.subject(), put.getId(), put.getName(),
-                    put.getDocument());
-            reply.addEntries(entry(stored, true));
+            // Empty result ⇒ rejected (oversized or at the per-user cap, doc 09); the client treats a
+            // PUT that returns no entry as "not saved".
+            workspaces.put(session.subject(), put.getId(), put.getName(), put.getDocument())
+                    .ifPresentOrElse(stored -> reply.addEntries(entry(stored, true)),
+                            () -> log.debug("WS_PUT rejected (resource limit) for id {}", put.getId()));
         }
         session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
     }

@@ -46,7 +46,7 @@ public final class WorkspaceService {
         return repository.list(subject);
     }
 
-    public Workspace put(final String subject, final String id, final String name,
+    public Optional<Workspace> put(final String subject, final String id, final String name,
             final String document) {
         return repository.put(subject, id, name, document);
     }
