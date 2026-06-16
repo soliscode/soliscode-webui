@@ -2,6 +2,12 @@
 export interface ConnStatus {
   state: 'connecting' | 'connected' | 'disconnected';
   sessionId?: string;
+  /**
+   * On a `connected` after a reconnect: true when the server honoured resume (RESUMED — streams
+   * replayed continuously), false on a fresh WELCOME (resume not honoured — streams re-subscribed).
+   * Undefined on the first connect / connecting / disconnected.
+   */
+  resumed?: boolean;
 }
 
 /**
@@ -76,6 +82,9 @@ export type PortRequest =
   | { type: 'subscribeUpdate'; subId: number; sort: SortSpec[] }
   | { type: 'viewport'; subId: number; first: number; last: number }
   | { type: 'unsubscribe'; subId: number }
+  // Diagnostic: drop the current socket to exercise reconnect + resume (a connection self-test; the
+  // server keeps the resumable session, so data resumes rather than re-snapshots).
+  | { type: 'forceReconnect' }
   | { type: 'metadataGet'; correlation: number; appId: string; etag: string }
   | {
       type: 'wsRequest';

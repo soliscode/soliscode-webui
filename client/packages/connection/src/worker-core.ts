@@ -349,7 +349,9 @@ export function runConnectionWorker(
         sessionId = welcome?.sessionId ?? sessionId;
         resumeToken = welcome?.resumeToken ?? resumeToken;
         heartbeatMs = welcome?.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
-        broadcast({ state: 'connected', sessionId });
+        // A WELCOME after a reconnect means resume was NOT honoured (fresh session) — distinct from a
+        // RESUMED. The first-ever WELCOME isn't a resume either.
+        broadcast({ state: 'connected', sessionId, resumed: false });
         startHeartbeat();
         reconnectAttempt = 0;
         ready = true;
@@ -370,7 +372,7 @@ export function runConnectionWorker(
         // Reconnect rejoined the session: continuous streams' frames replay right after; gapped
         // ones must re-subscribe (re-snapshot). The session is live again.
         const resumed = frame.payload as Resumed | undefined;
-        broadcast({ state: 'connected', sessionId });
+        broadcast({ state: 'connected', sessionId, resumed: true });
         startHeartbeat();
         reconnectAttempt = 0;
         ready = true;
@@ -719,6 +721,11 @@ export function runConnectionWorker(
         return;
       case 'logout':
         doLogout();
+        return;
+      case 'forceReconnect':
+        // Drop the socket to exercise reconnect + resume (diagnostics / the kill-and-resume gate).
+        // onclose schedules the backoff reconnect while wantConnected; HELLO.resume replays the buffer.
+        socket?.close();
         return;
       default:
         break;

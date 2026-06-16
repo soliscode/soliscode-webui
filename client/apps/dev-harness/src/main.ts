@@ -27,9 +27,18 @@ const oidc = readOidcConfig();
 
 const client = createConnectionClient(worker, { url: wsUrl, oidc });
 
+// Diagnostic hook for the kill-and-resume e2e (L9): drop the worker's socket to force a
+// reconnect + resume. The dev-harness is a test app, so a window hook is fine here.
+(globalThis as { __forceReconnect?: () => void }).__forceReconnect = (): void => {
+  worker.port.postMessage({ type: 'forceReconnect' });
+};
+
 client.onStatus((status) => {
-  if (stateEl) {
+  if (stateEl instanceof HTMLElement) {
     stateEl.textContent = status.state;
+    // Surface whether a reconnect honoured resume (true) vs a fresh WELCOME ('') — the kill-and-resume
+    // e2e asserts a real RESUMED, not a re-snapshot.
+    stateEl.dataset['resumed'] = status.resumed === true ? 'true' : '';
   }
   if (sessionEl) {
     sessionEl.textContent = status.sessionId ?? '';
