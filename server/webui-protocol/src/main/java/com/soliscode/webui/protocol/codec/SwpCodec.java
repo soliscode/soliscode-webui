@@ -15,6 +15,8 @@ import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.Error;
 import com.soliscode.webui.protocol.v1.Frame;
 import com.soliscode.webui.protocol.v1.Hello;
+import com.soliscode.webui.protocol.v1.Metadata;
+import com.soliscode.webui.protocol.v1.MetadataGet;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.Pong;
@@ -63,6 +65,8 @@ public final class SwpCodec {
         PROTOTYPES.put(MsgType.MSG_TYPE_DELTA, Delta.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_TABLE_STATUS, TableStatus.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_UNSUBSCRIBE, Unsubscribe.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_METADATA_GET, MetadataGet.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_METADATA, Metadata.getDefaultInstance());
     }
 
     /** JSON envelope numbers must be exact: bound to the JS safe-integer range (2^53 - 1). */

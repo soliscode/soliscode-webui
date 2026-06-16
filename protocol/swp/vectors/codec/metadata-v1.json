@@ -1,0 +1,52 @@
+{
+  "description": "M3 metadata codec vectors (doc 08 §Metadata; modules/protocol.md §Shared test-vector suite). definition carries the Application Definition JSON as a string. bytesB64 pins Protobuf wire bytes (PIN_VECTORS=1); the JUnit runner proves byte equality. Append-only within a minor version.",
+  "vectors": [
+    {
+      "name": "metadata-get.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 1,
+        "type": "METADATA_GET",
+        "correlation": 7,
+        "payload": {
+          "appId": "market-app",
+          "version": "1.4.0",
+          "etag": "W/\"v3\""
+        }
+      },
+      "bytesB64": "CAEQPCAHKhsKCm1hcmtldC1hcHASBTEuNC4wGgZXLyJ2MyI="
+    },
+    {
+      "name": "metadata.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 2,
+        "type": "METADATA",
+        "correlation": 7,
+        "payload": {
+          "appId": "market-app",
+          "version": "1.4.0",
+          "etag": "W/\"v3\"",
+          "definition": "{\"metadataVersion\":\"1.0\",\"app\":{\"id\":\"market-app\"}}"
+        }
+      },
+      "bytesB64": "CAIQPSAHKlAKCm1hcmtldC1hcHASBTEuNC4wGgZXLyJ2MyIqM3sibWV0YWRhdGFWZXJzaW9uIjoiMS4wIiwiYXBwIjp7ImlkIjoibWFya2V0LWFwcCJ9fQ=="
+    },
+    {
+      "name": "metadata-not-modified.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 3,
+        "type": "METADATA",
+        "correlation": 7,
+        "payload": {
+          "appId": "market-app",
+          "version": "1.4.0",
+          "etag": "W/\"v3\"",
+          "notModified": true
+        }
+      },
+      "bytesB64": "CAMQPSAHKh0KCm1hcmtldC1hcHASBTEuNC4wGgZXLyJ2MyIgAQ=="
+    }
+  ]
+}

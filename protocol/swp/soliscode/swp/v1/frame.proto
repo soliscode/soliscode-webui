@@ -33,6 +33,9 @@ enum MsgType {
   MSG_TYPE_DELTA = 26;
   MSG_TYPE_TABLE_STATUS = 27;
   MSG_TYPE_UNSUBSCRIBE = 28;
+  // Metadata / notifications / audit / workspace (60-79), doc 08.
+  MSG_TYPE_METADATA_GET = 60;
+  MSG_TYPE_METADATA = 61;
 }
 
 // Negotiated protocol version (`major.minor`, ADR-0015). Carried in HELLO/WELCOME;
