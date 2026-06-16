@@ -2,6 +2,12 @@
 export interface ConnStatus {
   state: 'connecting' | 'connected' | 'disconnected';
   sessionId?: string;
+  /**
+   * On a `connected` after a reconnect: true when the server honoured resume (RESUMED — streams
+   * replayed continuously), false on a fresh WELCOME (resume not honoured — streams re-subscribed).
+   * Undefined on the first connect / connecting / disconnected.
+   */
+  resumed?: boolean;
 }
 
 /**

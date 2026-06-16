@@ -27,6 +27,11 @@ test('reconnects and resumes the live grid in under 1s after the socket is dropp
   });
   await expect(page.getByTestId('state')).toHaveText('disconnected', { timeout: 5_000 });
   await expect(page.getByTestId('state')).toHaveText('connected', { timeout: 5_000 });
+  // The gate must prove RESUME continuity, not a fresh-WELCOME re-subscribe: data-resumed is set only
+  // when the server honoured resume (RESUMED), never on a fresh session (Codex review, !33).
+  await expect(page.getByTestId('state')).toHaveAttribute('data-resumed', 'true', {
+    timeout: 5_000,
+  });
   const reconnectedMs = Date.now() - start;
   // The grid resumes live (deltas flow again after the RESUMED replay). This is a liveness check, not
   // part of the <1s gate: the wall-clock to a *visible* tick also includes the conflation cadence and
