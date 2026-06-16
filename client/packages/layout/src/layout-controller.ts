@@ -16,6 +16,16 @@ import type { DockviewApi, IDockviewPanel } from 'dockview';
 import type { MountedPanelParams, PanelMount } from './mounted-panel.js';
 import { PanelRegistry, type PanelSpec } from './panel-registry.js';
 
+/**
+ * An opaque, JSON-serializable snapshot of the dock tree (structure + each panel's content id).
+ * Persist it verbatim — e.g. as a workspace document — and pass it back to {@link LayoutController.restore};
+ * its shape is private to `@soliscode/layout` (it wraps Dockview's serialized form).
+ */
+export type WorkspaceLayout = Record<string, unknown>;
+
+/** Builds the imperative mount for a restored panel from its content id (e.g. a view id). */
+export type MountForContent = (contentId: string, panelId: string) => PanelMount | undefined;
+
 /** A request to open a panel hosting imperative content. Re-opening an existing id focuses it. */
 export interface OpenPanelSpec {
   /** Stable panel id, unique within the layout. Re-opening focuses the existing panel. */
@@ -43,6 +53,15 @@ export interface LayoutController {
   activePanelId(): string | undefined;
   /** Remove every open panel (e.g. before restoring a saved workspace). */
   clear(): void;
+  /** Capture the dock tree as an opaque, JSON-serializable {@link WorkspaceLayout} to persist. */
+  serialize(): WorkspaceLayout;
+  /**
+   * Replace the dock tree with a previously {@link serialize}d snapshot, rebuilding each panel's
+   * imperative content via `resolveMount` (keyed by the panel's content id). A panel whose content
+   * can't be resolved (e.g. a view that no longer exists in the metadata) renders empty rather than
+   * failing the whole restore.
+   */
+  restore(layout: WorkspaceLayout, resolveMount: MountForContent): void;
   /** Subscribe to panel open/close/active changes. Returns an unsubscribe function. */
   onChange(listener: () => void): () => void;
 }
@@ -131,6 +150,24 @@ export function createLayoutController(
     activePanelId: () => registry.active(),
     clear: () => {
       api.clear();
+    },
+    serialize: () => api.toJSON() as unknown as WorkspaceLayout,
+    restore: (layout, resolveMount) => {
+      // Clear current panels first — onDidRemovePanel drops their stale mounts. Then register the
+      // restored panels' mounts by id (from the serialized {contentId}) so each MountedPanel resolves
+      // its content, and finally deserialize the dock tree. Registration must precede fromJSON so the
+      // panels' (async) mount effects find their closures.
+      api.clear();
+      const panels = (layout as { panels?: Record<string, { params?: { contentId?: string } }> })
+        .panels;
+      for (const [panelId, panel] of Object.entries(panels ?? {})) {
+        const contentId = panel.params?.contentId ?? panelId;
+        const mount = resolveMount(contentId, panelId);
+        if (mount) {
+          mounts.set(panelId, mount);
+        }
+      }
+      api.fromJSON(layout as unknown as Parameters<typeof api.fromJSON>[0]);
     },
     onChange: (listener) => registry.onChange(listener),
     dispose: () => {
