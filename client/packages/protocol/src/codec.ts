@@ -19,6 +19,7 @@ import {
 } from '@bufbuild/protobuf';
 
 import { FrameSchema, MsgType } from './gen/soliscode/swp/v1/frame_pb.js';
+import { MetadataGetSchema, MetadataSchema } from './gen/soliscode/swp/v1/metadata_pb.js';
 import {
   ByeSchema,
   ErrorSchema,
@@ -68,6 +69,8 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.DELTA, DeltaSchema],
   [MsgType.TABLE_STATUS, TableStatusSchema],
   [MsgType.UNSUBSCRIBE, UnsubscribeSchema],
+  [MsgType.METADATA_GET, MetadataGetSchema],
+  [MsgType.METADATA, MetadataSchema],
 ]);
 
 const TYPE_NAMES = new Map<MsgType, string>([
@@ -88,6 +91,8 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.DELTA, 'DELTA'],
   [MsgType.TABLE_STATUS, 'TABLE_STATUS'],
   [MsgType.UNSUBSCRIBE, 'UNSUBSCRIBE'],
+  [MsgType.METADATA_GET, 'METADATA_GET'],
+  [MsgType.METADATA, 'METADATA'],
 ]);
 
 const TYPES_BY_NAME = new Map<string, MsgType>([...TYPE_NAMES].map(([t, n]) => [n, t]));

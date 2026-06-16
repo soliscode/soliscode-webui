@@ -1,0 +1,27 @@
+// Metadata messages (docs/design/system/08-protocol.md §Metadata; doc 07 Application Definition).
+// METADATA_GET/METADATA (M3 task 12); METADATA_UPDATE lands with task 14.
+syntax = "proto3";
+
+package soliscode.swp.v1;
+
+option java_package = "com.soliscode.webui.protocol.v1";
+option java_multiple_files = true;
+
+// C→S: fetch an Application Definition (doc 07). version empty ⇒ the active version. An `etag`
+// from a prior METADATA enables ETag-style caching: the server replies not_modified when it matches.
+message MetadataGet {
+  string app_id = 1;
+  string version = 2;
+  string etag = 3;
+}
+
+// S→C reply: the requested Application Definition as its canonical JSON (doc 07), with the resolved
+// version + etag. When the client's etag was current, not_modified is set and definition is omitted.
+message Metadata {
+  string app_id = 1;
+  string version = 2;
+  string etag = 3;
+  bool not_modified = 4;
+  // The Application Definition JSON document (doc 07); empty when not_modified.
+  string definition = 5;
+}
