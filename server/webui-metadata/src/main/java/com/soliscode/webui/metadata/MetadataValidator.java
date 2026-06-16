@@ -208,6 +208,10 @@ public final class MetadataValidator {
                 requireId(base + "/id", node.path("id"));
                 requireString(base + "/title", node.path("title"));
                 requireString(base + "/source", node.path("source"));
+                final String source = node.path("source").asText("");
+                if (!source.isEmpty() && !dataSourceIds.contains(source)) {
+                    err(base + "/source", "unknown data source: " + source);
+                }
                 requireRoles(base, node);
                 if (!node.path("timeoutMs").isInt() && !node.path("timeoutMs").isLong()) {
                     err(base + "/timeoutMs", "command requires an integer 'timeoutMs'");
@@ -317,7 +321,12 @@ public final class MetadataValidator {
         }
 
         private void requireId(final String path, final JsonNode node) {
-            final String id = node.asText("");
+            if (!node.isTextual()) {
+                // A non-string id (e.g. a boolean/number) must not slip through via asText().
+                err(path, "required id must be a string");
+                return;
+            }
+            final String id = node.asText();
             if (id.isEmpty()) {
                 err(path, "required id is missing");
             } else if (!ID.matcher(id).matches()) {

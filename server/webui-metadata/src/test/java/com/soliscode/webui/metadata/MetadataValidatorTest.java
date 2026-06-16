@@ -170,6 +170,27 @@ class MetadataValidatorTest {
                 "cycle in virtual table dependencies");
     }
 
+    @Test
+    void aCommandReferencingAnUnknownSourceIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "commands": [ { "id": "c", "title": "C", "source": "nope", "timeoutMs": 1000,
+                    "unknownOutcomeGuidance": "x" } ] }
+                """,
+                "unknown data source: nope");
+    }
+
+    @Test
+    void aNonStringIdIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "views": [ { "id": true, "title": "T", "panelType": "custom" } ] }
+                """,
+                "id must be a string");
+    }
+
     private void assertRejected(final String json, final String expected) {
         final List<MetadataError> errors = validator.validate(json);
         assertFalse(errors.isEmpty(), "expected validation errors");

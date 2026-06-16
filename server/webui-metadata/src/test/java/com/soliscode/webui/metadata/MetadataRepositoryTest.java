@@ -41,6 +41,22 @@ class MetadataRepositoryTest {
     }
 
     @Test
+    void republishingAVersionWithDifferentContentIsRejected() {
+        repository.publish(VALID);
+        final String changed = VALID.replace("\"title\": \"T\"", "\"title\": \"Changed\"");
+        final MetadataValidationException thrown = assertThrows(MetadataValidationException.class,
+                () -> repository.publish(changed));
+        assertTrue(thrown.errors().stream().anyMatch(e -> e.message().contains("immutable")),
+                () -> "expected an immutability error but got " + thrown.errors());
+    }
+
+    @Test
+    void anIdenticalRepublishIsIdempotent() {
+        repository.publish(VALID);
+        assertEquals("1.4.0", repository.publish(VALID).version()); // same content ⇒ no error
+    }
+
+    @Test
     void aChangedDocumentGetsADifferentEtag() {
         final AppDefinition first = repository.publish(VALID);
         final AppDefinition second = repository.publish(

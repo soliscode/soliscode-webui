@@ -33,8 +33,19 @@ public final class MetadataRepository {
         final JsonNode app = parse(json).path("app");
         final String appId = app.path("id").asText();
         final String version = app.path("version").asText();
-        final AppDefinition definition = new AppDefinition(appId, version, etag(json), json);
-        versions.computeIfAbsent(appId, key -> new ConcurrentHashMap<>()).put(version, definition);
+        final String etag = etag(json);
+        final Map<String, AppDefinition> appVersions =
+                versions.computeIfAbsent(appId, key -> new ConcurrentHashMap<>());
+        final AppDefinition existing = appVersions.get(version);
+        // Versions are immutable (doc 07): re-publishing the same version with different content is
+        // rejected; an identical re-publish is idempotent.
+        if (existing != null && !existing.etag().equals(etag)) {
+            throw new MetadataValidationException(List.of(new MetadataError("/app/version",
+                    "version " + version + " is already published with different content"
+                            + " (versions are immutable)")));
+        }
+        final AppDefinition definition = new AppDefinition(appId, version, etag, json);
+        appVersions.put(version, definition);
         activeVersion.put(appId, version);
         return definition;
     }
