@@ -132,11 +132,22 @@ public final class SessionManager {
     }
 
     /**
-     * Pushes a session-scoped control frame to every session (e.g. METADATA_UPDATE fan-out, doc 08).
-     * Live sessions receive it immediately; a detached session (awaiting reconnect) buffers it and
-     * replays on resume — {@link ResumableSession#send} no-ops on a closed socket and is sendLock-safe.
+     * Best-effort live push of a session-scoped control frame to every attached session (METADATA_UPDATE
+     * fan-out, doc 08). It is an optimization, not a guarantee: detached sessions are skipped (control
+     * pushes are not replayed on resume — doc 08 §resume), and a frame lost to a reconnect race is fine
+     * — the correctness guarantee is that a (re)connecting client re-fetches metadata. One session's
+     * failure must not abort the fan-out, so each send is isolated.
      */
     void broadcast(final MsgType type, final Message payload) {
-        byToken.values().forEach(session -> session.send(0, type, payload));
+        byToken.values().forEach(session -> {
+            if (!session.attached()) {
+                return;
+            }
+            try {
+                session.send(0, type, payload);
+            } catch (final RuntimeException e) {
+                log.warn("broadcast to session {} failed; continuing fan-out", session.sessionId(), e);
+            }
+        });
     }
 }
