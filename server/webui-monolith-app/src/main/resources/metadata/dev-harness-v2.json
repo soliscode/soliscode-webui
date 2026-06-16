@@ -39,10 +39,7 @@
       "panelType": "table",
       "table": "prices",
       "config": {
-        "columns": [
-          { "ref": "symbol" },
-          { "ref": "price", "flashOnChange": true }
-        ],
+        "columns": [{ "ref": "symbol" }, { "ref": "price", "flashOnChange": true }],
         "defaultSort": [{ "column": "price", "dir": "desc" }]
       }
     }

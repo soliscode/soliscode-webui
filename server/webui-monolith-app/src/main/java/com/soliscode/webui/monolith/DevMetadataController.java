@@ -21,11 +21,22 @@ public final class DevMetadataController {
 
     @PostMapping("/dev/metadata/republish")
     public ResponseEntity<Map<String, String>> republish() {
+        return run(MetadataService::publishBundledUpdate);
+    }
+
+    /** Re-publishes the baseline definition (removes the added view) — lets the e2e reset between runs. */
+    @PostMapping("/dev/metadata/reset")
+    public ResponseEntity<Map<String, String>> reset() {
+        return run(MetadataService::publishBundledBaseline);
+    }
+
+    private static ResponseEntity<Map<String, String>> run(
+            final java.util.function.Function<MetadataService, AppDefinition> action) {
         final MetadataService service = MetadataService.instance();
         if (service == null) {
             return ResponseEntity.status(503).build();
         }
-        final AppDefinition published = service.publishBundledUpdate();
+        final AppDefinition published = action.apply(service);
         return ResponseEntity.ok(Map.of(
                 "appId", published.appId(),
                 "version", published.version(),

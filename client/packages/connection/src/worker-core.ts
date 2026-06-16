@@ -40,6 +40,7 @@ import {
   type Error as SwpError,
   type FieldValue,
   type Metadata,
+  type MetadataUpdate,
   type Resumed,
   type Row,
   type SubscribeReject,
@@ -440,6 +441,20 @@ export function runConnectionWorker(
           notModified: md?.notModified ?? false,
           definition: md?.definition ?? '',
         });
+        break;
+      }
+      case MsgType.METADATA_UPDATE: {
+        // Server push (no correlation): fan out to every window so each re-fetches + adopts live.
+        const update = frame.payload as MetadataUpdate | undefined;
+        const message = {
+          kind: 'metadataUpdate' as const,
+          appId: update?.appId ?? '',
+          version: update?.version ?? '',
+          etag: update?.etag ?? '',
+        };
+        for (const port of ports) {
+          port.postMessage(message);
+        }
         break;
       }
       case MsgType.WS_RESULT: {

@@ -1,0 +1,31 @@
+import { expect, test } from '@playwright/test';
+
+// M3 task 14 acceptance: publishing a new view appears in a running client's menu WITHOUT a reload.
+// The server pushes METADATA_UPDATE; the app shell re-fetches + re-renders the menu/catalog live.
+test('adopts a published metadata change live — a new view appears without reload', async ({
+  page,
+  request,
+}) => {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+
+  // Reset to the baseline definition first so the test is self-isolated against a reused server (a
+  // prior run may have left v2 active). The shell adopts the reset live, so "Top Movers" is gone.
+  expect((await request.post('http://localhost:8080/dev/metadata/reset')).ok()).toBeTruthy();
+  await expect(page.locator('[data-view="view.prices"]').first()).toBeVisible();
+  await expect(page.locator('[data-view="view.top-movers"]')).toHaveCount(0, { timeout: 10_000 });
+
+  // Publish a new active version (adds view.top-movers) — the server pushes METADATA_UPDATE.
+  const res = await request.post('http://localhost:8080/dev/metadata/republish');
+  expect(res.ok()).toBeTruthy();
+
+  // The running client adopts it live: the new view shows up in the menu + catalog, no reload.
+  await expect(page.locator('[data-view="view.top-movers"]').first()).toBeVisible({
+    timeout: 10_000,
+  });
+  await expect(page.locator('[data-view="view.top-movers"]').first()).toHaveText('Top Movers');
+
+  // And it works: opening the newly-adopted view renders a live grid.
+  await page.locator('[data-view="view.top-movers"]').first().click();
+  await expect(page.locator('.sc-grid')).toBeVisible({ timeout: 10_000 });
+});

@@ -1,6 +1,7 @@
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type {
   ConnectionClient,
+  MetadataUpdateMessage,
   SubscribeSpec,
   SubscribedInfo,
   SubscriptionChannel,
@@ -50,6 +51,29 @@ const METADATA = JSON.stringify({
   ],
 });
 
+// A later metadata version that adds a second view + menu item — used to test live adoption.
+const METADATA_V2 = JSON.stringify({
+  metadataVersion: '1.0',
+  app: { id: 'dev-harness', version: '0.2.0', title: 'Dev Harness' },
+  tables: [
+    { id: 'prices', type: 'source', key: ['symbol'], columns: [{ id: 'symbol', type: 'string' }] },
+  ],
+  views: [
+    { id: 'view.prices', title: 'Prices', panelType: 'table', table: 'prices', config: {} },
+    { id: 'view.top-movers', title: 'Top Movers', panelType: 'table', table: 'prices', config: {} },
+  ],
+  menus: [
+    {
+      id: 'menu.main',
+      title: 'Market',
+      items: [
+        { type: 'open-view', view: 'view.prices' },
+        { type: 'open-view', view: 'view.top-movers' },
+      ],
+    },
+  ],
+});
+
 interface SavedWorkspace {
   id: string;
   name: string;
@@ -63,11 +87,17 @@ function makeConnection(savedDocument?: string): {
   emitSubscribed: (info: SubscribedInfo) => void;
   saves: SavedWorkspace[];
   loadCount: () => number;
+  /** Sets what getMetadata returns (the live definition), for the metadata-update path. */
+  setDefinition: (json: string) => void;
+  /** Fires onMetadataUpdate listeners (a server push). */
+  emitMetadataUpdate: () => void;
 } {
   const subscribeSpecs: SubscribeSpec[] = [];
   const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
+  const metadataUpdateCbs = new Set<(update: MetadataUpdateMessage) => void>();
   const saves: SavedWorkspace[] = [];
   let loads = 0;
+  let definition = '';
 
   const client: ConnectionClient = {
     onStatus: () => () => {},
@@ -77,7 +107,17 @@ function makeConnection(savedDocument?: string): {
     login: () => Promise.resolve(),
     logout: () => {},
     getMetadata: () =>
-      Promise.resolve({ appId: '', version: '', etag: '', notModified: true, definition: '' }),
+      Promise.resolve({
+        appId: 'dev-harness',
+        version: '',
+        etag: '',
+        notModified: definition === '',
+        definition,
+      }),
+    onMetadataUpdate: (cb) => {
+      metadataUpdateCbs.add(cb);
+      return () => metadataUpdateCbs.delete(cb);
+    },
     workspaces: {
       save: (id, name, document) => {
         saves.push({ id, name, document });
@@ -122,6 +162,20 @@ function makeConnection(savedDocument?: string): {
     },
     saves,
     loadCount: () => loads,
+    setDefinition: (json) => {
+      definition = json;
+    },
+    emitMetadataUpdate: () => {
+      const update: MetadataUpdateMessage = {
+        kind: 'metadataUpdate',
+        appId: 'dev-harness',
+        version: '0.2.0',
+        etag: 'W/"v2"',
+      };
+      for (const cb of metadataUpdateCbs) {
+        cb(update);
+      }
+    },
   };
 }
 
@@ -192,6 +246,28 @@ describe('AppShell', () => {
     await waitFor(() => {
       expect(loadCount()).toBe(1);
     });
+  });
+
+  it('adopts a metadata update live: a newly-published view appears in the menu without reload', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+
+    // Initially only the prices view (menu + catalog → two "Prices" buttons, no "Top Movers").
+    expect(screen.getAllByRole('button', { name: 'Prices' }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.queryByRole('button', { name: 'Top Movers' })).toBeNull();
+
+    // The server publishes a new version (adds view.top-movers) and pushes METADATA_UPDATE.
+    conn.setDefinition(METADATA_V2);
+    conn.emitMetadataUpdate();
+
+    // The shell re-fetches + re-renders the menu/catalog live — the new view appears, no reload.
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Top Movers' }).length).toBeGreaterThanOrEqual(
+        2
+      );
+    });
+    // The existing view is still present.
+    expect(screen.getAllByRole('button', { name: 'Prices' }).length).toBeGreaterThanOrEqual(2);
   });
 
   it('autosaves the layout after a view is opened, and restores it on a fresh shell', async () => {
