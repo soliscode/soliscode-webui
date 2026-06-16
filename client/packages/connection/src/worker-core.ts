@@ -99,7 +99,10 @@ export function runConnectionWorker(
   const allowedWsOrigins = options.allowedWsOrigins ?? [];
   const ports = new Set<MessagePort>();
   const subPorts = new Map<number, MessagePort>();
-  const metadataPorts = new Map<number, MessagePort>(); // correlation → requesting window
+  // Worker-assigned wire correlation → the requesting window + its own correlation. A worker-side
+  // id avoids cross-window collisions (two windows could generate the same client correlation).
+  const metadataPorts = new Map<number, { port: MessagePort; correlation: number }>();
+  let metadataSeq = 0;
   const pending: Array<{ port: MessagePort; request: PortRequest }> = [];
   let socket: WebSocket | undefined;
   let status: ConnStatus = { state: 'disconnected' };
@@ -316,6 +319,7 @@ export function runConnectionWorker(
     lastSeqBySub.clear();
     subscriptions.clear();
     subPorts.clear();
+    metadataPorts.clear(); // abandon in-flight metadata requests (windows time out)
     pending.length = 0;
   };
 
@@ -409,12 +413,11 @@ export function runConnectionWorker(
       }
       case MsgType.METADATA: {
         const md = frame.payload as Metadata | undefined;
-        const correlation = Number(frame.correlation);
-        const port = metadataPorts.get(correlation);
-        metadataPorts.delete(correlation); // one reply per request
-        port?.postMessage({
+        const entry = metadataPorts.get(Number(frame.correlation));
+        metadataPorts.delete(Number(frame.correlation)); // one reply per request
+        entry?.port.postMessage({
           kind: 'metadata',
-          correlation,
+          correlation: entry.correlation, // the requesting window's own correlation
           appId: md?.appId ?? '',
           version: md?.version ?? '',
           etag: md?.etag ?? '',
@@ -545,15 +548,17 @@ export function runConnectionWorker(
         subscriptions.delete(request.subId);
         lastSeqBySub.delete(request.subId);
         break;
-      case 'metadataGet':
-        metadataPorts.set(request.correlation, port);
+      case 'metadataGet': {
+        const wire = ++metadataSeq;
+        metadataPorts.set(wire, { port, correlation: request.correlation });
         sendFrameCorr(
           MsgType.METADATA_GET,
           0,
-          BigInt(request.correlation),
+          BigInt(wire),
           create(MetadataGetSchema, { appId: request.appId, etag: request.etag })
         );
         break;
+      }
       default:
         break;
     }

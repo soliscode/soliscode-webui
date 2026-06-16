@@ -104,6 +104,8 @@ interface ChannelInternals {
 
 /** sessionStorage key holding the single-use PKCE verifier + CSRF state across the IdP redirect. */
 const PKCE_STORAGE_KEY = 'swp.oidc.pkce';
+/** A metadata fetch that gets no reply (e.g. the session ended) rejects after this, never hangs. */
+const METADATA_TIMEOUT_MS = 15_000;
 
 export function createConnectionClient(
   worker: SharedWorker,
@@ -220,9 +222,16 @@ export function createConnectionClient(
   };
 
   const getMetadata = (appId = '', etag = ''): Promise<MetadataResult> =>
-    new Promise<MetadataResult>((resolve) => {
+    new Promise<MetadataResult>((resolve, reject) => {
       const correlation = idBase + ++idCounter;
-      pendingMetadata.set(correlation, resolve);
+      const timer = setTimeout(() => {
+        pendingMetadata.delete(correlation);
+        reject(new Error('metadata request timed out'));
+      }, METADATA_TIMEOUT_MS);
+      pendingMetadata.set(correlation, (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      });
       send({ type: 'metadataGet', correlation, appId, etag });
     });
 

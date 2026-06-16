@@ -524,16 +524,16 @@ describe('worker reconnect + resume', () => {
     const request = socket()
       .sent.map((b) => decodeProto(b))
       .find((f) => f.type === MsgType.METADATA_GET);
-    expect(request?.correlation).toBe(99n);
     expect((request?.payload as MetadataGet | undefined)?.appId).toBe('app');
 
-    // Server replies METADATA carrying the same correlation.
+    // Server replies METADATA carrying the worker-assigned WIRE correlation; the worker maps it
+    // back to the window's own correlation (99).
     socket().emit(
       encodeProto({
         seq: 2n,
         type: MsgType.METADATA,
         subId: 0,
-        correlation: 99n,
+        correlation: request?.correlation ?? 0n,
         payload: create(MetadataSchema, {
           appId: 'app',
           version: '1',
