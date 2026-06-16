@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.soliscode.webui</groupId>
+    <artifactId>webui-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>webui-workspace</artifactId>
+
+  <name>SolisCode WebUI — Workspace</name>
+  <description>Owner-scoped persistence for per-user state — workspaces now, settings + user themes
+    later (doc 09 §Tenancy; ADR-0017). The repository keys every resource by the authenticated
+    subject (`sub`) so a user can only read/modify their own; the document is stored opaquely (the
+    client owns its shape). In-memory MVP — a SQL-backed store replaces it without changing the
+    contract.</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

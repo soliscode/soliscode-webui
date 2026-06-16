@@ -34,6 +34,13 @@ import com.soliscode.webui.protocol.v1.Subscribe;
 import com.soliscode.webui.protocol.v1.SubscribeUpdate;
 import com.soliscode.webui.protocol.v1.TokenRefresh;
 import com.soliscode.webui.protocol.v1.ViewportUpdate;
+import com.soliscode.webui.protocol.v1.WsDelete;
+import com.soliscode.webui.protocol.v1.WsEntry;
+import com.soliscode.webui.protocol.v1.WsGet;
+import com.soliscode.webui.protocol.v1.WsList;
+import com.soliscode.webui.protocol.v1.WsPut;
+import com.soliscode.webui.protocol.v1.WsResult;
+import com.soliscode.webui.workspace.Workspace;
 
 /**
  * SWP WebSocket adapter — one prototype instance per connection. It is intentionally thin: it
@@ -56,6 +63,8 @@ public final class SwpEndpoint {
     private static final int CLOSE_NORMAL = 1000;
     private static final int CLOSE_PROTOCOL = 4400;
     private static final int CLOSE_UNAUTHORIZED = 4401;
+    // The only WS_* resource kind today; an unknown kind degrades to an empty result (forward-compat).
+    private static final String WORKSPACE_RESOURCE = "workspace";
 
     private final SwpCodec codec = new SwpCodec();
     // Seq for the handful of frames sent before a session exists (pre-handshake ERRORs).
@@ -67,6 +76,7 @@ public final class SwpEndpoint {
     private SessionManager sessions;
     private SessionLimits limits;
     private MetadataService metadata;
+    private WorkspaceService workspaces;
     private AuthPrincipal principal;
     private ResumableSession session;
     private String clientApp = "";
@@ -80,6 +90,7 @@ public final class SwpEndpoint {
         this.sessions = SessionManager.instance();
         this.limits = SessionLimits.instance();
         this.metadata = MetadataService.instance(); // may be null briefly at startup — handled lazily
+        this.workspaces = WorkspaceService.instance(); // likewise — guarded per handler
         if (backend == null || auth == null || sessions == null || limits == null) {
             // Startup/shutdown window: a required service is not available yet.
             close(newSocket, CLOSE_PROTOCOL, "service unavailable");
@@ -132,6 +143,10 @@ public final class SwpEndpoint {
             }
             case MSG_TYPE_UNSUBSCRIBE -> session.runIfCurrent(src, () -> session.onUnsubscribe(frame.subId()));
             case MSG_TYPE_METADATA_GET -> onMetadataGet(frame);
+            case MSG_TYPE_WS_GET -> onWsGet(frame);
+            case MSG_TYPE_WS_PUT -> onWsPut(frame);
+            case MSG_TYPE_WS_LIST -> onWsList(frame);
+            case MSG_TYPE_WS_DELETE -> onWsDelete(frame);
             case MSG_TYPE_HELLO -> log.debug("SWP duplicate HELLO ignored");
             default -> log.debug("SWP ignoring {}", frame.type());
         }
@@ -218,6 +233,67 @@ public final class SwpEndpoint {
             }
         }
         session.send(0, MsgType.MSG_TYPE_METADATA, frame.correlation(), reply.build());
+    }
+
+    // Owner-scoped resource CRUD (doc 08 §workspace; doc 09 §Tenancy). Every op is scoped to the
+    // authenticated session's subject (`sub`), so a user only ever reaches their own resources — the
+    // ownership check is the repository key, never a value the client supplies. Replies are WS_RESULT
+    // with the request's correlation echoed. Only the "workspace" kind exists today; an unknown kind
+    // yields an empty result (forward-compat: a newer client asking for "settings" degrades, not errors).
+    private void onWsGet(final SwpFrame frame) {
+        final WsGet get = frame.payload() instanceof final WsGet g ? g : WsGet.getDefaultInstance();
+        final WsResult.Builder reply = WsResult.newBuilder().setResource(get.getResource());
+        if (workspaces != null && WORKSPACE_RESOURCE.equals(get.getResource())) {
+            workspaces.get(session.subject(), get.getId())
+                    .ifPresent(workspace -> reply.addEntries(entry(workspace, true)));
+        }
+        session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
+    }
+
+    private void onWsPut(final SwpFrame frame) {
+        final WsPut put = frame.payload() instanceof final WsPut p ? p : WsPut.getDefaultInstance();
+        final WsResult.Builder reply = WsResult.newBuilder().setResource(put.getResource());
+        if (workspaces != null && WORKSPACE_RESOURCE.equals(put.getResource())
+                && !put.getId().isBlank()) {
+            final Workspace stored = workspaces.put(session.subject(), put.getId(), put.getName(),
+                    put.getDocument());
+            reply.addEntries(entry(stored, true));
+        }
+        session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
+    }
+
+    private void onWsList(final SwpFrame frame) {
+        final WsList list = frame.payload() instanceof final WsList l ? l : WsList.getDefaultInstance();
+        final WsResult.Builder reply = WsResult.newBuilder().setResource(list.getResource());
+        if (workspaces != null && WORKSPACE_RESOURCE.equals(list.getResource())) {
+            // Listings carry metadata only; the document body is fetched per-resource via WS_GET.
+            for (final Workspace workspace : workspaces.list(session.subject())) {
+                reply.addEntries(entry(workspace, false));
+            }
+        }
+        session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
+    }
+
+    private void onWsDelete(final SwpFrame frame) {
+        final WsDelete del =
+                frame.payload() instanceof final WsDelete d ? d : WsDelete.getDefaultInstance();
+        final WsResult.Builder reply = WsResult.newBuilder().setResource(del.getResource());
+        if (workspaces != null && WORKSPACE_RESOURCE.equals(del.getResource())) {
+            workspaces.delete(session.subject(), del.getId()); // idempotent; empty result either way
+        }
+        session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
+    }
+
+    private static WsEntry entry(final Workspace workspace, final boolean includeDocument) {
+        final WsEntry.Builder entry = WsEntry.newBuilder()
+                .setId(workspace.id())
+                .setName(workspace.name())
+                .setRevision(workspace.revision())
+                .setModifiedMs(workspace.modifiedMs());
+        if (includeDocument) {
+            entry.setDocument(workspace.document());
+        }
+        return entry.build();
     }
 
     private void onBye(final Session src) {
