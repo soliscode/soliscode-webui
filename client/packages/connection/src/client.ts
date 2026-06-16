@@ -29,6 +29,9 @@ import type {
   SubMessage,
   SubscribeSpec,
   SubStatus,
+  WsEntryData,
+  WsOp,
+  WsResultMessage,
 } from './status.js';
 
 /** The Application Definition fetched via {@link ConnectionClient.getMetadata} (doc 07/08). */
@@ -64,6 +67,31 @@ export interface SubscriptionChannel {
   unsubscribe(): void;
 }
 
+/** One saved owner-scoped resource (a workspace), as seen by window code (doc 09 §Tenancy). */
+export interface WorkspaceEntry {
+  id: string;
+  name: string;
+  /** The workspace JSON document; empty in a {@link WorkspaceClient.list} entry. */
+  document: string;
+  revision: number;
+  modifiedMs: number;
+}
+
+/**
+ * Owner-scoped workspace persistence (WS_*), routed through the worker like {@link getMetadata}. All
+ * operations are server-scoped to the authenticated subject; a user only ever sees their own.
+ */
+export interface WorkspaceClient {
+  /** Saves (creates/replaces) a workspace; resolves the stored entry, or undefined if the server rejected it (e.g. a resource cap). */
+  save(id: string, name: string, document: string): Promise<WorkspaceEntry | undefined>;
+  /** Loads one workspace by id; resolves undefined when none exists. */
+  load(id: string): Promise<WorkspaceEntry | undefined>;
+  /** Lists the caller's workspaces (the document is omitted — fetch it per-id with {@link load}). */
+  list(): Promise<WorkspaceEntry[]>;
+  /** Deletes a workspace by id (idempotent). */
+  remove(id: string): Promise<void>;
+}
+
 export interface ConnectionClient {
   onStatus(cb: (s: ConnStatus) => void): () => void;
   status(): ConnStatus;
@@ -75,6 +103,8 @@ export interface ConnectionClient {
   logout(): void;
   /** Fetches an Application Definition (empty appId ⇒ this client's app); etag enables caching. */
   getMetadata(appId?: string, etag?: string): Promise<MetadataResult>;
+  /** Owner-scoped workspace save/restore (WS_*). */
+  readonly workspaces: WorkspaceClient;
   subscribe(spec: SubscribeSpec): SubscriptionChannel;
 }
 
@@ -106,6 +136,8 @@ interface ChannelInternals {
 const PKCE_STORAGE_KEY = 'swp.oidc.pkce';
 /** A metadata fetch that gets no reply (e.g. the session ended) rejects after this, never hangs. */
 const METADATA_TIMEOUT_MS = 15_000;
+/** The WS_* repository kind for workspaces (settings + user themes reuse the family later). */
+const WS_RESOURCE = 'workspace';
 
 export function createConnectionClient(
   worker: SharedWorker,
@@ -122,6 +154,7 @@ export function createConnectionClient(
   const authListeners = new Set<(a: AuthMessage) => void>();
   const channels = new Map<number, ChannelInternals>();
   const pendingMetadata = new Map<number, (result: MetadataResult) => void>();
+  const pendingWs = new Map<number, (result: WsResultMessage) => void>();
 
   // v1: allocate sub ids + metadata correlations client-side from a random base + counter,
   // unique-enough across the few windows sharing one worker.
@@ -133,7 +166,12 @@ export function createConnectionClient(
   };
 
   port.onmessage = (event: MessageEvent): void => {
-    const data = event.data as ConnStatus | SubMessage | AuthMessage | MetadataMessage;
+    const data = event.data as
+      | ConnStatus
+      | SubMessage
+      | AuthMessage
+      | MetadataMessage
+      | WsResultMessage;
     if ('kind' in data) {
       if (data.kind === 'auth') {
         currentAuth = data.state;
@@ -145,6 +183,11 @@ export function createConnectionClient(
       if (data.kind === 'metadata') {
         pendingMetadata.get(data.correlation)?.(data);
         pendingMetadata.delete(data.correlation);
+        return;
+      }
+      if (data.kind === 'wsResult') {
+        pendingWs.get(data.correlation)?.(data);
+        pendingWs.delete(data.correlation);
         return;
       }
       channels.get(data.subId)?.dispatch(data);
@@ -234,6 +277,53 @@ export function createConnectionClient(
       });
       send({ type: 'metadataGet', correlation, appId, etag });
     });
+
+  const wsRequest = (
+    op: WsOp,
+    id: string,
+    name: string,
+    document: string
+  ): Promise<WsResultMessage> =>
+    new Promise<WsResultMessage>((resolve, reject) => {
+      const correlation = idBase + ++idCounter;
+      const timer = setTimeout(() => {
+        pendingWs.delete(correlation);
+        reject(new Error('workspace request timed out'));
+      }, METADATA_TIMEOUT_MS);
+      pendingWs.set(correlation, (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      });
+      send({ type: 'wsRequest', correlation, op, resource: WS_RESOURCE, id, name, document });
+    });
+
+  const toWorkspaceEntry = (entry: WsEntryData): WorkspaceEntry => ({
+    id: entry.id,
+    name: entry.name,
+    document: entry.document,
+    revision: entry.revision,
+    modifiedMs: entry.modifiedMs,
+  });
+
+  const workspaces: WorkspaceClient = {
+    async save(id, name, document) {
+      const result = await wsRequest('put', id, name, document);
+      const stored = result.entries[0];
+      return stored ? toWorkspaceEntry(stored) : undefined;
+    },
+    async load(id) {
+      const result = await wsRequest('get', id, '', '');
+      const found = result.entries[0];
+      return found ? toWorkspaceEntry(found) : undefined;
+    },
+    async list() {
+      const result = await wsRequest('list', '', '', '');
+      return result.entries.map(toWorkspaceEntry);
+    },
+    async remove(id) {
+      await wsRequest('delete', id, '', '');
+    },
+  };
 
   function browserStorage(): Storage {
     return opts.storage ?? globalThis.sessionStorage;
@@ -332,6 +422,7 @@ export function createConnectionClient(
     login,
     logout,
     getMetadata,
+    workspaces,
     subscribe,
   };
 }

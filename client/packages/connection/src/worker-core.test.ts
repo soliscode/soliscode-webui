@@ -14,6 +14,8 @@ import {
   SubscribeRejectSchema,
   type TokenRefresh,
   WelcomeSchema,
+  type WsPut,
+  WsResultSchema,
 } from '@soliscode/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
@@ -551,5 +553,81 @@ describe('worker reconnect + resume', () => {
       version: '1',
       definition: '{}',
     });
+  });
+
+  it('forwards a wsRequest and routes the WS_RESULT reply back by correlation', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+
+    send({
+      type: 'wsRequest',
+      correlation: 77,
+      op: 'put',
+      resource: 'workspace',
+      id: 'default',
+      name: 'Default',
+      document: '{"windows":[]}',
+    });
+    const request = socket()
+      .sent.map((b) => decodeProto(b))
+      .find((f) => f.type === MsgType.WS_PUT);
+    expect((request?.payload as WsPut | undefined)?.id).toBe('default');
+    expect((request?.payload as WsPut | undefined)?.document).toBe('{"windows":[]}');
+
+    // Server replies WS_RESULT with the worker-assigned WIRE correlation; the worker maps it back
+    // to the window's own correlation (77) and decodes the int64 fields to numbers.
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.WS_RESULT,
+        subId: 0,
+        correlation: request?.correlation ?? 0n,
+        payload: create(WsResultSchema, {
+          resource: 'workspace',
+          entries: [
+            {
+              id: 'default',
+              name: 'Default',
+              document: '{"windows":[]}',
+              revision: 3n,
+              modifiedMs: 42n,
+            },
+          ],
+        }),
+      })
+    );
+    const reply = posted.find(
+      (m) => typeof m === 'object' && m !== null && (m as { kind?: string }).kind === 'wsResult'
+    );
+    expect(reply).toMatchObject({
+      kind: 'wsResult',
+      correlation: 77,
+      resource: 'workspace',
+      entries: [{ id: 'default', revision: 3, modifiedMs: 42 }],
+    });
+  });
+
+  it('maps each WS op to its frame type with the right fields', () => {
+    const { send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+
+    const base = { correlation: 1, resource: 'workspace', name: '', document: '' };
+    send({ ...base, type: 'wsRequest', op: 'get', id: 'ws-a' });
+    send({ ...base, type: 'wsRequest', op: 'list', id: '' });
+    send({ ...base, type: 'wsRequest', op: 'delete', id: 'ws-b' });
+
+    const frames = socket().sent.map((b) => decodeProto(b));
+    expect(frames.find((f) => f.type === MsgType.WS_GET)).toBeDefined();
+    expect(frames.find((f) => f.type === MsgType.WS_LIST)).toBeDefined();
+    const del = frames.find((f) => f.type === MsgType.WS_DELETE);
+    expect((del?.payload as { id?: string } | undefined)?.id).toBe('ws-b');
   });
 });
