@@ -11,12 +11,18 @@
     "e2e": "playwright test"
   },
   "dependencies": {
+    "@soliscode/app-shell": "workspace:*",
     "@soliscode/components": "workspace:*",
-    "@soliscode/connection": "workspace:*"
+    "@soliscode/connection": "workspace:*",
+    "dockview": "^6.6.1",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7"
   },
   "devDependencies": {
     "@playwright/test": "^1.50.0",
     "@types/node": "^25.9.3",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
     "typescript": "^5.9.3",
     "vite": "^7.3.0"
   }

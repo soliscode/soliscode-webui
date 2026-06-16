@@ -16,7 +16,9 @@ export default defineConfig({
   projects: [{ name: 'chromium', use: { ...devices['Desktop Chrome'] } }],
   webServer: [
     {
-      command: `java -jar ${MONOLITH_JAR}`,
+      // The shipped default is fail-closed auth (doc 09); the dev profile enables accept-all so the
+      // harness has an authenticated session without an IdP (application-dev.yaml).
+      command: `java -jar ${MONOLITH_JAR} --spring.profiles.active=dev`,
       url: 'http://localhost:8080/',
       reuseExistingServer: !process.env.CI,
       timeout: 90_000,
