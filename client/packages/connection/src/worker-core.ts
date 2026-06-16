@@ -19,6 +19,7 @@ import {
   encodeProto,
   ErrorCode,
   HelloSchema,
+  MetadataGetSchema,
   MsgType,
   PingSchema,
   PROTOCOL_VERSION_MAJOR,
@@ -34,6 +35,7 @@ import {
   type Delta,
   type Error as SwpError,
   type FieldValue,
+  type Metadata,
   type Resumed,
   type Row,
   type SubscribeReject,
@@ -63,6 +65,8 @@ const REFRESH_SKEW_MS = 30_000;
 /** Reconnect backoff: 250ms, 500, 1000, … capped at 5s (doc 08 §resume; kill-and-resume < 1s, L9). */
 const RECONNECT_BASE_MS = 250;
 const RECONNECT_MAX_MS = 5_000;
+/** Drop a metadata routing entry if no METADATA arrives in this long (bounds the worker-side map). */
+const METADATA_REPLY_TIMEOUT_MS = 20_000;
 
 type SharedWorkerScope = {
   onconnect: ((event: MessageEvent) => void) | null;
@@ -97,6 +101,10 @@ export function runConnectionWorker(
   const allowedWsOrigins = options.allowedWsOrigins ?? [];
   const ports = new Set<MessagePort>();
   const subPorts = new Map<number, MessagePort>();
+  // Worker-assigned wire correlation → the requesting window + its own correlation. A worker-side
+  // id avoids cross-window collisions (two windows could generate the same client correlation).
+  const metadataPorts = new Map<number, { port: MessagePort; correlation: number }>();
+  let metadataSeq = 0;
   const pending: Array<{ port: MessagePort; request: PortRequest }> = [];
   let socket: WebSocket | undefined;
   let status: ConnStatus = { state: 'disconnected' };
@@ -141,11 +149,20 @@ export function runConnectionWorker(
   };
 
   const sendFrame = (type: MsgType, subId: number, payload: ReturnType<typeof create>): void => {
+    sendFrameCorr(type, subId, 0n, payload);
+  };
+
+  const sendFrameCorr = (
+    type: MsgType,
+    subId: number,
+    correlation: bigint,
+    payload: ReturnType<typeof create>
+  ): void => {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       return;
     }
     seq += 1n;
-    socket.send(encodeProto({ seq, type, subId, correlation: 0n, payload }));
+    socket.send(encodeProto({ seq, type, subId, correlation, payload }));
   };
 
   const sendPing = (): void => {
@@ -304,6 +321,7 @@ export function runConnectionWorker(
     lastSeqBySub.clear();
     subscriptions.clear();
     subPorts.clear();
+    metadataPorts.clear(); // abandon in-flight metadata requests (windows time out)
     pending.length = 0;
   };
 
@@ -392,6 +410,21 @@ export function runConnectionWorker(
           kind: 'tableStatus',
           subId: frame.subId,
           status: toSubStatus(tableStatus),
+        });
+        break;
+      }
+      case MsgType.METADATA: {
+        const md = frame.payload as Metadata | undefined;
+        const entry = metadataPorts.get(Number(frame.correlation));
+        metadataPorts.delete(Number(frame.correlation)); // one reply per request
+        entry?.port.postMessage({
+          kind: 'metadata',
+          correlation: entry.correlation, // the requesting window's own correlation
+          appId: md?.appId ?? '',
+          version: md?.version ?? '',
+          etag: md?.etag ?? '',
+          notModified: md?.notModified ?? false,
+          definition: md?.definition ?? '',
         });
         break;
       }
@@ -517,6 +550,22 @@ export function runConnectionWorker(
         subscriptions.delete(request.subId);
         lastSeqBySub.delete(request.subId);
         break;
+      case 'metadataGet': {
+        const wire = ++metadataSeq;
+        metadataPorts.set(wire, { port, correlation: request.correlation });
+        // Bound the worker-side map: drop the routing entry if no METADATA ever arrives (a live
+        // session that never replies). The reply path deletes it first; this is the backstop.
+        setTimeout(() => {
+          metadataPorts.delete(wire);
+        }, METADATA_REPLY_TIMEOUT_MS);
+        sendFrameCorr(
+          MsgType.METADATA_GET,
+          0,
+          BigInt(wire),
+          create(MetadataGetSchema, { appId: request.appId, etag: request.etag })
+        );
+        break;
+      }
       default:
         break;
     }

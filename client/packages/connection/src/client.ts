@@ -23,12 +23,24 @@ import type {
   ConnStatus,
   DecodedColumn,
   DecodedDelta,
+  MetadataMessage,
   PortRequest,
   SortSpec,
   SubMessage,
   SubscribeSpec,
   SubStatus,
 } from './status.js';
+
+/** The Application Definition fetched via {@link ConnectionClient.getMetadata} (doc 07/08). */
+export interface MetadataResult {
+  appId: string;
+  version: string;
+  etag: string;
+  /** True when the presented etag was current; {@link definition} is then empty. */
+  notModified: boolean;
+  /** The Application Definition JSON document (empty when notModified). */
+  definition: string;
+}
 
 export interface SubscribedInfo {
   schema: DecodedColumn[];
@@ -61,6 +73,8 @@ export interface ConnectionClient {
   login(): Promise<void>;
   /** Discards worker-held tokens (BYE) and redirects to RP-initiated IdP logout. */
   logout(): void;
+  /** Fetches an Application Definition (empty appId ⇒ this client's app); etag enables caching. */
+  getMetadata(appId?: string, etag?: string): Promise<MetadataResult>;
   subscribe(spec: SubscribeSpec): SubscriptionChannel;
 }
 
@@ -90,6 +104,8 @@ interface ChannelInternals {
 
 /** sessionStorage key holding the single-use PKCE verifier + CSRF state across the IdP redirect. */
 const PKCE_STORAGE_KEY = 'swp.oidc.pkce';
+/** A metadata fetch that gets no reply (e.g. the session ended) rejects after this, never hangs. */
+const METADATA_TIMEOUT_MS = 15_000;
 
 export function createConnectionClient(
   worker: SharedWorker,
@@ -105,9 +121,10 @@ export function createConnectionClient(
   const statusListeners = new Set<(s: ConnStatus) => void>();
   const authListeners = new Set<(a: AuthMessage) => void>();
   const channels = new Map<number, ChannelInternals>();
+  const pendingMetadata = new Map<number, (result: MetadataResult) => void>();
 
-  // v1: allocate sub ids client-side from a random base + counter, unique-enough across the few
-  // windows sharing one worker. Production allocates them worker-side (connection.md registry).
+  // v1: allocate sub ids + metadata correlations client-side from a random base + counter,
+  // unique-enough across the few windows sharing one worker.
   const idBase = Math.floor(Math.random() * 1_000_000) * 1000;
   let idCounter = 0;
 
@@ -116,13 +133,18 @@ export function createConnectionClient(
   };
 
   port.onmessage = (event: MessageEvent): void => {
-    const data = event.data as ConnStatus | SubMessage | AuthMessage;
+    const data = event.data as ConnStatus | SubMessage | AuthMessage | MetadataMessage;
     if ('kind' in data) {
       if (data.kind === 'auth') {
         currentAuth = data.state;
         for (const cb of authListeners) {
           cb(data);
         }
+        return;
+      }
+      if (data.kind === 'metadata') {
+        pendingMetadata.get(data.correlation)?.(data);
+        pendingMetadata.delete(data.correlation);
         return;
       }
       channels.get(data.subId)?.dispatch(data);
@@ -198,6 +220,20 @@ export function createConnectionClient(
       browserLocation().assign(oidc.postLogoutRedirectUri);
     }
   };
+
+  const getMetadata = (appId = '', etag = ''): Promise<MetadataResult> =>
+    new Promise<MetadataResult>((resolve, reject) => {
+      const correlation = idBase + ++idCounter;
+      const timer = setTimeout(() => {
+        pendingMetadata.delete(correlation);
+        reject(new Error('metadata request timed out'));
+      }, METADATA_TIMEOUT_MS);
+      pendingMetadata.set(correlation, (result) => {
+        clearTimeout(timer);
+        resolve(result);
+      });
+      send({ type: 'metadataGet', correlation, appId, etag });
+    });
 
   function browserStorage(): Storage {
     return opts.storage ?? globalThis.sessionStorage;
@@ -295,6 +331,7 @@ export function createConnectionClient(
     authState: () => currentAuth,
     login,
     logout,
+    getMetadata,
     subscribe,
   };
 }

@@ -1,9 +1,7 @@
 {
   "metadataVersion": "1.0",
   "app": { "id": "dev-harness", "version": "0.1.0", "title": "Dev Harness" },
-  "dataSources": [
-    { "id": "src.simulator", "plugin": "soliscode.simulator" }
-  ],
+  "dataSources": [{ "id": "src.simulator", "plugin": "soliscode.simulator" }],
   "tables": [
     {
       "id": "prices",
@@ -32,11 +30,15 @@
           { "ref": "bidSize" },
           { "ref": "askSize" }
         ],
-        "defaultSort": [ { "column": "symbol", "dir": "asc" } ]
+        "defaultSort": [{ "column": "symbol", "dir": "asc" }]
       }
     }
   ],
   "menus": [
-    { "id": "menu.main", "title": "Market", "items": [ { "type": "open-view", "view": "view.prices" } ] }
+    {
+      "id": "menu.main",
+      "title": "Market",
+      "items": [{ "type": "open-view", "view": "view.prices" }]
+    }
   ]
 }
