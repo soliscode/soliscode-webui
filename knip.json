@@ -9,7 +9,13 @@
       "project": ["src/**/*.{ts,tsx}", "!src/gen/**"]
     },
     "client/apps/*": {
-      "entry": ["src/main.ts", "src/*.worker.ts", "playwright.config.ts", "e2e/**/*.spec.ts"],
+      "entry": [
+        "src/main.ts",
+        "src/shell.tsx",
+        "src/*.worker.ts",
+        "playwright.config.ts",
+        "e2e/**/*.spec.ts"
+      ],
       "project": ["src/**/*.{ts,tsx}"]
     }
   }

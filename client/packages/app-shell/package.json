@@ -1,7 +1,7 @@
 {
   "name": "@soliscode/app-shell",
   "version": "0.1.0",
-  "description": "Application Definition interpreter + composition root (doc 05/12): turns the metadata document into the shell's typed view of menus, the view catalog, and tables. The React composition root + Dockview layout build on this.",
+  "description": "Application Definition interpreter + composition root (doc 05/12): turns the metadata document into the shell's typed view of menus + the view catalog, and renders the React app shell that opens views as Dockview panels hosting the data-plane components (SolisGrid).",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -20,9 +20,25 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
   },
+  "dependencies": {
+    "@soliscode/components": "workspace:*",
+    "@soliscode/connection": "workspace:*",
+    "@soliscode/layout": "workspace:*"
+  },
+  "peerDependencies": {
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
   "devDependencies": {
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.2",
     "@types/node": "^25.9.3",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
     "@vitest/coverage-v8": "^4.1.8",
+    "jsdom": "^29.1.1",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
     "typescript": "^5.9.3",
     "vite": "^7.3.0",
     "vitest": "^4.1.8"

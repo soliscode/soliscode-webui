@@ -38,12 +38,24 @@ importers:
 
   client/apps/dev-harness:
     dependencies:
+      '@soliscode/app-shell':
+        specifier: workspace:*
+        version: link:../../packages/app-shell
       '@soliscode/components':
         specifier: workspace:*
         version: link:../../packages/components
       '@soliscode/connection':
         specifier: workspace:*
         version: link:../../packages/connection
+      dockview:
+        specifier: ^6.6.1
+        version: 6.6.1(react@19.2.7)
+      react:
+        specifier: ^19.2.7
+        version: 19.2.7
+      react-dom:
+        specifier: ^19.2.7
+        version: 19.2.7(react@19.2.7)
     devDependencies:
       '@playwright/test':
         specifier: ^1.50.0
@@ -51,6 +63,12 @@ importers:
       '@types/node':
         specifier: ^25.9.3
         version: 25.9.3
+      '@types/react':
+        specifier: ^19.2.17
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.2.3(@types/react@19.2.17)
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
@@ -59,13 +77,44 @@ importers:
         version: 7.3.5(@types/node@25.9.3)(jiti@2.7.0)(yaml@2.9.0)
 
   client/packages/app-shell:
+    dependencies:
+      '@soliscode/components':
+        specifier: workspace:*
+        version: link:../components
+      '@soliscode/connection':
+        specifier: workspace:*
+        version: link:../connection
+      '@soliscode/layout':
+        specifier: workspace:*
+        version: link:../layout
     devDependencies:
+      '@testing-library/jest-dom':
+        specifier: ^6.9.1
+        version: 6.9.1
+      '@testing-library/react':
+        specifier: ^16.3.2
+        version: 16.3.2(@testing-library/dom@10.4.1)(@types/react-dom@19.2.3(@types/react@19.2.17))(@types/react@19.2.17)(react-dom@19.2.7(react@19.2.7))(react@19.2.7)
       '@types/node':
         specifier: ^25.9.3
         version: 25.9.3
+      '@types/react':
+        specifier: ^19.2.17
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.2.3(@types/react@19.2.17)
       '@vitest/coverage-v8':
         specifier: ^4.1.8
         version: 4.1.8(vitest@4.1.8)
+      jsdom:
+        specifier: ^29.1.1
+        version: 29.1.1
+      react:
+        specifier: ^19.2.7
+        version: 19.2.7
+      react-dom:
+        specifier: ^19.2.7
+        version: 19.2.7(react@19.2.7)
       typescript:
         specifier: ^5.9.3
         version: 5.9.3
