@@ -5,9 +5,14 @@
  * table view's panel hosts a vanilla SolisGrid wired to a live subscription; the high-rate data plane
  * never flows through React (doc 05). Opening a view that is already open focuses its panel.
  */
-import { LayoutHost, type LayoutController } from '@soliscode/layout';
+import {
+  LayoutHost,
+  type LayoutController,
+  type MountForContent,
+  type WorkspaceLayout,
+} from '@soliscode/layout';
 import type { ConnectionClient } from '@soliscode/connection';
-import { useCallback, useRef, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, type ReactElement } from 'react';
 
 import { MenuBar, ViewCatalog } from './chrome.js';
 import { viewCatalog, type AppModel, type ViewModel } from './interpreter.js';
@@ -33,6 +38,12 @@ function mountView(
   return () => {};
 }
 
+/** The single auto-saved workspace id for the MVP (named save / multiple workspaces are later). */
+const DEFAULT_WORKSPACE_ID = 'default';
+const DEFAULT_WORKSPACE_NAME = 'Default';
+/** Debounce autosave so a burst of layout changes (drag, multi-open) yields one WS_PUT. */
+const AUTOSAVE_DEBOUNCE_MS = 800;
+
 const SHELL_STYLE = {
   display: 'flex',
   flexDirection: 'column',
@@ -57,6 +68,16 @@ export function AppShell({ model, connection }: AppShellProps): ReactElement {
   // The chrome is clickable before Dockview's onReady wires the controller; queue views requested in
   // that window and flush them once it is ready, so an eager first click is never silently dropped.
   const pendingViewsRef = useRef<string[]>([]);
+  const saveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const offChangeRef = useRef<(() => void) | undefined>(undefined);
+  // True while restore() is replacing the dock tree, so its synchronous onChange events don't autosave
+  // the layout we're restoring back over itself.
+  const restoringRef = useRef(false);
+  // Set when the shell unmounts so a late workspaces.load() resolution can't touch a torn-down layout.
+  const disposedRef = useRef(false);
+  // The shell root, used to publish a "last saved revision" data attribute (a save signal for tests
+  // and a hook for a future save indicator).
+  const rootRef = useRef<HTMLDivElement>(null);
 
   const openWith = useCallback(
     (controller: LayoutController, viewId: string): void => {
@@ -74,16 +95,95 @@ export function AppShell({ model, connection }: AppShellProps): ReactElement {
     [model, connection]
   );
 
+  // Rebuilds a restored panel's content from its persisted content id (= a view id), reusing the same
+  // mount path as opening a view. A content id with no matching view resolves to undefined, so the
+  // layout's restore renders that panel empty rather than failing.
+  const resolveMount = useCallback<MountForContent>(
+    (contentId) => {
+      const view = model.views.get(contentId);
+      return view ? (container) => mountView(container, view, connection) : undefined;
+    },
+    [model, connection]
+  );
+
+  const saveWorkspace = useCallback((): void => {
+    const controller = controllerRef.current;
+    if (!controller) {
+      return;
+    }
+    const document = JSON.stringify(controller.serialize());
+    void connection.workspaces
+      .save(DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, document)
+      .then((stored) => {
+        // Publish the saved revision as a data attribute — a deterministic signal that a save reached
+        // the server (used by the e2e; a hook for a future save indicator). Skip if rejected/unmounted.
+        if (stored && !disposedRef.current && rootRef.current) {
+          rootRef.current.dataset.workspaceSavedRevision = String(stored.revision);
+        }
+      });
+  }, [connection]);
+
+  const scheduleSave = useCallback((): void => {
+    // Don't autosave the layout we're in the middle of restoring back over itself.
+    if (restoringRef.current) {
+      return;
+    }
+    if (saveTimerRef.current !== undefined) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(saveWorkspace, AUTOSAVE_DEBOUNCE_MS);
+  }, [saveWorkspace]);
+
   const handleLayoutReady = useCallback(
     (controller: LayoutController): void => {
       controllerRef.current = controller;
+      // Wire autosave FIRST so no layout change is missed — including the pending views flushed just
+      // below and any view the user opens while the saved workspace is still loading. The restore
+      // itself is excluded via restoringRef so it isn't immediately saved back over itself.
+      offChangeRef.current = controller.onChange(scheduleSave);
+
       const queued = pendingViewsRef.current;
       pendingViewsRef.current = [];
       for (const viewId of queued) {
         openWith(controller, viewId);
       }
+
+      // Restore the saved workspace unless the user already opened something (the click window above
+      // or while the WS_GET is in flight). A corrupt/incompatible document is caught and the shell
+      // starts fresh (restore leaves the live layout untouched on a malformed snapshot).
+      void connection.workspaces.load(DEFAULT_WORKSPACE_ID).then(
+        (entry) => {
+          if (disposedRef.current || !entry || !entry.document || !controller.isEmpty()) {
+            return;
+          }
+          restoringRef.current = true;
+          try {
+            controller.restore(JSON.parse(entry.document) as WorkspaceLayout, resolveMount);
+          } catch {
+            // Corrupt or incompatible saved layout — ignore it and start with an empty workspace.
+          } finally {
+            restoringRef.current = false;
+          }
+        },
+        () => {
+          // The load failed (e.g. session ended); autosave is already wired for later changes.
+        }
+      );
     },
-    [openWith]
+    [openWith, connection, resolveMount, scheduleSave]
+  );
+
+  // Tear down on unmount (e.g. logout): mark disposed (so a late load() bails), clear the autosave
+  // timer, and drop the change subscription.
+  useEffect(
+    () => () => {
+      disposedRef.current = true;
+      if (saveTimerRef.current !== undefined) {
+        clearTimeout(saveTimerRef.current);
+      }
+      offChangeRef.current?.();
+    },
+    []
   );
 
   const openView = useCallback(
@@ -104,7 +204,7 @@ export function AppShell({ model, connection }: AppShellProps): ReactElement {
   );
 
   return (
-    <div className="sc-app-shell" style={SHELL_STYLE}>
+    <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
       <MenuBar menus={model.menus} viewTitle={viewTitle} onOpenView={openView} />
       <div className="sc-app-body" style={BODY_STYLE}>
         <ViewCatalog views={viewCatalog(model)} onOpenView={openView} />
