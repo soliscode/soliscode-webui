@@ -1,0 +1,353 @@
+package com.soliscode.webui.metadata;
+
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.regex.Pattern;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+/**
+ * Validates an Application Definition (doc 07) at publish time, returning every precise
+ * {@link MetadataError} (empty ⇒ valid). It checks structure (required fields, id format, allowed
+ * enums/types), references (a view's table, a table's source, pipeline inputs, menu views, …
+ * resolve to a declared id), uniqueness of ids, and that the virtual-table dependency graph is
+ * acyclic. Expression (CEL) type-checking against column types arrives with the virtual-table
+ * engine (M4); this validates the references those expressions live among.
+ */
+public final class MetadataValidator {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+    private static final Pattern ID = Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
+    private static final Set<String> COLUMN_TYPES =
+            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "bytes", "enum");
+    private static final Set<String> PARAM_TYPES =
+            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum");
+    private static final Set<String> PANEL_TYPES =
+            Set.of("table", "chart", "form", "editor", "composite", "custom");
+    private static final Set<String> PIPELINE_OPS =
+            Set.of("filter", "project", "derive", "join", "aggregate");
+
+    public List<MetadataError> validate(final String json) {
+        final JsonNode root;
+        try {
+            root = MAPPER.readTree(json);
+        } catch (final JsonProcessingException e) {
+            return List.of(new MetadataError("/", "not valid JSON: " + e.getOriginalMessage()));
+        }
+        if (root == null || !root.isObject()) {
+            return List.of(new MetadataError("/", "root must be a JSON object"));
+        }
+        return new Context(root).validate();
+    }
+
+    /** Per-document validation state: collected ids (for reference + uniqueness checks) + errors. */
+    private static final class Context {
+
+        private final JsonNode root;
+        private final List<MetadataError> errors = new ArrayList<>();
+        private final Set<String> dataSourceIds = new HashSet<>();
+        private final Set<String> tableIds = new HashSet<>();
+        private final Set<String> viewIds = new HashSet<>();
+        private final Set<String> commandIds = new HashSet<>();
+        private final Set<String> allIds = new HashSet<>();
+        private final Map<String, JsonNode> virtualTables = new LinkedHashMap<>();
+
+        private Context(final JsonNode document) {
+            this.root = document;
+        }
+
+        private List<MetadataError> validate() {
+            requireString("/metadataVersion", root.path("metadataVersion"));
+            validateApp();
+            collectIds();
+            validateDataSources();
+            validateTables();
+            validateViews();
+            validateCommands();
+            validateMenus();
+            detectVirtualTableCycles();
+            return List.copyOf(errors);
+        }
+
+        private void validateApp() {
+            final JsonNode app = root.path("app");
+            if (!app.isObject()) {
+                err("/app", "required object is missing");
+                return;
+            }
+            requireId("/app/id", app.path("id"));
+            requireString("/app/version", app.path("version"));
+            requireRoles("/app", app);
+        }
+
+        /** First pass: register every entity id (uniqueness across the document, ref targets). */
+        private void collectIds() {
+            collect("dataSources", dataSourceIds);
+            collect("tables", tableIds);
+            collect("views", viewIds);
+            collect("commands", commandIds);
+            collect("menus", new HashSet<>()); // menus get ids too (uniqueness), but aren't ref targets
+        }
+
+        private void collect(final String section, final Set<String> into) {
+            final JsonNode array = root.path(section);
+            if (!array.isArray()) {
+                return;
+            }
+            for (int i = 0; i < array.size(); i++) {
+                final String id = array.get(i).path("id").asText("");
+                if (id.isEmpty()) {
+                    continue; // missing id reported by the per-section structural check
+                }
+                if (!allIds.add(id)) {
+                    err("/" + section + "/" + i + "/id", "duplicate id: " + id);
+                } else {
+                    into.add(id);
+                }
+            }
+        }
+
+        private void validateDataSources() {
+            forEach("dataSources", (i, node, base) -> {
+                requireId(base + "/id", node.path("id"));
+                requireString(base + "/plugin", node.path("plugin"));
+            });
+        }
+
+        private void validateTables() {
+            forEach("tables", (i, node, base) -> {
+                requireId(base + "/id", node.path("id"));
+                final String type = node.path("type").asText("");
+                requireRoles(base, node);
+                if ("source".equals(type)) {
+                    validateSourceTable(node, base);
+                } else if ("virtual".equals(type)) {
+                    validateVirtualTable(node, base);
+                } else {
+                    err(base + "/type", "table type must be 'source' or 'virtual'");
+                }
+            });
+        }
+
+        private void validateSourceTable(final JsonNode node, final String base) {
+            final String source = node.path("source").asText("");
+            if (source.isEmpty()) {
+                err(base + "/source", "source table requires a 'source'");
+            } else if (!dataSourceIds.contains(source)) {
+                err(base + "/source", "unknown data source: " + source);
+            }
+            final JsonNode columns = node.path("columns");
+            if (!columns.isArray() || columns.isEmpty()) {
+                err(base + "/columns", "source table requires a non-empty 'columns'");
+                return;
+            }
+            for (int j = 0; j < columns.size(); j++) {
+                final JsonNode col = columns.get(j);
+                requireId(base + "/columns/" + j + "/id", col.path("id"));
+                final String ctype = col.path("type").asText("");
+                if (!COLUMN_TYPES.contains(ctype)) {
+                    err(base + "/columns/" + j + "/type", "unknown column type: " + ctype);
+                }
+            }
+        }
+
+        private void validateVirtualTable(final JsonNode node, final String base) {
+            final JsonNode pipeline = node.path("pipeline");
+            if (!pipeline.isArray() || pipeline.isEmpty()) {
+                err(base + "/pipeline", "virtual table requires a non-empty 'pipeline'");
+                return;
+            }
+            virtualTables.put(node.path("id").asText(""), node);
+            for (int j = 0; j < pipeline.size(); j++) {
+                final JsonNode op = pipeline.get(j);
+                final String opName = op.path("op").asText("");
+                if (!PIPELINE_OPS.contains(opName)) {
+                    err(base + "/pipeline/" + j + "/op", "unknown pipeline op: " + opName);
+                }
+                for (final String refField : List.of("input", "right")) {
+                    final String ref = op.path(refField).asText("");
+                    if (!ref.isEmpty() && !tableIds.contains(ref)) {
+                        err(base + "/pipeline/" + j + "/" + refField, "unknown table: " + ref);
+                    }
+                }
+            }
+        }
+
+        private void validateViews() {
+            forEach("views", (i, node, base) -> {
+                requireId(base + "/id", node.path("id"));
+                requireString(base + "/title", node.path("title"));
+                requireRoles(base, node);
+                final String panelType = node.path("panelType").asText("");
+                if (!PANEL_TYPES.contains(panelType)) {
+                    err(base + "/panelType", "unknown panelType: " + panelType);
+                }
+                if ("table".equals(panelType)) {
+                    final String table = node.path("table").asText("");
+                    if (table.isEmpty()) {
+                        err(base + "/table", "a table view requires a 'table'");
+                    } else if (!tableIds.contains(table)) {
+                        err(base + "/table", "unknown table: " + table);
+                    }
+                }
+                final String command = node.path("config").path("command").asText("");
+                if (!command.isEmpty() && !commandIds.contains(command)) {
+                    err(base + "/config/command", "unknown command: " + command);
+                }
+            });
+        }
+
+        private void validateCommands() {
+            forEach("commands", (i, node, base) -> {
+                requireId(base + "/id", node.path("id"));
+                requireString(base + "/title", node.path("title"));
+                requireString(base + "/source", node.path("source"));
+                requireRoles(base, node);
+                if (!node.path("timeoutMs").isInt() && !node.path("timeoutMs").isLong()) {
+                    err(base + "/timeoutMs", "command requires an integer 'timeoutMs'");
+                }
+                // R12 / forms.md T10: every command needs failover guidance for COMMAND_TIMEOUT.
+                if (node.path("unknownOutcomeGuidance").asText("").isBlank()) {
+                    err(base + "/unknownOutcomeGuidance", "command requires 'unknownOutcomeGuidance'");
+                }
+                final JsonNode params = node.path("params");
+                if (params.isArray()) {
+                    for (int j = 0; j < params.size(); j++) {
+                        requireId(base + "/params/" + j + "/id", params.get(j).path("id"));
+                        final String ptype = params.get(j).path("type").asText("");
+                        if (!PARAM_TYPES.contains(ptype)) {
+                            err(base + "/params/" + j + "/type", "unknown param type: " + ptype);
+                        }
+                    }
+                }
+            });
+        }
+
+        private void validateMenus() {
+            forEach("menus", (i, node, base) -> {
+                requireId(base + "/id", node.path("id"));
+                final JsonNode items = node.path("items");
+                if (!items.isArray()) {
+                    return;
+                }
+                for (int j = 0; j < items.size(); j++) {
+                    final JsonNode item = items.get(j);
+                    if ("open-view".equals(item.path("type").asText(""))) {
+                        final String view = item.path("view").asText("");
+                        if (view.isEmpty()) {
+                            err(base + "/items/" + j + "/view", "open-view requires a 'view'");
+                        } else if (!viewIds.contains(view)) {
+                            err(base + "/items/" + j + "/view", "unknown view: " + view);
+                        }
+                    }
+                }
+            });
+        }
+
+        /** A virtual table referencing (transitively) itself is rejected (doc 07: cycles rejected). */
+        private void detectVirtualTableCycles() {
+            final Set<String> visiting = new HashSet<>();
+            final Set<String> done = new HashSet<>();
+            for (final String id : virtualTables.keySet()) {
+                if (hasCycle(id, visiting, done)) {
+                    err("/tables", "cycle in virtual table dependencies involving: " + id);
+                    return; // one report is enough; the graph is malformed
+                }
+            }
+        }
+
+        private boolean hasCycle(final String id, final Set<String> visiting, final Set<String> done) {
+            if (done.contains(id)) {
+                return false;
+            }
+            if (!visiting.add(id)) {
+                return true; // back-edge
+            }
+            for (final String dep : virtualDeps(id)) {
+                if (hasCycle(dep, visiting, done)) {
+                    return true;
+                }
+            }
+            visiting.remove(id);
+            done.add(id);
+            return false;
+        }
+
+        /** Virtual tables this one depends on (pipeline input/right refs that are themselves virtual). */
+        private Set<String> virtualDeps(final String id) {
+            final Set<String> deps = new HashSet<>();
+            final JsonNode pipeline = virtualTables.getOrDefault(id, MAPPER.nullNode()).path("pipeline");
+            if (pipeline.isArray()) {
+                for (final JsonNode op : pipeline) {
+                    for (final String refField : List.of("input", "right")) {
+                        final String ref = op.path(refField).asText("");
+                        if (virtualTables.containsKey(ref)) {
+                            deps.add(ref);
+                        }
+                    }
+                }
+            }
+            return deps;
+        }
+
+        private void forEach(final String section, final SectionCheck check) {
+            final JsonNode array = root.path(section);
+            if (array.isMissingNode() || array.isNull()) {
+                return;
+            }
+            if (!array.isArray()) {
+                err("/" + section, "must be an array");
+                return;
+            }
+            for (int i = 0; i < array.size(); i++) {
+                check.check(i, array.get(i), "/" + section + "/" + i);
+            }
+        }
+
+        private void requireString(final String path, final JsonNode node) {
+            if (!node.isTextual() || node.asText().isBlank()) {
+                err(path, "required non-empty string is missing");
+            }
+        }
+
+        private void requireId(final String path, final JsonNode node) {
+            final String id = node.asText("");
+            if (id.isEmpty()) {
+                err(path, "required id is missing");
+            } else if (!ID.matcher(id).matches()) {
+                err(path, "id is not a valid namespaced identifier: " + id);
+            }
+        }
+
+        private void requireRoles(final String base, final JsonNode node) {
+            final JsonNode roles = node.path("requiredRoles");
+            if (roles.isMissingNode() || roles.isNull()) {
+                return;
+            }
+            if (!roles.isArray()) {
+                err(base + "/requiredRoles", "requiredRoles must be an array of role strings");
+                return;
+            }
+            for (int i = 0; i < roles.size(); i++) {
+                if (!roles.get(i).isTextual()) {
+                    err(base + "/requiredRoles/" + i, "role must be a string");
+                }
+            }
+        }
+
+        private void err(final String path, final String message) {
+            errors.add(new MetadataError(path, message));
+        }
+    }
+
+    @FunctionalInterface
+    private interface SectionCheck {
+        void check(int index, JsonNode node, String basePath);
+    }
+}
