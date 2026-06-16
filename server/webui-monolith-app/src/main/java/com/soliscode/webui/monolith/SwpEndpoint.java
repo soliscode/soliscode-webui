@@ -2,6 +2,7 @@ package com.soliscode.webui.monolith;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
 import jakarta.websocket.CloseReason;
@@ -16,12 +17,15 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.protobuf.Message;
+import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.Error;
 import com.soliscode.webui.protocol.v1.ErrorCode;
 import com.soliscode.webui.protocol.v1.Hello;
+import com.soliscode.webui.protocol.v1.Metadata;
+import com.soliscode.webui.protocol.v1.MetadataGet;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.Pong;
@@ -62,8 +66,10 @@ public final class SwpEndpoint {
     private AuthService auth;
     private SessionManager sessions;
     private SessionLimits limits;
+    private MetadataService metadata;
     private AuthPrincipal principal;
     private ResumableSession session;
+    private String clientApp = "";
     private boolean handshaken;
 
     @OnOpen
@@ -73,6 +79,7 @@ public final class SwpEndpoint {
         this.auth = AuthService.instance();
         this.sessions = SessionManager.instance();
         this.limits = SessionLimits.instance();
+        this.metadata = MetadataService.instance(); // may be null briefly at startup — handled lazily
         if (backend == null || auth == null || sessions == null || limits == null) {
             // Startup/shutdown window: a required service is not available yet.
             close(newSocket, CLOSE_PROTOCOL, "service unavailable");
@@ -124,6 +131,7 @@ public final class SwpEndpoint {
                 }
             }
             case MSG_TYPE_UNSUBSCRIBE -> session.runIfCurrent(src, () -> session.onUnsubscribe(frame.subId()));
+            case MSG_TYPE_METADATA_GET -> onMetadataGet(frame);
             case MSG_TYPE_HELLO -> log.debug("SWP duplicate HELLO ignored");
             default -> log.debug("SWP ignoring {}", frame.type());
         }
@@ -141,6 +149,7 @@ public final class SwpEndpoint {
             close(src, CLOSE_PROTOCOL, "unsupported protocol version");
             return;
         }
+        this.clientApp = hello.getClient().getApp();
         try {
             this.principal = auth.authenticate(hello.getToken());
         } catch (final TokenValidationException e) {
@@ -189,6 +198,26 @@ public final class SwpEndpoint {
         // Update the live session's RBAC roles only while this socket still owns it (atomic wrt a
         // reconnect rebind) — a stale socket must not overwrite a resumed session's role cache.
         session.runIfCurrent(src, () -> session.updateRoles(refreshed.roles()));
+    }
+
+    /** METADATA_GET → METADATA (doc 08): the active Application Definition, ETag-cached. */
+    private void onMetadataGet(final SwpFrame frame) {
+        final MetadataGet get = frame.payload() instanceof final MetadataGet g
+                ? g : MetadataGet.getDefaultInstance();
+        final String appId = get.getAppId().isBlank() ? clientApp : get.getAppId();
+        final Metadata.Builder reply = Metadata.newBuilder().setAppId(appId);
+        final Optional<AppDefinition> definition =
+                metadata == null ? Optional.empty() : metadata.active(appId);
+        if (definition.isPresent()) {
+            final AppDefinition def = definition.get();
+            reply.setVersion(def.version()).setEtag(def.etag());
+            if (get.getEtag().equals(def.etag())) {
+                reply.setNotModified(true); // client cache is current — omit the body
+            } else {
+                reply.setDefinition(def.json());
+            }
+        }
+        session.send(0, MsgType.MSG_TYPE_METADATA, frame.correlation(), reply.build());
     }
 
     private void onBye(final Session src) {

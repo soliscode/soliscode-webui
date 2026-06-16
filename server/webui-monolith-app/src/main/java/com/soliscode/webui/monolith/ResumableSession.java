@@ -247,9 +247,14 @@ final class ResumableSession {
 
     /** Sends a control frame on this session's seq/buffer/socket (PONG/ERROR/etc.). */
     void send(final int subId, final MsgType type, final Message payload) {
+        send(subId, type, 0L, payload);
+    }
+
+    /** Sends a frame echoing {@code correlation} (request/response, e.g. METADATA_GET → METADATA). */
+    void send(final int subId, final MsgType type, final long correlation, final Message payload) {
         synchronized (sendLock) {
             final long s = seq.incrementAndGet();
-            final byte[] bytes = codec.encodeProto(new SwpFrame(s, type, subId, 0, payload));
+            final byte[] bytes = codec.encodeProto(new SwpFrame(s, type, subId, correlation, payload));
             resumeBuffer.append(new SentFrame(s, subId, bytes));
             writeBytes(bytes);
         }
