@@ -6,10 +6,11 @@
 /** Protocol version negotiated in HELLO (`major.minor`, ADR-0015).
  *  1.1: subscription message group (M1.7). 1.2: TOKEN_REFRESH/BYE + auth error codes (M2.9).
  *  1.3: HELLO.resume + RESUMED (M2.10). 1.4: METADATA_GET/METADATA (M3.12).
- *  1.5: WS_GET/WS_PUT/WS_LIST/WS_DELETE/WS_RESULT — owner-scoped resource CRUD (M3.13). All additive. */
-export const PROTOCOL_VERSION = '1.5';
+ *  1.5: WS_GET/WS_PUT/WS_LIST/WS_DELETE/WS_RESULT — owner-scoped resource CRUD (M3.13).
+ *  1.6: METADATA_UPDATE — live metadata adoption (M3.14). All additive. */
+export const PROTOCOL_VERSION = '1.6';
 export const PROTOCOL_VERSION_MAJOR = 1;
-export const PROTOCOL_VERSION_MINOR = 5;
+export const PROTOCOL_VERSION_MINOR = 6;
 
 /** WebSocket subprotocol tokens (doc 08 §Transport and negotiation). */
 export const SUBPROTOCOL_PROTO = 'swp.v1.proto';
