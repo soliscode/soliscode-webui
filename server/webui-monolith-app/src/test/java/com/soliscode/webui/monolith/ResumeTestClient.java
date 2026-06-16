@@ -19,7 +19,9 @@ import jakarta.websocket.Session;
 
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.ClientInfo;
 import com.soliscode.webui.protocol.v1.Hello;
+import com.soliscode.webui.protocol.v1.MetadataGet;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.ProtocolVersion;
 import com.soliscode.webui.protocol.v1.Resume;
@@ -86,11 +88,18 @@ final class ResumeTestClient extends Endpoint {
     /** Sends HELLO with an explicit access token (for RBAC/auth tests). */
     void hello(final String token, final Resume resume) throws Exception {
         final Hello.Builder hello = Hello.newBuilder().setToken(token)
-                .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(3));
+                .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(3))
+                .setClient(ClientInfo.newBuilder().setApp("dev-harness").setVer("test"));
         if (resume != null) {
             hello.setResume(resume);
         }
         send(SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, hello.build()));
+    }
+
+    /** Requests metadata for an app (empty appId ⇒ the HELLO app); etag enables not-modified. */
+    void metadataGet(final String appId, final String etag, final long correlation) throws Exception {
+        send(new SwpFrame(9, MsgType.MSG_TYPE_METADATA_GET, 0, correlation,
+                MetadataGet.newBuilder().setAppId(appId).setEtag(etag).build()));
     }
 
     void subscribe(final int subId) throws Exception {
