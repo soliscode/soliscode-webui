@@ -81,7 +81,10 @@ interface SavedWorkspace {
 }
 
 /** A fake ConnectionClient that records subscribe specs + workspace ops and drives SUBSCRIBED. */
-function makeConnection(savedDocument?: string): {
+function makeConnection(
+  savedDocument?: string,
+  deferMetadata = false
+): {
   client: ConnectionClient;
   subscribeSpecs: SubscribeSpec[];
   emitSubscribed: (info: SubscribedInfo) => void;
@@ -91,13 +94,25 @@ function makeConnection(savedDocument?: string): {
   setDefinition: (json: string) => void;
   /** Fires onMetadataUpdate listeners (a server push). */
   emitMetadataUpdate: () => void;
+  /** Deferred mode: resolve the nth pending getMetadata with a definition (out-of-order tests). */
+  resolveMetadataAt: (index: number, json: string) => void;
+  pendingMetadata: () => number;
 } {
   const subscribeSpecs: SubscribeSpec[] = [];
   const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
   const metadataUpdateCbs = new Set<(update: MetadataUpdateMessage) => void>();
+  const metadataResolvers: ((definition: string) => void)[] = [];
   const saves: SavedWorkspace[] = [];
   let loads = 0;
   let definition = '';
+
+  const metadataResult = (def: string) => ({
+    appId: 'dev-harness',
+    version: '',
+    etag: '',
+    notModified: def === '',
+    definition: def,
+  });
 
   const client: ConnectionClient = {
     onStatus: () => () => {},
@@ -107,13 +122,13 @@ function makeConnection(savedDocument?: string): {
     login: () => Promise.resolve(),
     logout: () => {},
     getMetadata: () =>
-      Promise.resolve({
-        appId: 'dev-harness',
-        version: '',
-        etag: '',
-        notModified: definition === '',
-        definition,
-      }),
+      deferMetadata
+        ? new Promise((resolve) => {
+            metadataResolvers.push((def) => {
+              resolve(metadataResult(def));
+            });
+          })
+        : Promise.resolve(metadataResult(definition)),
     onMetadataUpdate: (cb) => {
       metadataUpdateCbs.add(cb);
       return () => metadataUpdateCbs.delete(cb);
@@ -176,6 +191,10 @@ function makeConnection(savedDocument?: string): {
         cb(update);
       }
     },
+    resolveMetadataAt: (index, json) => {
+      metadataResolvers[index]?.(json);
+    },
+    pendingMetadata: () => metadataResolvers.length,
   };
 }
 
@@ -268,6 +287,31 @@ describe('AppShell', () => {
     });
     // The existing view is still present.
     expect(screen.getAllByRole('button', { name: 'Prices' }).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('ignores a stale (out-of-order) metadata refresh response', async () => {
+    const conn = makeConnection(undefined, true); // deferred getMetadata
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+
+    // Two updates → two overlapping refreshes (gen1, gen2).
+    conn.emitMetadataUpdate();
+    conn.emitMetadataUpdate();
+    await waitFor(() => {
+      expect(conn.pendingMetadata()).toBe(2);
+    });
+
+    // The latest refresh (gen2) resolves first with v2 (adds Top Movers) → applied.
+    conn.resolveMetadataAt(1, METADATA_V2);
+    await waitFor(() => {
+      expect(screen.getAllByRole('button', { name: 'Top Movers' }).length).toBeGreaterThanOrEqual(
+        2
+      );
+    });
+
+    // The stale earlier refresh (gen1) resolves later with the baseline → must be IGNORED.
+    conn.resolveMetadataAt(0, METADATA);
+    await flushMicrotasks();
+    expect(screen.getAllByRole('button', { name: 'Top Movers' }).length).toBeGreaterThanOrEqual(2);
   });
 
   it('autosaves the layout after a view is opened, and restores it on a fresh shell', async () => {

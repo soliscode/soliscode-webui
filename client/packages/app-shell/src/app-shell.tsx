@@ -212,11 +212,17 @@ export function AppShell({ model: initialModel, connection }: AppShellProps): Re
   // getMetadata is sent with no etag so the server returns the new definition, never not_modified.
   useEffect(() => {
     let active = true;
+    // Issue-generation gate: refreshes can overlap (a reconnect and an update push), and getMetadata
+    // returns the active version at the time the server handles it, so the latest-issued request
+    // reflects the newest state. Apply only its response — an earlier one resolving later must not
+    // overwrite a newer model.
+    let latest = 0;
     const refresh = (): void => {
+      const generation = ++latest;
       void connection
         .getMetadata()
         .then((result) => {
-          if (active && result.definition) {
+          if (active && generation === latest && result.definition) {
             setModel(interpret(result.definition));
           }
         })
