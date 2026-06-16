@@ -65,6 +65,8 @@ const REFRESH_SKEW_MS = 30_000;
 /** Reconnect backoff: 250ms, 500, 1000, … capped at 5s (doc 08 §resume; kill-and-resume < 1s, L9). */
 const RECONNECT_BASE_MS = 250;
 const RECONNECT_MAX_MS = 5_000;
+/** Drop a metadata routing entry if no METADATA arrives in this long (bounds the worker-side map). */
+const METADATA_REPLY_TIMEOUT_MS = 20_000;
 
 type SharedWorkerScope = {
   onconnect: ((event: MessageEvent) => void) | null;
@@ -551,6 +553,11 @@ export function runConnectionWorker(
       case 'metadataGet': {
         const wire = ++metadataSeq;
         metadataPorts.set(wire, { port, correlation: request.correlation });
+        // Bound the worker-side map: drop the routing entry if no METADATA ever arrives (a live
+        // session that never replies). The reply path deletes it first; this is the backstop.
+        setTimeout(() => {
+          metadataPorts.delete(wire);
+        }, METADATA_REPLY_TIMEOUT_MS);
         sendFrameCorr(
           MsgType.METADATA_GET,
           0,
