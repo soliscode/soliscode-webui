@@ -15,7 +15,12 @@ import {
   type LayoutController,
   type LayoutControllerHandle,
 } from './layout-controller.js';
-import { MountedPanel } from './mounted-panel.js';
+import {
+  MountedPanel,
+  MountResolverContext,
+  type MountResolver,
+  type PanelMount,
+} from './mounted-panel.js';
 
 export interface LayoutHostProps {
   /** Receives the {@link LayoutController} once the dock tree is ready (panel open/close, serialize). */
@@ -32,10 +37,15 @@ const COMPONENTS: Record<string, FunctionComponent<IDockviewPanelProps>> = {
 
 export function LayoutHost({ onReady, className }: LayoutHostProps): ReactElement {
   const controllerRef = useRef<LayoutControllerHandle | undefined>(undefined);
+  // The live mount closures keyed by panel id. Owned here (stable across renders), written by the
+  // controller's openPanel, and read by each MountedPanel through MountResolverContext — so the
+  // closures never ride in Dockview's serializable panel params.
+  const mountsRef = useRef<Map<string, PanelMount>>(new Map());
+  const resolveMount = useCallback<MountResolver>((id) => mountsRef.current.get(id), []);
 
   const handleReady = useCallback(
     (event: DockviewReadyEvent): void => {
-      const controller = createLayoutController(event.api);
+      const controller = createLayoutController(event.api, mountsRef.current);
       controllerRef.current = controller;
       onReady?.(controller);
     },
@@ -51,10 +61,12 @@ export function LayoutHost({ onReady, className }: LayoutHostProps): ReactElemen
   );
 
   return (
-    <DockviewReact
-      className={className ?? 'sc-layout-host'}
-      onReady={handleReady}
-      components={COMPONENTS}
-    />
+    <MountResolverContext.Provider value={resolveMount}>
+      <DockviewReact
+        className={className ?? 'sc-layout-host'}
+        onReady={handleReady}
+        components={COMPONENTS}
+      />
+    </MountResolverContext.Provider>
   );
 }

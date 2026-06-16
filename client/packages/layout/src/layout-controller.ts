@@ -13,7 +13,7 @@
  */
 import type { DockviewApi, IDockviewPanel } from 'dockview';
 
-import type { MountedPanelParams } from './mounted-panel.js';
+import type { MountedPanelParams, PanelMount } from './mounted-panel.js';
 import { PanelRegistry, type PanelSpec } from './panel-registry.js';
 
 /** A request to open a panel hosting imperative content. Re-opening an existing id focuses it. */
@@ -25,7 +25,7 @@ export interface OpenPanelSpec {
   /** Identifies the hosted content (e.g. a view id); defaults to {@link id}. */
   contentId?: string;
   /** Paints the panel's imperative content into the container; returns a disposer run on close/move. */
-  mount: (container: HTMLElement) => () => void;
+  mount: PanelMount;
 }
 
 export interface LayoutController {
@@ -60,8 +60,15 @@ export const MOUNTED_COMPONENT = 'mounted';
  * {@link LayoutHost} constructs one (from its `onReady` event) and hands the controller, not the api,
  * to consumers. Subscribes to Dockview's panel lifecycle to keep the {@link PanelRegistry} in sync;
  * {@link LayoutControllerHandle.dispose} detaches those subscriptions.
+ *
+ * `mounts` is the registry of live mount closures keyed by panel id, owned by {@link LayoutHost} and
+ * read back by {@link MountedPanel} through context. Closures live here — never in Dockview params —
+ * so the params Dockview serializes stay JSON-safe (Codex review, !26).
  */
-export function createLayoutController(api: DockviewApi): LayoutControllerHandle {
+export function createLayoutController(
+  api: DockviewApi,
+  mounts: Map<string, PanelMount>
+): LayoutControllerHandle {
   const registry = new PanelRegistry();
 
   const toSpec = (panel: IDockviewPanel): PanelSpec => {
@@ -81,6 +88,8 @@ export function createLayoutController(api: DockviewApi): LayoutControllerHandle
     }),
     api.onDidRemovePanel((panel) => {
       registry.close(panel.id);
+      // Drop the panel's mount closure (gone for good — Dockview fires this on close, not on move).
+      mounts.delete(panel.id);
     }),
     api.onDidActivePanelChange((panel) => {
       if (panel) {
@@ -96,10 +105,10 @@ export function createLayoutController(api: DockviewApi): LayoutControllerHandle
         existing.api.setActive();
         return false;
       }
-      const params: MountedPanelParams = {
-        mount: spec.mount,
-        contentId: spec.contentId ?? spec.id,
-      };
+      // Register the live closure before adding the panel: addPanel renders MountedPanel, whose mount
+      // effect resolves the closure by panel id from this same map.
+      mounts.set(spec.id, spec.mount);
+      const params: MountedPanelParams = { contentId: spec.contentId ?? spec.id };
       api.addPanel<MountedPanelParams>({
         id: spec.id,
         component: MOUNTED_COMPONENT,
