@@ -7,6 +7,7 @@ import {
   type Hello,
   type MetadataGet,
   MetadataSchema,
+  MetadataUpdateSchema,
   MsgType,
   ResumedSchema,
   ResumeVerdict,
@@ -578,6 +579,34 @@ describe('worker reconnect + resume', () => {
       correlation: 99,
       version: '1',
       definition: '{}',
+    });
+  });
+
+  it('fans a server METADATA_UPDATE push out to the window', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+
+    socket().emit(
+      serverFrame(
+        2,
+        MsgType.METADATA_UPDATE,
+        0,
+        create(MetadataUpdateSchema, { appId: 'dev-harness', version: '0.2.0', etag: 'W/"v2"' })
+      )
+    );
+
+    const pushed = posted.find(
+      (m) =>
+        typeof m === 'object' && m !== null && (m as { kind?: string }).kind === 'metadataUpdate'
+    );
+    expect(pushed).toMatchObject({
+      kind: 'metadataUpdate',
+      appId: 'dev-harness',
+      version: '0.2.0',
     });
   });
 

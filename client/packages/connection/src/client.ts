@@ -24,6 +24,7 @@ import type {
   DecodedColumn,
   DecodedDelta,
   MetadataMessage,
+  MetadataUpdateMessage,
   PortRequest,
   SortSpec,
   SubMessage,
@@ -103,6 +104,8 @@ export interface ConnectionClient {
   logout(): void;
   /** Fetches an Application Definition (empty appId ⇒ this client's app); etag enables caching. */
   getMetadata(appId?: string, etag?: string): Promise<MetadataResult>;
+  /** Notified when the server pushes METADATA_UPDATE (a new active version). Returns an unsubscribe. */
+  onMetadataUpdate(cb: (update: MetadataUpdateMessage) => void): () => void;
   /** Owner-scoped workspace save/restore (WS_*). */
   readonly workspaces: WorkspaceClient;
   subscribe(spec: SubscribeSpec): SubscriptionChannel;
@@ -155,6 +158,7 @@ export function createConnectionClient(
   const channels = new Map<number, ChannelInternals>();
   const pendingMetadata = new Map<number, (result: MetadataResult) => void>();
   const pendingWs = new Map<number, (result: WsResultMessage) => void>();
+  const metadataUpdateListeners = new Set<(update: MetadataUpdateMessage) => void>();
 
   // v1: allocate sub ids + metadata correlations client-side from a random base + counter,
   // unique-enough across the few windows sharing one worker.
@@ -171,6 +175,7 @@ export function createConnectionClient(
       | SubMessage
       | AuthMessage
       | MetadataMessage
+      | MetadataUpdateMessage
       | WsResultMessage;
     if ('kind' in data) {
       if (data.kind === 'auth') {
@@ -188,6 +193,12 @@ export function createConnectionClient(
       if (data.kind === 'wsResult') {
         pendingWs.get(data.correlation)?.(data);
         pendingWs.delete(data.correlation);
+        return;
+      }
+      if (data.kind === 'metadataUpdate') {
+        for (const cb of metadataUpdateListeners) {
+          cb(data);
+        }
         return;
       }
       channels.get(data.subId)?.dispatch(data);
@@ -422,6 +433,10 @@ export function createConnectionClient(
     login,
     logout,
     getMetadata,
+    onMetadataUpdate(cb) {
+      metadataUpdateListeners.add(cb);
+      return () => metadataUpdateListeners.delete(cb);
+    },
     workspaces,
     subscribe,
   };

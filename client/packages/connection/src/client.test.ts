@@ -307,6 +307,20 @@ describe('createConnectionClient', () => {
     expect((await loadB)?.id).toBe('b');
   });
 
+  it('onMetadataUpdate fires when the worker pushes a metadataUpdate', () => {
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const seen: string[] = [];
+    const off = client.onMetadataUpdate((u) => seen.push(`${u.appId}@${u.version}`));
+
+    emit({ kind: 'metadataUpdate', appId: 'dev-harness', version: '0.2.0', etag: 'e2' });
+    expect(seen).toEqual(['dev-harness@0.2.0']);
+
+    off();
+    emit({ kind: 'metadataUpdate', appId: 'dev-harness', version: '0.3.0', etag: 'e3' });
+    expect(seen).toEqual(['dev-harness@0.2.0']); // unsubscribed
+  });
+
   it('reports auth state from worker auth messages', () => {
     const { worker, emit } = fakeWorker();
     const client = createConnectionClient(worker, 'ws://x/swp');

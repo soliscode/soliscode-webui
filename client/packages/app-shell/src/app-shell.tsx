@@ -12,10 +12,10 @@ import {
   type WorkspaceLayout,
 } from '@soliscode/layout';
 import type { ConnectionClient } from '@soliscode/connection';
-import { useCallback, useEffect, useRef, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { MenuBar, ViewCatalog } from './chrome.js';
-import { viewCatalog, type AppModel, type ViewModel } from './interpreter.js';
+import { interpret, viewCatalog, type AppModel, type ViewModel } from './interpreter.js';
 import { mountTableView } from './table-view.js';
 
 export interface AppShellProps {
@@ -63,7 +63,11 @@ const MAIN_STYLE = {
   position: 'relative',
 } as const;
 
-export function AppShell({ model, connection }: AppShellProps): ReactElement {
+export function AppShell({ model: initialModel, connection }: AppShellProps): ReactElement {
+  // The interpreted model is state, not just a prop: the shell adopts metadata changes live (doc 05)
+  // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
+  // reload. Open panels live in the layout and are untouched by a model change.
+  const [model, setModel] = useState<AppModel>(initialModel);
   const controllerRef = useRef<LayoutController | undefined>(undefined);
   // The chrome is clickable before Dockview's onReady wires the controller; queue views requested in
   // that window and flush them once it is ready, so an eager first click is never silently dropped.
@@ -202,6 +206,47 @@ export function AppShell({ model, connection }: AppShellProps): ReactElement {
     (viewId: string): string => model.views.get(viewId)?.title ?? viewId,
     [model]
   );
+
+  // Live metadata adoption (doc 05): re-fetch + re-interpret on a METADATA_UPDATE push, and on
+  // reconnect (the push is best-effort and a detached client may have missed one — server contract).
+  // getMetadata is sent with no etag so the server returns the new definition, never not_modified.
+  useEffect(() => {
+    let active = true;
+    // Issue-generation gate: refreshes can overlap (a reconnect and an update push), and getMetadata
+    // returns the active version at the time the server handles it, so the latest-issued request
+    // reflects the newest state. Apply only its response — an earlier one resolving later must not
+    // overwrite a newer model.
+    let latest = 0;
+    const refresh = (): void => {
+      const generation = ++latest;
+      void connection
+        .getMetadata()
+        .then((result) => {
+          if (active && generation === latest && result.definition) {
+            setModel(interpret(result.definition));
+          }
+        })
+        .catch(() => {
+          // A failed re-fetch (e.g. the session dropped) leaves the current model; the next update or
+          // reconnect retries.
+        });
+    };
+    const offUpdate = connection.onMetadataUpdate(refresh);
+    let sawDisconnect = false;
+    const offStatus = connection.onStatus((status) => {
+      if (status.state === 'disconnected') {
+        sawDisconnect = true;
+      } else if (status.state === 'connected' && sawDisconnect) {
+        sawDisconnect = false;
+        refresh();
+      }
+    });
+    return () => {
+      active = false;
+      offUpdate();
+      offStatus();
+    };
+  }, [connection]);
 
   return (
     <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>

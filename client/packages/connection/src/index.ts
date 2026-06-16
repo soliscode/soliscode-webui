@@ -14,6 +14,7 @@ export {
   type AuthMessage,
   type AuthState,
   type MetadataMessage,
+  type MetadataUpdateMessage,
   type PortRequest,
   type SubMessage,
   type SubscribeSpec,

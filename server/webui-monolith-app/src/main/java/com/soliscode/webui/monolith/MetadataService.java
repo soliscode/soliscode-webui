@@ -77,6 +77,11 @@ public final class MetadataService {
         return publishAndNotify(read(BUNDLED_UPDATE));
     }
 
+    /** Dev/diagnostic: re-publish + re-activate the baseline definition (and push METADATA_UPDATE). */
+    public AppDefinition publishBundledBaseline() {
+        return publishAndNotify(read(BUNDLED));
+    }
+
     private static String read(final String resource) {
         try (InputStream in = MetadataService.class.getResourceAsStream(resource)) {
             if (in == null) {

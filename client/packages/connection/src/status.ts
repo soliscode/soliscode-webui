@@ -128,6 +128,14 @@ export interface WsResultMessage {
   entries: WsEntryData[];
 }
 
+/** Worker→window push: the app's active metadata version changed (live adoption; doc 08). */
+export interface MetadataUpdateMessage {
+  kind: 'metadataUpdate';
+  appId: string;
+  version: string;
+  etag: string;
+}
+
 /**
  * Subscription-scoped messages the worker posts back to the owning port. Connection status stays a
  * bare {@link ConnStatus}; these carry a `kind` discriminator so the window can tell them apart.
