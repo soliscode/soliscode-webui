@@ -119,6 +119,44 @@
         }
       },
       "bytesB64": "CAcQQiAOKgsKCXdvcmtzcGFjZQ=="
+    },
+    {
+      "name": "ws-put.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 2,
+        "type": "WS_PUT",
+        "correlation": 12,
+        "payload": {
+          "resource": "workspace",
+          "id": "default",
+          "name": "Default",
+          "document": "{\"windows\":[],\"panels\":{}}"
+        }
+      },
+      "json": "{\"seq\":2,\"type\":\"WS_PUT\",\"correlation\":12,\"payload\":{\"resource\":\"workspace\",\"id\":\"default\",\"name\":\"Default\",\"document\":\"{\\\"windows\\\":[],\\\"panels\\\":{}}\"}}"
+    },
+    {
+      "name": "ws-result-get.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 5,
+        "type": "WS_RESULT",
+        "correlation": 11,
+        "payload": {
+          "resource": "workspace",
+          "entries": [
+            {
+              "id": "default",
+              "name": "Default",
+              "document": "{\"windows\":[],\"panels\":{}}",
+              "revision": "3",
+              "modifiedMs": "1765532000000"
+            }
+          ]
+        }
+      },
+      "json": "{\"seq\":5,\"type\":\"WS_RESULT\",\"correlation\":11,\"payload\":{\"resource\":\"workspace\",\"entries\":[{\"id\":\"default\",\"name\":\"Default\",\"document\":\"{\\\"windows\\\":[],\\\"panels\\\":{}}\",\"revision\":\"3\",\"modifiedMs\":\"1765532000000\"}]}}"
     }
   ]
 }
