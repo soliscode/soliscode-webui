@@ -9,6 +9,7 @@ import type {
   MetadataMessage,
   PortRequest,
   SubMessage,
+  WsResultMessage,
 } from './status.js';
 
 // Fake SharedWorker/MessagePort — the window client is pure message-passing, no browser needed.
@@ -193,6 +194,86 @@ describe('createConnectionClient', () => {
     const result = await promise;
     expect(result.version).toBe('1.4.0');
     expect(result.definition).toContain('market-app');
+  });
+
+  it('workspaces.save sends a put wsRequest and resolves the stored entry', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const promise = client.workspaces.save('default', 'Default', '{"windows":[]}');
+
+    const req = sent.find(
+      (m): m is Extract<PortRequest, { type: 'wsRequest' }> =>
+        (m as PortRequest).type === 'wsRequest'
+    );
+    expect(req?.op).toBe('put');
+    expect(req?.resource).toBe('workspace');
+    expect(req?.id).toBe('default');
+    expect(req?.document).toBe('{"windows":[]}');
+
+    emit({
+      kind: 'wsResult',
+      correlation: req?.correlation ?? -1,
+      resource: 'workspace',
+      entries: [
+        { id: 'default', name: 'Default', document: '{"windows":[]}', revision: 3, modifiedMs: 42 },
+      ],
+    } satisfies WsResultMessage);
+
+    const stored = await promise;
+    expect(stored?.revision).toBe(3);
+    expect(stored?.document).toContain('windows');
+  });
+
+  it('workspaces.save resolves undefined when the server returns no entry (rejected)', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const promise = client.workspaces.save('big', 'Big', 'x');
+    const req = sent.find(
+      (m): m is Extract<PortRequest, { type: 'wsRequest' }> =>
+        (m as PortRequest).type === 'wsRequest'
+    );
+    emit({
+      kind: 'wsResult',
+      correlation: req?.correlation ?? -1,
+      resource: 'workspace',
+      entries: [],
+    } satisfies WsResultMessage);
+    expect(await promise).toBeUndefined();
+  });
+
+  it('workspaces.load returns the entry and list returns all entries', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+
+    const loadPromise = client.workspaces.load('default');
+    const getReq = sent.find(
+      (m): m is Extract<PortRequest, { type: 'wsRequest' }> =>
+        (m as PortRequest).type === 'wsRequest' && (m as { op: string }).op === 'get'
+    );
+    expect(getReq?.id).toBe('default');
+    emit({
+      kind: 'wsResult',
+      correlation: getReq?.correlation ?? -1,
+      resource: 'workspace',
+      entries: [{ id: 'default', name: 'D', document: '{}', revision: 1, modifiedMs: 1 }],
+    } satisfies WsResultMessage);
+    expect((await loadPromise)?.id).toBe('default');
+
+    const listPromise = client.workspaces.list();
+    const listReq = sent.find(
+      (m): m is Extract<PortRequest, { type: 'wsRequest' }> =>
+        (m as PortRequest).type === 'wsRequest' && (m as { op: string }).op === 'list'
+    );
+    emit({
+      kind: 'wsResult',
+      correlation: listReq?.correlation ?? -1,
+      resource: 'workspace',
+      entries: [
+        { id: 'a', name: 'A', document: '', revision: 1, modifiedMs: 1 },
+        { id: 'b', name: 'B', document: '', revision: 2, modifiedMs: 2 },
+      ],
+    } satisfies WsResultMessage);
+    expect((await listPromise).map((w) => w.id)).toEqual(['a', 'b']);
   });
 
   it('reports auth state from worker auth messages', () => {

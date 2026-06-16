@@ -68,6 +68,12 @@ function makeConnection(): {
     logout: () => {},
     getMetadata: () =>
       Promise.resolve({ appId: '', version: '', etag: '', notModified: true, definition: '' }),
+    workspaces: {
+      save: () => Promise.resolve(undefined),
+      load: () => Promise.resolve(undefined),
+      list: () => Promise.resolve([]),
+      remove: () => Promise.resolve(),
+    },
     subscribe: (spec: SubscribeSpec): SubscriptionChannel => {
       subscribeSpecs.push(spec);
       return {

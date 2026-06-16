@@ -76,7 +76,29 @@ export type PortRequest =
   | { type: 'subscribeUpdate'; subId: number; sort: SortSpec[] }
   | { type: 'viewport'; subId: number; first: number; last: number }
   | { type: 'unsubscribe'; subId: number }
-  | { type: 'metadataGet'; correlation: number; appId: string; etag: string };
+  | { type: 'metadataGet'; correlation: number; appId: string; etag: string }
+  | {
+      type: 'wsRequest';
+      correlation: number;
+      op: WsOp;
+      resource: string;
+      id: string;
+      name: string;
+      document: string;
+    };
+
+/** The owner-scoped resource operations (WS_*). */
+export type WsOp = 'get' | 'put' | 'list' | 'delete';
+
+/** One stored owner-scoped resource (decoded from a WS_RESULT entry; doc 08 §workspace). */
+export interface WsEntryData {
+  id: string;
+  name: string;
+  /** The resource JSON document; empty in a list entry (fetched per-resource via `op: 'get'`). */
+  document: string;
+  revision: number;
+  modifiedMs: number;
+}
 
 /** Worker→window reply to a metadataGet (matched by correlation); the Application Definition JSON. */
 export interface MetadataMessage {
@@ -87,6 +109,14 @@ export interface MetadataMessage {
   etag: string;
   notModified: boolean;
   definition: string;
+}
+
+/** Worker→window reply to a wsRequest (matched by correlation); the affected/listed resources. */
+export interface WsResultMessage {
+  kind: 'wsResult';
+  correlation: number;
+  resource: string;
+  entries: WsEntryData[];
 }
 
 /**

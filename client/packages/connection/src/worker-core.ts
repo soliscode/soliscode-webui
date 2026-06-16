@@ -32,6 +32,10 @@ import {
   TokenRefreshSchema,
   UnsubscribeSchema,
   ViewportUpdateSchema,
+  WsDeleteSchema,
+  WsGetSchema,
+  WsListSchema,
+  WsPutSchema,
   type Delta,
   type Error as SwpError,
   type FieldValue,
@@ -42,6 +46,7 @@ import {
   type Subscribed,
   type TableStatus,
   type Welcome,
+  type WsResult,
 } from '@soliscode/protocol';
 
 import { exchangeCode, refreshTokens, type OidcConfig, type TokenSet } from './auth.js';
@@ -67,6 +72,8 @@ const RECONNECT_BASE_MS = 250;
 const RECONNECT_MAX_MS = 5_000;
 /** Drop a metadata routing entry if no METADATA arrives in this long (bounds the worker-side map). */
 const METADATA_REPLY_TIMEOUT_MS = 20_000;
+/** Drop a WS routing entry if no WS_RESULT arrives in this long (bounds the worker-side map). */
+const WS_REPLY_TIMEOUT_MS = 20_000;
 
 type SharedWorkerScope = {
   onconnect: ((event: MessageEvent) => void) | null;
@@ -105,6 +112,10 @@ export function runConnectionWorker(
   // id avoids cross-window collisions (two windows could generate the same client correlation).
   const metadataPorts = new Map<number, { port: MessagePort; correlation: number }>();
   let metadataSeq = 0;
+  // WS_* request routing, same scheme as metadata: worker-assigned wire correlation → requesting
+  // window + its own correlation.
+  const wsPorts = new Map<number, { port: MessagePort; correlation: number }>();
+  let wsSeq = 0;
   const pending: Array<{ port: MessagePort; request: PortRequest }> = [];
   let socket: WebSocket | undefined;
   let status: ConnStatus = { state: 'disconnected' };
@@ -322,6 +333,7 @@ export function runConnectionWorker(
     subscriptions.clear();
     subPorts.clear();
     metadataPorts.clear(); // abandon in-flight metadata requests (windows time out)
+    wsPorts.clear(); // likewise for in-flight WS_* requests
     pending.length = 0;
   };
 
@@ -425,6 +437,24 @@ export function runConnectionWorker(
           etag: md?.etag ?? '',
           notModified: md?.notModified ?? false,
           definition: md?.definition ?? '',
+        });
+        break;
+      }
+      case MsgType.WS_RESULT: {
+        const result = frame.payload as WsResult | undefined;
+        const entry = wsPorts.get(Number(frame.correlation));
+        wsPorts.delete(Number(frame.correlation)); // one reply per request
+        entry?.port.postMessage({
+          kind: 'wsResult',
+          correlation: entry.correlation,
+          resource: result?.resource ?? '',
+          entries: (result?.entries ?? []).map((e) => ({
+            id: e.id,
+            name: e.name,
+            document: e.document,
+            revision: Number(e.revision),
+            modifiedMs: Number(e.modifiedMs),
+          })),
         });
         break;
       }
@@ -564,6 +594,38 @@ export function runConnectionWorker(
           BigInt(wire),
           create(MetadataGetSchema, { appId: request.appId, etag: request.etag })
         );
+        break;
+      }
+      case 'wsRequest': {
+        const wire = ++wsSeq;
+        wsPorts.set(wire, { port, correlation: request.correlation });
+        // Backstop: drop the routing entry if no WS_RESULT ever arrives (the reply path deletes first).
+        setTimeout(() => {
+          wsPorts.delete(wire);
+        }, WS_REPLY_TIMEOUT_MS);
+        const corr = BigInt(wire);
+        const { resource, id, name, document } = request;
+        switch (request.op) {
+          case 'get':
+            sendFrameCorr(MsgType.WS_GET, 0, corr, create(WsGetSchema, { resource, id }));
+            break;
+          case 'put':
+            sendFrameCorr(
+              MsgType.WS_PUT,
+              0,
+              corr,
+              create(WsPutSchema, { resource, id, name, document })
+            );
+            break;
+          case 'list':
+            sendFrameCorr(MsgType.WS_LIST, 0, corr, create(WsListSchema, { resource }));
+            break;
+          case 'delete':
+            sendFrameCorr(MsgType.WS_DELETE, 0, corr, create(WsDeleteSchema, { resource, id }));
+            break;
+          default:
+            break;
+        }
         break;
       }
       default:

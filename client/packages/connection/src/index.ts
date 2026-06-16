@@ -6,6 +6,8 @@ export {
   type SubscriptionChannel,
   type SubscribedInfo,
   type SubscribeRejection,
+  type WorkspaceClient,
+  type WorkspaceEntry,
 } from './client.js';
 export {
   type ConnStatus,
