@@ -106,6 +106,8 @@
         <configuration>
           <excludes>
             <exclude>com/soliscode/webui/protocol/v1/**</exclude>
+            <!-- buf-generated bus record types (soliscode.bus.v1); exercised by webui-transport-kafka. -->
+            <exclude>com/soliscode/webui/bus/v1/**</exclude>
           </excludes>
         </configuration>
       </plugin>
