@@ -2,7 +2,14 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { OidcConfig } from './auth.js';
 import { createConnectionClient } from './client.js';
-import type { AuthMessage, ConnStatus, DecodedDelta, PortRequest, SubMessage } from './status.js';
+import type {
+  AuthMessage,
+  ConnStatus,
+  DecodedDelta,
+  MetadataMessage,
+  PortRequest,
+  SubMessage,
+} from './status.js';
 
 // Fake SharedWorker/MessagePort — the window client is pure message-passing, no browser needed.
 function fakeWorker(): { worker: SharedWorker; emit: (data: unknown) => void; sent: unknown[] } {
@@ -159,6 +166,33 @@ describe('createConnectionClient', () => {
     // (else XSS could redirect the token exchange). Only the connect URL travels.
     expect(start?.url).toBe('ws://x/swp');
     expect((start as unknown as Record<string, unknown>).oidc).toBeUndefined();
+  });
+
+  it('getMetadata sends a metadataGet request and resolves on the matching reply', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const promise = client.getMetadata('market-app', 'e1');
+
+    const req = sent.find(
+      (m): m is Extract<PortRequest, { type: 'metadataGet' }> =>
+        (m as PortRequest).type === 'metadataGet'
+    );
+    expect(req?.appId).toBe('market-app');
+    expect(req?.etag).toBe('e1');
+
+    emit({
+      kind: 'metadata',
+      correlation: req?.correlation ?? -1,
+      appId: 'market-app',
+      version: '1.4.0',
+      etag: 'e2',
+      notModified: false,
+      definition: '{"app":{"id":"market-app"}}',
+    } satisfies MetadataMessage);
+
+    const result = await promise;
+    expect(result.version).toBe('1.4.0');
+    expect(result.definition).toContain('market-app');
   });
 
   it('reports auth state from worker auth messages', () => {

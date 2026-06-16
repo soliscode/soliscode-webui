@@ -19,6 +19,7 @@ import {
   encodeProto,
   ErrorCode,
   HelloSchema,
+  MetadataGetSchema,
   MsgType,
   PingSchema,
   PROTOCOL_VERSION_MAJOR,
@@ -34,6 +35,7 @@ import {
   type Delta,
   type Error as SwpError,
   type FieldValue,
+  type Metadata,
   type Resumed,
   type Row,
   type SubscribeReject,
@@ -97,6 +99,7 @@ export function runConnectionWorker(
   const allowedWsOrigins = options.allowedWsOrigins ?? [];
   const ports = new Set<MessagePort>();
   const subPorts = new Map<number, MessagePort>();
+  const metadataPorts = new Map<number, MessagePort>(); // correlation → requesting window
   const pending: Array<{ port: MessagePort; request: PortRequest }> = [];
   let socket: WebSocket | undefined;
   let status: ConnStatus = { state: 'disconnected' };
@@ -141,11 +144,20 @@ export function runConnectionWorker(
   };
 
   const sendFrame = (type: MsgType, subId: number, payload: ReturnType<typeof create>): void => {
+    sendFrameCorr(type, subId, 0n, payload);
+  };
+
+  const sendFrameCorr = (
+    type: MsgType,
+    subId: number,
+    correlation: bigint,
+    payload: ReturnType<typeof create>
+  ): void => {
     if (!socket || socket.readyState !== WebSocket.OPEN) {
       return;
     }
     seq += 1n;
-    socket.send(encodeProto({ seq, type, subId, correlation: 0n, payload }));
+    socket.send(encodeProto({ seq, type, subId, correlation, payload }));
   };
 
   const sendPing = (): void => {
@@ -395,6 +407,22 @@ export function runConnectionWorker(
         });
         break;
       }
+      case MsgType.METADATA: {
+        const md = frame.payload as Metadata | undefined;
+        const correlation = Number(frame.correlation);
+        const port = metadataPorts.get(correlation);
+        metadataPorts.delete(correlation); // one reply per request
+        port?.postMessage({
+          kind: 'metadata',
+          correlation,
+          appId: md?.appId ?? '',
+          version: md?.version ?? '',
+          etag: md?.etag ?? '',
+          notModified: md?.notModified ?? false,
+          definition: md?.definition ?? '',
+        });
+        break;
+      }
       case MsgType.BYE:
         // Server ended the session (e.g. AUTH_EXPIRED grace elapsed after an un-refreshed token).
         expire('expired');
@@ -516,6 +544,15 @@ export function runConnectionWorker(
         subPorts.delete(request.subId);
         subscriptions.delete(request.subId);
         lastSeqBySub.delete(request.subId);
+        break;
+      case 'metadataGet':
+        metadataPorts.set(request.correlation, port);
+        sendFrameCorr(
+          MsgType.METADATA_GET,
+          0,
+          BigInt(request.correlation),
+          create(MetadataGetSchema, { appId: request.appId, etag: request.etag })
+        );
         break;
       default:
         break;

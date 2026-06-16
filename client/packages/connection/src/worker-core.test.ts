@@ -5,6 +5,8 @@ import {
   DeltaSchema,
   encodeProto,
   type Hello,
+  type MetadataGet,
+  MetadataSchema,
   MsgType,
   ResumedSchema,
   ResumeVerdict,
@@ -508,5 +510,46 @@ describe('worker reconnect + resume', () => {
     // A late subscribe (between logout and the async close) must be dropped, not processed/buffered.
     send({ type: 'subscribe', subId: 9, spec: { tableRef: 'prices' } });
     expect(socket().sent.length).toBe(sentBefore);
+  });
+
+  it('forwards METADATA_GET and routes the METADATA reply back by correlation', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+
+    send({ type: 'metadataGet', correlation: 99, appId: 'app', etag: 'e1' });
+    const request = socket()
+      .sent.map((b) => decodeProto(b))
+      .find((f) => f.type === MsgType.METADATA_GET);
+    expect(request?.correlation).toBe(99n);
+    expect((request?.payload as MetadataGet | undefined)?.appId).toBe('app');
+
+    // Server replies METADATA carrying the same correlation.
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.METADATA,
+        subId: 0,
+        correlation: 99n,
+        payload: create(MetadataSchema, {
+          appId: 'app',
+          version: '1',
+          etag: 'e2',
+          definition: '{}',
+        }),
+      })
+    );
+    const reply = posted.find(
+      (m) => typeof m === 'object' && m !== null && (m as { kind?: string }).kind === 'metadata'
+    );
+    expect(reply).toMatchObject({
+      kind: 'metadata',
+      correlation: 99,
+      version: '1',
+      definition: '{}',
+    });
   });
 });

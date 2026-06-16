@@ -75,7 +75,19 @@ export type PortRequest =
   | { type: 'subscribe'; subId: number; spec: SubscribeSpec }
   | { type: 'subscribeUpdate'; subId: number; sort: SortSpec[] }
   | { type: 'viewport'; subId: number; first: number; last: number }
-  | { type: 'unsubscribe'; subId: number };
+  | { type: 'unsubscribe'; subId: number }
+  | { type: 'metadataGet'; correlation: number; appId: string; etag: string };
+
+/** Worker→window reply to a metadataGet (matched by correlation); the Application Definition JSON. */
+export interface MetadataMessage {
+  kind: 'metadata';
+  correlation: number;
+  appId: string;
+  version: string;
+  etag: string;
+  notModified: boolean;
+  definition: string;
+}
 
 /**
  * Subscription-scoped messages the worker posts back to the owning port. Connection status stays a
