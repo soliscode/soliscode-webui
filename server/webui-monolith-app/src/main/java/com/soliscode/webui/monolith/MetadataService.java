@@ -14,18 +14,22 @@ import org.springframework.stereotype.Component;
 
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.MetadataRepository;
+import com.soliscode.webui.protocol.v1.MetadataUpdate;
+import com.soliscode.webui.protocol.v1.MsgType;
 
 /**
  * Hosts the Metadata Service (doc 07) for the monolith: validates + publishes the bundled
- * Application Definition at startup (fail-fast if it is invalid) and serves the active version over
- * METADATA_GET (doc 08). Container-instantiated endpoints reach it via {@link #instance()}; the full
- * service (multiple apps, publish API, METADATA_UPDATE) arrives with M3 tasks 13–14.
+ * Application Definition at startup (fail-fast if it is invalid), serves the active version over
+ * METADATA_GET, and pushes METADATA_UPDATE to connected clients when a new version is published
+ * (doc 08; live adoption, M3 task 14). Container-instantiated endpoints reach it via {@link #instance()}.
  */
 @Component
 public final class MetadataService {
 
     private static final Logger log = LoggerFactory.getLogger(MetadataService.class);
     private static final String BUNDLED = "/metadata/dev-harness.json";
+    /** A second bundled definition (adds a view) used by the dev republish endpoint to exercise live adoption. */
+    private static final String BUNDLED_UPDATE = "/metadata/dev-harness-v2.json";
     private static volatile MetadataService instance;
 
     private final MetadataRepository repository = new MetadataRepository();
@@ -46,6 +50,31 @@ public final class MetadataService {
     /** The active Application Definition for an app, if published. */
     public Optional<AppDefinition> active(final String appId) {
         return repository.active(appId);
+    }
+
+    /**
+     * Publishes a new active version and pushes METADATA_UPDATE to every connected session so clients
+     * adopt it live (doc 05). The update carries the new version + etag; clients re-fetch via
+     * METADATA_GET (publishing the same version twice is idempotent — versions are immutable).
+     */
+    public AppDefinition publishAndNotify(final String json) {
+        final AppDefinition published = repository.publish(json);
+        final SessionManager sessions = SessionManager.instance();
+        if (sessions != null) {
+            sessions.broadcast(MsgType.MSG_TYPE_METADATA_UPDATE, MetadataUpdate.newBuilder()
+                    .setAppId(published.appId())
+                    .setVersion(published.version())
+                    .setEtag(published.etag())
+                    .build());
+        }
+        log.info("metadata updated (pushed METADATA_UPDATE): app={} version={} etag={}",
+                published.appId(), published.version(), published.etag());
+        return published;
+    }
+
+    /** Dev/diagnostic: republish the bundled "v2" definition (adds a view) to exercise live adoption. */
+    public AppDefinition publishBundledUpdate() {
+        return publishAndNotify(read(BUNDLED_UPDATE));
     }
 
     private static String read(final String resource) {

@@ -1,0 +1,60 @@
+{
+  "metadataVersion": "1.0",
+  "app": { "id": "dev-harness", "version": "0.2.0", "title": "Dev Harness" },
+  "dataSources": [{ "id": "src.simulator", "plugin": "soliscode.simulator" }],
+  "tables": [
+    {
+      "id": "prices",
+      "type": "source",
+      "source": "src.simulator",
+      "key": ["symbol"],
+      "columns": [
+        { "id": "symbol", "type": "string" },
+        { "id": "price", "type": "decimal" },
+        { "id": "bidSize", "type": "int64" },
+        { "id": "askSize", "type": "int64" },
+        { "id": "lastUpdate", "type": "timestamp" }
+      ]
+    }
+  ],
+  "views": [
+    {
+      "id": "view.prices",
+      "title": "Prices",
+      "panelType": "table",
+      "table": "prices",
+      "config": {
+        "columns": [
+          { "ref": "symbol" },
+          { "ref": "price", "flashOnChange": true },
+          { "ref": "bidSize" },
+          { "ref": "askSize" }
+        ],
+        "defaultSort": [{ "column": "symbol", "dir": "asc" }]
+      }
+    },
+    {
+      "id": "view.top-movers",
+      "title": "Top Movers",
+      "panelType": "table",
+      "table": "prices",
+      "config": {
+        "columns": [
+          { "ref": "symbol" },
+          { "ref": "price", "flashOnChange": true }
+        ],
+        "defaultSort": [{ "column": "price", "dir": "desc" }]
+      }
+    }
+  ],
+  "menus": [
+    {
+      "id": "menu.main",
+      "title": "Market",
+      "items": [
+        { "type": "open-view", "view": "view.prices" },
+        { "type": "open-view", "view": "view.top-movers" }
+      ]
+    }
+  ]
+}

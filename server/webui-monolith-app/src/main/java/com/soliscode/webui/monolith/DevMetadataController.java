@@ -1,0 +1,34 @@
+package com.soliscode.webui.monolith;
+
+import java.util.Map;
+
+import org.springframework.context.annotation.Profile;
+import org.springframework.http.ResponseEntity;
+import org.springframework.web.bind.annotation.PostMapping;
+import org.springframework.web.bind.annotation.RestController;
+
+import com.soliscode.webui.metadata.AppDefinition;
+
+/**
+ * Dev-only metadata controls. Exposes a republish trigger so the live-adoption flow (METADATA_UPDATE →
+ * client re-fetch, M3 task 14) can be exercised end to end: it publishes a second bundled definition
+ * (which adds a view) and pushes METADATA_UPDATE to connected clients. Gated to the {@code dev} Spring
+ * profile — a real, RBAC-gated publish API is a later milestone, so this never exists in production.
+ */
+@RestController
+@Profile("dev")
+public final class DevMetadataController {
+
+    @PostMapping("/dev/metadata/republish")
+    public ResponseEntity<Map<String, String>> republish() {
+        final MetadataService service = MetadataService.instance();
+        if (service == null) {
+            return ResponseEntity.status(503).build();
+        }
+        final AppDefinition published = service.publishBundledUpdate();
+        return ResponseEntity.ok(Map.of(
+                "appId", published.appId(),
+                "version", published.version(),
+                "etag", published.etag()));
+    }
+}

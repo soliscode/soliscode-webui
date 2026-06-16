@@ -137,6 +137,16 @@ final class ResumableSession {
     }
 
     /**
+     * True when a live socket is currently bound. A racy hint for best-effort broadcasts (e.g.
+     * METADATA_UPDATE): a detached session is skipped rather than buffering a control push it would
+     * never replay — a reconnecting client re-fetches instead.
+     */
+    boolean attached() {
+        final Session sock = this.socket;
+        return bound && !closed && sock != null && sock.isOpen();
+    }
+
+    /**
      * Runs a state-mutating op from {@code origin} only while it is still the bound socket, atomically
      * with rebind/detach/teardown (under lifecycleLock) — so a reconnect can't slip in between an
      * identity check and the mutation (TOCTOU) and let a superseded socket alter the live session.
