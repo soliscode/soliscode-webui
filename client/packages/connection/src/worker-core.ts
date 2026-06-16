@@ -720,6 +720,11 @@ export function runConnectionWorker(
       case 'logout':
         doLogout();
         return;
+      case 'forceReconnect':
+        // Drop the socket to exercise reconnect + resume (diagnostics / the kill-and-resume gate).
+        // onclose schedules the backoff reconnect while wantConnected; HELLO.resume replays the buffer.
+        socket?.close();
+        return;
       default:
         break;
     }

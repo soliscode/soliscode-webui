@@ -76,6 +76,9 @@ export type PortRequest =
   | { type: 'subscribeUpdate'; subId: number; sort: SortSpec[] }
   | { type: 'viewport'; subId: number; first: number; last: number }
   | { type: 'unsubscribe'; subId: number }
+  // Diagnostic: drop the current socket to exercise reconnect + resume (a connection self-test; the
+  // server keeps the resumable session, so data resumes rather than re-snapshots).
+  | { type: 'forceReconnect' }
   | { type: 'metadataGet'; correlation: number; appId: string; etag: string }
   | {
       type: 'wsRequest';

@@ -388,6 +388,32 @@ describe('worker reconnect + resume', () => {
     expect(resume?.controlSeq).toBe(1n); // WELCOME was the only control frame
   });
 
+  it('forceReconnect drops the socket and reconnects with the resume token (kill-and-resume gate)', async () => {
+    const drivers = bootWorker({});
+    drivers.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-1', resumeToken: 'r-1' })
+      )
+    );
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    // The diagnostic drops the live socket; the worker reconnects (not a fresh session).
+    drivers.send({ type: 'forceReconnect' });
+    expect(socket(0).readyState).toBe(FakeWebSocket.CLOSED);
+
+    await vi.advanceTimersByTimeAsync(250); // first backoff
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    socket(1).open();
+    const hello = decodeProto(socket(1).sent[0] ?? new Uint8Array());
+    expect(hello.type).toBe(MsgType.HELLO);
+    expect((hello.payload as Hello).resume?.sessionToken).toBe('r-1'); // resumed, not re-authed
+  });
+
   it('re-subscribes a stream the server reports as GAP on resume', async () => {
     connectSubscribeAndDrop();
     await vi.advanceTimersByTimeAsync(250);
