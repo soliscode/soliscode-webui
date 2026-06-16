@@ -54,16 +54,14 @@ const MAIN_STYLE = {
 
 export function AppShell({ model, connection }: AppShellProps): ReactElement {
   const controllerRef = useRef<LayoutController | undefined>(undefined);
+  // The chrome is clickable before Dockview's onReady wires the controller; queue views requested in
+  // that window and flush them once it is ready, so an eager first click is never silently dropped.
+  const pendingViewsRef = useRef<string[]>([]);
 
-  const handleLayoutReady = useCallback((controller: LayoutController): void => {
-    controllerRef.current = controller;
-  }, []);
-
-  const openView = useCallback(
-    (viewId: string): void => {
-      const controller = controllerRef.current;
+  const openWith = useCallback(
+    (controller: LayoutController, viewId: string): void => {
       const view = model.views.get(viewId);
-      if (!controller || !view) {
+      if (!view) {
         return;
       }
       controller.openPanel({
@@ -74,6 +72,30 @@ export function AppShell({ model, connection }: AppShellProps): ReactElement {
       });
     },
     [model, connection]
+  );
+
+  const handleLayoutReady = useCallback(
+    (controller: LayoutController): void => {
+      controllerRef.current = controller;
+      const queued = pendingViewsRef.current;
+      pendingViewsRef.current = [];
+      for (const viewId of queued) {
+        openWith(controller, viewId);
+      }
+    },
+    [openWith]
+  );
+
+  const openView = useCallback(
+    (viewId: string): void => {
+      const controller = controllerRef.current;
+      if (controller) {
+        openWith(controller, viewId);
+      } else {
+        pendingViewsRef.current.push(viewId);
+      }
+    },
+    [openWith]
   );
 
   const viewTitle = useCallback(

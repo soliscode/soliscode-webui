@@ -116,10 +116,10 @@ describe('AppShell', () => {
     const openButton = screen.getAllByRole('button', { name: 'Prices' })[0];
     expect(openButton).toBeDefined();
 
-    // Click to open the view. The layout controller is ready a tick after mount (Dockview onReady), so
-    // retry the click until the open actually subscribes; re-opening an already-open view just focuses.
+    // Click immediately — before Dockview's onReady has wired the controller. The shell queues the
+    // request and flushes it on ready, so a single eager click still opens the view (no dropped click).
+    fireEvent.click(openButton as HTMLElement);
     await waitFor(() => {
-      fireEvent.click(openButton as HTMLElement);
       expect(subscribeSpecs.length).toBeGreaterThan(0);
     });
 
