@@ -36,18 +36,19 @@ public final class MetadataRepository {
         final String etag = etag(json);
         final Map<String, AppDefinition> appVersions =
                 versions.computeIfAbsent(appId, key -> new ConcurrentHashMap<>());
-        final AppDefinition existing = appVersions.get(version);
-        // Versions are immutable (doc 07): re-publishing the same version with different content is
-        // rejected; an identical re-publish is idempotent.
+        final AppDefinition definition = new AppDefinition(appId, version, etag, json);
+        // Versions are immutable (doc 07). putIfAbsent makes the first-publish atomic so two
+        // concurrent publishes of the same version can't both win: the loser sees the winner's
+        // value — identical content is idempotent, different content is rejected.
+        final AppDefinition existing = appVersions.putIfAbsent(version, definition);
         if (existing != null && !existing.etag().equals(etag)) {
             throw new MetadataValidationException(List.of(new MetadataError("/app/version",
                     "version " + version + " is already published with different content"
                             + " (versions are immutable)")));
         }
-        final AppDefinition definition = new AppDefinition(appId, version, etag, json);
-        appVersions.put(version, definition);
+        final AppDefinition stored = existing == null ? definition : existing;
         activeVersion.put(appId, version);
-        return definition;
+        return stored;
     }
 
     /** The active version of an app, if any has been published. */
