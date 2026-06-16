@@ -31,6 +31,11 @@ import com.soliscode.webui.protocol.v1.TokenRefresh;
 import com.soliscode.webui.protocol.v1.Unsubscribe;
 import com.soliscode.webui.protocol.v1.ViewportUpdate;
 import com.soliscode.webui.protocol.v1.Welcome;
+import com.soliscode.webui.protocol.v1.WsDelete;
+import com.soliscode.webui.protocol.v1.WsGet;
+import com.soliscode.webui.protocol.v1.WsList;
+import com.soliscode.webui.protocol.v1.WsPut;
+import com.soliscode.webui.protocol.v1.WsResult;
 
 /**
  * SWP codec (doc 08): Protobuf binary and the custom JSON envelope.
@@ -67,6 +72,11 @@ public final class SwpCodec {
         PROTOTYPES.put(MsgType.MSG_TYPE_UNSUBSCRIBE, Unsubscribe.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_METADATA_GET, MetadataGet.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_METADATA, Metadata.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_WS_GET, WsGet.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_WS_PUT, WsPut.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_WS_LIST, WsList.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_WS_DELETE, WsDelete.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_WS_RESULT, WsResult.getDefaultInstance());
     }
 
     /** JSON envelope numbers must be exact: bound to the JS safe-integer range (2^53 - 1). */

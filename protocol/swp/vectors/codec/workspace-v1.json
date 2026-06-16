@@ -1,0 +1,162 @@
+{
+  "description": "M3 workspace/owner-scoped-resource codec vectors (doc 08 §workspace; doc 09 §Tenancy; modules/protocol.md §Shared test-vector suite). WS_GET/WS_PUT/WS_LIST/WS_DELETE → WS_RESULT, matched by correlation; `resource` selects the repository. int64 fields (revision, modifiedMs) render as JSON strings in swp.v1.json. bytesB64 pins Protobuf wire bytes (PIN_VECTORS=1); the JUnit runner proves byte equality. Append-only within a minor version.",
+  "vectors": [
+    {
+      "name": "ws-get.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 1,
+        "type": "WS_GET",
+        "correlation": 11,
+        "payload": {
+          "resource": "workspace",
+          "id": "default"
+        }
+      },
+      "bytesB64": "CAEQPiALKhQKCXdvcmtzcGFjZRIHZGVmYXVsdA=="
+    },
+    {
+      "name": "ws-put.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 2,
+        "type": "WS_PUT",
+        "correlation": 12,
+        "payload": {
+          "resource": "workspace",
+          "id": "default",
+          "name": "Default",
+          "document": "{\"windows\":[],\"panels\":{}}"
+        }
+      },
+      "bytesB64": "CAIQPyAMKjkKCXdvcmtzcGFjZRIHZGVmYXVsdBoHRGVmYXVsdCIaeyJ3aW5kb3dzIjpbXSwicGFuZWxzIjp7fX0="
+    },
+    {
+      "name": "ws-list.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 3,
+        "type": "WS_LIST",
+        "correlation": 13,
+        "payload": {
+          "resource": "workspace"
+        }
+      },
+      "bytesB64": "CAMQQCANKgsKCXdvcmtzcGFjZQ=="
+    },
+    {
+      "name": "ws-delete.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 4,
+        "type": "WS_DELETE",
+        "correlation": 14,
+        "payload": {
+          "resource": "workspace",
+          "id": "old"
+        }
+      },
+      "bytesB64": "CAQQQSAOKhAKCXdvcmtzcGFjZRIDb2xk"
+    },
+    {
+      "name": "ws-result-get.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 5,
+        "type": "WS_RESULT",
+        "correlation": 11,
+        "payload": {
+          "resource": "workspace",
+          "entries": [
+            {
+              "id": "default",
+              "name": "Default",
+              "document": "{\"windows\":[],\"panels\":{}}",
+              "revision": "3",
+              "modifiedMs": "1765532000000"
+            }
+          ]
+        }
+      },
+      "bytesB64": "CAUQQiALKkQKCXdvcmtzcGFjZRI3CgdkZWZhdWx0EgdEZWZhdWx0Ghp7IndpbmRvd3MiOltdLCJwYW5lbHMiOnt9fSADKIC+oY+xMw=="
+    },
+    {
+      "name": "ws-result-list.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 6,
+        "type": "WS_RESULT",
+        "correlation": 13,
+        "payload": {
+          "resource": "workspace",
+          "entries": [
+            {
+              "id": "default",
+              "name": "Default",
+              "revision": "3",
+              "modifiedMs": "1765532000000"
+            },
+            {
+              "id": "risk",
+              "name": "Risk",
+              "revision": "1",
+              "modifiedMs": "1765532100000"
+            }
+          ]
+        }
+      },
+      "bytesB64": "CAYQQiANKj8KCXdvcmtzcGFjZRIbCgdkZWZhdWx0EgdEZWZhdWx0IAMogL6hj7EzEhUKBHJpc2sSBFJpc2sgASigy6ePsTM="
+    },
+    {
+      "name": "ws-result-empty.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 7,
+        "type": "WS_RESULT",
+        "correlation": 14,
+        "payload": {
+          "resource": "workspace"
+        }
+      },
+      "bytesB64": "CAcQQiAOKgsKCXdvcmtzcGFjZQ=="
+    },
+    {
+      "name": "ws-put.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 2,
+        "type": "WS_PUT",
+        "correlation": 12,
+        "payload": {
+          "resource": "workspace",
+          "id": "default",
+          "name": "Default",
+          "document": "{\"windows\":[],\"panels\":{}}"
+        }
+      },
+      "json": "{\"seq\":2,\"type\":\"WS_PUT\",\"correlation\":12,\"payload\":{\"resource\":\"workspace\",\"id\":\"default\",\"name\":\"Default\",\"document\":\"{\\\"windows\\\":[],\\\"panels\\\":{}}\"}}"
+    },
+    {
+      "name": "ws-result-get.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 5,
+        "type": "WS_RESULT",
+        "correlation": 11,
+        "payload": {
+          "resource": "workspace",
+          "entries": [
+            {
+              "id": "default",
+              "name": "Default",
+              "document": "{\"windows\":[],\"panels\":{}}",
+              "revision": "3",
+              "modifiedMs": "1765532000000"
+            }
+          ]
+        }
+      },
+      "json": "{\"seq\":5,\"type\":\"WS_RESULT\",\"correlation\":11,\"payload\":{\"resource\":\"workspace\",\"entries\":[{\"id\":\"default\",\"name\":\"Default\",\"document\":\"{\\\"windows\\\":[],\\\"panels\\\":{}}\",\"revision\":\"3\",\"modifiedMs\":\"1765532000000\"}]}}"
+    }
+  ]
+}

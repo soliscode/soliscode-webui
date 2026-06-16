@@ -1,0 +1,55 @@
+// Owner-scoped resource CRUD (docs/design/system/08-protocol.md §workspace; doc 09 §Tenancy).
+// The WS_* family persists per-user state — workspaces now, settings + user themes later — keyed by
+// the authenticated subject (`sub`); `resource` selects the repository. Requests and replies are
+// matched by Frame.correlation. WS_GET/WS_PUT/WS_LIST/WS_DELETE land with M3 task 13.
+syntax = "proto3";
+
+package soliscode.swp.v1;
+
+option java_package = "com.soliscode.webui.protocol.v1";
+option java_multiple_files = true;
+
+// One stored resource (a saved workspace, settings blob, or user theme).
+message WsEntry {
+  string id = 1;
+  string name = 2;
+  // The resource document as canonical JSON (e.g. a workspace {windows, panels}); may be omitted in
+  // a WS_LIST result to keep listings light.
+  string document = 3;
+  // Monotonic per-resource version, bumped on every WS_PUT (last-write-wins; doc 09).
+  int64 revision = 4;
+  int64 modified_ms = 5;
+}
+
+// C→S: fetch one of the caller's resources by id.
+message WsGet {
+  string resource = 1; // repository kind: "workspace" | "settings" | "theme"
+  string id = 2;
+}
+
+// C→S: create or replace one of the caller's resources (last-write-wins).
+message WsPut {
+  string resource = 1;
+  string id = 2;
+  string name = 3;
+  string document = 4;
+}
+
+// C→S: list the caller's resources of a kind (entries carry metadata; document may be omitted).
+message WsList {
+  string resource = 1;
+}
+
+// C→S: delete one of the caller's resources by id.
+message WsDelete {
+  string resource = 1;
+  string id = 2;
+}
+
+// S→C reply to WS_GET / WS_PUT / WS_LIST / WS_DELETE (matched by correlation). `entries` holds the
+// affected/listed resources: 0-or-1 for get/delete, 1 for put, N for list. Owner-scoped — only the
+// caller's own resources ever appear (doc 09: no cross-user access, no id guessing).
+message WsResult {
+  string resource = 1;
+  repeated WsEntry entries = 2;
+}
