@@ -7,10 +7,15 @@ test('saves the workspace and restores the open view across a reload', async ({ 
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  // Open the prices view, then let the debounced autosave (800ms) round-trip to the server.
+  // Open the prices view, then wait for the debounced autosave to actually reach the server — the
+  // shell publishes the saved revision as a data attribute, a deterministic signal (no fixed sleep).
   await page.locator('[data-view="view.prices"]').first().click();
   await expect(page.locator('.sc-grid')).toBeVisible();
-  await page.waitForTimeout(1500);
+  await expect(page.locator('.sc-app-shell')).toHaveAttribute(
+    'data-workspace-saved-revision',
+    /\d+/,
+    { timeout: 5_000 }
+  );
 
   // Reload: the shell restores the saved workspace with no menu/catalog interaction.
   await page.reload();
