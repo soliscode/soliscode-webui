@@ -97,4 +97,45 @@ describe('LayoutController serialize/restore', () => {
     });
     expect(target.panels()[0]?.contentId).toBe('view.removed');
   });
+
+  it('replaces an existing non-empty layout on restore', async () => {
+    const source = await mountHost();
+    source.openPanel({ id: 'src', title: 'Src', contentId: 'view.src', mount: () => () => {} });
+    await waitFor(() => {
+      expect(source.panelCount()).toBe(1);
+    });
+    const layout = source.serialize();
+
+    // The target already has its own panel; restore should swap the whole tree.
+    const target = await mountHost();
+    target.openPanel({ id: 'old', title: 'Old', contentId: 'view.old', mount: () => () => {} });
+    await waitFor(() => {
+      expect(target.panelCount()).toBe(1);
+    });
+
+    target.restore(layout, (contentId) => {
+      void contentId;
+      return () => () => {};
+    });
+    await waitFor(() => {
+      expect(target.panels().map((p) => p.contentId)).toEqual(['view.src']);
+    });
+  });
+
+  it('rejects a malformed snapshot without destroying the current layout', async () => {
+    const c = await mountHost();
+    c.openPanel({ id: 'keep', title: 'Keep', contentId: 'view.keep', mount: () => () => {} });
+    await waitFor(() => {
+      expect(c.panelCount()).toBe(1);
+    });
+
+    // A snapshot that isn't a serialized dock tree must throw — before touching the live layout.
+    expect(() => {
+      c.restore({ not: 'a layout' }, () => () => () => {});
+    }).toThrow(/invalid workspace layout/);
+
+    // The current panel is untouched (restore validated before clearing).
+    expect(c.panelCount()).toBe(1);
+    expect(c.panels()[0]?.contentId).toBe('view.keep');
+  });
 });

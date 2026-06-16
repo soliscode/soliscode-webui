@@ -71,6 +71,35 @@ export interface LayoutControllerHandle extends LayoutController {
   dispose(): void;
 }
 
+/** A panel entry in a serialized dock tree — only the fields restore reads (its content id). */
+interface SerializedPanel {
+  params?: { contentId?: string };
+}
+
+/**
+ * Validates the minimal shape of a {@link WorkspaceLayout} (a serialized Dockview tree {grid, panels})
+ * and returns its panels, throwing on anything else — so {@link LayoutController.restore} can reject a
+ * malformed/incompatible snapshot before it touches the live layout.
+ */
+function readSerializedPanels(layout: WorkspaceLayout): Record<string, SerializedPanel> {
+  // Typed as unknown so the runtime guards are honest — a caller can hand us null/garbage despite the
+  // WorkspaceLayout type (it came off the wire / from persisted JSON).
+  const candidate: unknown = layout;
+  if (typeof candidate !== 'object' || candidate === null) {
+    throw new Error('invalid workspace layout: expected a serialized dock tree { grid, panels }');
+  }
+  const shape = candidate as { grid?: unknown; panels?: unknown };
+  if (
+    typeof shape.grid !== 'object' ||
+    shape.grid === null ||
+    typeof shape.panels !== 'object' ||
+    shape.panels === null
+  ) {
+    throw new Error('invalid workspace layout: expected a serialized dock tree { grid, panels }');
+  }
+  return shape.panels as Record<string, SerializedPanel>;
+}
+
 /** The component name {@link MountedPanel} is registered under in {@link LayoutHost}. */
 export const MOUNTED_COMPONENT = 'mounted';
 
@@ -153,21 +182,45 @@ export function createLayoutController(
     },
     serialize: () => api.toJSON() as unknown as WorkspaceLayout,
     restore: (layout, resolveMount) => {
-      // Clear current panels first — onDidRemovePanel drops their stale mounts. Then register the
-      // restored panels' mounts by id (from the serialized {contentId}) so each MountedPanel resolves
-      // its content, and finally deserialize the dock tree. Registration must precede fromJSON so the
-      // panels' (async) mount effects find their closures.
-      api.clear();
-      const panels = (layout as { panels?: Record<string, { params?: { contentId?: string } }> })
-        .panels;
-      for (const [panelId, panel] of Object.entries(panels ?? {})) {
+      // Validate the snapshot shape BEFORE touching the live layout — malformed/incompatible JSON must
+      // never destroy the current dock tree. Build the restored mounts in a temp map (no shared-state
+      // mutation yet) so a resolver that throws or a bad snapshot can't leave stale closures behind.
+      const panels = readSerializedPanels(layout);
+      const restoredMounts = new Map<string, PanelMount>();
+      for (const [panelId, panel] of Object.entries(panels)) {
         const contentId = panel.params?.contentId ?? panelId;
         const mount = resolveMount(contentId, panelId);
         if (mount) {
-          mounts.set(panelId, mount);
+          restoredMounts.set(panelId, mount);
         }
       }
-      api.fromJSON(layout as unknown as Parameters<typeof api.fromJSON>[0]);
+
+      // Snapshot current state for rollback, then swap atomically: clear → install restored mounts →
+      // deserialize. Mount registration must precede fromJSON so the panels' (async) mount effects find
+      // their closures. If fromJSON throws on structurally-valid-but-bad input, roll the layout and the
+      // mounts map back to what they were so a failed restore is a no-op, not state loss.
+      const previousLayout = api.toJSON();
+      const previousMounts = new Map(mounts);
+      try {
+        api.clear();
+        mounts.clear();
+        for (const [panelId, mount] of restoredMounts) {
+          mounts.set(panelId, mount);
+        }
+        api.fromJSON(layout as unknown as Parameters<typeof api.fromJSON>[0]);
+      } catch (error) {
+        mounts.clear();
+        for (const [panelId, mount] of previousMounts) {
+          mounts.set(panelId, mount);
+        }
+        try {
+          api.clear();
+          api.fromJSON(previousLayout);
+        } catch {
+          // Best-effort rollback; the original error is the actionable one.
+        }
+        throw error instanceof Error ? error : new Error('workspace layout restore failed');
+      }
     },
     onChange: (listener) => registry.onChange(listener),
     dispose: () => {
