@@ -3,7 +3,7 @@ package com.soliscode.webui.view.vtable;
 import java.math.BigDecimal;
 import java.math.MathContext;
 import java.math.RoundingMode;
-import java.util.HexFormat;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -170,25 +170,11 @@ public final class AggregateOperator extends SingleInputOperator {
     }
 
     private RecordKey groupKey(final FieldMap row) {
-        final StringBuilder key = new StringBuilder();
+        final List<Object> values = new ArrayList<>(groupBy.size());
         for (final String column : groupBy) {
-            key.append(encode(row.get(column)));   // self-delimiting per value ⇒ injective in fixed order
+            values.add(row.get(column));
         }
-        return RecordKey.of(key.toString());
-    }
-
-    /** A self-delimiting, type-tagged encoding so distinct group-value tuples never collide. */
-    private static String encode(final Object value) {
-        return switch (value) {
-            case null -> "0;";
-            case String s -> "s" + s.length() + ':' + s;      // length-prefixed ⇒ delimiter-safe
-            case Long l -> "l" + l + ';';
-            case Boolean b -> "z" + b + ';';
-            case Double d -> "d" + Double.doubleToLongBits(d) + ';';
-            case BigDecimal m -> "m" + m.stripTrailingZeros().toPlainString() + ';';
-            case byte[] bytes -> "b" + HexFormat.of().formatHex(bytes) + ';';
-            default -> "x" + value.getClass().getName() + ':' + value + ';';
-        };
+        return Keys.composite(values);   // self-delimiting ⇒ injective across distinct group tuples
     }
 
     private Map<String, Object> groupValues(final FieldMap row) {
