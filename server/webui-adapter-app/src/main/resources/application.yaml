@@ -1,0 +1,34 @@
+# Adapter-role assembly configuration (server-apps-and-plugins.md §webui-adapter-app).
+# Production overrides via environment variables; secrets never live in metadata/config.
+# Default profile is production-safe: it fails closed (no compiled-in simulator, no sources) —
+# set webui.plugins.dir + webui.adapter.sources, or run the `dev` profile for the bundled simulator.
+webui:
+  transport: kafka
+  kafka:
+    bootstrap: ${WEBUI_KAFKA_BOOTSTRAP:localhost:9092}
+    namespace: ${WEBUI_KAFKA_NAMESPACE:}
+  plugins:
+    # Production: a directory of shaded plugin jars. Blank + dev-simulator off ⇒ no plugins loaded.
+    dir: ${WEBUI_PLUGINS_DIR:}
+  adapter:
+    group: ${WEBUI_ADAPTER_GROUP:default}
+    autostart: true
+    # Explicit opt-in to the compiled-in simulator (dev/test only). Off here so a misconfigured
+    # production adapter fails closed instead of silently serving demo data.
+    dev-simulator: false
+    # Sources come from config (later: the Metadata Service). None by default — an unassigned
+    # adapter runs idle.
+
+# Actuator surface limited to liveness/readiness/metrics on the internal network (doc 09).
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: adapterReadiness

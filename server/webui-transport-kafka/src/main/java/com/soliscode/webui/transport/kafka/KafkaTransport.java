@@ -16,6 +16,7 @@ import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.kafka.clients.admin.Admin;
@@ -107,6 +108,8 @@ public final class KafkaTransport implements Transport {
 
     private static final short REPLICATION_FACTOR = 1;
     private static final Duration POLL_TIMEOUT = Duration.ofMillis(200);
+    /** Upper bound on the {@link #isConnected()} broker probe so readiness never blocks indefinitely. */
+    private static final Duration CONNECT_PROBE_TIMEOUT = Duration.ofSeconds(2);
     private static final String HEADER_STATUS_DETAIL = "swp.status.detail";
     private static final System.Logger LOG = System.getLogger(KafkaTransport.class.getName());
 
@@ -475,6 +478,26 @@ public final class KafkaTransport implements Transport {
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted creating topic " + topic, e);
+        }
+    }
+
+    /**
+     * Bounded broker liveness probe (the "bus connected" readiness signal): a {@code describeCluster}
+     * capped at {@link #CONNECT_PROBE_TIMEOUT}. Returns {@code false} rather than throwing on any
+     * failure or timeout so it can never block or break {@code /health/ready}.
+     */
+    @Override
+    public boolean isConnected() {
+        try {
+            admin().describeCluster().nodes()
+                    .get(CONNECT_PROBE_TIMEOUT.toMillis(), TimeUnit.MILLISECONDS);
+            return true;
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        } catch (final Exception e) {
+            LOG.log(System.Logger.Level.DEBUG, () -> "bus liveness probe failed", e);
+            return false;
         }
     }
 

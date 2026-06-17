@@ -1,0 +1,146 @@
+package com.soliscode.webui.adapter;
+
+import java.nio.file.Path;
+import java.util.Collection;
+import java.util.List;
+import java.util.Locale;
+
+import jakarta.annotation.PreDestroy;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.stereotype.Component;
+
+import com.soliscode.webui.adapter.AdapterProperties.Source;
+import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
+import com.soliscode.webui.datasource.spi.PluginDescriptor;
+import com.soliscode.webui.plugin.host.DefaultPluginHost;
+import com.soliscode.webui.plugin.host.SourceStatus;
+import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
+import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
+import com.soliscode.webui.transport.kafka.KafkaTransport;
+import com.soliscode.webui.transport.spi.Transport;
+
+/**
+ * Owns the adapter's runtime: it builds the bus transport and the {@link DefaultPluginHost plugin host},
+ * loads plugins (from {@code webui.plugins.dir}, or the compiled-in simulator for dev), and starts the
+ * configured sources once the Spring context is ready — so a context smoke test can load without a
+ * broker by setting {@code webui.adapter.autostart=false}. The host opens each source's subscription
+ * lazily on bus demand and publishes its records/status onto the bus; this bean only governs lifecycle
+ * and exposes per-source state for {@link AdapterReadinessHealthIndicator readiness}.
+ */
+@Component
+public final class AdapterHost {
+
+    private static final String KAFKA = "kafka";
+
+    private static final Logger log = LoggerFactory.getLogger(AdapterHost.class);
+
+    private final AdapterProperties props;
+
+    // Built on application-ready when autostart is on; both closed on shutdown. The transport is owned
+    // here (not the host) because the host treats an injected transport as the caller's to close.
+    private volatile Transport transport;
+    private volatile DefaultPluginHost host;
+    private volatile boolean started;
+
+    AdapterHost(final AdapterProperties properties) {
+        this.props = properties;
+    }
+
+    @EventListener(ApplicationReadyEvent.class)
+    public void start() {
+        if (!props.adapter().autostart()) {
+            log.info("adapter autostart disabled — host idle (group={})", props.adapter().group());
+            return;
+        }
+        transport = buildTransport();
+        host = buildHost(transport);
+        final List<Source> sources = props.adapter().sources();
+        for (final Source source : sources) {
+            host.startSource(source.toDefinition());
+            log.info("started source {} (plugin {})", source.id(), source.pluginId());
+        }
+        started = true;
+        log.info("adapter started: group={} transport={} sources={}",
+                props.adapter().group(), props.transport(), sources.size());
+    }
+
+    private Transport buildTransport() {
+        final String kind = props.transport().toLowerCase(Locale.ROOT);
+        if (!KAFKA.equals(kind)) {
+            throw new IllegalStateException("adapter supports only the kafka transport, got '"
+                    + props.transport() + "' (the monolith runs inproc)");
+        }
+        return new KafkaTransport(props.kafka().bootstrap(), props.kafka().namespace());
+    }
+
+    private DefaultPluginHost buildHost(final Transport bus) {
+        // Explicit dev/test opt-in wins: bundle the simulator on the classpath. Never the silent
+        // default — a production adapter must load real plugins (or fail closed below).
+        if (props.adapter().devSimulator()) {
+            final PluginDescriptor descriptor = new MarketSimulatorPlugin().descriptor();
+            log.warn("webui.adapter.dev-simulator=true — running the compiled-in simulator {} (dev/test only)",
+                    descriptor.pluginId());
+            return DefaultPluginHost.create(bus, PluginRegistry.of(
+                    List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
+        }
+        final DefaultPluginHost h = DefaultPluginHost.create(bus);
+        if (props.plugins().configured()) {
+            final Path dir = Path.of(props.plugins().dir());
+            h.loadPlugins(dir);
+            log.info("loaded plugins from {}", dir);
+        } else {
+            // Fail closed: no plugins loaded, so any configured source will fail to start (rather than
+            // silently fall back to demo data). An adapter with no sources just runs idle.
+            log.warn("no webui.plugins.dir and dev-simulator off — no plugins loaded; "
+                    + "configured sources will fail to start");
+        }
+        return h;
+    }
+
+    @PreDestroy
+    public void stop() {
+        started = false;
+        if (host != null) {
+            host.close();   // stops every source, then the demand loop
+        }
+        if (transport != null) {
+            transport.close();
+        }
+    }
+
+    /** Whether the configured sources have been started (false when autostart is off, or pre-ready). */
+    public boolean started() {
+        return started;
+    }
+
+    /** Whether autostart is enabled (an idle, autostart-off adapter is intentionally not "serving"). */
+    public boolean autostartEnabled() {
+        return props.adapter().autostart();
+    }
+
+    /** The adapter-group identity, for readiness/metrics detail. */
+    public String group() {
+        return props.adapter().group();
+    }
+
+    /** Whether the bus is currently reachable (a bounded probe); false before start. */
+    public boolean busConnected() {
+        final Transport t = transport;
+        return t != null && t.isConnected();
+    }
+
+    /** How many sources the adapter is configured to run. */
+    public int configuredSourceCount() {
+        return props.adapter().sources().size();
+    }
+
+    /** A snapshot of every running source's id and supervision state (empty before start). */
+    public Collection<SourceStatus> sourceStatus() {
+        final DefaultPluginHost h = host;
+        return h == null ? List.of() : h.status();
+    }
+}
