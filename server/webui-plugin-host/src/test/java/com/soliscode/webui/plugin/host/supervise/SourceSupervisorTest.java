@@ -1,0 +1,166 @@
+package com.soliscode.webui.plugin.host.supervise;
+
+import java.time.Duration;
+import java.time.Instant;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.webui.datasource.spi.HealthStatus;
+import com.soliscode.webui.datasource.spi.PluginContext;
+import com.soliscode.webui.datasource.spi.TableSpec;
+import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
+import com.soliscode.webui.transport.spi.TableStatus;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+class SourceSupervisorTest {
+
+    private static final Instant T0 = Instant.parse("2026-01-01T00:00:00Z");
+    private static final TableSpec TABLE = TableSpec.of("table.ctrl", List.of("k"));
+
+    private final ControllablePlugin plugin = new ControllablePlugin();
+    private final FakeScheduler scheduler = new FakeScheduler();
+    private final MutableClock clock = new MutableClock(T0);
+    private final RecordingSink sink = new RecordingSink();
+
+    private SourceSupervisor supervisor() {
+        return supervisor(RestartPolicy.withoutJitter(
+                Duration.ofSeconds(1), Duration.ofSeconds(60), 5, Duration.ofMinutes(10)),
+                SupervisionConfig.defaults());
+    }
+
+    private SourceSupervisor supervisor(final RestartPolicy policy, final SupervisionConfig config) {
+        final PluginContext ctx = new SimplePluginContext("ctrl", Map.of(), scheduler);
+        return new SourceSupervisor(() -> plugin, ctx, List.of(TABLE), scheduler, clock, policy, sink, config);
+    }
+
+    @Test
+    void startGoesRunningAndPublishesLive() {
+        final SourceSupervisor supervisor = supervisor();
+        supervisor.start();
+        assertEquals(SupervisionState.RUNNING, supervisor.state());
+        assertEquals(1, plugin.starts.get());
+        assertEquals(TableStatus.State.LIVE, sink.last.state());
+        assertTrue(scheduler.polling());
+    }
+
+    @Test
+    void degradedMarksStaleAndRecoversToLive() {
+        final SourceSupervisor supervisor = supervisor();
+        supervisor.start();
+
+        plugin.setHealth(HealthStatus.degraded("source lag"));
+        scheduler.firePoll();
+        assertEquals(SupervisionState.DEGRADED, supervisor.state());
+        assertEquals(TableStatus.State.STALE, sink.last.state());
+        assertEquals(0, plugin.stops.get(), "degraded keeps serving — no restart");
+
+        plugin.setHealth(HealthStatus.up());
+        scheduler.firePoll();
+        assertEquals(SupervisionState.RUNNING, supervisor.state());
+        assertEquals(TableStatus.State.LIVE, sink.last.state());
+    }
+
+    @Test
+    void downHealthRestartsAndRecoversToLive() {
+        final SourceSupervisor supervisor = supervisor();
+        supervisor.start();
+
+        plugin.setHealth(HealthStatus.down("backend gone"));
+        scheduler.firePoll();
+        assertEquals(SupervisionState.RESTARTING, supervisor.state());
+        assertEquals(TableStatus.State.STALE, sink.last.state());
+        assertEquals(1, plugin.stops.get());
+        assertFalse(scheduler.polling(), "polling stops while restarting");
+
+        plugin.setHealth(HealthStatus.up());
+        scheduler.fireScheduled();
+        assertEquals(SupervisionState.RUNNING, supervisor.state());
+        assertEquals(2, plugin.starts.get());
+        assertEquals(TableStatus.State.LIVE, sink.last.state());
+        assertTrue(scheduler.polling());
+    }
+
+    @Test
+    void healthExceptionIsTreatedAsAFailure() {
+        final SourceSupervisor supervisor = supervisor();
+        supervisor.start();
+
+        plugin.throwOnHealth(new RuntimeException("kaboom"));
+        scheduler.firePoll();
+        assertEquals(SupervisionState.RESTARTING, supervisor.state());
+        assertEquals(1, plugin.stops.get());
+    }
+
+    @Test
+    void aFailedStartIsStoppedAndRetried() {
+        final SourceSupervisor supervisor = supervisor();
+        plugin.failStartOnce();
+        supervisor.start();
+        assertEquals(SupervisionState.RESTARTING, supervisor.state());
+        assertEquals(1, plugin.stops.get(), "the half-started instance is stopped");
+
+        scheduler.fireScheduled();
+        assertEquals(SupervisionState.RUNNING, supervisor.state());
+        assertEquals(1, plugin.starts.get(), "first start threw; the retry succeeded");
+    }
+
+    @Test
+    void budgetExhaustionParksFailedWithError() {
+        final SourceSupervisor supervisor = supervisor(RestartPolicy.withoutJitter(
+                Duration.ofSeconds(1), Duration.ofSeconds(60), 1, Duration.ofMinutes(10)),
+                SupervisionConfig.defaults());
+        supervisor.start();
+        plugin.setHealth(HealthStatus.down("gone"));
+
+        scheduler.firePoll();          // 1st failure — within budget, restart scheduled
+        assertEquals(SupervisionState.RESTARTING, supervisor.state());
+        scheduler.fireScheduled();     // restart (start succeeds; still DOWN)
+        assertEquals(SupervisionState.RUNNING, supervisor.state());
+        scheduler.firePoll();          // 2nd failure — budget spent
+        assertEquals(SupervisionState.FAILED, supervisor.state());
+        assertEquals(TableStatus.State.ERROR, sink.last.state());
+        assertFalse(scheduler.polling());
+    }
+
+    @Test
+    void stopIsIdempotentAndStopsTheInstance() {
+        final SourceSupervisor supervisor = supervisor();
+        supervisor.start();
+
+        supervisor.stop();
+        assertEquals(1, plugin.stops.get());
+        assertFalse(scheduler.polling());
+
+        supervisor.stop();
+        assertEquals(1, plugin.stops.get(), "idempotent");
+        assertThrows(IllegalStateException.class, supervisor::start);
+    }
+
+    @Test
+    void aHungStopIsAbandonedAtTheDeadline() {
+        final SourceSupervisor supervisor = supervisor(RestartPolicy.withoutJitter(
+                Duration.ofSeconds(1), Duration.ofSeconds(60), 5, Duration.ofMinutes(10)),
+                new SupervisionConfig(Duration.ofSeconds(10), Duration.ofMillis(50)));
+        supervisor.start();
+
+        scheduler.dropStopTasks();     // the stop() task never runs
+        supervisor.stop();             // must return at the deadline rather than hang
+        assertEquals(0, plugin.stops.get(), "the stop never completed — it was abandoned");
+        assertThrows(IllegalStateException.class, supervisor::start, "still closed after abandoning");
+    }
+
+    private static final class RecordingSink implements TableStatusSink {
+        private TableStatus last;
+
+        @Override
+        public void publish(final String tableId, final TableStatus status) {
+            last = status;
+        }
+    }
+}
