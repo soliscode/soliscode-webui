@@ -11,6 +11,7 @@ import net.jqwik.api.Combinators;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
+import net.jqwik.api.Tuple;
 
 import org.junit.jupiter.api.Test;
 
@@ -20,7 +21,7 @@ import com.soliscode.webui.common.record.RecordKey;
 
 import static com.soliscode.webui.view.vtable.OperatorTestSupport.delete;
 import static com.soliscode.webui.view.vtable.OperatorTestSupport.materialize;
-import static com.soliscode.webui.view.vtable.OperatorTestSupport.materializeOutput;
+import static com.soliscode.webui.view.vtable.OperatorTestSupport.materializeOutputStrict;
 import static com.soliscode.webui.view.vtable.OperatorTestSupport.upsert;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 
@@ -73,7 +74,9 @@ class FilterOperatorTest {
 
     @Property
     void netOutputEqualsTheFilteredNetInput(@ForAll("deltaStreams") final List<RecordDelta> inputs) {
-        final Map<RecordKey, FieldMap> output = materializeOutput(nonZeroQty(), inputs);
+        // Strict materialization also fails on any spurious Delete (a Delete for a key never emitted) or an
+        // unexpected downstream Patch, so this checks the emitted stream, not just the final state.
+        final Map<RecordKey, FieldMap> output = materializeOutputStrict(nonZeroQty(), inputs);
         final Map<RecordKey, FieldMap> expected = materialize(inputs).entrySet().stream()
                 .filter(e -> e.getValue().getLong("qty") != null && e.getValue().getLong("qty") != 0)
                 .collect(Collectors.toMap(Map.Entry::getKey, Map.Entry::getValue));
@@ -95,8 +98,16 @@ class FilterOperatorTest {
         final Arbitrary<String> keys = Arbitraries.of("k0", "k1", "k2", "k3");
         final Arbitrary<RecordDelta> upserts =
                 Combinators.combine(keys, Arbitraries.longs().between(-2, 2)).as(OperatorTestSupport::upsert);
+        final Arbitrary<RecordDelta> patches =
+                Combinators.combine(keys, Arbitraries.longs().between(-2, 2)).as(OperatorTestSupport::patch);
+        // Deletes (incl. of never-seen keys, since the key space is small) and the occasional Clear; bias
+        // toward upserts/patches so rows exist to be filtered/deleted.
         final Arbitrary<RecordDelta> deletes = keys.map(OperatorTestSupport::delete);
-        // Bias toward upserts so rows exist to be filtered/deleted.
-        return Arbitraries.oneOf(upserts, upserts, upserts, deletes).list().ofMaxSize(40);
+        final Arbitrary<RecordDelta> clears = Arbitraries.just(OperatorTestSupport.clear());
+        return Arbitraries.frequencyOf(
+                Tuple.of(5, upserts),
+                Tuple.of(3, patches),
+                Tuple.of(2, deletes),
+                Tuple.of(1, clears)).list().ofMaxSize(40);
     }
 }

@@ -1,9 +1,7 @@
 package com.soliscode.webui.view.vtable;
 
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import net.jqwik.api.Arbitraries;
 import net.jqwik.api.Arbitrary;
@@ -11,6 +9,7 @@ import net.jqwik.api.Combinators;
 import net.jqwik.api.ForAll;
 import net.jqwik.api.Property;
 import net.jqwik.api.Provide;
+import net.jqwik.api.Tuple;
 
 import org.junit.jupiter.api.Test;
 
@@ -20,6 +19,7 @@ import com.soliscode.webui.common.record.RecordKey;
 
 import static com.soliscode.webui.view.vtable.OperatorTestSupport.materialize;
 import static com.soliscode.webui.view.vtable.OperatorTestSupport.materializeOutput;
+import static com.soliscode.webui.view.vtable.OperatorTestSupport.materializeOutputStrict;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
@@ -57,15 +57,23 @@ class ProjectOperatorTest {
     @Property
     void keepsEveryRowAndOnlyTheSelectedColumns(@ForAll("rowStreams") final List<RecordDelta> inputs) {
         final List<String> selected = List.of("a", "b");
-        final Map<RecordKey, FieldMap> output = materializeOutput(new ProjectOperator(selected), inputs);
+        // Strict materialization fails on any spurious Delete or unexpected downstream Patch.
+        final Map<RecordKey, FieldMap> output = materializeOutputStrict(new ProjectOperator(selected), inputs);
         final Map<RecordKey, FieldMap> input = materialize(inputs);
 
         assertEquals(input.keySet(), output.keySet(), "project keeps every row");
         for (final Map.Entry<RecordKey, FieldMap> row : input.entrySet()) {
-            final Set<String> expectedColumns = new LinkedHashSet<>(selected);
-            expectedColumns.retainAll(row.getValue().columns());
-            assertEquals(expectedColumns, output.get(row.getKey()).columns(),
-                    "output carries exactly the selected columns present in the input row");
+            // Each output row carries exactly the selected columns present in the input row, with the
+            // input's values (not just the same column names).
+            final FieldMap.Builder expected = FieldMap.builder();
+            for (final String column : selected) {
+                final Object value = row.getValue().get(column);
+                if (value != null) {
+                    expected.put(column, value);
+                }
+            }
+            assertEquals(expected.build(), output.get(row.getKey()),
+                    "output is the input row projected to the selected columns");
         }
     }
 
@@ -75,13 +83,26 @@ class ProjectOperatorTest {
         final Arbitrary<RecordDelta> upserts = Combinators.combine(keys,
                 Arbitraries.longs().between(0, 5), Arbitraries.longs().between(0, 5),
                 Arbitraries.longs().between(0, 5)).as(ProjectOperatorTest::row);
+        // A patch touching only a selected column, to exercise patch-merge through the materialization.
+        final Arbitrary<RecordDelta> patches =
+                Combinators.combine(keys, Arbitraries.longs().between(0, 5)).as(ProjectOperatorTest::patchA);
         final Arbitrary<RecordDelta> deletes = keys.map(OperatorTestSupport::delete);
-        return Arbitraries.oneOf(upserts, upserts, deletes).list().ofMaxSize(30);
+        final Arbitrary<RecordDelta> clears = Arbitraries.just(OperatorTestSupport.clear());
+        return Arbitraries.frequencyOf(
+                Tuple.of(5, upserts),
+                Tuple.of(3, patches),
+                Tuple.of(2, deletes),
+                Tuple.of(1, clears)).list().ofMaxSize(30);
     }
 
     /** A row carrying columns a, b, c (so projecting [a, b] drops c). */
     private static RecordDelta row(final String key, final long a, final long b, final long c) {
         return new RecordDelta.Upsert(RecordKey.of(key),
                 FieldMap.builder().int64("a", a).int64("b", b).int64("c", c).build());
+    }
+
+    /** A patch setting only column a (a selected column). */
+    private static RecordDelta patchA(final String key, final long a) {
+        return new RecordDelta.Patch(RecordKey.of(key), FieldMap.builder().int64("a", a).build());
     }
 }

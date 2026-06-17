@@ -24,6 +24,34 @@ final class OperatorTestSupport {
         return output;
     }
 
+    /**
+     * As {@link #materializeOutput} but checks the emitted stream itself: a {@code Delete} must target a
+     * currently-present output key (no spurious deletes), and filter/project emit only
+     * Upsert/Delete/Clear (never a downstream Patch). Catches stream-level defects that a final-state
+     * comparison would mask.
+     */
+    static Map<RecordKey, FieldMap> materializeOutputStrict(final Operator operator,
+            final List<RecordDelta> inputs) {
+        final Map<RecordKey, FieldMap> output = new LinkedHashMap<>();
+        final OperatorSink sink = delta -> {
+            switch (delta) {
+                case RecordDelta.Upsert upsert -> output.put(upsert.key(), upsert.fields());
+                case RecordDelta.Delete deleteDelta -> {
+                    if (output.remove(deleteDelta.key()) == null) {
+                        throw new AssertionError("spurious Delete for absent key " + deleteDelta.key());
+                    }
+                }
+                case RecordDelta.Clear ignored -> output.clear();
+                case RecordDelta.Patch patch -> throw new AssertionError(
+                        "operator emitted a Patch; filter/project emit Upsert/Delete/Clear only: " + patch);
+            }
+        };
+        for (final RecordDelta input : inputs) {
+            operator.apply(input, sink);
+        }
+        return output;
+    }
+
     /** Materialize a delta stream directly into a keyed last-value map (the reference for comparisons). */
     static Map<RecordKey, FieldMap> materialize(final List<RecordDelta> deltas) {
         final Map<RecordKey, FieldMap> rows = new LinkedHashMap<>();
@@ -46,7 +74,15 @@ final class OperatorTestSupport {
         return new RecordDelta.Upsert(RecordKey.of(key), FieldMap.builder().int64("qty", qty).build());
     }
 
+    static RecordDelta patch(final String key, final long qty) {
+        return new RecordDelta.Patch(RecordKey.of(key), FieldMap.builder().int64("qty", qty).build());
+    }
+
     static RecordDelta delete(final String key) {
         return new RecordDelta.Delete(RecordKey.of(key));
+    }
+
+    static RecordDelta clear() {
+        return new RecordDelta.Clear();
     }
 }
