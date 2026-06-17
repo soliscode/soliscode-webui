@@ -138,14 +138,15 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         }
         try {
             // ensureDemandRouter is inside the try so a closed-host race (it throws) rolls the entry back.
-            ensureDemandRouter();
+            final DemandRouter router = ensureDemandRouter();
             // Register snapshot providers only after the id is claimed (so a duplicate never clobbers the
             // live source's providers). Catch up to current bus demand before the instance activates so
             // onActivate opens exactly the demanded subscriptions in one reconcile (the router fans out
-            // later changes); reconcileDemand reads the live demand under the runtime lock, so it can't be
-            // overwritten by a concurrent router task. Then start the instance, which activates the runtime.
+            // later changes). reconcileDemand reads the router's latest under the runtime lock — the same
+            // authority and read discipline the router uses — so it can't be overwritten by, or overwrite,
+            // a concurrent router task. Then start the instance, which activates the runtime.
             runtime.start();
-            runtime.reconcileDemand(() -> transport.demandView().demandedTables());
+            runtime.reconcileDemand(router::currentDemand);
             supervisor.start();
         } catch (final RuntimeException e) {
             // Roll back a failed start so the id is free to retry and nothing is leaked.
@@ -193,7 +194,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     }
 
     /** Lazily stand up and start the demand loop on the first source, so construction has no side effects. */
-    private void ensureDemandRouter() {
+    private DemandRouter ensureDemandRouter() {
         synchronized (demandLock) {
             if (closed) {
                 throw new IllegalStateException("plugin host is closed");
@@ -204,6 +205,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                         () -> sources.values().stream().<DemandTarget>map(SourceEntry::runtime).toList());
                 demandRouter.start();
             }
+            return demandRouter;
         }
     }
 
