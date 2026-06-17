@@ -24,16 +24,50 @@
       <artifactId>webui-common</artifactId>
       <version>0.1.0-SNAPSHOT</version>
     </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-transport-spi</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
     <!-- BusRecord + the reused SWP FieldValue (generated Protobuf) live in webui-protocol. -->
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-protocol</artifactId>
       <version>0.1.0-SNAPSHOT</version>
     </dependency>
+    <!-- Kafka producer/consumer/admin; version managed by spring-boot-dependencies (parent). -->
+    <dependency>
+      <groupId>org.apache.kafka</groupId>
+      <artifactId>kafka-clients</artifactId>
+    </dependency>
 
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- The shared behavioral contract suite (run against a Testcontainers Kafka broker). -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-transport-spi</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+      <type>test-jar</type>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>kafka</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <!-- Keep Kafka/Testcontainers client logging visible at WARN without an INFO flood. -->
+    <dependency>
+      <groupId>org.slf4j</groupId>
+      <artifactId>slf4j-simple</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>
