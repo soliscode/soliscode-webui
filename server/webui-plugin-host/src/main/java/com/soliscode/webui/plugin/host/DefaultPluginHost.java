@@ -138,25 +138,39 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         final DiscoveredPlugin discovered = registry.find(definition.pluginId())
                 .orElseThrow(() -> new IllegalArgumentException("no plugin '" + definition.pluginId()
                         + "' for source " + definition.sourceId()));
-        final VirtualThreadScheduler sourceScheduler = new VirtualThreadScheduler();
-        final PluginContext context =
-                new SimplePluginContext(definition.sourceId(), definition.config(), sourceScheduler);
         final boolean subscribeCapable = discovered.descriptor().supports(Capability.SUBSCRIBE);
-        // For a singleton source, contend for the bus lease (fails fast on a transport without group
-        // leadership, e.g. Kafka today) before building anything else, so nothing leaks on a fail-fast.
+        // Contend for the lease FIRST for a singleton source: this fails fast on a transport without group
+        // leadership (e.g. Kafka today) before any scheduler/runtime is allocated, so nothing leaks.
         final SourceLease lease = definition.singleton()
                 ? transport.leaseManager().lease(definition.sourceId(), memberId) : null;
-        // The source's own scheduler also drives the inbound-throttle drain (per-source, isolated).
-        final SourceRuntime runtime =
-                SourceRuntime.create(transport, definition, subscribeCapable, clock, sourceScheduler);
-        final SourceSupervisor supervisor = new SourceSupervisor(discovered::newInstance, context,
-                definition.tables(), sourceScheduler, clock, restartPolicyFactory.get(), this::publishStatus,
-                runtime, supervisionConfig);
-        final SourceController controller = new SourceController(supervisor, runtime, sourceScheduler,
-                definition.tables().stream().map(t -> t.tableId()).toList(), lease);
+        final VirtualThreadScheduler sourceScheduler = new VirtualThreadScheduler();
+        final SourceController controller;
+        SourceRuntime runtime = null;
+        try {
+            final PluginContext context =
+                    new SimplePluginContext(definition.sourceId(), definition.config(), sourceScheduler);
+            // The source's own scheduler also drives the inbound-throttle drain (per-source, isolated).
+            runtime = SourceRuntime.create(transport, definition, subscribeCapable, clock, sourceScheduler);
+            final SourceSupervisor supervisor = new SourceSupervisor(discovered::newInstance, context,
+                    definition.tables(), sourceScheduler, clock, restartPolicyFactory.get(), this::publishStatus,
+                    runtime, supervisionConfig);
+            controller = new SourceController(supervisor, runtime, sourceScheduler,
+                    definition.tables().stream().map(t -> t.tableId()).toList(), lease);
+        } catch (final RuntimeException e) {
+            // Setup failed before registration: close whatever was built so the scheduler, lease, and
+            // runtime publishers don't leak.
+            if (runtime != null) {
+                runtime.close();
+            }
+            sourceScheduler.close();
+            if (lease != null) {
+                lease.close();
+            }
+            throw e;
+        }
         if (sources.putIfAbsent(definition.sourceId(), controller) != null) {
             // Duplicate id: nothing was started, but create() already built per-table publishers — close
-            // the runtime so they don't leak. (No providers were registered yet; start() never ran.)
+            // the runtime (with the scheduler + lease) so they don't leak. (start() never ran.)
             controller.closeBeforeBegin();
             throw new IllegalStateException("source already started: " + definition.sourceId());
         }
@@ -285,7 +299,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                 if (held && !active && !activatedOnce) {
                     activate(router);   // won the lease: take over
                 } else if (!held && active) {
-                    deactivate();       // lost the lease (e.g. partitioned): step down, stay standby
+                    stepDown();         // lost the lease (e.g. partitioned): give it up terminally
                 }
             }
         }
@@ -299,11 +313,21 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             activatedOnce = true;
         }
 
-        // Caller holds lock. Mark the tables stale for UIs, then stop the instance (no re-activation).
-        private void deactivate() {
+        // Caller holds lock. Losing the lease while active is terminal for this controller: mark the tables
+        // stale, stop the (one-shot) instance, and STOP CONTENDING — cancel the heartbeat and release any
+        // hold — so a healthy member takes over instead of this host renewing an unserved lease (an inert
+        // holder). The runtime/supervisor are one-shot; recovery here is operator action / metadata
+        // republish (FAILED-sticky semantics). Idempotent with close().
+        private void stepDown() {
             active = false;
             publishStale();
             supervisor.stop();
+            if (leaseHeartbeat != null) {
+                leaseHeartbeat.cancel();
+            }
+            if (lease != null) {
+                lease.close();   // a no-op if a new holder already took it; otherwise releases for a standby
+            }
         }
 
         SourceStatus status() {

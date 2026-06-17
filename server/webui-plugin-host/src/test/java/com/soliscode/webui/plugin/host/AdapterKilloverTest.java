@@ -2,6 +2,7 @@ package com.soliscode.webui.plugin.host;
 
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -23,6 +24,7 @@ import com.soliscode.webui.plugin.host.supervise.SupervisionState;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.transport.spi.RecordHandler;
+import com.soliscode.webui.transport.spi.SourceLease;
 import com.soliscode.webui.transport.spi.TableStatus;
 
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -44,13 +46,17 @@ class AdapterKilloverTest {
 
     private final InProcTransport transport = new InProcTransport();
     private final List<DefaultPluginHost> hosts = new CopyOnWriteArrayList<>();
+    private final List<AutoCloseable> closeables = new CopyOnWriteArrayList<>();
 
     @AfterEach
-    void tearDown() {
+    void tearDown() throws Exception {
         for (final DefaultPluginHost host : hosts) {
             host.close();
         }
         transport.close();
+        for (final AutoCloseable closeable : closeables) {
+            closeable.close();
+        }
     }
 
     @Test
@@ -60,8 +66,8 @@ class AdapterKilloverTest {
         final DemandPublisher demand = transport.demandPublisher("ui-server");
         demand.demand(Set.of(TABLE));
 
-        final DefaultPluginHost hostA = newHost();
-        final DefaultPluginHost hostB = newHost();
+        final DefaultPluginHost hostA = newHost(transport, HEARTBEAT);
+        final DefaultPluginHost hostB = newHost(transport, HEARTBEAT);
         hostA.startSource(singletonSource());
         hostB.startSource(singletonSource());
 
@@ -84,11 +90,41 @@ class AdapterKilloverTest {
         assertTrue(staleThenLive(ui.states));
     }
 
-    private DefaultPluginHost newHost() {
+    @Test
+    void anActiveSingletonStepsDownAndStopsContendingWhenItLosesTheLease() {
+        // A frozen, hand-advanced clock drives lease expiry deterministically; the host heartbeat (real
+        // time, 100 ms) is longer than the TTL (50 ms) only because the frozen clock means a lease never
+        // expires on its own between heartbeats — the test controls expiry by advancing the clock.
+        final MutableClock clock = new MutableClock(Instant.EPOCH);
+        final InProcTransport leasedBus = new InProcTransport(clock, Duration.ofMillis(50));
+        closeables.add(leasedBus);
+        final Collector ui = new Collector();
+        leasedBus.subscribeRecords(TABLE, ui);
+        leasedBus.demandPublisher("ui-server").demand(Set.of(TABLE));
+
+        final DefaultPluginHost host = newHost(leasedBus, Duration.ofMillis(100));
+        host.startSource(singletonSource());
+        await(() -> state(host) == SupervisionState.RUNNING, "the host became the active member");
+
+        // Another member steals the lease once it has expired (in clock time), before the host's next
+        // heartbeat — so the host will observe the loss on that heartbeat.
+        final SourceLease thief = leasedBus.leaseManager().lease(SOURCE, "thief");
+        clock.advanceMillis(60);                     // past the 50 ms TTL
+        assertTrue(thief.tryAcquireOrRenew(), "another member acquires the expired lease");
+
+        // The host steps down terminally: stops serving (STANDBY), marks the table STALE, and stops
+        // contending — it must not become an inert holder that renews a lease it no longer serves.
+        await(() -> state(host) != SupervisionState.RUNNING, "the host stepped down after losing the lease");
+        await(() -> ui.states.contains(TableStatus.State.STALE), "the host marked the table STALE on loss");
+        assertTrue(thief.tryAcquireOrRenew(),
+                "the new member keeps the lease — the stepped-down host does not contend for or reclaim it");
+    }
+
+    private DefaultPluginHost newHost(final InProcTransport bus, final Duration heartbeat) {
         final DefaultPluginHost host = new DefaultPluginHost(
                 PluginRegistry.of(List.of(new DiscoveredPlugin(new LeaseTestPlugin().descriptor(),
                         LeaseTestPlugin.class))),
-                transport, Clock.systemUTC(), RestartPolicy::defaults, SupervisionConfig.defaults(), HEARTBEAT);
+                bus, Clock.systemUTC(), RestartPolicy::defaults, SupervisionConfig.defaults(), heartbeat);
         hosts.add(host);
         return host;
     }
