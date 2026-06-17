@@ -4,10 +4,6 @@ import java.lang.System.Logger.Level;
 import java.time.Clock;
 import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.ExecutionException;
-import java.util.concurrent.TimeUnit;
-import java.util.concurrent.TimeoutException;
 import java.util.function.Supplier;
 
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
@@ -23,12 +19,18 @@ import com.soliscode.webui.transport.spi.TableStatus;
  * polls {@code health()}, restarts on {@code DOWN}/exception under a {@link RestartPolicy} (backoff +
  * failure budget), and publishes table status on every transition (plugin-host.md §Supervision).
  *
- * <p>{@code DEGRADED} marks tables {@code STALE} but keeps serving (no restart); {@code DOWN} or a
- * thrown {@code health()} trips the restart policy — {@code STALE} while restarting, then {@code LIVE}
- * on recovery, or {@code ERROR} and parked {@code FAILED} once the budget is spent. The factory yields
- * a fresh instance per (re)start (the host wires {@code discovered::newInstance}). Transitions are
- * serialized on this instance's monitor; timing (health poll, restart backoff, stop deadline) runs on
- * the injected {@link Scheduler} and {@link Clock} so the state machine is deterministically testable.
+ * <p>A (re)started instance stays {@code STALE} until its first {@code health()} actually reports
+ * {@code UP} — {@code start()} returning is not "healthy" — so a backend that is still down never shows
+ * a false {@code LIVE} and never resets the backoff escalation. {@code DEGRADED} marks tables
+ * {@code STALE} but keeps serving (no restart); {@code DOWN} or a thrown health/lifecycle call trips the
+ * restart policy — {@code STALE} while restarting, {@code LIVE} on recovery, or {@code ERROR} and parked
+ * {@code FAILED} once the budget is spent. The factory yields a fresh instance per (re)start (the host
+ * wires {@code discovered::newInstance}).
+ *
+ * <p>Transitions are serialized on this instance's monitor; the previous instance is stopped
+ * fire-and-forget on the {@link Scheduler} (a hung stop is abandoned — its classloader and scheduler
+ * are isolated, so leakage is bounded), so no SPI call ever blocks the monitor. Timing runs on the
+ * injected {@link Scheduler} and {@link Clock}, making the state machine deterministically testable.
  */
 public final class SourceSupervisor {
 
@@ -90,7 +92,7 @@ public final class SourceSupervisor {
         closed = true;
         cancel(healthPoll);
         healthPoll = null;
-        stopInstanceWithinDeadline();
+        stopInstance();
     }
 
     private void attemptStart() {
@@ -100,33 +102,40 @@ public final class SourceSupervisor {
             instance = pluginFactory.get();
             instance.init(context);
             instance.start();
-        } catch (final RuntimeException e) {
-            LOG.log(Level.WARNING, () -> "source " + sourceId + " failed to start", e);
-            handleFailure("start failed: " + e);
+        } catch (final Throwable t) {
+            LOG.log(Level.WARNING, () -> "source " + sourceId + " failed to start", t);
+            handleFailure("start failed: " + t);
             return;
         }
-        state = SupervisionState.RUNNING;
-        restartPolicy.onHealthy();
-        publishToTables(TableStatus.live());
-        healthPoll = scheduler.scheduleAtFixedRate(
-                this::poll, config.healthPollInterval(), config.healthPollInterval());
+        // Started, but not yet known healthy: evaluate health now (tables stay STALE until UP). Schedule
+        // the periodic poll only if that first evaluation did not already trip a restart.
+        evaluateHealth();
+        if (state == SupervisionState.RUNNING || state == SupervisionState.DEGRADED) {
+            healthPoll = scheduler.scheduleAtFixedRate(
+                    this::poll, config.healthPollInterval(), config.healthPollInterval());
+        }
     }
 
     private synchronized void poll() {
         if (closed || (state != SupervisionState.RUNNING && state != SupervisionState.DEGRADED)) {
             return;
         }
+        evaluateHealth();
+    }
+
+    /** Read {@code health()} once and apply the resulting transition. Caller holds the monitor. */
+    private void evaluateHealth() {
         final HealthStatus health;
         try {
             health = instance.health();
-        } catch (final RuntimeException e) {
-            handleFailure("health() threw: " + e);
+        } catch (final Throwable t) {
+            handleFailure("health() threw: " + t);
             return;
         }
         switch (health.state()) {
             case UP -> {
                 restartPolicy.onHealthy();
-                if (state == SupervisionState.DEGRADED) {
+                if (state != SupervisionState.RUNNING) {
                     state = SupervisionState.RUNNING;
                     publishToTables(TableStatus.live());
                 }
@@ -149,7 +158,7 @@ public final class SourceSupervisor {
         healthPoll = null;
         state = SupervisionState.RESTARTING;
         publishToTables(TableStatus.stale(reason));
-        stopInstanceWithinDeadline();
+        stopInstance();
         final RestartPolicy.Decision decision = restartPolicy.onFailure(clock.instant());
         if (decision.shouldRestart()) {
             LOG.log(Level.INFO,
@@ -169,33 +178,24 @@ public final class SourceSupervisor {
         attemptStart();
     }
 
-    /** Stop the current instance on the scheduler, abandoning it if it overruns the stop deadline. */
-    private void stopInstanceWithinDeadline() {
+    /**
+     * Stop the current instance fire-and-forget on the scheduler (its {@code stop()} runs off the
+     * monitor, so a hung stop never blocks the state machine — the instance is abandoned, isolation
+     * bounding the leak). Caller holds the monitor.
+     */
+    private void stopInstance() {
         final DataSourcePlugin stopping = instance;
         instance = null;
         if (stopping == null) {
             return;
         }
-        final CompletableFuture<Void> done = new CompletableFuture<>();
         scheduler.execute(() -> {
             try {
                 stopping.stop();
-            } catch (final RuntimeException e) {
-                LOG.log(Level.WARNING, () -> "source " + sourceId + " stop() threw; contained", e);
-            } finally {
-                done.complete(null);
+            } catch (final Throwable t) {
+                LOG.log(Level.WARNING, () -> "source " + sourceId + " stop() threw; contained", t);
             }
         });
-        try {
-            done.get(config.stopDeadline().toMillis(), TimeUnit.MILLISECONDS);
-        } catch (final TimeoutException e) {
-            LOG.log(Level.WARNING, () -> "source " + sourceId + " stop exceeded " + config.stopDeadline()
-                    + "; abandoning the instance (its loader/scheduler are isolated)");
-        } catch (final ExecutionException e) {
-            LOG.log(Level.WARNING, () -> "source " + sourceId + " stop failed", e);
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-        }
     }
 
     private void publishToTables(final TableStatus status) {

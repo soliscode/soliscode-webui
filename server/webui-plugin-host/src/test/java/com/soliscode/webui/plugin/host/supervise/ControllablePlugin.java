@@ -22,7 +22,7 @@ final class ControllablePlugin implements DataSourcePlugin {
 
     private volatile HealthStatus health = HealthStatus.up();
     private volatile boolean failNextStart;
-    private volatile RuntimeException healthError;
+    private volatile Throwable healthError;
 
     @Override
     public PluginDescriptor descriptor() {
@@ -50,9 +50,12 @@ final class ControllablePlugin implements DataSourcePlugin {
 
     @Override
     public HealthStatus health() {
-        final RuntimeException err = healthError;
-        if (err != null) {
-            throw err;
+        final Throwable err = healthError;
+        if (err instanceof Error error) {
+            throw error;
+        }
+        if (err instanceof RuntimeException runtime) {
+            throw runtime;
         }
         return health;
     }
@@ -65,7 +68,7 @@ final class ControllablePlugin implements DataSourcePlugin {
         this.failNextStart = true;
     }
 
-    void throwOnHealth(final RuntimeException error) {
+    void throwOnHealth(final Throwable error) {
         this.healthError = error;
     }
 }

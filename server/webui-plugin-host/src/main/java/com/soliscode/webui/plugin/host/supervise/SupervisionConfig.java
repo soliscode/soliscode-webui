@@ -4,28 +4,23 @@ import java.time.Duration;
 import java.util.Objects;
 
 /**
- * Supervisor timing knobs (plugin-host.md §Supervision): how often the host polls {@code health()} and
- * how long it waits for a {@code stop()} before abandoning a hung instance.
+ * Supervisor timing knobs (plugin-host.md §Supervision). For now just the {@code health()} poll cadence;
+ * the previous instance is stopped fire-and-forget (a hung stop is abandoned, not waited on), so a stop
+ * deadline is not enforced here — graceful drain-with-deadline at host shutdown lands with the host
+ * lifecycle slice.
  *
  * @param healthPollInterval cadence of {@code health()} polling (default 10 s)
- * @param stopDeadline       how long {@code stop()} may take before the instance is abandoned (default
- *                           10 s); its classloader and scheduler are isolated, so leakage is bounded
  */
-public record SupervisionConfig(Duration healthPollInterval, Duration stopDeadline) {
+public record SupervisionConfig(Duration healthPollInterval) {
 
     public SupervisionConfig {
-        requirePositive(healthPollInterval, "healthPollInterval");
-        requirePositive(stopDeadline, "stopDeadline");
+        Objects.requireNonNull(healthPollInterval, "healthPollInterval");
+        if (healthPollInterval.isNegative() || healthPollInterval.isZero()) {
+            throw new IllegalArgumentException("healthPollInterval must be positive");
+        }
     }
 
     public static SupervisionConfig defaults() {
-        return new SupervisionConfig(Duration.ofSeconds(10), Duration.ofSeconds(10));
-    }
-
-    private static void requirePositive(final Duration d, final String name) {
-        Objects.requireNonNull(d, name);
-        if (d.isNegative() || d.isZero()) {
-            throw new IllegalArgumentException(name + " must be positive");
-        }
+        return new SupervisionConfig(Duration.ofSeconds(10));
     }
 }

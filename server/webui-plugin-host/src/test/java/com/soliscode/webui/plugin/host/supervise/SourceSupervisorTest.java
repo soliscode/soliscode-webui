@@ -120,12 +120,22 @@ class SourceSupervisorTest {
 
         scheduler.firePoll();          // 1st failure — within budget, restart scheduled
         assertEquals(SupervisionState.RESTARTING, supervisor.state());
-        scheduler.fireScheduled();     // restart (start succeeds; still DOWN)
-        assertEquals(SupervisionState.RUNNING, supervisor.state());
-        scheduler.firePoll();          // 2nd failure — budget spent
+        // The restart starts, but its first health check is still DOWN — a 2nd failure spends the budget
+        // and parks FAILED (the source never shows a false LIVE in between).
+        scheduler.fireScheduled();
         assertEquals(SupervisionState.FAILED, supervisor.state());
         assertEquals(TableStatus.State.ERROR, sink.last.state());
         assertFalse(scheduler.polling());
+    }
+
+    @Test
+    void errorFromHealthIsContainedAsAFailure() {
+        final SourceSupervisor supervisor = supervisor();
+        supervisor.start();
+
+        plugin.throwOnHealth(new AssertionError("boom"));
+        scheduler.firePoll();
+        assertEquals(SupervisionState.RESTARTING, supervisor.state(), "an Error is contained, not escaped");
     }
 
     @Test
@@ -143,14 +153,12 @@ class SourceSupervisorTest {
     }
 
     @Test
-    void aHungStopIsAbandonedAtTheDeadline() {
-        final SourceSupervisor supervisor = supervisor(RestartPolicy.withoutJitter(
-                Duration.ofSeconds(1), Duration.ofSeconds(60), 5, Duration.ofMinutes(10)),
-                new SupervisionConfig(Duration.ofSeconds(10), Duration.ofMillis(50)));
+    void aHungStopDoesNotBlockTheSupervisor() {
+        final SourceSupervisor supervisor = supervisor();
         supervisor.start();
 
-        scheduler.dropStopTasks();     // the stop() task never runs
-        supervisor.stop();             // must return at the deadline rather than hang
+        scheduler.dropStopTasks();     // the fire-and-forget stop() task never runs (a hung stop)
+        supervisor.stop();             // returns immediately — the instance is abandoned, not waited on
         assertEquals(0, plugin.stops.get(), "the stop never completed — it was abandoned");
         assertThrows(IllegalStateException.class, supervisor::start, "still closed after abandoning");
     }
