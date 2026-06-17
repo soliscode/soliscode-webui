@@ -1,0 +1,20 @@
+package com.soliscode.webui.adapter;
+
+import org.springframework.boot.SpringApplication;
+import org.springframework.boot.autoconfigure.SpringBootApplication;
+import org.springframework.boot.context.properties.ConfigurationPropertiesScan;
+
+/**
+ * Adapter-role assembly entry point (ADR-0002, server-apps-and-plugins.md): runs data-source plugins
+ * on the {@link com.soliscode.webui.plugin.host.PluginHost plugin host} over the Kafka transport, with
+ * no SWP/UI surface. The {@link AdapterHost} bean owns the transport + host lifecycle and starts the
+ * configured sources once the context is ready.
+ */
+@SpringBootApplication
+@ConfigurationPropertiesScan
+public class WebuiAdapterApplication {
+
+    public static void main(final String[] args) {
+        SpringApplication.run(WebuiAdapterApplication.class, args);
+    }
+}

@@ -1,0 +1,89 @@
+package com.soliscode.webui.adapter;
+
+import java.util.List;
+import java.util.Map;
+
+import org.springframework.boot.context.properties.ConfigurationProperties;
+import org.springframework.boot.context.properties.bind.DefaultValue;
+
+import com.soliscode.webui.datasource.spi.TableSpec;
+import com.soliscode.webui.plugin.host.SourceDefinition;
+
+/**
+ * Adapter configuration surface (server-apps-and-plugins.md §webui-adapter-app), bound from the
+ * {@code webui.} prefix. Secrets are never carried here: per-source secrets resolve from the
+ * environment via metadata {@code ${...}} placeholders (doc 07); this slice carries the hand-built
+ * source list until the Metadata Service produces {@link SourceDefinition}s (see SourceDefinition).
+ *
+ * @param transport bus implementation; only {@code kafka} is supported by the adapter (the monolith
+ *                  uses {@code inproc}). Defaults to {@code kafka}.
+ * @param kafka     Kafka bootstrap + topic namespace
+ * @param plugins   plugin discovery directory (empty ⇒ run the compiled-in simulator for dev)
+ * @param adapter   adapter-group identity, autostart switch, and the sources to run
+ */
+@ConfigurationProperties(prefix = "webui")
+public record AdapterProperties(
+        @DefaultValue("kafka") String transport,
+        @DefaultValue Kafka kafka,
+        @DefaultValue Plugins plugins,
+        @DefaultValue Adapter adapter) {
+
+    /**
+     * @param bootstrap {@code host:port} Kafka bootstrap string
+     * @param namespace topic-name prefix isolating this deployment's topics on a shared broker
+     *                  (empty for a dedicated broker)
+     */
+    public record Kafka(
+            @DefaultValue("localhost:9092") String bootstrap,
+            @DefaultValue("") String namespace) {
+    }
+
+    /**
+     * @param dir directory of shaded plugin jars (blank ⇒ none; the compiled-in simulator is used)
+     */
+    public record Plugins(@DefaultValue("") String dir) {
+
+        boolean configured() {
+            return dir != null && !dir.isBlank();
+        }
+    }
+
+    /**
+     * @param group     adapter-group id for static source assignment (doc 04); leadership lands later
+     * @param autostart start the configured sources on application-ready (false leaves the host idle,
+     *                  e.g. for a context smoke test without a broker)
+     * @param sources   the sources this adapter runs
+     */
+    public record Adapter(
+            @DefaultValue("default") String group,
+            @DefaultValue("true") boolean autostart,
+            @DefaultValue List<Source> sources) {
+    }
+
+    /**
+     * A configured source. {@code config} values are strings (the plugin parses them); {@code tables}
+     * lists the tables this source serves with their key columns.
+     */
+    public record Source(
+            String id,
+            String pluginId,
+            @DefaultValue Map<String, String> config,
+            @DefaultValue List<Table> tables) {
+
+        SourceDefinition toDefinition() {
+            return new SourceDefinition(id, pluginId, config,
+                    tables.stream().map(Table::toSpec).toList());
+        }
+    }
+
+    /**
+     * @param id         table id
+     * @param keyColumns the table's key columns (at least one)
+     */
+    public record Table(String id, @DefaultValue List<String> keyColumns) {
+
+        TableSpec toSpec() {
+            return TableSpec.of(id, keyColumns);
+        }
+    }
+}

@@ -1,0 +1,40 @@
+# Adapter-role assembly configuration (server-apps-and-plugins.md §webui-adapter-app).
+# Production overrides via environment variables; secrets never live in metadata/config.
+webui:
+  transport: kafka
+  kafka:
+    bootstrap: ${WEBUI_KAFKA_BOOTSTRAP:localhost:9092}
+    namespace: ${WEBUI_KAFKA_NAMESPACE:}
+  plugins:
+    # Production: a directory of shaded plugin jars. Blank ⇒ run the compiled-in simulator (dev).
+    dir: ${WEBUI_PLUGINS_DIR:}
+  adapter:
+    group: ${WEBUI_ADAPTER_GROUP:default}
+    autostart: true
+    # The default dev source: the market simulator serving the `prices` table. Production replaces
+    # this list (and points webui.plugins.dir at real plugin jars).
+    sources:
+      - id: prices-sim
+        plugin-id: soliscode.market-simulator
+        config:
+          instrumentCount: "10000"
+          ticksPerSecond: "50"
+          updatesPerTick: "100"
+        tables:
+          - id: prices
+            key-columns:
+              - symbol
+
+# Actuator surface limited to liveness/readiness/metrics on the internal network (doc 09).
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: adapterReadiness
