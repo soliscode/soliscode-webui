@@ -19,9 +19,13 @@ import com.soliscode.webui.datasource.spi.TableSpec;
  * @param config   plugin config (placeholders already resolved); defensively copied
  * @param tables   the tables this source serves; defensively copied
  * @param throttle the inbound-throttle policy (metadata {@code inboundThrottle}); null ⇒ unlimited
+ * @param singleton whether this is a singleton-by-nature source — the host runs at most one active
+ *                  instance across the adapter group, electing it via a {@code SourceLease}
+ *                  (plugin-host.md §adapterGroup). False for naturally-partitioned sources, which run
+ *                  on every member.
  */
 public record SourceDefinition(String sourceId, String pluginId, Map<String, String> config,
-        List<TableSpec> tables, ThrottleConfig throttle) {
+        List<TableSpec> tables, ThrottleConfig throttle, boolean singleton) {
 
     public SourceDefinition {
         Objects.requireNonNull(sourceId, "sourceId");
@@ -37,9 +41,15 @@ public record SourceDefinition(String sourceId, String pluginId, Map<String, Str
         }
     }
 
-    /** A source with no inbound throttle — the default for callers that don't configure one. */
+    /** A throttled source that runs on every member (not singleton). */
+    public SourceDefinition(final String source, final String plugin, final Map<String, String> pluginConfig,
+            final List<TableSpec> served, final ThrottleConfig throttleConfig) {
+        this(source, plugin, pluginConfig, served, throttleConfig, false);
+    }
+
+    /** A source with no inbound throttle, running on every member — the minimal default. */
     public SourceDefinition(final String source, final String plugin, final Map<String, String> pluginConfig,
             final List<TableSpec> served) {
-        this(source, plugin, pluginConfig, served, ThrottleConfig.unlimited());
+        this(source, plugin, pluginConfig, served, ThrottleConfig.unlimited(), false);
     }
 }

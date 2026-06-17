@@ -9,10 +9,12 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.PluginContext;
+import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
@@ -24,6 +26,7 @@ import com.soliscode.webui.plugin.host.supervise.SourceSupervisor;
 import com.soliscode.webui.plugin.host.supervise.SupervisionConfig;
 import com.soliscode.webui.plugin.host.supervise.SupervisionState;
 import com.soliscode.webui.transport.spi.RecordPublisher;
+import com.soliscode.webui.transport.spi.SourceLease;
 import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.transport.spi.Transport;
 
@@ -49,12 +52,18 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     /** How often the host re-reads bus demand to (un)open subscriptions (plugin-host.md §Source instantiation). */
     static final Duration DEFAULT_DEMAND_POLL_INTERVAL = Duration.ofSeconds(1);
 
+    /** Distinguishes this host instance as an adapter-group member when contending for source leases. */
+    private static final AtomicLong MEMBER_SEQ = new AtomicLong();
+
+    /** This host's adapter-group member id; distinct per instance so co-located hosts contend correctly. */
+    private final String memberId = "host-" + MEMBER_SEQ.incrementAndGet();
+
     private final Transport transport;
     private final Clock clock;
     private final Supplier<RestartPolicy> restartPolicyFactory;
     private final SupervisionConfig supervisionConfig;
     private final Duration demandPollInterval;
-    private final Map<String, SourceEntry> sources = new ConcurrentHashMap<>();
+    private final Map<String, SourceController> sources = new ConcurrentHashMap<>();
     private final Map<String, RecordPublisher> statusPublishers = new ConcurrentHashMap<>();
 
     // Lazily created on the first startSource so construction is side-effect-free (no idle threads for a
@@ -133,55 +142,50 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         final PluginContext context =
                 new SimplePluginContext(definition.sourceId(), definition.config(), sourceScheduler);
         final boolean subscribeCapable = discovered.descriptor().supports(Capability.SUBSCRIBE);
+        // For a singleton source, contend for the bus lease (fails fast on a transport without group
+        // leadership, e.g. Kafka today) before building anything else, so nothing leaks on a fail-fast.
+        final SourceLease lease = definition.singleton()
+                ? transport.leaseManager().lease(definition.sourceId(), memberId) : null;
         // The source's own scheduler also drives the inbound-throttle drain (per-source, isolated).
         final SourceRuntime runtime =
                 SourceRuntime.create(transport, definition, subscribeCapable, clock, sourceScheduler);
         final SourceSupervisor supervisor = new SourceSupervisor(discovered::newInstance, context,
                 definition.tables(), sourceScheduler, clock, restartPolicyFactory.get(), this::publishStatus,
                 runtime, supervisionConfig);
-        final SourceEntry entry = new SourceEntry(supervisor, runtime, sourceScheduler);
-        if (sources.putIfAbsent(definition.sourceId(), entry) != null) {
+        final SourceController controller = new SourceController(supervisor, runtime, sourceScheduler,
+                definition.tables().stream().map(t -> t.tableId()).toList(), lease);
+        if (sources.putIfAbsent(definition.sourceId(), controller) != null) {
             // Duplicate id: nothing was started, but create() already built per-table publishers — close
             // the runtime so they don't leak. (No providers were registered yet; start() never ran.)
-            runtime.close();
-            sourceScheduler.close();
+            controller.closeBeforeBegin();
             throw new IllegalStateException("source already started: " + definition.sourceId());
         }
         try {
             // ensureDemandRouter is inside the try so a closed-host race (it throws) rolls the entry back.
             final DemandRouter router = ensureDemandRouter();
-            // Register snapshot providers only after the id is claimed (so a duplicate never clobbers the
-            // live source's providers). Catch up to current bus demand before the instance activates so
-            // onActivate opens exactly the demanded subscriptions in one reconcile (the router fans out
-            // later changes). reconcileDemand reads the router's latest under the runtime lock — the same
-            // authority and read discipline the router uses — so it can't be overwritten by, or overwrite,
-            // a concurrent router task. Then start the instance, which activates the runtime.
-            runtime.start();
-            runtime.reconcileDemand(router::currentDemand);
-            supervisor.start();
+            // Non-singleton: activate now. Singleton: stand by until the lease is acquired on a heartbeat.
+            controller.begin(router);
         } catch (final RuntimeException e) {
             // Roll back a failed start so the id is free to retry and nothing is leaked.
-            sources.remove(definition.sourceId(), entry);
-            entry.close();
+            sources.remove(definition.sourceId(), controller);
+            controller.close();
             throw e;
         }
-        return new Handle(supervisor, runtime);
+        return new Handle(controller);
     }
 
     @Override
     public void stopSource(final String sourceId) {
-        final SourceEntry entry = sources.remove(sourceId);
-        if (entry == null) {
+        final SourceController controller = sources.remove(sourceId);
+        if (controller == null) {
             throw new IllegalArgumentException("no such source: " + sourceId);
         }
-        entry.close();
+        controller.close();
     }
 
     @Override
     public Collection<SourceStatus> status() {
-        return sources.values().stream()
-                .map(entry -> new SourceStatus(entry.supervisor().sourceId(), entry.supervisor().state()))
-                .toList();
+        return sources.values().stream().map(SourceController::status).toList();
     }
 
     /** Stop every source (closing its scheduler) and the demand loop. The injected transport is the caller's. */
@@ -198,8 +202,8 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                 hostScheduler = null;
             }
         }
-        for (final SourceEntry entry : sources.values()) {
-            entry.close();
+        for (final SourceController controller : sources.values()) {
+            controller.close();
         }
         sources.clear();
     }
@@ -213,7 +217,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             if (demandRouter == null) {
                 hostScheduler = new VirtualThreadScheduler();
                 demandRouter = new DemandRouter(transport.demandView(), hostScheduler, demandPollInterval,
-                        () -> sources.values().stream().<DemandTarget>map(SourceEntry::runtime).toList());
+                        () -> sources.values().stream().<DemandTarget>map(SourceController::runtime).toList());
                 demandRouter.start();
             }
             return demandRouter;
@@ -224,34 +228,153 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         statusPublishers.computeIfAbsent(tableId, transport::recordPublisher).status(status);
     }
 
-    private record SourceEntry(SourceSupervisor supervisor, SourceRuntime runtime,
-            VirtualThreadScheduler scheduler) {
+    /**
+     * Governs one source's lifecycle. A non-singleton source activates immediately; a singleton source
+     * stands by until it wins the {@link SourceLease}, polled on a heartbeat (the demand-poll cadence,
+     * which is faster than the lease TTL). Activation registers snapshot providers, catches the runtime up
+     * to current demand, and starts the supervised instance — at most once per controller. On close (or
+     * losing the lease while active) the source's tables are marked {@code STALE} so UI servers see the
+     * handoff window, then the lease is released so a standby takes over.
+     */
+    private final class SourceController {
 
-        void close() {
-            // Order matters: stop() deactivates the instance (the runtime drops its subscription handles)
-            // before the runtime deregisters its snapshot providers; the scheduler closes last because the
-            // fire-and-forget instance stop() runs on it.
+        private final SourceSupervisor supervisor;
+        private final SourceRuntime runtime;
+        private final VirtualThreadScheduler scheduler;
+        private final List<String> tableIds;
+        private final SourceLease lease;          // null when the source is not singleton
+        private final Object lock = new Object();
+        private ScheduledHandle leaseHeartbeat;
+        private boolean activatedOnce;
+        private volatile boolean active;
+        private boolean closed;
+
+        private SourceController(final SourceSupervisor sourceSupervisor, final SourceRuntime sourceRuntime,
+                final VirtualThreadScheduler sourceScheduler, final List<String> tables,
+                final SourceLease sourceLease) {
+            this.supervisor = sourceSupervisor;
+            this.runtime = sourceRuntime;
+            this.scheduler = sourceScheduler;
+            this.tableIds = tables;
+            this.lease = sourceLease;
+        }
+
+        SourceRuntime runtime() {
+            return runtime;
+        }
+
+        /** Begin running: activate now (non-singleton) or start the lease heartbeat (singleton). */
+        void begin(final DemandRouter router) {
+            if (lease == null) {
+                synchronized (lock) {
+                    activate(router);
+                }
+                return;
+            }
+            // Heartbeat the lease at the demand-poll cadence; the first tick fires immediately.
+            leaseHeartbeat = scheduler.scheduleAtFixedRate(() -> heartbeat(router),
+                    Duration.ZERO, demandPollInterval);
+        }
+
+        private void heartbeat(final DemandRouter router) {
+            synchronized (lock) {
+                if (closed) {
+                    return;
+                }
+                final boolean held = lease.tryAcquireOrRenew();
+                if (held && !active && !activatedOnce) {
+                    activate(router);   // won the lease: take over
+                } else if (!held && active) {
+                    deactivate();       // lost the lease (e.g. partitioned): step down, stay standby
+                }
+            }
+        }
+
+        // Caller holds lock. Register providers, catch up to current demand, start the instance — once.
+        private void activate(final DemandRouter router) {
+            runtime.start();
+            runtime.reconcileDemand(router::currentDemand);
+            supervisor.start();
+            active = true;
+            activatedOnce = true;
+        }
+
+        // Caller holds lock. Mark the tables stale for UIs, then stop the instance (no re-activation).
+        private void deactivate() {
+            active = false;
+            publishStale();
             supervisor.stop();
+        }
+
+        SourceStatus status() {
+            return new SourceStatus(supervisor.sourceId(),
+                    active ? supervisor.state() : SupervisionState.STANDBY);
+        }
+
+        /** Close a controller that was never begun (duplicate-id rollback): only the pre-begin fixtures. */
+        void closeBeforeBegin() {
             runtime.close();
             scheduler.close();
+            if (lease != null) {
+                lease.close();
+            }
+        }
+
+        void close() {
+            synchronized (lock) {
+                if (closed) {
+                    return;
+                }
+                closed = true;
+                if (leaseHeartbeat != null) {
+                    leaseHeartbeat.cancel();
+                }
+                // If we were the active member, mark the tables stale before releasing so the handoff is
+                // visible to UI servers (stale → a standby's takeover republishes live).
+                if (active) {
+                    publishStale();
+                }
+                // Order matters: stop() deactivates the instance before the runtime deregisters providers;
+                // the scheduler closes last (the fire-and-forget instance stop() runs on it). The lease is
+                // released after stale is published so a standby acquires only once we've stepped down.
+                supervisor.stop();
+                runtime.close();
+                if (lease != null) {
+                    lease.close();
+                }
+                scheduler.close();
+                active = false;
+            }
+        }
+
+        private void publishStale() {
+            for (final String tableId : tableIds) {
+                publishStatus(tableId, TableStatus.stale("source leaving service"));
+            }
         }
     }
 
-    private record Handle(SourceSupervisor supervisor, SourceRuntime runtime) implements SourceHandle {
+    private final class Handle implements SourceHandle {
+
+        private final SourceController controller;
+
+        private Handle(final SourceController sourceController) {
+            this.controller = sourceController;
+        }
 
         @Override
         public String sourceId() {
-            return supervisor.sourceId();
+            return controller.supervisor.sourceId();
         }
 
         @Override
         public SupervisionState state() {
-            return supervisor.state();
+            return controller.status().state();
         }
 
         @Override
         public void demand(final Set<String> tableIds) {
-            runtime.demand(tableIds);
+            controller.runtime().demand(tableIds);
         }
     }
 }
