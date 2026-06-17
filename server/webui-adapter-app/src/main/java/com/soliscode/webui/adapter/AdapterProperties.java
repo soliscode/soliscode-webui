@@ -8,6 +8,7 @@ import org.springframework.boot.context.properties.bind.DefaultValue;
 
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.plugin.host.SourceDefinition;
+import com.soliscode.webui.plugin.host.ThrottleConfig;
 
 /**
  * Adapter configuration surface (server-apps-and-plugins.md §webui-adapter-app), bound from the
@@ -72,11 +73,31 @@ public record AdapterProperties(
             String id,
             String pluginId,
             @DefaultValue Map<String, String> config,
-            @DefaultValue List<Table> tables) {
+            @DefaultValue List<Table> tables,
+            @DefaultValue InboundThrottle inboundThrottle) {
 
         SourceDefinition toDefinition() {
             return new SourceDefinition(id, pluginId, config,
-                    tables.stream().map(Table::toSpec).toList());
+                    tables.stream().map(Table::toSpec).toList(), inboundThrottle.toConfig());
+        }
+    }
+
+    /**
+     * Per-source inbound-throttle config (metadata {@code inboundThrottle}, doc 07). Unset fields ⇒ no
+     * throttle. {@code drainInterval} keeps the host default.
+     *
+     * @param maxUpdatesPerSecPerKey per-key rate limit; {@code 0} = unlimited
+     * @param maxUpdatesPerSec       absolute per-source rate limit; {@code 0} = unlimited
+     * @param coalesce               merge over-rate updates (true) vs. drop-count them (false)
+     */
+    public record InboundThrottle(
+            @DefaultValue("0") int maxUpdatesPerSecPerKey,
+            @DefaultValue("0") int maxUpdatesPerSec,
+            @DefaultValue("true") boolean coalesce) {
+
+        ThrottleConfig toConfig() {
+            return new ThrottleConfig(maxUpdatesPerSecPerKey, maxUpdatesPerSec, coalesce,
+                    ThrottleConfig.DEFAULT_DRAIN_INTERVAL);
         }
     }
 

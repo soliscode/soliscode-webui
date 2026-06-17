@@ -133,7 +133,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         final PluginContext context =
                 new SimplePluginContext(definition.sourceId(), definition.config(), sourceScheduler);
         final boolean subscribeCapable = discovered.descriptor().supports(Capability.SUBSCRIBE);
-        final SourceRuntime runtime = SourceRuntime.create(transport, definition, subscribeCapable);
+        // The source's own scheduler also drives the inbound-throttle drain (per-source, isolated).
+        final SourceRuntime runtime =
+                SourceRuntime.create(transport, definition, subscribeCapable, clock, sourceScheduler);
         final SourceSupervisor supervisor = new SourceSupervisor(discovered::newInstance, context,
                 definition.tables(), sourceScheduler, clock, restartPolicyFactory.get(), this::publishStatus,
                 runtime, supervisionConfig);
