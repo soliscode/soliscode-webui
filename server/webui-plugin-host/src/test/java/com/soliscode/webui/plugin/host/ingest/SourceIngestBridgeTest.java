@@ -1,7 +1,10 @@
 package com.soliscode.webui.plugin.host.ingest;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
+import java.util.Map;
+import java.util.Random;
 import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.Test;
@@ -80,6 +83,87 @@ class SourceIngestBridgeTest {
             final SnapshotResponse snapshot = transport.requestSnapshot(GROUP, TABLE, new SnapshotRequest())
                     .toCompletableFuture().get(5, TimeUnit.SECONDS);
             assertTrue(snapshot.rows().isEmpty(), "Clear emptied the cache");
+        }
+    }
+
+    @Test
+    void cacheStaysConsistentWithThePublishedStreamUnderConcurrentEmitsAndClears() throws Exception {
+        try (Transport transport = new InProcTransport()) {
+            final LastValueCache cache = new LastValueCache();
+            final SourceIngestBridge bridge =
+                    new SourceIngestBridge(TABLE, cache, transport.recordPublisher(TABLE));
+            final OrderedCollector published = new OrderedCollector();
+            transport.subscribeRecords(TABLE, published);
+
+            final int threadCount = 4;
+            final int opsPerThread = 250;
+            final Thread[] workers = new Thread[threadCount];
+            for (int t = 0; t < threadCount; t++) {
+                final int seed = t;
+                workers[t] = new Thread(() -> {
+                    final Random rnd = new Random(seed);
+                    for (int i = 0; i < opsPerThread; i++) {
+                        final RecordKey key = RecordKey.of("k" + rnd.nextInt(8));
+                        switch (rnd.nextInt(10)) {
+                            case 0 -> bridge.onClear();
+                            case 1 -> bridge.onDelete(key);
+                            case 2, 3 -> bridge.onPatch(key, n(rnd.nextInt(1000)));
+                            default -> bridge.onRecord(key, n(rnd.nextInt(1000)));
+                        }
+                    }
+                });
+            }
+            for (final Thread worker : workers) {
+                worker.start();
+            }
+            for (final Thread worker : workers) {
+                worker.join();
+            }
+
+            // The cache must equal a replay of exactly what was published, in published order — which
+            // holds for any interleaving only because emit() is a serialized cache+publish barrier.
+            final LastValueCache replay = new LastValueCache();
+            for (final RecordDelta delta : published.snapshot()) {
+                replay.apply(delta);
+            }
+            assertEquals(asMap(replay.rows(TABLE)), asMap(cache.rows(TABLE)),
+                    "cache is consistent with the published delta stream");
+        }
+    }
+
+    private static Map<String, FieldMap> asMap(final List<TableRecord> rows) {
+        final Map<String, FieldMap> map = new HashMap<>();
+        for (final TableRecord row : rows) {
+            map.put(row.key().value(), row.fields());
+        }
+        return map;
+    }
+
+    private static final class OrderedCollector implements RecordHandler {
+        private final List<RecordDelta> deltas = new ArrayList<>();
+
+        @Override
+        public void onDelta(final int partition, final long seq, final long srcTs, final RecordDelta delta) {
+            deltas.add(delta);
+        }
+
+        @Override
+        public void onClear() {
+            deltas.add(new RecordDelta.Clear());
+        }
+
+        @Override
+        public void onGap(final int partition, final long expectedSeq, final long gotSeq) {
+            // not exercised here
+        }
+
+        @Override
+        public void onStatus(final TableStatus status) {
+            // not exercised here
+        }
+
+        List<RecordDelta> snapshot() {
+            return new ArrayList<>(deltas);
         }
     }
 

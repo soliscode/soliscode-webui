@@ -16,9 +16,12 @@ import com.soliscode.webui.transport.spi.RecordPublisher;
  *
  * <p>Each record updates the cache <em>before</em> it is published, so the cache never lags the
  * transport's seq counters — a snapshot taken concurrently with ingest still reflects every emitted
- * record up to its watermark (the {@code SnapshotProvider} contract). Per-key ordering is the plugin's
- * obligation (SubscriptionListener); cross-key calls may run concurrently, which the cache and publisher
- * both tolerate.
+ * record up to its watermark (the {@code SnapshotProvider} contract). The cache-then-publish pair is
+ * serialized per bridge so it is atomic against a table-wide {@code Clear}: without that, a keyed emit
+ * could clear-the-cache then publish (a different thread's {@code onClear} slipping in between), leaving
+ * a record counted in the watermark but absent from the rows — lost on resume. (Per-key ordering is the
+ * plugin's obligation; the SPI leaves keyless {@code onClear} free to race keyed calls, so the host
+ * draws the barrier.)
  */
 public final class SourceIngestBridge implements SubscriptionListener {
 
@@ -57,7 +60,8 @@ public final class SourceIngestBridge implements SubscriptionListener {
         emit(new RecordDelta.Clear());
     }
 
-    private void emit(final RecordDelta delta) {
+    // Serialized so cache-apply + publish is atomic against a concurrent Clear (see class javadoc).
+    private synchronized void emit(final RecordDelta delta) {
         cache.apply(delta);
         publisher.publish(delta, nowMicros());
     }
