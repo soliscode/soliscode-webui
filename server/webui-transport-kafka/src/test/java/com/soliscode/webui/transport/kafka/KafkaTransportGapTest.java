@@ -75,6 +75,28 @@ class KafkaTransportGapTest {
     }
 
     @Test
+    void clearWatermarkSuppressesPreClearStragglersDeliveredAfterTheClear() throws Exception {
+        try (KafkaTransport t = newTransport()) {
+            final Recorder r = new Recorder();
+            t.subscribeRecords(TABLE, r);
+            // A Clear that floors partition 1 to seq 2 (its high-water as of the Clear). Awaiting the
+            // onClear guarantees the consumer has applied the floor before the stragglers are injected,
+            // so this deterministically exercises the cross-partition reconciliation (a straggler that
+            // logically predates the Clear but is consumed after it must be dropped).
+            t.injectClear(TABLE, new long[] {0, 2, 0, 0});
+            assertNotNull(r.clears.poll(5, TimeUnit.SECONDS), "expected the clear");
+
+            t.injectDelta(TABLE, 1, 1, 10, upsert("a", 1)); // pre-clear straggler — dropped
+            t.injectDelta(TABLE, 1, 2, 20, upsert("a", 2)); // pre-clear straggler — dropped
+            t.injectDelta(TABLE, 1, 3, 30, upsert("a", 3)); // post-clear — delivered
+
+            assertEquals(3L, r.nextDelta().seq());
+            assertNull(r.deltas.poll(1, TimeUnit.SECONDS), "pre-clear stragglers must be suppressed");
+            assertNull(r.gaps.poll(0, TimeUnit.SECONDS), "flooring to the watermark is not a gap");
+        }
+    }
+
+    @Test
     void propagatesSourceStatus() throws Exception {
         try (KafkaTransport t = newTransport()) {
             final Recorder r = new Recorder();
@@ -98,6 +120,7 @@ class KafkaTransportGapTest {
         final BlockingQueue<Delta> deltas = new LinkedBlockingQueue<>();
         final BlockingQueue<Gap> gaps = new LinkedBlockingQueue<>();
         final BlockingQueue<TableStatus> statuses = new LinkedBlockingQueue<>();
+        final BlockingQueue<Boolean> clears = new LinkedBlockingQueue<>();
 
         @Override
         public void onDelta(final int partition, final long seq, final long srcTs,
@@ -107,7 +130,7 @@ class KafkaTransportGapTest {
 
         @Override
         public void onClear() {
-            // not exercised here
+            clears.add(Boolean.TRUE);
         }
 
         @Override
