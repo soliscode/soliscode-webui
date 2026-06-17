@@ -65,6 +65,7 @@ public abstract class AbstractTransportContractTest {
 
     private static final class Collector implements RecordHandler {
         final BlockingQueue<Delivery> deliveries = new LinkedBlockingQueue<>();
+        final BlockingQueue<Boolean> clearSignals = new LinkedBlockingQueue<>();
         final AtomicInteger clears = new AtomicInteger();
 
         @Override
@@ -76,6 +77,7 @@ public abstract class AbstractTransportContractTest {
         @Override
         public void onClear() {
             clears.incrementAndGet();
+            clearSignals.add(Boolean.TRUE);
         }
 
         @Override
@@ -96,6 +98,12 @@ public abstract class AbstractTransportContractTest {
                 out.add(d);
             }
             return out;
+        }
+
+        void awaitClears(final int count) throws InterruptedException {
+            for (int i = 0; i < count; i++) {
+                assertNotNull(clearSignals.poll(5, TimeUnit.SECONDS), "expected " + count + " clears");
+            }
         }
     }
 
@@ -126,7 +134,9 @@ public abstract class AbstractTransportContractTest {
             t.subscribeRecords(TABLE, c);
             final RecordPublisher pub = t.recordPublisher(TABLE);
             pub.publish(new RecordDelta.Clear(), 1);
-            // Clear has no per-partition seq; it resets all consumers (synchronous for in-proc).
+            // Clear has no per-partition seq; it resets all consumers. Delivery is synchronous for
+            // in-proc and asynchronous over Kafka, so await the signal rather than reading instantly.
+            c.awaitClears(1);
             assertEquals(1, c.clears.get());
             assertEquals(0, c.deliveries.size());
         }

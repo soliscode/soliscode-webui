@@ -1,0 +1,455 @@
+package com.soliscode.webui.transport.kafka;
+
+import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Properties;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.apache.kafka.clients.admin.Admin;
+import org.apache.kafka.clients.admin.AdminClientConfig;
+import org.apache.kafka.clients.admin.NewTopic;
+import org.apache.kafka.clients.consumer.ConsumerConfig;
+import org.apache.kafka.clients.consumer.ConsumerRecord;
+import org.apache.kafka.clients.consumer.ConsumerRecords;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.KafkaProducer;
+import org.apache.kafka.clients.producer.Producer;
+import org.apache.kafka.clients.producer.ProducerConfig;
+import org.apache.kafka.clients.producer.ProducerRecord;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.errors.TopicExistsException;
+import org.apache.kafka.common.errors.WakeupException;
+import org.apache.kafka.common.header.Header;
+import org.apache.kafka.common.header.Headers;
+import org.apache.kafka.common.header.internals.RecordHeader;
+import org.apache.kafka.common.header.internals.RecordHeaders;
+import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
+
+import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.RecordDelta.Clear;
+import com.soliscode.webui.common.record.RecordDelta.Delete;
+import com.soliscode.webui.common.record.RecordDelta.Patch;
+import com.soliscode.webui.common.record.RecordDelta.Upsert;
+import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.transport.spi.DemandPublisher;
+import com.soliscode.webui.transport.spi.DemandView;
+import com.soliscode.webui.transport.spi.RecordHandler;
+import com.soliscode.webui.transport.spi.RecordPublisher;
+import com.soliscode.webui.transport.spi.RecordSubscription;
+import com.soliscode.webui.transport.spi.TableStatus;
+import com.soliscode.webui.transport.spi.Transport;
+
+/**
+ * Kafka {@link Transport} for production two-tier mode (ADR-0003, transport-spi.md). A table's delta
+ * stream is one topic ({@code <ns>.swp.records.<table>}) with {@value #PARTITIONS} partitions; a key
+ * maps to one partition via {@code floorMod(key.hashCode(), N)} — the same scheme as the in-proc
+ * transport, so per-key ordering and the per-(table, partition) {@code seq} are identical across both
+ * implementations. The {@code seq} and source timestamp travel as Kafka headers, never in the record
+ * value (which is the {@link com.soliscode.webui.bus.v1.BusRecord} carrier — see {@link BusRecordCodec}).
+ *
+ * <p>Unlike the lossless in-proc transport, the bus can drop or replay records (retention, rebalance,
+ * a misbehaving producer). The consumer tracks the per-partition {@code seq} and reports any
+ * discontinuity via {@link RecordHandler#onGap} (delivering the new record after the gap) and
+ * suppresses duplicates/replays ({@code seq <= last}); recovery (re-snapshot) is the caller's policy.
+ *
+ * <p>Demand signaling is in-memory here (sufficient for single-process use and the contract suite);
+ * cross-process demand over the compacted {@code swp.demand} topic lands with the snapshot/adapter
+ * step of M4 (issue #15). Snapshot request/response and command reply also land there.
+ *
+ * <p>Topics are namespaced per instance so independent transports (e.g. each contract-test case) never
+ * share state on the same broker. This type is thread-safe: the producer and admin client are shared,
+ * seq assignment is serialized per (table, partition), and each subscription owns a single-threaded
+ * consumer.
+ */
+public final class KafkaTransport implements Transport {
+
+    /** Partitions per record topic; matches {@code InProcTransport} so partitioning agrees. */
+    static final int PARTITIONS = 4;
+    /** Per-(table, partition) monotonic seq; big-endian 8 bytes. Absent on Clear/status records. */
+    static final String HEADER_SEQ = "swp.seq";
+    /** Source-ingress time (micros, L1); big-endian 8 bytes. Absent on Clear/status records. */
+    static final String HEADER_SRC_TS = "swp.srcTs";
+    /** Present iff the record is a source-health transition; value is the {@link TableStatus.State} name. */
+    static final String HEADER_STATUS_STATE = "swp.status.state";
+
+    private static final short REPLICATION_FACTOR = 1;
+    private static final Duration POLL_TIMEOUT = Duration.ofMillis(200);
+    private static final String HEADER_STATUS_DETAIL = "swp.status.detail";
+    private static final System.Logger LOG = System.getLogger(KafkaTransport.class.getName());
+
+    private final String bootstrapServers;
+    private final String namespace;
+
+    private final Object producerLock = new Object();
+    private volatile Producer<byte[], byte[]> producer;
+    private final Object adminLock = new Object();
+    private volatile Admin admin;
+
+    private final Set<String> ensuredTopics = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, AtomicLong[]> seqByTable = new ConcurrentHashMap<>();
+    private final CopyOnWriteArrayList<KafkaSubscription> subscriptions = new CopyOnWriteArrayList<>();
+    private final ConcurrentHashMap<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
+    private final AtomicLong subscriberIds = new AtomicLong();
+
+    /** Production constructor: no namespace prefix. */
+    public KafkaTransport(final String servers) {
+        this(servers, "");
+    }
+
+    /**
+     * @param servers       the {@code host:port} Kafka bootstrap string
+     * @param topicNamespace topic-name prefix isolating this transport's topics on a shared broker
+     *                       (empty for production; a unique value per test case).
+     */
+    public KafkaTransport(final String servers, final String topicNamespace) {
+        this.bootstrapServers = servers;
+        this.namespace = topicNamespace;
+    }
+
+    private static int partitionOf(final RecordKey key) {
+        return Math.floorMod(key.value().hashCode(), PARTITIONS);
+    }
+
+    private static RecordKey keyOf(final RecordDelta delta) {
+        return switch (delta) {
+            case Upsert u -> u.key();
+            case Patch p -> p.key();
+            case Delete d -> d.key();
+            case Clear ignored -> null;
+        };
+    }
+
+    private String topicFor(final String tableId) {
+        return namespace.isEmpty() ? "swp.records." + tableId : namespace + ".swp.records." + tableId;
+    }
+
+    private AtomicLong[] seqArray(final String tableId) {
+        return seqByTable.computeIfAbsent(tableId, t -> {
+            final AtomicLong[] arr = new AtomicLong[PARTITIONS];
+            for (int i = 0; i < PARTITIONS; i++) {
+                arr[i] = new AtomicLong(0);
+            }
+            return arr;
+        });
+    }
+
+    private Producer<byte[], byte[]> producer() {
+        Producer<byte[], byte[]> p = producer;
+        if (p == null) {
+            synchronized (producerLock) {
+                p = producer;
+                if (p == null) {
+                    p = new KafkaProducer<>(producerProps());
+                    producer = p;
+                }
+            }
+        }
+        return p;
+    }
+
+    private Admin admin() {
+        Admin a = admin;
+        if (a == null) {
+            synchronized (adminLock) {
+                a = admin;
+                if (a == null) {
+                    final Properties props = new Properties();
+                    props.put(AdminClientConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+                    a = Admin.create(props);
+                    admin = a;
+                }
+            }
+        }
+        return a;
+    }
+
+    private Properties producerProps() {
+        final Properties props = new Properties();
+        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
+        props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
+        // Idempotence + ordered enqueue (under the per-partition lock) keeps each partition's seq
+        // contiguous through retries — no reordering, no duplicate offsets.
+        props.put(ProducerConfig.ENABLE_IDEMPOTENCE_CONFIG, true);
+        props.put(ProducerConfig.ACKS_CONFIG, "all");
+        return props;
+    }
+
+    /** Creates the table's topic with {@value #PARTITIONS} partitions (idempotent). */
+    private void ensureTopic(final String tableId) {
+        if (!ensuredTopics.add(tableId)) {
+            return;
+        }
+        final String topic = topicFor(tableId);
+        try {
+            admin().createTopics(List.of(new NewTopic(topic, PARTITIONS, REPLICATION_FACTOR)))
+                    .all().get();
+        } catch (final ExecutionException e) {
+            if (!(e.getCause() instanceof TopicExistsException)) {
+                ensuredTopics.remove(tableId);
+                throw new IllegalStateException("could not create topic " + topic, e);
+            }
+        } catch (final InterruptedException e) {
+            ensuredTopics.remove(tableId);
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted creating topic " + topic, e);
+        }
+    }
+
+    @Override
+    public RecordPublisher recordPublisher(final String tableId) {
+        ensureTopic(tableId);
+        final AtomicLong[] seqs = seqArray(tableId);
+        final String topic = topicFor(tableId);
+        return new RecordPublisher() {
+            @Override
+            public void publish(final RecordDelta delta, final long srcTimestampMicros) {
+                final RecordKey key = keyOf(delta);
+                if (key == null) { // Clear — one table-wide reset record (no seq), partition 0
+                    send(topic, 0, null, BusRecordCodec.encode(delta), new RecordHeaders());
+                    return;
+                }
+                final int partition = partitionOf(key);
+                // Serialize seq assignment + enqueue per (table, partition) so concurrent same-key
+                // publishes get a single monotonic order on the wire (mirrors InProcTransport).
+                synchronized (seqs[partition]) {
+                    final long seq = seqs[partition].incrementAndGet();
+                    send(topic, partition, key.value(), BusRecordCodec.encode(delta),
+                            deltaHeaders(seq, srcTimestampMicros));
+                }
+            }
+
+            @Override
+            public void status(final TableStatus status) {
+                final Headers headers = new RecordHeaders()
+                        .add(HEADER_STATUS_STATE, status.state().name().getBytes(StandardCharsets.UTF_8))
+                        .add(HEADER_STATUS_DETAIL, status.detail().getBytes(StandardCharsets.UTF_8));
+                send(topic, 0, null, new byte[0], headers);
+            }
+
+            @Override
+            public void close() {
+                // no-op: the producer is shared and closed by KafkaTransport.close()
+            }
+        };
+    }
+
+    /**
+     * Test seam: publish a record with an explicit partition and seq, bypassing the per-partition
+     * counter — simulates a producer/bus that skips ({@code seq} jump) or replays ({@code seq} repeat)
+     * a sequence, so the consumer's gap/duplicate detection can be exercised (in-proc cannot, being
+     * lossless by construction).
+     */
+    void injectDelta(final String tableId, final int partition, final long seq,
+            final long srcTimestampMicros, final RecordDelta delta) {
+        ensureTopic(tableId);
+        final RecordKey key = keyOf(delta);
+        send(topicFor(tableId), partition, key == null ? null : key.value(),
+                BusRecordCodec.encode(delta), deltaHeaders(seq, srcTimestampMicros));
+    }
+
+    // Fire-and-forget: send returns a Future we deliberately don't block on — ordering and retries
+    // are handled by the idempotent producer, and per-record failures surface through the callback.
+    @SuppressWarnings("FutureReturnValueIgnored")
+    private void send(final String topic, final int partition, final String key, final byte[] value,
+            final Headers headers) {
+        final byte[] keyBytes = key == null ? null : key.getBytes(StandardCharsets.UTF_8);
+        producer().send(new ProducerRecord<>(topic, partition, keyBytes, value, headers), (md, ex) -> {
+            if (ex != null) {
+                LOG.log(System.Logger.Level.ERROR, () -> "bus send failed for " + topic, ex);
+            }
+        });
+    }
+
+    private static Headers deltaHeaders(final long seq, final long srcTimestampMicros) {
+        return new RecordHeaders()
+                .add(new RecordHeader(HEADER_SEQ, longToBytes(seq)))
+                .add(new RecordHeader(HEADER_SRC_TS, longToBytes(srcTimestampMicros)));
+    }
+
+    @Override
+    public RecordSubscription subscribeRecords(final String tableId, final RecordHandler handler) {
+        ensureTopic(tableId);
+        final KafkaSubscription subscription = new KafkaSubscription(tableId, handler);
+        subscriptions.add(subscription);
+        subscription.start();
+        return subscription;
+    }
+
+    @Override
+    public DemandPublisher demandPublisher(final String uiServerId) {
+        return new DemandPublisher() {
+            @Override
+            public void demand(final Set<String> tableIds) {
+                demandByServer.put(uiServerId, Set.copyOf(tableIds));
+            }
+
+            @Override
+            public void close() {
+                demandByServer.remove(uiServerId);
+            }
+        };
+    }
+
+    @Override
+    public DemandView demandView() {
+        return () -> {
+            final Set<String> union = new HashSet<>();
+            for (final Set<String> demanded : demandByServer.values()) {
+                union.addAll(demanded);
+            }
+            return Set.copyOf(union);
+        };
+    }
+
+    @Override
+    public void close() {
+        for (final KafkaSubscription subscription : subscriptions) {
+            subscription.close();
+        }
+        subscriptions.clear();
+        synchronized (producerLock) {
+            if (producer != null) {
+                producer.close();
+                producer = null;
+            }
+        }
+        synchronized (adminLock) {
+            if (admin != null) {
+                admin.close();
+                admin = null;
+            }
+        }
+    }
+
+    private static byte[] longToBytes(final long value) {
+        return ByteBuffer.allocate(Long.BYTES).putLong(value).array();
+    }
+
+    private static long bytesToLong(final byte[] bytes) {
+        return ByteBuffer.wrap(bytes).getLong();
+    }
+
+    /** One table's consumer: assigns all partitions, reads from the start, detects gaps/duplicates. */
+    private final class KafkaSubscription implements RecordSubscription {
+
+        private final String tableId;
+        private final RecordHandler handler;
+        private final KafkaConsumer<byte[], byte[]> consumer;
+        private final long[] lastSeq = new long[PARTITIONS];
+        private final Thread thread;
+        private volatile boolean running = true;
+
+        KafkaSubscription(final String table, final RecordHandler recordHandler) {
+            this.tableId = table;
+            this.handler = recordHandler;
+            this.consumer = new KafkaConsumer<>(consumerProps());
+            this.thread = new Thread(this::run, "kafka-sub-" + tableId + "-" + subscriberIds.incrementAndGet());
+            this.thread.setDaemon(true);
+        }
+
+        private Properties consumerProps() {
+            final Properties props = new Properties();
+            props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+            props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+            props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+            props.put(ConsumerConfig.GROUP_ID_CONFIG, "sub-" + topicFor(tableId) + "-" + subscriberIds.get());
+            props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+            props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+            return props;
+        }
+
+        void start() {
+            final String topic = topicFor(tableId);
+            final List<TopicPartition> partitions = new ArrayList<>(PARTITIONS);
+            for (int i = 0; i < PARTITIONS; i++) {
+                partitions.add(new TopicPartition(topic, i));
+            }
+            // Manual assignment + seek-to-beginning: deterministic, no consumer-group rebalance latency.
+            consumer.assign(partitions);
+            consumer.seekToBeginning(partitions);
+            thread.start();
+        }
+
+        private void run() {
+            try {
+                while (running) {
+                    final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
+                    for (final ConsumerRecord<byte[], byte[]> record : records) {
+                        deliver(record);
+                    }
+                }
+            } catch (final WakeupException expected) {
+                // close() was called — fall through and release the consumer.
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR, () -> "consumer loop failed for " + tableId, e);
+            } finally {
+                consumer.close();
+            }
+        }
+
+        private void deliver(final ConsumerRecord<byte[], byte[]> record) {
+            final Header stateHeader = record.headers().lastHeader(HEADER_STATUS_STATE);
+            if (stateHeader != null) {
+                final TableStatus.State state =
+                        TableStatus.State.valueOf(new String(stateHeader.value(), StandardCharsets.UTF_8));
+                final Header detail = record.headers().lastHeader(HEADER_STATUS_DETAIL);
+                final String text = detail == null ? "" : new String(detail.value(), StandardCharsets.UTF_8);
+                handler.onStatus(new TableStatus(state, text));
+                return;
+            }
+            final RecordDelta delta;
+            try {
+                delta = BusRecordCodec.decode(record.value());
+            } catch (final IllegalArgumentException malformed) {
+                LOG.log(System.Logger.Level.WARNING,
+                        () -> "dropping malformed bus record on " + tableId, malformed);
+                return;
+            }
+            if (delta instanceof Clear) {
+                handler.onClear();
+                return;
+            }
+            final int partition = record.partition();
+            final long seq = readLong(record.headers(), HEADER_SEQ);
+            final long srcTs = readLong(record.headers(), HEADER_SRC_TS);
+            if (seq <= lastSeq[partition]) {
+                return; // duplicate / replay — suppress
+            }
+            final long expected = lastSeq[partition] + 1;
+            if (seq > expected) {
+                handler.onGap(partition, expected, seq);
+            }
+            lastSeq[partition] = seq;
+            handler.onDelta(partition, seq, srcTs, delta);
+        }
+
+        private long readLong(final Headers headers, final String name) {
+            final Header header = headers.lastHeader(name);
+            return header == null ? 0L : bytesToLong(header.value());
+        }
+
+        @Override
+        public void close() {
+            if (!running) {
+                return;
+            }
+            running = false;
+            consumer.wakeup();
+            try {
+                thread.join(5_000);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+}

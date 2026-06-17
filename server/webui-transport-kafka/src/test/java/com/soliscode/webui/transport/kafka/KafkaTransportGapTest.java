@@ -1,0 +1,129 @@
+package com.soliscode.webui.transport.kafka;
+
+import java.util.UUID;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+
+import org.junit.jupiter.api.Tag;
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.RecordDelta.Upsert;
+import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.transport.spi.RecordHandler;
+import com.soliscode.webui.transport.spi.TableStatus;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
+
+/**
+ * Kafka-specific behavior the lossless in-proc contract cannot exercise: per-partition sequence-gap
+ * detection, duplicate/replay suppression, and source-status propagation. Uses the {@code injectDelta}
+ * test seam to simulate a producer/bus that skips or repeats a seq.
+ */
+@Tag("integration")
+class KafkaTransportGapTest {
+
+    private static final String TABLE = "table.gaps";
+
+    private static KafkaTransport newTransport() {
+        return new KafkaTransport(KafkaTestBroker.bootstrapServers(),
+                "ns" + UUID.randomUUID().toString().replace("-", ""));
+    }
+
+    private static Upsert upsert(final String key, final long ordinal) {
+        return new Upsert(RecordKey.of(key), FieldMap.builder().int64("n", ordinal).build());
+    }
+
+    @Test
+    void reportsGapWhenSeqSkipsThenStillDeliversTheRecord() throws Exception {
+        try (KafkaTransport t = newTransport()) {
+            final Recorder r = new Recorder();
+            t.subscribeRecords(TABLE, r);
+            // seq 1 then seq 3 on partition 0 (seq 2 lost): onDelta(1), onGap(2,3), onDelta(3).
+            t.injectDelta(TABLE, 0, 1, 10, upsert("a", 1));
+            t.injectDelta(TABLE, 0, 3, 30, upsert("a", 3));
+
+            assertEquals(1L, r.nextDelta().seq());
+            final Recorder.Gap gap = r.gaps.poll(5, TimeUnit.SECONDS);
+            assertNotNull(gap, "expected a gap");
+            assertEquals(0, gap.partition());
+            assertEquals(2L, gap.expected());
+            assertEquals(3L, gap.got());
+            assertEquals(3L, r.nextDelta().seq());
+        }
+    }
+
+    @Test
+    void suppressesDuplicateSeq() throws Exception {
+        try (KafkaTransport t = newTransport()) {
+            final Recorder r = new Recorder();
+            t.subscribeRecords(TABLE, r);
+            t.injectDelta(TABLE, 0, 1, 10, upsert("a", 1));
+            t.injectDelta(TABLE, 0, 1, 10, upsert("a", 1)); // replay of seq 1
+            t.injectDelta(TABLE, 0, 2, 20, upsert("a", 2));
+
+            // Distinct seqs 1 and 2 are delivered; the replay is dropped (seq 2 follows seq 1).
+            assertEquals(1L, r.nextDelta().seq());
+            assertEquals(2L, r.nextDelta().seq());
+            assertNull(r.deltas.poll(1, TimeUnit.SECONDS), "duplicate seq must be suppressed");
+            assertNull(r.gaps.poll(0, TimeUnit.SECONDS), "no gap across 1,1,2");
+        }
+    }
+
+    @Test
+    void propagatesSourceStatus() throws Exception {
+        try (KafkaTransport t = newTransport()) {
+            final Recorder r = new Recorder();
+            t.subscribeRecords(TABLE, r);
+            t.recordPublisher(TABLE).status(TableStatus.stale("source lag"));
+
+            final TableStatus status = r.statuses.poll(5, TimeUnit.SECONDS);
+            assertNotNull(status, "expected a status");
+            assertEquals(TableStatus.State.STALE, status.state());
+            assertEquals("source lag", status.detail());
+        }
+    }
+
+    private static final class Recorder implements RecordHandler {
+        record Gap(int partition, long expected, long got) {
+        }
+
+        record Delta(int partition, long seq, RecordDelta delta) {
+        }
+
+        final BlockingQueue<Delta> deltas = new LinkedBlockingQueue<>();
+        final BlockingQueue<Gap> gaps = new LinkedBlockingQueue<>();
+        final BlockingQueue<TableStatus> statuses = new LinkedBlockingQueue<>();
+
+        @Override
+        public void onDelta(final int partition, final long seq, final long srcTs,
+                final RecordDelta delta) {
+            deltas.add(new Delta(partition, seq, delta));
+        }
+
+        @Override
+        public void onClear() {
+            // not exercised here
+        }
+
+        @Override
+        public void onGap(final int partition, final long expectedSeq, final long gotSeq) {
+            gaps.add(new Gap(partition, expectedSeq, gotSeq));
+        }
+
+        @Override
+        public void onStatus(final TableStatus status) {
+            statuses.add(status);
+        }
+
+        Delta nextDelta() throws InterruptedException {
+            final Delta d = deltas.poll(5, TimeUnit.SECONDS);
+            assertNotNull(d, "expected a delta");
+            return d;
+        }
+    }
+}
