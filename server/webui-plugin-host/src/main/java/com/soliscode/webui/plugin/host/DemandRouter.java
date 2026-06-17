@@ -24,10 +24,12 @@ import com.soliscode.webui.transport.spi.DemandView;
  * host.
  *
  * <p>Per-source fan-out runs as an isolated task on the scheduler rather than inline on the poll thread,
- * so a source whose {@code demand()} blocks in a slow plugin {@code subscribe} cannot stall demand
- * propagation to the others. Each task re-reads the latest union at execution time, so however the
- * scheduler orders or overlaps them, every target converges on the most recent demand (and
- * {@code demand()} is idempotent full-set, so a re-applied union is harmless).
+ * so a source whose reconcile blocks in a slow plugin {@code subscribe} cannot stall demand propagation
+ * to the others. The task hands each target a {@link Supplier} of the live demand rather than a captured
+ * set: the target reads it under its own lock, so however the scheduler orders or overlaps the tasks,
+ * every target converges on the current demand (and reconcile is idempotent full-set). The
+ * {@link #latest} snapshot is only the poll's change-detector — the value actually applied is always the
+ * fresh read under the target's lock.
  */
 final class DemandRouter implements AutoCloseable {
 
@@ -52,7 +54,7 @@ final class DemandRouter implements AutoCloseable {
         pollHandle = scheduler.scheduleAtFixedRate(this::poll, pollInterval, pollInterval);
     }
 
-    /** Read the demand union; if it changed, fan it out to every current source. */
+    /** Read the demand union; if it changed, ask every current source to reconcile to the live demand. */
     void poll() {
         final Set<String> now = Set.copyOf(demandView.demandedTables());
         if (now.equals(latest.get())) {
@@ -60,9 +62,15 @@ final class DemandRouter implements AutoCloseable {
         }
         latest.set(now);
         for (final DemandTarget target : targets.get()) {
-            // Isolated per source; re-read latest at execution so reordered/overlapping tasks converge.
-            scheduler.execute(() -> target.demand(latest.get()));
+            // Isolated per source; the target reads the live demand under its own lock, so reordered or
+            // overlapping tasks converge on the current value rather than a captured (possibly stale) one.
+            scheduler.execute(() -> target.reconcileDemand(this::currentDemand));
         }
+    }
+
+    /** The current demand union, read live (the authority targets reconcile to, under their own lock). */
+    private Set<String> currentDemand() {
+        return Set.copyOf(demandView.demandedTables());
     }
 
     @Override

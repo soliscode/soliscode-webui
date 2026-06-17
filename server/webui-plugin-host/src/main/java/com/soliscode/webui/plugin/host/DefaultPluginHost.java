@@ -79,6 +79,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         this.restartPolicyFactory = Objects.requireNonNull(policyFactory, "policyFactory");
         this.supervisionConfig = Objects.requireNonNull(config, "config");
         this.demandPollInterval = Objects.requireNonNull(demandPoll, "demandPoll");
+        if (demandPoll.isNegative() || demandPoll.isZero()) {
+            throw new IllegalArgumentException("demandPoll must be positive: " + demandPoll);
+        }
     }
 
     /** Seam for embedding/tests: start with a known registry rather than discovering from a directory. */
@@ -133,14 +136,16 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             sourceScheduler.close();
             throw new IllegalStateException("source already started: " + definition.sourceId());
         }
-        ensureDemandRouter();
         try {
+            // ensureDemandRouter is inside the try so a closed-host race (it throws) rolls the entry back.
+            ensureDemandRouter();
             // Register snapshot providers only after the id is claimed (so a duplicate never clobbers the
             // live source's providers). Catch up to current bus demand before the instance activates so
             // onActivate opens exactly the demanded subscriptions in one reconcile (the router fans out
-            // later changes); then start the instance, which activates the runtime.
+            // later changes); reconcileDemand reads the live demand under the runtime lock, so it can't be
+            // overwritten by a concurrent router task. Then start the instance, which activates the runtime.
             runtime.start();
-            runtime.demand(Set.copyOf(transport.demandView().demandedTables()));
+            runtime.reconcileDemand(() -> transport.demandView().demandedTables());
             supervisor.start();
         } catch (final RuntimeException e) {
             // Roll back a failed start so the id is free to retry and nothing is leaked.

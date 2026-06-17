@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 
@@ -104,8 +105,9 @@ class DemandRouterTest {
         private final List<Set<String>> received = new ArrayList<>();
 
         @Override
-        public void demand(final Set<String> tableIds) {
-            received.add(tableIds);
+        public void reconcileDemand(final Supplier<Set<String>> currentDemand) {
+            // Read under the "lock" (here, just at reconcile time) and snapshot it, as a real target does.
+            received.add(Set.copyOf(currentDemand.get()));
         }
 
         Set<String> last() {
