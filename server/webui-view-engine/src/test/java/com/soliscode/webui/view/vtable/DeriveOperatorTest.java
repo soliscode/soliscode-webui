@@ -65,6 +65,15 @@ class DeriveOperatorTest {
     }
 
     @Test
+    void aNullOverrideOmitsTheShadowedInputColumn() {
+        final DeriveOperator op = new DeriveOperator(List.of(new DerivedColumn("qty", row -> null)));
+        final FieldMap row = only(materializeOutputStrict(op, List.of(new RecordDelta.Upsert(RecordKey.of("p1"),
+                FieldMap.builder().int64("qty", 5).int64("other", 9).build()))));
+        assertFalse(row.has("qty"), "a null override removes the shadowed input column (no stale value)");
+        assertEquals(9L, row.getLong("other"), "non-shadowed input columns are preserved");
+    }
+
+    @Test
     void passesDeletesThrough() {
         final Map<RecordKey, FieldMap> out = materializeOutputStrict(mktValueDerive(), List.of(
                 new RecordDelta.Upsert(RecordKey.of("p1"), FieldMap.builder().int64("qty", 4).int64("last", 2).build()),
