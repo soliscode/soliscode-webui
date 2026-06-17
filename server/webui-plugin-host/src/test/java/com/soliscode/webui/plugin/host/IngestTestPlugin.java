@@ -2,7 +2,10 @@ package com.soliscode.webui.plugin.host;
 
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
 
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
@@ -28,6 +31,8 @@ public final class IngestTestPlugin implements DataSourcePlugin {
     private static volatile IngestTestPlugin latest;
 
     private final Map<String, SubscriptionListener> listeners = new ConcurrentHashMap<>();
+    private final BlockingQueue<String> subscribeEvents = new LinkedBlockingQueue<>();
+    private final BlockingQueue<String> closeEvents = new LinkedBlockingQueue<>();
 
     public IngestTestPlugin() {
         latest = this;
@@ -45,6 +50,16 @@ public final class IngestTestPlugin implements DataSourcePlugin {
 
     SubscriptionListener listenerFor(final String tableId) {
         return listeners.get(tableId);
+    }
+
+    /** Block until the next {@code subscribe}, returning its tableId (or null on timeout). */
+    String awaitSubscribe(final long timeout, final TimeUnit unit) throws InterruptedException {
+        return subscribeEvents.poll(timeout, unit);
+    }
+
+    /** Block until the next subscription {@code close}, returning its tableId (or null on timeout). */
+    String awaitClose(final long timeout, final TimeUnit unit) throws InterruptedException {
+        return closeEvents.poll(timeout, unit);
     }
 
     @Override
@@ -73,6 +88,10 @@ public final class IngestTestPlugin implements DataSourcePlugin {
     @Override
     public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
         listeners.put(table.tableId(), listener);
-        return () -> listeners.remove(table.tableId());
+        subscribeEvents.add(table.tableId());
+        return () -> {
+            listeners.remove(table.tableId());
+            closeEvents.add(table.tableId());
+        };
     }
 }

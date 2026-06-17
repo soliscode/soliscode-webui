@@ -2,6 +2,7 @@ package com.soliscode.webui.plugin.host;
 
 import java.nio.file.Path;
 import java.time.Clock;
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -27,6 +28,7 @@ import com.soliscode.webui.plugin.host.supervise.RestartPolicy;
 import com.soliscode.webui.plugin.host.supervise.SupervisionConfig;
 import com.soliscode.webui.plugin.host.supervise.SupervisionState;
 import com.soliscode.webui.transport.inproc.InProcTransport;
+import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.SnapshotRequest;
 import com.soliscode.webui.transport.spi.SnapshotResponse;
@@ -126,6 +128,30 @@ class PluginHostTest {
                 () -> transport.requestSnapshot("group.test", "table.a", new SnapshotRequest())
                         .toCompletableFuture().get(5, TimeUnit.SECONDS));
         assertTrue(ex.getCause() instanceof IllegalStateException, "the provider was deregistered on stop");
+    }
+
+    @Test
+    void busDemandRoutesSubscriptionsToRunningSources() throws Exception {
+        IngestTestPlugin.reset();
+        // A short demand poll so the router reacts quickly in the test.
+        final DefaultPluginHost pluginHost = new DefaultPluginHost(
+                PluginRegistry.of(List.of(ingestPlugin())), transport, Clock.systemUTC(),
+                RestartPolicy::defaults, SupervisionConfig.defaults(), Duration.ofMillis(20));
+        createdHost = pluginHost;
+        pluginHost.startSource(ingestSource("s1", "table.a"));
+        final IngestTestPlugin plugin = IngestTestPlugin.latest();
+        assertNull(plugin.listenerFor("table.a"), "no demand on the bus yet → no subscription");
+
+        // A UI server declares demand on the bus; the router polls it and opens the subscription.
+        final DemandPublisher demand = transport.demandPublisher("ui-1");
+        demand.demand(Set.of("table.a"));
+        assertEquals("table.a", plugin.awaitSubscribe(5, TimeUnit.SECONDS),
+                "the demand router opened the subscription");
+
+        // Dropping demand closes it again.
+        demand.demand(Set.of());
+        assertEquals("table.a", plugin.awaitClose(5, TimeUnit.SECONDS),
+                "the demand router closed the subscription when demand dropped");
     }
 
     @Test

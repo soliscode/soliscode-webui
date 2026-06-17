@@ -7,6 +7,7 @@ import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Set;
+import java.util.function.Supplier;
 
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.Subscription;
@@ -40,7 +41,7 @@ import com.soliscode.webui.transport.spi.Transport;
  * place that touches the plugin's {@code subscribe}/{@code close}; those plugin-SPI calls are contained
  * ({@code Throwable}) so a faulty plugin can never wedge demand handling or the supervisor's transition.
  */
-public final class SourceRuntime implements InstanceListener, AutoCloseable {
+public final class SourceRuntime implements InstanceListener, DemandTarget, AutoCloseable {
 
     private static final System.Logger LOG = System.getLogger(SourceRuntime.class.getName());
 
@@ -104,19 +105,41 @@ public final class SourceRuntime implements InstanceListener, AutoCloseable {
     /**
      * Declare the set of demanded tables (full-set, idempotent — matching the bus demand contract) and
      * reconcile subscriptions: open streams for newly-demanded served tables on the active instance,
-     * close those no longer demanded. Tables this source does not serve are ignored.
+     * close those no longer demanded. Tables this source does not serve are ignored. The explicit seam
+     * behind {@link SourceHandle#demand}; the bus-driven path is {@link #reconcileDemand}.
      */
     public synchronized void demand(final Set<String> tableIds) {
         if (closed) {
             return;
         }
+        applyDemanded(tableIds);
+        reconcile();
+    }
+
+    /**
+     * Reconcile to current bus demand, read from {@code currentDemand} <em>inside this lock</em>. Reading
+     * under the lock (rather than a value captured by the caller) is what makes concurrent reconciles
+     * converge: when several router tasks and a new-source catch-up race, whichever acquires the lock
+     * last reads the freshest demand, so the source never settles on a stale union regardless of how the
+     * scheduler ordered the tasks (plugin-host.md §Source instantiation; demand is full-set/idempotent).
+     */
+    @Override
+    public synchronized void reconcileDemand(final Supplier<Set<String>> currentDemand) {
+        if (closed) {
+            return;
+        }
+        applyDemanded(currentDemand.get());
+        reconcile();
+    }
+
+    /** Replace the demanded set with the served subset of {@code tableIds}. Caller holds the lock. */
+    private void applyDemanded(final Set<String> tableIds) {
         demanded.clear();
         for (final String tableId : tableIds) {
             if (tables.containsKey(tableId)) {
                 demanded.add(tableId);
             }
         }
-        reconcile();
     }
 
     @Override
