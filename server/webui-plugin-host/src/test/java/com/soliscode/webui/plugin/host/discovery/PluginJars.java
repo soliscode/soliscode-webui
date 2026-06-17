@@ -47,7 +47,8 @@ final class PluginJars {
     static Path compiledPlugin(final Path dir, final String fileName, final String className,
             final String pluginId, final String manifestSpiVersion, final String descriptorSpiVersion,
             final String marker, final boolean throwOnConstruct) {
-        final Path classesDir = compile(className, pluginId, descriptorSpiVersion, marker, throwOnConstruct);
+        final Path classesDir =
+                compile(dir, className, pluginId, descriptorSpiVersion, marker, throwOnConstruct);
         final Manifest manifest = manifestWith(manifestSpiVersion);
         final Path jar = dir.resolve(fileName);
         try (JarOutputStream out = new JarOutputStream(Files.newOutputStream(jar), manifest)) {
@@ -99,7 +100,7 @@ final class PluginJars {
         return manifest;
     }
 
-    private static Path compile(final String className, final String pluginId,
+    private static Path compile(final Path workDir, final String className, final String pluginId,
             final String descriptorSpiVersion, final String marker, final boolean throwOnConstruct) {
         final int lastDot = className.lastIndexOf('.');
         final String pkg = lastDot < 0 ? "" : className.substring(0, lastDot);
@@ -107,13 +108,14 @@ final class PluginJars {
         final String source =
                 generateSource(pkg, simple, pluginId, descriptorSpiVersion, marker, throwOnConstruct);
         try {
-            final Path srcRoot = Files.createTempDirectory("plugin-src");
+            // Under the test's @TempDir so JUnit cleans them up (not the global temp area).
+            final Path srcRoot = Files.createTempDirectory(workDir, "src");
             final Path pkgDir = pkg.isEmpty() ? srcRoot : srcRoot.resolve(pkg.replace('.', '/'));
             Files.createDirectories(pkgDir);
             final Path srcFile = pkgDir.resolve(simple + ".java");
             Files.writeString(srcFile, source);
 
-            final Path classesDir = Files.createTempDirectory("plugin-classes");
+            final Path classesDir = Files.createTempDirectory(workDir, "classes");
             final JavaCompiler compiler = ToolProvider.getSystemJavaCompiler();
             final ByteArrayOutputStream errors = new ByteArrayOutputStream();
             final int rc = compiler.run(null, null, errors,

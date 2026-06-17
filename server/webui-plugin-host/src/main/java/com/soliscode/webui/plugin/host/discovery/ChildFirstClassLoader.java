@@ -1,7 +1,9 @@
 package com.soliscode.webui.plugin.host.discovery;
 
+import java.io.IOException;
 import java.net.URL;
 import java.net.URLClassLoader;
+import java.util.Enumeration;
 import java.util.List;
 
 /**
@@ -53,6 +55,21 @@ final class ChildFirstClassLoader extends URLClassLoader {
             }
             return loaded;
         }
+    }
+
+    /**
+     * Resolve {@code META-INF/services/} provider files from this jar only, so an isolated plugin's
+     * {@link java.util.ServiceLoader} providers come solely from itself — the host classpath cannot leak
+     * a {@code DataSourcePlugin} provider into a plugin's discovery (nor can a broken host provider fail
+     * it). A shaded plugin bundles the services it needs, consistent with the child-first class policy.
+     * All other resources keep the default (parent-first) lookup.
+     */
+    @Override
+    public Enumeration<URL> getResources(final String name) throws IOException {
+        if (name.startsWith("META-INF/services/")) {
+            return findResources(name);
+        }
+        return super.getResources(name);
     }
 
     /** Try this jar's URLs first; fall back to the host for anything the plugin doesn't bundle. */

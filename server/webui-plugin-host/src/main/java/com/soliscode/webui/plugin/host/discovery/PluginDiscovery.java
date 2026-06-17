@@ -6,6 +6,7 @@ import java.net.MalformedURLException;
 import java.net.URL;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -54,10 +55,29 @@ public final class PluginDiscovery {
             final ClassLoader hostParent) {
         final Map<String, DiscoveredPlugin> byId = new LinkedHashMap<>();
         final Map<String, Path> jarById = new LinkedHashMap<>();
-        for (final Path jar : listJars(pluginDir)) {
-            loadJar(jar, hostSpiVersion, hostParent, byId, jarById);
+        final List<ChildFirstClassLoader> loaders = new ArrayList<>();
+        try {
+            for (final Path jar : listJars(pluginDir)) {
+                loadJar(jar, hostSpiVersion, hostParent, byId, jarById, loaders);
+            }
+            return new PluginRegistry(byId);
+        } catch (final RuntimeException failure) {
+            // Discovery aborts on any bad jar; close the loaders opened so far so their jar handles
+            // aren't leaked until GC. The success path keeps them open — the registry owns them, and
+            // the host closes them when it unloads (a later slice).
+            closeQuietly(loaders);
+            throw failure;
         }
-        return new PluginRegistry(byId);
+    }
+
+    private static void closeQuietly(final List<ChildFirstClassLoader> loaders) {
+        for (final ChildFirstClassLoader loader : loaders) {
+            try {
+                loader.close();
+            } catch (final IOException e) {
+                LOG.log(Level.WARNING, () -> "closing plugin loader after discovery failure", e);
+            }
+        }
     }
 
     private static List<Path> listJars(final Path pluginDir) {
@@ -72,7 +92,8 @@ public final class PluginDiscovery {
     }
 
     private static void loadJar(final Path jar, final Version hostSpiVersion, final ClassLoader hostParent,
-            final Map<String, DiscoveredPlugin> byId, final Map<String, Path> jarById) {
+            final Map<String, DiscoveredPlugin> byId, final Map<String, Path> jarById,
+            final List<ChildFirstClassLoader> loaders) {
         final Version manifestSpi = readManifestSpiVersion(jar);
         if (!manifestSpi.isLoadableOn(hostSpiVersion)) {
             throw new PluginLoadException(name(jar) + ": SPI version " + manifestSpi
@@ -81,6 +102,7 @@ public final class PluginDiscovery {
         }
         final ChildFirstClassLoader loader =
                 new ChildFirstClassLoader(new URL[] {toUrl(jar)}, hostParent);
+        loaders.add(loader);
         final List<ServiceLoader.Provider<DataSourcePlugin>> providers;
         try {
             providers = ServiceLoader.load(DataSourcePlugin.class, loader).stream().toList();
@@ -89,12 +111,13 @@ public final class PluginDiscovery {
         }
         int registered = 0;
         for (final ServiceLoader.Provider<DataSourcePlugin> provider : providers) {
-            // Ignore providers visible only because they sit on the host classpath — register a jar's
-            // own plugins, so the host's classpath can't leak duplicates into an isolated plugin.
+            // Belt-and-suspenders against a host-classpath leak: the loader already scopes
+            // META-INF/services to this jar (ChildFirstClassLoader#getResources), but only register
+            // providers whose class actually belongs to this plugin's loader.
             if (provider.type().getClassLoader() != loader) {
                 continue;
             }
-            registerProvider(jar, provider, hostSpiVersion, byId, jarById);
+            registerProvider(jar, provider, manifestSpi, byId, jarById);
             registered++;
         }
         if (registered == 0) {
@@ -104,7 +127,7 @@ public final class PluginDiscovery {
     }
 
     private static void registerProvider(final Path jar,
-            final ServiceLoader.Provider<DataSourcePlugin> provider, final Version hostSpiVersion,
+            final ServiceLoader.Provider<DataSourcePlugin> provider, final Version manifestSpi,
             final Map<String, DiscoveredPlugin> byId, final Map<String, Path> jarById) {
         final DataSourcePlugin probe;
         try {
@@ -113,13 +136,24 @@ public final class PluginDiscovery {
             throw new PluginLoadException(
                     name(jar) + ": could not construct " + provider.type().getName(), e);
         }
-        final PluginDescriptor descriptor = probe.descriptor();
-        // The manifest gated the load; the descriptor drives routing, so it must agree it is loadable
-        // (a plugin whose manifest and descriptor disagree on SPI compatibility is mis-packaged).
-        if (!descriptor.spiVersion().isLoadableOn(hostSpiVersion)) {
+        final PluginDescriptor descriptor;
+        try {
+            descriptor = probe.descriptor();
+        } catch (final RuntimeException e) {
+            throw new PluginLoadException(
+                    name(jar) + ": " + provider.type().getName() + ".descriptor() failed", e);
+        }
+        if (descriptor == null) {
+            throw new PluginLoadException(
+                    name(jar) + ": " + provider.type().getName() + ".descriptor() returned null");
+        }
+        // The manifest gated the load; the descriptor drives routing and the SPI spec declares the
+        // version in both places — they must agree, or the jar is mis-packaged (manifest was already
+        // checked loadable, so an equal descriptor version is loadable too).
+        if (!descriptor.spiVersion().equals(manifestSpi)) {
             throw new PluginLoadException(name(jar) + ": plugin " + descriptor.pluginId()
-                    + " descriptor SPI version " + descriptor.spiVersion()
-                    + " is not loadable on host SPI " + hostSpiVersion);
+                    + " manifest SPI version " + manifestSpi
+                    + " disagrees with descriptor SPI version " + descriptor.spiVersion());
         }
         final String pluginId = descriptor.pluginId();
         final Path existing = jarById.get(pluginId);
