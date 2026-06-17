@@ -40,7 +40,7 @@ import com.soliscode.webui.transport.spi.Transport;
  * place that touches the plugin's {@code subscribe}/{@code close}; those plugin-SPI calls are contained
  * ({@code Throwable}) so a faulty plugin can never wedge demand handling or the supervisor's transition.
  */
-public final class SourceRuntime implements InstanceListener, AutoCloseable {
+public final class SourceRuntime implements InstanceListener, DemandTarget, AutoCloseable {
 
     private static final System.Logger LOG = System.getLogger(SourceRuntime.class.getName());
 
@@ -106,6 +106,7 @@ public final class SourceRuntime implements InstanceListener, AutoCloseable {
      * reconcile subscriptions: open streams for newly-demanded served tables on the active instance,
      * close those no longer demanded. Tables this source does not serve are ignored.
      */
+    @Override
     public synchronized void demand(final Set<String> tableIds) {
         if (closed) {
             return;
