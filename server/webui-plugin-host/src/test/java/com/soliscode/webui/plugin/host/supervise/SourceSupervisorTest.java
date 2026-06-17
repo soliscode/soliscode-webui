@@ -2,11 +2,14 @@ package com.soliscode.webui.plugin.host.supervise;
 
 import java.time.Duration;
 import java.time.Instant;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Supplier;
 
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.TableSpec;
@@ -15,6 +18,7 @@ import com.soliscode.webui.transport.spi.TableStatus;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -37,6 +41,14 @@ class SourceSupervisorTest {
     private SourceSupervisor supervisor(final RestartPolicy policy, final SupervisionConfig config) {
         final PluginContext ctx = new SimplePluginContext("ctrl", Map.of(), scheduler);
         return new SourceSupervisor(() -> plugin, ctx, List.of(TABLE), scheduler, clock, policy, sink, config);
+    }
+
+    private SourceSupervisor supervisor(final InstanceListener listener) {
+        final PluginContext ctx = new SimplePluginContext("ctrl", Map.of(), scheduler);
+        return new SourceSupervisor(() -> plugin, ctx, List.of(TABLE), scheduler, clock,
+                RestartPolicy.withoutJitter(Duration.ofSeconds(1), Duration.ofSeconds(60), 5,
+                        Duration.ofMinutes(10)),
+                sink, listener, SupervisionConfig.defaults());
     }
 
     @Test
@@ -163,12 +175,79 @@ class SourceSupervisorTest {
         assertThrows(IllegalStateException.class, supervisor::start, "still closed after abandoning");
     }
 
+    @Test
+    void activatesInstanceOnStartAndDeactivatesOnStop() {
+        final RecordingListener listener = new RecordingListener();
+        final SourceSupervisor supervisor = supervisor(listener);
+
+        supervisor.start();
+        assertEquals(List.<DataSourcePlugin>of(plugin), listener.activated, "the started instance is activated");
+        assertEquals(0, listener.deactivations);
+
+        supervisor.stop();
+        assertEquals(1, listener.deactivations, "stopping the active instance deactivates it once");
+    }
+
+    @Test
+    void aStartThatNeverReachedServiceIsNotDeactivated() {
+        final RecordingListener listener = new RecordingListener();
+        final SourceSupervisor supervisor = supervisor(listener);
+        plugin.failStartOnce();
+
+        supervisor.start();   // start() throws → stopped, but the instance never went into service
+        assertTrue(listener.activated.isEmpty(), "a failed start does not activate");
+        assertEquals(0, listener.deactivations, "and so is not deactivated");
+    }
+
+    @Test
+    void restartActivatesAFreshInstanceAfterDeactivatingTheFailedOne() {
+        final List<ControllablePlugin> instances = new ArrayList<>();
+        final Supplier<DataSourcePlugin> factory = () -> {
+            final ControllablePlugin fresh = new ControllablePlugin();
+            instances.add(fresh);
+            return fresh;
+        };
+        final RecordingListener listener = new RecordingListener();
+        final PluginContext ctx = new SimplePluginContext("ctrl", Map.of(), scheduler);
+        final SourceSupervisor supervisor = new SourceSupervisor(factory, ctx, List.of(TABLE), scheduler, clock,
+                RestartPolicy.withoutJitter(Duration.ofSeconds(1), Duration.ofSeconds(60), 5,
+                        Duration.ofMinutes(10)),
+                sink, listener, SupervisionConfig.defaults());
+
+        supervisor.start();
+        assertSame(instances.get(0), listener.activated.get(0), "the first instance is activated");
+
+        instances.get(0).setHealth(HealthStatus.down("gone"));
+        scheduler.firePoll();
+        assertEquals(1, listener.deactivations, "the failed instance is deactivated before restart");
+
+        scheduler.fireScheduled();   // restart builds a fresh instance, healthy by default
+        assertEquals(SupervisionState.RUNNING, supervisor.state());
+        assertEquals(2, listener.activated.size());
+        assertSame(instances.get(1), listener.activated.get(1), "the fresh instance is re-activated");
+    }
+
     private static final class RecordingSink implements TableStatusSink {
         private TableStatus last;
 
         @Override
         public void publish(final String tableId, final TableStatus status) {
             last = status;
+        }
+    }
+
+    private static final class RecordingListener implements InstanceListener {
+        private final List<DataSourcePlugin> activated = new ArrayList<>();
+        private int deactivations;
+
+        @Override
+        public void onActivate(final DataSourcePlugin instance) {
+            activated.add(instance);
+        }
+
+        @Override
+        public void onDeactivate() {
+            deactivations++;
         }
     }
 }
