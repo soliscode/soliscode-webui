@@ -31,6 +31,11 @@ import com.soliscode.webui.transport.spi.TableStatus;
  * fire-and-forget on the {@link Scheduler} (a hung stop is abandoned — its classloader and scheduler
  * are isolated, so leakage is bounded), so no SPI call ever blocks the monitor. Timing runs on the
  * injected {@link Scheduler} and {@link Clock}, making the state machine deterministically testable.
+ *
+ * <p>An {@link InstanceListener} is notified as each instance enters ({@code onActivate}, after a
+ * successful {@code start()}) and leaves service ({@code onDeactivate}, as it is stopped) — the seam the
+ * host uses to (re)open ingest subscriptions across the restart cycle. The callbacks run under the
+ * transition monitor, like {@code start()}/{@code health()}, and alternate strictly per instance.
  */
 public final class SourceSupervisor {
 
@@ -43,17 +48,27 @@ public final class SourceSupervisor {
     private final Clock clock;
     private final RestartPolicy restartPolicy;
     private final TableStatusSink statusSink;
+    private final InstanceListener instanceListener;
     private final SupervisionConfig config;
     private final String sourceId;
 
     private SupervisionState state = SupervisionState.NEW;
     private DataSourcePlugin instance;
+    private boolean instanceActivated;
     private ScheduledHandle healthPoll;
     private boolean closed;
 
     public SourceSupervisor(final Supplier<DataSourcePlugin> factory, final PluginContext pluginContext,
             final List<TableSpec> tableSpecs, final Scheduler taskScheduler, final Clock wallClock,
             final RestartPolicy policy, final TableStatusSink sink, final SupervisionConfig supervisionConfig) {
+        this(factory, pluginContext, tableSpecs, taskScheduler, wallClock, policy, sink,
+                InstanceListener.NOOP, supervisionConfig);
+    }
+
+    public SourceSupervisor(final Supplier<DataSourcePlugin> factory, final PluginContext pluginContext,
+            final List<TableSpec> tableSpecs, final Scheduler taskScheduler, final Clock wallClock,
+            final RestartPolicy policy, final TableStatusSink sink, final InstanceListener listener,
+            final SupervisionConfig supervisionConfig) {
         this.pluginFactory = Objects.requireNonNull(factory, "factory");
         this.context = Objects.requireNonNull(pluginContext, "pluginContext");
         this.tables = List.copyOf(Objects.requireNonNull(tableSpecs, "tableSpecs"));
@@ -61,6 +76,7 @@ public final class SourceSupervisor {
         this.clock = Objects.requireNonNull(wallClock, "wallClock");
         this.restartPolicy = Objects.requireNonNull(policy, "policy");
         this.statusSink = Objects.requireNonNull(sink, "sink");
+        this.instanceListener = Objects.requireNonNull(listener, "listener");
         this.config = Objects.requireNonNull(supervisionConfig, "supervisionConfig");
         this.sourceId = pluginContext.sourceId();
     }
@@ -107,6 +123,10 @@ public final class SourceSupervisor {
             handleFailure("start failed: " + t);
             return;
         }
+        // The instance is in service (capabilities may be invoked) before health is known, so ingest
+        // subscriptions open now rather than waiting on the backend to report healthy.
+        instanceActivated = true;
+        instanceListener.onActivate(instance);
         // Started, but not yet known healthy: evaluate health now (tables stay STALE until UP). Schedule
         // the periodic poll only if that first evaluation did not already trip a restart.
         evaluateHealth();
@@ -186,6 +206,13 @@ public final class SourceSupervisor {
     private void stopInstance() {
         final DataSourcePlugin stopping = instance;
         instance = null;
+        // Tell the host the instance is leaving service before we stop it, so it drops the subscriptions
+        // opened on it (they die with its stop()). Only for an instance that was actually activated — a
+        // start() that threw is stopped here too, but never went into service.
+        if (instanceActivated) {
+            instanceActivated = false;
+            instanceListener.onDeactivate();
+        }
         if (stopping == null) {
             return;
         }

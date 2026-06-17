@@ -6,15 +6,18 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.function.Supplier;
 
+import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginDiscovery;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
+import com.soliscode.webui.plugin.host.supervise.InstanceListener;
 import com.soliscode.webui.plugin.host.supervise.RestartPolicy;
 import com.soliscode.webui.plugin.host.supervise.SourceSupervisor;
 import com.soliscode.webui.plugin.host.supervise.SupervisionConfig;
@@ -24,11 +27,14 @@ import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.transport.spi.Transport;
 
 /**
- * Default {@link PluginHost}: wires discovery + supervision over a {@link Transport}. {@code loadPlugins}
- * builds the registry; {@code startSource} resolves the plugin, builds its {@link PluginContext} on a
- * <em>source-scoped</em> scheduler, and hands a fresh-instance factory (discovered::newInstance) to a
- * {@link SourceSupervisor} that runs and watches it, publishing each table-status transition onto the
- * bus. Record ingest and snapshot serving wire in over later slices.
+ * Default {@link PluginHost}: wires discovery + supervision + ingest over a {@link Transport}.
+ * {@code loadPlugins} builds the registry; {@code startSource} resolves the plugin, builds its
+ * {@link PluginContext} on a <em>source-scoped</em> scheduler, stands up a {@link SourceRuntime} (the
+ * per-table caches, ingest bridges, and snapshot providers), and hands a fresh-instance factory
+ * (discovered::newInstance) to a {@link SourceSupervisor} that runs and watches it — publishing each
+ * table-status transition onto the bus and, via the runtime as its {@link InstanceListener}, re-opening
+ * ingest subscriptions on every restart. Subscriptions open lazily through {@link SourceHandle#demand},
+ * never at start.
  *
  * <p>Each source gets its own {@link VirtualThreadScheduler} (plugin tasks + that source's supervision),
  * closed when the source stops — so a misbehaving plugin starves only its own source, never another's
@@ -86,15 +92,24 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         final VirtualThreadScheduler sourceScheduler = new VirtualThreadScheduler();
         final PluginContext context =
                 new SimplePluginContext(definition.sourceId(), definition.config(), sourceScheduler);
+        final boolean subscribeCapable = discovered.descriptor().supports(Capability.SUBSCRIBE);
+        final SourceRuntime runtime = SourceRuntime.create(transport, definition, subscribeCapable);
         final SourceSupervisor supervisor = new SourceSupervisor(discovered::newInstance, context,
                 definition.tables(), sourceScheduler, clock, restartPolicyFactory.get(), this::publishStatus,
-                supervisionConfig);
-        final SourceEntry entry = new SourceEntry(supervisor, sourceScheduler);
+                runtime, supervisionConfig);
+        final SourceEntry entry = new SourceEntry(supervisor, runtime, sourceScheduler);
         if (sources.putIfAbsent(definition.sourceId(), entry) != null) {
+            // Duplicate id: nothing was started, but create() already built per-table publishers — close
+            // the runtime so they don't leak. (No providers were registered yet; start() never ran.)
+            runtime.close();
             sourceScheduler.close();
             throw new IllegalStateException("source already started: " + definition.sourceId());
         }
         try {
+            // Register snapshot providers only after the id is claimed (so a duplicate never clobbers the
+            // live source's providers), then start the instance — start() activates the runtime, which
+            // reconciles subscriptions against current demand.
+            runtime.start();
             supervisor.start();
         } catch (final RuntimeException e) {
             // Roll back a failed start so the id is free to retry and nothing is leaked.
@@ -102,7 +117,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             entry.close();
             throw e;
         }
-        return new Handle(supervisor);
+        return new Handle(supervisor, runtime);
     }
 
     @Override
@@ -134,15 +149,20 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         statusPublishers.computeIfAbsent(tableId, transport::recordPublisher).status(status);
     }
 
-    private record SourceEntry(SourceSupervisor supervisor, VirtualThreadScheduler scheduler) {
+    private record SourceEntry(SourceSupervisor supervisor, SourceRuntime runtime,
+            VirtualThreadScheduler scheduler) {
 
         void close() {
+            // Order matters: stop() deactivates the instance (the runtime drops its subscription handles)
+            // before the runtime deregisters its snapshot providers; the scheduler closes last because the
+            // fire-and-forget instance stop() runs on it.
             supervisor.stop();
+            runtime.close();
             scheduler.close();
         }
     }
 
-    private record Handle(SourceSupervisor supervisor) implements SourceHandle {
+    private record Handle(SourceSupervisor supervisor, SourceRuntime runtime) implements SourceHandle {
 
         @Override
         public String sourceId() {
@@ -152,6 +172,11 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         @Override
         public SupervisionState state() {
             return supervisor.state();
+        }
+
+        @Override
+        public void demand(final Set<String> tableIds) {
+            runtime.demand(tableIds);
         }
     }
 }

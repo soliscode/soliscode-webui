@@ -21,6 +21,7 @@ import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.transport.spi.Transport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -83,6 +84,30 @@ class SourceIngestBridgeTest {
             final SnapshotResponse snapshot = transport.requestSnapshot(GROUP, TABLE, new SnapshotRequest())
                     .toCompletableFuture().get(5, TimeUnit.SECONDS);
             assertTrue(snapshot.rows().isEmpty(), "Clear emptied the cache");
+        }
+    }
+
+    @Test
+    void aDetachedBridgeDropsEveryCallback() throws Exception {
+        try (Transport transport = new InProcTransport()) {
+            final LastValueCache cache = new LastValueCache();
+            final SourceIngestBridge bridge =
+                    new SourceIngestBridge(TABLE, cache, transport.recordPublisher(TABLE));
+            transport.snapshotServer(TABLE, request -> cache.rows(TABLE));
+            final Collector collector = new Collector();
+            transport.subscribeRecords(TABLE, collector);
+
+            bridge.onRecord(RecordKey.of("a"), n(1));
+            bridge.detach();
+            bridge.onRecord(RecordKey.of("b"), n(2));   // dropped — the bound instance left service
+            bridge.onClear();                           // dropped too
+
+            assertEquals(1, collector.deltas.size(), "only the pre-detach record reached the bus");
+            assertFalse(collector.cleared, "the post-detach Clear was fenced");
+            final SnapshotResponse snapshot = transport.requestSnapshot(GROUP, TABLE, new SnapshotRequest())
+                    .toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertEquals(1, snapshot.rows().size(), "the cache reflects only the pre-detach record");
+            assertEquals("a", snapshot.rows().get(0).key().value());
         }
     }
 

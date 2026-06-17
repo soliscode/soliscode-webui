@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 
@@ -13,7 +14,9 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
+import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.TableSpec;
@@ -25,10 +28,13 @@ import com.soliscode.webui.plugin.host.supervise.SupervisionConfig;
 import com.soliscode.webui.plugin.host.supervise.SupervisionState;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.RecordHandler;
+import com.soliscode.webui.transport.spi.SnapshotRequest;
+import com.soliscode.webui.transport.spi.SnapshotResponse;
 import com.soliscode.webui.transport.spi.TableStatus;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -57,8 +63,19 @@ class PluginHostTest {
         return new DiscoveredPlugin(descriptor, HealthyTestPlugin.class);
     }
 
+    private static DiscoveredPlugin ingestPlugin() {
+        final PluginDescriptor descriptor = new PluginDescriptor(IngestTestPlugin.PLUGIN_ID,
+                Version.of(1, 0, 0), Version.of(0, 1, 0), Set.of(Capability.SUBSCRIBE));
+        return new DiscoveredPlugin(descriptor, IngestTestPlugin.class);
+    }
+
     private static SourceDefinition source(final String sourceId, final String table) {
         return new SourceDefinition(sourceId, HealthyTestPlugin.PLUGIN_ID, Map.of(),
+                List.of(TableSpec.of(table, List.of("k"))));
+    }
+
+    private static SourceDefinition ingestSource(final String sourceId, final String table) {
+        return new SourceDefinition(sourceId, IngestTestPlugin.PLUGIN_ID, Map.of(),
                 List.of(TableSpec.of(table, List.of("k"))));
     }
 
@@ -77,6 +94,38 @@ class PluginHostTest {
         final TableStatus published = statuses.poll(5, TimeUnit.SECONDS);
         assertNotNull(published, "the table-status transition reached the bus");
         assertEquals(TableStatus.State.LIVE, published.state());
+    }
+
+    @Test
+    void demandOpensASubscriptionAndTheSnapshotServesIngestedRows() throws Exception {
+        IngestTestPlugin.reset();
+        final DefaultPluginHost pluginHost = host(ingestPlugin());
+        final SourceHandle handle = pluginHost.startSource(ingestSource("s1", "table.a"));
+
+        // Lazy: the running source has not subscribed to the plugin until demand arrives.
+        assertNotNull(IngestTestPlugin.latest(), "the host instantiated the plugin");
+        assertNull(IngestTestPlugin.latest().listenerFor("table.a"),
+                "no subscription opens until a table is demanded");
+
+        handle.demand(Set.of("table.a"));
+        final IngestTestPlugin plugin = IngestTestPlugin.latest();
+        assertNotNull(plugin.listenerFor("table.a"), "demand opened the plugin subscription");
+
+        // Ingest a record through the bound bridge; it reaches the bus and the snapshot cache.
+        plugin.listenerFor("table.a").onRecord(RecordKey.of("a"),
+                FieldMap.builder().int64("n", 42L).build());
+        final SnapshotResponse snapshot = transport
+                .requestSnapshot("group.test", "table.a", new SnapshotRequest())
+                .toCompletableFuture().get(5, TimeUnit.SECONDS);
+        assertEquals(1, snapshot.rows().size());
+        assertEquals(42L, snapshot.rows().get(0).fields().getLong("n"));
+
+        // Stopping the source deregisters its snapshot provider.
+        pluginHost.stopSource("s1");
+        final ExecutionException ex = assertThrows(ExecutionException.class,
+                () -> transport.requestSnapshot("group.test", "table.a", new SnapshotRequest())
+                        .toCompletableFuture().get(5, TimeUnit.SECONDS));
+        assertTrue(ex.getCause() instanceof IllegalStateException, "the provider was deregistered on stop");
     }
 
     @Test
