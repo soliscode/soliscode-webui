@@ -69,7 +69,20 @@ class InProcLeaseManagerTest {
     }
 
     @Test
-    void rejectsNonPositiveTtl() {
+    void aFreshAcquisitionAfterCleanStepDownAdvancesTheEpoch() {
+        final SourceLease a = manager.lease(SOURCE, "a");
+        final SourceLease b = manager.lease(SOURCE, "b");
+        assertTrue(a.tryAcquireOrRenew());
+        final long aEpoch = a.epoch();
+
+        a.close();                                // clean step-down removes the live holding
+        assertTrue(b.tryAcquireOrRenew());
+        assertTrue(b.epoch() > aEpoch, "fencing token must advance even after a clean step-down (no reuse)");
+    }
+
+    @Test
+    void rejectsNonPositiveOrSubMillisecondTtl() {
         assertThrows(IllegalArgumentException.class, () -> new InProcLeaseManager(clock, Duration.ZERO));
+        assertThrows(IllegalArgumentException.class, () -> new InProcLeaseManager(clock, Duration.ofNanos(1)));
     }
 }

@@ -49,6 +49,7 @@ import com.soliscode.webui.common.record.RecordDelta.Upsert;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.transport.spi.DemandView;
+import com.soliscode.webui.transport.spi.LeaseManager;
 import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.RecordSubscription;
@@ -499,6 +500,20 @@ public final class KafkaTransport implements Transport {
             LOG.log(System.Logger.Level.DEBUG, () -> "bus liveness probe failed", e);
             return false;
         }
+    }
+
+    /**
+     * Adapter-group leadership over Kafka (the compacted {@code swp.lock} topic) is not implemented yet, so
+     * this fails fast rather than inheriting the always-grant single-member default — which would let two
+     * Kafka adapters both believe they are active and double-publish a singleton source. Until the
+     * compacted-topic lease lands (issue #15 follow-up), run singleton sources only in the monolith / over
+     * the in-proc transport.
+     */
+    @Override
+    public LeaseManager leaseManager() {
+        throw new UnsupportedOperationException(
+                "adapter-group lease is not yet implemented for the Kafka transport "
+                        + "(single-active sources unsupported over Kafka)");
     }
 
     @Override

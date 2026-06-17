@@ -29,16 +29,19 @@ public final class InProcLeaseManager implements LeaseManager {
     }
 
     private final Map<String, Holding> holdings = new ConcurrentHashMap<>();
+    // Highest epoch ever issued per source — never removed, so the fencing token keeps advancing across a
+    // clean close()/re-acquire (otherwise the next holder could reuse a departed holder's epoch).
+    private final Map<String, Long> lastEpoch = new ConcurrentHashMap<>();
     private final Clock clock;
     private final long ttlMillis;
 
     public InProcLeaseManager(final Clock wallClock, final Duration ttl) {
         this.clock = Objects.requireNonNull(wallClock, "wallClock");
-        Objects.requireNonNull(ttl, "ttl");
-        if (ttl.isNegative() || ttl.isZero()) {
-            throw new IllegalArgumentException("lease ttl must be positive: " + ttl);
+        this.ttlMillis = Objects.requireNonNull(ttl, "ttl").toMillis();
+        if (ttlMillis <= 0) {
+            // Rejects negative, zero, and sub-millisecond TTLs (which would round to an already-expired lease).
+            throw new IllegalArgumentException("lease ttl must be >= 1 ms: " + ttl);
         }
-        this.ttlMillis = ttl.toMillis();
     }
 
     @Override
@@ -71,7 +74,10 @@ public final class InProcLeaseManager implements LeaseManager {
                 }
                 final boolean renewing = current != null && current.holder().equals(member)
                         && !current.expired(now);
-                final long epoch = renewing ? current.epoch() : (current == null ? 0L : current.epoch()) + 1L;
+                // Renew keeps the tenure's epoch; any fresh acquisition (including re-acquiring after our own
+                // lapse, or after a close) advances the monotone per-source counter so the token never repeats.
+                final long epoch = renewing ? current.epoch() : lastEpoch.getOrDefault(source, 0L) + 1L;
+                lastEpoch.put(source, epoch);
                 holdings.put(source, new Holding(member, now + ttlMillis, epoch));
                 held = true;
                 heldEpoch = epoch;
