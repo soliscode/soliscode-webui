@@ -99,6 +99,9 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                 runtime, supervisionConfig);
         final SourceEntry entry = new SourceEntry(supervisor, runtime, sourceScheduler);
         if (sources.putIfAbsent(definition.sourceId(), entry) != null) {
+            // Duplicate id: nothing was started, but create() already built per-table publishers — close
+            // the runtime so they don't leak. (No providers were registered yet; start() never ran.)
+            runtime.close();
             sourceScheduler.close();
             throw new IllegalStateException("source already started: " + definition.sourceId());
         }

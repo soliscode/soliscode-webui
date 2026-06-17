@@ -17,27 +17,53 @@ import com.soliscode.webui.transport.spi.RecordPublisher;
  * <p>Each record updates the cache <em>before</em> it is published, so the cache never lags the
  * transport's seq counters — a snapshot taken concurrently with ingest still reflects every emitted
  * record up to its watermark (the {@code SnapshotProvider} contract). The cache-then-publish pair is
- * serialized per bridge so it is atomic against a table-wide {@code Clear}: without that, a keyed emit
- * could clear-the-cache then publish (a different thread's {@code onClear} slipping in between), leaving
- * a record counted in the watermark but absent from the rows — lost on resume. (Per-key ordering is the
- * plugin's obligation; the SPI leaves keyless {@code onClear} free to race keyed calls, so the host
- * draws the barrier.)
+ * serialized on a {@code writeLock} so it is atomic against a table-wide {@code Clear}: without that, a
+ * keyed emit could clear-the-cache then publish (a different thread's {@code onClear} slipping in
+ * between), leaving a record counted in the watermark but absent from the rows — lost on resume.
+ * (Per-key ordering is the plugin's obligation; the SPI leaves keyless {@code onClear} free to race
+ * keyed calls, so the host draws the barrier.)
+ *
+ * <p>A bridge is bound to one plugin instance's subscription. When that instance leaves service (restart
+ * or stop) the host {@link #detach() detaches} the bridge, after which every callback is dropped — so an
+ * abandoned/hung instance that keeps ticking cannot publish stale records over its replacement. Sharing
+ * one {@code writeLock} across all bridges of a table makes that fence airtight: cache writes are
+ * serialized table-wide, so at most one already-in-flight emit can complete after {@code detach()} (a
+ * benign late record, idempotent under keyed last-value), and a fenced bridge never writes concurrently
+ * with the fresh instance's bridge. Pass a per-table shared lock for that; the single-arg lock (the
+ * default ctor) is for a standalone bridge with no replacement.
  */
 public final class SourceIngestBridge implements SubscriptionListener {
 
     private final String tableId;
     private final LastValueCache cache;
     private final RecordPublisher publisher;
+    private final Object writeLock;
+    private volatile boolean detached;
 
     public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
             final RecordPublisher recordPublisher) {
+        this(table, lastValueCache, recordPublisher, new Object());
+    }
+
+    public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
+            final RecordPublisher recordPublisher, final Object tableWriteLock) {
         this.tableId = Objects.requireNonNull(table, "table");
         this.cache = Objects.requireNonNull(lastValueCache, "lastValueCache");
         this.publisher = Objects.requireNonNull(recordPublisher, "recordPublisher");
+        this.writeLock = Objects.requireNonNull(tableWriteLock, "tableWriteLock");
     }
 
     public String tableId() {
         return tableId;
+    }
+
+    /**
+     * Fence this bridge: subsequent callbacks are dropped (the bound instance is leaving service). Cheap
+     * and non-blocking — it never waits on the {@code writeLock}, so it is safe to call from the
+     * supervisor's transition path. Idempotent.
+     */
+    public void detach() {
+        detached = true;
     }
 
     @Override
@@ -60,10 +86,17 @@ public final class SourceIngestBridge implements SubscriptionListener {
         emit(new RecordDelta.Clear());
     }
 
-    // Serialized so cache-apply + publish is atomic against a concurrent Clear (see class javadoc).
-    private synchronized void emit(final RecordDelta delta) {
-        cache.apply(delta);
-        publisher.publish(delta, nowMicros());
+    // Serialized on the shared writeLock so cache-apply + publish is atomic against a concurrent Clear
+    // (see class javadoc) and against another bridge of the same table. The detached check is inside the
+    // lock so a fence applies the moment no in-flight emit holds it.
+    private void emit(final RecordDelta delta) {
+        synchronized (writeLock) {
+            if (detached) {
+                return;
+            }
+            cache.apply(delta);
+            publisher.publish(delta, nowMicros());
+        }
     }
 
     private static long nowMicros() {

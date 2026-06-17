@@ -155,6 +155,24 @@ class SourceRuntimeTest {
     }
 
     @Test
+    void aDeactivatedInstanceCannotPublishStaleRecords() throws Exception {
+        final SourceRuntime runtime = runtime(true, TABLE);
+        final RecordingPlugin plugin = new RecordingPlugin();
+        runtime.onActivate(plugin);
+        runtime.demand(Set.of(TABLE));
+        final SubscriptionListener staleBridge = plugin.listenerFor(TABLE);
+
+        runtime.onDeactivate();   // the instance leaves service; its bridge is fenced
+
+        final Collector bus = new Collector();
+        transport.subscribeRecords(TABLE, bus);
+        staleBridge.onRecord(RecordKey.of("zombie"), n(99));   // an abandoned instance keeps ticking
+
+        assertEquals(0, bus.deltas.size(), "a fenced instance's callbacks never reach the bus");
+        assertTrue(snapshot(TABLE).rows().isEmpty(), "and never reach the snapshot cache");
+    }
+
+    @Test
     void snapshotKeepsServingFromTheCacheAcrossARestartGap() throws Exception {
         final SourceRuntime runtime = runtime(true, TABLE);
         final RecordingPlugin plugin = new RecordingPlugin();
