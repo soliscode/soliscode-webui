@@ -94,7 +94,7 @@ public final class KafkaTransport implements Transport {
     private final Object adminLock = new Object();
     private volatile Admin admin;
 
-    private final Set<String> ensuredTopics = ConcurrentHashMap.newKeySet();
+    private final ConcurrentHashMap<String, Boolean> ensuredTopics = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AtomicLong[]> seqByTable = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<KafkaSubscription> subscriptions = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
@@ -184,22 +184,28 @@ public final class KafkaTransport implements Transport {
         return props;
     }
 
-    /** Creates the table's topic with {@value #PARTITIONS} partitions (idempotent). */
+    /**
+     * Creates the table's topic with {@value #PARTITIONS} partitions, exactly once and before any
+     * caller proceeds. The creation runs inside {@code computeIfAbsent} so a concurrent first-use of
+     * the same table blocks until the topic exists (rather than racing ahead to send/assign against a
+     * not-yet-created topic); a creation failure leaves the table un-marked so the next call retries.
+     */
     private void ensureTopic(final String tableId) {
-        if (!ensuredTopics.add(tableId)) {
-            return;
-        }
-        final String topic = topicFor(tableId);
+        ensuredTopics.computeIfAbsent(tableId, t -> {
+            createTopic(topicFor(t));
+            return Boolean.TRUE;
+        });
+    }
+
+    private void createTopic(final String topic) {
         try {
             admin().createTopics(List.of(new NewTopic(topic, PARTITIONS, REPLICATION_FACTOR)))
                     .all().get();
         } catch (final ExecutionException e) {
             if (!(e.getCause() instanceof TopicExistsException)) {
-                ensuredTopics.remove(tableId);
                 throw new IllegalStateException("could not create topic " + topic, e);
             }
         } catch (final InterruptedException e) {
-            ensuredTopics.remove(tableId);
             Thread.currentThread().interrupt();
             throw new IllegalStateException("interrupted creating topic " + topic, e);
         }
@@ -214,7 +220,13 @@ public final class KafkaTransport implements Transport {
             @Override
             public void publish(final RecordDelta delta, final long srcTimestampMicros) {
                 final RecordKey key = keyOf(delta);
-                if (key == null) { // Clear — one table-wide reset record (no seq), partition 0
+                if (key == null) {
+                    // Clear — one table-wide reset record (no seq) on partition 0 so a consumer
+                    // reading all partitions delivers exactly one onClear. NOTE: unlike the inline,
+                    // globally-ordered in-proc Clear, a partitioned log cannot order this Clear
+                    // against concurrent deltas on partitions 1..N-1. That reconciliation (a
+                    // clear-watermark the consumer applies per partition) lands with the snapshot
+                    // model (#15); today's sources publish Clear quiescently, so it is not yet hit.
                     send(topic, 0, null, BusRecordCodec.encode(delta), new RecordHeaders());
                     return;
                 }
@@ -276,6 +288,14 @@ public final class KafkaTransport implements Transport {
                 .add(new RecordHeader(HEADER_SRC_TS, longToBytes(srcTimestampMicros)));
     }
 
+    /**
+     * Subscribe to a table's delta stream. INTERIM SEMANTICS: this reads the topic from the
+     * beginning, so a subscription replays all retained deltas/clears (lossless, deterministic, and
+     * correct for a stateless first consumer) rather than the in-proc "from now on" behavior. There
+     * is no production subscriber yet; the snapshot step of #15 replaces this with a seek to the
+     * snapshot watermark (consume a snapshot at seq W, then stream seq &gt; W), which is the real
+     * cross-transport reconciliation of "where a subscription starts".
+     */
     @Override
     public RecordSubscription subscribeRecords(final String tableId, final RecordHandler handler) {
         ensureTopic(tableId);
