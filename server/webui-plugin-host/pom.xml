@@ -25,6 +25,13 @@
       <artifactId>webui-datasource-spi</artifactId>
       <version>0.1.0-SNAPSHOT</version>
     </dependency>
+    <!-- Transport SPI: TableStatus (supervision publishes table status onto the bus) and, in later
+         slices, RecordPublisher / snapshot serving. -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-transport-spi</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
 
     <dependency>
       <groupId>org.junit.jupiter</groupId>
