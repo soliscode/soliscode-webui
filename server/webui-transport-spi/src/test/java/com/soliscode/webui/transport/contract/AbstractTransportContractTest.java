@@ -1,12 +1,14 @@
 package com.soliscode.webui.transport.contract;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -15,18 +17,24 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.RecordDelta.Clear;
 import com.soliscode.webui.common.record.RecordDelta.Delete;
 import com.soliscode.webui.common.record.RecordDelta.Patch;
 import com.soliscode.webui.common.record.RecordDelta.Upsert;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.common.record.TableRecord;
 import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.RecordPublisher;
+import com.soliscode.webui.transport.spi.SnapshotRequest;
+import com.soliscode.webui.transport.spi.SnapshotResponse;
 import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.transport.spi.Transport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
  * Behavioral contract every {@link Transport} implementation must satisfy (transport-spi.md
@@ -37,6 +45,7 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 public abstract class AbstractTransportContractTest {
 
     private static final String TABLE = "table.quotes";
+    private static final String GROUP = "group.test";
 
     protected abstract Transport newTransport();
 
@@ -212,6 +221,72 @@ public abstract class AbstractTransportContractTest {
         }
     }
 
+    @Test
+    void snapshotPlusPostWatermarkDeltasReconstructTheFinalState() throws Exception {
+        try (Transport t = newTransport()) {
+            // Adapter side: a stream-built last-value cache (as the plugin host keeps), fed by tapping
+            // the stream; the snapshot provider serves its rows and the transport stamps the watermark.
+            final LastValueCache cache = new LastValueCache();
+            t.subscribeRecords(TABLE, cache);
+            t.snapshotServer(TABLE, request -> cache.rows(TABLE));
+            final RecordPublisher pub = t.recordPublisher(TABLE);
+
+            // Oracle: replay every delta to get the authoritative final state.
+            final Map<String, FieldMap> oracle = new HashMap<>();
+
+            // Phase 1 — these updates land in the snapshot (spread across partitions; some keys twice).
+            final List<RecordDelta> phase1 = new ArrayList<>();
+            for (int k = 0; k < 8; k++) {
+                phase1.add(upsert("k" + k, k));
+            }
+            for (int k = 0; k < 4; k++) {
+                phase1.add(new Patch(RecordKey.of("k" + k), FieldMap.builder().int64("n", 50 + k).build()));
+            }
+            for (final RecordDelta delta : phase1) {
+                pub.publish(delta, 1);
+                apply(oracle, delta);
+            }
+            cache.awaitIngested(phase1.size());
+
+            final SnapshotResponse snap = t.requestSnapshot(GROUP, TABLE, new SnapshotRequest())
+                    .toCompletableFuture().get(5, TimeUnit.SECONDS);
+            assertFalse(snap.truncated(), "row set is not size-capped");
+
+            // Phase 2 — published after the snapshot; only these should reach a watermark subscriber.
+            final Collector post = new Collector();
+            t.subscribeRecords(TABLE, snap.highWaterSeqByPartition(), post);
+            final List<RecordDelta> phase2 = List.of(
+                    new Patch(RecordKey.of("k0"), FieldMap.builder().int64("n", 100).build()),
+                    upsert("k8", 8),
+                    new Delete(RecordKey.of("k2")),
+                    upsert("k3", 200),
+                    new Patch(RecordKey.of("k5"), FieldMap.builder().int64("n", 105).build()));
+            for (final RecordDelta delta : phase2) {
+                pub.publish(delta, 1);
+                apply(oracle, delta);
+            }
+
+            final List<Delivery> delivered = post.drain(phase2.size());
+
+            // snapshot rows ⊕ post-watermark deltas ≡ replay of everything (transport-spi.md §Snapshots #3).
+            final Map<String, FieldMap> reconstructed = rowsToState(snap.rows());
+            for (final Delivery d : delivered) {
+                apply(reconstructed, d.delta());
+            }
+            assertEquals(oracle, reconstructed);
+        }
+    }
+
+    @Test
+    void requestSnapshotFailsWhenNoProviderRegistered() {
+        try (Transport t = newTransport()) {
+            final ExecutionException ex = assertThrows(ExecutionException.class,
+                    () -> t.requestSnapshot(GROUP, TABLE, new SnapshotRequest())
+                            .toCompletableFuture().get(5, TimeUnit.SECONDS));
+            assertInstanceOf(IllegalStateException.class, ex.getCause());
+        }
+    }
+
     private static void awaitQuietly(final CountDownLatch latch) {
         try {
             latch.await();
@@ -242,6 +317,70 @@ public abstract class AbstractTransportContractTest {
             final Long prev = last.put(d.partition(), d.seq());
             if (prev != null) {
                 assertEquals(true, d.seq() > prev, "seq must increase within partition " + d.partition());
+            }
+        }
+    }
+
+    /** Applies a delta to a keyed last-value state (Upsert replaces, Patch merges, Delete/Clear remove). */
+    private static void apply(final Map<String, FieldMap> state, final RecordDelta delta) {
+        switch (delta) {
+            case Upsert u -> state.put(u.key().value(), u.fields());
+            case Patch p -> state.merge(p.key().value(), p.changed(), FieldMap::merge);
+            case Delete d -> state.remove(d.key().value());
+            case Clear ignored -> state.clear();
+        }
+    }
+
+    private static Map<String, FieldMap> rowsToState(final List<TableRecord> rows) {
+        final Map<String, FieldMap> state = new HashMap<>();
+        for (final TableRecord row : rows) {
+            state.put(row.key().value(), row.fields());
+        }
+        return state;
+    }
+
+    /**
+     * Adapter-side stream-built last-value cache: applies the delta stream and serves the current rows
+     * as a snapshot. Access is synchronized so the test thread reading {@link #rows} sees a consistent
+     * view of what the (possibly async) delivery thread has applied.
+     */
+    private static final class LastValueCache implements RecordHandler {
+        private final Map<String, FieldMap> state = new HashMap<>();
+        private final BlockingQueue<Boolean> ingested = new LinkedBlockingQueue<>();
+
+        @Override
+        public synchronized void onDelta(final int partition, final long seq, final long srcTs,
+                final RecordDelta delta) {
+            apply(state, delta);
+            ingested.add(Boolean.TRUE);
+        }
+
+        @Override
+        public synchronized void onClear() {
+            state.clear();
+        }
+
+        @Override
+        public void onGap(final int partition, final long expectedSeq, final long gotSeq) {
+            // a stream-built cache tolerates gaps; the watermark is what reconciliation relies on
+        }
+
+        @Override
+        public void onStatus(final TableStatus status) {
+            // not exercised here
+        }
+
+        synchronized List<TableRecord> rows(final String tableId) {
+            final List<TableRecord> out = new ArrayList<>(state.size());
+            for (final Map.Entry<String, FieldMap> entry : state.entrySet()) {
+                out.add(new TableRecord(tableId, RecordKey.of(entry.getKey()), 0L, 0L, entry.getValue()));
+            }
+            return out;
+        }
+
+        void awaitIngested(final int count) throws InterruptedException {
+            for (int i = 0; i < count; i++) {
+                assertNotNull(ingested.poll(5, TimeUnit.SECONDS), "cache did not ingest " + count + " records");
             }
         }
     }

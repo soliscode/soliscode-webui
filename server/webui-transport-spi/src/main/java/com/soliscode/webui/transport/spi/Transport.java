@@ -1,19 +1,55 @@
 package com.soliscode.webui.transport.spi;
 
+import java.util.Map;
+import java.util.concurrent.CompletionStage;
+
 /**
  * The Internal Bus between the adapter and UI-server tiers (ADR-0003, transport-spi.md). One
  * contract, two implementations (in-proc for the monolith/tests, Kafka for production) with
  * identical semantics. M1 covers sequenced delta streams and demand signaling; snapshot
- * request/response (with adapterGroup routing + watermark) lands with the Kafka impl and plugin
- * host (M4), and command request/reply with the Command Router (M5).
+ * request/response (with adapterGroup routing + per-partition watermark) lands with the Kafka impl
+ * and plugin host (M4); command request/reply with the Command Router (M5).
  */
 public interface Transport extends AutoCloseable {
 
     /** Adapter side: a publisher for one table's delta stream. */
     RecordPublisher recordPublisher(String tableId);
 
-    /** UI-server side: subscribe to a table's delta stream (per-key ordered, gap-reported). */
-    RecordSubscription subscribeRecords(String tableId, RecordHandler handler);
+    /**
+     * UI-server side: subscribe to a table's delta stream starting strictly after the given
+     * per-partition watermark — i.e. deliver only records with {@code seq >}
+     * {@code fromWatermark.get(partition)} (absent partitions start at 0, delivering all). This is the
+     * snapshot-then-deltas resume path: pass {@link SnapshotResponse#highWaterSeqByPartition()} so a
+     * recovering consumer replays only post-snapshot deltas rather than the whole retained stream
+     * (transport-spi.md §Snapshots; subscription-manager.md). Per-key ordering holds; gaps above the
+     * watermark are reported via {@link RecordHandler#onGap}.
+     */
+    RecordSubscription subscribeRecords(
+            String tableId, Map<Integer, Long> fromWatermark, RecordHandler handler);
+
+    /**
+     * UI-server side: subscribe from the start of the retained stream (watermark 0 on every partition)
+     * — a stateless first read with no prior snapshot. Production resume uses the
+     * {@link #subscribeRecords(String, Map, RecordHandler) watermark overload}.
+     */
+    default RecordSubscription subscribeRecords(final String tableId, final RecordHandler handler) {
+        return subscribeRecords(tableId, Map.of(), handler);
+    }
+
+    /**
+     * Adapter side: register the provider that serves snapshot requests for a table. The transport
+     * captures the per-partition high-water {@code seq} when serving and stamps it on the response, so
+     * the provider supplies only rows (transport-spi.md §Snapshots).
+     */
+    SnapshotServer snapshotServer(String tableId, SnapshotProvider provider);
+
+    /**
+     * UI-server side: request a point-in-time snapshot of a table, routed to the owning
+     * {@code adapterGroup} (the caller resolves the group from metadata). Completes exceptionally if no
+     * provider is registered for the table in that group.
+     */
+    CompletionStage<SnapshotResponse> requestSnapshot(
+            String adapterGroup, String tableId, SnapshotRequest request);
 
     /** UI-server side: declare demanded tables (idempotent, full-set semantics). */
     DemandPublisher demandPublisher(String uiServerId);

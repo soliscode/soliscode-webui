@@ -4,10 +4,14 @@ import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
+import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
@@ -45,6 +49,10 @@ import com.soliscode.webui.transport.spi.DemandView;
 import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.RecordSubscription;
+import com.soliscode.webui.transport.spi.SnapshotProvider;
+import com.soliscode.webui.transport.spi.SnapshotRequest;
+import com.soliscode.webui.transport.spi.SnapshotResponse;
+import com.soliscode.webui.transport.spi.SnapshotServer;
 import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.transport.spi.Transport;
 
@@ -61,9 +69,12 @@ import com.soliscode.webui.transport.spi.Transport;
  * discontinuity via {@link RecordHandler#onGap} (delivering the new record after the gap) and
  * suppresses duplicates/replays ({@code seq <= last}); recovery (re-snapshot) is the caller's policy.
  *
- * <p>Demand signaling is in-memory here (sufficient for single-process use and the contract suite);
- * cross-process demand over the compacted {@code swp.demand} topic lands with the snapshot/adapter
- * step of M4 (issue #15). Snapshot request/response and command reply also land there.
+ * <p>Snapshots are served from a locally-registered {@link SnapshotProvider}: the transport stamps the
+ * per-partition high-water {@code seq} on the response, and a subscriber resumes by passing that
+ * watermark so only post-snapshot deltas are delivered (seq ≤ watermark suppressed). Demand signaling
+ * is likewise in-memory here (sufficient for single-process use and the contract suite). Routing both
+ * across processes — snapshot request/response over {@code swp.snap.req/resp} and demand over the
+ * compacted {@code swp.demand} topic — lands with the adapter app (issue #15), as does command reply.
  *
  * <p>Topics are namespaced per instance so independent transports (e.g. each contract-test case) never
  * share state on the same broker. This type is thread-safe: the producer and admin client are shared,
@@ -80,6 +91,13 @@ public final class KafkaTransport implements Transport {
     static final String HEADER_SRC_TS = "swp.srcTs";
     /** Present iff the record is a source-health transition; value is the {@link TableStatus.State} name. */
     static final String HEADER_STATUS_STATE = "swp.status.state";
+    /**
+     * Present only on a Clear record: the per-partition high-water seq as of the Clear, packed as
+     * {@value #PARTITIONS} big-endian 8-byte longs (partition order 0..N-1). The consumer floors each
+     * partition's seq to this value so deltas that predate the Clear but arrive after it (cross-partition
+     * reordering on a partitioned log) are dropped — making Clear commutative with surrounding deltas.
+     */
+    static final String HEADER_CLEAR_WATERMARK = "swp.clearWm";
 
     private static final short REPLICATION_FACTOR = 1;
     private static final Duration POLL_TIMEOUT = Duration.ofMillis(200);
@@ -98,6 +116,7 @@ public final class KafkaTransport implements Transport {
     private final ConcurrentHashMap<String, AtomicLong[]> seqByTable = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<KafkaSubscription> subscriptions = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, SnapshotProvider> providersByTable = new ConcurrentHashMap<>();
     private final AtomicLong subscriberIds = new AtomicLong();
 
     /** Production constructor: no namespace prefix. */
@@ -221,13 +240,16 @@ public final class KafkaTransport implements Transport {
             public void publish(final RecordDelta delta, final long srcTimestampMicros) {
                 final RecordKey key = keyOf(delta);
                 if (key == null) {
-                    // Clear — one table-wide reset record (no seq) on partition 0 so a consumer
-                    // reading all partitions delivers exactly one onClear. NOTE: unlike the inline,
-                    // globally-ordered in-proc Clear, a partitioned log cannot order this Clear
-                    // against concurrent deltas on partitions 1..N-1. That reconciliation (a
-                    // clear-watermark the consumer applies per partition) lands with the snapshot
-                    // model (#15); today's sources publish Clear quiescently, so it is not yet hit.
-                    send(topic, 0, null, BusRecordCodec.encode(delta), new RecordHeaders());
+                    // Clear — one table-wide reset record (no seq) on partition 0 so a consumer reading
+                    // all partitions delivers exactly one onClear. A partitioned log can't order this
+                    // Clear against concurrent deltas on partitions 1..N-1, so it carries a per-partition
+                    // clear-watermark (the high-water seq as of now); the consumer floors each partition
+                    // to it, dropping pre-Clear deltas that arrive after the Clear. Sources publish Clear
+                    // quiescently (no concurrent same-table deltas), so reading the counters un-locked
+                    // captures the exact high-water.
+                    final Headers headers = new RecordHeaders()
+                            .add(HEADER_CLEAR_WATERMARK, packWatermark(seqs));
+                    send(topic, 0, null, BusRecordCodec.encode(delta), headers);
                     return;
                 }
                 final int partition = partitionOf(key);
@@ -269,6 +291,17 @@ public final class KafkaTransport implements Transport {
                 BusRecordCodec.encode(delta), deltaHeaders(seq, srcTimestampMicros));
     }
 
+    /**
+     * Test seam: publish a Clear carrying an explicit per-partition clear-watermark, independent of the
+     * publisher's seq counters — so the consumer's per-partition flooring (suppression of pre-Clear
+     * stragglers that arrive after the Clear) can be exercised deterministically.
+     */
+    void injectClear(final String tableId, final long[] clearWatermark) {
+        ensureTopic(tableId);
+        final Headers headers = new RecordHeaders().add(HEADER_CLEAR_WATERMARK, packWatermark(clearWatermark));
+        send(topicFor(tableId), 0, null, BusRecordCodec.encode(new Clear()), headers);
+    }
+
     // Fire-and-forget: send returns a Future we deliberately don't block on — ordering and retries
     // are handled by the idempotent producer, and per-record failures surface through the callback.
     @SuppressWarnings("FutureReturnValueIgnored")
@@ -289,20 +322,64 @@ public final class KafkaTransport implements Transport {
     }
 
     /**
-     * Subscribe to a table's delta stream. INTERIM SEMANTICS: this reads the topic from the
-     * beginning, so a subscription replays all retained deltas/clears (lossless, deterministic, and
-     * correct for a stateless first consumer) rather than the in-proc "from now on" behavior. There
-     * is no production subscriber yet; the snapshot step of #15 replaces this with a seek to the
-     * snapshot watermark (consume a snapshot at seq W, then stream seq &gt; W), which is the real
-     * cross-transport reconciliation of "where a subscription starts".
+     * Subscribe to a table's delta stream, delivering only records with {@code seq >} the per-partition
+     * watermark. The consumer assigns all partitions and reads from the beginning, but seeds each
+     * partition's last-seen seq with the watermark — so already-snapshotted records (seq ≤ watermark)
+     * are suppressed through the same path as duplicates, and only post-watermark deltas surface (with
+     * gap detection relative to the watermark). An empty watermark (the no-arg overload) seeds 0, a
+     * stateless first read of the whole retained stream. (Reading-then-suppressing rather than seeking
+     * past the watermark by offset keeps it lossless without a seq→offset index; retention bounds the
+     * volume scanned, and snapshot-then-deltas is the recovery story beyond retention.) A Clear already
+     * reflected in the resume watermark (its clear-watermark ≤ the watermark on every partition) is
+     * likewise suppressed, so resuming never replays a Clear the snapshot already accounts for.
      */
     @Override
-    public RecordSubscription subscribeRecords(final String tableId, final RecordHandler handler) {
+    public RecordSubscription subscribeRecords(
+            final String tableId, final Map<Integer, Long> fromWatermark, final RecordHandler handler) {
         ensureTopic(tableId);
-        final KafkaSubscription subscription = new KafkaSubscription(tableId, handler);
+        final KafkaSubscription subscription = new KafkaSubscription(tableId, fromWatermark, handler);
         subscriptions.add(subscription);
         subscription.start();
         return subscription;
+    }
+
+    @Override
+    public SnapshotServer snapshotServer(final String tableId, final SnapshotProvider provider) {
+        providersByTable.put(tableId, provider);
+        return () -> providersByTable.remove(tableId, provider);
+    }
+
+    /**
+     * Serves from the locally-registered provider, stamping the per-partition watermark from this
+     * transport's seq counters (captured before the provider's rows are read). The provider must reflect
+     * every record this transport has emitted ({@link SnapshotProvider}); a provider that lags the
+     * producer counters (e.g. a consumer-built cache that hasn't caught up) would have a sub-watermark
+     * delta silently dropped on resume — so production adapters update the cache on the publish path, not
+     * by re-consuming. INTERIM: routing over the {@code swp.snap.req.<adapterGroup>} /
+     * {@code swp.snap.resp.<uiServerId>} topics — so a UI-server can snapshot a table owned by a different
+     * adapter process — lands with the adapter app (#15), the same step that moves demand off the
+     * in-memory map onto the compacted topic. Today {@code adapterGroup} is not used for routing.
+     */
+    @Override
+    public CompletionStage<SnapshotResponse> requestSnapshot(
+            final String adapterGroup, final String tableId, final SnapshotRequest request) {
+        final SnapshotProvider provider = providersByTable.get(tableId);
+        if (provider == null) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("no snapshot provider for table " + tableId));
+        }
+        final Map<Integer, Long> watermark = watermarkOf(tableId);
+        return CompletableFuture.completedFuture(
+                new SnapshotResponse(provider.rows(request), watermark, false));
+    }
+
+    private Map<Integer, Long> watermarkOf(final String tableId) {
+        final AtomicLong[] seqs = seqArray(tableId);
+        final Map<Integer, Long> watermark = new HashMap<>(PARTITIONS);
+        for (int p = 0; p < PARTITIONS; p++) {
+            watermark.put(p, seqs[p].get());
+        }
+        return watermark;
     }
 
     @Override
@@ -359,19 +436,70 @@ public final class KafkaTransport implements Transport {
         return ByteBuffer.wrap(bytes).getLong();
     }
 
-    /** One table's consumer: assigns all partitions, reads from the start, detects gaps/duplicates. */
+    /** Packs the current per-partition seqs into {@value #PARTITIONS} big-endian longs (partition order). */
+    private static byte[] packWatermark(final AtomicLong[] seqs) {
+        final long[] values = new long[PARTITIONS];
+        for (int p = 0; p < PARTITIONS; p++) {
+            values[p] = seqs[p].get();
+        }
+        return packWatermark(values);
+    }
+
+    private static byte[] packWatermark(final long[] values) {
+        final ByteBuffer buffer = ByteBuffer.allocate(PARTITIONS * Long.BYTES);
+        for (int p = 0; p < PARTITIONS; p++) {
+            buffer.putLong(values[p]);
+        }
+        return buffer.array();
+    }
+
+    /**
+     * Reads the packed clear-watermark back into a per-partition array (inverse of {@link #packWatermark}).
+     * Length is validated by the caller ({@code clearWatermarkOf}); the {@code remaining()} bound is a
+     * belt-and-suspenders guard.
+     */
+    private static long[] unpackWatermark(final byte[] bytes) {
+        final ByteBuffer buffer = ByteBuffer.wrap(bytes);
+        final long[] watermark = new long[PARTITIONS];
+        for (int p = 0; p < PARTITIONS && buffer.remaining() >= Long.BYTES; p++) {
+            watermark[p] = buffer.getLong();
+        }
+        return watermark;
+    }
+
+    /**
+     * One table's consumer: assigns all partitions, reads from the start, detects gaps/duplicates, and
+     * suppresses everything at or below the per-partition watermark it was opened with (snapshot resume)
+     * — including a Clear whose clear-watermark that resume watermark already covers, so a Clear already
+     * reflected in the applied snapshot is not replayed onto the resumed subscriber (which would wipe it).
+     */
     private final class KafkaSubscription implements RecordSubscription {
 
         private final String tableId;
         private final RecordHandler handler;
         private final KafkaConsumer<byte[], byte[]> consumer;
         private final long[] lastSeq = new long[PARTITIONS];
+        // The watermark this subscription was opened with (the snapshot resume point). lastSeq mutates
+        // as deltas arrive; this stays fixed, so a replayed Clear can be tested against the snapshot the
+        // caller actually applied — not against how far the live stream has since advanced.
+        private final long[] initialWatermark = new long[PARTITIONS];
+        // True iff this subscription resumed from a snapshot (a non-empty watermark). A stateless first
+        // read (the no-arg overload → empty map) has applied no snapshot, so it must see every Clear; only
+        // a resume suppresses a Clear the snapshot already reflects. The two are otherwise indistinguishable
+        // when the watermark is all-zeros (a table whose only event so far is a Clear).
+        private final boolean resumedFromSnapshot;
         private final Thread thread;
         private volatile boolean running = true;
 
-        KafkaSubscription(final String table, final RecordHandler recordHandler) {
+        KafkaSubscription(final String table, final Map<Integer, Long> fromWatermark,
+                final RecordHandler recordHandler) {
             this.tableId = table;
             this.handler = recordHandler;
+            this.resumedFromSnapshot = !fromWatermark.isEmpty();
+            for (int p = 0; p < PARTITIONS; p++) {
+                this.lastSeq[p] = fromWatermark.getOrDefault(p, 0L);
+                this.initialWatermark[p] = this.lastSeq[p];
+            }
             this.consumer = new KafkaConsumer<>(consumerProps());
             this.thread = new Thread(this::run, "kafka-sub-" + tableId + "-" + subscriberIds.incrementAndGet());
             this.thread.setDaemon(true);
@@ -436,6 +564,23 @@ public final class KafkaTransport implements Transport {
                 return;
             }
             if (delta instanceof Clear) {
+                final long[] watermark = clearWatermarkOf(record);
+                if (watermark != null) {
+                    if (resumedFromSnapshot && covers(initialWatermark, watermark)) {
+                        // This Clear is already reflected in the snapshot we resumed from (its
+                        // clear-watermark is ≤ the resume watermark on every partition): the post-Clear
+                        // rows are in the applied snapshot. Replaying onClear would wipe them while the
+                        // rebuilding deltas (seq ≤ watermark) are suppressed below — silent loss. So drop
+                        // it; lastSeq already covers this watermark (seeded from the same resume point). A
+                        // stateless reader (no snapshot) is excluded — it must see every Clear.
+                        return;
+                    }
+                    // Floor every partition to the clear-watermark so pre-Clear deltas that arrive after
+                    // it (read in another partition's order) are suppressed as "duplicates".
+                    for (int p = 0; p < PARTITIONS; p++) {
+                        lastSeq[p] = Math.max(lastSeq[p], watermark[p]);
+                    }
+                }
                 handler.onClear();
                 return;
             }
@@ -456,6 +601,36 @@ public final class KafkaTransport implements Transport {
         private long readLong(final Headers headers, final String name) {
             final Header header = headers.lastHeader(name);
             return header == null ? 0L : bytesToLong(header.value());
+        }
+
+        /**
+         * The clear-watermark a Clear carries, or {@code null} if absent or malformed (logged). A wrong
+         * length is internal corruption / version skew that {@code packWatermark} can't produce; we drop
+         * the watermark and deliver the Clear conservatively rather than crash the consumer thread or
+         * floor partitions with garbage from a short header's zero-fill.
+         */
+        private long[] clearWatermarkOf(final ConsumerRecord<byte[], byte[]> record) {
+            final Header header = record.headers().lastHeader(HEADER_CLEAR_WATERMARK);
+            if (header == null) {
+                return null;
+            }
+            final byte[] bytes = header.value();
+            if (bytes.length != PARTITIONS * Long.BYTES) {
+                LOG.log(System.Logger.Level.WARNING,
+                        () -> "ignoring malformed clear-watermark (" + bytes.length + " bytes) on " + tableId);
+                return null;
+            }
+            return unpackWatermark(bytes);
+        }
+
+        /** True iff {@code watermark} is ≥ {@code other} on every partition (dominates/covers it). */
+        private boolean covers(final long[] watermark, final long[] other) {
+            for (int p = 0; p < PARTITIONS; p++) {
+                if (watermark[p] < other[p]) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         @Override

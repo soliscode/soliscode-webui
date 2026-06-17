@@ -1,8 +1,11 @@
 package com.soliscode.webui.transport.inproc;
 
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.atomic.AtomicLong;
@@ -18,6 +21,10 @@ import com.soliscode.webui.transport.spi.DemandView;
 import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.RecordSubscription;
+import com.soliscode.webui.transport.spi.SnapshotProvider;
+import com.soliscode.webui.transport.spi.SnapshotRequest;
+import com.soliscode.webui.transport.spi.SnapshotResponse;
+import com.soliscode.webui.transport.spi.SnapshotServer;
 import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.transport.spi.Transport;
 
@@ -26,7 +33,8 @@ import com.soliscode.webui.transport.spi.Transport;
  * routed to subscribers via in-memory registries; a key maps to one partition (per-key ordering)
  * and {@code seq} is assigned per (table, partition) so semantics match Kafka. Seq assignment and
  * fan-out are serialized per (table, partition) so concurrent same-key publishes never reorder.
- * Snapshot request/response and command reply land with the Kafka impl (M4/M5).
+ * Snapshots are served from a locally-registered {@link SnapshotProvider} with the watermark captured
+ * from the seq counters; command reply lands with the Command Router (M5).
  */
 public final class InProcTransport implements Transport {
 
@@ -36,6 +44,7 @@ public final class InProcTransport implements Transport {
             new ConcurrentHashMap<>();
     private final Map<String, AtomicLong[]> seqByTable = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
+    private final Map<String, SnapshotProvider> providersByTable = new ConcurrentHashMap<>();
 
     private static int partitionOf(final RecordKey key) {
         return Math.floorMod(key.value().hashCode(), PARTITIONS);
@@ -103,11 +112,62 @@ public final class InProcTransport implements Transport {
         };
     }
 
+    /**
+     * The watermark is unused here: the in-proc transport delivers live from the point of
+     * subscription (no retained log to replay), so a handler only ever sees records published after it
+     * registers — which in the snapshot-then-deltas flow are exactly the post-watermark deltas. (The
+     * Subscription Manager registers before taking the snapshot so the window between snapshot and
+     * subscribe carries no loss; subscription-manager.md.)
+     */
     @Override
-    public RecordSubscription subscribeRecords(final String tableId, final RecordHandler handler) {
+    public RecordSubscription subscribeRecords(
+            final String tableId, final Map<Integer, Long> fromWatermark, final RecordHandler handler) {
         final CopyOnWriteArrayList<RecordHandler> targets = handlers(tableId);
         targets.add(handler);
         return () -> targets.remove(handler);
+    }
+
+    @Override
+    public SnapshotServer snapshotServer(final String tableId, final SnapshotProvider provider) {
+        providersByTable.put(tableId, provider);
+        return () -> providersByTable.remove(tableId, provider);
+    }
+
+    /**
+     * Serves from the locally-registered provider (single process — {@code adapterGroup} is not used
+     * for routing). The per-partition watermark is captured from the current seq counters before the
+     * provider's rows are read, so the rows reflect every record up to the watermark.
+     */
+    @Override
+    public CompletionStage<SnapshotResponse> requestSnapshot(
+            final String adapterGroup, final String tableId, final SnapshotRequest request) {
+        final SnapshotProvider provider = providersByTable.get(tableId);
+        if (provider == null) {
+            return CompletableFuture.failedFuture(
+                    new IllegalStateException("no snapshot provider for table " + tableId));
+        }
+        final Map<Integer, Long> watermark = watermarkOf(tableId);
+        return CompletableFuture.completedFuture(
+                new SnapshotResponse(provider.rows(request), watermark, false));
+    }
+
+    /**
+     * Captures the per-partition high-water seq under the same per-partition lock publish holds while it
+     * assigns the seq and fans out — so the counter is never read between an increment and its matching
+     * delivery. A provider fed off this transport's stream (the common case) has therefore applied every
+     * record up to the captured watermark, upholding "rows reflect everything up to the watermark" so a
+     * watermark subscriber never has a sub-watermark delta silently dropped. (The locks are taken one
+     * partition at a time, never nested, so this can't deadlock against publish.)
+     */
+    private Map<Integer, Long> watermarkOf(final String tableId) {
+        final AtomicLong[] seqs = seqArray(tableId);
+        final Map<Integer, Long> watermark = new HashMap<>(PARTITIONS);
+        for (int p = 0; p < PARTITIONS; p++) {
+            synchronized (seqs[p]) {
+                watermark.put(p, seqs[p].get());
+            }
+        }
+        return watermark;
     }
 
     @Override
@@ -141,5 +201,6 @@ public final class InProcTransport implements Transport {
         subscribers.clear();
         seqByTable.clear();
         demandByServer.clear();
+        providersByTable.clear();
     }
 }
