@@ -1,5 +1,7 @@
 package com.soliscode.webui.transport.inproc;
 
+import java.time.Clock;
+import java.time.Duration;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Map;
@@ -18,6 +20,7 @@ import com.soliscode.webui.common.record.RecordDelta.Upsert;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.transport.spi.DemandView;
+import com.soliscode.webui.transport.spi.LeaseManager;
 import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.RecordSubscription;
@@ -39,12 +42,25 @@ import com.soliscode.webui.transport.spi.Transport;
 public final class InProcTransport implements Transport {
 
     private static final int PARTITIONS = 4;
+    /** Default lease TTL when none is given; tests inject a clock + short TTL to drive failover. */
+    private static final Duration DEFAULT_LEASE_TTL = Duration.ofSeconds(10);
 
     private final Map<String, CopyOnWriteArrayList<RecordHandler>> subscribers =
             new ConcurrentHashMap<>();
     private final Map<String, AtomicLong[]> seqByTable = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
     private final Map<String, SnapshotProvider> providersByTable = new ConcurrentHashMap<>();
+    private final InProcLeaseManager leaseManager;
+
+    /** Production/default: system clock, default lease TTL. */
+    public InProcTransport() {
+        this(Clock.systemUTC(), DEFAULT_LEASE_TTL);
+    }
+
+    /** Test seam: an injectable clock + lease TTL so two-host adapter failover is deterministic. */
+    public InProcTransport(final Clock clock, final Duration leaseTtl) {
+        this.leaseManager = new InProcLeaseManager(clock, leaseTtl);
+    }
 
     private static int partitionOf(final RecordKey key) {
         return Math.floorMod(key.value().hashCode(), PARTITIONS);
@@ -194,6 +210,11 @@ public final class InProcTransport implements Transport {
             }
             return Set.copyOf(union);
         };
+    }
+
+    @Override
+    public LeaseManager leaseManager() {
+        return leaseManager;
     }
 
     @Override

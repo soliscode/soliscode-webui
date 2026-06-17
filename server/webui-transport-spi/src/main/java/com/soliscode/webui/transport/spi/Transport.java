@@ -68,6 +68,15 @@ public interface Transport extends AutoCloseable {
         return true;
     }
 
+    /**
+     * Adapter side: the lease manager electing one active member per singleton source in an adapter group
+     * (plugin-host.md §adapterGroup). The default grants every lease unconditionally — correct for the
+     * monolith and single-adapter deployments; a multi-member transport (Kafka) overrides it.
+     */
+    default LeaseManager leaseManager() {
+        return SingleMemberLeaseManager.INSTANCE;
+    }
+
     @Override
     void close();
 }
