@@ -1,0 +1,35 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.soliscode.webui</groupId>
+    <artifactId>webui-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>webui-plugin-host</artifactId>
+
+  <name>SolisCode WebUI — Plugin Host</name>
+  <description>Adapter-role host for data-source plugins (plugin-host.md, M4): classloader-isolated
+    discovery with SPI-version gating, lifecycle supervision, host-assigned per-(table,partition) seq,
+    inbound throttling, and snapshot serving. This slice delivers discovery + classloader isolation
+    only; supervision, seq/snapshot, and throttle land in following slices of M4.15.</description>
+
+  <dependencies>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-datasource-spi</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>
