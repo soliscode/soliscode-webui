@@ -10,6 +10,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Properties;
 import java.util.Set;
+import java.util.TreeSet;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
@@ -29,6 +30,7 @@ import org.apache.kafka.clients.producer.Producer;
 import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.config.TopicConfig;
 import org.apache.kafka.common.errors.TopicExistsException;
 import org.apache.kafka.common.errors.WakeupException;
 import org.apache.kafka.common.header.Header;
@@ -71,10 +73,14 @@ import com.soliscode.webui.transport.spi.Transport;
  *
  * <p>Snapshots are served from a locally-registered {@link SnapshotProvider}: the transport stamps the
  * per-partition high-water {@code seq} on the response, and a subscriber resumes by passing that
- * watermark so only post-snapshot deltas are delivered (seq ≤ watermark suppressed). Demand signaling
- * is likewise in-memory here (sufficient for single-process use and the contract suite). Routing both
- * across processes — snapshot request/response over {@code swp.snap.req/resp} and demand over the
- * compacted {@code swp.demand} topic — lands with the adapter app (issue #15), as does command reply.
+ * watermark so only post-snapshot deltas are delivered (seq ≤ watermark suppressed). Demand crosses
+ * processes over the compacted {@code <ns>.swp.demand} topic (single partition, keyed by
+ * {@code uiServerId}): a publisher writes its demanded-table set there (a tombstone on close), and a
+ * per-transport background consumer materializes the per-server map that {@link #demandView} unions —
+ * so {@code demandView} is eventually-consistent (it lags the topic by the consumer's poll), unlike the
+ * synchronous in-proc transport. A UI server that crashes without closing leaves its last demand until
+ * it restarts and overwrites/tombstones the key. Snapshot request/response routing across processes
+ * (over {@code swp.snap.req/resp}) and command reply still land with the adapter app (issue #15).
  *
  * <p>Topics are namespaced per instance so independent transports (e.g. each contract-test case) never
  * share state on the same broker. This type is thread-safe: the producer and admin client are shared,
@@ -115,9 +121,13 @@ public final class KafkaTransport implements Transport {
     private final ConcurrentHashMap<String, Boolean> ensuredTopics = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, AtomicLong[]> seqByTable = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<KafkaSubscription> subscriptions = new CopyOnWriteArrayList<>();
+    /** The per-(ui server) demand, materialized by {@link DemandConsumer} from the compacted topic. */
     private final ConcurrentHashMap<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, SnapshotProvider> providersByTable = new ConcurrentHashMap<>();
     private final AtomicLong subscriberIds = new AtomicLong();
+
+    private final Object demandLock = new Object();
+    private DemandConsumer demandConsumer;
 
     /** Production constructor: no namespace prefix. */
     public KafkaTransport(final String servers) {
@@ -382,23 +392,36 @@ public final class KafkaTransport implements Transport {
         return watermark;
     }
 
+    /**
+     * Publishes this UI server's demand onto the compacted {@code swp.demand} topic, keyed by
+     * {@code uiServerId} so compaction keeps only its latest set; {@link DemandPublisher#close()} writes a
+     * tombstone (null value) to retract it. The local materializer is started here too so a single-process
+     * publisher reads its own writes back (eventually).
+     */
     @Override
     public DemandPublisher demandPublisher(final String uiServerId) {
+        ensureDemandInfra();
         return new DemandPublisher() {
             @Override
             public void demand(final Set<String> tableIds) {
-                demandByServer.put(uiServerId, Set.copyOf(tableIds));
+                publishDemand(uiServerId, encodeDemand(tableIds));
             }
 
             @Override
             public void close() {
-                demandByServer.remove(uiServerId);
+                publishDemand(uiServerId, null);   // tombstone: retract this server's demand
             }
         };
     }
 
+    /**
+     * The union of demanded tables across UI servers, from the locally-materialized view of the compacted
+     * topic. Eventually consistent: it reflects demand the background consumer has processed so far, so a
+     * just-published change may take a poll cycle to appear (the plugin host's demand router re-polls).
+     */
     @Override
     public DemandView demandView() {
+        ensureDemandInfra();
         return () -> {
             final Set<String> union = new HashSet<>();
             for (final Set<String> demanded : demandByServer.values()) {
@@ -408,8 +431,61 @@ public final class KafkaTransport implements Transport {
         };
     }
 
+    /** Ensure the compacted demand topic exists and the materializing consumer is running. Once only. */
+    private void ensureDemandInfra() {
+        synchronized (demandLock) {
+            if (demandConsumer == null) {
+                createCompactedTopic(demandTopic());
+                final DemandConsumer consumer = new DemandConsumer();
+                consumer.start();
+                demandConsumer = consumer;
+            }
+        }
+    }
+
+    private void publishDemand(final String uiServerId, final byte[] value) {
+        // Single partition (0): total order, trivial materialization. value == null is a compaction tombstone.
+        send(demandTopic(), 0, uiServerId, value, new RecordHeaders());
+    }
+
+    private String demandTopic() {
+        return namespace.isEmpty() ? "swp.demand" : namespace + ".swp.demand";
+    }
+
+    /** Sorted, newline-joined table ids; empty set → empty value. Table ids never contain {@code '\n'}. */
+    private static byte[] encodeDemand(final Set<String> tableIds) {
+        return String.join("\n", new TreeSet<>(tableIds)).getBytes(StandardCharsets.UTF_8);
+    }
+
+    private static Set<String> decodeDemand(final byte[] value) {
+        final String joined = new String(value, StandardCharsets.UTF_8);
+        return joined.isEmpty() ? Set.of() : Set.of(joined.split("\n"));
+    }
+
+    private void createCompactedTopic(final String topic) {
+        try {
+            admin().createTopics(List.of(new NewTopic(topic, 1, REPLICATION_FACTOR)
+                            .configs(Map.of(TopicConfig.CLEANUP_POLICY_CONFIG,
+                                    TopicConfig.CLEANUP_POLICY_COMPACT))))
+                    .all().get();
+        } catch (final ExecutionException e) {
+            if (!(e.getCause() instanceof TopicExistsException)) {
+                throw new IllegalStateException("could not create topic " + topic, e);
+            }
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted creating topic " + topic, e);
+        }
+    }
+
     @Override
     public void close() {
+        synchronized (demandLock) {
+            if (demandConsumer != null) {
+                demandConsumer.close();
+                demandConsumer = null;
+            }
+        }
         for (final KafkaSubscription subscription : subscriptions) {
             subscription.close();
         }
@@ -635,6 +711,81 @@ public final class KafkaTransport implements Transport {
 
         @Override
         public void close() {
+            if (!running) {
+                return;
+            }
+            running = false;
+            consumer.wakeup();
+            try {
+                thread.join(5_000);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * Materializes the compacted {@code swp.demand} topic into {@link #demandByServer}: one consumer per
+     * transport, manually assigned to the single partition and reading from the beginning so it sees the
+     * compacted latest-per-key. Each record is {@code uiServerId → demanded set}; a null value (tombstone)
+     * retracts the server. Manual assignment (no consumer group) means every transport on the broker
+     * materializes the full topic independently — none steals another's partition.
+     */
+    private final class DemandConsumer {
+
+        private final KafkaConsumer<byte[], byte[]> consumer;
+        private final Thread thread;
+        private volatile boolean running = true;
+
+        DemandConsumer() {
+            this.consumer = new KafkaConsumer<>(demandConsumerProps());
+            this.thread = new Thread(this::run, "kafka-demand-" + demandTopic());
+            this.thread.setDaemon(true);
+        }
+
+        private Properties demandConsumerProps() {
+            final Properties props = new Properties();
+            props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+            props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+            props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+            // Per-instance group; with manual assign + no commit it never shares a partition assignment.
+            props.put(ConsumerConfig.GROUP_ID_CONFIG,
+                    "demand-" + demandTopic() + "-" + System.identityHashCode(this));
+            props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+            props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "earliest");
+            return props;
+        }
+
+        void start() {
+            final TopicPartition partition = new TopicPartition(demandTopic(), 0);
+            consumer.assign(List.of(partition));
+            consumer.seekToBeginning(List.of(partition));
+            thread.start();
+        }
+
+        private void run() {
+            try {
+                while (running) {
+                    final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
+                    for (final ConsumerRecord<byte[], byte[]> record : records) {
+                        final String uiServerId = new String(record.key(), StandardCharsets.UTF_8);
+                        if (record.value() == null) {
+                            demandByServer.remove(uiServerId);
+                        } else {
+                            demandByServer.put(uiServerId, decodeDemand(record.value()));
+                        }
+                    }
+                }
+            } catch (final WakeupException expected) {
+                // close() was called — fall through and release the consumer.
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR, () -> "demand consumer loop failed", e);
+            } finally {
+                consumer.close();
+            }
+        }
+
+        void close() {
             if (!running) {
                 return;
             }

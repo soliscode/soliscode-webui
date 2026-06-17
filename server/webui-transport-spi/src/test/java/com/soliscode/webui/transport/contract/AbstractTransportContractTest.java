@@ -12,6 +12,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.locks.LockSupport;
 
 import org.junit.jupiter.api.Test;
 
@@ -217,8 +218,22 @@ public abstract class AbstractTransportContractTest {
         try (Transport t = newTransport()) {
             t.demandPublisher("ui-1").demand(Set.of("table.a", "table.b"));
             t.demandPublisher("ui-2").demand(Set.of("table.b", "table.c"));
-            assertEquals(Set.of("table.a", "table.b", "table.c"), t.demandView().demandedTables());
+            // demandView() is synchronous in-proc but eventually-consistent over Kafka (a compacted
+            // topic materialized by a background consumer), so await convergence rather than read instantly
+            // — same spirit as awaiting Clears above. The plugin host's DemandRouter likewise polls.
+            awaitDemand(t, Set.of("table.a", "table.b", "table.c"));
         }
+    }
+
+    private static void awaitDemand(final Transport t, final Set<String> expected) {
+        final long deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5);
+        while (System.nanoTime() < deadline) {
+            if (expected.equals(t.demandView().demandedTables())) {
+                return;
+            }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(20));
+        }
+        assertEquals(expected, t.demandView().demandedTables(), "demand union did not converge");
     }
 
     @Test
