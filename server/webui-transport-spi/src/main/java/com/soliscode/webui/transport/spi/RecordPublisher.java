@@ -2,7 +2,12 @@ package com.soliscode.webui.transport.spi;
 
 import com.soliscode.webui.common.record.RecordDelta;
 
-/** Adapter-side publisher for one table's sequenced delta stream. */
+/**
+ * Adapter-side publisher for one table's sequenced delta stream. Implementations are thread-safe: a
+ * single publisher may be shared and have {@link #publish} / {@link #status} called concurrently from
+ * many threads (e.g. the plugin host serving several sources of one table), and per-(table, partition)
+ * {@code seq} stays monotonic across them.
+ */
 public interface RecordPublisher extends AutoCloseable {
 
     /**
