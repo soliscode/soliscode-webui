@@ -119,6 +119,33 @@ class ThrottlingListenerTest {
     }
 
     @Test
+    void absoluteCapServesAWaitingKeyFairlyBeforeAHotKeysReoffer() {
+        final SourceThrottle source = new SourceThrottle(new ThrottleConfig(0, 1, true,
+                ThrottleConfig.DEFAULT_DRAIN_INTERVAL), clock);    // 1 update/sec across all keys
+        final ThrottlingListener throttle = source.newListener(downstream);
+        throttle.start(scheduler);
+
+        throttle.onRecord(K1, field(1));          // consumes the one token ⇒ publishes
+        throttle.onRecord(K2, field(2));          // quiet key: no token ⇒ queued
+        throttle.onRecord(K1, field(3));          // hot key re-offers: queues too (no jumping the line)
+        assertEquals(1, downstream.published.size());
+
+        clock.advanceMillis(1_000);               // +1 token
+        scheduler.tick();
+        assertEquals(2, downstream.published.size());
+        final RecordDelta.Upsert served = assertInstanceOf(RecordDelta.Upsert.class, downstream.published.get(1));
+        assertEquals(K2, served.key(), "the quiet key is served first (FIFO), not starved by the hot key");
+    }
+
+    @Test
+    void coalescingDeleteThenPatchYieldsAReplacingUpsert() {
+        final RecordDelta merged = ThrottlingListener.coalesce(
+                new RecordDelta.Delete(K1), new RecordDelta.Patch(K1, field("x", 9)));
+        final RecordDelta.Upsert upsert = assertInstanceOf(RecordDelta.Upsert.class, merged);
+        assertTrue(upsert.fields().has("x"), "the patch starts a fresh row, not a merge onto stale columns");
+    }
+
+    @Test
     void closeFencesFurtherUpdatesAndCancelsDrain() {
         final ThrottlingListener throttle = start(ThrottleConfig.perKey(10, true));
         throttle.close();

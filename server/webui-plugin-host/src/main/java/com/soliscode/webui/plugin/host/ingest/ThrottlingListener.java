@@ -34,16 +34,19 @@ import com.soliscode.webui.plugin.host.ThrottleConfig;
  */
 public final class ThrottlingListener implements SubscriptionListener, AutoCloseable {
 
+    private static final long NANOS_PER_SECOND = 1_000_000_000L;
+
     private final SubscriptionListener downstream;
     private final ThrottleConfig config;
     private final TokenBucket sourceBucket;     // null when no absolute per-source cap is set
     private final ThrottleMetrics metrics;
     private final Clock clock;
-    private final long perKeyIntervalMillis;    // 0 when no per-key rate is set
+    private final long perKeyIntervalNanos;     // 0 when no per-key rate is set
 
     private final Object lock = new Object();
     private final Map<RecordKey, RecordDelta> pending = new LinkedHashMap<>();
-    private final Map<RecordKey, Long> lastPublishMillis = new LinkedHashMap<>();
+    // Last publish time (nanos) per key, tracked only when a per-key rate applies; pruned in the drain.
+    private final Map<RecordKey, Long> lastPublishNanos = new LinkedHashMap<>();
 
     private volatile ScheduledHandle drain;
     private boolean closed;
@@ -55,8 +58,10 @@ public final class ThrottlingListener implements SubscriptionListener, AutoClose
         this.sourceBucket = bucket;
         this.metrics = Objects.requireNonNull(throttleMetrics, "metrics");
         this.clock = Objects.requireNonNull(wallClock, "clock");
-        this.perKeyIntervalMillis = throttleConfig.maxUpdatesPerSecPerKey() > 0
-                ? Math.max(1L, 1000L / throttleConfig.maxUpdatesPerSecPerKey())
+        // Nanosecond interval so the per-key rate stays accurate at any rate (ms flooring would, e.g., let
+        // 600/s through at 1000/s and clamp 500_000/s to 1000/s).
+        this.perKeyIntervalNanos = throttleConfig.maxUpdatesPerSecPerKey() > 0
+                ? Math.max(1L, NANOS_PER_SECOND / throttleConfig.maxUpdatesPerSecPerKey())
                 : 0L;
     }
 
@@ -87,7 +92,7 @@ public final class ThrottlingListener implements SubscriptionListener, AutoClose
         synchronized (lock) {
             // Barrier: pre-reset updates are moot, so drop the buffer rather than flush it, then reset.
             pending.clear();
-            lastPublishMillis.clear();
+            lastPublishNanos.clear();
             downstream.onClear();
         }
     }
@@ -109,10 +114,14 @@ public final class ThrottlingListener implements SubscriptionListener, AutoClose
             if (closed) {
                 return;
             }
-            final long now = clock.millis();
-            if (admits(key, now)) {
-                publish(delta);
-                lastPublishMillis.put(key, now);
+            final long now = nowNanos();
+            // Fairness under an absolute source cap: once any key is waiting, new updates queue too, so the
+            // shared token budget is dispensed FIFO by the drain rather than letting a hot key monopolize it
+            // and starve a quiet key's last value. (Per-key-only sources have no shared budget to contend
+            // for, so each key stays independent — no queueing.)
+            final boolean queueForFairness = sourceBucket != null && config.coalesce() && !pending.isEmpty();
+            if (!queueForFairness && admits(key, now)) {
+                publishAndStamp(key, delta, now);
             } else if (config.coalesce()) {
                 pending.merge(key, delta, ThrottlingListener::coalesce);
                 metrics.recordCoalesced();
@@ -125,16 +134,16 @@ public final class ThrottlingListener implements SubscriptionListener, AutoClose
     /** Flush every pending key whose rate now admits it; keep the rest (still saturated) for a later tick. */
     private void drainTick() {
         synchronized (lock) {
-            if (closed || pending.isEmpty()) {
+            if (closed) {
                 return;
             }
-            final long now = clock.millis();
+            final long now = nowNanos();
+            pruneStalePerKeyStamps(now);
             final Iterator<Map.Entry<RecordKey, RecordDelta>> it = pending.entrySet().iterator();
             while (it.hasNext()) {
                 final Map.Entry<RecordKey, RecordDelta> entry = it.next();
                 if (admits(entry.getKey(), now)) {
-                    publish(entry.getValue());
-                    lastPublishMillis.put(entry.getKey(), now);
+                    publishAndStamp(entry.getKey(), entry.getValue(), now);
                     it.remove();
                 }
             }
@@ -148,11 +157,33 @@ public final class ThrottlingListener implements SubscriptionListener, AutoClose
     }
 
     private boolean perKeyAdmits(final RecordKey key, final long now) {
-        if (perKeyIntervalMillis == 0) {
+        if (perKeyIntervalNanos == 0) {
             return true;
         }
-        final Long last = lastPublishMillis.get(key);
-        return last == null || (now - last) >= perKeyIntervalMillis;
+        final Long last = lastPublishNanos.get(key);
+        return last == null || (now - last) >= perKeyIntervalNanos;
+    }
+
+    private void publishAndStamp(final RecordKey key, final RecordDelta delta, final long now) {
+        publish(delta);
+        if (perKeyIntervalNanos > 0) {     // only the per-key limiter consults these stamps
+            lastPublishNanos.put(key, now);
+        }
+    }
+
+    // Drop per-key stamps that no longer affect admission (older than one interval) and aren't pending, so
+    // the map stays bounded by the actively-updating key set rather than every key ever seen.
+    private void pruneStalePerKeyStamps(final long now) {
+        if (perKeyIntervalNanos == 0) {
+            return;
+        }
+        lastPublishNanos.entrySet().removeIf(e ->
+                (now - e.getValue()) >= perKeyIntervalNanos && !pending.containsKey(e.getKey()));
+    }
+
+    private long nowNanos() {
+        final var instant = clock.instant();
+        return instant.getEpochSecond() * NANOS_PER_SECOND + instant.getNano();
     }
 
     private void publish(final RecordDelta delta) {
@@ -172,8 +203,9 @@ public final class ThrottlingListener implements SubscriptionListener, AutoClose
             case RecordDelta.Patch patch -> switch (existing) {
                 case RecordDelta.Upsert eu -> new RecordDelta.Upsert(eu.key(), eu.fields().merge(patch.changed()));
                 case RecordDelta.Patch ep -> new RecordDelta.Patch(ep.key(), ep.changed().merge(patch.changed()));
-                // Patch after a pending delete (a pathological plugin order): the patch supersedes.
-                case RecordDelta.Delete ignored -> patch;
+                // Patch after a pending delete: the row was being removed, so the patch starts a fresh row
+                // (an Upsert of just these fields) rather than merging onto stale pre-delete columns.
+                case RecordDelta.Delete ed -> new RecordDelta.Upsert(ed.key(), patch.changed());
                 case RecordDelta.Clear ignored -> patch;
             };
             case RecordDelta.Clear clear -> clear;          // not expected per-key (Clear is a barrier)

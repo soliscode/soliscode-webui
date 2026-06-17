@@ -11,6 +11,13 @@ import com.soliscode.webui.plugin.host.ThrottleConfig;
  * {@link TokenBucket} (the absolute per-source cap) and {@link ThrottleMetrics}, both shared across the
  * source's tables, and mints a {@link ThrottlingListener} per table subscription. Constructed once per
  * source from its {@link ThrottleConfig}; only when {@code config.enabled()}.
+ *
+ * <p>Aggregate model: the per-key limit bounds the steady-state source rate to
+ * {@code maxUpdatesPerSecPerKey × (active keys)} — the doc's "rate = maxUpdatesPerSecPerKey ×
+ * active-key estimate" — without a single shared bucket, and with exact per-key fairness. The shared
+ * {@link TokenBucket} (configured via {@code maxUpdatesPerSec}) is the explicit absolute cap and the only
+ * thing that bounds a <em>burst of many distinct new keys</em> (each new key's first update would
+ * otherwise publish immediately); operators wanting hard aggregate/burst protection set it.
  */
 public final class SourceThrottle {
 
