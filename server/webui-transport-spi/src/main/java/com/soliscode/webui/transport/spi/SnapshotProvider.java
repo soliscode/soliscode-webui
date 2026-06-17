@@ -13,6 +13,13 @@ import com.soliscode.webui.common.record.TableRecord;
 @FunctionalInterface
 public interface SnapshotProvider {
 
-    /** The current keyed last-value rows for the table. Must reflect every record emitted so far. */
+    /**
+     * The current keyed last-value rows for the table. Must reflect every record the transport has
+     * emitted (assigned a seq to) so far: the transport stamps the snapshot watermark from its seq
+     * counters, and a watermark subscriber suppresses every delta with {@code seq <= watermark}, so any
+     * emitted record missing from these rows would be lost on resume — neither in the snapshot nor
+     * replayed. Returning rows newer than the watermark is harmless: keyed last-value semantics make the
+     * snapshot⊕delta overlap idempotent.
+     */
     List<TableRecord> rows(SnapshotRequest request);
 }

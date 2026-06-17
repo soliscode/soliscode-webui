@@ -1,5 +1,6 @@
 package com.soliscode.webui.transport.kafka;
 
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -93,6 +94,30 @@ class KafkaTransportGapTest {
             assertEquals(3L, r.nextDelta().seq());
             assertNull(r.deltas.poll(1, TimeUnit.SECONDS), "pre-clear stragglers must be suppressed");
             assertNull(r.gaps.poll(0, TimeUnit.SECONDS), "flooring to the watermark is not a gap");
+        }
+    }
+
+    @Test
+    void resumeWatermarkSuppressesAClearAlreadyCoveredBySnapshot() throws Exception {
+        try (KafkaTransport t = newTransport()) {
+            // Pre-snapshot history on partition 0: a delta, a Clear flooring to {1,0,0,0}, then deltas.
+            // We resume from a snapshot watermark of seq 2 on partition 0 — which covers the Clear's
+            // clear-watermark, so the Clear's effect is already in the (applied) snapshot rows. Replaying
+            // it would call onClear and wipe them; it must be suppressed. Everything is on partition 0, so
+            // delivery of the post-watermark seq 3 proves the consumer already read past the Clear — a
+            // deterministic barrier for asserting the Clear did NOT fire.
+            t.injectDelta(TABLE, 0, 1, 10, upsert("a", 1)); // ≤ resume watermark — suppressed
+            t.injectClear(TABLE, new long[] {1, 0, 0, 0});  // covered by resume watermark — suppressed
+            t.injectDelta(TABLE, 0, 2, 20, upsert("a", 2)); // ≤ resume watermark — suppressed
+            t.injectDelta(TABLE, 0, 3, 30, upsert("a", 3)); // > resume watermark — the only delivery
+
+            final Recorder r = new Recorder();
+            t.subscribeRecords(TABLE, Map.of(0, 2L), r);
+
+            assertEquals(3L, r.nextDelta().seq(), "only the post-watermark delta is delivered");
+            assertNull(r.clears.poll(1, TimeUnit.SECONDS),
+                    "a Clear already covered by the resume watermark must not replay");
+            assertNull(r.deltas.poll(0, TimeUnit.SECONDS));
         }
     }
 

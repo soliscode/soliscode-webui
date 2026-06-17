@@ -151,11 +151,21 @@ public final class InProcTransport implements Transport {
                 new SnapshotResponse(provider.rows(request), watermark, false));
     }
 
+    /**
+     * Captures the per-partition high-water seq under the same per-partition lock publish holds while it
+     * assigns the seq and fans out — so the counter is never read between an increment and its matching
+     * delivery. A provider fed off this transport's stream (the common case) has therefore applied every
+     * record up to the captured watermark, upholding "rows reflect everything up to the watermark" so a
+     * watermark subscriber never has a sub-watermark delta silently dropped. (The locks are taken one
+     * partition at a time, never nested, so this can't deadlock against publish.)
+     */
     private Map<Integer, Long> watermarkOf(final String tableId) {
         final AtomicLong[] seqs = seqArray(tableId);
         final Map<Integer, Long> watermark = new HashMap<>(PARTITIONS);
         for (int p = 0; p < PARTITIONS; p++) {
-            watermark.put(p, seqs[p].get());
+            synchronized (seqs[p]) {
+                watermark.put(p, seqs[p].get());
+            }
         }
         return watermark;
     }
