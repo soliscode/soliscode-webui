@@ -18,7 +18,6 @@ import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.Version;
-import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.plugin.host.supervise.RestartPolicy;
@@ -36,17 +35,20 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class PluginHostTest {
 
     private final InProcTransport transport = new InProcTransport();
-    private final VirtualThreadScheduler scheduler = new VirtualThreadScheduler();
+    private DefaultPluginHost createdHost;
 
     @AfterEach
     void tearDown() {
-        scheduler.close();
+        if (createdHost != null) {
+            createdHost.close();
+        }
         transport.close();
     }
 
     private DefaultPluginHost host(final DiscoveredPlugin... plugins) {
-        return new DefaultPluginHost(PluginRegistry.of(List.of(plugins)), transport, scheduler,
+        createdHost = new DefaultPluginHost(PluginRegistry.of(List.of(plugins)), transport,
                 Clock.systemUTC(), RestartPolicy::defaults, SupervisionConfig.defaults());
+        return createdHost;
     }
 
     private static DiscoveredPlugin healthyPlugin() {
@@ -124,7 +126,8 @@ class PluginHostTest {
 
     @Test
     void loadPluginsFromAnEmptyDirectoryDiscoversNothing(@TempDir final Path dir) {
-        final DefaultPluginHost pluginHost = DefaultPluginHost.create(transport, scheduler);
+        final DefaultPluginHost pluginHost = DefaultPluginHost.create(transport);
+        createdHost = pluginHost;
         pluginHost.loadPlugins(dir);
         assertThrows(IllegalArgumentException.class, () -> pluginHost.startSource(source("s", "table.a")));
     }
