@@ -8,6 +8,7 @@ import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
 import com.soliscode.webui.adapter.AdapterProperties.Adapter;
+import com.soliscode.webui.adapter.AdapterProperties.InboundThrottle;
 import com.soliscode.webui.adapter.AdapterProperties.Kafka;
 import com.soliscode.webui.adapter.AdapterProperties.Plugins;
 import com.soliscode.webui.adapter.AdapterProperties.Source;
@@ -30,7 +31,8 @@ class AdapterHostTest {
                 new Plugins(emptyPluginsDir.toString()),
                 new Adapter("default", true, false, List.of(new Source("prices-sim",
                         "soliscode.market-simulator", Map.of(),
-                        List.of(new Table("prices", List.of("symbol")))))));
+                        List.of(new Table("prices", List.of("symbol"))),
+                        new InboundThrottle(0, 0, true)))));
         final AdapterHost host = new AdapterHost(props);
         try {
             assertThatThrownBy(host::start)

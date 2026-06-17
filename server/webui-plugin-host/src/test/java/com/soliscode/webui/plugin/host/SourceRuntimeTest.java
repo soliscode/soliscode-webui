@@ -1,5 +1,6 @@
 package com.soliscode.webui.plugin.host;
 
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -24,6 +25,7 @@ import com.soliscode.webui.datasource.spi.Subscription;
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.Version;
+import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.SnapshotRequest;
@@ -42,9 +44,11 @@ class SourceRuntimeTest {
     private static final String GROUP = "group.test";
 
     private final InProcTransport transport = new InProcTransport();
+    private final VirtualThreadScheduler scheduler = new VirtualThreadScheduler();
 
     @AfterEach
     void tearDown() {
+        scheduler.close();
         transport.close();
     }
 
@@ -55,6 +59,18 @@ class SourceRuntimeTest {
         }
         final SourceDefinition definition = new SourceDefinition("s1", "plugin.x", Map.of(), tables);
         final SourceRuntime runtime = SourceRuntime.create(transport, definition, subscribeCapable);
+        runtime.start();
+        return runtime;
+    }
+
+    private SourceRuntime throttledRuntime(final ThrottleConfig throttle, final String... tableIds) {
+        final List<TableSpec> tables = new ArrayList<>();
+        for (final String tableId : tableIds) {
+            tables.add(TableSpec.of(tableId, List.of("k")));
+        }
+        final SourceDefinition definition = new SourceDefinition("s1", "plugin.x", Map.of(), tables, throttle);
+        final SourceRuntime runtime =
+                SourceRuntime.create(transport, definition, true, Clock.systemUTC(), scheduler);
         runtime.start();
         return runtime;
     }
@@ -240,6 +256,51 @@ class SourceRuntimeTest {
         runtime.demand(Set.of(TABLE, OTHER));
         assertTrue(plugin.listenerFor(TABLE) == null, "the failing table did not open");
         assertTrue(plugin.listenerFor(OTHER) != null, "the other table still opened");
+    }
+
+    @Test
+    void aThrottledSourceWrapsIngestAndStillFlowsToTheBus() throws Exception {
+        // A high per-key rate keeps every record on the immediate path (no coalescing), so this exercises
+        // the throttle-wrapping wiring without depending on drain timing.
+        final SourceRuntime runtime = throttledRuntime(ThrottleConfig.perKey(1000, true), TABLE);
+        final RecordingPlugin plugin = new RecordingPlugin();
+        runtime.onActivate(plugin);
+
+        final Collector bus = new Collector();
+        transport.subscribeRecords(TABLE, bus);
+        runtime.demand(Set.of(TABLE));
+        assertEquals(1, plugin.subscribes.get());
+
+        plugin.listenerFor(TABLE).onRecord(RecordKey.of("a"), n(1));   // plugin → throttle → bridge → bus
+        assertEquals(1, bus.deltas.size(), "records flow through the throttle stage onto the bus");
+        assertEquals(1, snapshot(TABLE).rows().size());
+    }
+
+    @Test
+    void aThrottledSourceFencesTheThrottleStageOnRestartAndDemandDrop() {
+        final SourceRuntime runtime = throttledRuntime(ThrottleConfig.perKey(1000, true), TABLE);
+        final RecordingPlugin first = new RecordingPlugin();
+        runtime.onActivate(first);
+        runtime.demand(Set.of(TABLE));
+        assertEquals(1, first.subscribes.get());
+
+        // Restart: the dead instance's throttle stage is fenced and a fresh one opens on the new instance.
+        runtime.onDeactivate();
+        final RecordingPlugin second = new RecordingPlugin();
+        runtime.onActivate(second);
+        assertEquals(1, second.subscribes.get());
+
+        // Demand-drop closes the live subscription (and its throttle stage) on the fresh instance.
+        runtime.demand(Set.of());
+        assertEquals(1, second.closes.get());
+    }
+
+    @Test
+    void aThrottledSourceRequiresAScheduler() {
+        final SourceDefinition throttled = new SourceDefinition("s1", "plugin.x", Map.of(),
+                List.of(TableSpec.of(TABLE, List.of("k"))), ThrottleConfig.perKey(10, true));
+        assertThrows(IllegalArgumentException.class,
+                () -> SourceRuntime.create(transport, throttled, true, Clock.systemUTC(), null));
     }
 
     private static final class Collector implements RecordHandler {

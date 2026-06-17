@@ -1,6 +1,7 @@
 package com.soliscode.webui.plugin.host;
 
 import java.lang.System.Logger.Level;
+import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -10,10 +11,14 @@ import java.util.Set;
 import java.util.function.Supplier;
 
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
+import com.soliscode.webui.datasource.spi.Scheduler;
 import com.soliscode.webui.datasource.spi.Subscription;
+import com.soliscode.webui.datasource.spi.SubscriptionListener;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.plugin.host.ingest.LastValueCache;
 import com.soliscode.webui.plugin.host.ingest.SourceIngestBridge;
+import com.soliscode.webui.plugin.host.ingest.SourceThrottle;
+import com.soliscode.webui.plugin.host.ingest.ThrottlingListener;
 import com.soliscode.webui.plugin.host.supervise.InstanceListener;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.SnapshotServer;
@@ -48,6 +53,10 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     private final String sourceId;
     private final boolean subscribeCapable;
     private final Map<String, Table> tables;
+    /** Per-source inbound throttle (token bucket + coalescing), or null when no policy is configured. */
+    private final SourceThrottle throttle;
+    /** Scheduler for throttle drain ticks; required when {@link #throttle} is non-null. */
+    private final Scheduler scheduler;
 
     /** Demanded tables this source serves (already intersected with {@link #tables}). */
     private final Set<String> demanded = new HashSet<>();
@@ -57,10 +66,13 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     private boolean started;
     private boolean closed;
 
-    private SourceRuntime(final String source, final boolean canSubscribe, final Map<String, Table> served) {
+    private SourceRuntime(final String source, final boolean canSubscribe, final Map<String, Table> served,
+            final SourceThrottle sourceThrottle, final Scheduler drainScheduler) {
         this.sourceId = source;
         this.subscribeCapable = canSubscribe;
         this.tables = served;
+        this.throttle = sourceThrottle;
+        this.scheduler = drainScheduler;
     }
 
     /**
@@ -72,7 +84,24 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
      */
     static SourceRuntime create(final Transport transport, final SourceDefinition definition,
             final boolean subscribeCapable) {
+        return create(transport, definition, subscribeCapable, Clock.systemUTC(), null);
+    }
+
+    /**
+     * As {@link #create(Transport, SourceDefinition, boolean)} but with the {@code clock} and
+     * {@code scheduler} the inbound throttle needs (the token bucket reads the clock; coalescing drains on
+     * the scheduler). A scheduler is required when {@code definition.throttle().enabled()}; the no-clock
+     * overload is for tests of unthrottled sources.
+     */
+    static SourceRuntime create(final Transport transport, final SourceDefinition definition,
+            final boolean subscribeCapable, final Clock clock, final Scheduler scheduler) {
         Objects.requireNonNull(transport, "transport");
+        Objects.requireNonNull(clock, "clock");
+        final ThrottleConfig throttleConfig = definition.throttle();
+        if (throttleConfig.enabled() && scheduler == null) {
+            throw new IllegalArgumentException("a throttled source needs a scheduler: " + definition.sourceId());
+        }
+        final SourceThrottle throttle = throttleConfig.enabled() ? new SourceThrottle(throttleConfig, clock) : null;
         final Map<String, Table> served = new LinkedHashMap<>();
         try {
             for (final TableSpec spec : definition.tables()) {
@@ -85,7 +114,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             }
             throw e;
         }
-        return new SourceRuntime(definition.sourceId(), subscribeCapable, served);
+        return new SourceRuntime(definition.sourceId(), subscribeCapable, served, throttle, scheduler);
     }
 
     /** Register the snapshot provider for each served table. Called once, after the source id is claimed. */
@@ -206,25 +235,33 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             }
             final Table table = tables.get(tableId);
             final SourceIngestBridge bridge = table.newBridge();
+            // When throttling, the plugin feeds a throttle stage that forwards to the bridge; otherwise it
+            // feeds the bridge directly. The drain must run before subscribe so updates arriving during
+            // subscribe are handled; a failed open closes it (cancels the drain) below.
+            final ThrottlingListener throttleListener = throttle == null ? null : throttle.newListener(bridge);
+            if (throttleListener != null) {
+                throttleListener.start(scheduler);
+            }
+            final SubscriptionListener listener = throttleListener != null ? throttleListener : bridge;
             try {
-                final Subscription subscription = active.subscribe(table.spec, bridge);
+                final Subscription subscription = active.subscribe(table.spec, listener);
                 if (subscription == null) {
                     // A misbehaving plugin: treat as a failed open rather than storing a null we'd later
                     // NPE on. Fence the bridge in case the plugin captured it before returning null, so an
                     // orphaned listener can't publish; the table stays unopened until the next reconcile.
-                    bridge.detach();
+                    fenceOpen(bridge, throttleListener);
                     LOG.log(Level.WARNING,
                             () -> "source " + sourceId + " subscribe returned null for table " + tableId);
                     continue;
                 }
-                open.put(tableId, new OpenStream(bridge, subscription));
+                open.put(tableId, new OpenStream(bridge, throttleListener, subscription));
             } catch (final Throwable t) {
                 // Contain the plugin SPI call (Error included, per the SPI containment pattern). Fence the
                 // bridge first: subscribe may have captured it as the listener before throwing, and it was
                 // never stored in `open`, so this is the only chance to stop an orphan from publishing. The
                 // table stays unopened and is re-tried on the next reconcile (a demand change or, more
                 // usually, the supervisor restart that follows the unhealthy instance); other tables open.
-                bridge.detach();
+                fenceOpen(bridge, throttleListener);
                 LOG.log(Level.WARNING,
                         () -> "source " + sourceId + " failed to subscribe table " + tableId, t);
             }
@@ -234,24 +271,43 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     /** Fence and forget every open stream without closing it (the bound instance's stop() does that). */
     private void fenceAndDrop() {
         for (final OpenStream stream : open.values()) {
-            stream.bridge.detach();
+            stream.fence();
         }
         open.clear();
     }
 
-    /** An open subscription and the per-activation bridge feeding it, so the bridge can be fenced. */
+    /** Fence a never-stored bridge + its throttle stage after a failed/null subscribe (no subscription to close). */
+    private static void fenceOpen(final SourceIngestBridge bridge, final ThrottlingListener throttleListener) {
+        bridge.detach();
+        if (throttleListener != null) {
+            throttleListener.close();
+        }
+    }
+
+    /** An open subscription, its per-activation bridge, and the optional throttle stage feeding the bridge. */
     private final class OpenStream {
 
         private final SourceIngestBridge bridge;
+        private final ThrottlingListener throttleListener;   // null when the source is unthrottled
         private final Subscription subscription;
 
-        private OpenStream(final SourceIngestBridge ingestBridge, final Subscription sub) {
+        private OpenStream(final SourceIngestBridge ingestBridge, final ThrottlingListener throttleStage,
+                final Subscription sub) {
             this.bridge = ingestBridge;
+            this.throttleListener = throttleStage;
             this.subscription = sub;
         }
 
-        void fenceAndClose() {
+        /** Fence the bridge and stop the throttle drain, without closing the subscription (instance owns that). */
+        void fence() {
             bridge.detach();
+            if (throttleListener != null) {
+                throttleListener.close();
+            }
+        }
+
+        void fenceAndClose() {
+            fence();
             try {
                 subscription.close();
             } catch (final Throwable t) {
