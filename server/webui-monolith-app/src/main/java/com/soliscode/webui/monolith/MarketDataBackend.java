@@ -2,6 +2,7 @@ package com.soliscode.webui.monolith;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -10,36 +11,41 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
-import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
-import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
-import com.soliscode.webui.datasource.spi.PluginContext;
-import com.soliscode.webui.datasource.spi.Subscription;
-import com.soliscode.webui.datasource.spi.SubscriptionListener;
+import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.TableSpec;
-import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
-import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
+import com.soliscode.webui.plugin.host.DefaultPluginHost;
+import com.soliscode.webui.plugin.host.SourceDefinition;
+import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
+import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.ColumnType;
 import com.soliscode.webui.transport.inproc.InProcTransport;
+import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.transport.spi.RecordHandler;
-import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.RecordSubscription;
 import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.view.MaterializedTable;
 
 /**
- * The monolith's M1 data path wired end to end (ADR-0002, implementation-plan item 7): the market
- * simulator publishes record deltas onto the in-process transport, and a UI-server-side handler
- * materializes them into a keyed {@link MaterializedTable} that subscriptions view. One shared
- * source table ({@code prices}); the Metadata Service (M4) replaces the hardcoded table + schema.
+ * The monolith's data path wired end to end through the {@link DefaultPluginHost plugin host} — the
+ * same adapter-side code path the two-tier deployment uses (ADR-0002; plugin-host.md). The host runs
+ * the market simulator as a supervised source: it instantiates and supervises the plugin, opens its
+ * subscription on bus demand, normalizes emissions onto the in-process transport, and serves snapshots.
+ * The UI-server side declares demand for the table and drains the bus into a keyed
+ * {@link MaterializedTable} that subscriptions view. One shared source table ({@code prices}); the
+ * Metadata Service (M4) replaces the hardcoded table + schema, and a discovered jar replaces the
+ * classpath-bundled simulator.
  */
 @Component
 public final class MarketDataBackend {
 
     /** The single demo source table id for M1. */
     public static final String TABLE_REF = "prices";
+
+    private static final String SOURCE_ID = TABLE_REF + "-sim";
+    private static final String UI_SERVER_ID = "monolith-ui";
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataBackend.class);
 
@@ -56,10 +62,9 @@ public final class MarketDataBackend {
     private final MaterializedTable table = new MaterializedTable(TABLE_REF);
 
     private InProcTransport transport;
-    private VirtualThreadScheduler pluginScheduler;
-    private MarketSimulatorPlugin simulator;
+    private DefaultPluginHost host;
+    private DemandPublisher demandPublisher;
     private RecordSubscription recordSubscription;
-    private Subscription simulatorSubscription;
 
     @PostConstruct
     public void start() {
@@ -89,21 +94,24 @@ public final class MarketDataBackend {
             }
         });
 
-        // Adapter side: run the simulator and bridge its emissions onto the bus.
-        pluginScheduler = new VirtualThreadScheduler();
-        // 10k instruments at ~5k updates/sec (50 ticks × 100) — the grid v1 load target (doc 14).
-        final PluginContext ctx = new SimplePluginContext(TABLE_REF + "-sim",
-                Map.of("instrumentCount", "10000", "ticksPerSecond", "50", "updatesPerTick", "100"),
-                pluginScheduler);
-        simulator = new MarketSimulatorPlugin();
-        simulator.init(ctx);
-        simulator.start();
+        // UI-server side: declare demand for the table before starting the source, so the host opens the
+        // simulator subscription at start (catch-up) rather than waiting a demand-poll cycle.
+        demandPublisher = transport.demandPublisher(UI_SERVER_ID);
+        demandPublisher.demand(Set.of(TABLE_REF));
 
-        final RecordPublisher publisher = transport.recordPublisher(TABLE_REF);
-        simulatorSubscription = simulator.subscribe(
-                TableSpec.of(TABLE_REF, List.of("symbol")), new BusBridge(publisher));
+        // Adapter side: run the simulator under the plugin host (supervision + demand-driven ingest +
+        // snapshot serving). The simulator is bundled on the classpath, so the host runs over a preloaded
+        // registry rather than discovering jars.
+        final PluginDescriptor descriptor = new MarketSimulatorPlugin().descriptor();
+        host = DefaultPluginHost.create(transport, PluginRegistry.of(
+                List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
+        // 10k instruments at ~5k updates/sec (50 ticks × 100) — the grid v1 load target (doc 14).
+        host.startSource(new SourceDefinition(SOURCE_ID, descriptor.pluginId(),
+                Map.of("instrumentCount", "10000", "ticksPerSecond", "50", "updatesPerTick", "100"),
+                List.of(TableSpec.of(TABLE_REF, List.of("symbol")))));
+
         instance = this;
-        log.info("market data backend started: table={}", TABLE_REF);
+        log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
     }
 
     /** The running backend, or null before startup (used by container-instantiated endpoints). */
@@ -114,12 +122,11 @@ public final class MarketDataBackend {
     @PreDestroy
     public void stop() {
         instance = null;
-        closeQuietly(simulatorSubscription);
-        if (simulator != null) {
-            simulator.stop();
+        if (demandPublisher != null) {
+            demandPublisher.close();
         }
-        if (pluginScheduler != null) {
-            pluginScheduler.close();
+        if (host != null) {
+            host.close();   // stops the source: the simulator and its subscription are torn down
         }
         closeQuietly(recordSubscription);
         if (transport != null) {
@@ -148,39 +155,5 @@ public final class MarketDataBackend {
 
     private static ColumnSchema column(final String id, final ColumnType type) {
         return ColumnSchema.newBuilder().setId(id).setType(type).build();
-    }
-
-    /** Bridges plugin {@link SubscriptionListener} callbacks onto the transport as record deltas. */
-    private static final class BusBridge implements SubscriptionListener {
-
-        private final RecordPublisher publisher;
-
-        private BusBridge(final RecordPublisher busPublisher) {
-            this.publisher = busPublisher;
-        }
-
-        @Override
-        public void onRecord(final RecordKey key, final FieldMap fields) {
-            publisher.publish(new RecordDelta.Upsert(key, fields), nowMicros());
-        }
-
-        @Override
-        public void onPatch(final RecordKey key, final FieldMap changed) {
-            publisher.publish(new RecordDelta.Patch(key, changed), nowMicros());
-        }
-
-        @Override
-        public void onDelete(final RecordKey key) {
-            publisher.publish(new RecordDelta.Delete(key), nowMicros());
-        }
-
-        @Override
-        public void onClear() {
-            publisher.publish(new RecordDelta.Clear(), nowMicros());
-        }
-
-        private static long nowMicros() {
-            return System.currentTimeMillis() * 1_000L;
-        }
     }
 }

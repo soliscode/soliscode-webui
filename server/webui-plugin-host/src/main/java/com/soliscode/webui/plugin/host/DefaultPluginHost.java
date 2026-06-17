@@ -105,6 +105,15 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     }
 
     /**
+     * Production defaults over a pre-built registry — for an embedder that bundles its plugins on the
+     * classpath (e.g. the monolith) rather than discovering jars from a directory.
+     */
+    public static DefaultPluginHost create(final Transport bus, final PluginRegistry registry) {
+        return new DefaultPluginHost(registry, bus, Clock.systemUTC(), RestartPolicy::defaults,
+                SupervisionConfig.defaults(), DEFAULT_DEMAND_POLL_INTERVAL);
+    }
+
+    /**
      * Discover plugins under {@code pluginDir} and adopt them as the active registry. INTERIM: the prior
      * registry's classloaders are not yet closed on replacement, and {@link #close()} does not unload
      * plugins — registry/loader unload (and reload while sources are live) lands with the host-lifecycle
