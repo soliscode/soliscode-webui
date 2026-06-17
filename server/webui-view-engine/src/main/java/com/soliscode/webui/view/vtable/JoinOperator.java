@@ -3,6 +3,7 @@ package com.soliscode.webui.view.vtable;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
@@ -36,10 +37,12 @@ public final class JoinOperator {
     private final Map<RecordKey, String> leftJoinValue = new HashMap<>();
     private final Map<String, Set<RecordKey>> leftByJoin = new HashMap<>();
 
-    // Right side: materialized rows, each right key's current join value, and the lookup by join value.
+    // Right side: materialized rows, each right key's current join value, and per-join-value candidate rows
+    // (insertion-ordered) so a duplicate join value resolves to the most recent and survives a peer's
+    // deletion — the lookup is the last candidate, not a single overwritten slot.
     private final Map<RecordKey, FieldMap> rightRows = new HashMap<>();
     private final Map<RecordKey, String> rightKeyToJoin = new HashMap<>();
-    private final Map<String, FieldMap> rightByJoin = new HashMap<>();
+    private final Map<String, LinkedHashMap<RecordKey, FieldMap>> rightCandidates = new HashMap<>();
 
     public JoinOperator(final List<JoinOn> joinOn, final Map<String, String> selectColumns) {
         this.on = List.copyOf(Objects.requireNonNull(joinOn, "joinOn"));
@@ -76,7 +79,7 @@ public final class JoinOperator {
                 final List<RecordKey> affected = new ArrayList<>(leftRows.keySet());
                 rightRows.clear();
                 rightKeyToJoin.clear();
-                rightByJoin.clear();
+                rightCandidates.clear();
                 affected.forEach(leftKey -> reemitLeft(leftKey, out));   // all matches lost
             }
         }
@@ -91,7 +94,7 @@ public final class JoinOperator {
         leftRows.put(leftKey, leftRow);
         leftJoinValue.put(leftKey, newJoin);
         leftByJoin.computeIfAbsent(newJoin, j -> new HashSet<>()).add(leftKey);
-        out.emit(new RecordDelta.Upsert(leftKey, enrich(leftRow, rightByJoin.get(newJoin))));
+        out.emit(new RecordDelta.Upsert(leftKey, enrich(leftRow, rightMatch(newJoin))));
     }
 
     private void onLeftDelete(final RecordKey leftKey, final OperatorSink out) {
@@ -107,19 +110,50 @@ public final class JoinOperator {
         rightRows.put(rightKey, rightRow);
         rightKeyToJoin.put(rightKey, newJoin);
         if (oldJoin != null && !oldJoin.equals(newJoin)) {
-            rightByJoin.remove(oldJoin);
-            reemitMatching(oldJoin, out);   // left rows that matched the old key value lost their match
+            removeCandidate(oldJoin, rightKey);
+            reemitMatching(oldJoin, out);   // left rows that matched the old key value may lose/change match
         }
-        rightByJoin.put(newJoin, rightRow);
+        putCandidate(newJoin, rightKey, rightRow);
         reemitMatching(newJoin, out);
     }
 
     private void onRightDelete(final RecordKey rightKey, final OperatorSink out) {
         if (rightRows.remove(rightKey) != null) {
             final String joinValue = rightKeyToJoin.remove(rightKey);
-            rightByJoin.remove(joinValue);
+            removeCandidate(joinValue, rightKey);   // a surviving candidate (if any) is promoted
             reemitMatching(joinValue, out);
         }
+    }
+
+    /** Add/refresh this right key as the most-recent candidate for {@code joinValue} (the lookup winner). */
+    private void putCandidate(final String joinValue, final RecordKey rightKey, final FieldMap rightRow) {
+        final LinkedHashMap<RecordKey, FieldMap> candidates =
+                rightCandidates.computeIfAbsent(joinValue, j -> new LinkedHashMap<>());
+        candidates.remove(rightKey);          // re-insert at the end so the latest update is the winner
+        candidates.put(rightKey, rightRow);
+    }
+
+    private void removeCandidate(final String joinValue, final RecordKey rightKey) {
+        final LinkedHashMap<RecordKey, FieldMap> candidates = rightCandidates.get(joinValue);
+        if (candidates != null) {
+            candidates.remove(rightKey);
+            if (candidates.isEmpty()) {
+                rightCandidates.remove(joinValue);
+            }
+        }
+    }
+
+    /** The current right row for a join value (the most-recent candidate), or null if none. */
+    private FieldMap rightMatch(final String joinValue) {
+        final LinkedHashMap<RecordKey, FieldMap> candidates = rightCandidates.get(joinValue);
+        if (candidates == null || candidates.isEmpty()) {
+            return null;
+        }
+        FieldMap last = null;
+        for (final FieldMap row : candidates.values()) {
+            last = row;
+        }
+        return last;
     }
 
     private void unindexLeft(final RecordKey leftKey, final String joinValue) {
@@ -141,7 +175,7 @@ public final class JoinOperator {
 
     private void reemitLeft(final RecordKey leftKey, final OperatorSink out) {
         out.emit(new RecordDelta.Upsert(leftKey,
-                enrich(leftRows.get(leftKey), rightByJoin.get(leftJoinValue.get(leftKey)))));
+                enrich(leftRows.get(leftKey), rightMatch(leftJoinValue.get(leftKey)))));
     }
 
     /** Left row plus the selected right columns when a right match exists (left-outer). */

@@ -91,6 +91,16 @@ class JoinOperatorTest {
         assertEquals(9L, out.get(RecordKey.of("p")).getLong("px"));
     }
 
+    @Test
+    void deletingADuplicateRightRowPromotesTheSurvivingMatch() {
+        // q1 and q2 both have symbol X (a duplicate join value): the latest wins, but deleting it must
+        // promote the survivor rather than clear the match.
+        final Map<RecordKey, FieldMap> out = run(symbolJoin(),
+                left("p1", "X", 5), right("q1", "X", 100), right("q2", "X", 200), rightDelete("q2"));
+        assertEquals(100L, out.get(RecordKey.of("p1")).getLong("last"),
+                "deleting the winning duplicate promotes the surviving right row");
+    }
+
     @Property
     void outputIsTheLeftStreamLeftJoinedWithTheRightTable(@ForAll("eventStreams") final List<Event> events) {
         final Map<RecordKey, FieldMap> out = run(symbolJoin(), events.toArray(Event[]::new));
