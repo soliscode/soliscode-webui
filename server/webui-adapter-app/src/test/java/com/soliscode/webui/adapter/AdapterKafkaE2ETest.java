@@ -48,6 +48,7 @@ class AdapterKafkaE2ETest {
         registry.add("webui.kafka.bootstrap", KafkaTestBroker::bootstrapServers);
         registry.add("webui.kafka.namespace", () -> NAMESPACE);
         registry.add("webui.adapter.autostart", () -> "true");
+        registry.add("webui.adapter.dev-simulator", () -> "true");
         // Define the whole source here: Spring Boot binds a list from a single property source (no merge
         // across sources), so we can't partially override the YAML default — and a small simulated
         // universe keeps seeding (and the test) fast.
@@ -92,6 +93,11 @@ class AdapterKafkaE2ETest {
             });
             final DemandPublisher demand = uiServer.demandPublisher("e2e-ui");
             try {
+                // Causal proof: with no demand declared, the host never opens the simulator subscription,
+                // so nothing flows in a bounded quiet window.
+                assertThat(firstDelta.await(2, TimeUnit.SECONDS))
+                        .as("no records for %s should flow before demand is declared", TABLE)
+                        .isFalse();
                 // Declaring demand crosses the bus; the host opens the simulator subscription and records flow.
                 demand.demand(Set.of(TABLE));
                 assertThat(firstDelta.await(60, TimeUnit.SECONDS))

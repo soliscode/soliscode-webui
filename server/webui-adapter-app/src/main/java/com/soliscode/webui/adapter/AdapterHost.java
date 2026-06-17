@@ -78,19 +78,27 @@ public final class AdapterHost {
     }
 
     private DefaultPluginHost buildHost(final Transport bus) {
+        // Explicit dev/test opt-in wins: bundle the simulator on the classpath. Never the silent
+        // default — a production adapter must load real plugins (or fail closed below).
+        if (props.adapter().devSimulator()) {
+            final PluginDescriptor descriptor = new MarketSimulatorPlugin().descriptor();
+            log.warn("webui.adapter.dev-simulator=true — running the compiled-in simulator {} (dev/test only)",
+                    descriptor.pluginId());
+            return DefaultPluginHost.create(bus, PluginRegistry.of(
+                    List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
+        }
+        final DefaultPluginHost h = DefaultPluginHost.create(bus);
         if (props.plugins().configured()) {
             final Path dir = Path.of(props.plugins().dir());
-            final DefaultPluginHost h = DefaultPluginHost.create(bus);
             h.loadPlugins(dir);
             log.info("loaded plugins from {}", dir);
-            return h;
+        } else {
+            // Fail closed: no plugins loaded, so any configured source will fail to start (rather than
+            // silently fall back to demo data). An adapter with no sources just runs idle.
+            log.warn("no webui.plugins.dir and dev-simulator off — no plugins loaded; "
+                    + "configured sources will fail to start");
         }
-        // Dev/default: no plugins dir, so bundle the simulator on the classpath (production sets
-        // webui.plugins.dir to discover real plugin jars instead).
-        final PluginDescriptor descriptor = new MarketSimulatorPlugin().descriptor();
-        log.info("no webui.plugins.dir — using compiled-in simulator {}", descriptor.pluginId());
-        return DefaultPluginHost.create(bus, PluginRegistry.of(
-                List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
+        return h;
     }
 
     @PreDestroy
@@ -117,6 +125,12 @@ public final class AdapterHost {
     /** The adapter-group identity, for readiness/metrics detail. */
     public String group() {
         return props.adapter().group();
+    }
+
+    /** Whether the bus is currently reachable (a bounded probe); false before start. */
+    public boolean busConnected() {
+        final Transport t = transport;
+        return t != null && t.isConnected();
     }
 
     /** How many sources the adapter is configured to run. */

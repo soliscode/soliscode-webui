@@ -57,6 +57,17 @@ public interface Transport extends AutoCloseable {
     /** Adapter side: the union of demanded tables across all UI servers. */
     DemandView demandView();
 
+    /**
+     * Adapter side: whether the bus is currently reachable — a bounded liveness probe backing the
+     * "bus connected" half of {@code /health/ready} (server-apps-and-plugins.md §webui-adapter-app).
+     * The in-proc transport is always connected; the Kafka transport probes the broker. Implementations
+     * must bound the check (it must never block readiness indefinitely) and return {@code false} rather
+     * than throw on failure.
+     */
+    default boolean isConnected() {
+        return true;
+    }
+
     @Override
     void close();
 }

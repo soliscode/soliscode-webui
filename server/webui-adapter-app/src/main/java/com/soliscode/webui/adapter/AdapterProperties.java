@@ -49,14 +49,18 @@ public record AdapterProperties(
     }
 
     /**
-     * @param group     adapter-group id for static source assignment (doc 04); leadership lands later
-     * @param autostart start the configured sources on application-ready (false leaves the host idle,
-     *                  e.g. for a context smoke test without a broker)
-     * @param sources   the sources this adapter runs
+     * @param group        adapter-group id for static source assignment (doc 04); leadership lands later
+     * @param autostart    start the configured sources on application-ready (false leaves the host idle,
+     *                     e.g. for a context smoke test without a broker)
+     * @param devSimulator EXPLICIT dev/test opt-in to the compiled-in market simulator. Off by default
+     *                     so a production adapter with an unset {@code webui.plugins.dir} fails closed
+     *                     (its configured sources won't resolve) rather than silently serving demo data.
+     * @param sources      the sources this adapter runs
      */
     public record Adapter(
             @DefaultValue("default") String group,
             @DefaultValue("true") boolean autostart,
+            @DefaultValue("false") boolean devSimulator,
             @DefaultValue List<Source> sources) {
     }
 

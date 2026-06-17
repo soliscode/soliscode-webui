@@ -15,9 +15,9 @@ import com.soliscode.webui.plugin.host.supervise.SupervisionState;
  * Adapter {@code /health/ready} contributor (server-apps-and-plugins.md §webui-adapter-app): ready when
  * the bus is connected and all configured plugins have started. A source counts as started once it is
  * {@code RUNNING} (or {@code DEGRADED} — serving but impaired); {@code STARTING}/{@code RESTARTING}/
- * {@code FAILED} are not ready. Bus connectivity is implied by a started source: bringing a source
- * {@code RUNNING} publishes its first table-status onto the bus, which requires the producer to connect
- * (a dedicated transport liveness probe lands with the transport-readiness work).
+ * {@code FAILED} are not ready. Bus connectivity is a bounded {@link
+ * com.soliscode.webui.transport.spi.Transport#isConnected() transport liveness probe}, so a broker that
+ * drops after startup flips readiness DOWN even while sources still report RUNNING.
  *
  * <p>When autostart is disabled the adapter is intentionally idle, so readiness is UP with no sources.
  */
@@ -45,9 +45,11 @@ final class AdapterReadinessHealthIndicator implements HealthIndicator {
             bySource.put(status.sourceId(), status.state().name());
             allServing &= isServing(status.state());
         }
-        final Health.Builder builder = allServing ? Health.up() : Health.down();
+        final boolean busConnected = adapter.busConnected();
+        final Health.Builder builder = (busConnected && allServing) ? Health.up() : Health.down();
         return builder
                 .withDetail("group", adapter.group())
+                .withDetail("busConnected", busConnected)
                 .withDetail("configuredSources", adapter.configuredSourceCount())
                 .withDetail("sources", bySource)
                 .build();
