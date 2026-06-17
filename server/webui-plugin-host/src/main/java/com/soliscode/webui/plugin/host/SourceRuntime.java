@@ -187,17 +187,21 @@ public final class SourceRuntime implements InstanceListener, AutoCloseable {
                 final Subscription subscription = active.subscribe(table.spec, bridge);
                 if (subscription == null) {
                     // A misbehaving plugin: treat as a failed open rather than storing a null we'd later
-                    // NPE on. The table stays unopened until the next reconcile.
+                    // NPE on. Fence the bridge in case the plugin captured it before returning null, so an
+                    // orphaned listener can't publish; the table stays unopened until the next reconcile.
+                    bridge.detach();
                     LOG.log(Level.WARNING,
                             () -> "source " + sourceId + " subscribe returned null for table " + tableId);
                     continue;
                 }
                 open.put(tableId, new OpenStream(bridge, subscription));
             } catch (final Throwable t) {
-                // Contain the plugin SPI call (Error included, per the SPI containment pattern): a failed
-                // subscribe leaves this table unopened and re-tried on the next reconcile — a demand change
-                // or, more usually, the supervisor restart that follows the unhealthy instance. The other
-                // demanded tables still open.
+                // Contain the plugin SPI call (Error included, per the SPI containment pattern). Fence the
+                // bridge first: subscribe may have captured it as the listener before throwing, and it was
+                // never stored in `open`, so this is the only chance to stop an orphan from publishing. The
+                // table stays unopened and is re-tried on the next reconcile (a demand change or, more
+                // usually, the supervisor restart that follows the unhealthy instance); other tables open.
+                bridge.detach();
                 LOG.log(Level.WARNING,
                         () -> "source " + sourceId + " failed to subscribe table " + tableId, t);
             }

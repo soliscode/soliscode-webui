@@ -212,6 +212,25 @@ class SourceRuntimeTest {
     }
 
     @Test
+    void anOrphanBridgeFromAFailedSubscribeIsFenced() throws Exception {
+        final SourceRuntime runtime = runtime(true, TABLE);
+        final RecordingPlugin plugin = new RecordingPlugin();
+        plugin.captureThenFailFor(TABLE);
+        runtime.onActivate(plugin);
+
+        runtime.demand(Set.of(TABLE));   // subscribe captures the bridge then throws — contained
+        final SubscriptionListener orphan = plugin.listenerFor(TABLE);
+        assertTrue(orphan != null, "the plugin captured the bridge before failing");
+
+        final Collector bus = new Collector();
+        transport.subscribeRecords(TABLE, bus);
+        orphan.onRecord(RecordKey.of("x"), n(5));   // the plugin still holds the captured listener
+
+        assertEquals(0, bus.deltas.size(), "the orphaned bridge is fenced despite never being stored");
+        assertTrue(snapshot(TABLE).rows().isEmpty());
+    }
+
+    @Test
     void aFailingSubscribeDoesNotBlockTheOtherTables() {
         final SourceRuntime runtime = runtime(true, TABLE, OTHER);
         final RecordingPlugin plugin = new RecordingPlugin();
@@ -250,11 +269,17 @@ class SourceRuntimeTest {
 
         private final Map<String, SubscriptionListener> listeners = new ConcurrentHashMap<>();
         private final Set<String> failingTables = ConcurrentHashMap.newKeySet();
+        private final Set<String> captureThenFailTables = ConcurrentHashMap.newKeySet();
         private final AtomicInteger subscribes = new AtomicInteger();
         private final AtomicInteger closes = new AtomicInteger();
 
         void failSubscribeFor(final String tableId) {
             failingTables.add(tableId);
+        }
+
+        /** subscribe() captures the listener (as a plugin might) and then throws — exercises the orphan path. */
+        void captureThenFailFor(final String tableId) {
+            captureThenFailTables.add(tableId);
         }
 
         SubscriptionListener listenerFor(final String tableId) {
@@ -286,6 +311,10 @@ class SourceRuntimeTest {
 
         @Override
         public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
+            if (captureThenFailTables.contains(table.tableId())) {
+                listeners.put(table.tableId(), listener);   // captured the listener before failing
+                throw new IllegalStateException("captured then failed for " + table.tableId());
+            }
             if (failingTables.contains(table.tableId())) {
                 throw new IllegalStateException("induced subscribe failure for " + table.tableId());
             }
