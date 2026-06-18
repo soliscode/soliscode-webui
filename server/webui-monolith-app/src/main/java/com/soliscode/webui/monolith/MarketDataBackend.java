@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
@@ -63,6 +64,7 @@ public final class MarketDataBackend {
 
     private InProcTransport transport;
     private DefaultPluginHost host;
+    private CommandService commandService;
     private DemandPublisher demandPublisher;
     private RecordSubscription recordSubscription;
 
@@ -110,8 +112,18 @@ public final class MarketDataBackend {
                 Map.of("instrumentCount", "10000", "ticksPerSecond", "50", "updatesPerTick", "100"),
                 List.of(TableSpec.of(TABLE_REF, List.of("symbol")))));
 
+        // Command path: the router (UI-server side) + the plugin-host command bridge (adapter side) over the
+        // same in-proc bus. The catalog starts empty and is swapped in when metadata with commands activates
+        // (the bundled dev-harness defines none yet); the composition is live and ready regardless.
+        commandService = new CommandService(transport, host::activePlugin, CommandCatalog.EMPTY);
+
         instance = this;
         log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
+    }
+
+    /** The monolith's command service (router + adapter bridge), or null before startup. */
+    public CommandService commandService() {
+        return commandService;
     }
 
     /** The running backend, or null before startup (used by container-instantiated endpoints). */
@@ -122,6 +134,9 @@ public final class MarketDataBackend {
     @PreDestroy
     public void stop() {
         instance = null;
+        if (commandService != null) {
+            commandService.close();
+        }
         if (demandPublisher != null) {
             demandPublisher.close();
         }
