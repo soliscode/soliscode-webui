@@ -20,13 +20,23 @@ class FilterExprTest {
     }
 
     @Test
-    void equalityComparesByValueIncludingAbsentColumns() {
+    void equalityComparesByValue() {
         assertTrue(new FilterExpr.Compare("qty", FilterExpr.Op.EQ, 10L).evaluate(row()));
         assertFalse(new FilterExpr.Compare("qty", FilterExpr.Op.EQ, 9L).evaluate(row()));
         assertTrue(new FilterExpr.Compare("qty", FilterExpr.Op.NE, 9L).evaluate(row()));
-        // an absent column equals a null literal and is never > / < anything
-        assertTrue(new FilterExpr.Compare("missing", FilterExpr.Op.EQ, null).evaluate(row()));
+        // byte[] columns compare by content, not identity
+        final FieldMap blob = FieldMap.builder().put("b", new byte[] {1, 2}).build();
+        assertTrue(new FilterExpr.Compare("b", FilterExpr.Op.EQ, new byte[] {1, 2}).evaluate(blob));
+        assertTrue(new FilterExpr.Compare("b", FilterExpr.Op.NE, new byte[] {9}).evaluate(blob));
+    }
+
+    @Test
+    void aNullOperandMatchesNothing() {
+        // SQL three-valued logic: an absent column (or null literal) is unknown ⇒ no match for any op
+        assertFalse(new FilterExpr.Compare("missing", FilterExpr.Op.EQ, null).evaluate(row()));
+        assertFalse(new FilterExpr.Compare("missing", FilterExpr.Op.NE, 1L).evaluate(row()));
         assertFalse(new FilterExpr.Compare("missing", FilterExpr.Op.GT, 0L).evaluate(row()));
+        assertFalse(new FilterExpr.Compare("qty", FilterExpr.Op.EQ, null).evaluate(row()));
     }
 
     @Test

@@ -40,8 +40,9 @@ public interface DataSourcePlugin {
 
     /**
      * Capability {@link Capability#SUBSCRIBE}: a point-in-time snapshot of {@code table} consistent with
-     * what this plugin has already streamed (see {@link SnapshotResult}). A SUBSCRIBE plugin must
-     * implement this so the host can seed late subscribers and reconcile against the live stream.
+     * what this plugin has already streamed (see {@link SnapshotResult}). A SUBSCRIBE plugin should
+     * implement this so the host can seed late subscribers directly; if it does not, the host falls back
+     * to its own snapshot cache of the live stream (plugin-host.md).
      */
     default SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
         throw new UnsupportedOperationException(

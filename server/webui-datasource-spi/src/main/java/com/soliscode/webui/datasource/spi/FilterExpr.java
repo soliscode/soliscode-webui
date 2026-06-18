@@ -1,6 +1,7 @@
 package com.soliscode.webui.datasource.spi;
 
 import java.math.BigDecimal;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 
@@ -12,10 +13,15 @@ import com.soliscode.webui.common.field.FieldMap;
  * string, so a plugin can translate it (SQL {@code WHERE}, a REST query param) or evaluate it locally via
  * {@link #evaluate(FieldMap)} when it cannot push down. Filtering is semantic and applies <em>before</em>
  * a snapshot's {@code maxRows} cap, so a plugin must never return a non-matching row.
+ *
+ * <p>The host normalizes each {@link Compare} literal to the column's declared carrier type before
+ * evaluation, so equality and the ordered operators see type-aligned operands. Following SQL three-valued
+ * logic, a comparison with a null operand (an absent column, or a null literal) is unknown and matches
+ * nothing — there is no {@code IS NULL} form in this MVP filter.
  */
 public sealed interface FilterExpr permits FilterExpr.Compare, FilterExpr.And, FilterExpr.Or {
 
-    /** Evaluate this predicate against {@code row} (an absent column compares as no-match). */
+    /** Evaluate this predicate against {@code row}; a null operand (absent column or null literal) is false. */
     boolean evaluate(FieldMap row);
 
     /** Comparison operators. */
@@ -34,25 +40,24 @@ public sealed interface FilterExpr permits FilterExpr.Compare, FilterExpr.And, F
         @Override
         public boolean evaluate(final FieldMap row) {
             final Object value = row.get(column);
+            if (value == null || literal == null) {
+                return false;   // SQL three-valued logic: a null operand is unknown ⇒ matches nothing
+            }
             return switch (op) {
-                case EQ -> Objects.equals(value, literal);
-                case NE -> !Objects.equals(value, literal);
-                case LT, LTE, GT, GTE -> ordered(value);
+                case EQ -> valueEquals(value, literal);
+                case NE -> !valueEquals(value, literal);
+                case LT -> compare(value, literal) < 0;
+                case LTE -> compare(value, literal) <= 0;
+                case GT -> compare(value, literal) > 0;
+                case GTE -> compare(value, literal) >= 0;
             };
         }
 
-        private boolean ordered(final Object value) {
-            if (value == null || literal == null) {
-                return false;
+        private static boolean valueEquals(final Object value, final Object literal) {
+            if (value instanceof final byte[] left && literal instanceof final byte[] right) {
+                return Arrays.equals(left, right);
             }
-            final int cmp = compare(value, literal);
-            return switch (op) {
-                case LT -> cmp < 0;
-                case LTE -> cmp <= 0;
-                case GT -> cmp > 0;
-                case GTE -> cmp >= 0;
-                default -> false;
-            };
+            return value.equals(literal);
         }
     }
 

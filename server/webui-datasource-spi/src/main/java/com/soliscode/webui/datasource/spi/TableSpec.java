@@ -21,6 +21,9 @@ public record TableSpec(String tableId, List<String> keyColumns, TableSchema sch
         Objects.requireNonNull(keyColumns, "keyColumns");
         Objects.requireNonNull(schema, "schema");
         Objects.requireNonNull(sourceOptions, "sourceOptions");
+        if (tableId.isBlank()) {
+            throw new IllegalArgumentException("tableId must not be blank");
+        }
         if (keyColumns.isEmpty()) {
             throw new IllegalArgumentException("a table must have at least one key column");
         }

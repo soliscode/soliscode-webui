@@ -38,6 +38,7 @@ class CapabilityTypesTest {
         // the 2-arg factory synthesises a key-only schema
         assertTrue(TableSpec.of("t", List.of("k")).schema().contains("k"));
         assertThrows(IllegalArgumentException.class, () -> new TableSpec("t", List.of("missing"), schema, Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> new TableSpec(" ", List.of("k"), schema, Map.of()));
     }
 
     @Test
