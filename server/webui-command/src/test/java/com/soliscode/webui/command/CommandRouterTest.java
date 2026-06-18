@@ -1,0 +1,300 @@
+package com.soliscode.webui.command;
+
+import java.time.Duration;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CyclicBarrier;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.transport.spi.CommandClient;
+import com.soliscode.webui.transport.spi.CommandEnvelope;
+import com.soliscode.webui.transport.spi.CommandReply;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** The command router lifecycle: validation/RBAC/admission rejects, ACK→RESULT/TIMEOUT, idempotency, race. */
+class CommandRouterTest {
+
+    private static final String APP_JSON = """
+        { "metadataVersion": "1.0", "app": { "id": "market-app", "version": "1.0.0" },
+          "dataSources": [{ "id": "src.oms", "plugin": "p", "adapterGroup": "oms-adapters" }],
+          "commands": [{ "id": "cmd.submit-order", "source": "src.oms", "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "check", "requiredRoles": ["trader"],
+            "params": [{ "id": "symbol", "type": "string", "required": true },
+                       { "id": "qty", "type": "int64", "required": true, "minimum": 1 }] },
+            { "id": "cmd.cancel-order", "source": "src.oms", "timeoutMs": 1000,
+              "unknownOutcomeGuidance": "check", "requiredRoles": ["trader"], "params": [] }] }""";
+
+    private final CommandCatalog catalog =
+            CommandCatalog.compile(new AppDefinition("market-app", "1.0.0", "etag", APP_JSON));
+    private final FakeClient client = new FakeClient();
+    private final ManualScheduler scheduler = new ManualScheduler();
+    private final RecordingOutbound outbound = new RecordingOutbound();
+
+    private CommandRouter router(final CommandAdmission admission) {
+        // direct audit executor → deterministic (synchronous) ACK gating in tests
+        return new CommandRouter(catalog, client, admission, new RecordingAudit(), scheduler, 256, Runnable::run);
+    }
+
+    private CommandContext ctx(final Set<String> roles) {
+        return new CommandContext("sess-1", "trader-1", "market-app", roles, Map.of(), outbound);
+    }
+
+    private static CommandFrame validFrame() {
+        return new CommandFrame(1, 42L, "cmd.submit-order",
+                FieldMap.builder().string("symbol", "AAPL").int64("qty", 5).build());
+    }
+
+    @Test
+    void happyPathAcksThenResults() {
+        final CommandRouter router = router(CommandAdmission.ALLOW_ALL);
+        router.submit(ctx(Set.of("trader")), validFrame());
+        assertEquals(1, client.sent.size(), "the command was routed");
+        assertInstanceOf(CommandEvent.Ack.class, outbound.events.get(0), "ACK after audit + hand-off");
+
+        client.reply(new CommandReply.Result(client.lastRouteId(), FieldMap.builder().string("id", "O-1").build()));
+        assertInstanceOf(CommandEvent.Result.class, outbound.events.get(1));
+        assertEquals(2, outbound.events.size(), "exactly ACK + RESULT");
+    }
+
+    @Test
+    void rejectsUnknownCommandWithoutAck() {
+        router(CommandAdmission.ALLOW_ALL).submit(ctx(Set.of("trader")),
+                new CommandFrame(1, 1L, "cmd.nope", FieldMap.empty()));
+        assertEquals("UNKNOWN_COMMAND", onlyReject().code());
+        assertTrue(client.sent.isEmpty(), "an unknown command never reaches the transport");
+    }
+
+    @Test
+    void rejectsWhenAdmissionDenies() {
+        router(sessionId -> false).submit(ctx(Set.of("trader")), validFrame());
+        assertEquals("RATE_LIMITED", onlyReject().code());
+    }
+
+    @Test
+    void rejectsMissingRole() {
+        router(CommandAdmission.ALLOW_ALL).submit(ctx(Set.of("viewer")), validFrame());
+        assertEquals("FORBIDDEN", onlyReject().code());
+    }
+
+    @Test
+    void rejectsInvalidParamsWithFieldErrors() {
+        router(CommandAdmission.ALLOW_ALL).submit(ctx(Set.of("trader")),
+                new CommandFrame(1, 1L, "cmd.submit-order", FieldMap.builder().int64("qty", 0).build()));
+        final CommandEvent.Reject reject = onlyReject();
+        assertEquals("VALIDATION", reject.code());
+        assertTrue(reject.fieldErrors().stream().anyMatch(e -> e.field().equals("symbol")), "missing required symbol");
+        assertTrue(reject.fieldErrors().stream().anyMatch(e -> e.field().equals("qty")), "qty below minimum");
+    }
+
+    @Test
+    void rejectsRoutingUnavailableWithoutAck() {
+        client.failSend = true;
+        router(CommandAdmission.ALLOW_ALL).submit(ctx(Set.of("trader")), validFrame());
+        assertEquals("ROUTING_UNAVAILABLE", onlyReject().code());
+        assertTrue(outbound.events.stream().noneMatch(e -> e instanceof CommandEvent.Ack), "no ACK on routing failure");
+    }
+
+    @Test
+    void emitsTimeoutWhenNoReply() {
+        router(CommandAdmission.ALLOW_ALL).submit(ctx(Set.of("trader")), validFrame());
+        scheduler.advance(Duration.ofMillis(1000));
+        assertInstanceOf(CommandEvent.Ack.class, outbound.events.get(0));
+        assertInstanceOf(CommandEvent.Timeout.class, outbound.events.get(1));
+    }
+
+    @Test
+    void idempotentDuplicateInFlightIsDroppedThenReEmitsTerminal() {
+        final CommandRouter router = router(CommandAdmission.ALLOW_ALL);
+        router.submit(ctx(Set.of("trader")), validFrame());
+        router.submit(ctx(Set.of("trader")), validFrame());   // duplicate while in flight → dropped
+        assertEquals(1, client.sent.size(), "the duplicate is not re-routed");
+        assertEquals(1, outbound.events.size(), "only the original ACK");
+
+        client.reply(new CommandReply.Result(client.lastRouteId(), FieldMap.empty()));   // terminal cached
+        router.submit(ctx(Set.of("trader")), validFrame());   // duplicate after terminal → re-emit cached
+        final long results = outbound.events.stream().filter(e -> e instanceof CommandEvent.Result).count();
+        assertEquals(2, results, "the cached terminal is re-emitted to the resubmit");
+    }
+
+    @Test
+    void reusedCorrelationWithDifferentCommandIsAProtocolViolation() {
+        final CommandRouter router = router(CommandAdmission.ALLOW_ALL);
+        router.submit(ctx(Set.of("trader")), validFrame());            // correlation 42, cmd.submit-order (in flight)
+        // reuse correlation 42 for a different (known, valid) command → protocol violation
+        router.submit(ctx(Set.of("trader")), new CommandFrame(1, 42L, "cmd.cancel-order", FieldMap.empty()));
+        assertTrue(outbound.events.stream().anyMatch(e ->
+                e instanceof CommandEvent.Reject r && r.code().equals("PROTOCOL_VIOLATION")));
+    }
+
+    @Test
+    void exactlyOneTerminalUnderReplyTimeoutRace() throws Exception {
+        for (int i = 0; i < 200; i++) {
+            final RecordingOutbound out = new RecordingOutbound();
+            final FakeClient cl = new FakeClient();
+            final ManualScheduler sch = new ManualScheduler();
+            final CommandRouter router = new CommandRouter(catalog, cl, CommandAdmission.ALLOW_ALL,
+                    new RecordingAudit(), sch, 256, Runnable::run);
+            final CommandContext context = new CommandContext("s", "u", "market-app", Set.of("trader"), Map.of(), out);
+            router.submit(context, new CommandFrame(1, i, "cmd.submit-order",
+                    FieldMap.builder().string("symbol", "X").int64("qty", 1).build()));
+            final UUID route = cl.lastRouteId();
+            final CyclicBarrier barrier = new CyclicBarrier(2);
+            final Thread replyThread = new Thread(() -> {
+                await(barrier);
+                cl.reply(new CommandReply.Result(route, FieldMap.empty()));
+            });
+            final Thread timeoutThread = new Thread(() -> {
+                await(barrier);
+                sch.advance(Duration.ofMillis(1000));
+            });
+            replyThread.start();
+            timeoutThread.start();
+            replyThread.join();
+            timeoutThread.join();
+            final long terminals = out.events.stream().filter(e ->
+                    e instanceof CommandEvent.Result || e instanceof CommandEvent.Timeout
+                            || e instanceof CommandEvent.Reject).count();
+            assertEquals(1, terminals, "exactly one terminal under the reply/timeout race (iter " + i + ")");
+        }
+    }
+
+    @Test
+    void bufferedReplyBeforeAckIsDrainedAfterAck() {
+        client.deferHandoff = true;
+        final CommandRouter router = router(CommandAdmission.ALLOW_ALL);
+        router.submit(ctx(Set.of("trader")), validFrame());           // audit done; hand-off pending → no ACK yet
+        assertTrue(outbound.events.isEmpty(), "no ACK until the hand-off completes");
+        client.reply(new CommandReply.Result(client.lastRouteId(), FieldMap.empty()));   // reply before ACK
+        assertTrue(outbound.events.isEmpty(), "the early reply is buffered, not emitted");
+        client.completeHandoff();                                      // → ACK, then drain the buffered terminal
+        assertInstanceOf(CommandEvent.Ack.class, outbound.events.get(0));
+        assertInstanceOf(CommandEvent.Result.class, outbound.events.get(1));
+        assertEquals(2, outbound.events.size());
+    }
+
+    @Test
+    void defaultConstructorOwnsAndClosesItsAuditExecutor() {
+        try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL,
+                new RecordingAudit(), scheduler)) {
+            router.activate(catalog);   // exercise the default-constructed router
+        }
+        // close() shutting down the owned virtual-thread executor must not throw
+    }
+
+    private CommandEvent.Reject onlyReject() {
+        assertEquals(1, outbound.events.size(), "exactly one event (the reject)");
+        return assertInstanceOf(CommandEvent.Reject.class, outbound.events.get(0));
+    }
+
+    private static void await(final CyclicBarrier barrier) {
+        try {
+            barrier.await();
+        } catch (final Exception e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    // --- test doubles --------------------------------------------------------------------------------
+
+    private static final class RecordingOutbound implements CommandOutbound {
+        private final List<CommandEvent> events = new CopyOnWriteArrayList<>();
+
+        @Override
+        public void emit(final CommandEvent event) {
+            events.add(event);
+        }
+    }
+
+    private static final class FakeClient implements CommandClient {
+        private final List<Consumer<CommandReply>> consumers = new CopyOnWriteArrayList<>();
+        private final List<CommandEnvelope> sent = new CopyOnWriteArrayList<>();
+        private final List<CompletableFuture<Void>> pending = new CopyOnWriteArrayList<>();
+        private volatile boolean failSend;
+        private volatile boolean deferHandoff;
+
+        @Override
+        public CompletionStage<Void> send(final String adapterGroup, final CommandEnvelope command) {
+            sent.add(command);
+            if (failSend) {
+                return CompletableFuture.failedFuture(new IllegalStateException("no route"));
+            }
+            if (deferHandoff) {
+                final CompletableFuture<Void> handoff = new CompletableFuture<>();
+                pending.add(handoff);
+                return handoff;
+            }
+            return CompletableFuture.completedFuture(null);
+        }
+
+        void completeHandoff() {
+            pending.forEach(handoff -> handoff.complete(null));
+        }
+
+        @Override
+        public AutoCloseable onReply(final Consumer<CommandReply> handler) {
+            consumers.add(handler);
+            return () -> consumers.remove(handler);
+        }
+
+        void reply(final CommandReply reply) {
+            consumers.forEach(consumer -> consumer.accept(reply));
+        }
+
+        UUID lastRouteId() {
+            return sent.get(sent.size() - 1).routeId();
+        }
+    }
+
+    private static final class ManualScheduler implements DeadlineScheduler {
+        private final List<Scheduled> tasks = new CopyOnWriteArrayList<>();
+        private volatile long now;
+
+        private record Scheduled(Runnable task, long dueNanos, AtomicBoolean cancelled) {
+        }
+
+        @Override
+        public long nowNanos() {
+            return now;
+        }
+
+        @Override
+        public Cancellable schedule(final Runnable task, final Duration delay) {
+            final Scheduled scheduled = new Scheduled(task, now + delay.toNanos(), new AtomicBoolean());
+            tasks.add(scheduled);
+            return () -> scheduled.cancelled().set(true);
+        }
+
+        void advance(final Duration delta) {
+            now += delta.toNanos();
+            for (final Scheduled scheduled : List.copyOf(tasks)) {
+                if (!scheduled.cancelled().get() && scheduled.dueNanos() <= now && tasks.remove(scheduled)) {
+                    scheduled.task().run();
+                }
+            }
+        }
+    }
+
+    private static final class RecordingAudit implements CommandAudit {
+        @Override
+        public Disposition captureSubmission(final Submission submission) {
+            return Disposition.DURABLE;
+        }
+
+        @Override
+        public void recordOutcome(final Outcome outcome) {
+        }
+    }
+}

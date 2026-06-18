@@ -1,0 +1,15 @@
+package com.soliscode.webui.command;
+
+/**
+ * Admission control for command submissions (command-router.md): a per-session rate/limit gate. A real
+ * implementation lands with the security module; the router calls it and rejects with {@code RATE_LIMITED}
+ * when denied. The default admits everything.
+ */
+@FunctionalInterface
+public interface CommandAdmission {
+
+    CommandAdmission ALLOW_ALL = sessionId -> true;
+
+    /** @return true to admit the command, false to reject it as rate-limited. */
+    boolean tryAdmit(String sessionId);
+}

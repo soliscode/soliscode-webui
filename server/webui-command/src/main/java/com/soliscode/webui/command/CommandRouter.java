@@ -1,0 +1,398 @@
+package com.soliscode.webui.command;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.UUID;
+import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.transport.spi.CommandClient;
+import com.soliscode.webui.transport.spi.CommandEnvelope;
+import com.soliscode.webui.transport.spi.CommandReply;
+
+/**
+ * The Command Router (command-router.md): validates COMMAND submissions against the compiled
+ * {@link CommandCatalog}, enforces admission + RBAC, routes to the owning adapter group over the
+ * {@link CommandClient}, and owns the ACK→RESULT/REJECT/TIMEOUT lifecycle with per-session idempotency
+ * and audit. Exactly one terminal event is emitted per command.
+ *
+ * <p>Each command's state transitions run inside a per-command {@code synchronized} reducer that only
+ * mutates state and <em>decides</em> an {@link Action}; the side effects (emit to the session, audit, arm
+ * or cancel the deadline) run <em>after</em> the lock is released, so a downstream callback can never
+ * deadlock or re-enter the reducer. Audit and the transport hand-off run concurrently; ACK is emitted
+ * once both complete; the deadline is armed at hand-off; an early reply or timeout is buffered until the
+ * ACK gate opens; reply-versus-timeout is one atomic terminal claim.
+ */
+public final class CommandRouter implements AutoCloseable {
+
+    static final String UNKNOWN_COMMAND = "UNKNOWN_COMMAND";
+    static final String RATE_LIMITED = "RATE_LIMITED";
+    static final String FORBIDDEN = "FORBIDDEN";
+    static final String VALIDATION = "VALIDATION";
+    static final String ROUTING_UNAVAILABLE = "ROUTING_UNAVAILABLE";
+    static final String PROTOCOL_VIOLATION = "PROTOCOL_VIOLATION";
+
+    private final AtomicReference<CommandCatalog> catalog;
+    private final CommandClient client;
+    private final CommandAdmission admission;
+    private final CommandAudit audit;
+    private final DeadlineScheduler scheduler;
+    private final int maxInFlightPerSession;
+    private final Executor auditExecutor;
+    private final ExecutorService ownedAuditExecutor;
+
+    private final Map<String, CommandState> byCorrelation = new ConcurrentHashMap<>();
+    private final Map<UUID, CommandState> byRoute = new ConcurrentHashMap<>();
+    private final Map<String, AtomicInteger> inFlightBySession = new ConcurrentHashMap<>();
+    private final AutoCloseable replyRegistration;
+
+    public CommandRouter(final CommandCatalog initialCatalog, final CommandClient commandClient,
+            final CommandAdmission commandAdmission, final CommandAudit commandAudit,
+            final DeadlineScheduler deadlineScheduler) {
+        this(initialCatalog, commandClient, commandAdmission, commandAudit, deadlineScheduler, 256);
+    }
+
+    public CommandRouter(final CommandCatalog initialCatalog, final CommandClient commandClient,
+            final CommandAdmission commandAdmission, final CommandAudit commandAudit,
+            final DeadlineScheduler deadlineScheduler, final int inFlightLimit) {
+        this(initialCatalog, commandClient, commandAdmission, commandAudit, deadlineScheduler, inFlightLimit,
+                Executors.newVirtualThreadPerTaskExecutor(), true);
+    }
+
+    /** Test/embedding seam: inject the audit executor (e.g. a direct executor for deterministic tests). */
+    public CommandRouter(final CommandCatalog initialCatalog, final CommandClient commandClient,
+            final CommandAdmission commandAdmission, final CommandAudit commandAudit,
+            final DeadlineScheduler deadlineScheduler, final int inFlightLimit, final Executor executor) {
+        this(initialCatalog, commandClient, commandAdmission, commandAudit, deadlineScheduler, inFlightLimit,
+                executor, false);
+    }
+
+    private CommandRouter(final CommandCatalog initialCatalog, final CommandClient commandClient,
+            final CommandAdmission commandAdmission, final CommandAudit commandAudit,
+            final DeadlineScheduler deadlineScheduler, final int inFlightLimit, final Executor executor,
+            final boolean ownExecutor) {
+        this.catalog = new AtomicReference<>(Objects.requireNonNull(initialCatalog, "initialCatalog"));
+        this.client = Objects.requireNonNull(commandClient, "client");
+        this.admission = Objects.requireNonNull(commandAdmission, "admission");
+        this.audit = Objects.requireNonNull(commandAudit, "audit");
+        this.scheduler = Objects.requireNonNull(deadlineScheduler, "scheduler");
+        this.maxInFlightPerSession = inFlightLimit;
+        this.auditExecutor = Objects.requireNonNull(executor, "auditExecutor");
+        this.ownedAuditExecutor = ownExecutor ? (ExecutorService) executor : null;
+        this.replyRegistration = commandClient.onReply(this::onReply);
+    }
+
+    /** Atomically replace the catalog on metadata activation (in-flight commands keep their compiled form). */
+    public void activate(final CommandCatalog newCatalog) {
+        catalog.set(Objects.requireNonNull(newCatalog, "newCatalog"));
+    }
+
+    /** Submit a command for the full lifecycle (command-router.md). */
+    public void submit(final CommandContext ctx, final CommandFrame frame) {
+        final CompiledCommand command = catalog.get().find(frame.commandId()).orElse(null);
+        if (command == null) {
+            rejectImmediate(ctx, frame, null, UNKNOWN_COMMAND, "no such command", List.of());
+            return;
+        }
+        if (!admission.tryAdmit(ctx.sessionId())) {
+            rejectImmediate(ctx, frame, command, RATE_LIMITED, "command rate limit exceeded", List.of());
+            return;
+        }
+        if (!command.requiredRoles().isEmpty() && Collections.disjoint(ctx.roles(), command.requiredRoles())) {
+            rejectImmediate(ctx, frame, command, FORBIDDEN, "not permitted", List.of());
+            return;
+        }
+        final List<CommandEvent.FieldError> errors = validate(command, frame.params());
+        if (!errors.isEmpty()) {
+            rejectImmediate(ctx, frame, command, VALIDATION, "invalid parameters", errors);
+            return;
+        }
+        route(ctx, frame, command);
+    }
+
+    private void route(final CommandContext ctx, final CommandFrame frame, final CompiledCommand command) {
+        final String key = keyOf(ctx.sessionId(), frame.correlation());
+        final int fingerprint = fingerprint(frame);
+        final UUID routeId = UUID.randomUUID();
+        final CommandState fresh = new CommandState(ctx, frame.correlation(), routeId, fingerprint,
+                command.timeoutMs());
+        final CommandState existing = byCorrelation.putIfAbsent(key, fresh);
+        if (existing != null) {
+            handleDuplicate(ctx, frame, command, existing, fingerprint);
+            return;
+        }
+        final AtomicInteger inFlight = inFlightBySession.computeIfAbsent(ctx.sessionId(), s -> new AtomicInteger());
+        if (inFlight.incrementAndGet() > maxInFlightPerSession) {
+            inFlight.decrementAndGet();
+            byCorrelation.remove(key, fresh);
+            rejectImmediate(ctx, frame, command, RATE_LIMITED, "too many in-flight commands", List.of());
+            return;
+        }
+        byRoute.put(routeId, fresh);
+
+        final CommandAudit.Submission submission = new CommandAudit.Submission(ctx.sessionId(), ctx.userId(),
+                ctx.appId(), frame.commandId(), routeId, redact(frame.params(), command.sensitiveParamIds()));
+        auditExecutor.execute(() -> {       // audit concurrently with the hand-off; ACK gates on both
+            audit.captureSubmission(submission);
+            run(fresh, fresh.onAuditDone());
+        });
+        final CommandEnvelope envelope = new CommandEnvelope(frame.commandId(), command.sourceId(), routeId,
+                frame.correlation(), ctx.sessionId(), frame.params(), ctx.traceContext(),
+                Duration.ofMillis(command.timeoutMs()));
+        client.send(command.adapterGroup(), envelope).whenComplete((ignored, error) ->
+                run(fresh, error != null ? fresh.onHandoffFailed() : fresh.onHandoffDone()));
+    }
+
+    private void handleDuplicate(final CommandContext ctx, final CommandFrame frame, final CompiledCommand command,
+            final CommandState existing, final int fingerprint) {
+        final UUID auditRoute = UUID.randomUUID();
+        audit.captureSubmission(new CommandAudit.Submission(ctx.sessionId(), ctx.userId(), ctx.appId(),
+                frame.commandId(), auditRoute, redact(frame.params(), command.sensitiveParamIds())));
+        if (existing.fingerprintDiffers(fingerprint)) {
+            audit.recordOutcome(new CommandAudit.Outcome(auditRoute, "REJECT:" + PROTOCOL_VIOLATION));
+            ctx.outbound().emit(new CommandEvent.Reject(frame.correlation(), PROTOCOL_VIOLATION,
+                    "correlation reused with a different command or parameters", List.of()));
+            return;
+        }
+        final CommandEvent cached = existing.cachedTerminal();   // duplicate: re-send cached terminal, else drop
+        if (cached != null) {
+            audit.recordOutcome(new CommandAudit.Outcome(auditRoute, "DUPLICATE_RESENT"));
+            ctx.outbound().emit(cached);
+        } else {
+            audit.recordOutcome(new CommandAudit.Outcome(auditRoute, "DUPLICATE_IN_FLIGHT"));
+        }
+    }
+
+    private void onReply(final CommandReply reply) {
+        final CommandState state = byRoute.get(reply.routeId());
+        if (state != null) {
+            run(state, state.onReply(reply));
+        }
+        // else: a reply for an unknown/expired route (restart race) — dropped
+    }
+
+    private void rejectImmediate(final CommandContext ctx, final CommandFrame frame, final CompiledCommand command,
+            final String code, final String message, final List<CommandEvent.FieldError> errors) {
+        final UUID routeId = UUID.randomUUID();
+        final FieldMap redacted = command == null ? FieldMap.empty()
+                : redact(frame.params(), command.sensitiveParamIds());
+        audit.captureSubmission(new CommandAudit.Submission(ctx.sessionId(), ctx.userId(), ctx.appId(),
+                frame.commandId(), routeId, redacted));
+        audit.recordOutcome(new CommandAudit.Outcome(routeId, "REJECT:" + code));
+        ctx.outbound().emit(new CommandEvent.Reject(frame.correlation(), code, message, errors));
+    }
+
+    /** Execute the side effects decided by a reducer transition, outside the per-command lock. */
+    private void run(final CommandState state, final Action action) {
+        if (action == null) {
+            return;
+        }
+        if (action.cancelDeadline() != null) {
+            action.cancelDeadline().cancel();   // best-effort
+        }
+        if (action.armDeadline()) {
+            state.setDeadline(scheduler.schedule(() -> run(state, state.onTimeout()),
+                    Duration.ofMillis(state.timeoutMs)));
+        }
+        for (final CommandEvent event : action.events()) {
+            state.ctx.outbound().emit(event);   // emits happen outside the per-command lock
+        }
+        if (action.outcome() != null) {
+            audit.recordOutcome(new CommandAudit.Outcome(state.routeId, action.outcome()));
+        }
+        if (action.releaseInFlight()) {
+            releaseAndEvict(state);
+        }
+    }
+
+    private void releaseAndEvict(final CommandState state) {
+        byRoute.remove(state.routeId);
+        final AtomicInteger inFlight = inFlightBySession.get(state.ctx.sessionId());
+        if (inFlight != null) {
+            inFlight.decrementAndGet();
+        }
+        // keep the terminal cached for idempotent re-emit, then evict the correlation entry after the TTL
+        scheduler.schedule(() -> byCorrelation.remove(keyOf(state.ctx.sessionId(), state.correlation), state),
+                Duration.ofMillis(state.timeoutMs * 2));
+    }
+
+    private List<CommandEvent.FieldError> validate(final CompiledCommand command, final FieldMap params) {
+        final List<CommandEvent.FieldError> errors = new ArrayList<>();
+        for (final ParamValidator validator : command.params()) {
+            validator.validate(params.get(validator.id()))
+                    .ifPresent(message -> errors.add(new CommandEvent.FieldError(validator.id(), message)));
+        }
+        return errors;
+    }
+
+    private static FieldMap redact(final FieldMap params, final Set<String> sensitiveIds) {
+        if (sensitiveIds.isEmpty()) {
+            return params;
+        }
+        final FieldMap.Builder builder = FieldMap.builder();
+        for (final String column : params.columns()) {
+            if (!sensitiveIds.contains(column)) {
+                builder.put(column, params.get(column));
+            }
+        }
+        return builder.build();
+    }
+
+    private static int fingerprint(final CommandFrame frame) {
+        int hash = frame.commandId().hashCode();
+        for (final String column : frame.params().columns()) {
+            hash = 31 * hash + column.hashCode();
+            final Object value = frame.params().get(column);
+            hash = 31 * hash + (value == null ? 0 : value.hashCode());
+        }
+        return hash;
+    }
+
+    private static String keyOf(final String sessionId, final long correlation) {
+        return sessionId.length() + ":" + sessionId + ":" + correlation;
+    }
+
+    @Override
+    public void close() {
+        if (ownedAuditExecutor != null) {
+            ownedAuditExecutor.shutdownNow();
+        }
+        try {
+            replyRegistration.close();
+        } catch (final Exception ignored) {
+            // best-effort
+        }
+    }
+
+    /** A decided transition's side effects, run outside the per-command lock by {@link #run}. */
+    private record Action(List<CommandEvent> events, String outcome, boolean armDeadline,
+            DeadlineScheduler.Cancellable cancelDeadline, boolean releaseInFlight) {
+    }
+
+    /**
+     * Per-command lifecycle state. Every transition runs under {@code synchronized(this)} and only mutates
+     * state + returns an {@link Action}; {@link CommandRouter#run} performs the side effects after the lock
+     * is released.
+     */
+    private final class CommandState {
+
+        private final CommandContext ctx;
+        private final long correlation;
+        private final UUID routeId;
+        private final int fingerprint;
+        private final long timeoutMs;
+
+        private boolean auditDone;
+        private boolean handoffDone;
+        private boolean acked;
+        private boolean terminal;
+        private CommandReply bufferedReply;
+        private CommandEvent cachedTerminalEvent;
+        private DeadlineScheduler.Cancellable deadline;
+
+        private CommandState(final CommandContext context, final long correlationId, final UUID route,
+                final int paramsFingerprint, final long timeout) {
+            this.ctx = context;
+            this.correlation = correlationId;
+            this.routeId = route;
+            this.fingerprint = paramsFingerprint;
+            this.timeoutMs = timeout;
+        }
+
+        synchronized Action onAuditDone() {
+            auditDone = true;
+            return maybeAck();
+        }
+
+        synchronized Action onHandoffDone() {
+            handoffDone = true;
+            return maybeAck();
+        }
+
+        synchronized Action onHandoffFailed() {
+            if (terminal) {
+                return null;
+            }
+            return terminate(new CommandEvent.Reject(correlation, ROUTING_UNAVAILABLE,
+                    "command could not be routed", List.of()), "REJECT:" + ROUTING_UNAVAILABLE);
+        }
+
+        private Action maybeAck() {
+            if (acked || terminal || !auditDone || !handoffDone) {
+                return null;
+            }
+            acked = true;
+            final CommandEvent ack = new CommandEvent.Ack(correlation, System.currentTimeMillis() * 1_000);
+            if (bufferedReply != null) {                 // a reply arrived before ACK — emit ACK then the terminal
+                final CommandReply reply = bufferedReply;
+                bufferedReply = null;
+                terminal = true;
+                cachedTerminalEvent = toEvent(reply);
+                return new Action(List.of(ack, cachedTerminalEvent),
+                        reply instanceof CommandReply.Reject r ? "REJECT:" + r.code() : "RESULT", false, deadline,
+                        true);
+            }
+            return new Action(List.of(ack), null, true, null, false);   // ACK now; run() arms the deadline
+        }
+
+        synchronized Action onReply(final CommandReply reply) {
+            if (terminal) {
+                return null;                  // late reply after a terminal — dropped
+            }
+            if (!acked) {
+                bufferedReply = reply;        // hold until the ACK gate opens
+                return null;
+            }
+            return terminate(toEvent(reply),
+                    reply instanceof CommandReply.Reject r ? "REJECT:" + r.code() : "RESULT");
+        }
+
+        synchronized Action onTimeout() {
+            if (terminal) {
+                return null;   // the deadline is armed at ACK, so a timeout can only race a reply, never precede ACK
+            }
+            return terminate(new CommandEvent.Timeout(correlation, timeoutMs), "TIMEOUT");
+        }
+
+        private Action terminate(final CommandEvent event, final String outcome) {
+            terminal = true;
+            cachedTerminalEvent = event;
+            return new Action(List.of(event), outcome, false, deadline, true);
+        }
+
+        synchronized void setDeadline(final DeadlineScheduler.Cancellable cancellable) {
+            if (terminal) {
+                cancellable.cancel();         // already terminal: the just-armed timer is redundant
+            } else {
+                deadline = cancellable;
+            }
+        }
+
+        synchronized CommandEvent cachedTerminal() {
+            return cachedTerminalEvent;
+        }
+
+        synchronized boolean fingerprintDiffers(final int other) {
+            return fingerprint != other;
+        }
+
+        private CommandEvent toEvent(final CommandReply reply) {
+            return switch (reply) {
+                case CommandReply.Result result -> new CommandEvent.Result(correlation, result.payload());
+                case CommandReply.Reject reject -> new CommandEvent.Reject(correlation, reject.code(),
+                        reject.message(), reject.fieldErrors().stream()
+                                .map(e -> new CommandEvent.FieldError(e.field(), e.message())).toList());
+            };
+        }
+    }
+}
