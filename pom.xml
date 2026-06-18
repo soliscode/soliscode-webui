@@ -32,6 +32,7 @@
     <module>server/webui-datasource-spi</module>
     <module>server/webui-datasource-simulator</module>
     <module>server/webui-plugin-sql</module>
+    <module>server/webui-plugin-rest</module>
     <module>server/webui-plugin-host</module>
     <module>server/webui-view-engine</module>
     <module>server/webui-conflation</module>
@@ -78,6 +79,9 @@
     <cel.version>0.6.1</cel.version>
     <!-- PostgreSQL JDBC driver (BSD-2) for the SQL data-source plugin (M4.17). -->
     <postgresql.version>42.7.7</postgresql.version>
+    <!-- WireMock (Apache 2.0) — the shaded standalone jar (no transitive diamonds) for the REST
+         plugin's tests (M4.17). -->
+    <wiremock.version>3.10.0</wiremock.version>
 
     <!-- Coverage gates (Q2, doc 03): ≥ 80% line everywhere; critical-path modules
          (view engine, conflation, protocol) override jacoco.branch.min to 0.90 in
@@ -121,6 +125,11 @@
         <groupId>org.postgresql</groupId>
         <artifactId>postgresql</artifactId>
         <version>${postgresql.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.wiremock</groupId>
+        <artifactId>wiremock-standalone</artifactId>
+        <version>${wiremock.version}</version>
       </dependency>
       <dependency>
         <groupId>com.google.protobuf</groupId>
