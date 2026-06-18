@@ -58,6 +58,24 @@ public interface Transport extends AutoCloseable {
     DemandView demandView();
 
     /**
+     * UI-server side: the command transport used by the Command Router to send commands toward the
+     * owning adapter group and receive replies (command-router.md). The default throws — a transport
+     * gains command support by overriding it (the in-proc transport does; Kafka command transport is a
+     * later milestone).
+     */
+    default CommandClient commandClient() {
+        throw new UnsupportedOperationException("command transport not supported by this transport");
+    }
+
+    /**
+     * Adapter side: register the handler that executes commands for {@code adapterGroup}. The default
+     * throws (see {@link #commandClient()}).
+     */
+    default CommandServer commandServer(String adapterGroup, CommandHandler handler) {
+        throw new UnsupportedOperationException("command transport not supported by this transport");
+    }
+
+    /**
      * Adapter side: whether the bus is currently reachable — a bounded liveness probe backing the
      * "bus connected" half of {@code /health/ready} (server-apps-and-plugins.md §webui-adapter-app).
      * The in-proc transport is always connected; the Kafka transport probes the broker. Implementations

@@ -10,7 +10,10 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.function.Consumer;
 
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordDelta.Clear;
@@ -18,6 +21,11 @@ import com.soliscode.webui.common.record.RecordDelta.Delete;
 import com.soliscode.webui.common.record.RecordDelta.Patch;
 import com.soliscode.webui.common.record.RecordDelta.Upsert;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.transport.spi.CommandClient;
+import com.soliscode.webui.transport.spi.CommandEnvelope;
+import com.soliscode.webui.transport.spi.CommandHandler;
+import com.soliscode.webui.transport.spi.CommandReply;
+import com.soliscode.webui.transport.spi.CommandServer;
 import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.transport.spi.DemandView;
 import com.soliscode.webui.transport.spi.LeaseManager;
@@ -50,6 +58,10 @@ public final class InProcTransport implements Transport {
     private final Map<String, AtomicLong[]> seqByTable = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
     private final Map<String, SnapshotProvider> providersByTable = new ConcurrentHashMap<>();
+    private final Map<String, CommandHandler> commandHandlersByGroup = new ConcurrentHashMap<>();
+    private final CopyOnWriteArrayList<Consumer<CommandReply>> replyConsumers = new CopyOnWriteArrayList<>();
+    // commands dispatch off the caller thread so send() returns at acceptance (not execution) — like the bus
+    private final ExecutorService commandExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private final InProcLeaseManager leaseManager;
 
     /** Production/default: system clock, default lease TTL. */
@@ -187,6 +199,39 @@ public final class InProcTransport implements Transport {
     }
 
     @Override
+    public CommandClient commandClient() {
+        return new CommandClient() {
+            @Override
+            public CompletionStage<Void> send(final String adapterGroup, final CommandEnvelope command) {
+                final CommandHandler handler = commandHandlersByGroup.get(adapterGroup);
+                if (handler == null) {
+                    return CompletableFuture.failedFuture(
+                            new IllegalStateException("no command server for adapter group '" + adapterGroup + "'"));
+                }
+                // accepted for delivery: run the handler off the caller thread; the reply arrives later
+                commandExecutor.execute(() ->
+                        handler.handle(command, reply -> replyConsumers.forEach(consumer -> consumer.accept(reply))));
+                return CompletableFuture.completedFuture(null);
+            }
+
+            @Override
+            public AutoCloseable onReply(final Consumer<CommandReply> handler) {
+                replyConsumers.add(handler);
+                return () -> replyConsumers.remove(handler);
+            }
+        };
+    }
+
+    @Override
+    public CommandServer commandServer(final String adapterGroup, final CommandHandler handler) {
+        if (commandHandlersByGroup.putIfAbsent(adapterGroup, handler) != null) {
+            throw new IllegalStateException("a command server is already registered for group '"
+                    + adapterGroup + "'");
+        }
+        return () -> commandHandlersByGroup.remove(adapterGroup, handler);
+    }
+
+    @Override
     public DemandPublisher demandPublisher(final String uiServerId) {
         return new DemandPublisher() {
             @Override
@@ -223,5 +268,8 @@ public final class InProcTransport implements Transport {
         seqByTable.clear();
         demandByServer.clear();
         providersByTable.clear();
+        commandHandlersByGroup.clear();
+        replyConsumers.clear();
+        commandExecutor.shutdownNow();
     }
 }

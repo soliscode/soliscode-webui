@@ -1,0 +1,22 @@
+package com.soliscode.webui.transport.spi;
+
+import java.util.concurrent.CompletionStage;
+import java.util.function.Consumer;
+
+/**
+ * UI-server-side command transport (transport-spi.md; command-router.md §Public interface). The Command
+ * Router sends an envelope toward the owning adapter group and matches replies (by {@code routeId})
+ * delivered to registered reply handlers.
+ */
+public interface CommandClient {
+
+    /**
+     * Fire the command toward {@code adapterGroup}; the stage completes when the bus has accepted it for
+     * delivery, or completes exceptionally if no owner is reachable (the router maps that to
+     * {@code ROUTING_UNAVAILABLE} with no ACK).
+     */
+    CompletionStage<Void> send(String adapterGroup, CommandEnvelope command);
+
+    /** Register a reply handler; close the returned handle to unregister (no global leak on restart). */
+    AutoCloseable onReply(Consumer<CommandReply> handler);
+}
