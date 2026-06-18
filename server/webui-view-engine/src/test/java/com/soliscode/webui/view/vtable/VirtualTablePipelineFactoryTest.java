@@ -118,6 +118,58 @@ class VirtualTablePipelineFactoryTest {
                 () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
     }
 
+    @Test
+    void rejectsAJoinKeyColumnMissingFromTheLeft() {
+        final VirtualTableSpec spec = new VirtualTableSpec("x", "t", List.of(
+                new StageSpec.Join("ref", List.of(new JoinOn("missing", "k")), Map.of("v", "v"))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of(
+                "t", Map.of("k", FieldType.STRING),
+                "ref", Map.of("k", FieldType.STRING, "v", FieldType.INT64));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
+    }
+
+    @Test
+    void rejectsAJoinKeyTypeMismatch() {
+        final VirtualTableSpec spec = new VirtualTableSpec("x", "t", List.of(
+                new StageSpec.Join("ref", List.of(new JoinOn("k", "k")), Map.of("v", "v"))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of(
+                "t", Map.of("k", FieldType.STRING),
+                "ref", Map.of("k", FieldType.INT64, "v", FieldType.INT64));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
+    }
+
+    @Test
+    void rejectsAJoinSelectThatCollidesWithAnExistingColumn() {
+        final VirtualTableSpec spec = new VirtualTableSpec("x", "t", List.of(
+                new StageSpec.Join("ref", List.of(new JoinOn("k", "k")), Map.of("v", "v"))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of(
+                "t", Map.of("k", FieldType.STRING, "v", FieldType.INT64),     // 'v' already present on the left
+                "ref", Map.of("k", FieldType.STRING, "v", FieldType.INT64));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
+    }
+
+    @Test
+    void rejectsANonNumericAggregateInput() {
+        final VirtualTableSpec spec = new VirtualTableSpec("x", "t", List.of(new StageSpec.Aggregate(
+                List.of("g"), List.of(AggregateSpec.of("s", AggregateFn.SUM, "s", AggregateType.LONG)))));
+        final Map<String, Map<String, FieldType>> schemas =
+                Map.of("t", Map.of("g", FieldType.STRING, "s", FieldType.STRING));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
+    }
+
+    @Test
+    void rejectsAMissingAggregateInput() {
+        final VirtualTableSpec spec = new VirtualTableSpec("x", "t", List.of(new StageSpec.Aggregate(
+                List.of("g"), List.of(AggregateSpec.of("m", AggregateFn.SUM, "missing", AggregateType.LONG)))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of("t", Map.of("g", FieldType.STRING));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
+    }
+
     private static RecordDelta quote(final String symbol, final double last) {
         return new RecordDelta.Upsert(RecordKey.of(symbol),
                 FieldMap.builder().string("symbol", symbol).float64("last", last).build());

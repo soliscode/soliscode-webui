@@ -41,10 +41,25 @@ public final class VirtualTablePipelineFactory {
                     stages.add(new PipelineStage.Single(new FilterOperator(predicate::evalBoolean)));
                 }
                 case StageSpec.Join join -> {
-                    stages.add(new PipelineStage.Join(new JoinOperator(join.on(), join.select()), join.rightTable()));
                     final Map<String, FieldType> rightSchema = requireSchema(tableSchemas, join.rightTable());
-                    join.select().forEach((outColumn, rightColumn) ->
-                            schema.put(outColumn, requireColumn(rightSchema, rightColumn, join.rightTable())));
+                    for (final JoinOn pair : join.on()) {
+                        final FieldType leftType = requireColumn(schema, pair.leftColumn(), "left input");
+                        final FieldType rightType =
+                                requireColumn(rightSchema, pair.rightColumn(), join.rightTable());
+                        if (leftType != rightType) {
+                            throw new IllegalArgumentException("join key type mismatch: left '"
+                                    + pair.leftColumn() + "' is " + leftType + " but right '"
+                                    + pair.rightColumn() + "' is " + rightType);
+                        }
+                    }
+                    join.select().forEach((outColumn, rightColumn) -> {
+                        if (schema.containsKey(outColumn)) {
+                            throw new IllegalArgumentException(
+                                    "join select column '" + outColumn + "' collides with an existing column");
+                        }
+                        schema.put(outColumn, requireColumn(rightSchema, rightColumn, join.rightTable()));
+                    });
+                    stages.add(new PipelineStage.Join(new JoinOperator(join.on(), join.select()), join.rightTable()));
                 }
                 case StageSpec.Derive derive -> {
                     final List<DerivedColumn> columns = new ArrayList<>();
@@ -57,6 +72,16 @@ public final class VirtualTablePipelineFactory {
                     derive.columns().forEach(column -> schema.put(column.id(), column.type()));
                 }
                 case StageSpec.Aggregate aggregate -> {
+                    for (final AggregateSpec aggregateSpec : aggregate.aggregates()) {
+                        if (aggregateSpec.fn() != AggregateFn.COUNT) {
+                            final FieldType ofType =
+                                    requireColumn(schema, aggregateSpec.of(), "aggregate input");
+                            if (!isNumeric(ofType)) {
+                                throw new IllegalArgumentException("aggregate '" + aggregateSpec.id()
+                                        + "' input '" + aggregateSpec.of() + "' is " + ofType + ", not numeric");
+                            }
+                        }
+                    }
                     stages.add(new PipelineStage.Single(
                             new AggregateOperator(aggregate.groupBy(), aggregate.aggregates())));
                     // The aggregate's output is a fresh table; replace the in-flight schema in place
@@ -97,6 +122,10 @@ public final class VirtualTablePipelineFactory {
             case BOOL -> (Boolean) celResult;
             default -> throw new IllegalArgumentException("unsupported derived column type: " + type);
         };
+    }
+
+    private static boolean isNumeric(final FieldType type) {
+        return type == FieldType.INT64 || type == FieldType.FLOAT64 || type == FieldType.DECIMAL;
     }
 
     private static FieldType carrier(final AggregateType type) {
