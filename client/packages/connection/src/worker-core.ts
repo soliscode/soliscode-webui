@@ -15,9 +15,11 @@
 import { create } from '@bufbuild/protobuf';
 import {
   ByeSchema,
+  CommandSchema,
   decodeProto,
   encodeProto,
   ErrorCode,
+  FieldValueSchema,
   HelloSchema,
   MetadataGetSchema,
   MsgType,
@@ -36,6 +38,10 @@ import {
   WsGetSchema,
   WsListSchema,
   WsPutSchema,
+  type CommandAck,
+  type CommandReject,
+  type CommandResult,
+  type CommandTimeout,
   type Delta,
   type Error as SwpError,
   type FieldValue,
@@ -55,6 +61,7 @@ import {
   DEFAULT_HEARTBEAT_MS,
   type AuthMessage,
   type AuthState,
+  type CommandValue,
   type ConnStatus,
   type DecodedColumn,
   type DecodedDelta,
@@ -75,6 +82,71 @@ const RECONNECT_MAX_MS = 5_000;
 const METADATA_REPLY_TIMEOUT_MS = 20_000;
 /** Drop a WS routing entry if no WS_RESULT arrives in this long (bounds the worker-side map). */
 const WS_REPLY_TIMEOUT_MS = 20_000;
+/**
+ * Memory-safety backstop for a command route: dropped if neither a terminal nor a {@code commandRelease}
+ * ever arrives. This is NOT the user-visible timeout (the tracker owns that, far shorter) — just a bound.
+ */
+const COMMAND_ROUTE_TTL_MS = 120_000;
+
+/** Encode a typed {@link CommandValue} to its SWP {@link FieldValue} oneof (exact: decimal/int64 safe). */
+function encodeCommandValue(value: CommandValue): FieldValue {
+  switch (value.t) {
+    case 'string':
+      return create(FieldValueSchema, { value: { case: 'stringValue', value: value.v } });
+    case 'int64':
+      return create(FieldValueSchema, { value: { case: 'int64Value', value: value.v } });
+    case 'float64':
+      return create(FieldValueSchema, { value: { case: 'float64Value', value: value.v } });
+    case 'decimal':
+      return create(FieldValueSchema, { value: { case: 'decimalValue', value: value.v } });
+    case 'bool':
+      return create(FieldValueSchema, { value: { case: 'boolValue', value: value.v } });
+    case 'timestamp':
+      return create(FieldValueSchema, { value: { case: 'timestampMicros', value: value.v } });
+    case 'enum':
+      return create(FieldValueSchema, { value: { case: 'enumValue', value: value.v } });
+    case 'bytes':
+      return create(FieldValueSchema, { value: { case: 'bytesValue', value: value.v } });
+    default:
+      return create(FieldValueSchema, {});
+  }
+}
+
+/** Decode an SWP {@link FieldValue} to a typed {@link CommandValue}, preserving int64/decimal precision. */
+function decodeCommandValue(fv: FieldValue): CommandValue | undefined {
+  switch (fv.value.case) {
+    case 'stringValue':
+      return { t: 'string', v: fv.value.value };
+    case 'int64Value':
+      return { t: 'int64', v: fv.value.value };
+    case 'float64Value':
+      return { t: 'float64', v: fv.value.value };
+    case 'decimalValue':
+      return { t: 'decimal', v: fv.value.value };
+    case 'boolValue':
+      return { t: 'bool', v: fv.value.value };
+    case 'timestampMicros':
+      return { t: 'timestamp', v: fv.value.value };
+    case 'enumValue':
+      return { t: 'enum', v: fv.value.value };
+    case 'bytesValue':
+      return { t: 'bytes', v: fv.value.value };
+    default:
+      return undefined;
+  }
+}
+
+/** Decode a command param/payload proto map into typed {@link CommandValue}s (unset entries skipped). */
+function decodeCommandValues(proto: Record<string, FieldValue>): Record<string, CommandValue> {
+  const out: Record<string, CommandValue> = {};
+  for (const [key, fv] of Object.entries(proto)) {
+    const value = decodeCommandValue(fv);
+    if (value !== undefined) {
+      out[key] = value;
+    }
+  }
+  return out;
+}
 
 type SharedWorkerScope = {
   onconnect: ((event: MessageEvent) => void) | null;
@@ -117,6 +189,12 @@ export function runConnectionWorker(
   // window + its own correlation.
   const wsPorts = new Map<number, { port: MessagePort; correlation: number }>();
   let wsSeq = 0;
+  // Command routing: worker wire-correlation (string — no bigint precision loss) → requesting window +
+  // its correlation. A command yields ACK then ONE terminal; the entry is freed on the terminal (never
+  // the ACK). The tracker owns the user-facing timeout and sends 'commandRelease' when it fires; a TTL
+  // backstop bounds the map if neither a terminal nor a release ever arrives.
+  const commandPorts = new Map<string, { port: MessagePort; correlation: number }>();
+  let commandSeq = 0;
   const pending: Array<{ port: MessagePort; request: PortRequest }> = [];
   let socket: WebSocket | undefined;
   let status: ConnStatus = { state: 'disconnected' };
@@ -335,7 +413,17 @@ export function runConnectionWorker(
     subPorts.clear();
     metadataPorts.clear(); // abandon in-flight metadata requests (windows time out)
     wsPorts.clear(); // likewise for in-flight WS_* requests
+    failAllCommands(); // in-flight commands get an unknown-outcome terminal (never resent)
     pending.length = 0;
+  };
+
+  // Tell every in-flight command its outcome is unknown (the socket dropped) and drop its route — commands
+  // are never resent across a reconnect (no auto-retry, R12); the user resubmits deliberately.
+  const failAllCommands = (): void => {
+    for (const { port, correlation } of commandPorts.values()) {
+      port.postMessage({ kind: 'commandDisconnected', correlation });
+    }
+    commandPorts.clear();
   };
 
   const onMessage = (event: MessageEvent): void => {
@@ -475,6 +563,49 @@ export function runConnectionWorker(
         });
         break;
       }
+      case MsgType.COMMAND_ACK: {
+        // Non-terminal: route the ACK but keep the entry for the coming RESULT/REJECT/TIMEOUT.
+        const entry = commandPorts.get(frame.correlation.toString());
+        entry?.port.postMessage({
+          kind: 'commandAck',
+          correlation: entry.correlation,
+          serverTsMicros: (frame.payload as CommandAck | undefined)?.serverTsMicros ?? 0n,
+        });
+        break;
+      }
+      case MsgType.COMMAND_RESULT: {
+        const entry = commandPorts.get(frame.correlation.toString());
+        commandPorts.delete(frame.correlation.toString()); // terminal: free the route
+        entry?.port.postMessage({
+          kind: 'commandResult',
+          correlation: entry.correlation,
+          payload: decodeCommandValues((frame.payload as CommandResult | undefined)?.payload ?? {}),
+        });
+        break;
+      }
+      case MsgType.COMMAND_REJECT: {
+        const reject = frame.payload as CommandReject | undefined;
+        const entry = commandPorts.get(frame.correlation.toString());
+        commandPorts.delete(frame.correlation.toString()); // terminal: free the route
+        entry?.port.postMessage({
+          kind: 'commandReject',
+          correlation: entry.correlation,
+          code: reject?.code ?? '',
+          message: reject?.message ?? '',
+          fieldErrors: (reject?.fieldErrors ?? []).map((e) => ({ field: e.field, message: e.message })),
+        });
+        break;
+      }
+      case MsgType.COMMAND_TIMEOUT: {
+        const entry = commandPorts.get(frame.correlation.toString());
+        commandPorts.delete(frame.correlation.toString()); // terminal: free the route
+        entry?.port.postMessage({
+          kind: 'commandTimeout',
+          correlation: entry.correlation,
+          timeoutMs: (frame.payload as CommandTimeout | undefined)?.timeoutMs ?? 0n,
+        });
+        break;
+      }
       case MsgType.BYE:
         // Server ended the session (e.g. AUTH_EXPIRED grace elapsed after an un-refreshed token).
         expire('expired');
@@ -531,6 +662,8 @@ export function runConnectionWorker(
       // Keep subPorts/subscriptions/lastSeq so a reconnect can resume + route replayed frames.
       // Show the data as stale meanwhile, and reconnect (with backoff) while we still want to be.
       markAllSubs('stale');
+      // Commands, unlike subscriptions, do not resume — a mid-flight command is reported unknown-outcome.
+      failAllCommands();
       if (wantConnected) {
         scheduleReconnect();
       }
@@ -611,6 +744,34 @@ export function runConnectionWorker(
           BigInt(wire),
           create(MetadataGetSchema, { appId: request.appId, etag: request.etag })
         );
+        break;
+      }
+      case 'command': {
+        const wire = (++commandSeq).toString();
+        commandPorts.set(wire, { port, correlation: request.correlation });
+        setTimeout(() => {
+          commandPorts.delete(wire); // memory backstop (not the user timeout — the tracker owns that)
+        }, COMMAND_ROUTE_TTL_MS);
+        const params: Record<string, FieldValue> = {};
+        for (const [key, value] of Object.entries(request.params)) {
+          params[key] = encodeCommandValue(value);
+        }
+        sendFrameCorr(
+          MsgType.COMMAND,
+          0,
+          BigInt(wire),
+          create(CommandSchema, { commandId: request.commandId, params })
+        );
+        break;
+      }
+      case 'commandRelease': {
+        // The tracker's deadline fired: drop the route so a late server reply is ignored.
+        for (const [wire, entry] of commandPorts) {
+          if (entry.port === port && entry.correlation === request.correlation) {
+            commandPorts.delete(wire);
+            break;
+          }
+        }
         break;
       }
       case 'wsRequest': {
@@ -741,6 +902,18 @@ export function runConnectionWorker(
         // Drop the socket to exercise reconnect + resume (diagnostics / the kill-and-resume gate).
         // onclose schedules the backoff reconnect while wantConnected; HELLO.resume replays the buffer.
         socket?.close();
+        return;
+      case 'command':
+        // Commands never queue or auto-retry (R12): send only on a ready socket, else report
+        // unknown-outcome immediately so the caller decides whether to resubmit.
+        if (wantConnected && ready && socket) {
+          processRequest(port, request);
+        } else {
+          port.postMessage({ kind: 'commandDisconnected', correlation: request.correlation });
+        }
+        return;
+      case 'commandRelease':
+        processRequest(port, request); // idempotent route cleanup, safe in any connection state
         return;
       default:
         break;

@@ -86,6 +86,11 @@ export type PortRequest =
   // server keeps the resumable session, so data resumes rather than re-snapshots).
   | { type: 'forceReconnect' }
   | { type: 'metadataGet'; correlation: number; appId: string; etag: string }
+  // Submit a command; the worker routes ACK + the single terminal back by `correlation`. The semantic
+  // timeout lives in the tracker — `commandRelease` drops the worker route when that deadline fires so a
+  // late server reply is ignored (and the worker map never lingers). Commands never auto-retry.
+  | { type: 'command'; correlation: number; commandId: string; params: Record<string, CommandValue> }
+  | { type: 'commandRelease'; correlation: number }
   | {
       type: 'wsRequest';
       correlation: number;
@@ -95,6 +100,48 @@ export type PortRequest =
       name: string;
       document: string;
     };
+
+/**
+ * A typed command parameter / result value (forms.md). Unlike the lossy {@link FieldVal} used for grid
+ * cells, this preserves the carrier so the wire encoding is exact — decimal stays a string (never IEEE
+ * float) and int64/timestamp stay {@code bigint}. All variants are structured-clone-safe (they cross the
+ * worker boundary via {@code postMessage}).
+ */
+export type CommandValue =
+  | { t: 'string'; v: string }
+  | { t: 'int64'; v: bigint }
+  | { t: 'float64'; v: number }
+  | { t: 'decimal'; v: string }
+  | { t: 'bool'; v: boolean }
+  | { t: 'timestamp'; v: bigint }
+  | { t: 'enum'; v: string }
+  | { t: 'bytes'; v: Uint8Array };
+
+/** One per-field validation error from a COMMAND_REJECT. */
+export interface CommandFieldErrorData {
+  field: string;
+  message: string;
+}
+
+/**
+ * A command lifecycle event the worker posts back to the owning window, matched by the window's
+ * {@code correlation}. A command yields an optional {@code commandAck} then exactly one terminal
+ * ({@code commandResult} | {@code commandReject} | {@code commandTimeout} | {@code commandDisconnected}).
+ * {@code commandDisconnected} is synthesized by the worker when the socket drops with the command still
+ * in flight — the tracker treats it as an unknown outcome (no auto-retry, R12).
+ */
+export type CommandMessage =
+  | { kind: 'commandAck'; correlation: number; serverTsMicros: bigint }
+  | { kind: 'commandResult'; correlation: number; payload: Record<string, CommandValue> }
+  | {
+      kind: 'commandReject';
+      correlation: number;
+      code: string;
+      message: string;
+      fieldErrors: CommandFieldErrorData[];
+    }
+  | { kind: 'commandTimeout'; correlation: number; timeoutMs: bigint }
+  | { kind: 'commandDisconnected'; correlation: number };
 
 /** The owner-scoped resource operations (WS_*). */
 export type WsOp = 'get' | 'put' | 'list' | 'delete';

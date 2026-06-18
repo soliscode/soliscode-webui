@@ -1,9 +1,15 @@
 import { create } from '@bufbuild/protobuf';
 import {
   ByeSchema,
+  type Command,
+  CommandAckSchema,
+  CommandRejectSchema,
+  CommandResultSchema,
+  CommandTimeoutSchema,
   decodeProto,
   DeltaSchema,
   encodeProto,
+  FieldValueSchema,
   type Hello,
   type MetadataGet,
   MetadataSchema,
@@ -20,7 +26,7 @@ import {
 } from '@soliscode/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AuthMessage, OidcConfig, PortRequest, SubMessage } from './index.js';
+import type { AuthMessage, CommandMessage, OidcConfig, PortRequest, SubMessage } from './index.js';
 import { runConnectionWorker } from './worker-core.js';
 
 const OIDC: OidcConfig = {
@@ -684,5 +690,143 @@ describe('worker reconnect + resume', () => {
     expect(frames.find((f) => f.type === MsgType.WS_LIST)).toBeDefined();
     const del = frames.find((f) => f.type === MsgType.WS_DELETE);
     expect((del?.payload as { id?: string } | undefined)?.id).toBe('ws-b');
+  });
+});
+
+describe('worker command transport', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const frameCorr = (
+    seq: number,
+    type: MsgType,
+    correlation: bigint,
+    payload: ReturnType<typeof create>
+  ): Uint8Array => encodeProto({ seq: BigInt(seq), type, subId: 0, correlation, payload });
+
+  const commandEvents = (posted: unknown[]): CommandMessage[] =>
+    posted.filter(
+      (m): m is CommandMessage =>
+        typeof m === 'object' &&
+        m !== null &&
+        String((m as { kind?: string }).kind).startsWith('command')
+    );
+
+  function connectReady() {
+    const drivers = bootWorker({});
+    drivers.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-1', heartbeatMs: 5000 }))
+    );
+    return drivers;
+  }
+
+  it('sends COMMAND with typed params, routes ACK then RESULT, and frees the route', () => {
+    const { posted, send } = connectReady();
+    send({
+      type: 'command',
+      correlation: 42,
+      commandId: 'cmd.ping',
+      params: { qty: { t: 'int64', v: 5n }, px: { t: 'decimal', v: '1.50' } },
+    });
+
+    const cmd = lastFrame(socket().sent);
+    expect(cmd.type).toBe(MsgType.COMMAND);
+    const payload = cmd.payload as Command;
+    expect(payload.commandId).toBe('cmd.ping');
+    expect(payload.params.qty?.value.case).toBe('int64Value');
+    expect(payload.params.qty?.value.value).toBe(5n);
+    expect(payload.params.px?.value.case).toBe('decimalValue');
+    const wire = cmd.correlation;
+
+    socket().emit(frameCorr(2, MsgType.COMMAND_ACK, wire, create(CommandAckSchema, { serverTsMicros: 99n })));
+    socket().emit(
+      frameCorr(
+        3,
+        MsgType.COMMAND_RESULT,
+        wire,
+        create(CommandResultSchema, {
+          payload: { status: create(FieldValueSchema, { value: { case: 'stringValue', value: 'ok' } }) },
+        })
+      )
+    );
+
+    const events = commandEvents(posted);
+    expect(events.map((e) => e.kind)).toEqual(['commandAck', 'commandResult']);
+    expect(events[0]?.correlation).toBe(42);
+    const result = events[1];
+    expect(result?.kind === 'commandResult' && result.payload.status).toEqual({ t: 'string', v: 'ok' });
+
+    // Route freed on the terminal: a second terminal for the same wire is ignored.
+    socket().emit(frameCorr(4, MsgType.COMMAND_RESULT, wire, create(CommandResultSchema, {})));
+    expect(commandEvents(posted)).toHaveLength(2);
+  });
+
+  it('routes a REJECT with field errors without a preceding ACK', () => {
+    const { posted, send } = connectReady();
+    send({ type: 'command', correlation: 7, commandId: 'cmd.req', params: {} });
+    const wire = lastFrame(socket().sent).correlation;
+    socket().emit(
+      frameCorr(
+        2,
+        MsgType.COMMAND_REJECT,
+        wire,
+        create(CommandRejectSchema, {
+          code: 'VALIDATION',
+          message: 'bad',
+          fieldErrors: [{ field: 'amount', message: 'required' }],
+        })
+      )
+    );
+    const reject = commandEvents(posted)[0];
+    expect(reject?.kind).toBe('commandReject');
+    expect(reject?.kind === 'commandReject' && reject.code).toBe('VALIDATION');
+    expect(reject?.kind === 'commandReject' && reject.fieldErrors[0]?.field).toBe('amount');
+  });
+
+  it('routes a server TIMEOUT terminal', () => {
+    const { posted, send } = connectReady();
+    send({ type: 'command', correlation: 8, commandId: 'cmd.ping', params: {} });
+    const wire = lastFrame(socket().sent).correlation;
+    socket().emit(frameCorr(2, MsgType.COMMAND_TIMEOUT, wire, create(CommandTimeoutSchema, { timeoutMs: 2000n })));
+    expect(commandEvents(posted)[0]?.kind).toBe('commandTimeout');
+  });
+
+  it('reports unknown-outcome when the socket drops mid-flight, and never resends', () => {
+    const { posted, send } = connectReady();
+    send({ type: 'command', correlation: 9, commandId: 'cmd.ping', params: {} });
+    socket().close();
+    expect(
+      commandEvents(posted).some((e) => e.kind === 'commandDisconnected' && e.correlation === 9)
+    ).toBe(true);
+  });
+
+  it('release drops the route so a late server reply is ignored', () => {
+    const { posted, send } = connectReady();
+    send({ type: 'command', correlation: 11, commandId: 'cmd.ping', params: {} });
+    const wire = lastFrame(socket().sent).correlation;
+    send({ type: 'commandRelease', correlation: 11 });
+    socket().emit(frameCorr(2, MsgType.COMMAND_RESULT, wire, create(CommandResultSchema, {})));
+    expect(commandEvents(posted)).toHaveLength(0);
+  });
+
+  it('reports unknown-outcome immediately when not connected (never queues a command)', () => {
+    const drivers = bootWorker({});
+    drivers.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    // not opened / no WELCOME ⇒ not ready
+    drivers.send({ type: 'command', correlation: 3, commandId: 'cmd.ping', params: {} });
+    expect(commandEvents(drivers.posted)).toEqual([{ kind: 'commandDisconnected', correlation: 3 }]);
+    expect(
+      FakeWebSocket.instances[0]?.sent.some((b) => decodeProto(b).type === MsgType.COMMAND)
+    ).toBeFalsy();
   });
 });

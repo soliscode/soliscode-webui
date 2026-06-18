@@ -24,6 +24,9 @@ export {
   type DecodedColumn,
   type FieldVal,
   type SubStatus,
+  type CommandValue,
+  type CommandMessage,
+  type CommandFieldErrorData,
   DEFAULT_HEARTBEAT_MS,
 } from './status.js';
 export {
