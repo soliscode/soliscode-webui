@@ -7,6 +7,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 
 import org.projectnessie.cel.checker.Decls;
 import org.projectnessie.cel.tools.Script;
@@ -28,10 +29,29 @@ import com.soliscode.webui.common.field.FieldType;
  * {@code double} (a documented MVP limitation; the caller converts a decimal-typed result back to
  * {@link BigDecimal}). Only the scalar types used by expressions are supported (int, double, decimal,
  * string, bool); a column of any other type is rejected at compile. An absent column binds to its type's
- * zero value, so an expression over a missing column evaluates rather than failing.
+ * zero so an expression over a missing column evaluates rather than failing.
+ *
+ * <p><b>CEL typing.</b> CEL has no implicit numeric conversion, so mixed-type arithmetic needs an
+ * explicit cast — e.g. {@code double(qty) * last} when {@code qty} is int and {@code last} is double
+ * (a bare {@code qty * last} fails to compile). Columns referenced in an expression must be valid CEL
+ * identifiers ({@code [A-Za-z_][A-Za-z0-9_]*}); a column whose id isn't (e.g. {@code bid-price}) is
+ * rejected at compile so it can't silently parse as subtraction.
+ *
+ * <p><b>Trust + limits.</b> Expressions originate from validated metadata (operator/application authors),
+ * not anonymous input. As a guard the source length is capped; full CEL sandboxing (a function allowlist,
+ * disabling comprehension macros, and a non-backtracking regex for {@code matches()} to prevent ReDoS) is
+ * tracked under the hardening milestone (#28). Runtime bindings are cast to their declared carrier so a
+ * mistyped value fails with a contextual error rather than silently flowing into CEL.
+ *
+ * <p>Thread-safe to {@link #eval} (immutable + a shared, thread-safe {@link ScriptHost}); the View Engine
+ * drives one expression per virtual table on a single thread.
  */
 public final class CelExpression {
 
+    /** Caps expression source size (a coarse guard on parse/AST cost; see the hardening note above). */
+    static final int MAX_EXPRESSION_LENGTH = 2000;
+
+    private static final Pattern CEL_IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
     private static final ScriptHost HOST = ScriptHost.newBuilder().build();
 
     /** A declared column: its CEL variable type and the row-value → CEL-argument marshaller. */
@@ -50,9 +70,17 @@ public final class CelExpression {
     public static CelExpression compile(final String expression, final Map<String, FieldType> schema) {
         Objects.requireNonNull(expression, "expression");
         Objects.requireNonNull(schema, "schema");
+        if (expression.length() > MAX_EXPRESSION_LENGTH) {
+            throw new IllegalArgumentException(
+                    "expression exceeds the " + MAX_EXPRESSION_LENGTH + "-char limit: " + expression.length());
+        }
         final List<Binding> bindings = new ArrayList<>();
         final List<Decl> declarations = new ArrayList<>();
         schema.forEach((column, type) -> {
+            if (!CEL_IDENTIFIER.matcher(column).matches()) {
+                throw new IllegalArgumentException(
+                        "column '" + column + "' is not a valid CEL identifier and cannot be used in expressions");
+            }
             final Binding binding = bindingFor(column, type);
             bindings.add(binding);
             declarations.add(Decls.newVar(column, binding.celType()));
@@ -69,7 +97,12 @@ public final class CelExpression {
     public Object eval(final FieldMap row) {
         final Map<String, Object> arguments = new HashMap<>();
         for (final Binding binding : bindings) {
-            arguments.put(binding.column(), binding.marshaller().apply(row.get(binding.column())));
+            try {
+                arguments.put(binding.column(), binding.marshaller().apply(row.get(binding.column())));
+            } catch (final RuntimeException e) {
+                throw new IllegalStateException(
+                        "binding column '" + binding.column() + "' failed: " + e.getMessage(), e);
+            }
         }
         try {
             return script.execute(Object.class, arguments);
@@ -88,15 +121,25 @@ public final class CelExpression {
     }
 
     private static Binding bindingFor(final String column, final FieldType type) {
+        // Marshallers cast to the declared carrier so a mistyped value fails loudly (caught in eval with
+        // the column name) rather than flowing into CEL as the wrong type.
         return switch (type) {
-            case INT64 -> new Binding(column, Decls.Int, value -> value == null ? 0L : value);
-            case FLOAT64 -> new Binding(column, Decls.Double, value -> value == null ? 0.0 : value);
+            case INT64 -> new Binding(column, Decls.Int, value -> value == null ? 0L : (Long) value);
+            case FLOAT64 -> new Binding(column, Decls.Double, value -> value == null ? 0.0 : (Double) value);
             case DECIMAL -> new Binding(column, Decls.Double,
-                    value -> value == null ? 0.0 : ((BigDecimal) value).doubleValue());
-            case STRING -> new Binding(column, Decls.String, value -> value == null ? "" : value);
+                    value -> value == null ? 0.0 : toFiniteDouble((BigDecimal) value));
+            case STRING -> new Binding(column, Decls.String, value -> value == null ? "" : (String) value);
             case BOOL -> new Binding(column, Decls.Bool, value -> value != null && (Boolean) value);
             default -> throw new IllegalArgumentException(
                     "column '" + column + "': type " + type + " is not supported in expressions");
         };
+    }
+
+    private static double toFiniteDouble(final BigDecimal value) {
+        final double d = value.doubleValue();
+        if (!Double.isFinite(d)) {
+            throw new IllegalArgumentException("decimal value is out of double range: " + value);
+        }
+        return d;
     }
 }

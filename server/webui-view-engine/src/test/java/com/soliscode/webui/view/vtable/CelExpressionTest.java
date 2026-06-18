@@ -78,4 +78,42 @@ class CelExpressionTest {
         assertThrows(IllegalStateException.class,
                 () -> expr.evalBoolean(FieldMap.builder().int64("qty", 5).build()));
     }
+
+    @Test
+    void requiresAnExplicitCastForMixedNumericArithmetic() {
+        final Map<String, FieldType> schema = Map.of("qty", FieldType.INT64, "last", FieldType.FLOAT64);
+        // CEL has no int*double overload: the bare form does not compile.
+        assertThrows(IllegalArgumentException.class, () -> CelExpression.compile("qty * last", schema));
+        // The explicit conversion works (the form the position-summary uses).
+        final CelExpression ok = CelExpression.compile("double(qty) * last", schema);
+        assertEquals(10.0, ok.eval(FieldMap.builder().int64("qty", 5).float64("last", 2.0).build()));
+    }
+
+    @Test
+    void rejectsAnExpressionOverTheLengthCap() {
+        assertThrows(IllegalArgumentException.class,
+                () -> CelExpression.compile("x".repeat(CelExpression.MAX_EXPRESSION_LENGTH + 1), Map.of()));
+    }
+
+    @Test
+    void rejectsAColumnIdThatIsNotACelIdentifier() {
+        assertThrows(IllegalArgumentException.class,
+                () -> CelExpression.compile("true", Map.of("bid-price", FieldType.FLOAT64)));
+    }
+
+    @Test
+    void surfacesAMistypedBindingWithColumnContext() {
+        final CelExpression expr = CelExpression.compile("qty != 0", Map.of("qty", FieldType.INT64));
+        final FieldMap badRow = FieldMap.builder().put("qty", "not-a-long").build();
+        final IllegalStateException error =
+                assertThrows(IllegalStateException.class, () -> expr.evalBoolean(badRow));
+        assertTrue(error.getMessage().contains("qty"), "the error names the offending column");
+    }
+
+    @Test
+    void rejectsADecimalOutOfDoubleRange() {
+        final CelExpression expr = CelExpression.compile("price > 0.0", Map.of("price", FieldType.DECIMAL));
+        assertThrows(IllegalStateException.class,
+                () -> expr.evalBoolean(FieldMap.builder().decimal("price", new BigDecimal("1e10000")).build()));
+    }
 }
