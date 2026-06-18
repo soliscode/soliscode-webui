@@ -9,6 +9,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -59,6 +60,7 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
     private final AtomicReference<HealthStatus> health = new AtomicReference<>(HealthStatus.down("not started"));
     private final Set<ActiveConsumer> active = ConcurrentHashMap.newKeySet();
     private final Map<String, Map<RecordKey, FieldMap>> cachesByTopic = new ConcurrentHashMap<>();
+    private final AtomicBoolean stopped = new AtomicBoolean(true);
     private PluginContext ctx;
     private String bootstrapServers;
     private String groupId;
@@ -81,18 +83,22 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
 
     @Override
     public void start() {
+        stopped.set(false);
         health.set(HealthStatus.up());
     }
 
     @Override
     public void stop() {
-        active.forEach(consumer -> {
-            consumer.closed().set(true);
-            consumer.consumer().wakeup();   // interrupt a blocking poll
-        });
+        stopped.set(true);   // fence: a subscribe racing with stop sees this and tears itself down
+        active.forEach(this::tearDown);
         active.clear();
         cachesByTopic.clear();
         health.set(HealthStatus.down("stopped"));
+    }
+
+    private void tearDown(final ActiveConsumer consumer) {
+        consumer.closed().set(true);
+        consumer.consumer().wakeup();   // interrupt a blocking poll; the loop's finally closes the consumer
     }
 
     @Override
@@ -110,12 +116,22 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
 
     @Override
     public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
+        if (stopped.get()) {
+            throw new IllegalStateException("kafka-consumer plugin is not running");
+        }
         final String topic = requireTopic(table);
         final Map<RecordKey, FieldMap> cache = cachesByTopic.computeIfAbsent(topic, t -> new ConcurrentHashMap<>());
-        final KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProps());
+        // a unique group per subscription so every subscriber sees the whole topic (no partition sharing)
+        final String consumerGroup = groupId + "-" + UUID.randomUUID();
+        final KafkaConsumer<String, String> consumer = new KafkaConsumer<>(consumerProps(consumerGroup));
         consumer.subscribe(List.of(topic));
         final ActiveConsumer handle = new ActiveConsumer(consumer, new AtomicBoolean());
         active.add(handle);
+        if (stopped.get()) {        // raced with stop(): clean up the consumer we just registered
+            tearDown(handle);
+            active.remove(handle);
+            throw new IllegalStateException("kafka-consumer plugin stopped during subscribe");
+        }
         ctx.scheduler().execute(() -> pollLoop(handle, listener, cache));
         return () -> {
             handle.closed().set(true);
@@ -131,18 +147,22 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
                 final ConsumerRecords<String, String> records = handle.consumer().poll(Duration.ofMillis(500));
                 for (final ConsumerRecord<String, String> record : records) {
                     if (handle.closed().get()) {
-                        return;   // gate out deliveries once the subscription is closing
+                        return;   // closing mid-batch: skip the commit below so the batch is re-read on restart
                     }
                     if (record.key() == null) {
                         continue;   // a keyed source ignores keyless records
                     }
                     deliver(record, listener, cache);
                 }
+                if (!records.isEmpty()) {
+                    handle.consumer().commitSync();   // the whole batch was delivered → advance the offset
+                }
             }
         } catch (final WakeupException e) {
             // expected on close
         } catch (final RuntimeException e) {
-            health.set(HealthStatus.degraded("kafka consume failed: " + e.getMessage()));
+            // a poll/commit failure ends this consumer; report DOWN so supervision restarts the source
+            health.set(HealthStatus.down("kafka consume failed: " + e.getMessage()));
             LOG.log(Level.WARNING, () -> "kafka consume loop failed: " + e.getMessage());
         } finally {
             handle.consumer().close();
@@ -200,14 +220,15 @@ public final class KafkaConsumerPlugin implements DataSourcePlugin {
         };
     }
 
-    private Map<String, Object> consumerProps() {
+    private Map<String, Object> consumerProps(final String consumerGroup) {
         final Map<String, Object> props = new HashMap<>();
         props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
-        props.put(ConsumerConfig.GROUP_ID_CONFIG, groupId);
+        props.put(ConsumerConfig.GROUP_ID_CONFIG, consumerGroup);
         props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, StringDeserializer.class.getName());
         props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, autoOffsetReset);
-        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, true);
+        // manual commit: only offsets for fully-delivered batches are committed (no skip on close mid-batch)
+        props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
         return props;
     }
 
