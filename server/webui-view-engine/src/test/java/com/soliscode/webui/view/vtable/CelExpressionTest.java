@@ -102,6 +102,15 @@ class CelExpressionTest {
     }
 
     @Test
+    void rejectsAColumnIdThatIsAReservedCelWord() {
+        for (final String reserved : new String[] {"true", "false", "null", "in"}) {
+            assertThrows(IllegalArgumentException.class,
+                    () -> CelExpression.compile("1 == 1", Map.of(reserved, FieldType.INT64)),
+                    "reserved word '" + reserved + "' must be rejected as a column id");
+        }
+    }
+
+    @Test
     void surfacesAMistypedBindingWithColumnContext() {
         final CelExpression expr = CelExpression.compile("qty != 0", Map.of("qty", FieldType.INT64));
         final FieldMap badRow = FieldMap.builder().put("qty", "not-a-long").build();

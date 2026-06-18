@@ -6,6 +6,7 @@ import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
@@ -52,6 +53,10 @@ public final class CelExpression {
     static final int MAX_EXPRESSION_LENGTH = 2000;
 
     private static final Pattern CEL_IDENTIFIER = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+    /** CEL reserved words: lexically valid identifiers but unusable as variable names (CEL spec). */
+    private static final Set<String> CEL_RESERVED = Set.of(
+            "as", "break", "const", "continue", "else", "false", "for", "function", "if", "import",
+            "in", "let", "loop", "package", "namespace", "return", "true", "var", "void", "while", "null");
     private static final ScriptHost HOST = ScriptHost.newBuilder().build();
 
     /** A declared column: its CEL variable type and the row-value → CEL-argument marshaller. */
@@ -77,9 +82,10 @@ public final class CelExpression {
         final List<Binding> bindings = new ArrayList<>();
         final List<Decl> declarations = new ArrayList<>();
         schema.forEach((column, type) -> {
-            if (!CEL_IDENTIFIER.matcher(column).matches()) {
+            if (!CEL_IDENTIFIER.matcher(column).matches() || CEL_RESERVED.contains(column)) {
                 throw new IllegalArgumentException(
-                        "column '" + column + "' is not a valid CEL identifier and cannot be used in expressions");
+                        "column '" + column + "' is not a usable CEL identifier (invalid or reserved) "
+                                + "and cannot be used in expressions");
             }
             final Binding binding = bindingFor(column, type);
             bindings.add(binding);
