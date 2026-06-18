@@ -33,6 +33,12 @@ enum MsgType {
   MSG_TYPE_DELTA = 26;
   MSG_TYPE_TABLE_STATUS = 27;
   MSG_TYPE_UNSUBSCRIBE = 28;
+  // Commands (50-59), doc 08 §Commands; command-router.md (M5.18). ACK → RESULT|REJECT|TIMEOUT.
+  MSG_TYPE_COMMAND = 50;
+  MSG_TYPE_COMMAND_ACK = 51;
+  MSG_TYPE_COMMAND_RESULT = 52;
+  MSG_TYPE_COMMAND_REJECT = 53;
+  MSG_TYPE_COMMAND_TIMEOUT = 54;
   // Metadata / notifications / audit / workspace (60-79), doc 08.
   MSG_TYPE_METADATA_GET = 60;
   MSG_TYPE_METADATA = 61;

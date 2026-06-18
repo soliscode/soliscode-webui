@@ -18,6 +18,13 @@ import {
   type Message,
 } from '@bufbuild/protobuf';
 
+import {
+  CommandAckSchema,
+  CommandRejectSchema,
+  CommandResultSchema,
+  CommandSchema,
+  CommandTimeoutSchema,
+} from './gen/soliscode/swp/v1/command_pb.js';
 import { FrameSchema, MsgType } from './gen/soliscode/swp/v1/frame_pb.js';
 import {
   MetadataGetSchema,
@@ -80,6 +87,11 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.DELTA, DeltaSchema],
   [MsgType.TABLE_STATUS, TableStatusSchema],
   [MsgType.UNSUBSCRIBE, UnsubscribeSchema],
+  [MsgType.COMMAND, CommandSchema],
+  [MsgType.COMMAND_ACK, CommandAckSchema],
+  [MsgType.COMMAND_RESULT, CommandResultSchema],
+  [MsgType.COMMAND_REJECT, CommandRejectSchema],
+  [MsgType.COMMAND_TIMEOUT, CommandTimeoutSchema],
   [MsgType.METADATA_GET, MetadataGetSchema],
   [MsgType.METADATA, MetadataSchema],
   [MsgType.WS_GET, WsGetSchema],
@@ -108,6 +120,11 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.DELTA, 'DELTA'],
   [MsgType.TABLE_STATUS, 'TABLE_STATUS'],
   [MsgType.UNSUBSCRIBE, 'UNSUBSCRIBE'],
+  [MsgType.COMMAND, 'COMMAND'],
+  [MsgType.COMMAND_ACK, 'COMMAND_ACK'],
+  [MsgType.COMMAND_RESULT, 'COMMAND_RESULT'],
+  [MsgType.COMMAND_REJECT, 'COMMAND_REJECT'],
+  [MsgType.COMMAND_TIMEOUT, 'COMMAND_TIMEOUT'],
   [MsgType.METADATA_GET, 'METADATA_GET'],
   [MsgType.METADATA, 'METADATA'],
   [MsgType.WS_GET, 'WS_GET'],

@@ -1,0 +1,45 @@
+// Command lifecycle (50-59), docs/design/system/08-protocol.md §Commands; command-router.md (M5.18).
+// C→S COMMAND submit; S→C COMMAND_ACK (accepted for delivery, not executed) → COMMAND_RESULT |
+// COMMAND_REJECT | COMMAND_TIMEOUT (exactly one terminal). correlation + sub_id ride the Frame envelope.
+syntax = "proto3";
+
+package soliscode.swp.v1;
+
+option java_package = "com.soliscode.webui.protocol.v1";
+option java_multiple_files = true;
+
+import "soliscode/swp/v1/types.proto";
+
+// C→S: invoke a metadata-defined command with bound parameters.
+message Command {
+  string command_id = 1;
+  map<string, FieldValue> params = 2;
+}
+
+// S→C: the command was accepted for delivery (ACK ≠ executed); carries the server receive time.
+message CommandAck {
+  int64 server_ts_micros = 1;
+}
+
+// S→C: terminal success with a result payload.
+message CommandResult {
+  map<string, FieldValue> payload = 1;
+}
+
+// One per-field validation error, mapped to a form input by id (doc 08 forms).
+message CommandFieldError {
+  string field = 1;
+  string message = 2;
+}
+
+// S→C: terminal failure with a stable code, a human message, and any per-field errors.
+message CommandReject {
+  string code = 1;
+  string message = 2;
+  repeated CommandFieldError field_errors = 3;
+}
+
+// S→C: terminal timeout — no reply within the deadline; the downstream may still have executed.
+message CommandTimeout {
+  int64 timeout_ms = 1;
+}
