@@ -12,6 +12,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.MetadataRepository;
 import com.soliscode.webui.protocol.v1.MetadataUpdate;
@@ -38,8 +39,28 @@ public final class MetadataService {
     void publishBundled() {
         final AppDefinition published = repository.publish(read(BUNDLED));
         instance = this;
+        activateCommands(published);
         log.info("metadata published: app={} version={} etag={}",
                 published.appId(), published.version(), published.etag());
+    }
+
+    /**
+     * Recompile the command catalog from a newly-activated definition onto the running command service, so
+     * commands become routable on metadata activation/hot-swap (command-router.md). Best-effort: a command
+     * that fails to compile is logged and the prior catalog is kept rather than failing the metadata
+     * publish (the definition itself already passed validation).
+     */
+    private static void activateCommands(final AppDefinition definition) {
+        final MarketDataBackend backend = MarketDataBackend.instance();
+        if (backend == null || backend.commandService() == null) {
+            return;   // backend not started yet; it compiles the active catalog itself at startup
+        }
+        try {
+            backend.commandService().activate(CommandCatalog.compile(definition));
+        } catch (final RuntimeException e) {
+            log.warn("command catalog not activated for {} {}: {}",
+                    definition.appId(), definition.version(), e.getMessage());
+        }
     }
 
     /** The running service, or null before startup (container-instantiated endpoints use this). */
@@ -59,6 +80,7 @@ public final class MetadataService {
      */
     public AppDefinition publishAndNotify(final String json) {
         final AppDefinition published = repository.publish(json);
+        activateCommands(published);
         final SessionManager sessions = SessionManager.instance();
         if (sessions != null) {
             sessions.broadcast(MsgType.MSG_TYPE_METADATA_UPDATE, MetadataUpdate.newBuilder()

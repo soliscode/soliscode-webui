@@ -2,6 +2,8 @@ package com.soliscode.webui.monolith;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.List;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -17,10 +19,19 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.protobuf.Message;
+import com.soliscode.webui.command.CommandContext;
+import com.soliscode.webui.command.CommandEvent;
+import com.soliscode.webui.command.CommandFrame;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.Command;
+import com.soliscode.webui.protocol.v1.CommandAck;
+import com.soliscode.webui.protocol.v1.CommandFieldError;
+import com.soliscode.webui.protocol.v1.CommandReject;
+import com.soliscode.webui.protocol.v1.CommandResult;
+import com.soliscode.webui.protocol.v1.CommandTimeout;
 import com.soliscode.webui.protocol.v1.Error;
 import com.soliscode.webui.protocol.v1.ErrorCode;
 import com.soliscode.webui.protocol.v1.Hello;
@@ -142,6 +153,10 @@ public final class SwpEndpoint {
                 }
             }
             case MSG_TYPE_UNSUBSCRIBE -> session.runIfCurrent(src, () -> session.onUnsubscribe(frame.subId()));
+            // Commands route to the router (no owner-scoped state) and reply via the resumable session, so
+            // they need no lifecycle lock — the onMessage isCurrent gate above already fenced a stale socket,
+            // and holding the lock across the router's synchronous reject/audit path would block the session.
+            case MSG_TYPE_COMMAND -> onCommand(frame);
             case MSG_TYPE_METADATA_GET -> onMetadataGet(frame);
             // WS_* read and mutate owner-scoped state and reply on this socket; guard atomically (like
             // the subscription ops) so a stale socket that loses the session to a reconnect mid-flight
@@ -152,6 +167,54 @@ public final class SwpEndpoint {
             case MSG_TYPE_WS_DELETE -> session.runIfCurrent(src, () -> onWsDelete(frame));
             case MSG_TYPE_HELLO -> log.debug("SWP duplicate HELLO ignored");
             default -> log.debug("SWP ignoring {}", frame.type());
+        }
+    }
+
+    /**
+     * Submit a COMMAND to the command router. The lifecycle events come back asynchronously (on router
+     * threads) and are translated to SWP frames on the session. Role/validation/routing failures arrive as
+     * a single COMMAND_REJECT; a malformed frame (blank command id, undecodable param) is rejected as
+     * {@code BAD_REQUEST} rather than escaping the message handler. A reply produced during a brief
+     * disconnect window may be missed — the client then sees COMMAND_TIMEOUT and resubmits idempotently
+     * (forms.md T10), the designed degraded path.
+     */
+    private void onCommand(final SwpFrame frame) {
+        final CommandService commands = backend.commandService();
+        if (commands == null || !(frame.payload() instanceof final Command command)) {
+            return;
+        }
+        final int subId = frame.subId();
+        final CommandFrame parsed;
+        try {
+            parsed = new CommandFrame(subId, frame.correlation(), command.getCommandId(),
+                    FieldValues.toFieldMap(command.getParamsMap()));
+        } catch (final RuntimeException malformed) {
+            emitCommand(subId, new CommandEvent.Reject(frame.correlation(), "BAD_REQUEST",
+                    "malformed command frame", List.of()));
+            return;
+        }
+        final CommandContext context = new CommandContext(session.sessionId(), principal.subject(), clientApp,
+                principal.roles(), Map.of(), event -> emitCommand(subId, event));
+        commands.submit(context, parsed);
+    }
+
+    private void emitCommand(final int subId, final CommandEvent event) {
+        switch (event) {
+            case CommandEvent.Ack ack -> session.send(subId, MsgType.MSG_TYPE_COMMAND_ACK, ack.correlation(),
+                    CommandAck.newBuilder().setServerTsMicros(ack.serverTsMicros()).build());
+            case CommandEvent.Result result -> session.send(subId, MsgType.MSG_TYPE_COMMAND_RESULT,
+                    result.correlation(),
+                    CommandResult.newBuilder().putAllPayload(FieldValues.toProtoMap(result.payload())).build());
+            case CommandEvent.Reject reject -> session.send(subId, MsgType.MSG_TYPE_COMMAND_REJECT,
+                    reject.correlation(), CommandReject.newBuilder().setCode(reject.code())
+                            .setMessage(reject.message())
+                            .addAllFieldErrors(reject.fieldErrors().stream()
+                                    .map(fieldError -> CommandFieldError.newBuilder().setField(fieldError.field())
+                                            .setMessage(fieldError.message()).build()).toList())
+                            .build());
+            case CommandEvent.Timeout timeout -> session.send(subId, MsgType.MSG_TYPE_COMMAND_TIMEOUT,
+                    timeout.correlation(),
+                    CommandTimeout.newBuilder().setTimeoutMs(timeout.timeoutMs()).build());
         }
     }
 

@@ -1,0 +1,73 @@
+package com.soliscode.webui.monolith;
+
+import java.math.BigDecimal;
+import java.util.LinkedHashMap;
+import java.util.Map;
+
+import com.google.protobuf.ByteString;
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.protocol.v1.FieldValue;
+
+/**
+ * Conversions between SWP proto {@link FieldValue} maps (command params/results) and the domain
+ * {@link FieldMap}. The decimal carrier rides the wire as a string (never IEEE float, doc 08); enum and
+ * string both carry as a {@code String}.
+ */
+final class FieldValues {
+
+    private FieldValues() {
+    }
+
+    /** Proto param/payload map → {@link FieldMap} (unset entries are skipped). */
+    static FieldMap toFieldMap(final Map<String, FieldValue> proto) {
+        final FieldMap.Builder builder = FieldMap.builder();
+        for (final Map.Entry<String, FieldValue> entry : proto.entrySet()) {
+            final Object value = fromFieldValue(entry.getValue());
+            if (value != null) {
+                builder.put(entry.getKey(), value);
+            }
+        }
+        return builder.build();
+    }
+
+    /** {@link FieldMap} → proto map (for a command result payload). */
+    static Map<String, FieldValue> toProtoMap(final FieldMap fields) {
+        final Map<String, FieldValue> out = new LinkedHashMap<>();
+        for (final String column : fields.columns()) {
+            out.put(column, toFieldValue(fields.get(column)));
+        }
+        return out;
+    }
+
+    static Object fromFieldValue(final FieldValue value) {
+        return switch (value.getValueCase()) {
+            case STRING_VALUE -> value.getStringValue();
+            case INT64_VALUE -> value.getInt64Value();
+            case FLOAT64_VALUE -> value.getFloat64Value();
+            case DECIMAL_VALUE -> new BigDecimal(value.getDecimalValue());
+            case BOOL_VALUE -> value.getBoolValue();
+            case TIMESTAMP_MICROS -> value.getTimestampMicros();
+            case ENUM_VALUE -> value.getEnumValue();
+            case BYTES_VALUE -> value.getBytesValue().toByteArray();
+            case VALUE_NOT_SET -> null;
+        };
+    }
+
+    static FieldValue toFieldValue(final Object value) {
+        final FieldValue.Builder field = FieldValue.newBuilder();
+        if (value instanceof final String string) {
+            field.setStringValue(string);
+        } else if (value instanceof final Long int64) {
+            field.setInt64Value(int64);
+        } else if (value instanceof final Double float64) {
+            field.setFloat64Value(float64);
+        } else if (value instanceof final BigDecimal decimal) {
+            field.setDecimalValue(decimal.toPlainString());
+        } else if (value instanceof final Boolean bool) {
+            field.setBoolValue(bool);
+        } else if (value instanceof final byte[] bytes) {
+            field.setBytesValue(ByteString.copyFrom(bytes));
+        }
+        return field.build();
+    }
+}
