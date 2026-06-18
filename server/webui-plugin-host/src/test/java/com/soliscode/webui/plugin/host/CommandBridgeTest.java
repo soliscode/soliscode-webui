@@ -90,6 +90,15 @@ class CommandBridgeTest {
     }
 
     @Test
+    void rejectsInternalOnAMalformedReply() throws InterruptedException {
+        // a plugin that produces an invalid reply (null payload) must still yield a single typed reject
+        final DataSourcePlugin plugin = new FakePlugin(Set.of(Capability.COMMAND),
+                (request, callback) -> callback.result(null));
+        final CommandReply reply = roundTrip(sourceId -> Optional.of(plugin), "src.x");
+        assertEquals("INTERNAL", assertInstanceOf(CommandReply.Reject.class, reply).code());
+    }
+
+    @Test
     void propagatesAPluginReject() throws InterruptedException {
         final DataSourcePlugin plugin = new FakePlugin(Set.of(Capability.COMMAND), (request, callback) ->
                 callback.reject("BUSINESS", "denied", List.of()));
