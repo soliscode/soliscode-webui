@@ -2,6 +2,7 @@ package com.soliscode.webui.monolith;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
@@ -152,7 +153,10 @@ public final class SwpEndpoint {
                 }
             }
             case MSG_TYPE_UNSUBSCRIBE -> session.runIfCurrent(src, () -> session.onUnsubscribe(frame.subId()));
-            case MSG_TYPE_COMMAND -> session.runIfCurrent(src, () -> onCommand(frame));
+            // Commands route to the router (no owner-scoped state) and reply via the resumable session, so
+            // they need no lifecycle lock — the onMessage isCurrent gate above already fenced a stale socket,
+            // and holding the lock across the router's synchronous reject/audit path would block the session.
+            case MSG_TYPE_COMMAND -> onCommand(frame);
             case MSG_TYPE_METADATA_GET -> onMetadataGet(frame);
             // WS_* read and mutate owner-scoped state and reply on this socket; guard atomically (like
             // the subscription ops) so a stale socket that loses the session to a reconnect mid-flight
@@ -168,8 +172,11 @@ public final class SwpEndpoint {
 
     /**
      * Submit a COMMAND to the command router. The lifecycle events come back asynchronously (on router
-     * threads) and are translated to SWP frames on the (resumable) session — so replies survive a
-     * mid-flight reconnect. Role/validation/routing failures arrive as a single COMMAND_REJECT.
+     * threads) and are translated to SWP frames on the session. Role/validation/routing failures arrive as
+     * a single COMMAND_REJECT; a malformed frame (blank command id, undecodable param) is rejected as
+     * {@code BAD_REQUEST} rather than escaping the message handler. A reply produced during a brief
+     * disconnect window may be missed — the client then sees COMMAND_TIMEOUT and resubmits idempotently
+     * (forms.md T10), the designed degraded path.
      */
     private void onCommand(final SwpFrame frame) {
         final CommandService commands = backend.commandService();
@@ -177,10 +184,18 @@ public final class SwpEndpoint {
             return;
         }
         final int subId = frame.subId();
+        final CommandFrame parsed;
+        try {
+            parsed = new CommandFrame(subId, frame.correlation(), command.getCommandId(),
+                    FieldValues.toFieldMap(command.getParamsMap()));
+        } catch (final RuntimeException malformed) {
+            emitCommand(subId, new CommandEvent.Reject(frame.correlation(), "BAD_REQUEST",
+                    "malformed command frame", List.of()));
+            return;
+        }
         final CommandContext context = new CommandContext(session.sessionId(), principal.subject(), clientApp,
                 principal.roles(), Map.of(), event -> emitCommand(subId, event));
-        commands.submit(context, new CommandFrame(subId, frame.correlation(), command.getCommandId(),
-                FieldValues.toFieldMap(command.getParamsMap())));
+        commands.submit(context, parsed);
     }
 
     private void emitCommand(final int subId, final CommandEvent event) {
