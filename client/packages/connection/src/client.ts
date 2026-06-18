@@ -20,6 +20,8 @@ import {
 import type {
   AuthMessage,
   AuthState,
+  CommandMessage,
+  CommandValue,
   ConnStatus,
   DecodedColumn,
   DecodedDelta,
@@ -109,6 +111,20 @@ export interface ConnectionClient {
   /** Owner-scoped workspace save/restore (WS_*). */
   readonly workspaces: WorkspaceClient;
   subscribe(spec: SubscribeSpec): SubscriptionChannel;
+  /**
+   * Raw command transport (the CommandTracker builds the lifecycle state machine on top). Submit a
+   * command under a caller-allocated {@code correlation}; the matching ACK + single terminal arrive via
+   * {@link onCommandEvent}. {@link releaseCommand} drops the worker route when the caller's deadline
+   * fires (a late server reply is then ignored). The connection never retries a command.
+   */
+  submitCommand(
+    correlation: number,
+    commandId: string,
+    params: Record<string, CommandValue>,
+    timeoutMs?: number
+  ): void;
+  onCommandEvent(cb: (event: CommandMessage) => void): () => void;
+  releaseCommand(correlation: number): void;
 }
 
 /** The browser surface the OIDC redirect dance touches; injectable so the client unit-tests cleanly. */
@@ -159,6 +175,7 @@ export function createConnectionClient(
   const pendingMetadata = new Map<number, (result: MetadataResult) => void>();
   const pendingWs = new Map<number, (result: WsResultMessage) => void>();
   const metadataUpdateListeners = new Set<(update: MetadataUpdateMessage) => void>();
+  const commandListeners = new Set<(event: CommandMessage) => void>();
 
   // v1: allocate sub ids + metadata correlations client-side from a random base + counter,
   // unique-enough across the few windows sharing one worker.
@@ -176,7 +193,8 @@ export function createConnectionClient(
       | AuthMessage
       | MetadataMessage
       | MetadataUpdateMessage
-      | WsResultMessage;
+      | WsResultMessage
+      | CommandMessage;
     if ('kind' in data) {
       if (data.kind === 'auth') {
         currentAuth = data.state;
@@ -197,6 +215,18 @@ export function createConnectionClient(
       }
       if (data.kind === 'metadataUpdate') {
         for (const cb of metadataUpdateListeners) {
+          cb(data);
+        }
+        return;
+      }
+      if (
+        data.kind === 'commandAck' ||
+        data.kind === 'commandResult' ||
+        data.kind === 'commandReject' ||
+        data.kind === 'commandTimeout' ||
+        data.kind === 'commandDisconnected'
+      ) {
+        for (const cb of commandListeners) {
           cb(data);
         }
         return;
@@ -439,5 +469,15 @@ export function createConnectionClient(
     },
     workspaces,
     subscribe,
+    submitCommand(correlation, commandId, params, timeoutMs) {
+      send({ type: 'command', correlation, commandId, params, timeoutMs });
+    },
+    onCommandEvent(cb) {
+      commandListeners.add(cb);
+      return () => commandListeners.delete(cb);
+    },
+    releaseCommand(correlation) {
+      send({ type: 'commandRelease', correlation });
+    },
   };
 }
