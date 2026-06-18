@@ -44,7 +44,8 @@ class CommandRouterTest {
     private final RecordingOutbound outbound = new RecordingOutbound();
 
     private CommandRouter router(final CommandAdmission admission) {
-        return new CommandRouter(catalog, client, admission, new RecordingAudit(), scheduler);
+        // direct audit executor → deterministic (synchronous) ACK gating in tests
+        return new CommandRouter(catalog, client, admission, new RecordingAudit(), scheduler, 256, Runnable::run);
     }
 
     private CommandContext ctx(final Set<String> roles) {
@@ -144,8 +145,8 @@ class CommandRouterTest {
             final RecordingOutbound out = new RecordingOutbound();
             final FakeClient cl = new FakeClient();
             final ManualScheduler sch = new ManualScheduler();
-            final CommandRouter router =
-                    new CommandRouter(catalog, cl, CommandAdmission.ALLOW_ALL, new RecordingAudit(), sch);
+            final CommandRouter router = new CommandRouter(catalog, cl, CommandAdmission.ALLOW_ALL,
+                    new RecordingAudit(), sch, 256, Runnable::run);
             final CommandContext context = new CommandContext("s", "u", "market-app", Set.of("trader"), Map.of(), out);
             router.submit(context, new CommandFrame(1, i, "cmd.submit-order",
                     FieldMap.builder().string("symbol", "X").int64("qty", 1).build()));
@@ -168,6 +169,29 @@ class CommandRouterTest {
                             || e instanceof CommandEvent.Reject).count();
             assertEquals(1, terminals, "exactly one terminal under the reply/timeout race (iter " + i + ")");
         }
+    }
+
+    @Test
+    void bufferedReplyBeforeAckIsDrainedAfterAck() {
+        client.deferHandoff = true;
+        final CommandRouter router = router(CommandAdmission.ALLOW_ALL);
+        router.submit(ctx(Set.of("trader")), validFrame());           // audit done; hand-off pending → no ACK yet
+        assertTrue(outbound.events.isEmpty(), "no ACK until the hand-off completes");
+        client.reply(new CommandReply.Result(client.lastRouteId(), FieldMap.empty()));   // reply before ACK
+        assertTrue(outbound.events.isEmpty(), "the early reply is buffered, not emitted");
+        client.completeHandoff();                                      // → ACK, then drain the buffered terminal
+        assertInstanceOf(CommandEvent.Ack.class, outbound.events.get(0));
+        assertInstanceOf(CommandEvent.Result.class, outbound.events.get(1));
+        assertEquals(2, outbound.events.size());
+    }
+
+    @Test
+    void defaultConstructorOwnsAndClosesItsAuditExecutor() {
+        try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL,
+                new RecordingAudit(), scheduler)) {
+            router.activate(catalog);   // exercise the default-constructed router
+        }
+        // close() shutting down the owned virtual-thread executor must not throw
     }
 
     private CommandEvent.Reject onlyReject() {
@@ -197,13 +221,26 @@ class CommandRouterTest {
     private static final class FakeClient implements CommandClient {
         private final List<Consumer<CommandReply>> consumers = new CopyOnWriteArrayList<>();
         private final List<CommandEnvelope> sent = new CopyOnWriteArrayList<>();
+        private final List<CompletableFuture<Void>> pending = new CopyOnWriteArrayList<>();
         private volatile boolean failSend;
+        private volatile boolean deferHandoff;
 
         @Override
         public CompletionStage<Void> send(final String adapterGroup, final CommandEnvelope command) {
             sent.add(command);
-            return failSend ? CompletableFuture.failedFuture(new IllegalStateException("no route"))
-                    : CompletableFuture.completedFuture(null);
+            if (failSend) {
+                return CompletableFuture.failedFuture(new IllegalStateException("no route"));
+            }
+            if (deferHandoff) {
+                final CompletableFuture<Void> handoff = new CompletableFuture<>();
+                pending.add(handoff);
+                return handoff;
+            }
+            return CompletableFuture.completedFuture(null);
+        }
+
+        void completeHandoff() {
+            pending.forEach(handoff -> handoff.complete(null));
         }
 
         @Override
