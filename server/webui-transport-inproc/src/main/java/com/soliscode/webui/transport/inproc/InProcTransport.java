@@ -10,6 +10,8 @@ import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 
@@ -58,6 +60,8 @@ public final class InProcTransport implements Transport {
     private final Map<String, SnapshotProvider> providersByTable = new ConcurrentHashMap<>();
     private final Map<String, CommandHandler> commandHandlersByGroup = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<Consumer<CommandReply>> replyConsumers = new CopyOnWriteArrayList<>();
+    // commands dispatch off the caller thread so send() returns at acceptance (not execution) — like the bus
+    private final ExecutorService commandExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private final InProcLeaseManager leaseManager;
 
     /** Production/default: system clock, default lease TTL. */
@@ -204,7 +208,9 @@ public final class InProcTransport implements Transport {
                     return CompletableFuture.failedFuture(
                             new IllegalStateException("no command server for adapter group '" + adapterGroup + "'"));
                 }
-                handler.handle(command, reply -> replyConsumers.forEach(consumer -> consumer.accept(reply)));
+                // accepted for delivery: run the handler off the caller thread; the reply arrives later
+                commandExecutor.execute(() ->
+                        handler.handle(command, reply -> replyConsumers.forEach(consumer -> consumer.accept(reply))));
                 return CompletableFuture.completedFuture(null);
             }
 
@@ -218,7 +224,10 @@ public final class InProcTransport implements Transport {
 
     @Override
     public CommandServer commandServer(final String adapterGroup, final CommandHandler handler) {
-        commandHandlersByGroup.put(adapterGroup, handler);
+        if (commandHandlersByGroup.putIfAbsent(adapterGroup, handler) != null) {
+            throw new IllegalStateException("a command server is already registered for group '"
+                    + adapterGroup + "'");
+        }
         return () -> commandHandlersByGroup.remove(adapterGroup, handler);
     }
 
@@ -259,5 +268,8 @@ public final class InProcTransport implements Transport {
         seqByTable.clear();
         demandByServer.clear();
         providersByTable.clear();
+        commandHandlersByGroup.clear();
+        replyConsumers.clear();
+        commandExecutor.shutdownNow();
     }
 }
