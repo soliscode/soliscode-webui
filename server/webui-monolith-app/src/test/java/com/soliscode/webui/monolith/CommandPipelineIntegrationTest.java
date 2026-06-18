@@ -72,12 +72,12 @@ class CommandPipelineIntegrationTest {
 
     @Test
     void commandFlowsThroughTheBridgeToTheSimulatorAndResults() throws Exception {
-        final InProcTransport transport = new InProcTransport();
         final PluginDescriptor descriptor = new MarketSimulatorPlugin().descriptor();
         final CommandCatalog catalog = CommandCatalog.compile(app(
                 "[{ \"id\": \"cmd.ping\", \"source\": \"orders\", \"timeoutMs\": 2000, "
                 + "\"unknownOutcomeGuidance\": \"x\", \"params\": [{ \"id\": \"note\", \"type\": \"string\" }] }]"));
-        try (DefaultPluginHost host = DefaultPluginHost.create(transport,
+        try (InProcTransport transport = new InProcTransport();
+                DefaultPluginHost host = DefaultPluginHost.create(transport,
                         PluginRegistry.of(List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
                 CommandService service = new CommandService(transport, host::activePlugin, catalog)) {
             host.startSource(new SourceDefinition("orders", descriptor.pluginId(),
@@ -99,12 +99,12 @@ class CommandPipelineIntegrationTest {
 
     @Test
     void aNonReplyingPluginTimesOut() throws Exception {
-        final InProcTransport transport = new InProcTransport();
         final CommandCatalog catalog = CommandCatalog.compile(app(
                 "[{ \"id\": \"cmd.slow\", \"source\": \"orders\", \"timeoutMs\": 150, "
                 + "\"unknownOutcomeGuidance\": \"x\", \"params\": [] }]"));
         final DataSourcePlugin silent = new SilentPlugin();
-        try (CommandService service = new CommandService(transport, sourceId -> Optional.of(silent), catalog)) {
+        try (InProcTransport transport = new InProcTransport();
+                CommandService service = new CommandService(transport, sourceId -> Optional.of(silent), catalog)) {
             final List<CommandEvent> events = new CopyOnWriteArrayList<>();
             final CountDownLatch terminal = new CountDownLatch(1);
             service.submit(context(recording(events, terminal)),
@@ -118,13 +118,13 @@ class CommandPipelineIntegrationTest {
 
     @Test
     void invalidParametersAreRejectedWithoutAck() throws Exception {
-        final InProcTransport transport = new InProcTransport();
         final CommandCatalog catalog = CommandCatalog.compile(app(
                 "[{ \"id\": \"cmd.req\", \"source\": \"orders\", \"timeoutMs\": 2000, "
                 + "\"unknownOutcomeGuidance\": \"x\", "
                 + "\"params\": [{ \"id\": \"amount\", \"type\": \"int64\", \"required\": true, \"minimum\": 1 }] }]"));
-        try (CommandService service = new CommandService(transport, sourceId -> Optional.of(new SilentPlugin()),
-                catalog)) {
+        try (InProcTransport transport = new InProcTransport();
+                CommandService service = new CommandService(transport, sourceId -> Optional.of(new SilentPlugin()),
+                        catalog)) {
             final List<CommandEvent> events = new CopyOnWriteArrayList<>();
             final CountDownLatch terminal = new CountDownLatch(1);
             service.submit(context(recording(events, terminal)),
@@ -138,22 +138,56 @@ class CommandPipelineIntegrationTest {
     }
 
     @Test
+    void activateSwapsTheCatalog() throws Exception {
+        final CommandCatalog withCommand = CommandCatalog.compile(app(
+                "[{ \"id\": \"cmd.ping\", \"source\": \"orders\", \"timeoutMs\": 150, "
+                + "\"unknownOutcomeGuidance\": \"x\", \"params\": [] }]"));
+        try (InProcTransport transport = new InProcTransport();
+                CommandService service = new CommandService(transport, sourceId -> Optional.of(new SilentPlugin()),
+                        CommandCatalog.EMPTY)) {
+            final List<CommandEvent> before = new CopyOnWriteArrayList<>();
+            final CountDownLatch beforeTerminal = new CountDownLatch(1);
+            service.submit(context(recording(before, beforeTerminal)),
+                    new CommandFrame(1, 1L, "cmd.ping", FieldMap.empty()));
+            assertTrue(beforeTerminal.await(5, TimeUnit.SECONDS));
+            assertEquals("UNKNOWN_COMMAND", assertInstanceOf(CommandEvent.Reject.class, before.get(0)).code());
+
+            service.activate(withCommand);   // metadata hot-swap makes the command routable
+            final CountDownLatch acked = new CountDownLatch(1);
+            service.submit(context(event -> {
+                if (event instanceof CommandEvent.Ack) {
+                    acked.countDown();
+                }
+            }), new CommandFrame(1, 2L, "cmd.ping", FieldMap.empty()));
+            assertTrue(acked.await(5, TimeUnit.SECONDS), "after activate the command is routable");
+        }
+    }
+
+    @Test
     void routingOverheadMeetsTheL4Slo() throws Exception {
+        final int warmup = 25;
         final int submissions = 200;
-        final InProcTransport transport = new InProcTransport();
         final PluginDescriptor descriptor = new MarketSimulatorPlugin().descriptor();
         final CommandCatalog catalog = CommandCatalog.compile(app(
                 "[{ \"id\": \"cmd.ping\", \"source\": \"orders\", \"timeoutMs\": 2000, "
                 + "\"unknownOutcomeGuidance\": \"x\", \"params\": [] }]"));
-        try (DefaultPluginHost host = DefaultPluginHost.create(transport,
+        try (InProcTransport transport = new InProcTransport();
+                DefaultPluginHost host = DefaultPluginHost.create(transport,
                         PluginRegistry.of(List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
                 CommandService service = new CommandService(transport, host::activePlugin, catalog)) {
             host.startSource(new SourceDefinition("orders", descriptor.pluginId(),
                     Map.of("instrumentCount", "5"), List.of(TableSpec.of("prices", List.of("symbol")))));
             awaitActive(host, "orders");
 
+            // Warm the JIT + virtual-thread pool so the cold start doesn't skew the tail (negative
+            // correlations keep these off the measured key space).
+            for (int i = 0; i < warmup; i++) {
+                awaitAck(service, -1 - i);
+            }
+
             // Per-command routing overhead = submit→ACK, measured one at a time so the figure is the router's
-            // added latency, not virtual-thread scheduling contention from an artificial burst.
+            // added latency, not virtual-thread scheduling contention from an artificial burst. This is a
+            // per-command overhead check, not a load test (full load profiling lives in the perf suite).
             final List<Long> ackLatencyMicros = new ArrayList<>();
             for (int i = 0; i < submissions; i++) {
                 final long startNanos = System.nanoTime();
@@ -175,6 +209,16 @@ class CommandPipelineIntegrationTest {
             assertTrue(p99 < Duration.ofMillis(25).toNanos() / 1_000,
                     "L4 routing overhead p99 should be < 25ms, was " + p99 + "us");
         }
+    }
+
+    private static void awaitAck(final CommandService service, final long correlation) throws InterruptedException {
+        final CountDownLatch acked = new CountDownLatch(1);
+        service.submit(context(event -> {
+            if (event instanceof CommandEvent.Ack) {
+                acked.countDown();
+            }
+        }), new CommandFrame(1, correlation, "cmd.ping", FieldMap.empty()));
+        assertTrue(acked.await(5, TimeUnit.SECONDS), "warm-up command " + correlation + " should be acknowledged");
     }
 
     private static CommandOutbound recording(final List<CommandEvent> events, final CountDownLatch terminal) {

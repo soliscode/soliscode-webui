@@ -47,6 +47,8 @@ public final class MarketDataBackend {
 
     private static final String SOURCE_ID = TABLE_REF + "-sim";
     private static final String UI_SERVER_ID = "monolith-ui";
+    /** The bundled dev-harness application id (doc 07); its commands compile into the command catalog. */
+    private static final String APP_ID = "dev-harness";
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataBackend.class);
 
@@ -113,9 +115,10 @@ public final class MarketDataBackend {
                 List.of(TableSpec.of(TABLE_REF, List.of("symbol")))));
 
         // Command path: the router (UI-server side) + the plugin-host command bridge (adapter side) over the
-        // same in-proc bus. The catalog starts empty and is swapped in when metadata with commands activates
-        // (the bundled dev-harness defines none yet); the composition is live and ready regardless.
-        commandService = new CommandService(transport, host::activePlugin, CommandCatalog.EMPTY);
+        // same in-proc bus. The catalog is compiled from the active metadata (the bundled dev-harness defines
+        // no commands yet, so it is empty today); re-activation on metadata hot-swap + the SWP COMMAND-frame
+        // receive binding are the tracked follow-up.
+        commandService = new CommandService(transport, host::activePlugin, commandCatalog());
 
         instance = this;
         log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
@@ -124,6 +127,15 @@ public final class MarketDataBackend {
     /** The monolith's command service (router + adapter bridge), or null before startup. */
     public CommandService commandService() {
         return commandService;
+    }
+
+    /** Compile the command catalog from the active metadata, or empty if metadata is not yet published. */
+    private static CommandCatalog commandCatalog() {
+        final MetadataService metadata = MetadataService.instance();
+        if (metadata == null) {
+            return CommandCatalog.EMPTY;
+        }
+        return metadata.active(APP_ID).map(CommandCatalog::compile).orElse(CommandCatalog.EMPTY);
     }
 
     /** The running backend, or null before startup (used by container-instantiated endpoints). */
