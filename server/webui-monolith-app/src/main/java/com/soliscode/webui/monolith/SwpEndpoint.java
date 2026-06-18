@@ -2,6 +2,7 @@ package com.soliscode.webui.monolith;
 
 import java.io.IOException;
 import java.nio.ByteBuffer;
+import java.util.Map;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicLong;
 
@@ -17,10 +18,19 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 
 import com.google.protobuf.Message;
+import com.soliscode.webui.command.CommandContext;
+import com.soliscode.webui.command.CommandEvent;
+import com.soliscode.webui.command.CommandFrame;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.Command;
+import com.soliscode.webui.protocol.v1.CommandAck;
+import com.soliscode.webui.protocol.v1.CommandFieldError;
+import com.soliscode.webui.protocol.v1.CommandReject;
+import com.soliscode.webui.protocol.v1.CommandResult;
+import com.soliscode.webui.protocol.v1.CommandTimeout;
 import com.soliscode.webui.protocol.v1.Error;
 import com.soliscode.webui.protocol.v1.ErrorCode;
 import com.soliscode.webui.protocol.v1.Hello;
@@ -142,6 +152,7 @@ public final class SwpEndpoint {
                 }
             }
             case MSG_TYPE_UNSUBSCRIBE -> session.runIfCurrent(src, () -> session.onUnsubscribe(frame.subId()));
+            case MSG_TYPE_COMMAND -> session.runIfCurrent(src, () -> onCommand(frame));
             case MSG_TYPE_METADATA_GET -> onMetadataGet(frame);
             // WS_* read and mutate owner-scoped state and reply on this socket; guard atomically (like
             // the subscription ops) so a stale socket that loses the session to a reconnect mid-flight
@@ -152,6 +163,43 @@ public final class SwpEndpoint {
             case MSG_TYPE_WS_DELETE -> session.runIfCurrent(src, () -> onWsDelete(frame));
             case MSG_TYPE_HELLO -> log.debug("SWP duplicate HELLO ignored");
             default -> log.debug("SWP ignoring {}", frame.type());
+        }
+    }
+
+    /**
+     * Submit a COMMAND to the command router. The lifecycle events come back asynchronously (on router
+     * threads) and are translated to SWP frames on the (resumable) session — so replies survive a
+     * mid-flight reconnect. Role/validation/routing failures arrive as a single COMMAND_REJECT.
+     */
+    private void onCommand(final SwpFrame frame) {
+        final CommandService commands = backend.commandService();
+        if (commands == null || !(frame.payload() instanceof final Command command)) {
+            return;
+        }
+        final int subId = frame.subId();
+        final CommandContext context = new CommandContext(session.sessionId(), principal.subject(), clientApp,
+                principal.roles(), Map.of(), event -> emitCommand(subId, event));
+        commands.submit(context, new CommandFrame(subId, frame.correlation(), command.getCommandId(),
+                FieldValues.toFieldMap(command.getParamsMap())));
+    }
+
+    private void emitCommand(final int subId, final CommandEvent event) {
+        switch (event) {
+            case CommandEvent.Ack ack -> session.send(subId, MsgType.MSG_TYPE_COMMAND_ACK, ack.correlation(),
+                    CommandAck.newBuilder().setServerTsMicros(ack.serverTsMicros()).build());
+            case CommandEvent.Result result -> session.send(subId, MsgType.MSG_TYPE_COMMAND_RESULT,
+                    result.correlation(),
+                    CommandResult.newBuilder().putAllPayload(FieldValues.toProtoMap(result.payload())).build());
+            case CommandEvent.Reject reject -> session.send(subId, MsgType.MSG_TYPE_COMMAND_REJECT,
+                    reject.correlation(), CommandReject.newBuilder().setCode(reject.code())
+                            .setMessage(reject.message())
+                            .addAllFieldErrors(reject.fieldErrors().stream()
+                                    .map(fieldError -> CommandFieldError.newBuilder().setField(fieldError.field())
+                                            .setMessage(fieldError.message()).build()).toList())
+                            .build());
+            case CommandEvent.Timeout timeout -> session.send(subId, MsgType.MSG_TYPE_COMMAND_TIMEOUT,
+                    timeout.correlation(),
+                    CommandTimeout.newBuilder().setTimeoutMs(timeout.timeoutMs()).build());
         }
     }
 
