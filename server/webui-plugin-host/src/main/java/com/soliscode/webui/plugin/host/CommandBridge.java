@@ -1,0 +1,130 @@
+package com.soliscode.webui.plugin.host;
+
+import java.lang.System.Logger.Level;
+import java.util.List;
+import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
+import java.util.function.Supplier;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.datasource.spi.Capability;
+import com.soliscode.webui.datasource.spi.CommandCallback;
+import com.soliscode.webui.datasource.spi.CommandRequest;
+import com.soliscode.webui.datasource.spi.DataSourcePlugin;
+import com.soliscode.webui.datasource.spi.FieldError;
+import com.soliscode.webui.transport.spi.CommandEnvelope;
+import com.soliscode.webui.transport.spi.CommandReply;
+import com.soliscode.webui.transport.spi.Transport;
+
+/**
+ * Bridges a routed command from the transport to the owning plugin on the adapter tier (command-router.md;
+ * plugin-host.md). It registers a {@code commandServer} for an adapter group; for each
+ * {@link CommandEnvelope} it resolves the active plugin for the envelope's source, invokes
+ * {@code execute(CommandRequest, CommandCallback)}, and emits exactly one {@link CommandReply} back. A
+ * missing/unelected source, a source without the COMMAND capability, a plugin that throws (any
+ * {@link Throwable}), and a malformed reply all produce a single typed reject — a faulty plugin can never
+ * wedge the command bus or leave a command unanswered here. The router's deadline covers a plugin that
+ * never replies, so the bridge keeps no timer of its own.
+ */
+public final class CommandBridge implements AutoCloseable {
+
+    private static final System.Logger LOG = System.getLogger(CommandBridge.class.getName());
+
+    /** Resolves the currently-active plugin for a source id (e.g. {@code DefaultPluginHost::activePlugin}). */
+    @FunctionalInterface
+    public interface SourceResolver {
+        Optional<DataSourcePlugin> activePlugin(String sourceId);
+    }
+
+    private final AutoCloseable server;
+
+    public CommandBridge(final Transport transport, final String adapterGroup, final SourceResolver resolver) {
+        this.server = transport.commandServer(adapterGroup, (envelope, reply) -> dispatch(envelope, resolver, reply));
+    }
+
+    private static void dispatch(final CommandEnvelope envelope, final SourceResolver resolver,
+            final Consumer<CommandReply> reply) {
+        final AtomicBoolean replied = new AtomicBoolean();
+        final Optional<DataSourcePlugin> resolved;
+        try {
+            resolved = resolver.activePlugin(envelope.sourceId());
+        } catch (final Throwable t) {                       // a faulty host resolver must not wedge the bus
+            LOG.log(Level.WARNING, () -> "command source resolution failed for " + envelope.sourceId(), t);
+            emit(replied, reply, internal(envelope));
+            return;
+        }
+        if (resolved.isEmpty()) {
+            emit(replied, reply, reject(envelope, "SOURCE_UNAVAILABLE",
+                    "no running source '" + envelope.sourceId() + "'"));
+            return;
+        }
+        final DataSourcePlugin plugin = resolved.get();
+        final CommandCallback callback = new CommandCallback() {
+            @Override
+            public void ack() {
+                // plugin-level acceptance; the router's ACK is emitted at hand-off, so this is informational
+            }
+
+            @Override
+            public void result(final FieldMap payload) {
+                build(() -> new CommandReply.Result(envelope.routeId(), payload));
+            }
+
+            @Override
+            public void reject(final String code, final String message, final List<FieldError> fieldErrors) {
+                build(() -> new CommandReply.Reject(envelope.routeId(), code, message, fieldErrors.stream()
+                        .map(e -> new CommandReply.CommandFieldError(e.field(), e.message())).toList()));
+            }
+
+            private void build(final Supplier<CommandReply> builder) {
+                final CommandReply built;
+                try {
+                    built = builder.get();                  // build BEFORE claiming the terminal
+                } catch (final RuntimeException e) {
+                    LOG.log(Level.WARNING, () -> "malformed command reply for route " + envelope.routeId(), e);
+                    emit(replied, reply, internal(envelope));
+                    return;
+                }
+                emit(replied, reply, built);
+            }
+        };
+        try {
+            if (!plugin.descriptor().supports(Capability.COMMAND)) {
+                emit(replied, reply, reject(envelope, "UNSUPPORTED",
+                        "source '" + envelope.sourceId() + "' does not support commands"));
+                return;
+            }
+            final CommandRequest request = new CommandRequest(envelope.commandId(), envelope.routeId(),
+                    envelope.params(), envelope.traceContext(), envelope.timeout());
+            plugin.execute(request, callback);
+        } catch (final Throwable t) {                       // descriptor()/execute() faults are contained
+            LOG.log(Level.WARNING, () -> "command execution failed for route " + envelope.routeId(), t);
+            emit(replied, reply, internal(envelope));
+        }
+    }
+
+    private static void emit(final AtomicBoolean replied, final Consumer<CommandReply> reply,
+            final CommandReply event) {
+        if (replied.compareAndSet(false, true)) {
+            reply.accept(event);
+        }
+    }
+
+    private static CommandReply internal(final CommandEnvelope envelope) {
+        return reject(envelope, "INTERNAL", "command execution failed");
+    }
+
+    private static CommandReply reject(final CommandEnvelope envelope, final String code, final String message) {
+        return new CommandReply.Reject(envelope.routeId(), code, message, List.of());
+    }
+
+    @Override
+    public void close() {
+        try {
+            server.close();
+        } catch (final Exception ignored) {
+            // best-effort
+        }
+    }
+}

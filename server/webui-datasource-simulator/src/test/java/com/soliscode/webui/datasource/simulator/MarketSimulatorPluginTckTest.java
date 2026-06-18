@@ -1,8 +1,12 @@
 package com.soliscode.webui.datasource.simulator;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
+import java.util.UUID;
 
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.datasource.spi.CommandRequest;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.tck.AbstractDataSourcePluginTck;
@@ -13,6 +17,11 @@ class MarketSimulatorPluginTckTest extends AbstractDataSourcePluginTck {
     @Override
     protected DataSourcePlugin createPlugin() {
         return new MarketSimulatorPlugin();
+    }
+
+    @Override
+    protected CommandRequest commandRequest() {
+        return new CommandRequest("sim.ping", UUID.randomUUID(), FieldMap.empty(), Map.of(), Duration.ofSeconds(5));
     }
 
     @Override

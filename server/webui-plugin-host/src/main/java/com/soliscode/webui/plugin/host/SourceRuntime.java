@@ -7,6 +7,7 @@ import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 
@@ -190,6 +191,11 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         // plugin-SPI call under the supervisor monitor). Fencing is the correctness guard, not the close.
         fenceAndDrop();
         active = null;
+    }
+
+    /** The currently-active plugin instance, if one is running (used by the command bridge to dispatch). */
+    public synchronized Optional<DataSourcePlugin> activePlugin() {
+        return Optional.ofNullable(active);
     }
 
     /** Close open subscriptions and deregister snapshot providers. Idempotent. */

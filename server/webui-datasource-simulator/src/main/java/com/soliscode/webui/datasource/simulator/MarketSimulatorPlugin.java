@@ -13,6 +13,8 @@ import java.util.concurrent.atomic.AtomicReference;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Capability;
+import com.soliscode.webui.datasource.spi.CommandCallback;
+import com.soliscode.webui.datasource.spi.CommandRequest;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
@@ -62,7 +64,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     @Override
     public PluginDescriptor descriptor() {
         return new PluginDescriptor("soliscode.market-simulator",
-                Version.of(0, 1, 0), Version.of(0, 1, 0), Set.of(Capability.SUBSCRIBE));
+                Version.of(0, 1, 0), Version.of(0, 1, 0), Set.of(Capability.SUBSCRIBE, Capability.COMMAND));
     }
 
     @Override
@@ -92,6 +94,20 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     @Override
     public HealthStatus health() {
         return health.get();
+    }
+
+    /**
+     * Execute a command (COMMAND capability). The simulator has no external system to mutate, so it
+     * acknowledges and returns a deterministic success echoing the command id — enough to exercise the
+     * full COMMAND lifecycle end-to-end (ack → result).
+     */
+    @Override
+    public void execute(final CommandRequest request, final CommandCallback callback) {
+        callback.ack();
+        callback.result(FieldMap.builder()
+                .string("status", "ok")
+                .string("commandId", request.commandId())
+                .build());
     }
 
     @Override

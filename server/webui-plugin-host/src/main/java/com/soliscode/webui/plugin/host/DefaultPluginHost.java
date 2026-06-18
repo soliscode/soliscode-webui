@@ -7,12 +7,14 @@ import java.util.Collection;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Supplier;
 
 import com.soliscode.webui.datasource.spi.Capability;
+import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
@@ -200,6 +202,15 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     @Override
     public Collection<SourceStatus> status() {
         return sources.values().stream().map(SourceController::status).toList();
+    }
+
+    /**
+     * The currently-active plugin instance for a source, if it is running and elected (used by the command
+     * bridge to dispatch a routed command). Empty if the source is unknown, restarting, or not the leader.
+     */
+    public Optional<DataSourcePlugin> activePlugin(final String sourceId) {
+        final SourceController controller = sources.get(sourceId);
+        return controller == null ? Optional.empty() : controller.runtime().activePlugin();
     }
 
     /** Stop every source (closing its scheduler) and the demand loop. The injected transport is the caller's. */
