@@ -1,16 +1,29 @@
 package com.soliscode.webui.datasource.spi.tck;
 
+import java.util.HashSet;
+import java.util.Iterator;
+import java.util.List;
 import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.TimeUnit;
 
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Capability;
+import com.soliscode.webui.datasource.spi.CommandRequest;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
+import com.soliscode.webui.datasource.spi.QueryCursor;
+import com.soliscode.webui.datasource.spi.QuerySpec;
+import com.soliscode.webui.datasource.spi.SnapshotRequest;
+import com.soliscode.webui.datasource.spi.SnapshotResult;
 import com.soliscode.webui.datasource.spi.Subscription;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
@@ -43,6 +56,21 @@ public abstract class AbstractDataSourcePluginTck {
 
     /** A table the plugin can serve (used only when SUBSCRIBE is declared). */
     protected abstract TableSpec table();
+
+    /** Override to {@code true} when the plugin implements {@code snapshot()} (runs the snapshot suite). */
+    protected boolean providesSnapshot() {
+        return false;
+    }
+
+    /** A runnable query for the QUERY suite; return {@code null} (default) to skip it. */
+    protected QuerySpec querySpec() {
+        return null;
+    }
+
+    /** A runnable command for the COMMAND suite; return {@code null} (default) to skip it. */
+    protected CommandRequest commandRequest() {
+        return null;
+    }
 
     @BeforeEach
     void initPlugin() {
@@ -155,5 +183,110 @@ public abstract class AbstractDataSourcePluginTck {
         } finally {
             subscription.close();
         }
+    }
+
+    // --- snapshot (SUBSCRIBE companion) ---------------------------------------------------------------
+
+    @Test
+    void snapshotRowsAreWellFormed() {
+        assumeTrue(plugin.descriptor().supports(Capability.SUBSCRIBE) && providesSnapshot(), "no snapshot");
+        plugin.init(context);
+        plugin.start();
+        final Set<RecordKey> keys = new HashSet<>();
+        try (SnapshotResult snapshot = plugin.snapshot(table(), SnapshotRequest.of(10_000))) {
+            final Iterator<Map.Entry<RecordKey, FieldMap>> rows = snapshot.rows();
+            while (rows.hasNext()) {
+                final Map.Entry<RecordKey, FieldMap> row = rows.next();
+                assertNotNull(row.getKey(), "snapshot row key");
+                assertNotNull(row.getValue(), "snapshot rows are full rows, never null");
+                for (final String keyColumn : table().keyColumns()) {
+                    assertNotNull(row.getValue().get(keyColumn),
+                            "snapshot row is missing key column '" + keyColumn + "' for " + row.getKey());
+                }
+                assertTrue(keys.add(row.getKey()), "at most one snapshot row per key: " + row.getKey());
+            }
+            snapshot.close();   // close is idempotent (try-with-resources closes again)
+        }
+    }
+
+    /**
+     * A snapshot taken after the plugin has streamed data is non-empty. This is the generic, non-flaky
+     * liveness check; strict read-your-own-emits reconciliation (capture high-water, mutate the source
+     * under controlled conditions, replay deltas above the water mark) belongs in each plugin's
+     * Testcontainers suite, where the test owns the backend and can quiesce it.
+     */
+    @Test
+    void snapshotIsNonEmptyAfterDeliveries() throws InterruptedException {
+        assumeTrue(plugin.descriptor().supports(Capability.SUBSCRIBE) && providesSnapshot(), "no snapshot");
+        plugin.init(context);
+        plugin.start();
+        final RecordingListener listener = new RecordingListener();
+        final Subscription subscription = plugin.subscribe(table(), listener);
+        try {
+            assertTrue(listener.awaitTotal(5, 5_000), "expected deliveries before snapshot");
+        } finally {
+            subscription.close();
+        }
+        int rowCount = 0;
+        try (SnapshotResult snapshot = plugin.snapshot(table(), SnapshotRequest.of(10_000))) {
+            final Iterator<Map.Entry<RecordKey, FieldMap>> rows = snapshot.rows();
+            while (rows.hasNext()) {
+                rows.next();
+                rowCount++;
+            }
+        }
+        assertTrue(rowCount > 0, "a snapshot taken after deliveries must reflect the source's state");
+    }
+
+    // --- QUERY ---------------------------------------------------------------------------------------
+
+    @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)   // a non-terminating cursor fails here, not via a page-count guess
+    void queryPagesThenStaysExhausted() {
+        final QuerySpec spec = querySpec();
+        assumeTrue(plugin.descriptor().supports(Capability.QUERY) && spec != null, "no QUERY");
+        plugin.init(context);
+        plugin.start();
+        try (QueryCursor cursor = plugin.query(spec)) {
+            assertNotNull(cursor.schema(), "query cursor schema");
+            List<FieldMap> page = cursor.nextPage();
+            while (!page.isEmpty()) {
+                assertTrue(page.size() <= spec.pageSize(), "a page must not exceed the page size");
+                page = cursor.nextPage();   // an exhausted cursor returns empty, ending the loop
+            }
+            assertTrue(cursor.nextPage().isEmpty(), "an exhausted cursor stays empty");
+            cursor.close();   // idempotent with try-with-resources
+        }
+    }
+
+    @Test
+    void queryCancelEndsPaging() {
+        final QuerySpec spec = querySpec();
+        assumeTrue(plugin.descriptor().supports(Capability.QUERY) && spec != null, "no QUERY");
+        plugin.init(context);
+        plugin.start();
+        try (QueryCursor cursor = plugin.query(spec)) {
+            cursor.cancel();
+            cursor.cancel();   // idempotent
+            assertTrue(cursor.nextPage().isEmpty(), "a cancelled cursor yields no further rows");
+        }
+    }
+
+    // --- COMMAND -------------------------------------------------------------------------------------
+
+    @Test
+    void executeMakesExactlyOneTerminalCall() throws InterruptedException {
+        final CommandRequest command = commandRequest();
+        assumeTrue(plugin.descriptor().supports(Capability.COMMAND) && command != null, "no COMMAND");
+        plugin.init(context);
+        plugin.start();
+        final TckCommandCallback callback = new TckCommandCallback();
+        plugin.execute(command, callback);
+        assertTrue(callback.awaitTerminal(command.timeout().toMillis() + 2_000, TimeUnit.MILLISECONDS),
+                "execute must reach a terminal (result|reject) within its deadline");
+        // grace window (latch-based, no sleep) so a late duplicate ack / second terminal is still observed
+        assertTrue(callback.awaitNoViolation(200, TimeUnit.MILLISECONDS),
+                "no duplicate ack / multiple terminal calls");
+        assertEquals(1, callback.terminalCalls(), "exactly one terminal call");
     }
 }
