@@ -37,4 +37,32 @@ public interface DataSourcePlugin {
         throw new UnsupportedOperationException(
                 "SUBSCRIBE not supported by plugin " + descriptor().pluginId());
     }
+
+    /**
+     * Capability {@link Capability#SUBSCRIBE}: a point-in-time snapshot of {@code table} consistent with
+     * what this plugin has already streamed (see {@link SnapshotResult}). A SUBSCRIBE plugin should
+     * implement this so the host can seed late subscribers directly; if it does not, the host falls back
+     * to its own snapshot cache of the live stream (plugin-host.md).
+     */
+    default SnapshotResult snapshot(final TableSpec table, final SnapshotRequest request) {
+        throw new UnsupportedOperationException(
+                "snapshot not supported by plugin " + descriptor().pluginId());
+    }
+
+    /**
+     * Capability {@link Capability#QUERY}: run a paged, on-demand query, returning a {@link QueryCursor}.
+     */
+    default QueryCursor query(final QuerySpec spec) {
+        throw new UnsupportedOperationException(
+                "QUERY not supported by plugin " + descriptor().pluginId());
+    }
+
+    /**
+     * Capability {@link Capability#COMMAND}: execute a command, replying through {@code callback}
+     * exactly once (terminal) per its contract.
+     */
+    default void execute(final CommandRequest command, final CommandCallback callback) {
+        throw new UnsupportedOperationException(
+                "COMMAND not supported by plugin " + descriptor().pluginId());
+    }
 }

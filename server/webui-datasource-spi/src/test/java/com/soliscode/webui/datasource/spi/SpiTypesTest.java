@@ -1,11 +1,14 @@
 package com.soliscode.webui.datasource.spi;
 
+import java.time.Duration;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.UUID;
 
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.datasource.spi.support.MapConfig;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -84,5 +87,12 @@ class SpiTypesTest {
         };
         assertThrows(UnsupportedOperationException.class,
                 () -> minimal.subscribe(TableSpec.of("t", List.of("k")), null));
+        assertThrows(UnsupportedOperationException.class,
+                () -> minimal.snapshot(TableSpec.of("t", List.of("k")), SnapshotRequest.of(10)));
+        assertThrows(UnsupportedOperationException.class,
+                () -> minimal.query(new QuerySpec("q", FieldMap.empty(), 50)));
+        assertThrows(UnsupportedOperationException.class,
+                () -> minimal.execute(new CommandRequest("c", UUID.randomUUID(),
+                        FieldMap.empty(), Map.of(), Duration.ofSeconds(1)), null));
     }
 }
