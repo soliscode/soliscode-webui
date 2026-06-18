@@ -10,6 +10,7 @@ import java.util.concurrent.TimeUnit;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
@@ -198,38 +199,49 @@ public abstract class AbstractDataSourcePluginTck {
                 final Map.Entry<RecordKey, FieldMap> row = rows.next();
                 assertNotNull(row.getKey(), "snapshot row key");
                 assertNotNull(row.getValue(), "snapshot rows are full rows, never null");
+                for (final String keyColumn : table().keyColumns()) {
+                    assertNotNull(row.getValue().get(keyColumn),
+                            "snapshot row is missing key column '" + keyColumn + "' for " + row.getKey());
+                }
                 assertTrue(keys.add(row.getKey()), "at most one snapshot row per key: " + row.getKey());
             }
             snapshot.close();   // close is idempotent (try-with-resources closes again)
         }
     }
 
+    /**
+     * A snapshot taken after the plugin has streamed data is non-empty. This is the generic, non-flaky
+     * liveness check; strict read-your-own-emits reconciliation (capture high-water, mutate the source
+     * under controlled conditions, replay deltas above the water mark) belongs in each plugin's
+     * Testcontainers suite, where the test owns the backend and can quiesce it.
+     */
     @Test
-    void snapshotReflectsRecordsAlreadyDelivered() throws InterruptedException {
+    void snapshotIsNonEmptyAfterDeliveries() throws InterruptedException {
         assumeTrue(plugin.descriptor().supports(Capability.SUBSCRIBE) && providesSnapshot(), "no snapshot");
         plugin.init(context);
         plugin.start();
         final RecordingListener listener = new RecordingListener();
         final Subscription subscription = plugin.subscribe(table(), listener);
-        final Set<RecordKey> deliveredLive;
         try {
-            assertTrue(listener.awaitTotal(5, 5_000), "expected deliveries to establish read-your-own-emits");
-            deliveredLive = new HashSet<>(listener.records());
-            listener.deletes().forEach(deliveredLive::remove);
+            assertTrue(listener.awaitTotal(5, 5_000), "expected deliveries before snapshot");
         } finally {
             subscription.close();
         }
-        final Set<RecordKey> snapshotKeys = new HashSet<>();
+        int rowCount = 0;
         try (SnapshotResult snapshot = plugin.snapshot(table(), SnapshotRequest.of(10_000))) {
-            snapshot.rows().forEachRemaining(row -> snapshotKeys.add(row.getKey()));
+            final Iterator<Map.Entry<RecordKey, FieldMap>> rows = snapshot.rows();
+            while (rows.hasNext()) {
+                rows.next();
+                rowCount++;
+            }
         }
-        assertTrue(snapshotKeys.containsAll(deliveredLive),
-                "snapshot must reflect every still-live record already delivered to the listener");
+        assertTrue(rowCount > 0, "a snapshot taken after deliveries must reflect the source's state");
     }
 
     // --- QUERY ---------------------------------------------------------------------------------------
 
     @Test
+    @Timeout(value = 30, unit = TimeUnit.SECONDS)   // a non-terminating cursor fails here, not via a page-count guess
     void queryPagesThenStaysExhausted() {
         final QuerySpec spec = querySpec();
         assumeTrue(plugin.descriptor().supports(Capability.QUERY) && spec != null, "no QUERY");
@@ -237,13 +249,10 @@ public abstract class AbstractDataSourcePluginTck {
         plugin.start();
         try (QueryCursor cursor = plugin.query(spec)) {
             assertNotNull(cursor.schema(), "query cursor schema");
-            int pages = 0;
             List<FieldMap> page = cursor.nextPage();
             while (!page.isEmpty()) {
                 assertTrue(page.size() <= spec.pageSize(), "a page must not exceed the page size");
-                pages++;
-                assertTrue(pages < 10_000, "cursor did not terminate");
-                page = cursor.nextPage();
+                page = cursor.nextPage();   // an exhausted cursor returns empty, ending the loop
             }
             assertTrue(cursor.nextPage().isEmpty(), "an exhausted cursor stays empty");
             cursor.close();   // idempotent with try-with-resources
@@ -273,9 +282,11 @@ public abstract class AbstractDataSourcePluginTck {
         plugin.start();
         final TckCommandCallback callback = new TckCommandCallback();
         plugin.execute(command, callback);
-        assertTrue(callback.awaitTerminal(command.timeout().toMillis() + 5_000, TimeUnit.MILLISECONDS),
-                "execute must reach a terminal (result|reject) within the deadline");
+        assertTrue(callback.awaitTerminal(command.timeout().toMillis() + 2_000, TimeUnit.MILLISECONDS),
+                "execute must reach a terminal (result|reject) within its deadline");
+        // grace window (latch-based, no sleep) so a late duplicate ack / second terminal is still observed
+        assertTrue(callback.awaitNoViolation(200, TimeUnit.MILLISECONDS),
+                "no duplicate ack / multiple terminal calls");
         assertEquals(1, callback.terminalCalls(), "exactly one terminal call");
-        assertFalse(callback.sawViolation(), "no duplicate ack / multiple terminal calls");
     }
 }

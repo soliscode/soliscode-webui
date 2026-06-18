@@ -127,9 +127,9 @@ public final class FakeFullPlugin implements DataSourcePlugin {
         for (int i = 0; i < 7; i++) {
             all.add(FieldMap.builder().string("symbol", "Q" + i).int64("v", i).build());
         }
+        final AtomicBoolean cancelled = new AtomicBoolean();   // cancel()/close() may run on any thread
         return new QueryCursor() {
             private int pos;
-            private boolean cancelled;
 
             @Override
             public TableSchema schema() {
@@ -138,7 +138,7 @@ public final class FakeFullPlugin implements DataSourcePlugin {
 
             @Override
             public List<FieldMap> nextPage() {
-                if (cancelled || pos >= all.size()) {
+                if (cancelled.get() || pos >= all.size()) {
                     return List.of();
                 }
                 final int end = Math.min(pos + spec.pageSize(), all.size());
@@ -149,7 +149,7 @@ public final class FakeFullPlugin implements DataSourcePlugin {
 
             @Override
             public void cancel() {
-                cancelled = true;
+                cancelled.set(true);
             }
 
             @Override

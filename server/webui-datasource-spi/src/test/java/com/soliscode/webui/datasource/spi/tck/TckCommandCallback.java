@@ -17,6 +17,7 @@ import com.soliscode.webui.datasource.spi.FieldError;
 final class TckCommandCallback implements CommandCallback {
 
     private final CountDownLatch terminal = new CountDownLatch(1);
+    private final CountDownLatch violationLatch = new CountDownLatch(1);
     private final AtomicInteger acks = new AtomicInteger();
     private final AtomicInteger terminals = new AtomicInteger();
     private volatile boolean violation;
@@ -24,7 +25,7 @@ final class TckCommandCallback implements CommandCallback {
     @Override
     public void ack() {
         if (terminals.get() > 0 || acks.incrementAndGet() > 1) {
-            violation = true;   // ack after terminal, or a second ack
+            flagViolation();   // ack after terminal, or a second ack
         }
     }
 
@@ -40,13 +41,23 @@ final class TckCommandCallback implements CommandCallback {
 
     private void recordTerminal() {
         if (terminals.incrementAndGet() > 1) {
-            violation = true;   // more than one terminal call
+            flagViolation();   // more than one terminal call
         }
         terminal.countDown();
     }
 
+    private void flagViolation() {
+        violation = true;
+        violationLatch.countDown();
+    }
+
     boolean awaitTerminal(final long timeout, final TimeUnit unit) throws InterruptedException {
         return terminal.await(timeout, unit);
+    }
+
+    /** Wait up to the window for a (possibly late/async) violation; returns true if none was seen. */
+    boolean awaitNoViolation(final long timeout, final TimeUnit unit) throws InterruptedException {
+        return !violationLatch.await(timeout, unit);
     }
 
     int terminalCalls() {
