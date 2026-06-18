@@ -11,6 +11,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
@@ -46,6 +47,8 @@ public final class MarketDataBackend {
 
     private static final String SOURCE_ID = TABLE_REF + "-sim";
     private static final String UI_SERVER_ID = "monolith-ui";
+    /** The bundled dev-harness application id (doc 07); its commands compile into the command catalog. */
+    private static final String APP_ID = "dev-harness";
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataBackend.class);
 
@@ -63,6 +66,7 @@ public final class MarketDataBackend {
 
     private InProcTransport transport;
     private DefaultPluginHost host;
+    private CommandService commandService;
     private DemandPublisher demandPublisher;
     private RecordSubscription recordSubscription;
 
@@ -110,8 +114,28 @@ public final class MarketDataBackend {
                 Map.of("instrumentCount", "10000", "ticksPerSecond", "50", "updatesPerTick", "100"),
                 List.of(TableSpec.of(TABLE_REF, List.of("symbol")))));
 
+        // Command path: the router (UI-server side) + the plugin-host command bridge (adapter side) over the
+        // same in-proc bus. The catalog is compiled from the active metadata (the bundled dev-harness defines
+        // no commands yet, so it is empty today); re-activation on metadata hot-swap + the SWP COMMAND-frame
+        // receive binding are the tracked follow-up.
+        commandService = new CommandService(transport, host::activePlugin, commandCatalog());
+
         instance = this;
         log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
+    }
+
+    /** The monolith's command service (router + adapter bridge), or null before startup. */
+    public CommandService commandService() {
+        return commandService;
+    }
+
+    /** Compile the command catalog from the active metadata, or empty if metadata is not yet published. */
+    private static CommandCatalog commandCatalog() {
+        final MetadataService metadata = MetadataService.instance();
+        if (metadata == null) {
+            return CommandCatalog.EMPTY;
+        }
+        return metadata.active(APP_ID).map(CommandCatalog::compile).orElse(CommandCatalog.EMPTY);
     }
 
     /** The running backend, or null before startup (used by container-instantiated endpoints). */
@@ -122,6 +146,9 @@ public final class MarketDataBackend {
     @PreDestroy
     public void stop() {
         instance = null;
+        if (commandService != null) {
+            commandService.close();
+        }
         if (demandPublisher != null) {
             demandPublisher.close();
         }

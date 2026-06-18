@@ -4,6 +4,7 @@ import java.lang.System.Logger.Level;
 import java.time.Duration;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
 
@@ -28,13 +29,19 @@ public final class SystemDeadlineScheduler implements DeadlineScheduler, AutoClo
 
     @Override
     public Cancellable schedule(final Runnable task, final Duration delay) {
-        final Future<?> future = timer.schedule(() -> {
-            try {
-                task.run();
-            } catch (final RuntimeException e) {
-                LOG.log(Level.WARNING, () -> "command deadline task threw; contained: " + e.getMessage());
-            }
-        }, delay.toNanos(), TimeUnit.NANOSECONDS);
+        final Future<?> future;
+        try {
+            future = timer.schedule(() -> {
+                try {
+                    task.run();
+                } catch (final RuntimeException e) {
+                    LOG.log(Level.WARNING, () -> "command deadline task threw; contained: " + e.getMessage());
+                }
+            }, delay.toNanos(), TimeUnit.NANOSECONDS);
+        } catch (final RejectedExecutionException shuttingDown) {
+            // close() races a terminal's eviction/deadline scheduling — nothing to run or cancel
+            return () -> { };
+        }
         return () -> future.cancel(false);
     }
 
