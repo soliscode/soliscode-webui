@@ -1,0 +1,131 @@
+package com.soliscode.webui.view.vtable;
+
+import java.math.BigDecimal;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.FieldType;
+import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.RecordKey;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+
+/** Builds operator pipelines from typed virtual-table specs: position-summary, type conversion, errors. */
+class VirtualTablePipelineFactoryTest {
+
+    private final Map<RecordKey, FieldMap> output = new LinkedHashMap<>();
+    private final OperatorSink sink = delta -> OperatorTestSupport.apply(output, delta);
+
+    @Test
+    void buildsAndRunsThePositionSummary() {
+        final VirtualTableSpec spec = new VirtualTableSpec("position-summary", "positions", List.of(
+                new StageSpec.Filter("qty != 0"),
+                new StageSpec.Join("quotes", List.of(new JoinOn("symbol", "symbol")), Map.of("last", "last")),
+                new StageSpec.Derive(List.of(
+                        new StageSpec.Derive.Column("mktValue", FieldType.DECIMAL, "double(qty) * last"))),
+                new StageSpec.Aggregate(List.of("account", "symbol"), List.of(
+                        AggregateSpec.of("qty", AggregateFn.SUM, "qty", AggregateType.LONG),
+                        AggregateSpec.of("mktValue", AggregateFn.SUM, "mktValue", AggregateType.DECIMAL)))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of(
+                "positions", Map.of("account", FieldType.STRING, "symbol", FieldType.STRING, "qty", FieldType.INT64),
+                "quotes", Map.of("symbol", FieldType.STRING, "last", FieldType.FLOAT64));
+
+        final OperatorPipeline pipeline = VirtualTablePipelineFactory.build(spec, schemas, sink);
+        pipeline.apply("quotes", quote("X", 100.0));
+        pipeline.apply("positions", position("p1", "A", "X", 10));
+        pipeline.apply("positions", position("p2", "A", "X", 5));
+        pipeline.apply("positions", position("p3", "A", "Y", 0));   // filtered out
+
+        assertEquals(1, output.size());
+        final FieldMap group = output.values().iterator().next();
+        assertEquals("A", group.getString("account"));
+        assertEquals("X", group.getString("symbol"));
+        assertEquals(15L, group.getLong("qty"));
+        assertEquals(0, new BigDecimal("1500").compareTo(group.getDecimal("mktValue")), "10*100 + 5*100");
+    }
+
+    @Test
+    void convertsDerivedResultsToEachDeclaredCarrierType() {
+        final VirtualTableSpec spec = new VirtualTableSpec("derived", "t", List.of(new StageSpec.Derive(List.of(
+                new StageSpec.Derive.Column("i2", FieldType.INT64, "a * 2"),
+                new StageSpec.Derive.Column("f2", FieldType.FLOAT64, "f * 2.0"),
+                new StageSpec.Derive.Column("su", FieldType.STRING, "s + '!'"),
+                new StageSpec.Derive.Column("bn", FieldType.BOOL, "!b"),
+                new StageSpec.Derive.Column("dFromLong", FieldType.DECIMAL, "a"),
+                new StageSpec.Derive.Column("dFromDouble", FieldType.DECIMAL, "d * 2.0")))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of("t", Map.of(
+                "a", FieldType.INT64, "f", FieldType.FLOAT64, "s", FieldType.STRING,
+                "b", FieldType.BOOL, "d", FieldType.DECIMAL));
+
+        VirtualTablePipelineFactory.build(spec, schemas, sink).apply("t",
+                new RecordDelta.Upsert(RecordKey.of("r1"), FieldMap.builder()
+                        .int64("a", 3).float64("f", 1.5).string("s", "x").bool("b", false)
+                        .decimal("d", new BigDecimal("2.00")).build()));
+
+        final FieldMap row = output.get(RecordKey.of("r1"));
+        assertEquals(6L, row.getLong("i2"));
+        assertEquals(3.0, row.getDouble("f2"));
+        assertEquals("x!", row.getString("su"));
+        assertEquals(true, row.getBool("bn"));
+        assertEquals(0, new BigDecimal("3").compareTo(row.getDecimal("dFromLong")));
+        assertEquals(0, new BigDecimal("4").compareTo(row.getDecimal("dFromDouble")));
+    }
+
+    @Test
+    void aggregateOutputSchemaUsesEachDeclaredCarrier() {
+        // Exercises the LONG/DOUBLE/DECIMAL carrier mapping for the aggregate output schema.
+        final VirtualTableSpec spec = new VirtualTableSpec("agg", "t", List.of(new StageSpec.Aggregate(
+                List.of("g"), List.of(
+                        AggregateSpec.count("n"),
+                        AggregateSpec.of("avg", AggregateFn.AVG, "v", AggregateType.DOUBLE),
+                        AggregateSpec.of("sum", AggregateFn.SUM, "v", AggregateType.DECIMAL)))));
+        final Map<String, Map<String, FieldType>> schemas =
+                Map.of("t", Map.of("g", FieldType.STRING, "v", FieldType.INT64));
+        // Building must succeed (carrier mapping covers all three aggregate types).
+        VirtualTablePipelineFactory.build(spec, schemas, sink);
+    }
+
+    @Test
+    void rejectsADerivedTypeThatCannotBeConverted() {
+        final VirtualTableSpec spec = new VirtualTableSpec("bad", "t", List.of(new StageSpec.Derive(List.of(
+                new StageSpec.Derive.Column("ts", FieldType.TIMESTAMP, "a")))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of("t", Map.of("a", FieldType.INT64));
+        final OperatorPipeline pipeline = VirtualTablePipelineFactory.build(spec, schemas, sink);
+        assertThrows(RuntimeException.class, () -> pipeline.apply("t",
+                new RecordDelta.Upsert(RecordKey.of("r1"), FieldMap.builder().int64("a", 1).build())));
+    }
+
+    @Test
+    void rejectsAMissingTableSchema() {
+        final VirtualTableSpec spec =
+                new VirtualTableSpec("x", "missing", List.of(new StageSpec.Filter("true")));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, Map.of(), sink));
+    }
+
+    @Test
+    void rejectsAMissingJoinColumn() {
+        final VirtualTableSpec spec = new VirtualTableSpec("x", "t", List.of(
+                new StageSpec.Join("ref", List.of(new JoinOn("k", "k")), Map.of("v", "nope"))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of(
+                "t", Map.of("k", FieldType.STRING), "ref", Map.of("k", FieldType.STRING));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
+    }
+
+    private static RecordDelta quote(final String symbol, final double last) {
+        return new RecordDelta.Upsert(RecordKey.of(symbol),
+                FieldMap.builder().string("symbol", symbol).float64("last", last).build());
+    }
+
+    private static RecordDelta position(final String key, final String account, final String symbol,
+            final long qty) {
+        return new RecordDelta.Upsert(RecordKey.of(key),
+                FieldMap.builder().string("account", account).string("symbol", symbol).int64("qty", qty).build());
+    }
+}
