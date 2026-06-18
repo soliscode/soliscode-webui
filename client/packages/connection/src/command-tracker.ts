@@ -82,6 +82,7 @@ export class CommandTracker {
   private readonly handles = new Map<number, TrackedCommand>();
   private readonly stopListening: () => void;
   private nextCorrelation = 1;
+  private closed = false;
 
   constructor(private readonly connection: CommandTransport) {
     this.stopListening = connection.onCommandEvent((event) => {
@@ -94,6 +95,9 @@ export class CommandTracker {
     params: Record<string, CommandValue>,
     options: CommandSubmitOptions
   ): CommandHandle {
+    if (this.closed) {
+      throw new Error('CommandTracker is closed');
+    }
     const correlation = this.nextCorrelation;
     this.nextCorrelation += 1; // monotonic ⇒ no two in-flight commands ever share a correlation
     const handle = new TrackedCommand(correlation);
@@ -149,13 +153,19 @@ export class CommandTracker {
     handle.set(state);
   }
 
-  /** Stop tracking and clear all timers (e.g. on window teardown). */
+  /**
+   * Stop tracking (e.g. on window teardown): settle every in-flight command as an unknown outcome so
+   * awaiters of {@code settled} don't hang, release its worker route, and reject later submissions.
+   */
   close(): void {
+    this.closed = true;
     this.stopListening();
-    for (const handle of this.handles.values()) {
+    for (const handle of [...this.handles.values()]) {
       if (handle.timer !== undefined) {
         clearTimeout(handle.timer);
       }
+      this.connection.releaseCommand(handle.correlation);
+      handle.set({ phase: 'timeout', reason: 'disconnected' });
     }
     this.handles.clear();
   }

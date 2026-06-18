@@ -133,13 +133,16 @@ describe('CommandTracker', () => {
     connection.emit({ kind: 'commandResult', correlation: 999, payload: {} }); // unknown ⇒ no throw
   });
 
-  it('close stops tracking and clears pending timers', () => {
+  it('close settles in-flight commands as disconnected, releases routes, and rejects later submits', async () => {
     const connection = new FakeConnection();
     const commandTracker = tracker(connection);
     const handle = commandTracker.submit('cmd.ping', {}, { timeoutMs: 2000 });
     commandTracker.close();
-    vi.advanceTimersByTime(60_000);
-    expect(handle.state().phase).toBe('sent'); // no backstop fired after close
-    expect(connection.released).toEqual([]);
+
+    expect(await handle.settled).toEqual({ phase: 'timeout', reason: 'disconnected' });
+    expect(connection.released).toEqual([1]);
+    vi.advanceTimersByTime(60_000); // the backstop timer was cleared — no further state change
+    expect(handle.state()).toEqual({ phase: 'timeout', reason: 'disconnected' });
+    expect(() => commandTracker.submit('cmd.ping', {}, { timeoutMs: 2000 })).toThrow();
   });
 });
