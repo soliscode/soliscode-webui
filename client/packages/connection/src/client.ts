@@ -117,7 +117,12 @@ export interface ConnectionClient {
    * {@link onCommandEvent}. {@link releaseCommand} drops the worker route when the caller's deadline
    * fires (a late server reply is then ignored). The connection never retries a command.
    */
-  submitCommand(correlation: number, commandId: string, params: Record<string, CommandValue>): void;
+  submitCommand(
+    correlation: number,
+    commandId: string,
+    params: Record<string, CommandValue>,
+    timeoutMs?: number
+  ): void;
   onCommandEvent(cb: (event: CommandMessage) => void): () => void;
   releaseCommand(correlation: number): void;
 }
@@ -464,8 +469,8 @@ export function createConnectionClient(
     },
     workspaces,
     subscribe,
-    submitCommand(correlation, commandId, params) {
-      send({ type: 'command', correlation, commandId, params });
+    submitCommand(correlation, commandId, params, timeoutMs) {
+      send({ type: 'command', correlation, commandId, params, timeoutMs });
     },
     onCommandEvent(cb) {
       commandListeners.add(cb);

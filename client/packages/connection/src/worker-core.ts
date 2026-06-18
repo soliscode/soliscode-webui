@@ -83,10 +83,11 @@ const METADATA_REPLY_TIMEOUT_MS = 20_000;
 /** Drop a WS routing entry if no WS_RESULT arrives in this long (bounds the worker-side map). */
 const WS_REPLY_TIMEOUT_MS = 20_000;
 /**
- * Memory-safety backstop for a command route: dropped if neither a terminal nor a {@code commandRelease}
- * ever arrives. This is NOT the user-visible timeout (the tracker owns that, far shorter) — just a bound.
+ * Margin added beyond a command's own deadline before the worker drops its route as a memory-safety
+ * backstop (used only if neither a terminal nor a {@code commandRelease} arrives). The user-visible
+ * timeout is the tracker's; this must always exceed it, so it is derived from the command's timeoutMs.
  */
-const COMMAND_ROUTE_TTL_MS = 120_000;
+const COMMAND_ROUTE_GRACE_MS = 30_000;
 
 /** Encode a typed {@link CommandValue} to its SWP {@link FieldValue} oneof (exact: decimal/int64 safe). */
 function encodeCommandValue(value: CommandValue): FieldValue {
@@ -194,7 +195,7 @@ export function runConnectionWorker(
   // the ACK). The tracker owns the user-facing timeout and sends 'commandRelease' when it fires; a TTL
   // backstop bounds the map if neither a terminal nor a release ever arrives.
   const commandPorts = new Map<string, { port: MessagePort; correlation: number }>();
-  let commandSeq = 0;
+  let commandSeq = 0n;
   const pending: Array<{ port: MessagePort; request: PortRequest }> = [];
   let socket: WebSocket | undefined;
   let status: ConnStatus = { state: 'disconnected' };
@@ -747,11 +748,16 @@ export function runConnectionWorker(
         break;
       }
       case 'command': {
-        const wire = (++commandSeq).toString();
-        commandPorts.set(wire, { port, correlation: request.correlation });
+        commandSeq += 1n; // bigint end-to-end — no precision loss before the string key
+        const wireCorr = commandSeq;
+        const wireKey = wireCorr.toString();
+        commandPorts.set(wireKey, { port, correlation: request.correlation });
+        // Backstop the route beyond the command's own deadline (the tracker's release normally frees it
+        // first); if no timeoutMs was supplied, fall back to the grace alone.
+        const routeTtlMs = (request.timeoutMs ?? 0) + COMMAND_ROUTE_GRACE_MS;
         setTimeout(() => {
-          commandPorts.delete(wire); // memory backstop (not the user timeout — the tracker owns that)
-        }, COMMAND_ROUTE_TTL_MS);
+          commandPorts.delete(wireKey);
+        }, routeTtlMs);
         const params: Record<string, FieldValue> = {};
         for (const [key, value] of Object.entries(request.params)) {
           params[key] = encodeCommandValue(value);
@@ -759,7 +765,7 @@ export function runConnectionWorker(
         sendFrameCorr(
           MsgType.COMMAND,
           0,
-          BigInt(wire),
+          wireCorr,
           create(CommandSchema, { commandId: request.commandId, params })
         );
         break;

@@ -89,7 +89,14 @@ export type PortRequest =
   // Submit a command; the worker routes ACK + the single terminal back by `correlation`. The semantic
   // timeout lives in the tracker — `commandRelease` drops the worker route when that deadline fires so a
   // late server reply is ignored (and the worker map never lingers). Commands never auto-retry.
-  | { type: 'command'; correlation: number; commandId: string; params: Record<string, CommandValue> }
+  | {
+      type: 'command';
+      correlation: number;
+      commandId: string;
+      params: Record<string, CommandValue>;
+      /** The command's metadata deadline; the worker's route-cleanup backstop is set beyond it. */
+      timeoutMs?: number;
+    }
   | { type: 'commandRelease'; correlation: number }
   | {
       type: 'wsRequest';
