@@ -70,6 +70,26 @@ class OperatorPipelineTest {
         assertEquals(15L, group.getLong("qty"), "quantity is unchanged by a price move");
     }
 
+    @Test
+    void deliversASharedRightTableToEveryJoinThatUsesIt() {
+        // Two joins look up the same "ref" table (selecting different columns); a ref delta must reach both.
+        final JoinOperator joinA = new JoinOperator(List.of(new JoinOn("k", "k")), Map.of("a", "a"));
+        final JoinOperator joinB = new JoinOperator(List.of(new JoinOn("k", "k")), Map.of("b", "b"));
+        final OperatorPipeline pipeline = new OperatorPipeline("main",
+                List.of(new PipelineStage.Join(joinA, "ref"), new PipelineStage.Join(joinB, "ref")),
+                delta -> OperatorTestSupport.apply(output, delta));
+        assertEquals(Set.of("main", "ref"), pipeline.inputTables());
+
+        pipeline.apply("ref", new RecordDelta.Upsert(RecordKey.of("k1"),
+                FieldMap.builder().string("k", "k1").int64("a", 1).int64("b", 2).build()));
+        pipeline.apply("main", new RecordDelta.Upsert(RecordKey.of("m1"),
+                FieldMap.builder().string("k", "k1").build()));
+
+        final FieldMap row = output.get(RecordKey.of("m1"));
+        assertEquals(1L, row.getLong("a"), "first join enriched from the shared table");
+        assertEquals(2L, row.getLong("b"), "second join also enriched from the shared table");
+    }
+
     private Map<String, FieldMap> byAccountSymbol() {
         final Map<String, FieldMap> byKey = new LinkedHashMap<>();
         for (final FieldMap row : output.values()) {
