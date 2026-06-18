@@ -1,9 +1,11 @@
 package com.soliscode.webui.view.vtable;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.Consumer;
 
 import org.junit.jupiter.api.Test;
 
@@ -78,6 +80,28 @@ class VirtualTableTest {
         assertThrows(IllegalStateException.class, () -> VirtualTable.instantiate(
                 POSITION_SUMMARY, SCHEMAS, failsOnSecond, delta -> { }));
         assertEquals(0, delegate.openSubscriptions(), "the first subscription is rolled back on failure");
+    }
+
+    @Test
+    void dropsSourceDeltasArrivingAfterClose() {
+        // A source that retains its consumer (e.g. an in-flight callback during teardown) must not reach
+        // the pipeline once the table is closed.
+        final VirtualTableSpec spec =
+                new VirtualTableSpec("vt", "src", List.of(new StageSpec.Filter("qty != 0")));
+        final Map<String, Map<String, FieldType>> schemas = Map.of("src", Map.of("qty", FieldType.INT64));
+        final List<Consumer<RecordDelta>> captured = new ArrayList<>();
+        final VirtualTable.SourceSubscriber capturing = (tableId, onDelta) -> {
+            captured.add(onDelta);
+            return () -> { };
+        };
+
+        final VirtualTable table = VirtualTable.instantiate(spec, schemas, capturing,
+                delta -> OperatorTestSupport.apply(output, delta));
+        table.close();
+        captured.forEach(consumer -> consumer.accept(new RecordDelta.Upsert(RecordKey.of("r"),
+                FieldMap.builder().int64("qty", 5).build())));
+
+        assertEquals(0, output.size(), "deltas arriving after close are dropped");
     }
 
     private static RecordDelta quote(final String symbol, final double last) {

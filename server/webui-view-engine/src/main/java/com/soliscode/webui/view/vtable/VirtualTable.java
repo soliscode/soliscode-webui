@@ -20,6 +20,11 @@ import com.soliscode.webui.common.record.RecordDelta;
  * dependency, so the View Engine stays transport-agnostic; the UI-server assembly adapts the real
  * Transport (subscribe a table → forward its deltas) to this seam. One instance is evaluated per UI
  * server and shared across subscribers by the {@link VirtualTableRegistry}.
+ *
+ * <p>The operator pipeline is not thread-safe and a multi-table source may deliver each table's deltas on
+ * its own thread (e.g. a Kafka consumer per table). So every source callback is serialized through one
+ * lock before touching the pipeline, and callbacks arriving after {@link #close()} are dropped — the
+ * lock is the single point of mutual exclusion (an event loop is a later optimization).
  */
 public final class VirtualTable implements AutoCloseable {
 
@@ -32,11 +37,14 @@ public final class VirtualTable implements AutoCloseable {
     }
 
     private final String id;
-    private final List<AutoCloseable> subscriptions;
+    private final OperatorPipeline pipeline;
+    private final Object lock = new Object();
+    private final List<AutoCloseable> subscriptions = new ArrayList<>();
+    private boolean closed;
 
-    private VirtualTable(final String tableId, final List<AutoCloseable> sourceSubscriptions) {
+    private VirtualTable(final String tableId, final OperatorPipeline operatorPipeline) {
         this.id = tableId;
-        this.subscriptions = sourceSubscriptions;
+        this.pipeline = operatorPipeline;
     }
 
     /**
@@ -48,29 +56,40 @@ public final class VirtualTable implements AutoCloseable {
             final OperatorSink output) {
         Objects.requireNonNull(subscriber, "subscriber");
         final OperatorPipeline pipeline = VirtualTablePipelineFactory.build(spec, tableSchemas, output);
-        final List<AutoCloseable> subscriptions = new ArrayList<>();
+        final VirtualTable table = new VirtualTable(spec.id(), pipeline);
         try {
-            for (final String table : pipeline.inputTables()) {
-                subscriptions.add(subscriber.subscribe(table, delta -> pipeline.apply(table, delta)));
+            for (final String sourceTable : pipeline.inputTables()) {
+                table.subscriptions.add(subscriber.subscribe(sourceTable,
+                        delta -> table.onSourceDelta(sourceTable, delta)));
             }
         } catch (final RuntimeException e) {
-            closeAll(subscriptions);   // roll back any partial subscriptions
+            table.close();   // roll back any partial subscriptions
             throw e;
         }
-        return new VirtualTable(spec.id(), subscriptions);
+        return table;
     }
 
     public String id() {
         return id;
     }
 
-    @Override
-    public void close() {
-        closeAll(subscriptions);
-        subscriptions.clear();
+    /** Serialize source callbacks through the lock; drop any that arrive after close. */
+    private void onSourceDelta(final String table, final RecordDelta delta) {
+        synchronized (lock) {
+            if (!closed) {
+                pipeline.apply(table, delta);
+            }
+        }
     }
 
-    private static void closeAll(final List<AutoCloseable> subscriptions) {
+    @Override
+    public void close() {
+        synchronized (lock) {
+            if (closed) {
+                return;
+            }
+            closed = true;   // gate out any further pipeline applies before tearing down subscriptions
+        }
         for (final AutoCloseable subscription : subscriptions) {
             try {
                 subscription.close();
