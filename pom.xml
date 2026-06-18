@@ -31,6 +31,7 @@
     <module>server/webui-transport-kafka</module>
     <module>server/webui-datasource-spi</module>
     <module>server/webui-datasource-simulator</module>
+    <module>server/webui-plugin-sql</module>
     <module>server/webui-plugin-host</module>
     <module>server/webui-view-engine</module>
     <module>server/webui-conflation</module>
@@ -75,6 +76,8 @@
     <!-- CEL (Apache 2.0) — safe expression language for virtual-table filter/derive (doc 06; ADR-0009).
          projectnessie's pure-Java impl bundles its own protobuf/antlr, so no extra version diamonds. -->
     <cel.version>0.6.1</cel.version>
+    <!-- PostgreSQL JDBC driver (BSD-2) for the SQL data-source plugin (M4.17). -->
+    <postgresql.version>42.7.7</postgresql.version>
 
     <!-- Coverage gates (Q2, doc 03): ≥ 80% line everywhere; critical-path modules
          (view engine, conflation, protocol) override jacoco.branch.min to 0.90 in
@@ -113,6 +116,11 @@
         <groupId>org.projectnessie.cel</groupId>
         <artifactId>cel-tools</artifactId>
         <version>${cel.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>org.postgresql</groupId>
+        <artifactId>postgresql</artifactId>
+        <version>${postgresql.version}</version>
       </dependency>
       <dependency>
         <groupId>com.google.protobuf</groupId>
