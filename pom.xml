@@ -33,6 +33,7 @@
     <module>server/webui-datasource-simulator</module>
     <module>server/webui-plugin-sql</module>
     <module>server/webui-plugin-rest</module>
+    <module>server/webui-plugin-kafka</module>
     <module>server/webui-plugin-host</module>
     <module>server/webui-view-engine</module>
     <module>server/webui-conflation</module>
