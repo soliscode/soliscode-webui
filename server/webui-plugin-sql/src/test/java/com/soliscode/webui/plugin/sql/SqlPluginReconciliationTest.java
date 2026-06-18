@@ -23,6 +23,8 @@ import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.field.TableSchema;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.datasource.spi.HealthStatus;
+import com.soliscode.webui.datasource.spi.QuerySpec;
 import com.soliscode.webui.datasource.spi.SnapshotRequest;
 import com.soliscode.webui.datasource.spi.SnapshotResult;
 import com.soliscode.webui.datasource.spi.Subscription;
@@ -32,6 +34,7 @@ import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -52,15 +55,17 @@ class SqlPluginReconciliationTest {
     @BeforeEach
     void setUp() throws SQLException {
         exec("DROP TABLE IF EXISTS quotes");
-        exec("CREATE TABLE quotes (symbol VARCHAR PRIMARY KEY, last NUMERIC, qty BIGINT)");
-        exec("INSERT INTO quotes VALUES ('A', 1.00, 1), ('B', 2.00, 2), ('C', 3.00, 3)");
+        exec("CREATE TABLE quotes (symbol VARCHAR PRIMARY KEY, last NUMERIC, qty BIGINT, "
+                + "created TIMESTAMP DEFAULT now())");
+        exec("INSERT INTO quotes (symbol, last, qty) VALUES ('A', 1.00, 1), ('B', 2.00, 2), ('C', 3.00, 3)");
         scheduler = new VirtualThreadScheduler();
         plugin = new SqlPlugin();
         plugin.init(new SimplePluginContext("sql-source", Map.of(
                 "jdbcUrl", POSTGRES.getJdbcUrl(),
                 "username", POSTGRES.getUsername(),
                 "password", POSTGRES.getPassword(),
-                "pollIntervalMs", "100"), scheduler));
+                "pollIntervalMs", "100",
+                "query.bad", "SELECT * FROM does_not_exist"), scheduler));
         plugin.start();
     }
 
@@ -87,9 +92,41 @@ class SqlPluginReconciliationTest {
                             && listener.has("A")
                             && new BigDecimal("9.99").compareTo(listener.decimalOf("A", "last")) == 0,
                     5_000), "the live insert/update/delete must reach the subscription");
+            assertTrue(listener.longOf("A", "created") > 0,
+                    "a TIMESTAMP column is carried as epoch micros");
         } finally {
             subscription.close();
         }
+    }
+
+    @Test
+    void pollFailureDegradesHealth() {
+        final TableSpec bad = new TableSpec("bad", List.of("symbol"),
+                TableSchema.of(TableSchema.column("symbol", FieldType.STRING)),
+                Map.of("query", "SELECT symbol FROM does_not_exist"));
+        final Subscription subscription = plugin.subscribe(bad, new MaterializingListener());
+        try {
+            assertTrue(awaitHealthDegraded(5_000), "a failing poll must degrade health");
+        } finally {
+            subscription.close();
+        }
+    }
+
+    @Test
+    void queryFailurePropagatesWithoutLeaking() {
+        assertThrows(IllegalStateException.class,
+                () -> plugin.query(new QuerySpec("bad", FieldMap.empty(), 10)));
+    }
+
+    private boolean awaitHealthDegraded(final long timeoutMillis) {
+        final long deadline = System.nanoTime() + timeoutMillis * 1_000_000L;
+        while (System.nanoTime() < deadline) {
+            if (plugin.health().state() == HealthStatus.State.DEGRADED) {
+                return true;
+            }
+            Thread.onSpinWait();
+        }
+        return plugin.health().state() == HealthStatus.State.DEGRADED;
     }
 
     @Test
@@ -106,8 +143,9 @@ class SqlPluginReconciliationTest {
         return new TableSpec("quotes", List.of("symbol"), TableSchema.of(
                 TableSchema.column("symbol", FieldType.STRING),
                 TableSchema.column("last", FieldType.DECIMAL),
-                TableSchema.column("qty", FieldType.INT64)),
-                Map.of("query", "SELECT symbol, last, qty FROM quotes"));
+                TableSchema.column("qty", FieldType.INT64),
+                TableSchema.column("created", FieldType.TIMESTAMP)),
+                Map.of("query", "SELECT symbol, last, qty, created FROM quotes"));
     }
 
     private static void exec(final String sql) throws SQLException {
@@ -183,6 +221,10 @@ class SqlPluginReconciliationTest {
 
         BigDecimal decimalOf(final String symbol, final String column) {
             return state.get(RecordKey.of(symbol)).getDecimal(column);
+        }
+
+        long longOf(final String symbol, final String column) {
+            return state.get(RecordKey.of(symbol)).getLong(column);
         }
     }
 }

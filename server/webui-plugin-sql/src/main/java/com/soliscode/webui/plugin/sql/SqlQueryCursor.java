@@ -8,6 +8,7 @@ import java.sql.SQLException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.function.Consumer;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.TableSchema;
@@ -25,14 +26,17 @@ final class SqlQueryCursor implements QueryCursor {
     private final ResultSet resultSet;
     private final int pageSize;
     private final TableSchema schema;
+    private final Consumer<SqlQueryCursor> onClose;
     private final AtomicBoolean closed = new AtomicBoolean();
 
     SqlQueryCursor(final Connection openConnection, final PreparedStatement openStatement,
-            final ResultSet openResultSet, final int rowsPerPage) throws SQLException {
+            final ResultSet openResultSet, final int rowsPerPage,
+            final Consumer<SqlQueryCursor> deregister) throws SQLException {
         this.connection = openConnection;
         this.statement = openStatement;
         this.resultSet = openResultSet;
         this.pageSize = rowsPerPage;
+        this.onClose = deregister;
         this.schema = schemaOf(openResultSet.getMetaData());
     }
 
@@ -64,6 +68,11 @@ final class SqlQueryCursor implements QueryCursor {
 
     @Override
     public void cancel() {
+        try {
+            statement.cancel();   // abort an in-flight nextPage running on another thread (best-effort)
+        } catch (final SQLException ignored) {
+            // the statement may already be done or closed
+        }
         close();
     }
 
@@ -73,6 +82,7 @@ final class SqlQueryCursor implements QueryCursor {
             closeQuietly(resultSet);
             closeQuietly(statement);
             closeQuietly(connection);
+            onClose.accept(this);
         }
     }
 
