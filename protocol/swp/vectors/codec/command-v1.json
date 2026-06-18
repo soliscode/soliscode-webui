@@ -1,0 +1,81 @@
+{
+  "description": "M5.18 command-lifecycle codec vectors (doc 08 §Commands; command-router.md §Public interface). C→S COMMAND submit; S→C COMMAND_ACK (accepted) → COMMAND_RESULT | COMMAND_REJECT | COMMAND_TIMEOUT (exactly one terminal). bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Append-only within a minor version.",
+  "vectors": [
+    {
+      "name": "command.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 10,
+        "type": "COMMAND",
+        "subId": 3,
+        "correlation": 42,
+        "payload": { "commandId": "cancelOrder", "params": { "orderId": { "stringValue": "O-1" } } }
+      },
+      "bytesB64": "CAoQMhgDICoqHwoLY2FuY2VsT3JkZXISEAoHb3JkZXJJZBIFCgNPLTE="
+    },
+    {
+      "name": "command-ack.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 11,
+        "type": "COMMAND_ACK",
+        "subId": 3,
+        "correlation": 42,
+        "payload": { "serverTsMicros": "1718000000000000" }
+      },
+      "bytesB64": "CAsQMxgDICoqCQiAwOXdsNCGAw=="
+    },
+    {
+      "name": "command-result.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 12,
+        "type": "COMMAND_RESULT",
+        "subId": 3,
+        "correlation": 42,
+        "payload": { "payload": { "status": { "stringValue": "ok" } } }
+      },
+      "bytesB64": "CAwQNBgDICoqEAoOCgZzdGF0dXMSBAoCb2s="
+    },
+    {
+      "name": "command-reject.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 13,
+        "type": "COMMAND_REJECT",
+        "subId": 3,
+        "correlation": 42,
+        "payload": {
+          "code": "VALIDATION",
+          "message": "invalid",
+          "fieldErrors": [ { "field": "qty", "message": "required" } ]
+        }
+      },
+      "bytesB64": "CA0QNRgDICoqJgoKVkFMSURBVElPThIHaW52YWxpZBoPCgNxdHkSCHJlcXVpcmVk"
+    },
+    {
+      "name": "command-timeout.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 14,
+        "type": "COMMAND_TIMEOUT",
+        "subId": 3,
+        "correlation": 42,
+        "payload": { "timeoutMs": "5000" }
+      },
+      "bytesB64": "CA4QNhgDICoqAwiIJw=="
+    },
+    {
+      "name": "command.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 10,
+        "type": "COMMAND",
+        "subId": 3,
+        "correlation": 42,
+        "payload": { "commandId": "cancelOrder", "params": { "orderId": { "stringValue": "O-1" } } }
+      },
+      "json": "{\"seq\":10,\"type\":\"COMMAND\",\"subId\":3,\"correlation\":42,\"payload\":{\"commandId\":\"cancelOrder\",\"params\":{\"orderId\":{\"stringValue\":\"O-1\"}}}}"
+    }
+  ]
+}

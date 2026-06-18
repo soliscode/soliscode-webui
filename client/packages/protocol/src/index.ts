@@ -7,10 +7,12 @@
  *  1.1: subscription message group (M1.7). 1.2: TOKEN_REFRESH/BYE + auth error codes (M2.9).
  *  1.3: HELLO.resume + RESUMED (M2.10). 1.4: METADATA_GET/METADATA (M3.12).
  *  1.5: WS_GET/WS_PUT/WS_LIST/WS_DELETE/WS_RESULT — owner-scoped resource CRUD (M3.13).
- *  1.6: METADATA_UPDATE — live metadata adoption (M3.14). All additive. */
-export const PROTOCOL_VERSION = '1.6';
+ *  1.6: METADATA_UPDATE — live metadata adoption (M3.14).
+ *  1.7: COMMAND/COMMAND_ACK/COMMAND_RESULT/COMMAND_REJECT/COMMAND_TIMEOUT — command
+ *  lifecycle (M5.18). All additive. */
+export const PROTOCOL_VERSION = '1.7';
 export const PROTOCOL_VERSION_MAJOR = 1;
-export const PROTOCOL_VERSION_MINOR = 6;
+export const PROTOCOL_VERSION_MINOR = 7;
 
 /** WebSocket subprotocol tokens (doc 08 §Transport and negotiation). */
 export const SUBPROTOCOL_PROTO = 'swp.v1.proto';
@@ -22,5 +24,6 @@ export * from './gen/soliscode/swp/v1/frame_pb.js';
 export * from './gen/soliscode/swp/v1/types_pb.js';
 export * from './gen/soliscode/swp/v1/session_pb.js';
 export * from './gen/soliscode/swp/v1/subscription_pb.js';
+export * from './gen/soliscode/swp/v1/command_pb.js';
 export * from './gen/soliscode/swp/v1/metadata_pb.js';
 export * from './gen/soliscode/swp/v1/workspace_pb.js';
