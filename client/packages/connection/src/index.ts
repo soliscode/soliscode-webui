@@ -43,3 +43,9 @@ export {
 } from './auth.js';
 export { PanelStore, type PanelRow } from './panel-store.js';
 export { runConnectionWorker } from './worker-core.js';
+export {
+  CommandTracker,
+  type CommandHandle,
+  type CommandState,
+  type CommandSubmitOptions,
+} from './command-tracker.js';
