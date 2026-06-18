@@ -7,13 +7,21 @@ import java.net.URLEncoder;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
+import java.net.http.HttpResponse.BodyHandler;
+import java.net.http.HttpResponse.BodySubscribers;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -48,11 +56,15 @@ public final class RestPlugin implements DataSourcePlugin {
     private static final System.Logger LOG = System.getLogger(RestPlugin.class.getName());
     private static final ObjectMapper JSON = new ObjectMapper();
 
+    /** W3C trace-propagation headers forwarded from a command's trace context (allowlist). */
+    private static final Set<String> TRACE_HEADERS = Set.of("traceparent", "tracestate", "baggage");
+
     private final AtomicReference<HealthStatus> health = new AtomicReference<>(HealthStatus.down("not started"));
     private PluginContext ctx;
     private HttpClient http;
     private String baseUrl;
     private Duration httpTimeout;
+    private long maxResponseBytes;
 
     @Override
     public PluginDescriptor descriptor() {
@@ -65,6 +77,7 @@ public final class RestPlugin implements DataSourcePlugin {
         this.ctx = context;
         this.baseUrl = context.config().getString("baseUrl", "");
         this.httpTimeout = Duration.ofMillis(context.config().getLong("httpTimeoutMs", 10_000));
+        this.maxResponseBytes = context.config().getLong("maxResponseBytes", 10L * 1024 * 1024);
     }
 
     @Override
@@ -75,6 +88,9 @@ public final class RestPlugin implements DataSourcePlugin {
 
     @Override
     public void stop() {
+        if (http != null) {
+            http.close();   // idempotent; shuts down the client's connection pool / threads
+        }
         health.set(HealthStatus.down("stopped"));
     }
 
@@ -87,9 +103,17 @@ public final class RestPlugin implements DataSourcePlugin {
     public QueryCursor query(final QuerySpec spec) {
         final String path = ctx.config().getString("query." + spec.queryRef() + ".url").orElseThrow(
                 () -> new IllegalStateException("no configured query 'query." + spec.queryRef() + ".url'"));
-        final URI uri = URI.create(baseUrl + path + queryString(spec.params()));
-        final HttpRequest request = HttpRequest.newBuilder(uri).timeout(httpTimeout).GET().build();
-        final HttpResponse<String> response = send(request, "query '" + spec.queryRef() + "'");
+        final HttpRequest request = HttpRequest.newBuilder(resolve(path, queryString(spec.params())))
+                .timeout(httpTimeout).GET().build();
+        final HttpResponse<String> response;
+        try {
+            response = sendWithin(request, httpTimeout);
+        } catch (final IOException e) {
+            throw new IllegalStateException("query '" + spec.queryRef() + "' failed", e);
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("query '" + spec.queryRef() + "' was interrupted", e);
+        }
         if (response.statusCode() / 100 != 2) {
             throw new IllegalStateException("query '" + spec.queryRef() + "' returned HTTP " + response.statusCode());
         }
@@ -104,15 +128,19 @@ public final class RestPlugin implements DataSourcePlugin {
             return;
         }
         final String method = ctx.config().getString("command." + command.commandId() + ".method", "POST");
-        final HttpRequest request = HttpRequest.newBuilder(URI.create(baseUrl + path))
+        final HttpRequest.Builder builder = HttpRequest.newBuilder(resolve(path, ""))
                 .timeout(command.timeout())
                 .header("Content-Type", "application/json")
-                .method(method, HttpRequest.BodyPublishers.ofString(toJson(command.params())))
-                .build();
+                .method(method, HttpRequest.BodyPublishers.ofString(toJson(command.params())));
+        command.traceContext().forEach((name, value) -> {
+            if (TRACE_HEADERS.contains(name.toLowerCase(Locale.ROOT))) {
+                builder.header(name, value);
+            }
+        });
         callback.ack();
         final HttpResponse<String> response;
         try {
-            response = http.send(request, HttpResponse.BodyHandlers.ofString());
+            response = sendWithin(builder.build(), command.timeout());
         } catch (final IOException e) {
             LOG.log(System.Logger.Level.WARNING, () -> "rest command '" + command.commandId() + "' failed: " + e);
             callback.reject("HTTP_ERROR", "command execution failed", List.of());
@@ -131,27 +159,53 @@ public final class RestPlugin implements DataSourcePlugin {
         }
     }
 
-    private HttpResponse<String> send(final HttpRequest request, final String what) {
+    /** Send, bounding the <em>whole</em> exchange (headers + body) by {@code timeout} and capping the body. */
+    private HttpResponse<String> sendWithin(final HttpRequest request, final Duration timeout)
+            throws IOException, InterruptedException {
+        final CompletableFuture<HttpResponse<String>> future = http.sendAsync(request, cappedString());
         try {
-            return http.send(request, HttpResponse.BodyHandlers.ofString());
-        } catch (final IOException e) {
-            throw new IllegalStateException(what + " failed: " + e.getMessage(), e);
-        } catch (final InterruptedException e) {
-            Thread.currentThread().interrupt();
-            throw new IllegalStateException(what + " was interrupted", e);
+            return future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
+        } catch (final TimeoutException e) {
+            future.cancel(true);
+            throw new IOException("request exceeded " + timeout.toMillis() + "ms", e);
+        } catch (final ExecutionException e) {
+            final Throwable cause = e.getCause();
+            if (cause instanceof final IOException io) {
+                throw io;
+            }
+            throw new IOException("request failed", cause);
         }
+    }
+
+    private BodyHandler<String> cappedString() {
+        return info -> BodySubscribers.limiting(BodySubscribers.ofString(StandardCharsets.UTF_8), maxResponseBytes);
+    }
+
+    /** Resolve {@code path + query} against {@code baseUrl}, rejecting anything that escapes its origin. */
+    private URI resolve(final String path, final String query) {
+        final String reference = path + query;
+        if (baseUrl.isEmpty()) {
+            return URI.create(reference);
+        }
+        final URI base = URI.create(baseUrl);
+        final URI uri = base.resolve(reference);   // an absolute reference would override the host → caught below
+        if (!Objects.equals(base.getScheme(), uri.getScheme())
+                || !Objects.equals(base.getHost(), uri.getHost())
+                || base.getPort() != uri.getPort()) {
+            throw new IllegalStateException("endpoint '" + path + "' escapes the configured origin");
+        }
+        return uri;
     }
 
     // --- JSON ↔ FieldMap ------------------------------------------------------------------------------
 
     private static List<FieldMap> parseRows(final String body) {
         final JsonNode root = parse(body);
-        final List<FieldMap> rows = new ArrayList<>();
-        if (root.isArray()) {
-            root.forEach(element -> rows.add(jsonToFieldMap(element)));
-        } else if (root.isObject()) {
-            rows.add(jsonToFieldMap(root));   // tolerate a single object
+        if (!root.isArray()) {
+            throw new IllegalStateException("expected a JSON array of objects from the query endpoint");
         }
+        final List<FieldMap> rows = new ArrayList<>();
+        root.forEach(element -> rows.add(jsonToFieldMap(element)));
         return rows;
     }
 
@@ -164,7 +218,8 @@ public final class RestPlugin implements DataSourcePlugin {
         try {
             return JSON.readTree(body == null || body.isBlank() ? "{}" : body);
         } catch (final IOException e) {
-            throw new IllegalStateException("invalid JSON response: " + e.getMessage(), e);
+            LOG.log(System.Logger.Level.WARNING, () -> "invalid JSON response: " + e.getMessage());
+            throw new IllegalStateException("invalid JSON response");   // sanitized: no parser text outward
         }
     }
 
@@ -178,11 +233,15 @@ public final class RestPlugin implements DataSourcePlugin {
             } else if (value.isBoolean()) {
                 builder.bool(name, value.asBoolean());
             } else if (value.isIntegralNumber()) {
-                builder.int64(name, value.asLong());
+                if (value.canConvertToLong()) {
+                    builder.int64(name, value.asLong());
+                } else {
+                    builder.decimal(name, value.decimalValue());   // too big for long → keep as decimal
+                }
             } else if (value.isNumber()) {
-                builder.float64(name, value.asDouble());
+                builder.float64(name, value.asDouble());            // finite for valid JSON (MVP: double precision)
             } else if (!value.isNull()) {
-                builder.string(name, value.toString());   // nested object/array carried as JSON text
+                builder.string(name, value.toString());             // nested object/array carried as JSON text
             }
         });
         return builder.build();

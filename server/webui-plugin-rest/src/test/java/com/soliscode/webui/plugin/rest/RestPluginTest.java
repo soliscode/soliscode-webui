@@ -1,5 +1,6 @@
 package com.soliscode.webui.plugin.rest;
 
+import java.math.BigDecimal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -59,14 +60,18 @@ class RestPluginTest {
         wireMock.resetAll();
         scheduler = new VirtualThreadScheduler();
         plugin = new RestPlugin();
-        plugin.init(new SimplePluginContext("rest", Map.of(
-                "baseUrl", wireMock.baseUrl(),
-                "query.data.url", "/data",
-                "query.search.url", "/search",
-                "query.bad.url", "/bad",
-                "query.garbage.url", "/garbage",
-                "command.act.url", "/act",
-                "command.fail.url", "/fail"), scheduler));
+        plugin.init(new SimplePluginContext("rest", Map.ofEntries(
+                Map.entry("baseUrl", wireMock.baseUrl()),
+                Map.entry("query.data.url", "/data"),
+                Map.entry("query.search.url", "/search"),
+                Map.entry("query.bad.url", "/bad"),
+                Map.entry("query.garbage.url", "/garbage"),
+                Map.entry("query.notarray.url", "/notarray"),
+                Map.entry("query.bigint.url", "/bigint"),
+                Map.entry("query.evil.url", "http://localhost:1/evil"),
+                Map.entry("command.act.url", "/act"),
+                Map.entry("command.trace.url", "/trace"),
+                Map.entry("command.fail.url", "/fail")), scheduler));
         plugin.start();
     }
 
@@ -115,6 +120,35 @@ class RestPluginTest {
     @Test
     void queryRejectsAnUnknownRef() {
         assertThrows(IllegalStateException.class, () -> plugin.query(new QuerySpec("nope", FieldMap.empty(), 10)));
+    }
+
+    @Test
+    void queryRejectsANonArrayBody() {
+        wireMock.stubFor(get(urlPathEqualTo("/notarray")).willReturn(okJson("{\"not\":\"an array\"}")));
+        assertThrows(IllegalStateException.class, () -> drain(new QuerySpec("notarray", FieldMap.empty(), 10)));
+    }
+
+    @Test
+    void queryCarriesAnOversizeIntegerAsDecimal() {
+        final String big = "123456789012345678901234567890";
+        wireMock.stubFor(get(urlPathEqualTo("/bigint")).willReturn(okJson("[{\"big\":" + big + "}]")));
+        final List<FieldMap> rows = drain(new QuerySpec("bigint", FieldMap.empty(), 10));
+        assertEquals(new BigDecimal(big), rows.get(0).getDecimal("big"));
+    }
+
+    @Test
+    void queryRejectsAnEndpointThatEscapesTheOrigin() {
+        assertThrows(IllegalStateException.class, () -> plugin.query(new QuerySpec("evil", FieldMap.empty(), 10)));
+    }
+
+    @Test
+    void commandForwardsAllowlistedTraceHeaders() {
+        wireMock.stubFor(post(urlPathEqualTo("/trace")).willReturn(okJson("{}")));
+        final CommandRequest command = new CommandRequest("trace", UUID.randomUUID(),
+                FieldMap.empty(), Map.of("traceparent", "00-abc-def-01", "x-evil", "drop"), Duration.ofSeconds(5));
+        plugin.execute(command, new CapturingCallback());
+        wireMock.verify(postRequestedFor(urlPathEqualTo("/trace"))
+                .withHeader("traceparent", equalTo("00-abc-def-01")));
     }
 
     @Test
