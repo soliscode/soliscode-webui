@@ -2,11 +2,13 @@ package com.soliscode.webui.command;
 
 import java.math.BigDecimal;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
 import org.junit.jupiter.api.Test;
 
+import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.metadata.AppDefinition;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -16,6 +18,9 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Compiling metadata commands into the catalog: resolution, the param-validator matrix, fail-closed. */
 class CommandCatalogTest {
+
+    private static final String OMS_SOURCE =
+            "[{ \"id\": \"src.oms\", \"plugin\": \"p\", \"adapterGroup\": \"g\" }]";
 
     private static final String COMMANDS = """
         [{
@@ -100,8 +105,46 @@ class CommandCatalogTest {
     @Test
     void failsClosedOnUnknownParamType() {
         final String commands = COMMANDS.replace("\"type\": \"string\"", "\"type\": \"mystery\"");
-        final AppDefinition app = app(
-                "[{ \"id\": \"src.oms\", \"plugin\": \"p\", \"adapterGroup\": \"g\" }]", commands);
-        assertThrows(IllegalArgumentException.class, () -> CommandCatalog.compile(app));
+        assertThrows(IllegalArgumentException.class, () -> CommandCatalog.compile(appWith(commands)));
+    }
+
+    @Test
+    void failsClosedOnDuplicateCommandId() {
+        final String one = COMMANDS.substring(COMMANDS.indexOf('{'), COMMANDS.lastIndexOf('}') + 1);
+        assertThrows(IllegalArgumentException.class,
+                () -> CommandCatalog.compile(appWith("[" + one + "," + one + "]")));
+    }
+
+    @Test
+    void failsClosedOnDuplicateParamId() {
+        assertThrows(IllegalArgumentException.class, () -> CommandCatalog.compile(appWith(
+                "[{ \"id\": \"c\", \"source\": \"src.oms\", \"timeoutMs\": 1000, "
+                + "\"params\": [{ \"id\": \"a\", \"type\": \"string\" }, { \"id\": \"a\", \"type\": \"int64\" }] }]")));
+    }
+
+    @Test
+    void failsClosedOnNonBooleanSensitive() {
+        assertThrows(IllegalArgumentException.class, () -> CommandCatalog.compile(appWith(
+                "[{ \"id\": \"c\", \"source\": \"src.oms\", \"timeoutMs\": 1000, "
+                + "\"params\": [{ \"id\": \"a\", \"type\": \"string\", \"sensitive\": \"yes\" }] }]")));
+    }
+
+    @Test
+    void failsClosedOnMinimumGreaterThanMaximum() {
+        assertThrows(IllegalArgumentException.class, () -> CommandCatalog.compile(appWith(
+                "[{ \"id\": \"c\", \"source\": \"src.oms\", \"timeoutMs\": 1000, "
+                + "\"params\": [{ \"id\": \"a\", \"type\": \"int64\", \"minimum\": 10, \"maximum\": 1 }] }]")));
+    }
+
+    @Test
+    void nonFiniteFloatIsAValidationErrorNotAThrow() {
+        final ParamValidator validator = new ParamValidator("x", FieldType.FLOAT64, false, Set.of(), null, null);
+        assertTrue(validator.validate(Double.NaN).isPresent());
+        assertTrue(validator.validate(Double.POSITIVE_INFINITY).isPresent());
+        assertTrue(validator.validate(1.5).isEmpty());
+    }
+
+    private static AppDefinition appWith(final String commands) {
+        return app(OMS_SOURCE, commands);
     }
 }

@@ -56,7 +56,9 @@ public final class CommandCatalog {
         final Map<String, CompiledCommand> commands = new LinkedHashMap<>();
         for (final JsonNode command : root.path("commands")) {
             final CompiledCommand compiled = compileCommand(command, adapterGroupBySource);
-            commands.put(compiled.commandId(), compiled);
+            if (commands.put(compiled.commandId(), compiled) != null) {
+                throw new IllegalArgumentException("duplicate command id: " + compiled.commandId());
+            }
         }
         return new CommandCatalog(commands);
     }
@@ -83,11 +85,16 @@ public final class CommandCatalog {
         final Set<String> roles = new LinkedHashSet<>();
         command.path("requiredRoles").forEach(role -> roles.add(role.asText()));
         final List<ParamValidator> params = new ArrayList<>();
+        final Set<String> paramIds = new LinkedHashSet<>();
         final Set<String> sensitive = new LinkedHashSet<>();
         for (final JsonNode param : command.path("params")) {
-            params.add(compileParam(id, param));
-            if (param.path("sensitive").asBoolean(false)) {
-                sensitive.add(param.path("id").asText());
+            final ParamValidator validator = compileParam(id, param);
+            if (!paramIds.add(validator.id())) {
+                throw new IllegalArgumentException("command '" + id + "' has duplicate param id: " + validator.id());
+            }
+            params.add(validator);
+            if (booleanField(param, "sensitive", id, validator.id())) {
+                sensitive.add(validator.id());
             }
         }
         return new CompiledCommand(id, sourceId, adapterGroup, timeoutMs, roles, params, sensitive);
@@ -97,19 +104,60 @@ public final class CommandCatalog {
         final String id = param.path("id").asText("");
         final String typeName = param.path("type").asText("");
         final FieldType type = fieldType(commandId, id, typeName);
-        final boolean required = param.path("required").asBoolean(false);
+        final boolean required = booleanField(param, "required", commandId, id);
         final Set<String> enumValues = new LinkedHashSet<>();
         if ("enum".equals(typeName)) {
-            param.path("values").forEach(value -> enumValues.add(value.asText()));
+            for (final JsonNode value : param.path("values")) {
+                if (!value.isTextual()) {
+                    throw new IllegalArgumentException(
+                            "command '" + commandId + "' enum param '" + id + "' values must be strings");
+                }
+                enumValues.add(value.asText());
+            }
             if (enumValues.isEmpty()) {
                 throw new IllegalArgumentException(
                         "command '" + commandId + "' enum param '" + id + "' requires non-empty 'values'");
             }
         }
         final boolean numeric = type == FieldType.INT64 || type == FieldType.FLOAT64 || type == FieldType.DECIMAL;
-        final BigDecimal minimum = numeric && param.has("minimum") ? param.get("minimum").decimalValue() : null;
-        final BigDecimal maximum = numeric && param.has("maximum") ? param.get("maximum").decimalValue() : null;
+        final BigDecimal minimum = numericBound(param, "minimum", commandId, id, numeric);
+        final BigDecimal maximum = numericBound(param, "maximum", commandId, id, numeric);
+        if (minimum != null && maximum != null && minimum.compareTo(maximum) > 0) {
+            throw new IllegalArgumentException(
+                    "command '" + commandId + "' param '" + id + "' has minimum > maximum");
+        }
         return new ParamValidator(id, type, required, enumValues, minimum, maximum);
+    }
+
+    /** A boolean metadata field that must be a real boolean if present (fail closed on a typo). */
+    private static boolean booleanField(final JsonNode node, final String field, final String commandId,
+            final String paramId) {
+        final JsonNode value = node.get(field);
+        if (value == null || value.isNull()) {
+            return false;
+        }
+        if (!value.isBoolean()) {
+            throw new IllegalArgumentException("command '" + commandId + "' param '" + paramId + "' field '"
+                    + field + "' must be a boolean");
+        }
+        return value.booleanValue();
+    }
+
+    private static BigDecimal numericBound(final JsonNode param, final String field, final String commandId,
+            final String paramId, final boolean numericType) {
+        final JsonNode value = param.get(field);
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        if (!numericType) {
+            throw new IllegalArgumentException("command '" + commandId + "' param '" + paramId + "' field '"
+                    + field + "' applies only to numeric types");
+        }
+        if (!value.isNumber()) {
+            throw new IllegalArgumentException("command '" + commandId + "' param '" + paramId + "' field '"
+                    + field + "' must be a number");
+        }
+        return value.decimalValue();
     }
 
     private static FieldType fieldType(final String commandId, final String paramId, final String typeName) {

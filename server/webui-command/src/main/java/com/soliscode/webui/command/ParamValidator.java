@@ -32,6 +32,9 @@ public record ParamValidator(String id, FieldType type, boolean required, Set<St
         if (!matchesType(value)) {
             return Optional.of("must be of type " + type);
         }
+        if (value instanceof final Double d && !Double.isFinite(d)) {
+            return Optional.of("must be a finite number");
+        }
         if (!enumValues.isEmpty() && !enumValues.contains(value)) {
             return Optional.of("must be one of " + enumValues);
         }
