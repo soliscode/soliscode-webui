@@ -41,3 +41,16 @@ export {
   type ToastView,
   type ToastPresenterOptions,
 } from './toast-presenter.js';
+export {
+  createSoundMap,
+  type SoundMap,
+  type SoundMapOptions,
+  type SoundDeclaration,
+  type SoundOverride,
+} from './sound-map.js';
+export {
+  createSoundEngine,
+  type SoundEngine,
+  type SoundEngineOptions,
+  type SoundPlayer,
+} from './sound-engine.js';
