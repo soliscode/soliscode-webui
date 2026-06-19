@@ -26,7 +26,22 @@ import { useCallback, useEffect, useRef, useState, type ReactElement } from 'rea
 import { MenuBar, ViewCatalog } from './chrome.js';
 import { mountFormView } from './form-view.js';
 import { interpret, viewCatalog, type AppModel, type ViewModel } from './interpreter.js';
+import { mountNotificationPanel } from './notification-view.js';
 import { mountTableView } from './table-view.js';
+
+/** The builtin notification panel view id (notification-center.md); not part of metadata. */
+const NOTIFICATIONS_VIEW_ID = 'view.sc-notifications';
+/** The framework-provided notification view, surfaced in the catalog alongside metadata views. The
+ *  shell intercepts its id in openWith/resolveMount to mount the panel, so panelType is informational
+ *  (`table` per notification-center.md: the standard grid over a local adapter). */
+const NOTIFICATIONS_VIEW: ViewModel = {
+  id: NOTIFICATIONS_VIEW_ID,
+  title: 'Notifications',
+  panelType: 'table',
+  columns: [],
+  defaultSort: [],
+  requiredRoles: [],
+};
 
 export interface AppShellProps {
   model: AppModel;
@@ -111,6 +126,9 @@ export function AppShell({
   // the store, the toast presenter, and the sound engine. Toasts show only in the focused window
   // (best-effort document.hasFocus() — exact-once cross-window election is deferred).
   const notificationRef = useRef<NotificationRuntime | null>(null);
+  // Stable indirection to the latest openView (kept current by an effect below), so the notification
+  // runtime's openPanel (overflow toast → panel) and row open-view actions don't churn the runtime.
+  const openViewRef = useRef<(viewId: string) => void>(() => undefined);
   // The latest sound declarations, so a runtime recreated on a connection change is seeded with them
   // (not reset to none until the next metadata update). Maintained by the model effect below.
   const soundsRef = useRef(model.sounds);
@@ -125,6 +143,9 @@ export function AppShell({
       player: injectedPlayer ?? createAudioContextPlayer(),
       sounds: soundsRef.current,
       isFocused: () => (typeof document === 'undefined' ? true : document.hasFocus()),
+      openPanel: () => {
+        openViewRef.current(NOTIFICATIONS_VIEW_ID);
+      },
     });
     notificationRef.current = runtime;
     return () => {
@@ -155,8 +176,32 @@ export function AppShell({
   // and a hook for a future save indicator).
   const rootRef = useRef<HTMLDivElement>(null);
 
+  // Mounts the builtin notification panel over this window's store; a row's open-view action opens that
+  // view. Stable (reads refs only), so it can be a dependency without churning openWith/resolveMount.
+  const mountNotifications = useCallback((container: HTMLElement): (() => void) => {
+    const center = notificationRef.current?.center;
+    if (!center) {
+      container.textContent = 'Notifications are unavailable.';
+      return () => undefined;
+    }
+    return mountNotificationPanel(container, center, (action) => {
+      if (action.type === 'open-view' && action.target) {
+        openViewRef.current(action.target);
+      }
+    });
+  }, []);
+
   const openWith = useCallback(
     (controller: LayoutController, viewId: string): void => {
+      if (viewId === NOTIFICATIONS_VIEW_ID) {
+        controller.openPanel({
+          id: viewId,
+          title: 'Notifications',
+          contentId: viewId,
+          mount: mountNotifications,
+        });
+        return;
+      }
       const view = model.views.get(viewId);
       if (!view) {
         return;
@@ -169,7 +214,7 @@ export function AppShell({
           mountView(container, view, connection, trackerRef.current, model.commands.get(view.command ?? '')),
       });
     },
-    [model, connection]
+    [model, connection, mountNotifications]
   );
 
   // Rebuilds a restored panel's content from its persisted content id (= a view id), reusing the same
@@ -177,13 +222,16 @@ export function AppShell({
   // layout's restore renders that panel empty rather than failing.
   const resolveMount = useCallback<MountForContent>(
     (contentId) => {
+      if (contentId === NOTIFICATIONS_VIEW_ID) {
+        return mountNotifications;
+      }
       const view = model.views.get(contentId);
       return view
         ? (container) =>
             mountView(container, view, connection, trackerRef.current, model.commands.get(view.command ?? ''))
         : undefined;
     },
-    [model, connection]
+    [model, connection, mountNotifications]
   );
 
   const saveWorkspace = useCallback((): void => {
@@ -277,9 +325,17 @@ export function AppShell({
     },
     [openWith]
   );
+  // Keep the stable openView indirection current (used by the notification runtime's openPanel + row
+  // open-view actions, which are created in effects keyed on the connection, not on openView).
+  useEffect(() => {
+    openViewRef.current = openView;
+  }, [openView]);
 
   const viewTitle = useCallback(
-    (viewId: string): string => model.views.get(viewId)?.title ?? viewId,
+    (viewId: string): string =>
+      viewId === NOTIFICATIONS_VIEW_ID
+        ? NOTIFICATIONS_VIEW.title
+        : (model.views.get(viewId)?.title ?? viewId),
     [model]
   );
 
@@ -328,7 +384,14 @@ export function AppShell({
     <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
       <MenuBar menus={model.menus} viewTitle={viewTitle} onOpenView={openView} />
       <div className="sc-app-body" style={BODY_STYLE}>
-        <ViewCatalog views={viewCatalog(model)} onOpenView={openView} />
+        <ViewCatalog
+          views={
+            model.views.has(NOTIFICATIONS_VIEW_ID)
+              ? viewCatalog(model)
+              : [...viewCatalog(model), NOTIFICATIONS_VIEW]
+          }
+          onOpenView={openView}
+        />
         <main className="sc-app-main" style={MAIN_STYLE}>
           <LayoutHost className="dockview-theme-light" onReady={handleLayoutReady} />
         </main>

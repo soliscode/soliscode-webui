@@ -398,6 +398,33 @@ describe('AppShell', () => {
     hasFocus.mockRestore();
   });
 
+  it('opens the builtin notification panel from the catalog', async () => {
+    const conn = makeConnection();
+    const notifier: ToastNotifier = {
+      show: () => undefined,
+      showOverflow: () => undefined,
+      dismissOverflow: () => undefined,
+    };
+    render(
+      <AppShell
+        model={interpret(METADATA)}
+        connection={conn.client}
+        notificationBackends={{ notifier, player: { play: () => undefined } }}
+      />
+    );
+    const open = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('[data-view="view.sc-notifications"]');
+      if (!el) {
+        throw new Error('notification catalog entry not rendered');
+      }
+      return el;
+    });
+    open.click();
+    await waitFor(() => {
+      expect(screen.getByLabelText('Severity filter')).toBeInTheDocument();
+    });
+  });
+
   it('seeds the sound engine from the model sound declarations', async () => {
     const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
     const conn = makeConnection();
