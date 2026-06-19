@@ -101,6 +101,18 @@ class MarketSimulatorCommandTest {
     }
 
     @Test
+    void aNotificationFailureDoesNotCorruptTheReject() {
+        final CapturingCallback callback = new CapturingCallback();
+
+        started((source, spec) -> {
+            throw new IllegalStateException("notify boom");
+        }).execute(order(2_000_000L), callback);
+
+        // The reject is terminal first; the contained notification failure can't turn it into INTERNAL.
+        assertEquals("POSITION_LIMIT", callback.rejectCode);
+    }
+
+    @Test
     void inLimitOrderSucceedsWithoutANotification() {
         final List<NotificationSpec> raised = new ArrayList<>();
         final CapturingCallback callback = new CapturingCallback();

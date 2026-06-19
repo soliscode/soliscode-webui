@@ -119,12 +119,18 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
         if (ORDER_COMMAND_ID.equals(request.commandId())) {
             final Long qty = request.params().getLong("qty");
             if (qty != null && qty > QTY_LIMIT) {
-                // Also raise a server notification (demo of plugin intake): the reject shows inline at the
-                // form, and this surfaces it in the notification center/sound for situational awareness.
-                ctx.raiseNotification(NotificationSpec.of(NotificationSeverity.WARNING,
-                        "Order rejected: quantity exceeds the position limit", "notification.order-reject"));
                 callback.reject("POSITION_LIMIT", "order rejected",
                         List.of(new FieldError("qty", "exceeds the position limit of " + QTY_LIMIT)));
+                // Best-effort demo of plugin intake, AFTER the terminal reject and contained, so a
+                // notification failure can never turn the POSITION_LIMIT reject into an internal error.
+                // (A plugin-raised event is system-wide — the plugin has no session context.)
+                try {
+                    ctx.raiseNotification(NotificationSpec.of(NotificationSeverity.WARNING,
+                            "An order was rejected: quantity exceeds the position limit",
+                            "notification.order-reject"));
+                } catch (final RuntimeException e) {
+                    ctx.logger().log(System.Logger.Level.WARNING, "failed to raise notification", e);
+                }
                 return;
             }
         }
