@@ -99,6 +99,7 @@ export function mountTableView(
     const firstSort = sort[0];
     grid = new SolisGrid(container, store, {
       columns,
+      headerRows: model.headerRows,
       rowHeight: ROW_HEIGHT_PX,
       overscan: OVERSCAN_ROWS,
       initialSort: firstSort ? { column: firstSort.column, dir: firstSort.dir } : undefined,

@@ -1,6 +1,11 @@
 import { describe, expect, it } from 'vitest';
 
-import { computeRange, flashDirection } from './grid.js';
+import type { HeaderRow } from './column-model.js';
+import { SolisGrid, computeRange, flashDirection, type GridRowSource } from './grid.js';
+
+function emptySource(): GridRowSource {
+  return { rows: () => [], total: () => 0, onChange: () => () => undefined };
+}
 
 describe('computeRange', () => {
   it('windows the visible rows with overscan, clamped to bounds', () => {
@@ -43,5 +48,57 @@ describe('flashDirection', () => {
   it('does not flash coercible non-numbers like booleans', () => {
     expect(flashDirection(true, false)).toBeNull();
     expect(flashDirection('', '5')).toBeNull();
+  });
+});
+
+describe('SolisGrid header', () => {
+  it('renders a flat single-row header when no groups are given', () => {
+    const container = document.createElement('div');
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [
+        { id: 'a', title: 'A' },
+        { id: 'b', title: 'B' },
+      ],
+    });
+    const header = container.querySelector('.sc-grid-header');
+    expect(header?.classList.contains('sc-grid-header-grouped')).toBe(false);
+    expect([...container.querySelectorAll('.sc-grid-header .sc-cell')].map((c) => c.textContent)).toEqual(['A', 'B']);
+    grid.destroy();
+  });
+
+  it('renders a grouped two-row header with group spans and sortable leaf cells', () => {
+    const container = document.createElement('div');
+    const headerRows: HeaderRow[] = [
+      [
+        { id: 'symbol', title: 'Symbol', leafIds: ['symbol'], colSpan: 1, rowSpan: 2 },
+        { id: 'group:g0', title: 'Quote', leafIds: ['bid', 'ask'], colSpan: 2, rowSpan: 1 },
+      ],
+      [
+        { id: 'bid', title: 'Bid', leafIds: ['bid'], colSpan: 1, rowSpan: 1 },
+        { id: 'ask', title: 'Ask', leafIds: ['ask'], colSpan: 1, rowSpan: 1 },
+      ],
+    ];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [
+        { id: 'symbol', title: 'Symbol' },
+        { id: 'bid', title: 'Bid' },
+        { id: 'ask', title: 'Ask' },
+      ],
+      headerRows,
+    });
+
+    const header = container.querySelector('.sc-grid-header');
+    expect(header?.classList.contains('sc-grid-header-grouped')).toBe(true);
+
+    const group = container.querySelector<HTMLElement>('.sc-group-cell');
+    expect(group?.textContent).toBe('Quote');
+    expect(group?.style.gridColumn).toBe('2 / span 2'); // spans bid (col 2) + ask (col 3)
+
+    // The ungrouped column spans both rows; grouped leaves sit in the second row and remain sortable.
+    const symbol = container.querySelector<HTMLElement>('[data-col="symbol"]');
+    expect(symbol?.style.gridRow).toBe('1 / span 2');
+    const bid = container.querySelector<HTMLElement>('[data-col="bid"]');
+    expect(bid?.style.gridRow).toBe('2 / span 1');
+    grid.destroy();
   });
 });
