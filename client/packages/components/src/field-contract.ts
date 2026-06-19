@@ -13,7 +13,7 @@ export interface ParamDeclaration {
   required?: boolean;
   /** Allowed values for an {@code enum} param. */
   values?: string[];
-  /** Inclusive numeric bound (a decimal carries its bound as a string for precision). */
+  /** Inclusive numeric bound. A string preserves precision for int64/decimal beyond IEEE-754. */
   minimum?: number | string;
   maximum?: number | string;
 }
@@ -22,7 +22,8 @@ export interface ParamDeclaration {
  * The compiled client-side contract for one parameter: validation that mirrors the server's rules
  * (forms.md T4 — derived only from the declaration, so client and server can't drift within a metadata
  * version; the server stays authoritative) and {@link toWire} which converts a form value to the exact
- * typed {@link CommandValue} (int64/timestamp → bigint, decimal → string — never IEEE float).
+ * typed {@link CommandValue} (int64/timestamp → bigint, decimal → string — never IEEE float). int64 and
+ * decimal bounds are compared exactly (bigint / decimal-string), matching the server's {@code BigDecimal}.
  */
 export interface FieldContract {
   readonly id: string;
@@ -30,38 +31,62 @@ export interface FieldContract {
   readonly required: boolean;
   /** Returns an error message, or undefined when the value passes. */
   validate(value: unknown): string | undefined;
-  /** Convert a (valid) form value to its wire carrier. */
-  toWire(value: unknown): CommandValue;
+  /** Convert a value to its wire carrier; returns undefined for an absent (omitted) value. */
+  toWire(value: unknown): CommandValue | undefined;
 }
 
-function isBlank(value: unknown): boolean {
-  return value === null || value === undefined || value === '';
+const INT64_MIN = -9223372036854775808n;
+const INT64_MAX = 9223372036854775807n;
+const INT_RE = /^-?\d+$/;
+const DECIMAL_RE = /^-?\d+(\.\d+)?$/;
+
+/** Absence = null/undefined only — an empty string is a present value (matches the server, which treats
+ * only null as absent). */
+function isAbsent(value: unknown): boolean {
+  return value === null || value === undefined;
 }
 
-function toBigInt(value: unknown): bigint | undefined {
+/** Parse an int64 form value (string, or a safe-integer number) to a bigint, or undefined if not one. */
+function parseInt64(value: unknown): bigint | undefined {
   if (typeof value === 'bigint') {
     return value;
   }
-  if (typeof value === 'number' && Number.isInteger(value)) {
-    return BigInt(value);
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) ? BigInt(value) : undefined; // unsafe numbers already lost precision
   }
-  if (typeof value === 'string' && /^-?\d+$/.test(value.trim())) {
+  if (typeof value === 'string' && INT_RE.test(value.trim())) {
     return BigInt(value.trim());
   }
   return undefined;
 }
 
-function toNumber(value: unknown): number | undefined {
-  if (typeof value === 'number') {
-    return value;
+/** Compare two decimal strings exactly (sign + integer magnitude + zero-padded fraction). */
+function compareDecimal(a: string, b: string): number {
+  const negA = a.startsWith('-');
+  const negB = b.startsWith('-');
+  if (negA !== negB) {
+    return negA ? -1 : 1;
   }
-  if (typeof value === 'string' && value.trim() !== '' && Number.isFinite(Number(value))) {
-    return Number(value);
-  }
-  return undefined;
+  const magnitude = compareMagnitude(negA ? a.slice(1) : a, negB ? b.slice(1) : b);
+  return negA ? -magnitude : magnitude;
 }
 
-const DECIMAL_RE = /^-?\d+(\.\d+)?$/;
+function compareMagnitude(a: string, b: string): number {
+  const [aInt, aFrac = ''] = a.split('.');
+  const [bInt, bFrac = ''] = b.split('.');
+  const ai = (aInt ?? '').replace(/^0+(?=\d)/, '');
+  const bi = (bInt ?? '').replace(/^0+(?=\d)/, '');
+  if (ai.length !== bi.length) {
+    return ai.length < bi.length ? -1 : 1;
+  }
+  if (ai !== bi) {
+    return ai < bi ? -1 : 1;
+  }
+  const width = Math.max(aFrac.length, bFrac.length);
+  const af = aFrac.padEnd(width, '0');
+  const bf = bFrac.padEnd(width, '0');
+  return af === bf ? 0 : af < bf ? -1 : 1;
+}
 
 /** Compile one parameter declaration into its client contract (mirrors webui-command ParamValidator). */
 export function compileField(declaration: ParamDeclaration): FieldContract {
@@ -71,18 +96,13 @@ export function compileField(declaration: ParamDeclaration): FieldContract {
   const min = declaration.minimum;
   const max = declaration.maximum;
 
-  const checkNumericBounds = (numeric: number): string | undefined => {
-    if (min !== undefined && numeric < Number(min)) {
-      return `must be >= ${String(min)}`;
-    }
-    if (max !== undefined && numeric > Number(max)) {
-      return `must be <= ${String(max)}`;
-    }
-    return undefined;
-  };
+  const intBound = (bound: number | string | undefined): bigint | undefined =>
+    bound === undefined ? undefined : parseInt64(typeof bound === 'number' ? bound : bound.trim());
+  const decBound = (bound: number | string | undefined): string | undefined =>
+    bound === undefined ? undefined : String(bound).trim();
 
   const validate = (value: unknown): string | undefined => {
-    if (isBlank(value)) {
+    if (isAbsent(value)) {
       return required ? 'is required' : undefined;
     }
     switch (type) {
@@ -96,36 +116,71 @@ export function compileField(declaration: ParamDeclaration): FieldContract {
       case 'bool':
         return typeof value === 'boolean' ? undefined : 'must be true or false';
       case 'int64': {
-        const asInt = toBigInt(value);
+        const asInt = parseInt64(value);
         if (asInt === undefined) {
           return 'must be a whole number';
         }
-        return checkNumericBounds(Number(asInt));
+        if (asInt < INT64_MIN || asInt > INT64_MAX) {
+          return 'is out of range';
+        }
+        const lo = intBound(min);
+        const hi = intBound(max);
+        if (lo !== undefined && asInt < lo) {
+          return `must be >= ${String(min)}`;
+        }
+        if (hi !== undefined && asInt > hi) {
+          return `must be <= ${String(max)}`;
+        }
+        return undefined;
       }
       case 'float64': {
-        const asNum = toNumber(value);
-        if (asNum === undefined || !Number.isFinite(asNum)) {
+        if (typeof value !== 'number' && typeof value !== 'string') {
           return 'must be a number';
         }
-        return checkNumericBounds(asNum);
+        const asNum = typeof value === 'number' ? value : Number(value);
+        if (!Number.isFinite(asNum)) {
+          return 'must be a finite number';
+        }
+        if (min !== undefined && asNum < Number(min)) {
+          return `must be >= ${String(min)}`;
+        }
+        if (max !== undefined && asNum > Number(max)) {
+          return `must be <= ${String(max)}`;
+        }
+        return undefined;
       }
       case 'decimal': {
-        const text = typeof value === 'number' ? String(value) : value;
-        if (typeof text !== 'string' || !DECIMAL_RE.test(text.trim())) {
+        if (typeof value !== 'string' || !DECIMAL_RE.test(value.trim())) {
           return 'must be a decimal number';
         }
-        return checkNumericBounds(Number(text));
+        const text = value.trim();
+        const lo = decBound(min);
+        const hi = decBound(max);
+        if (lo !== undefined && compareDecimal(text, lo) < 0) {
+          return `must be >= ${String(min)}`;
+        }
+        if (hi !== undefined && compareDecimal(text, hi) > 0) {
+          return `must be <= ${String(max)}`;
+        }
+        return undefined;
       }
-      case 'timestamp':
-        return toNumber(value instanceof Date ? value.getTime() : value) === undefined
-          ? 'must be a date/time'
-          : undefined;
+      case 'timestamp': {
+        const millis = value instanceof Date ? value.getTime() : value;
+        if (typeof millis !== 'number' || !Number.isInteger(millis)) {
+          return 'must be a date/time';
+        }
+        const micros = BigInt(millis) * 1000n;
+        return micros < INT64_MIN || micros > INT64_MAX ? 'is out of range' : undefined;
+      }
       default:
         return 'unsupported type';
     }
   };
 
-  const toWire = (value: unknown): CommandValue => {
+  const toWire = (value: unknown): CommandValue | undefined => {
+    if (isAbsent(value)) {
+      return undefined; // absent ⇒ omit the param (never fabricate a wire value)
+    }
     switch (type) {
       case 'string':
         return { t: 'string', v: String(value) };
@@ -133,18 +188,26 @@ export function compileField(declaration: ParamDeclaration): FieldContract {
         return { t: 'enum', v: String(value) };
       case 'bool':
         return { t: 'bool', v: Boolean(value) };
-      case 'int64':
-        return { t: 'int64', v: toBigInt(value) ?? 0n };
+      case 'int64': {
+        const asInt = parseInt64(value);
+        if (asInt === undefined || asInt < INT64_MIN || asInt > INT64_MAX) {
+          throw new Error(`int64 value out of range: ${String(value)}`);
+        }
+        return { t: 'int64', v: asInt };
+      }
       case 'float64':
-        return { t: 'float64', v: toNumber(value) ?? 0 };
+        return { t: 'float64', v: typeof value === 'number' ? value : Number(value) };
       case 'decimal':
-        return { t: 'decimal', v: typeof value === 'number' ? String(value) : String(value) };
+        return { t: 'decimal', v: String(value).trim() }; // emit the normalized text the server parses
       case 'timestamp': {
-        const millis = value instanceof Date ? value.getTime() : (toNumber(value) ?? 0);
-        return { t: 'timestamp', v: BigInt(Math.trunc(millis)) * 1000n }; // millis → micros
+        const millis = value instanceof Date ? value.getTime() : value;
+        if (typeof millis !== 'number' || !Number.isInteger(millis)) {
+          throw new Error(`timestamp must be integer epoch millis: ${String(value)}`);
+        }
+        return { t: 'timestamp', v: BigInt(millis) * 1000n }; // millis → micros
       }
       default:
-        return { t: 'string', v: String(value) };
+        return undefined;
     }
   };
 

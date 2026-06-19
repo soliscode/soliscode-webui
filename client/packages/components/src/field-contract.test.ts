@@ -66,4 +66,39 @@ describe('field contract — toWire is exact', () => {
       v: 'BUY',
     });
   });
+
+  it('an absent value converts to undefined (omitted), never a fabricated carrier', () => {
+    expect(compileField({ id: 'p', type: 'string' }).toWire(undefined)).toBeUndefined();
+    expect(compileField({ id: 'q', type: 'int64' }).toWire(null)).toBeUndefined();
+  });
+
+  it('trims a decimal so the emitted text is what the server parses', () => {
+    expect(compileField({ id: 'p', type: 'decimal' }).validate(' 1.50 ')).toBeUndefined();
+    expect(compileField({ id: 'p', type: 'decimal' }).toWire(' 1.50 ')).toEqual({ t: 'decimal', v: '1.50' });
+  });
+});
+
+describe('field contract — client-only edge cases (the server never receives these)', () => {
+  it('rejects an int64 beyond the signed-64 range and refuses to encode it', () => {
+    const field = compileField({ id: 'q', type: 'int64' });
+    expect(field.validate('9223372036854775808')).toBeDefined(); // Long.MAX + 1
+    expect(() => field.toWire('9223372036854775808')).toThrow();
+  });
+
+  it('rejects an unsafe-integer number for int64 (precision already lost)', () => {
+    expect(compileField({ id: 'q', type: 'int64' }).validate(Number.MAX_SAFE_INTEGER + 2)).toBeDefined();
+  });
+
+  it('rejects non-finite and fractional timestamps; converts integer millis to micros', () => {
+    const field = compileField({ id: 't', type: 'timestamp' });
+    expect(field.validate(Number.NaN)).toBeDefined();
+    expect(field.validate(Number.POSITIVE_INFINITY)).toBeDefined();
+    expect(field.validate(1.9)).toBeDefined();
+    expect(field.validate(1_700_000_000_000)).toBeUndefined();
+    expect(field.toWire(1_700_000_000_000)).toEqual({ t: 'timestamp', v: 1_700_000_000_000_000n });
+  });
+
+  it('rejects a non-finite float64', () => {
+    expect(compileField({ id: 'f', type: 'float64' }).validate(Number.NaN)).toBeDefined();
+  });
 });

@@ -15,6 +15,11 @@
     { "name": "decimal in range", "type": "decimal", "minimum": 1, "value": "1.50", "valid": true },
     { "name": "decimal below minimum", "type": "decimal", "minimum": 1, "value": "0.50", "valid": false },
     { "name": "bool true", "type": "bool", "value": true, "valid": true },
-    { "name": "required int64 missing", "type": "int64", "required": true, "valid": false }
+    { "name": "required int64 missing", "type": "int64", "required": true, "valid": false },
+    { "name": "int64 just over an exact-double maximum", "type": "int64", "maximum": "9007199254740992", "value": "9007199254740993", "valid": false },
+    { "name": "decimal high-precision over maximum", "type": "decimal", "maximum": "1.0", "value": "1.0000000000000000001", "valid": false },
+    { "name": "decimal high-precision in range", "type": "decimal", "maximum": "2.0", "value": "1.9999999999999999999", "valid": true },
+    { "name": "required empty string is present and valid", "type": "string", "required": true, "value": "", "valid": true },
+    { "name": "optional empty enum is present and not a member", "type": "enum", "required": false, "values": ["BUY"], "value": "", "valid": false }
   ]
 }
