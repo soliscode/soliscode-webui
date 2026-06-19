@@ -220,6 +220,21 @@ class NotificationServiceTest {
     }
 
     @Test
+    void prunesMailboxesForSessionsNoLongerConnected() {
+        final FakeSession a = new FakeSession("s1", "u1", Set.of(), APP);
+        final FakeSession b = new FakeSession("s2", "u2", Set.of(), APP);
+        final List<SessionView> live = new ArrayList<>(List.of(a, b));
+        final var service = new DefaultNotificationService(() -> live, Runnable::run);
+
+        service.raise(event("n1", Audience.all()));
+        assertEquals(2, service.mailboxCount());
+
+        live.remove(a); // s1 disconnects without an explicit forget()
+        service.raise(event("n2", Audience.all()));
+        assertEquals(1, service.mailboxCount(), "s1's mailbox pruned once it left the registry");
+    }
+
+    @Test
     void forgetDropsTheMailbox() {
         final FakeSession session = new FakeSession("s1", "u1", Set.of(), APP);
         final var service = new DefaultNotificationService(registryOf(session), Runnable::run);

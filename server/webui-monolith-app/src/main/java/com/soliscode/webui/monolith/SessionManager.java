@@ -137,7 +137,7 @@ public final class SessionManager {
             // teardownIfStale atomically rechecks (under the session's lifecycle lock) that no
             // reconnect rebound it before closing, so a resume that races the timer always wins.
             if (session.teardownIfStale(scheduledGen)) {
-                byToken.remove(session.resumeToken());
+                removeFromRegistry(session);
                 log.info("SWP session retired (no resume): session={}", session.sessionId());
             }
         }, retentionMs, TimeUnit.MILLISECONDS);
@@ -145,6 +145,13 @@ public final class SessionManager {
 
     /** Removes a session from the registry (its resources are released by the caller via endIfCurrent). */
     void unregister(final ResumableSession session) {
+        removeFromRegistry(session);
+    }
+
+    /** The single terminal removal path: drops the session and notifies close-listeners (e.g. fan-out
+     *  mailbox release). Both graceful unregister and retention teardown route through here so a mailbox
+     *  is never leaked by a removal that skipped the listeners. */
+    private void removeFromRegistry(final ResumableSession session) {
         byToken.remove(session.resumeToken());
         for (final Consumer<String> listener : sessionClosedListeners) {
             listener.accept(session.sessionId());
