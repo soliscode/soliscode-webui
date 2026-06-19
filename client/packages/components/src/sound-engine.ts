@@ -7,6 +7,8 @@ import { createSoundMap, type SoundMap, type SoundMapOptions } from './sound-map
  */
 export interface SoundPlayer {
   play(assetRef: string): void;
+  /** Release backend resources (listeners, AudioContext). Called when the runtime is disposed. */
+  dispose?(): void;
 }
 
 /**

@@ -11,7 +11,15 @@ import {
   type MountForContent,
   type WorkspaceLayout,
 } from '@soliscode/layout';
-import type { CommandDefinition } from '@soliscode/components';
+import {
+  createAntdToastNotifier,
+  createAudioContextPlayer,
+  createNotificationRuntime,
+  type CommandDefinition,
+  type NotificationRuntime,
+  type SoundPlayer,
+  type ToastNotifier,
+} from '@soliscode/components';
 import { CommandTracker, type ConnectionClient } from '@soliscode/connection';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 
@@ -23,6 +31,8 @@ import { mountTableView } from './table-view.js';
 export interface AppShellProps {
   model: AppModel;
   connection: ConnectionClient;
+  /** Test seam: override the toast/sound backends. Production uses AntD + Web Audio. */
+  notificationBackends?: { notifier: ToastNotifier; player: SoundPlayer };
 }
 
 /** Mounts a view's content into its panel container by panel type; returns the panel disposer. */
@@ -74,7 +84,11 @@ const MAIN_STYLE = {
   position: 'relative',
 } as const;
 
-export function AppShell({ model: initialModel, connection }: AppShellProps): ReactElement {
+export function AppShell({
+  model: initialModel,
+  connection,
+  notificationBackends,
+}: AppShellProps): ReactElement {
   // The interpreted model is state, not just a prop: the shell adopts metadata changes live (doc 05)
   // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
   // reload. Open panels live in the layout and are untouched by a model change.
@@ -93,6 +107,39 @@ export function AppShell({ model: initialModel, connection }: AppShellProps): Re
       }
     };
   }, [connection]);
+  // One notification runtime per window (notification-center.md): server NOTIFICATION frames flow into
+  // the store, the toast presenter, and the sound engine. Toasts show only in the focused window
+  // (best-effort document.hasFocus() — exact-once cross-window election is deferred).
+  const notificationRef = useRef<NotificationRuntime | null>(null);
+  // The latest sound declarations, so a runtime recreated on a connection change is seeded with them
+  // (not reset to none until the next metadata update). Maintained by the model effect below.
+  const soundsRef = useRef(model.sounds);
+  // Key the runtime effect on the backend identities (not the wrapper object) so a parent re-render
+  // passing a fresh `notificationBackends` literal can't churn the runtime; undefined in production.
+  const injectedNotifier = notificationBackends?.notifier;
+  const injectedPlayer = notificationBackends?.player;
+  useEffect(() => {
+    const runtime = createNotificationRuntime({
+      source: connection,
+      notifier: injectedNotifier ?? createAntdToastNotifier(),
+      player: injectedPlayer ?? createAudioContextPlayer(),
+      sounds: soundsRef.current,
+      isFocused: () => (typeof document === 'undefined' ? true : document.hasFocus()),
+    });
+    notificationRef.current = runtime;
+    return () => {
+      runtime.dispose();
+      if (notificationRef.current === runtime) {
+        notificationRef.current = null;
+      }
+    };
+  }, [connection, injectedNotifier, injectedPlayer]);
+  // Adopt metadata sound declarations live (a metadata update can change the sound map), and keep the
+  // seed ref current for a future runtime recreation.
+  useEffect(() => {
+    soundsRef.current = model.sounds;
+    notificationRef.current?.sound.map.configure(model.sounds);
+  }, [model]);
   const controllerRef = useRef<LayoutController | undefined>(undefined);
   // The chrome is clickable before Dockview's onReady wires the controller; queue views requested in
   // that window and flush them once it is ready, so an eager first click is never silently dropped.

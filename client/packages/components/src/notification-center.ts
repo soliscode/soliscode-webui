@@ -28,8 +28,12 @@ export interface ClientNotification {
 }
 
 export interface NotificationCenter {
-  /** Ingest a server-pushed notification (deduped by id; the connection adapter maps frames to these). */
-  ingest(notification: Notification): void;
+  /**
+   * Ingest a server-pushed notification (deduped by id; the connection adapter maps frames to these).
+   * Returns whether it was accepted (false = a duplicate id was ignored) so callers can gate side
+   * effects like sound on a genuinely-new notification.
+   */
+  ingest(notification: Notification): boolean;
   /** Raise a client-originated notification; returns its generated id. */
   raise(notification: ClientNotification): string;
   ack(id: string): void;
@@ -94,9 +98,11 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
 
   return {
     ingest(notification) {
-      if (add({ ...notification, origin: 'server' })) {
+      const added = add({ ...notification, origin: 'server' });
+      if (added) {
         publish();
       }
+      return added;
     },
 
     raise(notification) {

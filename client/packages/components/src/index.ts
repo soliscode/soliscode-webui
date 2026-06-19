@@ -55,3 +55,10 @@ export {
   type SoundPlayer,
 } from './sound-engine.js';
 export { createAntdToastNotifier, type AntdToastNotifierOptions } from './antd-toast-notifier.js';
+export { createAudioContextPlayer } from './audio-context-player.js';
+export {
+  createNotificationRuntime,
+  type NotificationRuntime,
+  type NotificationRuntimeOptions,
+  type NotificationSource,
+} from './notification-runtime.js';
