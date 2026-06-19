@@ -285,7 +285,11 @@ export class SolisGrid {
         const start = leafIndex.get(headerCell.leafIds[0] ?? '') ?? 1;
         cell.style.gridColumn = `${String(start)} / span ${String(headerCell.colSpan)}`;
         cell.style.gridRow = `${String(rowIndex + 1)} / span ${String(headerCell.rowSpan)}`;
-        const column = columnById.get(headerCell.id);
+        // Collision-proof leaf/group test: a leaf cell's id is exactly its single leaf id; a group
+        // cell's id (`group:<key>`) never equals its first leaf — so a column literally named
+        // `group:g0` is still treated as a sortable leaf, not a group label.
+        const isLeaf = headerCell.leafIds.length === 1 && headerCell.leafIds[0] === headerCell.id;
+        const column = isLeaf ? columnById.get(headerCell.id) : undefined;
         if (column) {
           cell.dataset['col'] = column.id;
           if (column.align !== undefined) {

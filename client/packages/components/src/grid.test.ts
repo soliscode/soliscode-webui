@@ -101,4 +101,33 @@ describe('SolisGrid header', () => {
     expect(bid?.style.gridRow).toBe('2 / span 1');
     grid.destroy();
   });
+
+  it('classifies a leaf whose id collides with the group-key format as a leaf, not a group label', () => {
+    const container = document.createElement('div');
+    const headerRows: HeaderRow[] = [
+      [
+        { id: 'group:g0', title: 'Trick', leafIds: ['group:g0'], colSpan: 1, rowSpan: 2 }, // a column literally named group:g0
+        { id: 'group:g1', title: 'Quote', leafIds: ['bid', 'ask'], colSpan: 2, rowSpan: 1 },
+      ],
+      [
+        { id: 'bid', title: 'Bid', leafIds: ['bid'], colSpan: 1, rowSpan: 1 },
+        { id: 'ask', title: 'Ask', leafIds: ['ask'], colSpan: 1, rowSpan: 1 },
+      ],
+    ];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [
+        { id: 'group:g0', title: 'Trick' },
+        { id: 'bid', title: 'Bid' },
+        { id: 'ask', title: 'Ask' },
+      ],
+      headerRows,
+    });
+    // The collision-named column is a sortable leaf (has data-col), not a group label.
+    const leaf = container.querySelector<HTMLElement>('[data-col="group:g0"]');
+    expect(leaf).not.toBeNull();
+    expect(leaf?.classList.contains('sc-group-cell')).toBe(false);
+    // Only the real group is rendered as a group label.
+    expect([...container.querySelectorAll('.sc-group-cell')].map((c) => c.textContent)).toEqual(['Quote']);
+    grid.destroy();
+  });
 });
