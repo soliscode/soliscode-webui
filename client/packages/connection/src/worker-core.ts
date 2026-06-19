@@ -27,6 +27,7 @@ import {
   PROTOCOL_VERSION_MAJOR,
   PROTOCOL_VERSION_MINOR,
   ResumeVerdict,
+  Severity,
   SortDir,
   SubscribeSchema,
   SubscribeUpdateSchema,
@@ -47,6 +48,7 @@ import {
   type FieldValue,
   type Metadata,
   type MetadataUpdate,
+  type Notification,
   type Resumed,
   type Row,
   type SubscribeReject,
@@ -67,6 +69,8 @@ import {
   type DecodedDelta,
   type DecodedRow,
   type FieldVal,
+  type NotificationMessage,
+  type NotificationSeverity,
   type PortRequest,
   type SubMessage,
   type SubscribeSpec,
@@ -147,6 +151,22 @@ function decodeCommandValues(proto: Record<string, FieldValue>): Record<string, 
     }
   }
   return out;
+}
+
+/** Map the wire Severity to the client union; UNSPECIFIED/unrecognized → 'info' (notification.proto). */
+function severityName(severity: Severity): NotificationSeverity {
+  switch (severity) {
+    case Severity.SUCCESS:
+      return 'success';
+    case Severity.WARNING:
+      return 'warning';
+    case Severity.ERROR:
+      return 'error';
+    case Severity.CRITICAL:
+      return 'critical';
+    default:
+      return 'info';
+  }
 }
 
 type SharedWorkerScope = {
@@ -540,6 +560,28 @@ export function runConnectionWorker(
           appId: update?.appId ?? '',
           version: update?.version ?? '',
           etag: update?.etag ?? '',
+        };
+        for (const port of ports) {
+          port.postMessage(message);
+        }
+        break;
+      }
+      case MsgType.NOTIFICATION: {
+        // Server push (no correlation): fan out to every window; the store dedupes by id.
+        const notification = frame.payload as Notification | undefined;
+        const message: NotificationMessage = {
+          kind: 'notification',
+          id: notification?.id ?? '',
+          severity: severityName(notification?.severity ?? Severity.UNSPECIFIED),
+          title: notification?.title ?? '',
+          body: notification?.body ?? '',
+          eventClass: notification?.eventClass ?? '',
+          actions: (notification?.actions ?? []).map((a) => ({
+            type: a.type,
+            label: a.label,
+            target: a.target,
+          })),
+          ts: Number((notification?.tsMicros ?? 0n) / 1000n), // micros → epoch millis
         };
         for (const port of ports) {
           port.postMessage(message);
