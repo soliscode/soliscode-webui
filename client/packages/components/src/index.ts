@@ -8,6 +8,14 @@ export {
   type ViewportRange,
 } from './grid.js';
 export {
+  type TableViewConfig,
+  type TableColumnConfig,
+  type ColumnGroup,
+  type EditBinding,
+  type HierarchyConfig,
+  type GridSortSpec,
+} from './table-config.js';
+export {
   createNotificationRowSource,
   NOTIFICATION_COLUMNS,
   type NotificationRowSource,

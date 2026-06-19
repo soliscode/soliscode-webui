@@ -6,10 +6,15 @@
  * leniently (unknown fields ignored, sensible defaults) — forward-compatible with additive changes.
  */
 import type {
+  ColumnGroup,
   CommandDefinition,
+  EditBinding,
   FieldDeclaration,
+  GridSortSpec,
   ParamType,
   SoundDeclaration,
+  TableColumnConfig,
+  TableViewConfig,
 } from '@soliscode/components';
 
 export interface AppInfo {
@@ -55,6 +60,12 @@ export interface ViewModel {
   command?: string;
   columns: ViewColumn[];
   defaultSort: SortSpec[];
+  /**
+   * The normalized grid configuration for `table` panels (columns, groups, hierarchy, editable,
+   * filter/search), parsed from the view's `config` block. Undefined for non-table panels. The
+   * legacy `columns`/`defaultSort` above remain for the v1 grid until SolisGrid v2 consumes this.
+   */
+  tableConfig?: TableViewConfig;
   requiredRoles: string[];
 }
 
@@ -100,6 +111,26 @@ function str(value: unknown, fallback = ''): string {
 
 function roles(value: unknown): string[] {
   return arr(value).filter((r): r is string => typeof r === 'string');
+}
+
+function num(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) ? value : undefined;
+}
+
+function alignOf(value: unknown): 'left' | 'right' | 'center' | undefined {
+  return value === 'left' || value === 'right' || value === 'center' ? value : undefined;
+}
+
+function pinnedOf(value: unknown): 'left' | 'right' | undefined {
+  return value === 'left' || value === 'right' ? value : undefined;
+}
+
+/** Parse a `{param: from}` map of strings, dropping non-string/empty entries; undefined when empty. */
+function strRecord(value: unknown): Record<string, string> | undefined {
+  const entries = Object.entries(obj(value))
+    .map(([k, v]) => [k, str(v)] as const)
+    .filter(([, v]) => v !== '');
+  return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
 /** Parses the Application Definition JSON into the shell's {@link AppModel}. */
@@ -240,7 +271,60 @@ function interpretView(id: string, v: Json): ViewModel {
     command: str(config['command']) || str(v['command']) || undefined,
     columns,
     defaultSort,
+    tableConfig: str(v['panelType']) === 'table' ? interpretTableConfig(config) : undefined,
     requiredRoles: roles(v['requiredRoles']),
+  };
+}
+
+/** Parse a table panel's `config` block into the normalized {@link TableViewConfig} (grid v2). */
+function interpretTableConfig(config: Json): TableViewConfig {
+  const columns: TableColumnConfig[] = arr(config['columns'])
+    .map(obj)
+    .filter((c) => str(c['ref']) !== '')
+    .map((c) => ({
+      ref: str(c['ref']),
+      header: str(c['header']) || undefined,
+      format: str(c['format']) || undefined,
+      width: num(c['width']),
+      align: alignOf(c['align']),
+      flashOnChange: c['flashOnChange'] === true,
+      pinned: pinnedOf(c['pinned']),
+    }));
+
+  const columnGroups: ColumnGroup[] = arr(config['columnGroups'])
+    .map(obj)
+    .filter((g) => str(g['title']) !== '')
+    .map((g) => ({
+      title: str(g['title']),
+      children: arr(g['children']).map((c) => str(c)).filter((c) => c !== ''),
+    }));
+
+  const editable: EditBinding[] = arr(config['editable'])
+    .map(obj)
+    .filter((e) => str(e['column']) !== '' && str(e['command']) !== '')
+    .map((e) => ({
+      column: str(e['column']),
+      command: str(e['command']),
+      valueParam: str(e['valueParam']),
+      params: strRecord(e['params']),
+    }));
+
+  const parentKey = str(obj(config['hierarchy'])['parentKey']);
+
+  const defaultSort: GridSortSpec[] = arr(config['defaultSort'])
+    .map(obj)
+    .filter((s) => str(s['column']) !== '')
+    .map((s) => ({ column: str(s['column']), dir: s['dir'] === 'desc' ? 'desc' : 'asc' }));
+
+  return {
+    columns,
+    columnGroups,
+    hierarchy: parentKey !== '' ? { parentKey } : undefined,
+    editable,
+    userFilter: config['userFilter'] === true,
+    search: config['search'] === true,
+    updateCadenceMs: num(config['updateCadenceMs']),
+    defaultSort,
   };
 }
 

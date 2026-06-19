@@ -174,3 +174,83 @@ describe('interpret', () => {
     expect(command?.params[2]?.values).toEqual(['BUY', 'SELL']);
   });
 });
+
+describe('interpret — table v2 config (grid v2 / M6.21)', () => {
+  const model = interpret(
+    JSON.stringify({
+      app: { id: 'a' },
+      views: [
+        {
+          id: 'view.blotter',
+          title: 'Blotter',
+          panelType: 'table',
+          table: 'table.orders',
+          config: {
+            columns: [
+              { ref: 'symbol', pinned: 'left', header: 'Ticker' },
+              { ref: 'qty', format: 'compactInt', align: 'right', width: 90, flashOnChange: true },
+              { ref: 'note' },
+            ],
+            columnGroups: [{ title: 'Order', children: ['symbol', 'qty'] }],
+            defaultSort: [{ column: 'symbol', dir: 'desc' }],
+            hierarchy: { parentKey: 'parentOrderId' },
+            editable: [
+              { column: 'qty', command: 'cmd.amend', valueParam: 'newQty', params: { orderId: 'id' } },
+              { column: '', command: 'cmd.x' }, // dropped: no column
+            ],
+            userFilter: true,
+            search: true,
+            updateCadenceMs: 100,
+          },
+        },
+        { id: 'view.order', title: 'Order', panelType: 'form', config: { command: 'cmd.submit' } },
+      ],
+    })
+  );
+
+  const config = model.views.get('view.blotter')?.tableConfig;
+
+  it('parses rich columns (header, format, align, width, pinned, flash)', () => {
+    expect(config?.columns).toEqual([
+      { ref: 'symbol', header: 'Ticker', format: undefined, width: undefined, align: undefined, flashOnChange: false, pinned: 'left' },
+      { ref: 'qty', header: undefined, format: 'compactInt', width: 90, align: 'right', flashOnChange: true, pinned: undefined },
+      { ref: 'note', header: undefined, format: undefined, width: undefined, align: undefined, flashOnChange: false, pinned: undefined },
+    ]);
+  });
+
+  it('parses column groups, hierarchy, filter/search/cadence, and sort', () => {
+    expect(config?.columnGroups).toEqual([{ title: 'Order', children: ['symbol', 'qty'] }]);
+    expect(config?.hierarchy).toEqual({ parentKey: 'parentOrderId' });
+    expect(config?.userFilter).toBe(true);
+    expect(config?.search).toBe(true);
+    expect(config?.updateCadenceMs).toBe(100);
+    expect(config?.defaultSort).toEqual([{ column: 'symbol', dir: 'desc' }]);
+  });
+
+  it('parses editable bindings and drops malformed ones', () => {
+    expect(config?.editable).toEqual([
+      { column: 'qty', command: 'cmd.amend', valueParam: 'newQty', params: { orderId: 'id' } },
+    ]);
+  });
+
+  it('defaults a bare table view and omits tableConfig for non-table panels', () => {
+    const model2 = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        views: [{ id: 'v', title: 'V', panelType: 'table', table: 't' }],
+      })
+    );
+    const bare = model2.views.get('v')?.tableConfig;
+    expect(bare).toEqual({
+      columns: [],
+      columnGroups: [],
+      hierarchy: undefined,
+      editable: [],
+      userFilter: false,
+      search: false,
+      updateCadenceMs: undefined,
+      defaultSort: [],
+    });
+    expect(model.views.get('view.order')?.tableConfig).toBeUndefined();
+  });
+});
