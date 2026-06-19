@@ -1,0 +1,108 @@
+import { Button, Select } from 'antd';
+import { useEffect, useRef, useState, type ReactElement } from 'react';
+
+import { SolisGrid } from './grid.js';
+import {
+  SEVERITIES,
+  type Notification,
+  type NotificationActionData,
+  type NotificationCenter,
+  type NotificationSeverity,
+} from './notification-center.js';
+import { createNotificationRowSource, NOTIFICATION_COLUMNS } from './notification-row-source.js';
+
+/**
+ * The framework notification panel (notification-center.md): a {@link SolisGrid} over a
+ * {@link createNotificationRowSource} of the window's {@link NotificationCenter}, with a toolbar for
+ * severity filtering and ack/ack-all. Clicking a row acks it and invokes its first action (e.g.
+ * open-view) via {@link NotificationPanelProps.onAction}. The grid is the data-plane surface; the
+ * toolbar is low-rate React. Registered as the builtin `view.sc-notifications` by the app shell.
+ */
+const COLUMN_TITLES: Record<string, string> = {
+  ts: 'Time',
+  severity: 'Severity',
+  title: 'Title',
+  eventClass: 'Event',
+  ack: 'Ack',
+};
+
+export interface NotificationPanelProps {
+  center: NotificationCenter;
+  onAction?: (action: NotificationActionData, notification: Notification) => void;
+}
+
+function totalUnack(center: NotificationCenter): number {
+  return Object.values(center.unackBySeverity()).reduce((sum, n) => sum + n, 0);
+}
+
+export function NotificationPanel({ center, onAction }: NotificationPanelProps): ReactElement {
+  const gridHost = useRef<HTMLDivElement>(null);
+  const sourceRef = useRef<ReturnType<typeof createNotificationRowSource> | null>(null);
+  const [unack, setUnack] = useState(() => totalUnack(center));
+  const [filter, setFilter] = useState<'all' | NotificationSeverity>('all');
+
+  useEffect(() => {
+    const host = gridHost.current;
+    if (!host) {
+      return undefined;
+    }
+    const source = createNotificationRowSource(center);
+    sourceRef.current = source;
+    const grid = new SolisGrid(host, source, {
+      columns: NOTIFICATION_COLUMNS.map((id) => ({ id, title: COLUMN_TITLES[id] ?? id })),
+      onRowActivate: (key) => {
+        const notification = center.list().find((n) => n.id === key);
+        if (!notification) {
+          return;
+        }
+        center.ack(key);
+        const action = notification.actions[0];
+        if (action) {
+          onAction?.(action, notification);
+        }
+      },
+    });
+    const recount = (): void => {
+      setUnack(totalUnack(center));
+    };
+    const off = center.onChange(recount);
+    return () => {
+      off();
+      source.dispose();
+      grid.destroy();
+      sourceRef.current = null;
+    };
+  }, [center, onAction]);
+
+  useEffect(() => {
+    sourceRef.current?.setSeverityFilter(filter === 'all' ? undefined : filter);
+  }, [filter]);
+
+  return (
+    <div className="sc-notification-panel" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
+      <div className="sc-notification-toolbar" style={{ display: 'flex', gap: 8, padding: 8, flex: 'none' }}>
+        <Select<'all' | NotificationSeverity>
+          size="small"
+          value={filter}
+          onChange={setFilter}
+          style={{ minWidth: 140 }}
+          aria-label="Severity filter"
+          options={[
+            { value: 'all', label: 'All severities' },
+            ...SEVERITIES.map((severity) => ({ value: severity, label: severity })),
+          ]}
+        />
+        <Button
+          size="small"
+          onClick={() => {
+            center.ackAll();
+          }}
+          disabled={unack === 0}
+        >
+          {unack > 0 ? `Ack all (${String(unack)})` : 'Ack all'}
+        </Button>
+      </div>
+      <div className="sc-notification-grid" ref={gridHost} style={{ flex: 1, minHeight: 0 }} />
+    </div>
+  );
+}
