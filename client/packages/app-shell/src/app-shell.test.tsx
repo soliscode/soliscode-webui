@@ -2,10 +2,12 @@ import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import type {
   ConnectionClient,
   MetadataUpdateMessage,
+  NotificationMessage,
   SubscribeSpec,
   SubscribedInfo,
   SubscriptionChannel,
 } from '@soliscode/connection';
+import type { ToastNotifier, ToastView } from '@soliscode/components';
 import { describe, expect, it, vi } from 'vitest';
 
 import { AppShell } from './app-shell.js';
@@ -94,6 +96,8 @@ function makeConnection(
   setDefinition: (json: string) => void;
   /** Fires onMetadataUpdate listeners (a server push). */
   emitMetadataUpdate: () => void;
+  /** Fires onNotification listeners (a server NOTIFICATION push). */
+  emitNotification: (notification: NotificationMessage) => void;
   /** Deferred mode: resolve the nth pending getMetadata with a definition (out-of-order tests). */
   resolveMetadataAt: (index: number, json: string) => void;
   pendingMetadata: () => number;
@@ -101,6 +105,7 @@ function makeConnection(
   const subscribeSpecs: SubscribeSpec[] = [];
   const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
   const metadataUpdateCbs = new Set<(update: MetadataUpdateMessage) => void>();
+  const notificationCbs = new Set<(notification: NotificationMessage) => void>();
   const metadataResolvers: ((definition: string) => void)[] = [];
   const saves: SavedWorkspace[] = [];
   let loads = 0;
@@ -168,7 +173,10 @@ function makeConnection(
     submitCommand: vi.fn(),
     onCommandEvent: () => () => {},
     releaseCommand: vi.fn(),
-    onNotification: () => () => {},
+    onNotification: (cb) => {
+      notificationCbs.add(cb);
+      return () => notificationCbs.delete(cb);
+    },
   };
 
   return {
@@ -193,6 +201,11 @@ function makeConnection(
       };
       for (const cb of metadataUpdateCbs) {
         cb(update);
+      }
+    },
+    emitNotification: (notification) => {
+      for (const cb of notificationCbs) {
+        cb(notification);
       }
     },
     resolveMetadataAt: (index, json) => {
@@ -350,5 +363,38 @@ describe('AppShell', () => {
       },
       { timeout: 3000 }
     );
+  });
+
+  it('wires server-pushed notifications through to the toast presenter', async () => {
+    // Toasts are focused-window only; jsdom reports the document unfocused, so assert the focused path.
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const conn = makeConnection();
+    const shown: ToastView[] = [];
+    const notifier: ToastNotifier = {
+      show: (view) => shown.push(view),
+      showOverflow: () => undefined,
+      dismissOverflow: () => undefined,
+    };
+    render(
+      <AppShell
+        model={interpret(METADATA)}
+        connection={conn.client}
+        notificationBackends={{ notifier, player: { play: () => undefined } }}
+      />
+    );
+    conn.emitNotification({
+      kind: 'notification',
+      id: 'srv-1',
+      severity: 'warning',
+      title: 'Risk limit breached',
+      body: 'Position over limit',
+      eventClass: 'notification.risk',
+      actions: [],
+      ts: 0,
+    });
+    await waitFor(() => {
+      expect(shown.map((v) => v.title)).toContain('Risk limit breached');
+    });
+    hasFocus.mockRestore();
   });
 });
