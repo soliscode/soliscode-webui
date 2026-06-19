@@ -69,8 +69,10 @@ export function resolveColumnModel(
     }
   }
 
-  // Base order: configured columns (config order, present in schema), then schema columns not
-  // configured (schema order) — so a column added to the table after the view was authored still shows.
+  // Base order. A configured (curated) column set is authoritative for WHICH columns show: configured
+  // columns in config order, dropping any no longer in the schema. Columns the table gained later are
+  // NOT auto-appended to a curated view. Only when the view configures no columns do we fall back to
+  // the full schema (the "show every column" default, the one correct choice for virtual tables).
   const baseOrder: string[] = [];
   const seen = new Set<string>();
   for (const column of config.columns) {
@@ -79,10 +81,12 @@ export function resolveColumnModel(
       seen.add(column.ref);
     }
   }
-  for (const id of schema) {
-    if (!seen.has(id)) {
-      baseOrder.push(id);
-      seen.add(id);
+  if (baseOrder.length === 0) {
+    for (const id of schema) {
+      if (!seen.has(id)) {
+        baseOrder.push(id);
+        seen.add(id);
+      }
     }
   }
 

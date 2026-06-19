@@ -14,6 +14,10 @@ export interface GridColumn {
   id: string;
   title: string;
   flashOnChange?: boolean;
+  /** Fixed width in px; when absent the column flexes to share the remaining space equally. */
+  width?: number;
+  /** Cell text alignment; defaults to start (left) when absent. */
+  align?: 'left' | 'right' | 'center';
 }
 
 /**
@@ -126,6 +130,16 @@ function injectStyles(): void {
   document.head.appendChild(style);
 }
 
+/** Apply a column's fixed width + text alignment to one header or body cell (default: flex, start). */
+function applyCellLayout(cell: HTMLElement, column: GridColumn): void {
+  if (column.width !== undefined) {
+    cell.style.flex = `0 0 ${String(column.width)}px`;
+  }
+  if (column.align !== undefined) {
+    cell.style.textAlign = column.align;
+  }
+}
+
 interface BoundRow {
   el: HTMLElement;
   cells: HTMLElement[];
@@ -186,6 +200,7 @@ export class SolisGrid {
       cell.className = 'sc-cell';
       cell.dataset['col'] = column.id;
       cell.textContent = column.title;
+      applyCellLayout(cell, column);
       if (this.sortable) {
         cell.addEventListener('click', () => {
           this.toggleSort(column.id);
@@ -353,10 +368,11 @@ export class SolisGrid {
     el.className = 'sc-row';
     el.setAttribute('role', 'row');
     el.style.height = `${String(this.rowHeight)}px`;
-    const cells: HTMLElement[] = this.columns.map(() => {
+    const cells: HTMLElement[] = this.columns.map((column) => {
       const cell = document.createElement('div');
       cell.className = 'sc-cell';
       cell.setAttribute('role', 'gridcell');
+      applyCellLayout(cell, column);
       el.appendChild(cell);
       return cell;
     });

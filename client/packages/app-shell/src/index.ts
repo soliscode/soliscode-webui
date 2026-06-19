@@ -12,4 +12,4 @@ export {
   type MenuItem,
 } from './interpreter.js';
 export { AppShell, type AppShellProps } from './app-shell.js';
-export { mountTableView, resolveGridColumns } from './table-view.js';
+export { mountTableView } from './table-view.js';

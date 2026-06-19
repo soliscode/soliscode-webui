@@ -1,8 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
-import { resolveColumnModel } from './column-model.js';
+import { humanizeColumnTitle, resolveColumnModel } from './column-model.js';
 import type { GridViewState } from './grid-view-state.js';
 import type { TableColumnConfig, TableViewConfig } from './table-config.js';
+
+describe('humanizeColumnTitle', () => {
+  it('title-cases plain and camelCase refs and splits snake/kebab separators', () => {
+    expect(humanizeColumnTitle('symbol')).toBe('Symbol');
+    expect(humanizeColumnTitle('bidSize')).toBe('Bid Size');
+    expect(humanizeColumnTitle('lastUpdate')).toBe('Last Update');
+    expect(humanizeColumnTitle('bid_size')).toBe('Bid size');
+    expect(humanizeColumnTitle('ask-size')).toBe('Ask size');
+  });
+});
 
 function config(over: Partial<TableViewConfig> = {}): TableViewConfig {
   return {
@@ -37,13 +47,26 @@ describe('resolveColumnModel', () => {
     expect(model.headerRows[0]?.map((c) => c.id)).toEqual(['symbol', 'price']);
   });
 
-  it('treats the schema as authoritative: drops unknown config columns, appends schema columns in schema order', () => {
+  it('keeps a configured view to its curated columns: drops stale ones, does not append new schema columns', () => {
     const model = resolveColumnModel(
-      config({ columns: [col('a'), col('zzz')] }),
-      ['a', 'b', 'c'],
+      config({ columns: [col('a'), col('zzz')] }), // zzz no longer exists in the schema
+      ['a', 'b', 'c'], // b, c exist but are not configured
       NO_STATE
     );
-    expect(model.leaves.map((l) => l.id)).toEqual(['a', 'b', 'c']);
+    expect(model.leaves.map((l) => l.id)).toEqual(['a']);
+  });
+
+  it('renders every schema column (schema order) when the view configures none, or all configured are stale', () => {
+    expect(resolveColumnModel(config({ columns: [] }), ['a', 'b', 'c'], NO_STATE).leaves.map((l) => l.id)).toEqual([
+      'a',
+      'b',
+      'c',
+    ]);
+    // A view whose every configured column vanished from the schema falls back to show-all, not empty.
+    expect(resolveColumnModel(config({ columns: [col('gone')] }), ['a', 'b'], NO_STATE).leaves.map((l) => l.id)).toEqual([
+      'a',
+      'b',
+    ]);
   });
 
   it('dedupes schema ids', () => {
