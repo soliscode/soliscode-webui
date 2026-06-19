@@ -14,6 +14,10 @@ export interface GridColumn {
   id: string;
   title: string;
   flashOnChange?: boolean;
+  /** Fixed width in px; when absent the column flexes to share the remaining space equally. */
+  width?: number;
+  /** Cell text alignment; defaults to start (left) when absent. */
+  align?: 'left' | 'right' | 'center';
 }
 
 /**
@@ -111,7 +115,7 @@ const STYLES = `
 .sc-grid-body{flex:1;overflow:auto;position:relative}
 .sc-grid-spacer{position:relative;width:100%}
 .sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
-.sc-cell{flex:1 1 0;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sc-cell{flex:1 1 0;box-sizing:border-box;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .sc-flash-up{background:rgba(0,160,0,0.30)}
 .sc-flash-down{background:rgba(200,0,0,0.30)}
 `;
@@ -124,6 +128,16 @@ function injectStyles(): void {
   style.id = STYLE_ID;
   style.textContent = STYLES;
   document.head.appendChild(style);
+}
+
+/** Apply a column's fixed width + text alignment to one header or body cell (default: flex, start). */
+function applyCellLayout(cell: HTMLElement, column: GridColumn): void {
+  if (column.width !== undefined) {
+    cell.style.flex = `0 0 ${String(column.width)}px`;
+  }
+  if (column.align !== undefined) {
+    cell.style.textAlign = column.align;
+  }
 }
 
 interface BoundRow {
@@ -186,6 +200,7 @@ export class SolisGrid {
       cell.className = 'sc-cell';
       cell.dataset['col'] = column.id;
       cell.textContent = column.title;
+      applyCellLayout(cell, column);
       if (this.sortable) {
         cell.addEventListener('click', () => {
           this.toggleSort(column.id);
@@ -353,10 +368,11 @@ export class SolisGrid {
     el.className = 'sc-row';
     el.setAttribute('role', 'row');
     el.style.height = `${String(this.rowHeight)}px`;
-    const cells: HTMLElement[] = this.columns.map(() => {
+    const cells: HTMLElement[] = this.columns.map((column) => {
       const cell = document.createElement('div');
       cell.className = 'sc-cell';
       cell.setAttribute('role', 'gridcell');
+      applyCellLayout(cell, column);
       el.appendChild(cell);
       return cell;
     });

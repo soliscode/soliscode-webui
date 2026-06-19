@@ -10,17 +10,13 @@
  */
 import {
   SolisGrid,
-  humanizeColumnTitle,
   parseGridViewState,
+  resolveColumnModel,
   type GridColumn,
   type GridViewState,
+  type TableViewConfig,
 } from '@soliscode/components';
-import {
-  PanelStore,
-  type ConnectionClient,
-  type DecodedColumn,
-  type SortSpec,
-} from '@soliscode/connection';
+import { PanelStore, type ConnectionClient, type SortSpec } from '@soliscode/connection';
 
 import type { ViewModel } from './interpreter.js';
 import type { PanelHost } from './panel-host.js';
@@ -30,20 +26,15 @@ const STREAM_CADENCE_MS = 100;
 const ROW_HEIGHT_PX = 24;
 const OVERSCAN_ROWS = 10;
 
-/**
- * The grid columns for a table view: the view's configured columns (ref → grid column id, with its
- * flash flag), or — when the view configures none — every column of the runtime SUBSCRIBED schema.
- */
-export function resolveGridColumns(view: ViewModel, schema: DecodedColumn[]): GridColumn[] {
-  if (view.columns.length > 0) {
-    return view.columns.map((column) => ({
-      id: column.ref,
-      title: humanizeColumnTitle(column.ref),
-      flashOnChange: column.flashOnChange,
-    }));
-  }
-  return schema.map((column) => ({ id: column.id, title: humanizeColumnTitle(column.id) }));
-}
+/** A table view with no parsed config (shouldn't occur for a table panel) renders the full schema. */
+const EMPTY_TABLE_CONFIG: TableViewConfig = {
+  columns: [],
+  columnGroups: [],
+  editable: [],
+  userFilter: false,
+  search: false,
+  defaultSort: [],
+};
 
 /**
  * Mounts a table view into `container` and returns a disposer. The grid is built once the SUBSCRIBED
@@ -87,9 +78,27 @@ export function mountTableView(
     if (grid) {
       return;
     }
+    // Resolve the column model from the view's config, the live schema (authoritative), and the
+    // persisted overlay: order, visibility, widths, alignment, titles (groups render in a later slice).
+    const model = resolveColumnModel(
+      view.tableConfig ?? EMPTY_TABLE_CONFIG,
+      info.schema.map((column) => column.id),
+      viewState
+    );
+    const columns: GridColumn[] = model.leaves.map((leaf) => {
+      const column: GridColumn = { id: leaf.id, title: leaf.title, flashOnChange: leaf.flashOnChange };
+      if (leaf.width !== undefined) {
+        column.width = leaf.width;
+      }
+      if (leaf.align !== undefined) {
+        column.align = leaf.align;
+      }
+      return column;
+    });
+
     const firstSort = sort[0];
     grid = new SolisGrid(container, store, {
-      columns: resolveGridColumns(view, info.schema),
+      columns,
       rowHeight: ROW_HEIGHT_PX,
       overscan: OVERSCAN_ROWS,
       initialSort: firstSort ? { column: firstSort.column, dir: firstSort.dir } : undefined,

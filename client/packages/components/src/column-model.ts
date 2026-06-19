@@ -69,8 +69,10 @@ export function resolveColumnModel(
     }
   }
 
-  // Base order: configured columns (config order, present in schema), then schema columns not
-  // configured (schema order) — so a column added to the table after the view was authored still shows.
+  // Base order. A configured (curated) column set is authoritative for WHICH columns show: configured
+  // columns in config order, dropping any no longer in the schema. Columns the table gained later are
+  // NOT auto-appended to a curated view. Only when the view configures no columns do we fall back to
+  // the full schema (the "show every column" default, the one correct choice for virtual tables).
   const baseOrder: string[] = [];
   const seen = new Set<string>();
   for (const column of config.columns) {
@@ -79,14 +81,16 @@ export function resolveColumnModel(
       seen.add(column.ref);
     }
   }
-  for (const id of schema) {
-    if (!seen.has(id)) {
-      baseOrder.push(id);
-      seen.add(id);
+  if (baseOrder.length === 0) {
+    for (const id of schema) {
+      if (!seen.has(id)) {
+        baseOrder.push(id);
+        seen.add(id);
+      }
     }
   }
 
-  const desired = applyOrder(baseOrder, state.columnOrder, schemaSet);
+  const desired = applyOrder(baseOrder, state.columnOrder);
 
   // Group membership keyed by a stable per-group key, NOT the title: two groups may share a title, and
   // a group header cell's id derives from this key, so titles must not collapse distinct groups.
@@ -151,15 +155,21 @@ export function resolveColumnModel(
   return { leaves, headerRows: buildHeaderRows(leaves, groupOf, groupTitle) };
 }
 
-/** Listed ids first (in overlay order, schema-present, deduped), then the rest in base order. */
-function applyOrder(base: string[], order: string[] | undefined, schemaSet: Set<string>): string[] {
+/**
+ * Reorder `base` by the persisted overlay order: listed ids first (in overlay order, deduped), then
+ * the rest in base order. The overlay is filtered against `base` — NOT the full schema — so a stale
+ * persisted order can only reorder columns the curated view already shows, never reintroduce one the
+ * view's column set excludes.
+ */
+function applyOrder(base: string[], order: string[] | undefined): string[] {
   if (!order) {
     return base;
   }
+  const baseSet = new Set(base);
   const result: string[] = [];
   const placed = new Set<string>();
   for (const id of order) {
-    if (schemaSet.has(id) && !placed.has(id)) {
+    if (baseSet.has(id) && !placed.has(id)) {
       result.push(id);
       placed.add(id);
     }
