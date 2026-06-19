@@ -47,17 +47,22 @@ export function createToastPresenter(options: ToastPresenterOptions): () => void
   const policy = options.policy ?? createToastPolicy();
   const isFocused = options.isFocused ?? (() => true);
   const now = options.now ?? (() => Date.now());
-  const seen = new Set<string>();
+  // Seed from the current backlog so we don't toast notifications that predate this presenter.
+  let seen = new Set<string>(center.list().map((n) => n.id));
 
   const handleChange = (): void => {
     // onChange carries no delta; toast only notifications not seen before, in arrival (oldest-first) order.
+    const current = center.list();
     const fresh: Notification[] = [];
-    for (const notification of center.list()) {
+    for (const notification of current) {
       if (!seen.has(notification.id)) {
-        seen.add(notification.id);
         fresh.push(notification);
       }
     }
+    // Rebuild `seen` to exactly the current ids: bounds memory and drops evicted ids (a redelivery of an
+    // evicted notification re-toasts, which is correct — it is new to the UI again).
+    seen = new Set(current.map((n) => n.id));
+
     if (fresh.length === 0) {
       return; // an ack/ackAll change — nothing new to toast
     }

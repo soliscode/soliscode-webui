@@ -52,6 +52,16 @@ describe('toast presenter', () => {
     expect(fake.overflowCount()).toBe(6);
   });
 
+  it('does not toast the backlog that predates the presenter', () => {
+    const center = createNotificationCenter();
+    center.ingest(server('old-1'));
+    center.ingest(server('old-2'));
+    const fake = fakeNotifier();
+    createToastPresenter({ center, notifier: fake.notifier });
+    center.ingest(server('new-1'));
+    expect(fake.shown.map((v) => v.key)).toEqual(['new-1']); // only the post-creation arrival
+  });
+
   it('does not toast in an unfocused window', () => {
     const center = createNotificationCenter();
     const fake = fakeNotifier();
