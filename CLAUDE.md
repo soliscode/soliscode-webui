@@ -29,14 +29,16 @@ gencode — do not float them.
 Run these before opening or merging an MR; **all must be green.**
 
 **Server** — `mvn verify` (use the system `mvn`, not a wrapper). The gates, enforced per module:
-- **Checkstyle** — `config/checkstyle/checkstyle.xml`. Notable rules: `ImportOrder` (groups `java` → `org`
-  → `com`; within `com`, `com.fasterxml` before `com.soliscode`), `HiddenField` (constructor params must
+- **Checkstyle** — `config/checkstyle/checkstyle.xml`. Notable rules: `ImportOrder` (groups
+  `java` → `javax` → `jakarta` → `net` → `org` → `com`; within `com`, `com.fasterxml` before
+  `com.soliscode`), `HiddenField` (constructor params must
   not shadow fields — rename them), `DeclarationOrder` (static fields before methods), `LineLength` 120,
   and no `Thread.sleep` in tests.
 - **JaCoCo coverage** — line ≥ 0.80 globally; branch ≥ 0.00 by default but **≥ 0.90** in
   `webui-protocol`, `webui-conflation`, `webui-view-engine`. The check sees only the tests that ran, so
   running a single test class can trip the gate — run the whole module suite (`mvn verify -pl <module>`).
-- **maven-enforcer** — dependency convergence + OSI-approved-license policy (`tools/license-check`).
+- **maven-enforcer** — dependency convergence (part of `mvn verify`). The OSI-approved-license policy
+  (`tools/license-check`) is a separate profile: `mvn -P license-check verify`.
 
 **Client** — from the repo root (Turbo orchestrates the workspace):
 - `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm build` · `pnpm format:check`
@@ -51,10 +53,12 @@ Run these before opening or merging an MR; **all must be green.**
 
 ## Conventions
 
-- **Protocol changes** are additive within a minor version and bump `VERSION_MINOR` in both
-  `SwpProtocol.java` and `client/packages/protocol/src/index.ts`. New frames register in `SwpCodec`
-  (Java) and `codec.ts` (TS). Add **shared codec vectors** under `protocol/swp/vectors/` — they are run by
-  both the Java `CodecVectorTest` and the TS vectors test to prove byte/JSON equality cross-language.
+- **Protocol changes** are additive within a minor version and bump the minor in both languages:
+  `SwpProtocol.VERSION_MINOR` (Java) and, in `client/packages/protocol/src/index.ts`,
+  `PROTOCOL_VERSION_MINOR` **and** the hard-coded `PROTOCOL_VERSION` string. New frames register in
+  `SwpCodec` (Java) and `codec.ts` (TS). Add **shared codec vectors** under
+  `protocol/swp/vectors/codec/` — they are run by both the Java `CodecVectorTest` and the TS vectors test
+  to prove byte/JSON equality cross-language.
 - **Cross-language drift fixtures**: behaviour that exists in both languages (e.g. form param validation)
   is pinned by a shared JSON fixture exercised by both sides — extend the fixture, don't fork the logic.
 - **Kafka tests** use Testcontainers `apache/kafka:4.2.1`.
