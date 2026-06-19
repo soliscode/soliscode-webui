@@ -5,7 +5,7 @@ and commands over a conflated WebSocket protocol (SWP), with a pluggable data-so
 
 - **Design**: [docs/design/](docs/design/README.md) — system docs, component specs, ADRs.
 - **Plan**: [docs/design/system/14-implementation-plan.md](docs/design/system/14-implementation-plan.md)
-  (milestones M0–M8; currently at M0 — repo and walking skeleton).
+  (milestones M0–M8; currently at M5 — commands and forms shipped, notifications in progress).
 - **Layout**: [docs/design/system/12-monorepo-layout.md](docs/design/system/12-monorepo-layout.md).
 
 ## Build
