@@ -1,0 +1,25 @@
+{
+  "description": "Shared command-parameter validation cases run by BOTH the client field contract (@soliscode/components compileField) and the server validator (webui-command ParamValidator), so client and server can't drift. `value` is omitted for the absent/missing case. int64/decimal values are strings (exact); float64 is a JSON number; bool is a JSON boolean. timestamp is excluded (form millis vs wire micros differ by design).",
+  "cases": [
+    { "name": "required string missing", "type": "string", "required": true, "valid": false },
+    { "name": "optional string missing", "type": "string", "required": false, "valid": true },
+    { "name": "required string present", "type": "string", "required": true, "value": "AAPL", "valid": true },
+    { "name": "enum in values", "type": "enum", "values": ["BUY", "SELL"], "value": "BUY", "valid": true },
+    { "name": "enum not in values", "type": "enum", "values": ["BUY", "SELL"], "value": "HOLD", "valid": false },
+    { "name": "int64 in range", "type": "int64", "minimum": 1, "value": "5", "valid": true },
+    { "name": "int64 below minimum", "type": "int64", "minimum": 1, "value": "0", "valid": false },
+    { "name": "int64 above maximum", "type": "int64", "maximum": 100, "value": "101", "valid": false },
+    { "name": "int64 large in range", "type": "int64", "value": "9007199254740993", "valid": true },
+    { "name": "float64 in range", "type": "float64", "minimum": 0, "maximum": 10, "value": 3.5, "valid": true },
+    { "name": "float64 out of range", "type": "float64", "maximum": 10, "value": 11.5, "valid": false },
+    { "name": "decimal in range", "type": "decimal", "minimum": 1, "value": "1.50", "valid": true },
+    { "name": "decimal below minimum", "type": "decimal", "minimum": 1, "value": "0.50", "valid": false },
+    { "name": "bool true", "type": "bool", "value": true, "valid": true },
+    { "name": "required int64 missing", "type": "int64", "required": true, "valid": false },
+    { "name": "int64 just over an exact-double maximum", "type": "int64", "maximum": "9007199254740992", "value": "9007199254740993", "valid": false },
+    { "name": "decimal high-precision over maximum", "type": "decimal", "maximum": "1.0", "value": "1.0000000000000000001", "valid": false },
+    { "name": "decimal high-precision in range", "type": "decimal", "maximum": "2.0", "value": "1.9999999999999999999", "valid": true },
+    { "name": "required empty string is present and valid", "type": "string", "required": true, "value": "", "valid": true },
+    { "name": "optional empty enum is present and not a member", "type": "enum", "required": false, "values": ["BUY"], "value": "", "valid": false }
+  ]
+}
