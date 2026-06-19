@@ -15,6 +15,8 @@ import {
   MetadataSchema,
   MetadataUpdateSchema,
   MsgType,
+  NotificationSchema,
+  Severity,
   ResumedSchema,
   ResumeVerdict,
   SubscribedSchema,
@@ -26,7 +28,14 @@ import {
 } from '@soliscode/protocol';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
-import type { AuthMessage, CommandMessage, OidcConfig, PortRequest, SubMessage } from './index.js';
+import type {
+  AuthMessage,
+  CommandMessage,
+  NotificationMessage,
+  OidcConfig,
+  PortRequest,
+  SubMessage,
+} from './index.js';
 import { runConnectionWorker } from './worker-core.js';
 
 const OIDC: OidcConfig = {
@@ -828,5 +837,83 @@ describe('worker command transport', () => {
     expect(
       FakeWebSocket.instances[0]?.sent.some((b) => decodeProto(b).type === MsgType.COMMAND)
     ).toBeFalsy();
+  });
+});
+
+describe('worker notification routing', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const notifications = (posted: unknown[]): NotificationMessage[] =>
+    posted.filter(
+      (m): m is NotificationMessage =>
+        typeof m === 'object' && m !== null && (m as { kind?: string }).kind === 'notification'
+    );
+
+  it('decodes a NOTIFICATION and fans it to every window', () => {
+    const scope: { onconnect: ((e: MessageEvent) => void) | null } = { onconnect: null };
+    runConnectionWorker(scope, { allowedWsOrigins: ['ws://x'] });
+    const a = fakePort();
+    const b = fakePort();
+    scope.onconnect?.({ ports: [a.port] } as unknown as MessageEvent);
+    scope.onconnect?.({ ports: [b.port] } as unknown as MessageEvent);
+    a.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-1', heartbeatMs: 5000 }))
+    );
+
+    socket().emit(
+      serverFrame(
+        2,
+        MsgType.NOTIFICATION,
+        0,
+        create(NotificationSchema, {
+          id: 'n-1',
+          severity: Severity.WARNING,
+          title: 'Order filled',
+          body: 'O-1',
+          eventClass: 'notification.fill',
+          actions: [{ type: 'open-view', label: 'Blotter', target: 'view.blotter' }],
+          tsMicros: 1_718_000_000_000_000n,
+        })
+      )
+    );
+
+    for (const window of [a, b]) {
+      const got = notifications(window.posted);
+      expect(got).toHaveLength(1);
+      expect(got[0]).toMatchObject({
+        kind: 'notification',
+        id: 'n-1',
+        severity: 'warning',
+        title: 'Order filled',
+        eventClass: 'notification.fill',
+        ts: 1_718_000_000_000,
+      });
+      expect(got[0]?.actions[0]).toEqual({ type: 'open-view', label: 'Blotter', target: 'view.blotter' });
+    }
+  });
+
+  it('maps an unspecified severity to info', () => {
+    const scope: { onconnect: ((e: MessageEvent) => void) | null } = { onconnect: null };
+    runConnectionWorker(scope, { allowedWsOrigins: ['ws://x'] });
+    const a = fakePort();
+    scope.onconnect?.({ ports: [a.port] } as unknown as MessageEvent);
+    a.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's', heartbeatMs: 5000 }))
+    );
+    socket().emit(serverFrame(2, MsgType.NOTIFICATION, 0, create(NotificationSchema, { id: 'n-2', title: 'x' })));
+    expect(notifications(a.posted)[0]?.severity).toBe('info');
   });
 });

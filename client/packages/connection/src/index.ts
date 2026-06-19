@@ -27,6 +27,9 @@ export {
   type CommandValue,
   type CommandMessage,
   type CommandFieldErrorData,
+  type NotificationMessage,
+  type NotificationActionData,
+  type NotificationSeverity,
   DEFAULT_HEARTBEAT_MS,
 } from './status.js';
 export {

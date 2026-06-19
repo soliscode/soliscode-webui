@@ -190,6 +190,30 @@ export interface MetadataUpdateMessage {
   etag: string;
 }
 
+export type NotificationSeverity = 'info' | 'success' | 'warning' | 'error' | 'critical';
+
+/** A row action on a notification (notification-center.md); MVP types: 'open-view' | 'ack'. */
+export interface NotificationActionData {
+  type: string;
+  label: string;
+  target: string;
+}
+
+/**
+ * Worker→window push: a server-originated NOTIFICATION (notification-service.md), fanned to every
+ * window; the store dedupes by {@code id}. {@code ts} is epoch millis (decoded from the wire's micros).
+ */
+export interface NotificationMessage {
+  kind: 'notification';
+  id: string;
+  severity: NotificationSeverity;
+  title: string;
+  body: string;
+  eventClass: string;
+  actions: NotificationActionData[];
+  ts: number;
+}
+
 /**
  * Subscription-scoped messages the worker posts back to the owning port. Connection status stays a
  * bare {@link ConnStatus}; these carry a `kind` discriminator so the window can tell them apart.

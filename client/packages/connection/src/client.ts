@@ -27,6 +27,7 @@ import type {
   DecodedDelta,
   MetadataMessage,
   MetadataUpdateMessage,
+  NotificationMessage,
   PortRequest,
   SortSpec,
   SubMessage,
@@ -108,6 +109,8 @@ export interface ConnectionClient {
   getMetadata(appId?: string, etag?: string): Promise<MetadataResult>;
   /** Notified when the server pushes METADATA_UPDATE (a new active version). Returns an unsubscribe. */
   onMetadataUpdate(cb: (update: MetadataUpdateMessage) => void): () => void;
+  /** Notified on each server-pushed NOTIFICATION (fanned to all windows). Returns an unsubscribe. */
+  onNotification(cb: (notification: NotificationMessage) => void): () => void;
   /** Owner-scoped workspace save/restore (WS_*). */
   readonly workspaces: WorkspaceClient;
   subscribe(spec: SubscribeSpec): SubscriptionChannel;
@@ -175,6 +178,7 @@ export function createConnectionClient(
   const pendingMetadata = new Map<number, (result: MetadataResult) => void>();
   const pendingWs = new Map<number, (result: WsResultMessage) => void>();
   const metadataUpdateListeners = new Set<(update: MetadataUpdateMessage) => void>();
+  const notificationListeners = new Set<(notification: NotificationMessage) => void>();
   const commandListeners = new Set<(event: CommandMessage) => void>();
 
   // v1: allocate sub ids + metadata correlations client-side from a random base + counter,
@@ -194,7 +198,8 @@ export function createConnectionClient(
       | MetadataMessage
       | MetadataUpdateMessage
       | WsResultMessage
-      | CommandMessage;
+      | CommandMessage
+      | NotificationMessage;
     if ('kind' in data) {
       if (data.kind === 'auth') {
         currentAuth = data.state;
@@ -215,6 +220,12 @@ export function createConnectionClient(
       }
       if (data.kind === 'metadataUpdate') {
         for (const cb of metadataUpdateListeners) {
+          cb(data);
+        }
+        return;
+      }
+      if (data.kind === 'notification') {
+        for (const cb of notificationListeners) {
           cb(data);
         }
         return;
@@ -466,6 +477,10 @@ export function createConnectionClient(
     onMetadataUpdate(cb) {
       metadataUpdateListeners.add(cb);
       return () => metadataUpdateListeners.delete(cb);
+    },
+    onNotification(cb) {
+      notificationListeners.add(cb);
+      return () => notificationListeners.delete(cb);
     },
     workspaces,
     subscribe,
