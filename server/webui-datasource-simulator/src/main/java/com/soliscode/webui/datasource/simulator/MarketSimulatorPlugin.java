@@ -19,6 +19,8 @@ import com.soliscode.webui.datasource.spi.CommandRequest;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.FieldError;
 import com.soliscode.webui.datasource.spi.HealthStatus;
+import com.soliscode.webui.datasource.spi.NotificationSeverity;
+import com.soliscode.webui.datasource.spi.NotificationSpec;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
@@ -117,6 +119,10 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
         if (ORDER_COMMAND_ID.equals(request.commandId())) {
             final Long qty = request.params().getLong("qty");
             if (qty != null && qty > QTY_LIMIT) {
+                // Also raise a server notification (demo of plugin intake): the reject shows inline at the
+                // form, and this surfaces it in the notification center/sound for situational awareness.
+                ctx.raiseNotification(NotificationSpec.of(NotificationSeverity.WARNING,
+                        "Order rejected: quantity exceeds the position limit", "notification.order-reject"));
                 callback.reject("POSITION_LIMIT", "order rejected",
                         List.of(new FieldError("qty", "exceeds the position limit of " + QTY_LIMIT)));
                 return;
