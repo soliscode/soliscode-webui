@@ -34,14 +34,21 @@ public final class MetadataService {
     private static volatile MetadataService instance;
 
     private final MetadataRepository repository = new MetadataRepository();
+    private volatile String activeAppId = "";
 
     @PostConstruct
     void publishBundled() {
         final AppDefinition published = repository.publish(read(BUNDLED));
         instance = this;
+        this.activeAppId = published.appId();
         activateCommands(published);
         log.info("metadata published: app={} version={} etag={}",
                 published.appId(), published.version(), published.etag());
+    }
+
+    /** The active application's id (single-app monolith); the audience scope for notifications. */
+    public String activeAppId() {
+        return activeAppId;
     }
 
     /**
