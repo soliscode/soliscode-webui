@@ -1,7 +1,10 @@
 {
   "metadataVersion": "1.0",
   "app": { "id": "dev-harness", "version": "0.1.0", "title": "Dev Harness" },
-  "dataSources": [{ "id": "src.simulator", "plugin": "soliscode.simulator" }],
+  "dataSources": [
+    { "id": "src.simulator", "plugin": "soliscode.simulator" },
+    { "id": "prices-sim", "plugin": "soliscode.market-simulator", "adapterGroup": "monolith" }
+  ],
   "tables": [
     {
       "id": "prices",
@@ -14,6 +17,19 @@
         { "id": "bidSize", "type": "int64" },
         { "id": "askSize", "type": "int64" },
         { "id": "lastUpdate", "type": "timestamp" }
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "id": "cmd.order",
+      "title": "Submit Order",
+      "source": "prices-sim",
+      "timeoutMs": 5000,
+      "unknownOutcomeGuidance": "Check the blotter before resubmitting — the order may have been accepted.",
+      "params": [
+        { "id": "symbol", "type": "string", "required": true, "title": "Symbol" },
+        { "id": "qty", "type": "int64", "required": true, "minimum": 1, "title": "Quantity" }
       ]
     }
   ],
@@ -32,13 +48,22 @@
         ],
         "defaultSort": [{ "column": "symbol", "dir": "asc" }]
       }
+    },
+    {
+      "id": "view.order",
+      "title": "Order Entry",
+      "panelType": "form",
+      "config": { "command": "cmd.order" }
     }
   ],
   "menus": [
     {
       "id": "menu.main",
       "title": "Market",
-      "items": [{ "type": "open-view", "view": "view.prices" }]
+      "items": [
+        { "type": "open-view", "view": "view.prices" },
+        { "type": "open-view", "view": "view.order" }
+      ]
     }
   ]
 }
