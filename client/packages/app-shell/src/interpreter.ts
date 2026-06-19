@@ -5,7 +5,12 @@
  * already validated references/types at publish time, so this trusts the document and reads it
  * leniently (unknown fields ignored, sensible defaults) — forward-compatible with additive changes.
  */
-import type { CommandDefinition, FieldDeclaration, ParamType } from '@soliscode/components';
+import type {
+  CommandDefinition,
+  FieldDeclaration,
+  ParamType,
+  SoundDeclaration,
+} from '@soliscode/components';
 
 export interface AppInfo {
   id: string;
@@ -72,6 +77,8 @@ export interface AppModel {
   views: Map<string, ViewModel>;
   /** Commands by id, compiled for the forms engine (params + deadline + guidance). */
   commands: Map<string, CommandDefinition>;
+  /** Per-event-class sound declarations (defaults + customizability) for the sound engine. */
+  sounds: SoundDeclaration[];
   menus: MenuModel[];
 }
 
@@ -154,6 +161,17 @@ export function interpret(json: string): AppModel {
     });
   }
 
+  // sounds[] (doc 07): { event, default, userCustomizable } → SoundDeclaration. userCustomizable is true
+  // unless explicitly false (the sound map treats absent as customizable).
+  const sounds: SoundDeclaration[] = arr(root['sounds'])
+    .map(obj)
+    .map((s) => ({
+      eventClass: str(s['event']),
+      asset: str(s['default']),
+      userCustomizable: s['userCustomizable'] !== false,
+    }))
+    .filter((s) => s.eventClass !== '' && s.asset !== '');
+
   const menus: MenuModel[] = arr(root['menus'])
     .map(obj)
     .filter((m) => str(m['id']) !== '')
@@ -169,7 +187,7 @@ export function interpret(json: string): AppModel {
         })),
     }));
 
-  return { app, tables, views, commands, menus };
+  return { app, tables, views, commands, sounds, menus };
 }
 
 function bound(value: unknown): number | string | undefined {

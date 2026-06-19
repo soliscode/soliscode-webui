@@ -121,7 +121,28 @@ describe('interpret', () => {
     expect(minimal.tables.size).toBe(0);
     expect(minimal.views.size).toBe(0);
     expect(minimal.commands.size).toBe(0);
+    expect(minimal.sounds).toEqual([]);
     expect(minimal.menus).toEqual([]);
+  });
+
+  it('parses sounds[] into declarations (event→eventClass, default→asset, userCustomizable)', () => {
+    const model = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        sounds: [
+          { event: 'notification.fill', default: 'sounds/fill.ogg', userCustomizable: true },
+          { event: 'system.alert', default: 'sounds/alert.ogg', userCustomizable: false },
+          { event: 'notification.reject', default: 'sounds/reject.ogg' }, // omitted → customizable
+          { event: '', default: 'x.ogg' }, // dropped: no event
+          { event: 'no.asset' }, // dropped: no default
+        ],
+      })
+    );
+    expect(model.sounds).toEqual([
+      { eventClass: 'notification.fill', asset: 'sounds/fill.ogg', userCustomizable: true },
+      { eventClass: 'system.alert', asset: 'sounds/alert.ogg', userCustomizable: false },
+      { eventClass: 'notification.reject', asset: 'sounds/reject.ogg', userCustomizable: true },
+    ]);
   });
 
   it('parses commands with typed params for the forms engine', () => {
