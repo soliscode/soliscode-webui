@@ -3,9 +3,15 @@ export {
   computeRange,
   flashDirection,
   type GridColumn,
+  type GridRowSource,
   type SolisGridOptions,
   type ViewportRange,
 } from './grid.js';
+export {
+  createNotificationRowSource,
+  NOTIFICATION_COLUMNS,
+  type NotificationRowSource,
+} from './notification-row-source.js';
 export {
   compileField,
   compileFields,

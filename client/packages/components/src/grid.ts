@@ -8,12 +8,24 @@
  *
  * v1 is read-only (no editing/selection/tree/resize — grid v2, M6) and uses fixed row height.
  */
-import type { FieldVal, PanelRow, PanelStore } from '@soliscode/connection';
+import type { FieldVal, PanelRow } from '@soliscode/connection';
 
 export interface GridColumn {
   id: string;
   title: string;
   flashOnChange?: boolean;
+}
+
+/**
+ * The minimal row feed a {@link SolisGrid} renders from: rows in display order (each row's `index`
+ * positions it), the total row count, and a change subscription. {@link PanelStore} is the streaming
+ * implementation; a small in-window source (e.g. the notification panel over the notification store) is
+ * another — the grid does no sorting/filtering itself, so a local source applies those before `rows()`.
+ */
+export interface GridRowSource {
+  rows(): PanelRow[];
+  total(): number;
+  onChange(cb: () => void): () => void;
 }
 
 export interface SolisGridOptions {
@@ -25,6 +37,8 @@ export interface SolisGridOptions {
   initialSort?: { column: string; dir: 'asc' | 'desc' };
   onViewport?: (first: number, last: number) => void;
   onSort?: (column: string, dir: 'asc' | 'desc') => void;
+  /** Invoked with a row's key when its row is clicked (e.g. the notification panel's row actions). */
+  onRowActivate?: (key: string) => void;
 }
 
 export interface ViewportRange {
@@ -120,13 +134,14 @@ interface BoundRow {
 
 /** A virtualized, imperatively-updated grid over a PanelStore. */
 export class SolisGrid {
-  private readonly store: PanelStore;
+  private readonly store: GridRowSource;
   private readonly columns: GridColumn[];
   private readonly rowHeight: number;
   private readonly overscan: number;
   private readonly flashDurationMs: number;
   private readonly onViewport?: (first: number, last: number) => void;
   private readonly onSort?: (column: string, dir: 'asc' | 'desc') => void;
+  private readonly onRowActivate?: (key: string) => void;
 
   private readonly body: HTMLElement;
   private readonly spacer: HTMLElement;
@@ -141,7 +156,7 @@ export class SolisGrid {
   private flashTimer: ReturnType<typeof setTimeout> | undefined;
   private lastRange: ViewportRange = { first: -1, last: -1 };
 
-  constructor(container: HTMLElement, store: PanelStore, options: SolisGridOptions) {
+  constructor(container: HTMLElement, store: GridRowSource, options: SolisGridOptions) {
     injectStyles();
     this.store = store;
     this.columns = options.columns;
@@ -150,6 +165,7 @@ export class SolisGrid {
     this.flashDurationMs = options.flashDurationMs ?? 400;
     this.onViewport = options.onViewport;
     this.onSort = options.onSort;
+    this.onRowActivate = options.onRowActivate;
     if (options.initialSort) {
       this.sortColumn = options.initialSort.column;
       this.sortDir = options.initialSort.dir;
@@ -180,6 +196,16 @@ export class SolisGrid {
     this.body.appendChild(this.spacer);
     this.body.addEventListener('scroll', () => {
       this.onScroll();
+    });
+    this.body.addEventListener('click', (event) => {
+      if (!this.onRowActivate) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const key = target?.closest<HTMLElement>('[data-key]')?.dataset['key'];
+      if (key !== undefined) {
+        this.onRowActivate(key);
+      }
     });
 
     root.append(header, this.body);
