@@ -23,9 +23,22 @@
   "dependencies": {
     "@soliscode/connection": "workspace:*"
   },
+  "peerDependencies": {
+    "antd": "^6.4.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
   "devDependencies": {
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.2",
     "@types/node": "^25.9.3",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
     "@vitest/coverage-v8": "^4.1.8",
+    "antd": "^6.4.4",
+    "jsdom": "^29.1.1",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
     "typescript": "^5.9.3",
     "vite": "^7.3.0",
     "vitest": "^4.1.8"
