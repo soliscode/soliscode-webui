@@ -68,6 +68,14 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     private final Map<String, SourceController> sources = new ConcurrentHashMap<>();
     private final Map<String, RecordPublisher> statusPublishers = new ConcurrentHashMap<>();
 
+    // Plugin-raised notifications (PluginContext.raiseNotification): rate-capped + coalesced, then handed
+    // to the sink the deployment sets (the monolith → NotificationService; the bus when distributed). The
+    // sink is swappable at runtime; the pipeline (and its trailing-flush thread) is created lazily on the
+    // first raise so a host that never runs a notifying source stays side-effect-free.
+    private volatile PluginNotifications.Sink notificationSink = notification -> { };
+    private final Object notificationLock = new Object();
+    private volatile PluginNotifications pluginNotifications;
+
     // Lazily created on the first startSource so construction is side-effect-free (no idle threads for a
     // host that never runs a source); both are closed by close(). Guarded by demandLock.
     private final Object demandLock = new Object();
@@ -149,8 +157,8 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         final SourceController controller;
         SourceRuntime runtime = null;
         try {
-            final PluginContext context =
-                    new SimplePluginContext(definition.sourceId(), definition.config(), sourceScheduler);
+            final PluginContext context = new SimplePluginContext(definition.sourceId(),
+                    definition.config(), sourceScheduler, (source, spec) -> notifications().raise(source, spec));
             // The source's own scheduler also drives the inbound-throttle drain (per-source, isolated).
             runtime = SourceRuntime.create(transport, definition, subscribeCapable, clock, sourceScheduler);
             final SourceSupervisor supervisor = new SourceSupervisor(discovered::newInstance, context,
@@ -231,6 +239,33 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             controller.close();
         }
         sources.clear();
+        final PluginNotifications notifications = pluginNotifications;
+        if (notifications != null) {
+            notifications.close();
+        }
+    }
+
+    /**
+     * Set where rate-capped, source-stamped plugin notifications go (notification-service.md). The
+     * monolith wires this to the NotificationService; the distributed adapter wires it to the bus.
+     */
+    public void setNotificationSink(final PluginNotifications.Sink sink) {
+        this.notificationSink = sink;
+    }
+
+    /** The plugin-notification pipeline, created on first use so an idle host spawns no flush thread. */
+    private PluginNotifications notifications() {
+        PluginNotifications pipeline = pluginNotifications;
+        if (pipeline == null) {
+            synchronized (notificationLock) {
+                pipeline = pluginNotifications;
+                if (pipeline == null) {
+                    pipeline = new PluginNotifications(notification -> notificationSink.publish(notification));
+                    pluginNotifications = pipeline;
+                }
+            }
+        }
+        return pipeline;
     }
 
     /** Lazily stand up and start the demand loop on the first source, so construction has no side effects. */

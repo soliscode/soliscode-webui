@@ -19,6 +19,8 @@ import com.soliscode.webui.datasource.spi.CommandRequest;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.FieldError;
 import com.soliscode.webui.datasource.spi.HealthStatus;
+import com.soliscode.webui.datasource.spi.NotificationSeverity;
+import com.soliscode.webui.datasource.spi.NotificationSpec;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
@@ -119,6 +121,16 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
             if (qty != null && qty > QTY_LIMIT) {
                 callback.reject("POSITION_LIMIT", "order rejected",
                         List.of(new FieldError("qty", "exceeds the position limit of " + QTY_LIMIT)));
+                // Best-effort demo of plugin intake, AFTER the terminal reject and contained, so a
+                // notification failure can never turn the POSITION_LIMIT reject into an internal error.
+                // (A plugin-raised event is system-wide — the plugin has no session context.)
+                try {
+                    ctx.raiseNotification(NotificationSpec.of(NotificationSeverity.WARNING,
+                            "An order was rejected: quantity exceeds the position limit",
+                            "notification.order-reject"));
+                } catch (final RuntimeException e) {
+                    ctx.logger().log(System.Logger.Level.WARNING, "failed to raise notification", e);
+                }
                 return;
             }
         }

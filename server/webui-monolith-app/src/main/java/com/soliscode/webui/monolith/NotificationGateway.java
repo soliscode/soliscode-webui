@@ -1,7 +1,9 @@
 package com.soliscode.webui.monolith;
 
 import java.util.Collection;
+import java.util.List;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
@@ -10,6 +12,8 @@ import jakarta.annotation.PreDestroy;
 
 import org.springframework.stereotype.Component;
 
+import com.soliscode.webui.datasource.spi.NotificationSeverity;
+import com.soliscode.webui.monolith.notification.Audience;
 import com.soliscode.webui.monolith.notification.DefaultNotificationService;
 import com.soliscode.webui.monolith.notification.NotificationAction;
 import com.soliscode.webui.monolith.notification.NotificationEvent;
@@ -17,6 +21,7 @@ import com.soliscode.webui.monolith.notification.NotificationService;
 import com.soliscode.webui.monolith.notification.SessionRegistry;
 import com.soliscode.webui.monolith.notification.SessionView;
 import com.soliscode.webui.monolith.notification.Severity;
+import com.soliscode.webui.plugin.host.PluginNotifications;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Notification;
 
@@ -55,6 +60,29 @@ public final class NotificationGateway {
     /** Raise a server-originated notification; resolves the audience and delivers it (ordered per session). */
     public void raise(final NotificationEvent event) {
         service.raise(event);
+    }
+
+    /**
+     * Sink for the plugin host's rate-capped notifications (plugin intake): maps the host's source-stamped
+     * notification to a domain event addressed to all entitled sessions of the active app, and raises it.
+     */
+    public void raiseFromSource(final PluginNotifications.RaisedNotification raised) {
+        final List<NotificationAction> actions = raised.actions().stream()
+                .map(action -> new NotificationAction(action.type(), action.label(), action.target()))
+                .toList();
+        raise(new NotificationEvent(UUID.randomUUID().toString(), fromSpi(raised.severity()), raised.title(),
+                raised.body(), raised.eventClass(), Audience.all(), actions,
+                System.currentTimeMillis() * 1000L, metadata.activeAppId()));
+    }
+
+    private static Severity fromSpi(final NotificationSeverity severity) {
+        return switch (severity) {
+            case INFO -> Severity.INFO;
+            case SUCCESS -> Severity.SUCCESS;
+            case WARNING -> Severity.WARNING;
+            case ERROR -> Severity.ERROR;
+            case CRITICAL -> Severity.CRITICAL;
+        };
     }
 
     private Collection<SessionView> liveViews() {

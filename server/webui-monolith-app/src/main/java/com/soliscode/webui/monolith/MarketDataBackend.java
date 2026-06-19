@@ -63,12 +63,17 @@ public final class MarketDataBackend {
     private static volatile MarketDataBackend instance;
 
     private final MaterializedTable table = new MaterializedTable(TABLE_REF);
+    private final NotificationGateway notifications;
 
     private InProcTransport transport;
     private DefaultPluginHost host;
     private CommandService commandService;
     private DemandPublisher demandPublisher;
     private RecordSubscription recordSubscription;
+
+    public MarketDataBackend(final NotificationGateway notificationGateway) {
+        this.notifications = notificationGateway;
+    }
 
     @PostConstruct
     public void start() {
@@ -109,6 +114,8 @@ public final class MarketDataBackend {
         final PluginDescriptor descriptor = new MarketSimulatorPlugin().descriptor();
         host = DefaultPluginHost.create(transport, PluginRegistry.of(
                 List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
+        // Plugin intake: plugin-raised notifications (rate-capped by the host) fan out to entitled sessions.
+        host.setNotificationSink(notifications::raiseFromSource);
         // 10k instruments at ~5k updates/sec (50 ticks × 100) — the grid v1 load target (doc 14).
         host.startSource(new SourceDefinition(SOURCE_ID, descriptor.pluginId(),
                 Map.of("instrumentCount", "10000", "ticksPerSecond", "50", "updatesPerTick", "100"),
