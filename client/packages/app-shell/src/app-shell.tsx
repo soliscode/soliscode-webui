@@ -31,11 +31,13 @@ import { mountTableView } from './table-view.js';
 
 /** The builtin notification panel view id (notification-center.md); not part of metadata. */
 const NOTIFICATIONS_VIEW_ID = 'view.sc-notifications';
-/** The framework-provided notification view, surfaced in the catalog alongside metadata views. */
+/** The framework-provided notification view, surfaced in the catalog alongside metadata views. The
+ *  shell intercepts its id in openWith/resolveMount to mount the panel, so panelType is informational
+ *  (`table` per notification-center.md: the standard grid over a local adapter). */
 const NOTIFICATIONS_VIEW: ViewModel = {
   id: NOTIFICATIONS_VIEW_ID,
   title: 'Notifications',
-  panelType: 'notifications',
+  panelType: 'table',
   columns: [],
   defaultSort: [],
   requiredRoles: [],
@@ -382,7 +384,14 @@ export function AppShell({
     <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
       <MenuBar menus={model.menus} viewTitle={viewTitle} onOpenView={openView} />
       <div className="sc-app-body" style={BODY_STYLE}>
-        <ViewCatalog views={[...viewCatalog(model), NOTIFICATIONS_VIEW]} onOpenView={openView} />
+        <ViewCatalog
+          views={
+            model.views.has(NOTIFICATIONS_VIEW_ID)
+              ? viewCatalog(model)
+              : [...viewCatalog(model), NOTIFICATIONS_VIEW]
+          }
+          onOpenView={openView}
+        />
         <main className="sc-app-main" style={MAIN_STYLE}>
           <LayoutHost className="dockview-theme-light" onReady={handleLayoutReady} />
         </main>

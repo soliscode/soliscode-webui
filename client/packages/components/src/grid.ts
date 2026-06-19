@@ -39,6 +39,8 @@ export interface SolisGridOptions {
   onSort?: (column: string, dir: 'asc' | 'desc') => void;
   /** Invoked with a row's key when its row is clicked (e.g. the notification panel's row actions). */
   onRowActivate?: (key: string) => void;
+  /** Whether header clicks sort. Default true; false for a source with a fixed order (no indicators). */
+  sortable?: boolean;
 }
 
 export interface ViewportRange {
@@ -142,6 +144,7 @@ export class SolisGrid {
   private readonly onViewport?: (first: number, last: number) => void;
   private readonly onSort?: (column: string, dir: 'asc' | 'desc') => void;
   private readonly onRowActivate?: (key: string) => void;
+  private readonly sortable: boolean;
 
   private readonly body: HTMLElement;
   private readonly spacer: HTMLElement;
@@ -166,6 +169,7 @@ export class SolisGrid {
     this.onViewport = options.onViewport;
     this.onSort = options.onSort;
     this.onRowActivate = options.onRowActivate;
+    this.sortable = options.sortable ?? true;
     if (options.initialSort) {
       this.sortColumn = options.initialSort.column;
       this.sortDir = options.initialSort.dir;
@@ -182,9 +186,13 @@ export class SolisGrid {
       cell.className = 'sc-cell';
       cell.dataset['col'] = column.id;
       cell.textContent = column.title;
-      cell.addEventListener('click', () => {
-        this.toggleSort(column.id);
-      });
+      if (this.sortable) {
+        cell.addEventListener('click', () => {
+          this.toggleSort(column.id);
+        });
+      } else {
+        cell.style.cursor = 'default';
+      }
       this.headerCells.set(column.id, cell);
       header.appendChild(cell);
     }
@@ -214,7 +222,9 @@ export class SolisGrid {
     this.unsubscribe = store.onChange(() => {
       this.render();
     });
-    this.renderSortIndicators();
+    if (this.sortable) {
+      this.renderSortIndicators();
+    }
     this.render();
     // Emit the initial viewport from the actual rendered height, not just on the first scroll.
     this.onScroll();

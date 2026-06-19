@@ -38,6 +38,8 @@ function totalUnack(center: NotificationCenter): number {
 export function NotificationPanel({ center, onAction }: NotificationPanelProps): ReactElement {
   const gridHost = useRef<HTMLDivElement>(null);
   const sourceRef = useRef<ReturnType<typeof createNotificationRowSource> | null>(null);
+  // The active filter, in a ref so a recreated source (e.g. on a connection change) is re-seeded with it.
+  const filterRef = useRef<'all' | NotificationSeverity>('all');
   const [unack, setUnack] = useState(() => totalUnack(center));
   const [filter, setFilter] = useState<'all' | NotificationSeverity>('all');
 
@@ -47,17 +49,17 @@ export function NotificationPanel({ center, onAction }: NotificationPanelProps):
       return undefined;
     }
     const source = createNotificationRowSource(center);
+    source.setSeverityFilter(filterRef.current === 'all' ? undefined : filterRef.current);
     sourceRef.current = source;
     const grid = new SolisGrid(host, source, {
       columns: NOTIFICATION_COLUMNS.map((id) => ({ id, title: COLUMN_TITLES[id] ?? id })),
+      // Fixed newest-first order — no header sorting (avoids indicators that wouldn't reorder anything).
+      sortable: false,
+      // A row click runs the notification's primary action (e.g. open-view); acking is explicit (Ack all).
       onRowActivate: (key) => {
         const notification = center.list().find((n) => n.id === key);
-        if (!notification) {
-          return;
-        }
-        center.ack(key);
-        const action = notification.actions[0];
-        if (action) {
+        const action = notification?.actions[0];
+        if (notification && action) {
           onAction?.(action, notification);
         }
       },
@@ -66,6 +68,7 @@ export function NotificationPanel({ center, onAction }: NotificationPanelProps):
       setUnack(totalUnack(center));
     };
     const off = center.onChange(recount);
+    recount(); // capture any change between the initial render and this subscription
     return () => {
       off();
       source.dispose();
@@ -75,6 +78,7 @@ export function NotificationPanel({ center, onAction }: NotificationPanelProps):
   }, [center, onAction]);
 
   useEffect(() => {
+    filterRef.current = filter;
     sourceRef.current?.setSeverityFilter(filter === 'all' ? undefined : filter);
   }, [filter]);
 
