@@ -21,4 +21,13 @@ public interface PluginContext {
     Logger logger();
 
     Scheduler scheduler();
+
+    /**
+     * Raise a server-originated notification (notification-service.md). The host stamps this source's id
+     * and applies a per-source rate cap (a flood is coalesced into a summary, not dropped silently)
+     * before delivery to entitled sessions. Default no-op for contexts that predate the host wiring.
+     */
+    default void raiseNotification(final NotificationSpec spec) {
+        // no-op until the host supplies a notification-capable context
+    }
 }
