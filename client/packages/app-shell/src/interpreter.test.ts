@@ -120,6 +120,36 @@ describe('interpret', () => {
     expect(minimal.app.title).toBe('a'); // falls back to id
     expect(minimal.tables.size).toBe(0);
     expect(minimal.views.size).toBe(0);
+    expect(minimal.commands.size).toBe(0);
     expect(minimal.menus).toEqual([]);
+  });
+
+  it('parses commands with typed params for the forms engine', () => {
+    const model = interpret(
+      JSON.stringify({
+        metadataVersion: '1.0',
+        app: { id: 'a', version: '1' },
+        commands: [
+          {
+            id: 'cmd.order',
+            title: 'Order',
+            timeoutMs: 5000,
+            unknownOutcomeGuidance: 'check the blotter',
+            params: [
+              { id: 'symbol', type: 'string', required: true, title: 'Symbol' },
+              { id: 'qty', type: 'int64', required: true, minimum: 1 },
+              { id: 'side', type: 'enum', values: ['BUY', 'SELL'] },
+            ],
+          },
+        ],
+      })
+    );
+    const command = model.commands.get('cmd.order');
+    expect(command?.timeoutMs).toBe(5000);
+    expect(command?.unknownOutcomeGuidance).toBe('check the blotter');
+    expect(command?.params).toHaveLength(3);
+    expect(command?.params[0]).toMatchObject({ id: 'symbol', type: 'string', required: true, title: 'Symbol' });
+    expect(command?.params[1]).toMatchObject({ id: 'qty', type: 'int64', minimum: 1 });
+    expect(command?.params[2]?.values).toEqual(['BUY', 'SELL']);
   });
 });

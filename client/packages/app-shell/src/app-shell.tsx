@@ -11,10 +11,12 @@ import {
   type MountForContent,
   type WorkspaceLayout,
 } from '@soliscode/layout';
-import type { ConnectionClient } from '@soliscode/connection';
+import type { CommandDefinition } from '@soliscode/components';
+import { CommandTracker, type ConnectionClient } from '@soliscode/connection';
 import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { MenuBar, ViewCatalog } from './chrome.js';
+import { mountFormView } from './form-view.js';
 import { interpret, viewCatalog, type AppModel, type ViewModel } from './interpreter.js';
 import { mountTableView } from './table-view.js';
 
@@ -27,12 +29,21 @@ export interface AppShellProps {
 function mountView(
   container: HTMLElement,
   view: ViewModel,
-  connection: ConnectionClient
+  connection: ConnectionClient,
+  tracker: CommandTracker | null,
+  command: CommandDefinition | undefined
 ): () => void {
   if (view.panelType === 'table') {
     return mountTableView(container, view, connection);
   }
-  // chart/form/editor/composite/custom ship in later phases (doc 02/05); render a clear placeholder
+  if (view.panelType === 'form') {
+    if (command && tracker) {
+      return mountFormView(container, command, tracker);
+    }
+    container.textContent = `Form view "${view.title}" references an unknown command.`;
+    return () => {};
+  }
+  // chart/editor/composite/custom ship in later phases (doc 02/05); render a clear placeholder
   // rather than an empty panel so an unimplemented view type is obvious, not silently blank.
   container.textContent = `View "${view.title}" uses panel type "${view.panelType}", which is not yet supported.`;
   return () => {};
@@ -68,6 +79,20 @@ export function AppShell({ model: initialModel, connection }: AppShellProps): Re
   // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
   // reload. Open panels live in the layout and are untouched by a model change.
   const [model, setModel] = useState<AppModel>(initialModel);
+  // One command tracker per window (forms-engine.md): every form panel submits through it. Created in an
+  // effect (not useMemo) so its connection subscription is owned by the same lifecycle that closes it —
+  // a StrictMode double-invoke or a connection change can't leak a subscribed-but-never-closed tracker.
+  const trackerRef = useRef<CommandTracker | null>(null);
+  useEffect(() => {
+    const created = new CommandTracker(connection);
+    trackerRef.current = created;
+    return () => {
+      created.close();
+      if (trackerRef.current === created) {
+        trackerRef.current = null;
+      }
+    };
+  }, [connection]);
   const controllerRef = useRef<LayoutController | undefined>(undefined);
   // The chrome is clickable before Dockview's onReady wires the controller; queue views requested in
   // that window and flush them once it is ready, so an eager first click is never silently dropped.
@@ -93,7 +118,8 @@ export function AppShell({ model: initialModel, connection }: AppShellProps): Re
         id: viewId,
         title: view.title,
         contentId: viewId,
-        mount: (container) => mountView(container, view, connection),
+        mount: (container) =>
+          mountView(container, view, connection, trackerRef.current, model.commands.get(view.command ?? '')),
       });
     },
     [model, connection]
@@ -105,7 +131,10 @@ export function AppShell({ model: initialModel, connection }: AppShellProps): Re
   const resolveMount = useCallback<MountForContent>(
     (contentId) => {
       const view = model.views.get(contentId);
-      return view ? (container) => mountView(container, view, connection) : undefined;
+      return view
+        ? (container) =>
+            mountView(container, view, connection, trackerRef.current, model.commands.get(view.command ?? ''))
+        : undefined;
     },
     [model, connection]
   );

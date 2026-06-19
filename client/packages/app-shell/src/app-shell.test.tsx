@@ -165,6 +165,9 @@ function makeConnection(
         unsubscribe: vi.fn(),
       };
     },
+    submitCommand: vi.fn(),
+    onCommandEvent: () => () => {},
+    releaseCommand: vi.fn(),
   };
 
   return {
