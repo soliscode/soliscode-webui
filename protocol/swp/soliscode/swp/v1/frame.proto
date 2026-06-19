@@ -50,6 +50,8 @@ enum MsgType {
   MSG_TYPE_WS_RESULT = 66;
   // S→C push when the app's active metadata version changes (doc 08; live adoption, M3 task 14).
   MSG_TYPE_METADATA_UPDATE = 67;
+  // S→C server-originated notification (doc 08; notification-service.md, M5 task 20).
+  MSG_TYPE_NOTIFICATION = 68;
 }
 
 // Negotiated protocol version (`major.minor`, ADR-0015). Carried in HELLO/WELCOME;
