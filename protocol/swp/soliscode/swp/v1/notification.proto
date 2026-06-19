@@ -9,6 +9,9 @@ option java_multiple_files = true;
 // MSG_TYPE_NOTIFICATION frame to entitled sessions; the client dedupes by `id`. Informative only — no
 // acknowledgement protocol (anything requiring guaranteed action belongs in a subscribed table).
 
+// Producers emit INFO..CRITICAL; a consumer maps SEVERITY_UNSPECIFIED (or any unrecognized value, e.g.
+// a newer server) defensively to `info` — matching the client's 'info'|'success'|'warning'|'error'|
+// 'critical' union, which has no "unspecified".
 enum Severity {
   SEVERITY_UNSPECIFIED = 0;
   SEVERITY_INFO = 1;
