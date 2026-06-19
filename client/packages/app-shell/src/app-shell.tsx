@@ -13,7 +13,7 @@ import {
 } from '@soliscode/layout';
 import type { CommandDefinition } from '@soliscode/components';
 import { CommandTracker, type ConnectionClient } from '@soliscode/connection';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
 
 import { MenuBar, ViewCatalog } from './chrome.js';
 import { mountFormView } from './form-view.js';
@@ -30,14 +30,14 @@ function mountView(
   container: HTMLElement,
   view: ViewModel,
   connection: ConnectionClient,
-  tracker: CommandTracker,
+  tracker: CommandTracker | null,
   command: CommandDefinition | undefined
 ): () => void {
   if (view.panelType === 'table') {
     return mountTableView(container, view, connection);
   }
   if (view.panelType === 'form') {
-    if (command) {
+    if (command && tracker) {
       return mountFormView(container, command, tracker);
     }
     container.textContent = `Form view "${view.title}" references an unknown command.`;
@@ -79,15 +79,20 @@ export function AppShell({ model: initialModel, connection }: AppShellProps): Re
   // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
   // reload. Open panels live in the layout and are untouched by a model change.
   const [model, setModel] = useState<AppModel>(initialModel);
-  // One command tracker per window (forms-engine.md): every form panel submits through it; closed on
-  // unmount so in-flight commands settle and the connection subscription is released.
-  const tracker = useMemo(() => new CommandTracker(connection), [connection]);
-  useEffect(
-    () => () => {
-      tracker.close();
-    },
-    [tracker]
-  );
+  // One command tracker per window (forms-engine.md): every form panel submits through it. Created in an
+  // effect (not useMemo) so its connection subscription is owned by the same lifecycle that closes it —
+  // a StrictMode double-invoke or a connection change can't leak a subscribed-but-never-closed tracker.
+  const trackerRef = useRef<CommandTracker | null>(null);
+  useEffect(() => {
+    const created = new CommandTracker(connection);
+    trackerRef.current = created;
+    return () => {
+      created.close();
+      if (trackerRef.current === created) {
+        trackerRef.current = null;
+      }
+    };
+  }, [connection]);
   const controllerRef = useRef<LayoutController | undefined>(undefined);
   // The chrome is clickable before Dockview's onReady wires the controller; queue views requested in
   // that window and flush them once it is ready, so an eager first click is never silently dropped.
@@ -114,10 +119,10 @@ export function AppShell({ model: initialModel, connection }: AppShellProps): Re
         title: view.title,
         contentId: viewId,
         mount: (container) =>
-          mountView(container, view, connection, tracker, model.commands.get(view.command ?? '')),
+          mountView(container, view, connection, trackerRef.current, model.commands.get(view.command ?? '')),
       });
     },
-    [model, connection, tracker]
+    [model, connection]
   );
 
   // Rebuilds a restored panel's content from its persisted content id (= a view id), reusing the same
@@ -128,10 +133,10 @@ export function AppShell({ model: initialModel, connection }: AppShellProps): Re
       const view = model.views.get(contentId);
       return view
         ? (container) =>
-            mountView(container, view, connection, tracker, model.commands.get(view.command ?? ''))
+            mountView(container, view, connection, trackerRef.current, model.commands.get(view.command ?? ''))
         : undefined;
     },
-    [model, connection, tracker]
+    [model, connection]
   );
 
   const saveWorkspace = useCallback((): void => {

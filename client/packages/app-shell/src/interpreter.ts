@@ -147,7 +147,10 @@ export function interpret(json: string): AppModel {
       title: str(c['title']) || undefined,
       timeoutMs: typeof c['timeoutMs'] === 'number' ? c['timeoutMs'] : 0,
       unknownOutcomeGuidance: str(c['unknownOutcomeGuidance']) || undefined,
-      params: arr(c['params']).map(obj).map(interpretParam).filter((p) => p.id !== '' && PARAM_TYPES.has(p.type)),
+      // Keep every declared param, even an unrecognised type: the field contract validates it as
+      // "unsupported type", so a required newer-than-client param fails the form closed (forms-engine.md
+      // failure modes) rather than being silently dropped and submitted incomplete.
+      params: arr(c['params']).map(obj).map(interpretParam).filter((p) => p.id !== ''),
     });
   }
 
@@ -168,9 +171,6 @@ export function interpret(json: string): AppModel {
 
   return { app, tables, views, commands, menus };
 }
-
-/** Known command parameter carrier types; an unrecognised type drops the param (forward-compat). */
-const PARAM_TYPES = new Set<string>(['string', 'enum', 'int64', 'float64', 'decimal', 'bool', 'timestamp']);
 
 function bound(value: unknown): number | string | undefined {
   return typeof value === 'number' || typeof value === 'string' ? value : undefined;

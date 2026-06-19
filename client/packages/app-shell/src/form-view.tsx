@@ -15,6 +15,10 @@ export function mountFormView(
   const root = createRoot(container);
   root.render(<CommandForm command={command} tracker={tracker} />);
   return () => {
-    root.unmount();
+    // Defer so we never unmount synchronously inside a React render/commit (Dockview may dispose a panel
+    // mid-cycle) — React warns on a synchronous root unmount during render.
+    queueMicrotask(() => {
+      root.unmount();
+    });
   };
 }
