@@ -36,7 +36,7 @@ export interface TableColumnConfig {
   /** The column id in the bound table's schema. */
   ref: string;
   /** Display label for the header; the grid falls back to `ref` when absent. */
-  header?: string;
+  title?: string;
   /** Format id (doc 07 formats) applied by the bound cell renderer. */
   format?: string;
   /** Initial width in px; the grid falls back to a default when absent. */

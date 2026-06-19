@@ -187,7 +187,7 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
           table: 'table.orders',
           config: {
             columns: [
-              { ref: 'symbol', pinned: 'left', header: 'Ticker' },
+              { ref: 'symbol', pinned: 'left', title: 'Ticker' },
               { ref: 'qty', format: 'compactInt', align: 'right', width: 90, flashOnChange: true },
               { ref: 'note' },
             ],
@@ -196,7 +196,8 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
             hierarchy: { parentKey: 'parentOrderId' },
             editable: [
               { column: 'qty', command: 'cmd.amend', valueParam: 'newQty', params: { orderId: 'id' } },
-              { column: '', command: 'cmd.x' }, // dropped: no column
+              { column: '', command: 'cmd.x', valueParam: 'v' }, // dropped: no column
+              { column: 'note', command: 'cmd.z' }, // dropped: no valueParam
             ],
             userFilter: true,
             search: true,
@@ -212,9 +213,9 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
 
   it('parses rich columns (header, format, align, width, pinned, flash)', () => {
     expect(config?.columns).toEqual([
-      { ref: 'symbol', header: 'Ticker', format: undefined, width: undefined, align: undefined, flashOnChange: false, pinned: 'left' },
-      { ref: 'qty', header: undefined, format: 'compactInt', width: 90, align: 'right', flashOnChange: true, pinned: undefined },
-      { ref: 'note', header: undefined, format: undefined, width: undefined, align: undefined, flashOnChange: false, pinned: undefined },
+      { ref: 'symbol', title: 'Ticker', format: undefined, width: undefined, align: undefined, flashOnChange: false, pinned: 'left' },
+      { ref: 'qty', title: undefined, format: 'compactInt', width: 90, align: 'right', flashOnChange: true, pinned: undefined },
+      { ref: 'note', title: undefined, format: undefined, width: undefined, align: undefined, flashOnChange: false, pinned: undefined },
     ]);
   });
 

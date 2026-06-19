@@ -283,7 +283,7 @@ function interpretTableConfig(config: Json): TableViewConfig {
     .filter((c) => str(c['ref']) !== '')
     .map((c) => ({
       ref: str(c['ref']),
-      header: str(c['header']) || undefined,
+      title: str(c['title']) || undefined,
       format: str(c['format']) || undefined,
       width: num(c['width']),
       align: alignOf(c['align']),
@@ -301,7 +301,7 @@ function interpretTableConfig(config: Json): TableViewConfig {
 
   const editable: EditBinding[] = arr(config['editable'])
     .map(obj)
-    .filter((e) => str(e['column']) !== '' && str(e['command']) !== '')
+    .filter((e) => str(e['column']) !== '' && str(e['command']) !== '' && str(e['valueParam']) !== '')
     .map((e) => ({
       column: str(e['column']),
       command: str(e['command']),
