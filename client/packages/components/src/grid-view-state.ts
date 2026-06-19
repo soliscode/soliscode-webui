@@ -47,6 +47,8 @@ export function parseGridViewState(value: unknown): GridViewState {
   if (pinned) {
     state.pinned = pinned;
   }
+  // Distinguish an explicit empty sort (the user cleared it) from an absent sort field: the former is
+  // preserved as [] so it overrides the view's defaultSort on reload; the latter stays undefined.
   const sort = parseSort(record['sort']);
   if (sort) {
     state.sort = sort;
@@ -66,7 +68,9 @@ function numberRecord(value: unknown): Record<string, number> | undefined {
   if (typeof value !== 'object' || value === null) {
     return undefined;
   }
-  const out: Record<string, number> = {};
+  // A null-prototype map so a column id like `constructor`/`__proto__` is stored + read as plain data,
+  // not as a prototype member (which would corrupt lookups or be silently dropped).
+  const out: Record<string, number> = Object.create(null) as Record<string, number>;
   for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
     if (typeof v === 'number' && Number.isFinite(v)) {
       out[key] = v;
@@ -79,7 +83,8 @@ function pinnedRecord(value: unknown): Record<string, 'left' | 'right' | null> |
   if (typeof value !== 'object' || value === null) {
     return undefined;
   }
-  const out: Record<string, 'left' | 'right' | null> = {};
+  const out: Record<string, 'left' | 'right' | null> =
+    Object.create(null) as Record<string, 'left' | 'right' | null>;
   for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
     if (v === 'left' || v === 'right' || v === null) {
       out[key] = v;
@@ -103,5 +108,6 @@ function parseSort(value: unknown): GridSortSpec[] | undefined {
       sort.push({ column, dir: dir === 'desc' ? 'desc' : 'asc' });
     }
   }
-  return sort.length > 0 ? sort : undefined;
+  // Any array (even empty) is a present, explicit sort; only a non-array field is "absent".
+  return sort;
 }

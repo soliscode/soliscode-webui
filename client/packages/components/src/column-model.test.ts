@@ -79,10 +79,34 @@ describe('resolveColumnModel', () => {
     expect(model.headerRows).toHaveLength(2);
     expect(model.headerRows[0]).toEqual([
       { id: 'symbol', title: 'Symbol', leafIds: ['symbol'], colSpan: 1, rowSpan: 2 },
-      { id: 'group:Quote', title: 'Quote', leafIds: ['bid', 'ask'], colSpan: 2, rowSpan: 1 },
+      { id: 'group:g0', title: 'Quote', leafIds: ['bid', 'ask'], colSpan: 2, rowSpan: 1 },
       { id: 'vol', title: 'Vol', leafIds: ['vol'], colSpan: 1, rowSpan: 2 },
     ]);
     expect(model.headerRows[1]?.map((c) => c.id)).toEqual(['bid', 'ask']);
+  });
+
+  it('keeps distinct groups that share a title separate (stable keys, no id collision)', () => {
+    const model = resolveColumnModel(
+      config({
+        columns: [col('a'), col('b'), col('c'), col('d')],
+        columnGroups: [
+          { title: 'G', children: ['a', 'b'] },
+          { title: 'G', children: ['c', 'd'] },
+        ],
+      }),
+      ['a', 'b', 'c', 'd'],
+      NO_STATE
+    );
+    const top = model.headerRows[0] ?? [];
+    expect(top.map((c) => c.id)).toEqual(['group:g0', 'group:g1']); // distinct ids despite same title
+    expect(top.map((c) => c.leafIds)).toEqual([['a', 'b'], ['c', 'd']]); // not merged
+    expect(top.every((c) => c.title === 'G')).toBe(true);
+  });
+
+  it('reads prototype-named column ids as data, not prototype members', () => {
+    // No width/pin override for `constructor`: must not pick up Object.prototype.constructor.
+    const model = resolveColumnModel(config({ columns: [col('constructor')] }), ['constructor'], {});
+    expect(model.leaves[0]).toEqual({ id: 'constructor', title: 'Constructor', flashOnChange: false });
   });
 
   it('projects a persisted order that splits a group back to contiguous', () => {

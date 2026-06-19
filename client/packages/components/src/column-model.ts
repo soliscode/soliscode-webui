@@ -88,17 +88,22 @@ export function resolveColumnModel(
 
   const desired = applyOrder(baseOrder, state.columnOrder, schemaSet);
 
+  // Group membership keyed by a stable per-group key, NOT the title: two groups may share a title, and
+  // a group header cell's id derives from this key, so titles must not collapse distinct groups.
   const groupOf = new Map<string, string>();
-  for (const group of config.columnGroups) {
+  const groupTitle = new Map<string, string>();
+  config.columnGroups.forEach((group, index) => {
     if (group.title === '' || group.children.length === 0) {
-      continue;
+      return;
     }
+    const key = `g${String(index)}`;
+    groupTitle.set(key, group.title);
     for (const child of group.children) {
       if (schemaSet.has(child)) {
-        groupOf.set(child, group.title);
+        groupOf.set(child, key);
       }
     }
-  }
+  });
   const ordered = projectGroupsContiguous(desired, groupOf);
 
   const hidden = new Set(state.hidden ?? []);
@@ -128,7 +133,7 @@ export function resolveColumnModel(
     if (cfg?.align !== undefined) {
       leaf.align = cfg.align;
     }
-    const width = widths[id] ?? cfg?.width;
+    const width = (Object.hasOwn(widths, id) ? widths[id] : undefined) ?? cfg?.width;
     if (width !== undefined) {
       leaf.width = width;
     }
@@ -143,7 +148,7 @@ export function resolveColumnModel(
     leaves.push(leaf);
   }
 
-  return { leaves, headerRows: buildHeaderRows(leaves, groupOf) };
+  return { leaves, headerRows: buildHeaderRows(leaves, groupOf, groupTitle) };
 }
 
 /** Listed ids first (in overlay order, schema-present, deduped), then the rest in base order. */
@@ -201,13 +206,17 @@ function effectivePin(
   metadataPin: 'left' | 'right' | undefined,
   pins: Record<string, 'left' | 'right' | null>
 ): 'left' | 'right' | undefined {
-  if (id in pins) {
+  if (Object.hasOwn(pins, id)) {
     return pins[id] ?? undefined; // null → explicitly unpinned
   }
   return metadataPin;
 }
 
-function buildHeaderRows(leaves: ResolvedLeafColumn[], groupOf: Map<string, string>): HeaderRow[] {
+function buildHeaderRows(
+  leaves: ResolvedLeafColumn[],
+  groupOf: Map<string, string>,
+  groupTitle: Map<string, string>
+): HeaderRow[] {
   const anyGrouped = leaves.some((leaf) => groupOf.has(leaf.id));
   if (!anyGrouped) {
     return [leaves.map((leaf) => ({ id: leaf.id, title: leaf.title, leafIds: [leaf.id], colSpan: 1, rowSpan: 1 }))];
@@ -238,7 +247,13 @@ function buildHeaderRows(leaves: ResolvedLeafColumn[], groupOf: Map<string, stri
       run.push(next);
       index += 1;
     }
-    top.push({ id: `group:${group}`, title: group, leafIds: run.map((r) => r.id), colSpan: run.length, rowSpan: 1 });
+    top.push({
+      id: `group:${group}`,
+      title: groupTitle.get(group) ?? group,
+      leafIds: run.map((r) => r.id),
+      colSpan: run.length,
+      rowSpan: 1,
+    });
     for (const member of run) {
       bottom.push({ id: member.id, title: member.title, leafIds: [member.id], colSpan: 1, rowSpan: 1 });
     }

@@ -26,8 +26,13 @@ describe('parseGridViewState', () => {
     });
   });
 
-  it('omits fields entirely when empty or absent', () => {
-    expect(parseGridViewState({ columnOrder: [], columnWidths: {}, sort: [] })).toEqual({});
+  it('omits empty column-layout fields (columnOrder/columnWidths/hidden/pinned) entirely', () => {
+    expect(parseGridViewState({ columnOrder: [], columnWidths: {}, hidden: [], pinned: {} })).toEqual({});
+  });
+
+  it('preserves an explicit empty sort (user cleared it) as distinct from an absent sort', () => {
+    expect(parseGridViewState({ sort: [] })).toEqual({ sort: [] });
+    expect(parseGridViewState({})).toEqual({});
   });
 
   it('defaults an unknown sort dir to asc', () => {
