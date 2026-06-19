@@ -35,7 +35,8 @@ export interface SoundEngineOptions {
 
 export function createSoundEngine(options: SoundEngineOptions): SoundEngine {
   const map = options.map ?? createSoundMap(options.mapOptions);
-  const now = options.now ?? (() => Date.now());
+  // performance.now() is monotonic — unlike Date.now(), a wall-clock rollback can't suppress sounds.
+  const now = options.now ?? (() => performance.now());
   const throttleMs =
     options.throttleMs !== undefined && Number.isFinite(options.throttleMs) && options.throttleMs >= 0
       ? options.throttleMs
@@ -50,7 +51,8 @@ export function createSoundEngine(options: SoundEngineOptions): SoundEngine {
       }
       const at = now();
       const previous = lastPlayed.get(eventClass);
-      if (previous !== undefined && at - previous < throttleMs) {
+      // Throttle only forward-in-time gaps; a clock rollback (at < previous) plays rather than suppresses.
+      if (previous !== undefined && at >= previous && at - previous < throttleMs) {
         return; // throttled (fill-storm); dropped, not queued
       }
       lastPlayed.set(eventClass, at);

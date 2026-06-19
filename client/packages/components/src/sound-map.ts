@@ -39,16 +39,25 @@ export interface SoundMapOptions {
 const NONE = 'none';
 const DEFAULT = 'default';
 
+interface DeclaredSound {
+  asset: string;
+  customizable: boolean;
+}
+
 export function createSoundMap(options: SoundMapOptions = {}): SoundMap {
-  const defaults = new Map<string, string>();
+  const declared = new Map<string, DeclaredSound>();
   const overrides = new Map<string, SoundOverride>();
   let muted = options.muted ?? false;
 
   const loadDeclarations = (declarations: SoundDeclaration[]): void => {
-    defaults.clear();
+    declared.clear();
     for (const declaration of declarations) {
       if (declaration.eventClass && declaration.asset) {
-        defaults.set(declaration.eventClass, declaration.asset);
+        // userCustomizable defaults to true; a declaration locks a sound with `userCustomizable: false`.
+        declared.set(declaration.eventClass, {
+          asset: declaration.asset,
+          customizable: declaration.userCustomizable !== false,
+        });
       }
     }
   };
@@ -65,11 +74,17 @@ export function createSoundMap(options: SoundMapOptions = {}): SoundMap {
       if (muted) {
         return null;
       }
+      // Overrides overlay metadata declarations: an undeclared class has no sound, and a non-customizable
+      // declaration is locked to its default — in both cases the user override is inert.
+      const declaration = declared.get(eventClass);
+      if (!declaration) {
+        return null;
+      }
       const override = overrides.get(eventClass);
-      if (override !== undefined) {
+      if (override !== undefined && declaration.customizable) {
         return override === NONE ? null : override;
       }
-      return defaults.get(eventClass) ?? null;
+      return declaration.asset;
     },
 
     setMuted(value) {

@@ -38,6 +38,19 @@ describe('sound map (metadata defaults + user overrides)', () => {
     expect(map.resolve('notification.fill')).toBe('fill.mp3');
   });
 
+  it('locks a non-customizable declaration to its default, ignoring overrides', () => {
+    const map = createSoundMap({
+      declarations: [{ eventClass: 'system.alert', asset: 'alert.mp3', userCustomizable: false }],
+      overrides: { 'system.alert': 'custom.mp3' },
+    });
+    expect(map.resolve('system.alert')).toBe('alert.mp3'); // override inert on a locked sound
+  });
+
+  it('ignores an override for an undeclared event class (overrides overlay declarations)', () => {
+    const map = createSoundMap({ declarations: DECLARATIONS, overrides: { 'ghost.event': 'x.mp3' } });
+    expect(map.resolve('ghost.event')).toBeNull();
+  });
+
   it('global mute silences everything and restores on unmute', () => {
     const map = createSoundMap({ declarations: DECLARATIONS });
     map.setMuted(true);
