@@ -1,6 +1,6 @@
 import type { CommandTracker, CommandState, CommandValue } from '@soliscode/connection';
 import { Alert, Button, DatePicker, Form, Input, InputNumber, Select, Switch } from 'antd';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 
 import { compileFields, type FieldContract, type ParamDeclaration } from './field-contract.js';
 
@@ -83,6 +83,26 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
 
   const fields = useMemo<Map<string, FieldContract>>(() => compileFields(command.params), [command.params]);
 
+  // The current command's onChange disposer + a synchronous guard against a double-submit before state
+  // updates. The disposer is cleared on unmount and replaced on each submit (no stale setState / leak).
+  const unsubscribe = useRef<(() => void) | null>(null);
+  const submitting = useRef(false);
+  useEffect(() => () => unsubscribe.current?.(), []);
+
+  // Declaration defaults seed the form (caller initialValues win); a Switch defaults to false so a
+  // required boolean shows + stores a concrete value rather than an "absent" undefined.
+  const mergedInitialValues = useMemo<Record<string, unknown>>(() => {
+    const seed: Record<string, unknown> = {};
+    for (const declaration of command.params) {
+      if (declaration.default !== undefined) {
+        seed[declaration.id] = declaration.default;
+      } else if (declaration.type === 'bool') {
+        seed[declaration.id] = false;
+      }
+    }
+    return { ...seed, ...initialValues };
+  }, [command.params, initialValues]);
+
   const inFlight = state?.phase === 'sent' || state?.phase === 'acked';
 
   const rejectAlert =
@@ -99,6 +119,10 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
       : undefined;
 
   const submit = (values: Record<string, unknown>): void => {
+    if (submitting.current) {
+      return; // synchronous guard: ignore a second submit before the 'sent' state lands
+    }
+    submitting.current = true;
     const params: Record<string, CommandValue> = {};
     for (const declaration of command.params) {
       const contract = fields.get(declaration.id);
@@ -110,13 +134,19 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
         params[declaration.id] = wire;
       }
     }
+    unsubscribe.current?.(); // drop any prior command's subscription before tracking this one
     const handle = tracker.submit(command.id, params, { timeoutMs: command.timeoutMs });
-    handle.onChange((next) => {
+    unsubscribe.current = handle.onChange((next) => {
       setState(next);
+      const terminal = next.phase === 'result' || next.phase === 'reject' || next.phase === 'timeout';
+      if (terminal) {
+        submitting.current = false; // re-armed for a deliberate resubmit
+      }
       if (next.phase === 'result') {
         onResult?.(next.payload);
         if (onSuccess === 'reset') {
           form.resetFields();
+          setState(undefined);
         } else if (onSuccess === 'close') {
           onClose?.();
         }
@@ -131,7 +161,7 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
     <Form
       form={form}
       layout="vertical"
-      initialValues={initialValues}
+      initialValues={mergedInitialValues}
       onFinish={submit}
       aria-label={command.title ?? command.id}
     >
@@ -160,10 +190,21 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
       {timeoutAlert}
       {state?.phase === 'result' ? <Alert type="success" title="Done." showIcon /> : null}
 
-      <Form.Item>
-        <Button type="primary" htmlType="submit" loading={inFlight} disabled={inFlight}>
-          {command.title ?? 'Submit'}
-        </Button>
+      <Form.Item shouldUpdate>
+        {() => {
+          // Disabled while any field fails the same contract that validates it (forms.md T4).
+          const current = form.getFieldsValue() as Record<string, unknown>;
+          const invalid = command.params.some(
+            (declaration) =>
+              fields.get(declaration.id)?.validate(toContractValue(declaration.type, current[declaration.id])) !==
+              undefined
+          );
+          return (
+            <Button type="primary" htmlType="submit" loading={inFlight} disabled={inFlight || invalid}>
+              {command.title ?? 'Submit'}
+            </Button>
+          );
+        }}
       </Form.Item>
     </Form>
   );

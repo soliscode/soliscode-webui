@@ -65,12 +65,16 @@ describe('CommandForm', () => {
     });
   });
 
-  it('blocks submit on client validation (required missing) without calling the tracker', async () => {
+  it('disables submit while a required field is missing, and never calls the tracker (forms.md T4)', async () => {
     const tracker = setup();
     fireEvent.change(screen.getByLabelText('Symbol'), { target: { value: 'AAPL' } });
+    // qty (required, min 1) is still empty ⇒ the contract is invalid ⇒ submit disabled.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Submit' })).toBeDisabled());
     fireEvent.click(screen.getByRole('button', { name: 'Submit' }));
-    expect(await screen.findByText('is required')).toBeInTheDocument(); // qty missing
     expect(tracker.submits).toHaveLength(0);
+    // Filling the required field satisfies the contract ⇒ submit enables.
+    fireEvent.change(screen.getByLabelText('Qty'), { target: { value: '5' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Submit' })).toBeEnabled());
   });
 
   it('shows the processing hint on ACK then success on RESULT', async () => {
