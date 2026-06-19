@@ -9,7 +9,6 @@ import {
   LayoutHost,
   type LayoutController,
   type MountForContent,
-  type WorkspaceLayout,
 } from '@soliscode/layout';
 import {
   createAntdToastNotifier,
@@ -27,7 +26,9 @@ import { MenuBar, ViewCatalog } from './chrome.js';
 import { mountFormView } from './form-view.js';
 import { interpret, viewCatalog, type AppModel, type ViewModel } from './interpreter.js';
 import { mountNotificationPanel } from './notification-view.js';
+import { createPanelHost, type PanelHost } from './panel-host.js';
 import { mountTableView } from './table-view.js';
+import { parseWorkspace, serializeWorkspace } from './workspace-document.js';
 
 /** The builtin notification panel view id (notification-center.md); not part of metadata. */
 const NOTIFICATIONS_VIEW_ID = 'view.sc-notifications';
@@ -56,10 +57,11 @@ function mountView(
   view: ViewModel,
   connection: ConnectionClient,
   tracker: CommandTracker | null,
-  command: CommandDefinition | undefined
+  command: CommandDefinition | undefined,
+  host: PanelHost
 ): () => void {
   if (view.panelType === 'table') {
-    return mountTableView(container, view, connection);
+    return mountTableView(container, view, connection, host);
   }
   if (view.panelType === 'form') {
     if (command && tracker) {
@@ -175,6 +177,15 @@ export function AppShell({
   // The shell root, used to publish a "last saved revision" data attribute (a save signal for tests
   // and a hook for a future save indicator).
   const rootRef = useRef<HTMLDivElement>(null);
+  // Per-panel view state (sort now; column layout/expansion in later grid-v2 slices), keyed by panel
+  // id. Serialized into the workspace envelope and handed back to each panel at mount via its PanelHost.
+  const viewStateRef = useRef<Map<string, unknown>>(new Map());
+  // Points at scheduleSave once defined; a stable indirection so a panel's setViewState can request a
+  // debounced save without the mount closures depending on scheduleSave's (later) definition order.
+  const requestSaveRef = useRef<() => void>(() => undefined);
+  const requestSave = useCallback((): void => {
+    requestSaveRef.current();
+  }, []);
 
   // Mounts the builtin notification panel over this window's store; a row's open-view action opens that
   // view. Stable (reads refs only), so it can be a dependency without churning openWith/resolveMount.
@@ -211,27 +222,41 @@ export function AppShell({
         title: view.title,
         contentId: viewId,
         mount: (container) =>
-          mountView(container, view, connection, trackerRef.current, model.commands.get(view.command ?? '')),
+          mountView(
+            container,
+            view,
+            connection,
+            trackerRef.current,
+            model.commands.get(view.command ?? ''),
+            createPanelHost(viewId, viewStateRef.current, requestSave)
+          ),
       });
     },
-    [model, connection, mountNotifications]
+    [model, connection, mountNotifications, requestSave]
   );
 
   // Rebuilds a restored panel's content from its persisted content id (= a view id), reusing the same
   // mount path as opening a view. A content id with no matching view resolves to undefined, so the
   // layout's restore renders that panel empty rather than failing.
   const resolveMount = useCallback<MountForContent>(
-    (contentId) => {
+    (contentId, panelId) => {
       if (contentId === NOTIFICATIONS_VIEW_ID) {
         return mountNotifications;
       }
       const view = model.views.get(contentId);
       return view
         ? (container) =>
-            mountView(container, view, connection, trackerRef.current, model.commands.get(view.command ?? ''))
+            mountView(
+              container,
+              view,
+              connection,
+              trackerRef.current,
+              model.commands.get(view.command ?? ''),
+              createPanelHost(panelId, viewStateRef.current, requestSave)
+            )
         : undefined;
     },
-    [model, connection, mountNotifications]
+    [model, connection, mountNotifications, requestSave]
   );
 
   const saveWorkspace = useCallback((): void => {
@@ -239,7 +264,12 @@ export function AppShell({
     if (!controller) {
       return;
     }
-    const document = JSON.stringify(controller.serialize());
+    // Prune view state to panels still open, so closed panels don't accumulate in the envelope.
+    const live = new Set(controller.panels().map((panel) => panel.id));
+    const viewState = Object.fromEntries(
+      [...viewStateRef.current].filter(([panelId]) => live.has(panelId))
+    );
+    const document = serializeWorkspace(controller.serialize(), viewState);
     void connection.workspaces
       .save(DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, document)
       .then((stored) => {
@@ -261,6 +291,11 @@ export function AppShell({
     }
     saveTimerRef.current = setTimeout(saveWorkspace, AUTOSAVE_DEBOUNCE_MS);
   }, [saveWorkspace]);
+
+  // Point the stable requestSave indirection at the live scheduleSave (panels' setViewState use it).
+  useEffect(() => {
+    requestSaveRef.current = scheduleSave;
+  }, [scheduleSave]);
 
   const handleLayoutReady = useCallback(
     (controller: LayoutController): void => {
@@ -284,11 +319,19 @@ export function AppShell({
           if (disposedRef.current || !entry || !entry.document || !controller.isEmpty()) {
             return;
           }
+          const parsed = parseWorkspace(entry.document);
+          if (!parsed) {
+            // Corrupt/incompatible document — start fresh rather than restore something we can't read.
+            return;
+          }
           restoringRef.current = true;
           try {
-            controller.restore(JSON.parse(entry.document) as WorkspaceLayout, resolveMount);
+            // Seed the view-state map BEFORE restore so each panel's mount sees its persisted state
+            // synchronously (restore-before-subscribe), then rebuild the dock tree.
+            viewStateRef.current = new Map(Object.entries(parsed.viewState));
+            controller.restore(parsed.layout, resolveMount);
           } catch {
-            // Corrupt or incompatible saved layout — ignore it and start with an empty workspace.
+            // Structurally-valid-but-bad layout — ignore it and start with an empty workspace.
           } finally {
             restoringRef.current = false;
           }

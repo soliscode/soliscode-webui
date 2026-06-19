@@ -365,6 +365,37 @@ describe('AppShell', () => {
     );
   });
 
+  it('restores a panel\'s persisted sort before subscribing (restore-before-subscribe)', async () => {
+    // Phase 1: open the view and capture the autosaved envelope (it carries the dock tree).
+    const first = makeConnection();
+    const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
+    await waitFor(() => {
+      expect(first.loadCount()).toBe(1);
+    });
+    await flushMicrotasks();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await waitFor(() => {
+      expect(first.saves.length).toBeGreaterThan(0);
+    });
+    view.unmount();
+
+    // Inject a persisted sort for the panel into the saved envelope (the user re-sorted by price desc;
+    // the view's default sort is symbol asc).
+    const envelope = JSON.parse(first.saves.at(-1)?.document ?? '{}') as Record<string, unknown>;
+    envelope['viewState'] = { 'view.prices': { sort: [{ column: 'price', dir: 'desc' }] } };
+
+    // Phase 2: a fresh shell restores → the first SUBSCRIBE carries the persisted sort, not the default.
+    const second = makeConnection(JSON.stringify(envelope));
+    render(<AppShell model={interpret(METADATA)} connection={second.client} />);
+    await waitFor(
+      () => {
+        expect(second.subscribeSpecs.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+    expect(second.subscribeSpecs[0]?.sort).toEqual([{ column: 'price', dir: 'desc' }]);
+  });
+
   it('wires server-pushed notifications through to the toast presenter', async () => {
     // Toasts are focused-window only; jsdom reports the document unfocused, so assert the focused path.
     const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
