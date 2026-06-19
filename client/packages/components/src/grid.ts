@@ -10,6 +10,8 @@
  */
 import type { FieldVal, PanelRow } from '@soliscode/connection';
 
+import type { HeaderRow } from './column-model.js';
+
 export interface GridColumn {
   id: string;
   title: string;
@@ -34,6 +36,11 @@ export interface GridRowSource {
 
 export interface SolisGridOptions {
   columns: GridColumn[];
+  /**
+   * Header rows from the column model. More than one row renders a grouped (multi-row) header with
+   * column/row spans; one row (or omitted) renders the flat single-row header from {@link columns}.
+   */
+  headerRows?: HeaderRow[];
   rowHeight?: number;
   overscan?: number;
   flashDurationMs?: number;
@@ -112,6 +119,8 @@ const STYLES = `
 .sc-grid{display:flex;flex-direction:column;height:100%;font:13px/1.5 system-ui,sans-serif}
 .sc-grid-header{display:flex;flex:none;border-bottom:1px solid #ccc;font-weight:600;user-select:none}
 .sc-grid-header .sc-cell{cursor:pointer}
+.sc-grid-header-grouped .sc-cell{display:flex;align-items:center;border-right:1px solid #eee}
+.sc-grid-header-grouped .sc-group-cell{justify-content:center;border-bottom:1px solid #ddd}
 .sc-grid-body{flex:1;overflow:auto;position:relative}
 .sc-grid-spacer{position:relative;width:100%}
 .sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
@@ -193,24 +202,7 @@ export class SolisGrid {
     root.className = 'sc-grid';
     root.setAttribute('role', 'grid');
 
-    const header = document.createElement('div');
-    header.className = 'sc-grid-header';
-    for (const column of this.columns) {
-      const cell = document.createElement('div');
-      cell.className = 'sc-cell';
-      cell.dataset['col'] = column.id;
-      cell.textContent = column.title;
-      applyCellLayout(cell, column);
-      if (this.sortable) {
-        cell.addEventListener('click', () => {
-          this.toggleSort(column.id);
-        });
-      } else {
-        cell.style.cursor = 'default';
-      }
-      this.headerCells.set(column.id, cell);
-      header.appendChild(cell);
-    }
+    const header = this.buildHeader(options.headerRows);
 
     this.body = document.createElement('div');
     this.body.className = 'sc-grid-body';
@@ -243,6 +235,85 @@ export class SolisGrid {
     this.render();
     // Emit the initial viewport from the actual rendered height, not just on the first scroll.
     this.onScroll();
+  }
+
+  private buildHeader(headerRows: HeaderRow[] | undefined): HTMLElement {
+    const header = document.createElement('div');
+    header.className = 'sc-grid-header';
+    if (headerRows && headerRows.length > 1) {
+      this.buildGroupedHeader(header, headerRows);
+    } else {
+      this.buildFlatHeader(header);
+    }
+    return header;
+  }
+
+  private buildFlatHeader(header: HTMLElement): void {
+    for (const column of this.columns) {
+      const cell = document.createElement('div');
+      cell.className = 'sc-cell';
+      cell.dataset['col'] = column.id;
+      cell.textContent = column.title;
+      applyCellLayout(cell, column);
+      this.wireHeaderCell(cell, column.id);
+      header.appendChild(cell);
+    }
+  }
+
+  /**
+   * Render a multi-row header from the column model as a CSS grid: one column track per leaf (px for a
+   * fixed width, else `1fr` — matching the flex body so tracks line up), group cells spanning their
+   * leaves, and ungrouped/leaf cells placed by leaf index. Leaf cells (id = a column id) are sortable
+   * and carry the sort indicator; group cells (id = `group:*`) are labels only.
+   */
+  private buildGroupedHeader(header: HTMLElement, headerRows: HeaderRow[]): void {
+    header.classList.add('sc-grid-header-grouped');
+    header.style.display = 'grid';
+    header.style.gridTemplateColumns = this.columns
+      .map((column) => (column.width !== undefined ? `${String(column.width)}px` : '1fr'))
+      .join(' ');
+    header.style.gridTemplateRows = `repeat(${String(headerRows.length)}, auto)`;
+
+    const columnById = new Map(this.columns.map((column) => [column.id, column]));
+    const leafIndex = new Map(this.columns.map((column, index) => [column.id, index + 1]));
+
+    headerRows.forEach((row, rowIndex) => {
+      for (const headerCell of row) {
+        const cell = document.createElement('div');
+        cell.className = 'sc-cell';
+        cell.textContent = headerCell.title;
+        const start = leafIndex.get(headerCell.leafIds[0] ?? '') ?? 1;
+        cell.style.gridColumn = `${String(start)} / span ${String(headerCell.colSpan)}`;
+        cell.style.gridRow = `${String(rowIndex + 1)} / span ${String(headerCell.rowSpan)}`;
+        // Collision-proof leaf/group test: a leaf cell's id is exactly its single leaf id; a group
+        // cell's id (`group:<key>`) never equals its first leaf — so a column literally named
+        // `group:g0` is still treated as a sortable leaf, not a group label.
+        const isLeaf = headerCell.leafIds.length === 1 && headerCell.leafIds[0] === headerCell.id;
+        const column = isLeaf ? columnById.get(headerCell.id) : undefined;
+        if (column) {
+          cell.dataset['col'] = column.id;
+          if (column.align !== undefined) {
+            cell.style.textAlign = column.align;
+          }
+          this.wireHeaderCell(cell, column.id);
+        } else {
+          cell.classList.add('sc-group-cell');
+          cell.style.cursor = 'default';
+        }
+        header.appendChild(cell);
+      }
+    });
+  }
+
+  private wireHeaderCell(cell: HTMLElement, columnId: string): void {
+    if (this.sortable) {
+      cell.addEventListener('click', () => {
+        this.toggleSort(columnId);
+      });
+    } else {
+      cell.style.cursor = 'default';
+    }
+    this.headerCells.set(columnId, cell);
   }
 
   /** Detaches store/timer listeners (call on panel teardown). */
