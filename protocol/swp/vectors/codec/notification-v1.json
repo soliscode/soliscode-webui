@@ -1,0 +1,57 @@
+{
+  "description": "M5.20 notification codec vectors (doc 08; notification-service.md). S\u2192C NOTIFICATION (severity-styled, with optional actions). bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Append-only within a minor version.",
+  "vectors": [
+    {
+      "name": "notification.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 20,
+        "type": "NOTIFICATION",
+        "subId": 0,
+        "correlation": 0,
+        "payload": {
+          "id": "n-1",
+          "severity": "SEVERITY_WARNING",
+          "title": "Order filled",
+          "body": "Order O-1 filled at 187.20",
+          "eventClass": "notification.fill",
+          "actions": [
+            {
+              "type": "open-view",
+              "label": "Blotter",
+              "target": "view.blotter"
+            }
+          ],
+          "tsMicros": "1718000000000000"
+        }
+      },
+      "bytesB64": "CBQQRCpxCgNuLTEQAxoMT3JkZXIgZmlsbGVkIhpPcmRlciBPLTEgZmlsbGVkIGF0IDE4Ny4yMCoRbm90aWZpY2F0aW9uLmZpbGwyIgoJb3Blbi12aWV3EgdCbG90dGVyGgx2aWV3LmJsb3R0ZXI4gMDl3bDQhgM="
+    },
+    {
+      "name": "notification.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 20,
+        "type": "NOTIFICATION",
+        "subId": 0,
+        "correlation": 0,
+        "payload": {
+          "id": "n-1",
+          "severity": "SEVERITY_WARNING",
+          "title": "Order filled",
+          "body": "Order O-1 filled at 187.20",
+          "eventClass": "notification.fill",
+          "actions": [
+            {
+              "type": "open-view",
+              "label": "Blotter",
+              "target": "view.blotter"
+            }
+          ],
+          "tsMicros": "1718000000000000"
+        }
+      },
+      "json": "{\"seq\":20,\"type\":\"NOTIFICATION\",\"payload\":{\"id\":\"n-1\",\"severity\":\"SEVERITY_WARNING\",\"title\":\"Order filled\",\"body\":\"Order O-1 filled at 187.20\",\"eventClass\":\"notification.fill\",\"actions\":[{\"type\":\"open-view\",\"label\":\"Blotter\",\"target\":\"view.blotter\"}],\"tsMicros\":\"1718000000000000\"}}"
+    }
+  ]
+}

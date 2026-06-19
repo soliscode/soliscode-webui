@@ -1,0 +1,38 @@
+syntax = "proto3";
+
+package soliscode.swp.v1;
+
+option java_package = "com.soliscode.webui.protocol.v1";
+option java_multiple_files = true;
+
+// Server-originated notification (notification-service.md; notification-center.md). Delivered as a
+// MSG_TYPE_NOTIFICATION frame to entitled sessions; the client dedupes by `id`. Informative only — no
+// acknowledgement protocol (anything requiring guaranteed action belongs in a subscribed table).
+
+enum Severity {
+  SEVERITY_UNSPECIFIED = 0;
+  SEVERITY_INFO = 1;
+  SEVERITY_SUCCESS = 2;
+  SEVERITY_WARNING = 3;
+  SEVERITY_ERROR = 4;
+  SEVERITY_CRITICAL = 5;
+}
+
+// A row action offered on a notification. MVP types: "open-view" (target = view id), "ack".
+message NotificationAction {
+  string type = 1;
+  string label = 2;
+  string target = 3;
+}
+
+message Notification {
+  string id = 1;
+  Severity severity = 2;
+  string title = 3;
+  string body = 4;
+  // Keys client sounds/UX (doc 07 `sounds`), e.g. "notification.fill", "client.update".
+  string event_class = 5;
+  repeated NotificationAction actions = 6;
+  // Server timestamp in epoch microseconds (matches FieldValue timestamp units).
+  int64 ts_micros = 7;
+}

@@ -31,6 +31,7 @@ import {
   MetadataSchema,
   MetadataUpdateSchema,
 } from './gen/soliscode/swp/v1/metadata_pb.js';
+import { NotificationSchema } from './gen/soliscode/swp/v1/notification_pb.js';
 import {
   ByeSchema,
   ErrorSchema,
@@ -100,6 +101,7 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.WS_DELETE, WsDeleteSchema],
   [MsgType.WS_RESULT, WsResultSchema],
   [MsgType.METADATA_UPDATE, MetadataUpdateSchema],
+  [MsgType.NOTIFICATION, NotificationSchema],
 ]);
 
 const TYPE_NAMES = new Map<MsgType, string>([
@@ -133,6 +135,7 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.WS_DELETE, 'WS_DELETE'],
   [MsgType.WS_RESULT, 'WS_RESULT'],
   [MsgType.METADATA_UPDATE, 'METADATA_UPDATE'],
+  [MsgType.NOTIFICATION, 'NOTIFICATION'],
 ]);
 
 const TYPES_BY_NAME = new Map<string, MsgType>([...TYPE_NAMES].map(([t, n]) => [n, t]));
