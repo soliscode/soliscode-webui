@@ -3,6 +3,7 @@ package com.soliscode.webui.datasource.simulator;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
+import java.util.List;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -16,6 +17,7 @@ import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.CommandCallback;
 import com.soliscode.webui.datasource.spi.CommandRequest;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
+import com.soliscode.webui.datasource.spi.FieldError;
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
@@ -46,6 +48,9 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     public static final String COL_BID_SIZE = "bidSize";
     public static final String COL_ASK_SIZE = "askSize";
     public static final String COL_LAST_UPDATE = "lastUpdate";
+
+    /** Orders with a {@code qty} above this are rejected — a server-only rule the client can't know. */
+    private static final long QTY_LIMIT = 1_000_000L;
 
     private static final int PRICE_SCALE = 2;
     private static final BigDecimal MIN_PRICE = new BigDecimal("0.01");
@@ -104,6 +109,14 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     @Override
     public void execute(final CommandRequest request, final CommandCallback callback) {
         callback.ack();
+        final Long qty = request.params().getLong("qty");
+        if (qty != null && qty > QTY_LIMIT) {
+            // A server-authoritative business rule the client cannot mirror (forms.md T5): a schema-valid
+            // order is still rejected, with a field error the form maps back onto the qty input.
+            callback.reject("POSITION_LIMIT", "order rejected",
+                    List.of(new FieldError("qty", "exceeds the position limit of " + QTY_LIMIT)));
+            return;
+        }
         callback.result(FieldMap.builder()
                 .string("status", "ok")
                 .string("commandId", request.commandId())
