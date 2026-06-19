@@ -9,7 +9,6 @@ import {
   LayoutHost,
   type LayoutController,
   type MountForContent,
-  type WorkspaceLayout,
 } from '@soliscode/layout';
 import {
   createAntdToastNotifier,
@@ -27,7 +26,9 @@ import { MenuBar, ViewCatalog } from './chrome.js';
 import { mountFormView } from './form-view.js';
 import { interpret, viewCatalog, type AppModel, type ViewModel } from './interpreter.js';
 import { mountNotificationPanel } from './notification-view.js';
+import { createPanelHost, type PanelHost } from './panel-host.js';
 import { mountTableView } from './table-view.js';
+import { parseWorkspace, serializeWorkspace } from './workspace-document.js';
 
 /** The builtin notification panel view id (notification-center.md); not part of metadata. */
 const NOTIFICATIONS_VIEW_ID = 'view.sc-notifications';
@@ -56,10 +57,11 @@ function mountView(
   view: ViewModel,
   connection: ConnectionClient,
   tracker: CommandTracker | null,
-  command: CommandDefinition | undefined
+  command: CommandDefinition | undefined,
+  host: PanelHost
 ): () => void {
   if (view.panelType === 'table') {
-    return mountTableView(container, view, connection);
+    return mountTableView(container, view, connection, host);
   }
   if (view.panelType === 'form') {
     if (command && tracker) {
@@ -170,11 +172,53 @@ export function AppShell({
   // True while restore() is replacing the dock tree, so its synchronous onChange events don't autosave
   // the layout we're restoring back over itself.
   const restoringRef = useRef(false);
+  // False until the initial workspace load resolves (or fails). Autosave is suppressed until then, so a
+  // change in the load window (e.g. an eager open) can't overwrite the saved document with empty state
+  // before we've had the chance to restore it.
+  const loadSettledRef = useRef(false);
   // Set when the shell unmounts so a late workspaces.load() resolution can't touch a torn-down layout.
   const disposedRef = useRef(false);
   // The shell root, used to publish a "last saved revision" data attribute (a save signal for tests
   // and a hook for a future save indicator).
   const rootRef = useRef<HTMLDivElement>(null);
+  // Per-panel view state (sort now; column layout/expansion in later grid-v2 slices), keyed by panel
+  // id. Serialized into the workspace envelope and handed back to each panel at mount via its PanelHost.
+  const viewStateRef = useRef<Map<string, unknown>>(new Map());
+  // Defined ahead of the panel-mount builders so a panel's PanelHost.setViewState calls the real
+  // scheduleSave directly (no ref indirection, no mount-time no-op window).
+  const saveWorkspace = useCallback((): void => {
+    const controller = controllerRef.current;
+    if (!controller) {
+      return;
+    }
+    // Prune view state to panels still open, so closed panels don't accumulate in the envelope.
+    const live = new Set(controller.panels().map((panel) => panel.id));
+    const viewState = Object.fromEntries(
+      [...viewStateRef.current].filter(([panelId]) => live.has(panelId))
+    );
+    const document = serializeWorkspace(controller.serialize(), viewState);
+    void connection.workspaces
+      .save(DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, document)
+      .then((stored) => {
+        // Publish the saved revision as a data attribute — a deterministic signal that a save reached
+        // the server (used by the e2e; a hook for a future save indicator). Skip if rejected/unmounted.
+        if (stored && !disposedRef.current && rootRef.current) {
+          rootRef.current.dataset.workspaceSavedRevision = String(stored.revision);
+        }
+      });
+  }, [connection]);
+
+  const scheduleSave = useCallback((): void => {
+    // Don't autosave while restoring (saving the layout back over itself) or before the initial load
+    // has settled (a window in which we might still restore the saved document over the current one).
+    if (restoringRef.current || !loadSettledRef.current) {
+      return;
+    }
+    if (saveTimerRef.current !== undefined) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(saveWorkspace, AUTOSAVE_DEBOUNCE_MS);
+  }, [saveWorkspace]);
 
   // Mounts the builtin notification panel over this window's store; a row's open-view action opens that
   // view. Stable (reads refs only), so it can be a dependency without churning openWith/resolveMount.
@@ -211,56 +255,42 @@ export function AppShell({
         title: view.title,
         contentId: viewId,
         mount: (container) =>
-          mountView(container, view, connection, trackerRef.current, model.commands.get(view.command ?? '')),
+          mountView(
+            container,
+            view,
+            connection,
+            trackerRef.current,
+            model.commands.get(view.command ?? ''),
+            createPanelHost(viewId, viewStateRef.current, scheduleSave)
+          ),
       });
     },
-    [model, connection, mountNotifications]
+    [model, connection, mountNotifications, scheduleSave]
   );
 
   // Rebuilds a restored panel's content from its persisted content id (= a view id), reusing the same
   // mount path as opening a view. A content id with no matching view resolves to undefined, so the
   // layout's restore renders that panel empty rather than failing.
   const resolveMount = useCallback<MountForContent>(
-    (contentId) => {
+    (contentId, panelId) => {
       if (contentId === NOTIFICATIONS_VIEW_ID) {
         return mountNotifications;
       }
       const view = model.views.get(contentId);
       return view
         ? (container) =>
-            mountView(container, view, connection, trackerRef.current, model.commands.get(view.command ?? ''))
+            mountView(
+              container,
+              view,
+              connection,
+              trackerRef.current,
+              model.commands.get(view.command ?? ''),
+              createPanelHost(panelId, viewStateRef.current, scheduleSave)
+            )
         : undefined;
     },
-    [model, connection, mountNotifications]
+    [model, connection, mountNotifications, scheduleSave]
   );
-
-  const saveWorkspace = useCallback((): void => {
-    const controller = controllerRef.current;
-    if (!controller) {
-      return;
-    }
-    const document = JSON.stringify(controller.serialize());
-    void connection.workspaces
-      .save(DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, document)
-      .then((stored) => {
-        // Publish the saved revision as a data attribute — a deterministic signal that a save reached
-        // the server (used by the e2e; a hook for a future save indicator). Skip if rejected/unmounted.
-        if (stored && !disposedRef.current && rootRef.current) {
-          rootRef.current.dataset.workspaceSavedRevision = String(stored.revision);
-        }
-      });
-  }, [connection]);
-
-  const scheduleSave = useCallback((): void => {
-    // Don't autosave the layout we're in the middle of restoring back over itself.
-    if (restoringRef.current) {
-      return;
-    }
-    if (saveTimerRef.current !== undefined) {
-      clearTimeout(saveTimerRef.current);
-    }
-    saveTimerRef.current = setTimeout(saveWorkspace, AUTOSAVE_DEBOUNCE_MS);
-  }, [saveWorkspace]);
 
   const handleLayoutReady = useCallback(
     (controller: LayoutController): void => {
@@ -281,20 +311,34 @@ export function AppShell({
       // starts fresh (restore leaves the live layout untouched on a malformed snapshot).
       void connection.workspaces.load(DEFAULT_WORKSPACE_ID).then(
         (entry) => {
+          // The load has settled: autosave may proceed from here (suppressed during restore below).
+          loadSettledRef.current = true;
           if (disposedRef.current || !entry || !entry.document || !controller.isEmpty()) {
             return;
           }
+          const parsed = parseWorkspace(entry.document);
+          if (!parsed) {
+            // Corrupt/incompatible document — start fresh rather than restore something we can't read.
+            return;
+          }
+          const previousViewState = viewStateRef.current;
           restoringRef.current = true;
           try {
-            controller.restore(JSON.parse(entry.document) as WorkspaceLayout, resolveMount);
+            // Seed the view-state map BEFORE restore so each panel's mount sees its persisted state
+            // synchronously (restore-before-subscribe), then rebuild the dock tree.
+            viewStateRef.current = new Map(Object.entries(parsed.viewState));
+            controller.restore(parsed.layout, resolveMount);
           } catch {
-            // Corrupt or incompatible saved layout — ignore it and start with an empty workspace.
+            // Structurally-valid-but-bad layout — restore rolls the dock tree back; roll the view-state
+            // map back too so it can't outlive a layout that was never installed.
+            viewStateRef.current = previousViewState;
           } finally {
             restoringRef.current = false;
           }
         },
         () => {
-          // The load failed (e.g. session ended); autosave is already wired for later changes.
+          // The load failed (e.g. session ended); allow autosave for later changes.
+          loadSettledRef.current = true;
         }
       );
     },

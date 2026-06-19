@@ -17,6 +17,7 @@ import {
 } from '@soliscode/connection';
 
 import type { ViewModel } from './interpreter.js';
+import type { PanelHost } from './panel-host.js';
 
 const INITIAL_VIEWPORT_ROWS = 50;
 const STREAM_CADENCE_MS = 100;
@@ -55,7 +56,8 @@ export function resolveGridColumns(view: ViewModel, schema: DecodedColumn[]): Gr
 export function mountTableView(
   container: HTMLElement,
   view: ViewModel,
-  connection: ConnectionClient
+  connection: ConnectionClient,
+  host?: PanelHost
 ): () => void {
   if (!view.table) {
     container.textContent = `View "${view.id}" is a table view with no bound table.`;
@@ -63,7 +65,10 @@ export function mountTableView(
   }
 
   const store = new PanelStore();
-  const sort: SortSpec[] = view.defaultSort.map((spec) => ({ column: spec.column, dir: spec.dir }));
+  // Restore the user's persisted sort before subscribing (so the first SUBSCRIBE carries it, rather
+  // than subscribing on the default sort and then correcting); fall back to the view's default sort.
+  const persistedSort = parseSort(host?.initialViewState);
+  const sort: SortSpec[] = persistedSort ?? view.defaultSort.map((spec) => ({ column: spec.column, dir: spec.dir }));
   const channel = connection.subscribe({
     tableRef: view.table,
     sort,
@@ -93,6 +98,7 @@ export function mountTableView(
       },
       onSort: (column, dir) => {
         channel.updateSort([{ column, dir }]);
+        host?.setViewState({ sort: [{ column, dir }] });
       },
     });
   });
@@ -107,4 +113,27 @@ export function mountTableView(
     channel.unsubscribe();
     grid?.destroy();
   };
+}
+
+/** Defensively read a persisted `{ sort: SortSpec[] }` view state (from untrusted persisted JSON). */
+function parseSort(state: unknown): SortSpec[] | undefined {
+  if (typeof state !== 'object' || state === null) {
+    return undefined;
+  }
+  const raw = (state as { sort?: unknown }).sort;
+  if (!Array.isArray(raw)) {
+    return undefined;
+  }
+  const sort: SortSpec[] = [];
+  for (const entry of raw) {
+    if (typeof entry !== 'object' || entry === null) {
+      continue;
+    }
+    const column = (entry as { column?: unknown }).column;
+    const dir = (entry as { dir?: unknown }).dir;
+    if (typeof column === 'string' && column !== '') {
+      sort.push({ column, dir: dir === 'desc' ? 'desc' : 'asc' });
+    }
+  }
+  return sort.length > 0 ? sort : undefined;
 }
