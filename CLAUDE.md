@@ -1,0 +1,92 @@
+# SolisCode WebUI — working conventions
+
+A metadata-driven framework for real-time financial web UIs: streaming tables, charts, forms, and
+commands over a conflated WebSocket protocol (**SWP**), with a pluggable data-source backend.
+
+- **Design docs** (authoritative): [`docs/design/`](docs/design/README.md) — `system/` (numbered, e.g.
+  `08-protocol.md`, `05-frontend-architecture.md`), `components/`, `features/`, `modules/`, and
+  `decisions/` (ADRs). Read the relevant spec before changing a subsystem; align to it.
+- **Plan**: [`docs/design/system/14-implementation-plan.md`](docs/design/system/14-implementation-plan.md)
+  (milestones M0–M8).
+- **Layout**: [`docs/design/system/12-monorepo-layout.md`](docs/design/system/12-monorepo-layout.md).
+
+## Repo layout
+
+| Path | What | Toolchain |
+|---|---|---|
+| `server/` | Java 25 backend, Maven multi-module (`webui-*`) | `mvn` |
+| `client/packages/*`, `client/apps/*` | TypeScript, pnpm + Turbo workspace (`@soliscode/*`) | `pnpm` |
+| `protocol/swp/` | `.proto` sources + cross-language `vectors/` | `buf` |
+| `docs/design/` | system docs, component specs, ADRs | — |
+
+Generated code is **never committed** and is regenerated at build time: protobuf Java into
+`server/.../target/generated-sources`, Protobuf-ES TS into `client/packages/protocol/src/gen/`
+(gitignored). `buf` must be on `PATH`; plugin versions in `buf.gen.yaml` are pinned for reproducible
+gencode — do not float them.
+
+## Build & quality gates
+
+Run these before opening or merging an MR; **all must be green.**
+
+**Server** — `mvn verify` (use the system `mvn`, not a wrapper). The gates, enforced per module:
+- **Checkstyle** — `config/checkstyle/checkstyle.xml`. Notable rules: `ImportOrder` (groups `java` → `org`
+  → `com`; within `com`, `com.fasterxml` before `com.soliscode`), `HiddenField` (constructor params must
+  not shadow fields — rename them), `DeclarationOrder` (static fields before methods), `LineLength` 120,
+  and no `Thread.sleep` in tests.
+- **JaCoCo coverage** — line ≥ 0.80 globally; branch ≥ 0.00 by default but **≥ 0.90** in
+  `webui-protocol`, `webui-conflation`, `webui-view-engine`. The check sees only the tests that ran, so
+  running a single test class can trip the gate — run the whole module suite (`mvn verify -pl <module>`).
+- **maven-enforcer** — dependency convergence + OSI-approved-license policy (`tools/license-check`).
+
+**Client** — from the repo root (Turbo orchestrates the workspace):
+- `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm build` · `pnpm format:check`
+- `pnpm arch` (dependency-cruiser layering) · `pnpm knip` (unused exports/deps)
+- ESLint uses `typescript-eslint` **strictTypeChecked** (root `eslint.config.mjs`). Common gotchas:
+  `no-confusing-void-expression` (brace arrows that call a `void` function), `no-unnecessary-condition`,
+  `restrict-template-expressions` (wrap numbers with `String(...)`), `no-floating-promises`, and
+  `noUncheckedIndexedAccess` (index access is `T | undefined`).
+- Per-package, filter: `pnpm --filter @soliscode/<pkg> {typecheck,lint,test,build}`.
+- E2E (Playwright): `cd client/apps/dev-harness && pnpm e2e`. Its `webServer` auto-starts the monolith jar
+  (`mvn -pl server/webui-monolith-app package` first) and the Vite preview.
+
+## Conventions
+
+- **Protocol changes** are additive within a minor version and bump `VERSION_MINOR` in both
+  `SwpProtocol.java` and `client/packages/protocol/src/index.ts`. New frames register in `SwpCodec`
+  (Java) and `codec.ts` (TS). Add **shared codec vectors** under `protocol/swp/vectors/` — they are run by
+  both the Java `CodecVectorTest` and the TS vectors test to prove byte/JSON equality cross-language.
+- **Cross-language drift fixtures**: behaviour that exists in both languages (e.g. form param validation)
+  is pinned by a shared JSON fixture exercised by both sides — extend the fixture, don't fork the logic.
+- **Kafka tests** use Testcontainers `apache/kafka:4.2.1`.
+- **Stale local repo**: after changing a module that a downstream module/test depends on, reinstall it
+  first: `mvn -o install -pl <module> -DskipTests` (add `-Djacoco.skip=true` if no tests run).
+
+## MR review workflow
+
+GitLab: `gitlab.com/soliscode/soliscode-webui`. **GitLab issues are the single source of truth for the
+plan** — issue `#N` is task `N`; resume by reading open issues. Do not mirror the plan locally.
+
+Per task, the loop is:
+
+1. **Branch** off `main`: `feat/<milestone>-<short-slug>` (e.g. `feat/m5.20-toast-policy`).
+2. **Implement**; route any *significant design change* through a Codex review **before** coding it.
+3. **Codex MCP review** of the MR: every MR is reviewed by the Codex MCP; findings (or an explicit
+   all-clear) are posted as an MR comment, and resolutions are posted back after addressing them.
+4. **Green build**: the relevant server + client gates above pass locally.
+5. **Merge** (see below), then comment the MR on the issue and **close it** when the task's acceptance
+   criteria are met.
+
+- **Commits**: subject `<Milestone> (<n>/<n>): <summary>` (e.g. `M5.20 (4/n): toast rate-limit …`);
+  end the message with the `Co-Authored-By:` trailer.
+- **Merging — local green, not CI**: CI minutes are currently exhausted, so MRs merge on a **local** green
+  build. Use `glab mr merge <N> --yes`; on a transient `405 Method Not Allowed`, retry, then fall back to
+  `glab api --method PUT "projects/soliscode%2Fsoliscode-webui/merge_requests/<N>/merge"`. After merging,
+  `git checkout main && git pull --ff-only`.
+
+## Operational notes
+
+- **pnpm supply-chain policy**: a global `minimumReleaseAge` blocks installing package versions newer than
+  N days and needs the registry network. When it times out on already-cached packages, install with
+  `pnpm install --config.minimumReleaseAge=0` (cached packages link without the age check).
+- Background builds write logs under the temp dir; filter output (e.g. `grep -E "Tests run|BUILD|error"`)
+  and clean up `*.output` files to avoid filling `/tmp`.
