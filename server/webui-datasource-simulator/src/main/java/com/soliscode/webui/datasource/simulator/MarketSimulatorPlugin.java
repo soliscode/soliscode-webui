@@ -49,6 +49,8 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     public static final String COL_ASK_SIZE = "askSize";
     public static final String COL_LAST_UPDATE = "lastUpdate";
 
+    /** The order command this demo plugin applies its position-limit rule to. */
+    private static final String ORDER_COMMAND_ID = "cmd.order";
     /** Orders with a {@code qty} above this are rejected — a server-only rule the client can't know. */
     private static final long QTY_LIMIT = 1_000_000L;
 
@@ -109,13 +111,16 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     @Override
     public void execute(final CommandRequest request, final CommandCallback callback) {
         callback.ack();
-        final Long qty = request.params().getLong("qty");
-        if (qty != null && qty > QTY_LIMIT) {
-            // A server-authoritative business rule the client cannot mirror (forms.md T5): a schema-valid
-            // order is still rejected, with a field error the form maps back onto the qty input.
-            callback.reject("POSITION_LIMIT", "order rejected",
-                    List.of(new FieldError("qty", "exceeds the position limit of " + QTY_LIMIT)));
-            return;
+        // Demo affordance scoped to the order command: a server-authoritative business rule the client
+        // cannot mirror (forms.md T5) — a schema-valid order whose qty exceeds the position limit is still
+        // rejected, with a field error the form maps back onto the qty input. Other commands just succeed.
+        if (ORDER_COMMAND_ID.equals(request.commandId())) {
+            final Long qty = request.params().getLong("qty");
+            if (qty != null && qty > QTY_LIMIT) {
+                callback.reject("POSITION_LIMIT", "order rejected",
+                        List.of(new FieldError("qty", "exceeds the position limit of " + QTY_LIMIT)));
+                return;
+            }
         }
         callback.result(FieldMap.builder()
                 .string("status", "ok")

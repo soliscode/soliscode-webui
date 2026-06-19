@@ -24,7 +24,9 @@ test('order entry: submit → server reject (field error) → fix → result', a
   await qty.fill('2000000');
   await expect(submit).toBeEnabled();
   await submit.click();
-  await expect(page.getByText(/exceeds the position limit/)).toBeVisible({ timeout: 10_000 });
+  // The reject's field_error maps onto the Quantity field specifically (forms.md T5), not just anywhere.
+  const qtyItem = page.locator('.ant-form-item').filter({ hasText: 'Quantity' });
+  await expect(qtyItem.getByText(/exceeds the position limit/)).toBeVisible({ timeout: 10_000 });
 
   // Correct the quantity and resubmit → the order fills (RESULT).
   await qty.fill('100');
