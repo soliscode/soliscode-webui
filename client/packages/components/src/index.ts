@@ -13,3 +13,9 @@ export {
   type ParamDeclaration,
   type ParamType,
 } from './field-contract.js';
+export {
+  CommandForm,
+  type CommandDefinition,
+  type CommandFormProps,
+  type FieldDeclaration,
+} from './command-form.js';

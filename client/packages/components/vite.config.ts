@@ -1,10 +1,13 @@
 import { defineConfig } from 'vite';
 
-// Lib mode (doc 12): a single entry; the data layer stays external.
+// Lib mode (doc 12): React, its JSX runtime, antd, and the sibling @soliscode packages stay external —
+// the host app provides them and bundles each once.
 export default defineConfig({
   build: {
     lib: { entry: { index: 'src/index.ts' }, formats: ['es'] },
     sourcemap: true,
-    rollupOptions: { external: ['@soliscode/connection'] },
+    rollupOptions: {
+      external: ['react', 'react-dom', 'react/jsx-runtime', 'antd', '@soliscode/connection'],
+    },
   },
 });

@@ -21,11 +21,19 @@
     "lint": "eslint ."
   },
   "dependencies": {
-    "@soliscode/connection": "workspace:*"
+    "@soliscode/connection": "workspace:*",
+    "antd": "^6.4.4",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7"
   },
   "devDependencies": {
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.2",
     "@types/node": "^25.9.3",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
     "@vitest/coverage-v8": "^4.1.8",
+    "jsdom": "^29.1.1",
     "typescript": "^5.9.3",
     "vite": "^7.3.0",
     "vitest": "^4.1.8"
