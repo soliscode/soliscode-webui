@@ -50,8 +50,9 @@ export function createNotificationRuntime(options: NotificationRuntimeOptions): 
     openPanel: options.openPanel,
     onAction: options.onAction,
   });
+  const isFocused = options.isFocused ?? (() => true);
   const unsubscribe = options.source.onNotification((message) => {
-    center.ingest({
+    const accepted = center.ingest({
       id: message.id,
       severity: message.severity,
       title: message.title,
@@ -61,7 +62,11 @@ export function createNotificationRuntime(options: NotificationRuntimeOptions): 
       actions: message.actions,
       origin: 'server',
     });
-    sound.play(message.eventClass);
+    // Sound only for a genuinely-new notification (a duplicate id was already heard) and only in the
+    // focused window (one event → one sound; exact-once cross-window election is deferred).
+    if (accepted && isFocused()) {
+      sound.play(message.eventClass);
+    }
   });
 
   return {
@@ -70,6 +75,7 @@ export function createNotificationRuntime(options: NotificationRuntimeOptions): 
     dispose() {
       unsubscribe();
       disposeToasts();
+      options.player.dispose?.();
     },
   };
 }

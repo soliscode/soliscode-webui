@@ -46,16 +46,33 @@ function message(overrides: Partial<NotificationMessage> = {}): NotificationMess
   };
 }
 
+function fakePlayer(): { player: { play: (r: string) => void; dispose: () => void }; played: string[]; disposed: () => number } {
+  const played: string[] = [];
+  let disposeCount = 0;
+  return {
+    player: {
+      play: (ref) => played.push(ref),
+      dispose: () => {
+        disposeCount += 1;
+      },
+    },
+    played,
+    disposed: () => disposeCount,
+  };
+}
+
+const SOUNDS = [{ eventClass: 'notification.fill', asset: 'fill.mp3' }];
+
 describe('notification runtime', () => {
   it('ingests a server NOTIFICATION into the store, toasts it, and plays its sound', () => {
     const src = fakeSource();
     const notifier = fakeNotifier();
-    const played: string[] = [];
+    const player = fakePlayer();
     const runtime = createNotificationRuntime({
       source: src.source,
       notifier: notifier.notifier,
-      player: { play: (ref) => played.push(ref) },
-      sounds: [{ eventClass: 'notification.fill', asset: 'fill.mp3' }],
+      player: player.player,
+      sounds: SOUNDS,
     });
 
     src.emit(message());
@@ -63,25 +80,48 @@ describe('notification runtime', () => {
     expect(runtime.center.list().map((n) => n.id)).toEqual(['n-1']);
     expect(runtime.center.list()[0]).toMatchObject({ origin: 'server', severity: 'warning', body: undefined });
     expect(notifier.shown.map((v) => v.title)).toEqual(['Order filled']);
-    expect(played).toEqual(['fill.mp3']);
+    expect(player.played).toEqual(['fill.mp3']);
   });
 
-  it('dedupes by id across windows (store) and stops on dispose', () => {
+  it('stores but neither toasts nor plays in an unfocused window', () => {
     const src = fakeSource();
     const notifier = fakeNotifier();
+    const player = fakePlayer();
     const runtime = createNotificationRuntime({
       source: src.source,
       notifier: notifier.notifier,
-      player: { play: () => undefined },
+      player: player.player,
+      sounds: SOUNDS,
+      isFocused: () => false,
+    });
+
+    src.emit(message());
+
+    expect(runtime.center.list()).toHaveLength(1); // still stored (panel/backfill)
+    expect(notifier.shown).toHaveLength(0);
+    expect(player.played).toEqual([]);
+  });
+
+  it('does not replay sound for a duplicate id, and tears down the player on dispose', () => {
+    const src = fakeSource();
+    const notifier = fakeNotifier();
+    const player = fakePlayer();
+    const runtime = createNotificationRuntime({
+      source: src.source,
+      notifier: notifier.notifier,
+      player: player.player,
+      sounds: SOUNDS,
     });
 
     src.emit(message({ id: 'dup' }));
     src.emit(message({ id: 'dup' })); // duplicate id
     expect(runtime.center.list()).toHaveLength(1);
     expect(notifier.shown).toHaveLength(1);
+    expect(player.played).toEqual(['fill.mp3']); // one sound, not two
 
     runtime.dispose();
     expect(src.subscribers).toBe(0);
+    expect(player.disposed()).toBe(1);
     src.emit(message({ id: 'after' }));
     expect(runtime.center.list().some((n) => n.id === 'after')).toBe(false);
   });

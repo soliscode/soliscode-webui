@@ -111,15 +111,19 @@ export function AppShell({
   // the store, the toast presenter, and the sound engine. Toasts show only in the focused window
   // (best-effort document.hasFocus() — exact-once cross-window election is deferred).
   const notificationRef = useRef<NotificationRuntime | null>(null);
+  // The latest sound declarations, so a runtime recreated on a connection change is seeded with them
+  // (not reset to none until the next metadata update). Maintained by the model effect below.
+  const soundsRef = useRef(model.sounds);
+  // Key the runtime effect on the backend identities (not the wrapper object) so a parent re-render
+  // passing a fresh `notificationBackends` literal can't churn the runtime; undefined in production.
+  const injectedNotifier = notificationBackends?.notifier;
+  const injectedPlayer = notificationBackends?.player;
   useEffect(() => {
-    const backends = notificationBackends ?? {
-      notifier: createAntdToastNotifier(),
-      player: createAudioContextPlayer(),
-    };
     const runtime = createNotificationRuntime({
       source: connection,
-      notifier: backends.notifier,
-      player: backends.player,
+      notifier: injectedNotifier ?? createAntdToastNotifier(),
+      player: injectedPlayer ?? createAudioContextPlayer(),
+      sounds: soundsRef.current,
       isFocused: () => (typeof document === 'undefined' ? true : document.hasFocus()),
     });
     notificationRef.current = runtime;
@@ -129,9 +133,11 @@ export function AppShell({
         notificationRef.current = null;
       }
     };
-  }, [connection, notificationBackends]);
-  // Adopt metadata sound declarations live (a metadata update can change the sound map).
+  }, [connection, injectedNotifier, injectedPlayer]);
+  // Adopt metadata sound declarations live (a metadata update can change the sound map), and keep the
+  // seed ref current for a future runtime recreation.
   useEffect(() => {
+    soundsRef.current = model.sounds;
     notificationRef.current?.sound.map.configure(model.sounds);
   }, [model]);
   const controllerRef = useRef<LayoutController | undefined>(undefined);

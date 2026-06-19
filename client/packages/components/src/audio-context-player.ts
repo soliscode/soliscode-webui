@@ -16,8 +16,8 @@ export function createAudioContextPlayer(): SoundPlayer {
   }
 
   let context: AudioContext | undefined;
-  // assetRef → buffer; null marks a known failure so we don't refetch/log repeatedly.
-  const buffers = new Map<string, AudioBuffer | null>();
+  let disposed = false;
+  const buffers = new Map<string, AudioBuffer>();
   const failed = new Set<string>();
 
   const ctx = (): AudioContext => {
@@ -25,15 +25,25 @@ export function createAudioContextPlayer(): SoundPlayer {
     return context;
   };
 
-  // Unlock on the first user gesture, then stop listening.
+  const removeUnlockListeners = (): void => {
+    globalThis.removeEventListener('pointerdown', unlock);
+    globalThis.removeEventListener('keydown', unlock);
+  };
+
+  // Unlock on the first user gesture; only stop listening once resume() actually succeeds, so a failed
+  // attempt still retries on the next gesture (and the rejection is swallowed, never unhandled).
+  function unlock(): void {
+    if (disposed) {
+      return;
+    }
+    ctx()
+      .resume()
+      .then(removeUnlockListeners, () => undefined);
+  }
+
   if (typeof globalThis.addEventListener === 'function') {
-    const unlock = (): void => {
-      void ctx().resume();
-      globalThis.removeEventListener('pointerdown', unlock);
-      globalThis.removeEventListener('keydown', unlock);
-    };
-    globalThis.addEventListener('pointerdown', unlock, { once: false });
-    globalThis.addEventListener('keydown', unlock, { once: false });
+    globalThis.addEventListener('pointerdown', unlock);
+    globalThis.addEventListener('keydown', unlock);
   }
 
   const playBuffer = (buffer: AudioBuffer): void => {
@@ -45,6 +55,9 @@ export function createAudioContextPlayer(): SoundPlayer {
 
   return {
     play(assetRef) {
+      if (disposed) {
+        return;
+      }
       const context_ = ctx();
       if (context_.state === 'suspended') {
         return; // not unlocked yet (no gesture) — drop, don't queue
@@ -62,12 +75,22 @@ export function createAudioContextPlayer(): SoundPlayer {
         .then((bytes) => context_.decodeAudioData(bytes))
         .then((buffer) => {
           buffers.set(assetRef, buffer);
-          playBuffer(buffer);
+          if (!disposed) {
+            playBuffer(buffer); // a fetch that completes after dispose is cached but not played
+          }
         })
         .catch((error: unknown) => {
           failed.add(assetRef);
           console.warn(`[sound] asset unavailable, falling back to silent: ${assetRef}`, error);
         });
+    },
+
+    dispose() {
+      disposed = true;
+      removeUnlockListeners();
+      buffers.clear();
+      void context?.close().catch(() => undefined);
+      context = undefined;
     },
   };
 }

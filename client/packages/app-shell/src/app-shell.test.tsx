@@ -397,4 +397,39 @@ describe('AppShell', () => {
     });
     hasFocus.mockRestore();
   });
+
+  it('seeds the sound engine from the model sound declarations', async () => {
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const conn = makeConnection();
+    const played: string[] = [];
+    const model = interpret(
+      JSON.stringify({ app: { id: 'a' }, sounds: [{ event: 'notification.fill', default: 'fill.ogg' }] })
+    );
+    const notifier: ToastNotifier = {
+      show: () => undefined,
+      showOverflow: () => undefined,
+      dismissOverflow: () => undefined,
+    };
+    render(
+      <AppShell
+        model={model}
+        connection={conn.client}
+        notificationBackends={{ notifier, player: { play: (ref) => played.push(ref) } }}
+      />
+    );
+    conn.emitNotification({
+      kind: 'notification',
+      id: 's1',
+      severity: 'info',
+      title: 'Filled',
+      body: '',
+      eventClass: 'notification.fill',
+      actions: [],
+      ts: 0,
+    });
+    await waitFor(() => {
+      expect(played).toEqual(['fill.ogg']);
+    });
+    hasFocus.mockRestore();
+  });
 });

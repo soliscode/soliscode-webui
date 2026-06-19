@@ -8,11 +8,11 @@ function server(id: string, severity: NotificationSeverity = 'info'): Notificati
 }
 
 describe('NotificationCenter', () => {
-  it('ingests newest-first and dedupes by id', () => {
+  it('ingests newest-first and dedupes by id (reporting acceptance)', () => {
     const center = createNotificationCenter();
-    center.ingest(server('a'));
-    center.ingest(server('b'));
-    center.ingest(server('a')); // duplicate id
+    expect(center.ingest(server('a'))).toBe(true);
+    expect(center.ingest(server('b'))).toBe(true);
+    expect(center.ingest(server('a'))).toBe(false); // duplicate id rejected
     expect(center.list().map((n) => n.id)).toEqual(['b', 'a']);
   });
 
