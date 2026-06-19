@@ -168,6 +168,7 @@ function makeConnection(
     submitCommand: vi.fn(),
     onCommandEvent: () => () => {},
     releaseCommand: vi.fn(),
+    onNotification: () => () => {},
   };
 
   return {

@@ -54,3 +54,4 @@ export {
   type SoundEngineOptions,
   type SoundPlayer,
 } from './sound-engine.js';
+export { createAntdToastNotifier, type AntdToastNotifierOptions } from './antd-toast-notifier.js';
