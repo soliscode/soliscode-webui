@@ -42,10 +42,12 @@ export interface NotificationCenter {
 }
 
 export interface NotificationCenterOptions {
-  /** Max notifications retained (oldest evicted past this). Default 500. */
+  /** Max notifications retained (oldest evicted past this). Default 500; non-finite/<1 → 500. */
   capacity?: number;
   /** Clock for ts stamping (injectable for tests). Default {@link Date.now}. */
   now?: () => number;
+  /** Id generator for client-raised notifications (injectable for tests). Default a random uuid. */
+  idgen?: () => string;
 }
 
 const SEVERITIES: NotificationSeverity[] = ['info', 'success', 'warning', 'error', 'critical'];
@@ -56,14 +58,19 @@ const SEVERITIES: NotificationSeverity[] = ['info', 'success', 'warning', 'error
  * are server {@link ingest} and client {@link raise}; consumers subscribe via {@link onChange}.
  */
 export function createNotificationCenter(options: NotificationCenterOptions = {}): NotificationCenter {
-  const capacity = Math.max(1, options.capacity ?? 500);
+  const requested = options.capacity ?? 500;
+  // Guard the bounded-memory invariant: NaN/Infinity/<1 would disable eviction.
+  const capacity = Number.isFinite(requested) && requested >= 1 ? Math.floor(requested) : 500;
   const now = options.now ?? (() => Date.now());
-  const items: Notification[] = []; // newest first
+  const idgen = options.idgen ?? (() => `client-${globalThis.crypto.randomUUID()}`);
+  const items: Notification[] = []; // working ring, newest first
   const ids = new Set<string>();
   const listeners = new Set<() => void>();
-  let raiseSeq = 0;
+  // Published immutable snapshot: stable identity until a real change (useSyncExternalStore-friendly).
+  let snapshot: readonly Notification[] = [];
 
-  const emit = (): void => {
+  const publish = (): void => {
+    snapshot = items.slice();
     for (const listener of listeners) {
       listener();
     }
@@ -74,7 +81,8 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
       return false; // dedupe by id (multi-window / resume backfill show each once)
     }
     ids.add(notification.id);
-    items.unshift(notification);
+    Object.freeze(notification.actions);
+    items.unshift(Object.freeze(notification));
     while (items.length > capacity) {
       const evicted = items.pop();
       if (evicted) {
@@ -87,13 +95,12 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
   return {
     ingest(notification) {
       if (add({ ...notification, origin: 'server' })) {
-        emit();
+        publish();
       }
     },
 
     raise(notification) {
-      raiseSeq += 1;
-      const id = `client-${String(raiseSeq)}`;
+      const id = idgen();
       add({
         id,
         severity: notification.severity,
@@ -104,34 +111,37 @@ export function createNotificationCenter(options: NotificationCenterOptions = {}
         actions: notification.actions ?? [],
         origin: 'client',
       });
-      emit();
+      publish();
       return id;
     },
 
     ack(id) {
-      const item = items.find((n) => n.id === id);
+      const index = items.findIndex((n) => n.id === id);
+      const item = index >= 0 ? items[index] : undefined;
       if (item && !item.ack) {
-        item.ack = { by: 'user', ts: now() };
-        emit();
+        // Replace (new identity) rather than mutate — so React rows memoized on identity re-render.
+        items[index] = Object.freeze({ ...item, ack: { by: 'user' as const, ts: now() } });
+        publish();
       }
     },
 
     ackAll(filter) {
       const stamp = { by: 'user' as const, ts: now() };
       let changed = false;
-      for (const item of items) {
-        if (!item.ack && (!filter?.severity || item.severity === filter.severity)) {
-          item.ack = stamp;
+      for (let i = 0; i < items.length; i += 1) {
+        const item = items[i];
+        if (item && !item.ack && (!filter?.severity || item.severity === filter.severity)) {
+          items[i] = Object.freeze({ ...item, ack: stamp });
           changed = true;
         }
       }
       if (changed) {
-        emit();
+        publish();
       }
     },
 
     list() {
-      return items;
+      return snapshot;
     },
 
     unackBySeverity() {

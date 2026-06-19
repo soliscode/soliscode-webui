@@ -25,16 +25,43 @@ describe('NotificationCenter', () => {
   });
 
   it('raise assigns a client id + origin + injected ts and returns the id', () => {
-    const center = createNotificationCenter({ now: () => 100 });
+    const center = createNotificationCenter({ now: () => 100, idgen: () => 'client-fixed' });
     const id = center.raise({ severity: 'error', title: 'boom' });
-    expect(id).toBe('client-1');
+    expect(id).toBe('client-fixed');
     expect(center.list()[0]).toMatchObject({
-      id: 'client-1',
+      id: 'client-fixed',
       origin: 'client',
       severity: 'error',
       title: 'boom',
       ts: 100,
     });
+  });
+
+  it('default-generated client ids are unique (collision-resistant)', () => {
+    const center = createNotificationCenter();
+    const a = center.raise({ severity: 'info', title: 'a' });
+    const b = center.raise({ severity: 'info', title: 'b' });
+    expect(a).not.toBe(b);
+    expect(center.list()).toHaveLength(2);
+  });
+
+  it('keeps memory bounded when capacity is non-finite', () => {
+    const center = createNotificationCenter({ capacity: Number.NaN });
+    for (let i = 0; i < 600; i += 1) {
+      center.ingest(server(`n-${String(i)}`));
+    }
+    expect(center.list()).toHaveLength(500); // NaN ⇒ default 500, eviction not disabled
+  });
+
+  it('replaces the object identity on ack (React-observable) without mutating the prior snapshot', () => {
+    const center = createNotificationCenter({ now: () => 7 });
+    center.ingest(server('a', 'error'));
+    const before = center.list()[0];
+    center.ack('a');
+    const after = center.list()[0];
+    expect(before?.ack).toBeUndefined(); // prior snapshot object untouched
+    expect(after?.ack).toEqual({ by: 'user', ts: 7 });
+    expect(after).not.toBe(before); // new identity
   });
 
   it('ack and ackAll set session-local ack and update unack counts', () => {
