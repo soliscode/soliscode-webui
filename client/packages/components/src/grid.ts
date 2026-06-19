@@ -115,7 +115,7 @@ const STYLES = `
 .sc-grid-body{flex:1;overflow:auto;position:relative}
 .sc-grid-spacer{position:relative;width:100%}
 .sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
-.sc-cell{flex:1 1 0;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sc-cell{flex:1 1 0;box-sizing:border-box;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .sc-flash-up{background:rgba(0,160,0,0.30)}
 .sc-flash-down{background:rgba(200,0,0,0.30)}
 `;

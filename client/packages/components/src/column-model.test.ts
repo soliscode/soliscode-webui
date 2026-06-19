@@ -83,6 +83,15 @@ describe('resolveColumnModel', () => {
     expect(model.leaves.map((l) => l.id)).toEqual(['c', 'a', 'b']);
   });
 
+  it('a persisted columnOrder only reorders the curated subset — it cannot reintroduce an excluded column', () => {
+    const model = resolveColumnModel(
+      config({ columns: [col('a'), col('b')] }), // curated: a, b (c exists in schema but is excluded)
+      ['a', 'b', 'c'],
+      { columnOrder: ['c', 'b', 'a'] } // stale order references c
+    );
+    expect(model.leaves.map((l) => l.id)).toEqual(['b', 'a']); // c stays excluded
+  });
+
   it('excludes hidden columns from leaves but keeps their position for a later unhide', () => {
     const cfg = config({ columns: [col('a'), col('b'), col('c')] });
     expect(resolveColumnModel(cfg, ['a', 'b', 'c'], { hidden: ['b'] }).leaves.map((l) => l.id)).toEqual(['a', 'c']);
