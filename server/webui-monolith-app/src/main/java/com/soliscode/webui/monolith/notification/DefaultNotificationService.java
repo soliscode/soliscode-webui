@@ -1,7 +1,9 @@
 package com.soliscode.webui.monolith.notification;
 
 import java.util.Collections;
+import java.util.HashSet;
 import java.util.Map;
+import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
@@ -37,16 +39,26 @@ public final class DefaultNotificationService implements NotificationService {
 
     @Override
     public void raise(final NotificationEvent event) {
+        final Set<String> live = new HashSet<>();
         for (final SessionView session : registry.sessions()) {
+            live.add(session.sessionId());
             if (session.active() && session.appId().equals(event.appId()) && matches(event.audience(), session)) {
                 mailbox(session.sessionId()).enqueue(() -> session.deliver(event));
             }
         }
+        // Self-healing backstop: drop mailboxes for sessions no longer connected, in case a terminal
+        // removal skipped forget() or a forget()/enqueue race recreated one for a since-closed session.
+        mailboxes.keySet().removeIf(id -> !live.contains(id));
     }
 
     @Override
     public void forget(final String sessionId) {
         mailboxes.remove(sessionId);
+    }
+
+    /** Number of live per-session mailboxes (test seam for the prune/forget lifecycle). */
+    int mailboxCount() {
+        return mailboxes.size();
     }
 
     /** Notifications dropped due to a full per-session mailbox (observable loss). */

@@ -1,11 +1,15 @@
 package com.soliscode.webui.monolith;
 
+import java.util.Collection;
+import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.function.Consumer;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -34,6 +38,9 @@ public final class SessionManager {
     private static volatile SessionManager instance;
 
     private final ConcurrentHashMap<String, ResumableSession> byToken = new ConcurrentHashMap<>();
+    // Notified with a session id when a session is unregistered (e.g. the notification fan-out releases
+    // that session's delivery mailbox). Registered at startup; no dependency back from this class.
+    private final List<Consumer<String>> sessionClosedListeners = new CopyOnWriteArrayList<>();
     private final ScheduledExecutorService retention =
             Executors.newSingleThreadScheduledExecutor(r -> {
                 final Thread t = new Thread(r, "swp-session-retention");
@@ -130,7 +137,7 @@ public final class SessionManager {
             // teardownIfStale atomically rechecks (under the session's lifecycle lock) that no
             // reconnect rebound it before closing, so a resume that races the timer always wins.
             if (session.teardownIfStale(scheduledGen)) {
-                byToken.remove(session.resumeToken());
+                removeFromRegistry(session);
                 log.info("SWP session retired (no resume): session={}", session.sessionId());
             }
         }, retentionMs, TimeUnit.MILLISECONDS);
@@ -138,7 +145,27 @@ public final class SessionManager {
 
     /** Removes a session from the registry (its resources are released by the caller via endIfCurrent). */
     void unregister(final ResumableSession session) {
+        removeFromRegistry(session);
+    }
+
+    /** The single terminal removal path: drops the session and notifies close-listeners (e.g. fan-out
+     *  mailbox release). Both graceful unregister and retention teardown route through here so a mailbox
+     *  is never leaked by a removal that skipped the listeners. */
+    private void removeFromRegistry(final ResumableSession session) {
         byToken.remove(session.resumeToken());
+        for (final Consumer<String> listener : sessionClosedListeners) {
+            listener.accept(session.sessionId());
+        }
+    }
+
+    /** The currently-registered sessions (the notification fan-out resolves audiences over these). */
+    Collection<ResumableSession> liveSessions() {
+        return byToken.values();
+    }
+
+    /** Register a listener invoked with a session id when that session is unregistered. */
+    void addSessionClosedListener(final Consumer<String> listener) {
+        sessionClosedListeners.add(listener);
     }
 
     /**

@@ -127,6 +127,10 @@ final class ResumableSession {
         return subject;
     }
 
+    Set<String> roles() {
+        return roles;
+    }
+
     long bindGen() {
         return bindGen.get();
     }
