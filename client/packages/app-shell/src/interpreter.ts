@@ -5,6 +5,7 @@
  * already validated references/types at publish time, so this trusts the document and reads it
  * leniently (unknown fields ignored, sensible defaults) — forward-compatible with additive changes.
  */
+import type { CommandDefinition, FieldDeclaration, ParamType } from '@soliscode/components';
 
 export interface AppInfo {
   id: string;
@@ -69,6 +70,8 @@ export interface AppModel {
   app: AppInfo;
   tables: Map<string, TableModel>;
   views: Map<string, ViewModel>;
+  /** Commands by id, compiled for the forms engine (params + deadline + guidance). */
+  commands: Map<string, CommandDefinition>;
   menus: MenuModel[];
 }
 
@@ -132,6 +135,22 @@ export function interpret(json: string): AppModel {
     views.set(id, interpretView(id, v));
   }
 
+  const commands = new Map<string, CommandDefinition>();
+  for (const raw of arr(root['commands'])) {
+    const c = obj(raw);
+    const id = str(c['id']);
+    if (!id) {
+      continue;
+    }
+    commands.set(id, {
+      id,
+      title: str(c['title']) || undefined,
+      timeoutMs: typeof c['timeoutMs'] === 'number' ? c['timeoutMs'] : 0,
+      unknownOutcomeGuidance: str(c['unknownOutcomeGuidance']) || undefined,
+      params: arr(c['params']).map(obj).map(interpretParam).filter((p) => p.id !== '' && PARAM_TYPES.has(p.type)),
+    });
+  }
+
   const menus: MenuModel[] = arr(root['menus'])
     .map(obj)
     .filter((m) => str(m['id']) !== '')
@@ -147,7 +166,31 @@ export function interpret(json: string): AppModel {
         })),
     }));
 
-  return { app, tables, views, menus };
+  return { app, tables, views, commands, menus };
+}
+
+/** Known command parameter carrier types; an unrecognised type drops the param (forward-compat). */
+const PARAM_TYPES = new Set<string>(['string', 'enum', 'int64', 'float64', 'decimal', 'bool', 'timestamp']);
+
+function bound(value: unknown): number | string | undefined {
+  return typeof value === 'number' || typeof value === 'string' ? value : undefined;
+}
+
+/** Interpret one command parameter declaration into a {@link FieldDeclaration} for the forms engine. */
+function interpretParam(p: Json): FieldDeclaration {
+  return {
+    id: str(p['id']),
+    type: str(p['type']) as ParamType,
+    required: p['required'] === true,
+    values: arr(p['values']).filter((x): x is string => typeof x === 'string'),
+    minimum: bound(p['minimum']),
+    maximum: bound(p['maximum']),
+    title: str(p['title']) || undefined,
+    placeholder: str(p['placeholder']) || undefined,
+    help: str(p['help']) || undefined,
+    sensitive: p['sensitive'] === true,
+    default: p['default'],
+  };
 }
 
 function interpretView(id: string, v: Json): ViewModel {
