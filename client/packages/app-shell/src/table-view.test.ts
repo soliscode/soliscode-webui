@@ -1,8 +1,9 @@
+import { humanizeColumnTitle } from '@soliscode/components';
 import type { DecodedColumn } from '@soliscode/connection';
 import { describe, expect, it } from 'vitest';
 
 import type { ViewModel } from './interpreter.js';
-import { humanizeColumnTitle, resolveGridColumns } from './table-view.js';
+import { resolveGridColumns } from './table-view.js';
 
 function view(over: Partial<ViewModel> = {}): ViewModel {
   return {

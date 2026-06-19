@@ -8,7 +8,13 @@
  * the runtime SUBSCRIBED schema instead — the only correct default for virtual tables, whose schema
  * is derived from the pipeline rather than a static column list (doc 07).
  */
-import { SolisGrid, type GridColumn } from '@soliscode/components';
+import {
+  SolisGrid,
+  humanizeColumnTitle,
+  parseGridViewState,
+  type GridColumn,
+  type GridViewState,
+} from '@soliscode/components';
 import {
   PanelStore,
   type ConnectionClient,
@@ -23,15 +29,6 @@ const INITIAL_VIEWPORT_ROWS = 50;
 const STREAM_CADENCE_MS = 100;
 const ROW_HEIGHT_PX = 24;
 const OVERSCAN_ROWS = 10;
-
-/** Turns `bidSize` → `Bid Size`, `price` → `Price`: column refs/ids carry no title in metadata. */
-export function humanizeColumnTitle(ref: string): string {
-  const spaced = ref
-    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
-    .replace(/[_-]+/g, ' ')
-    .trim();
-  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
-}
 
 /**
  * The grid columns for a table view: the view's configured columns (ref → grid column id, with its
@@ -65,10 +62,13 @@ export function mountTableView(
   }
 
   const store = new PanelStore();
+  // This panel owns the complete GridViewState (the host's setViewState replaces, not merges): seed it
+  // from the persisted overlay so a sort write preserves column-layout state that later slices add.
+  let viewState: GridViewState = parseGridViewState(host?.initialViewState);
   // Restore the user's persisted sort before subscribing (so the first SUBSCRIBE carries it, rather
   // than subscribing on the default sort and then correcting); fall back to the view's default sort.
-  const persistedSort = parseSort(host?.initialViewState);
-  const sort: SortSpec[] = persistedSort ?? view.defaultSort.map((spec) => ({ column: spec.column, dir: spec.dir }));
+  const sort: SortSpec[] =
+    viewState.sort ?? view.defaultSort.map((spec) => ({ column: spec.column, dir: spec.dir }));
   const channel = connection.subscribe({
     tableRef: view.table,
     sort,
@@ -98,7 +98,9 @@ export function mountTableView(
       },
       onSort: (column, dir) => {
         channel.updateSort([{ column, dir }]);
-        host?.setViewState({ sort: [{ column, dir }] });
+        // Write the WHOLE state (setViewState replaces) so any persisted column layout survives.
+        viewState = { ...viewState, sort: [{ column, dir }] };
+        host?.setViewState(viewState);
       },
     });
   });
@@ -113,27 +115,4 @@ export function mountTableView(
     channel.unsubscribe();
     grid?.destroy();
   };
-}
-
-/** Defensively read a persisted `{ sort: SortSpec[] }` view state (from untrusted persisted JSON). */
-function parseSort(state: unknown): SortSpec[] | undefined {
-  if (typeof state !== 'object' || state === null) {
-    return undefined;
-  }
-  const raw = (state as { sort?: unknown }).sort;
-  if (!Array.isArray(raw)) {
-    return undefined;
-  }
-  const sort: SortSpec[] = [];
-  for (const entry of raw) {
-    if (typeof entry !== 'object' || entry === null) {
-      continue;
-    }
-    const column = (entry as { column?: unknown }).column;
-    const dir = (entry as { dir?: unknown }).dir;
-    if (typeof column === 'string' && column !== '') {
-      sort.push({ column, dir: dir === 'desc' ? 'desc' : 'asc' });
-    }
-  }
-  return sort.length > 0 ? sort : undefined;
 }

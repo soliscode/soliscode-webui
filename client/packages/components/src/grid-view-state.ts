@@ -1,0 +1,113 @@
+/**
+ * GridViewState — a table panel's persisted USER overlay (grid.md), distinct from the metadata
+ * {@link TableViewConfig} default. It rides in the workspace envelope via the panel host and is
+ * reconciled against the live schema by {@link resolveColumnModel}. Every field is optional at the
+ * persistence boundary (a document may predate a field, or omit untouched ones); the column-state
+ * owner writes the whole object back, since the host's setViewState replaces rather than merges.
+ */
+import type { GridSortSpec } from './table-config.js';
+
+export interface GridViewState {
+  /** User column order (ids). Hidden columns stay in this list so unhiding restores their position. */
+  columnOrder?: string[];
+  /** User column widths in px, by id. */
+  columnWidths?: Record<string, number>;
+  /** Columns the user hid (ids). */
+  hidden?: string[];
+  /**
+   * Pin overrides by id. `'left'`/`'right'` pin; `null` explicitly unpins a metadata-pinned column;
+   * an absent id falls back to the column's metadata default.
+   */
+  pinned?: Record<string, 'left' | 'right' | null>;
+  /** The active sort (server-evaluated). */
+  sort?: GridSortSpec[];
+}
+
+/** Defensively parse a persisted GridViewState from untrusted JSON (the workspace document). */
+export function parseGridViewState(value: unknown): GridViewState {
+  if (typeof value !== 'object' || value === null) {
+    return {};
+  }
+  const record = value as Record<string, unknown>;
+  const state: GridViewState = {};
+
+  const columnOrder = stringArray(record['columnOrder']);
+  if (columnOrder) {
+    state.columnOrder = columnOrder;
+  }
+  const hidden = stringArray(record['hidden']);
+  if (hidden) {
+    state.hidden = hidden;
+  }
+  const columnWidths = numberRecord(record['columnWidths']);
+  if (columnWidths) {
+    state.columnWidths = columnWidths;
+  }
+  const pinned = pinnedRecord(record['pinned']);
+  if (pinned) {
+    state.pinned = pinned;
+  }
+  // Distinguish an explicit empty sort (the user cleared it) from an absent sort field: the former is
+  // preserved as [] so it overrides the view's defaultSort on reload; the latter stays undefined.
+  const sort = parseSort(record['sort']);
+  if (sort) {
+    state.sort = sort;
+  }
+  return state;
+}
+
+function stringArray(value: unknown): string[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const out = value.filter((v): v is string => typeof v === 'string' && v !== '');
+  return out.length > 0 ? out : undefined;
+}
+
+function numberRecord(value: unknown): Record<string, number> | undefined {
+  if (typeof value !== 'object' || value === null) {
+    return undefined;
+  }
+  // A null-prototype map so a column id like `constructor`/`__proto__` is stored + read as plain data,
+  // not as a prototype member (which would corrupt lookups or be silently dropped).
+  const out: Record<string, number> = Object.create(null) as Record<string, number>;
+  for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+    if (typeof v === 'number' && Number.isFinite(v)) {
+      out[key] = v;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function pinnedRecord(value: unknown): Record<string, 'left' | 'right' | null> | undefined {
+  if (typeof value !== 'object' || value === null) {
+    return undefined;
+  }
+  const out: Record<string, 'left' | 'right' | null> =
+    Object.create(null) as Record<string, 'left' | 'right' | null>;
+  for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
+    if (v === 'left' || v === 'right' || v === null) {
+      out[key] = v;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
+function parseSort(value: unknown): GridSortSpec[] | undefined {
+  if (!Array.isArray(value)) {
+    return undefined;
+  }
+  const sort: GridSortSpec[] = [];
+  for (const entry of value) {
+    if (typeof entry !== 'object' || entry === null) {
+      continue;
+    }
+    const column = (entry as { column?: unknown }).column;
+    const dir = (entry as { dir?: unknown }).dir;
+    if (typeof column === 'string' && column !== '') {
+      sort.push({ column, dir: dir === 'desc' ? 'desc' : 'asc' });
+    }
+  }
+  // Any array (even empty) is a present, explicit sort; only a non-array field is "absent".
+  return sort;
+}

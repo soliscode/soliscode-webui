@@ -1,0 +1,262 @@
+/**
+ * resolveColumnModel — the pure, renderer-neutral column normalization for SolisGrid v2 (grid.md).
+ * It folds the metadata {@link TableViewConfig} default, the live SUBSCRIBED schema (authoritative for
+ * which columns exist), and the user's persisted {@link GridViewState} overlay into the ordered,
+ * visible leaf columns plus the header rows the grid renders. No DOM, no framework, no row data — so
+ * the normalization policy is unit-testable in isolation and independent of any future table engine.
+ *
+ * Policy (Codex review of #21): schema ids are authoritative (dedupe, drop unknown, append schema
+ * columns absent from config in schema order); persisted column order is applied then PROJECTED so a
+ * group's members stay contiguous (header spans require it); hidden columns are excluded from the
+ * leaves but KEPT in the order so unhiding restores their position; widths are taken from the overlay
+ * then the config; a pin override of `null` unpins a metadata-pinned column, an absent id uses the
+ * metadata default.
+ */
+import type { GridViewState } from './grid-view-state.js';
+import type { EditBinding, TableColumnConfig, TableViewConfig } from './table-config.js';
+
+export interface ResolvedLeafColumn {
+  id: string;
+  title: string;
+  format?: string;
+  align?: 'left' | 'right' | 'center';
+  flashOnChange: boolean;
+  width?: number;
+  pinned?: 'left' | 'right';
+  editable?: EditBinding;
+}
+
+export interface HeaderCell {
+  /** Stable id: the leaf id for a leaf cell, or `group:<title>` for a group cell. */
+  id: string;
+  title: string;
+  /** The leaf column ids this cell spans, in order. */
+  leafIds: string[];
+  colSpan: number;
+  rowSpan: number;
+}
+
+export type HeaderRow = HeaderCell[];
+
+export interface ColumnModel {
+  /** Visible leaf columns in resolved order (hidden excluded; the order overlay still records them). */
+  leaves: ResolvedLeafColumn[];
+  /** Header rows top-to-bottom: one row with no groups, two when any column is grouped. */
+  headerRows: HeaderRow[];
+}
+
+/** Turns `bidSize` → `Bid Size`, `price` → `Price`: column refs/ids carry no title in metadata. */
+export function humanizeColumnTitle(ref: string): string {
+  const spaced = ref
+    .replace(/([a-z0-9])([A-Z])/g, '$1 $2')
+    .replace(/[_-]+/g, ' ')
+    .trim();
+  return spaced.charAt(0).toUpperCase() + spaced.slice(1);
+}
+
+export function resolveColumnModel(
+  config: TableViewConfig,
+  schemaColumnIds: string[],
+  state: GridViewState
+): ColumnModel {
+  const schema = [...new Set(schemaColumnIds.filter((id) => id !== ''))];
+  const schemaSet = new Set(schema);
+
+  const configByRef = new Map<string, TableColumnConfig>();
+  for (const column of config.columns) {
+    if (schemaSet.has(column.ref) && !configByRef.has(column.ref)) {
+      configByRef.set(column.ref, column);
+    }
+  }
+
+  // Base order: configured columns (config order, present in schema), then schema columns not
+  // configured (schema order) — so a column added to the table after the view was authored still shows.
+  const baseOrder: string[] = [];
+  const seen = new Set<string>();
+  for (const column of config.columns) {
+    if (schemaSet.has(column.ref) && !seen.has(column.ref)) {
+      baseOrder.push(column.ref);
+      seen.add(column.ref);
+    }
+  }
+  for (const id of schema) {
+    if (!seen.has(id)) {
+      baseOrder.push(id);
+      seen.add(id);
+    }
+  }
+
+  const desired = applyOrder(baseOrder, state.columnOrder, schemaSet);
+
+  // Group membership keyed by a stable per-group key, NOT the title: two groups may share a title, and
+  // a group header cell's id derives from this key, so titles must not collapse distinct groups.
+  const groupOf = new Map<string, string>();
+  const groupTitle = new Map<string, string>();
+  config.columnGroups.forEach((group, index) => {
+    if (group.title === '' || group.children.length === 0) {
+      return;
+    }
+    const key = `g${String(index)}`;
+    groupTitle.set(key, group.title);
+    for (const child of group.children) {
+      if (schemaSet.has(child)) {
+        groupOf.set(child, key);
+      }
+    }
+  });
+  const ordered = projectGroupsContiguous(desired, groupOf);
+
+  const hidden = new Set(state.hidden ?? []);
+  const widths = state.columnWidths ?? {};
+  const pins = state.pinned ?? {};
+  const editableByColumn = new Map<string, EditBinding>();
+  for (const binding of config.editable) {
+    if (!editableByColumn.has(binding.column)) {
+      editableByColumn.set(binding.column, binding);
+    }
+  }
+
+  const leaves: ResolvedLeafColumn[] = [];
+  for (const id of ordered) {
+    if (hidden.has(id)) {
+      continue;
+    }
+    const cfg = configByRef.get(id);
+    const leaf: ResolvedLeafColumn = {
+      id,
+      title: cfg?.title ?? humanizeColumnTitle(id),
+      flashOnChange: cfg?.flashOnChange ?? false,
+    };
+    if (cfg?.format !== undefined) {
+      leaf.format = cfg.format;
+    }
+    if (cfg?.align !== undefined) {
+      leaf.align = cfg.align;
+    }
+    const width = (Object.hasOwn(widths, id) ? widths[id] : undefined) ?? cfg?.width;
+    if (width !== undefined) {
+      leaf.width = width;
+    }
+    const pin = effectivePin(id, cfg?.pinned, pins);
+    if (pin !== undefined) {
+      leaf.pinned = pin;
+    }
+    const editable = editableByColumn.get(id);
+    if (editable !== undefined) {
+      leaf.editable = editable;
+    }
+    leaves.push(leaf);
+  }
+
+  return { leaves, headerRows: buildHeaderRows(leaves, groupOf, groupTitle) };
+}
+
+/** Listed ids first (in overlay order, schema-present, deduped), then the rest in base order. */
+function applyOrder(base: string[], order: string[] | undefined, schemaSet: Set<string>): string[] {
+  if (!order) {
+    return base;
+  }
+  const result: string[] = [];
+  const placed = new Set<string>();
+  for (const id of order) {
+    if (schemaSet.has(id) && !placed.has(id)) {
+      result.push(id);
+      placed.add(id);
+    }
+  }
+  for (const id of base) {
+    if (!placed.has(id)) {
+      result.push(id);
+      placed.add(id);
+    }
+  }
+  return result;
+}
+
+/**
+ * Reorder so every group's columns are contiguous: walk the desired order and, at the first member of
+ * a group, emit all of that group's members (in their desired relative order) before continuing. A
+ * persisted order that interleaves groups is thus projected back to valid (header spans need it).
+ */
+function projectGroupsContiguous(desired: string[], groupOf: Map<string, string>): string[] {
+  const result: string[] = [];
+  const emitted = new Set<string>();
+  for (const id of desired) {
+    if (emitted.has(id)) {
+      continue;
+    }
+    const group = groupOf.get(id);
+    if (group === undefined) {
+      result.push(id);
+      emitted.add(id);
+      continue;
+    }
+    for (const member of desired) {
+      if (!emitted.has(member) && groupOf.get(member) === group) {
+        result.push(member);
+        emitted.add(member);
+      }
+    }
+  }
+  return result;
+}
+
+function effectivePin(
+  id: string,
+  metadataPin: 'left' | 'right' | undefined,
+  pins: Record<string, 'left' | 'right' | null>
+): 'left' | 'right' | undefined {
+  if (Object.hasOwn(pins, id)) {
+    return pins[id] ?? undefined; // null → explicitly unpinned
+  }
+  return metadataPin;
+}
+
+function buildHeaderRows(
+  leaves: ResolvedLeafColumn[],
+  groupOf: Map<string, string>,
+  groupTitle: Map<string, string>
+): HeaderRow[] {
+  const anyGrouped = leaves.some((leaf) => groupOf.has(leaf.id));
+  if (!anyGrouped) {
+    return [leaves.map((leaf) => ({ id: leaf.id, title: leaf.title, leafIds: [leaf.id], colSpan: 1, rowSpan: 1 }))];
+  }
+
+  const top: HeaderRow = [];
+  const bottom: HeaderRow = [];
+  let index = 0;
+  while (index < leaves.length) {
+    const leaf = leaves[index];
+    if (!leaf) {
+      break;
+    }
+    const group = groupOf.get(leaf.id);
+    if (group === undefined) {
+      // Ungrouped column spans both header rows.
+      top.push({ id: leaf.id, title: leaf.title, leafIds: [leaf.id], colSpan: 1, rowSpan: 2 });
+      index += 1;
+      continue;
+    }
+    // A contiguous run of leaves in the same group (contiguity is guaranteed by the projection).
+    const run: ResolvedLeafColumn[] = [];
+    while (index < leaves.length) {
+      const next = leaves[index];
+      if (!next || groupOf.get(next.id) !== group) {
+        break;
+      }
+      run.push(next);
+      index += 1;
+    }
+    top.push({
+      id: `group:${group}`,
+      title: groupTitle.get(group) ?? group,
+      leafIds: run.map((r) => r.id),
+      colSpan: run.length,
+      rowSpan: 1,
+    });
+    for (const member of run) {
+      bottom.push({ id: member.id, title: member.title, leafIds: [member.id], colSpan: 1, rowSpan: 1 });
+    }
+  }
+  return [top, bottom];
+}
