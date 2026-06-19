@@ -5,9 +5,12 @@ import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
 
 import org.junit.jupiter.api.Test;
 
@@ -27,7 +30,7 @@ class NotificationServiceTest {
         private final String appId;
         private final List<String> received = new CopyOnWriteArrayList<>();
         private volatile boolean active = true;
-        private Runnable beforeDeliver = () -> { };
+        private Runnable afterDeliver = () -> { };
 
         FakeSession(final String sessionId, final String subjectId, final Set<String> roleSet,
                 final String application) {
@@ -64,8 +67,8 @@ class NotificationServiceTest {
 
         @Override
         public void deliver(final NotificationEvent event) {
-            beforeDeliver.run();
             received.add(event.id());
+            afterDeliver.run(); // signal AFTER recording so a latch can't fire before the add is visible
         }
     }
 
@@ -158,7 +161,7 @@ class NotificationServiceTest {
         final int count = 50;
         final CountDownLatch done = new CountDownLatch(count);
         final FakeSession session = new FakeSession("s1", "u1", Set.of(), APP);
-        session.beforeDeliver = done::countDown;
+        session.afterDeliver = done::countDown;
         final ExecutorService pool = Executors.newFixedThreadPool(4);
         try {
             final var service = new DefaultNotificationService(registryOf(session), pool);
@@ -193,6 +196,27 @@ class NotificationServiceTest {
         deferred.forEach(Runnable::run); // flush the single pending drain
         assertEquals(2, session.received.size(), "the 2 retained are delivered in order");
         assertEquals(List.of("n0", "n1"), session.received);
+    }
+
+    @Test
+    void mailboxRecoversAfterAnExecutorRejection() {
+        final List<Runnable> scheduled = new ArrayList<>();
+        final boolean[] reject = {true};
+        final Executor flaky = task -> {
+            if (reject[0]) {
+                throw new RejectedExecutionException("shutting down");
+            }
+            scheduled.add(task);
+        };
+        final SessionMailbox mailbox = new SessionMailbox(flaky, 10, new AtomicLong());
+        final List<String> delivered = new ArrayList<>();
+
+        mailbox.enqueue(() -> delivered.add("a")); // execute rejected → must not wedge the mailbox
+        reject[0] = false;
+        mailbox.enqueue(() -> delivered.add("b")); // a later enqueue can schedule again
+        scheduled.forEach(Runnable::run);
+
+        assertEquals(List.of("a", "b"), delivered, "both delivered in order after the rejection cleared");
     }
 
     @Test

@@ -3,6 +3,7 @@ package com.soliscode.webui.monolith.notification;
 import java.util.Queue;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.Executor;
+import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
@@ -25,6 +26,7 @@ final class SessionMailbox {
     private final Queue<Runnable> queue = new ConcurrentLinkedQueue<>();
     private final AtomicInteger size = new AtomicInteger();
     private final AtomicBoolean draining = new AtomicBoolean();
+    private final AtomicBoolean overflowed = new AtomicBoolean();
     private final Executor executor;
     private final int capacity;
     private final AtomicLong dropped;
@@ -36,18 +38,33 @@ final class SessionMailbox {
     }
 
     void enqueue(final Runnable task) {
-        if (size.incrementAndGet() > capacity) {
-            size.decrementAndGet();
-            dropped.incrementAndGet();
-            return;
-        }
+        // CAS admission so size never exceeds capacity and we never spuriously drop with room to spare.
+        int current;
+        do {
+            current = size.get();
+            if (current >= capacity) {
+                dropped.incrementAndGet();
+                if (overflowed.compareAndSet(false, true)) {
+                    // Observable, bounded-memory loss: a slow client's notifications are dropped rather
+                    // than queued without bound. Client recovery (recent() backfill / resume healing) is
+                    // a later phase; until then this drop is visible, not silent.
+                    log.warn("notification mailbox full (capacity {}); dropping for a slow session", capacity);
+                }
+                return;
+            }
+        } while (!size.compareAndSet(current, current + 1));
         queue.add(task);
         scheduleDrain();
     }
 
     private void scheduleDrain() {
         if (draining.compareAndSet(false, true)) {
-            executor.execute(this::drain);
+            try {
+                executor.execute(this::drain);
+            } catch (final RejectedExecutionException e) {
+                // Executor shut down: clear the latch so a later enqueue can retry rather than wedging.
+                draining.set(false);
+            }
         }
     }
 
