@@ -20,7 +20,8 @@ class PluginNotificationsTest {
     private final long[] now = {0L};
 
     private PluginNotifications limiter(final int perSecond, final int burst) {
-        return new PluginNotifications(published::add, perSecond, burst, () -> now[0]);
+        // flushIntervalMs 0 → no background timer; tests advance the clock and call flush() explicitly.
+        return new PluginNotifications(published::add, perSecond, burst, () -> now[0], 0);
     }
 
     private static NotificationSpec spec(final String title) {
@@ -56,6 +57,25 @@ class PluginNotificationsTest {
         assertEquals(PluginNotifications.COALESCED_EVENT_CLASS, summary.eventClass());
         assertTrue(summary.title().contains("2 further events from src.a"), summary.title());
         assertEquals("n6", published.get(4).title());
+    }
+
+    @Test
+    void flushSummarizesATrailingFloodThatNeverGetsAnotherAdmission() {
+        final PluginNotifications notifications = limiter(1, 2); // burst 2
+
+        for (int i = 1; i <= 5; i++) {
+            notifications.raise("src.a", spec("n" + i)); // 2 admitted, 3 suppressed, no further raises
+        }
+        assertEquals(List.of("n1", "n2"), published.stream().map(RaisedNotification::title).toList());
+
+        notifications.flush(); // the periodic flush path: report the trailing suppressed events
+
+        assertEquals(3, published.size());
+        assertEquals(PluginNotifications.COALESCED_EVENT_CLASS, published.get(2).eventClass());
+        assertTrue(published.get(2).title().contains("3 further events from src.a"), published.get(2).title());
+
+        notifications.flush(); // idempotent — nothing left to summarize
+        assertEquals(3, published.size());
     }
 
     @Test
