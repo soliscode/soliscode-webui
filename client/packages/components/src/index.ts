@@ -29,3 +29,15 @@ export {
   type NotificationActionData,
   type NotificationSeverity,
 } from './notification-center.js';
+export {
+  createToastPolicy,
+  type ToastPolicy,
+  type ToastPolicyOptions,
+  type ToastOutcome,
+} from './toast-policy.js';
+export {
+  createToastPresenter,
+  type ToastNotifier,
+  type ToastView,
+  type ToastPresenterOptions,
+} from './toast-presenter.js';
