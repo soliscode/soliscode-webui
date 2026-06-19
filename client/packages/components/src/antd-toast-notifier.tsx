@@ -28,6 +28,16 @@ export function createAntdToastNotifier(options: AntdToastNotifierOptions = {}):
   const duration = options.durationSec ?? 4.5;
   return {
     show(view: ToastView) {
+      // AntD fires onClose on duration-expiry and manual close, but NOT on programmatic destroy() — so
+      // an action-button dismissal must release the policy's visible slot itself. Guard exactly-once so
+      // the two paths can't double-release.
+      let released = false;
+      const release = (): void => {
+        if (!released) {
+          released = true;
+          view.onClose();
+        }
+      };
       notification.open({
         key: view.key,
         type: TYPE_BY_SEVERITY[view.severity],
@@ -35,7 +45,7 @@ export function createAntdToastNotifier(options: AntdToastNotifierOptions = {}):
         description: view.body,
         duration,
         className: `sc-toast sc-toast-${view.severity}`,
-        onClose: view.onClose,
+        onClose: release,
         btn:
           view.actions.length > 0 ? (
             <>
@@ -45,6 +55,7 @@ export function createAntdToastNotifier(options: AntdToastNotifierOptions = {}):
                   size="small"
                   onClick={() => {
                     action.onClick();
+                    release();
                     notification.destroy(view.key);
                   }}
                 >

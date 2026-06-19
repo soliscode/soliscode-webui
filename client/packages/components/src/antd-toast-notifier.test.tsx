@@ -55,6 +55,32 @@ describe('antd toast notifier', () => {
     expect(clicked).toBe(1);
   });
 
+  it('releases the visible slot exactly once when an action dismisses the toast', async () => {
+    // AntD destroy() does not fire onClose, so the action path must release itself — and only once.
+    const notifier = createAntdToastNotifier({ durationSec: 0 });
+    let releases = 0;
+    notifier.show({
+      key: 'n-3',
+      severity: 'error',
+      title: 'Rejected',
+      actions: [{ label: 'Dismiss', onClick: () => undefined }],
+      onClose: () => {
+        releases += 1;
+      },
+    });
+    const button = await waitFor(() => {
+      const found = Array.from(document.body.querySelectorAll('button')).find(
+        (b) => b.textContent === 'Dismiss'
+      );
+      if (!found) {
+        throw new Error('action button not rendered yet');
+      }
+      return found;
+    });
+    button.click();
+    expect(releases).toBe(1);
+  });
+
   it('shows the overflow group with a live count and invokes onClick', async () => {
     const notifier = createAntdToastNotifier();
     let opened = 0;
