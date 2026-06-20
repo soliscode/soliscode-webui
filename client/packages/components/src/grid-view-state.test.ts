@@ -1,6 +1,28 @@
 import { describe, expect, it } from 'vitest';
 
-import { parseGridViewState } from './grid-view-state.js';
+import { MIN_COLUMN_WIDTH, parseGridViewState, resizeColumn } from './grid-view-state.js';
+
+describe('resizeColumn', () => {
+  it('sets a column width, rounding, and returns a new state', () => {
+    expect(resizeColumn({}, 'price', 123.6).columnWidths).toEqual({ price: 124 });
+  });
+
+  it('clamps to the minimum width', () => {
+    expect(resizeColumn({}, 'a', 5).columnWidths).toEqual({ a: MIN_COLUMN_WIDTH });
+  });
+
+  it('preserves other column widths and the rest of the state', () => {
+    const next = resizeColumn({ columnWidths: { a: 80 }, sort: [{ column: 'a', dir: 'asc' }] }, 'b', 60);
+    expect(next.columnWidths).toEqual({ a: 80, b: 60 });
+    expect(next.sort).toEqual([{ column: 'a', dir: 'asc' }]);
+  });
+
+  it('stores a prototype-named column id as data, not a prototype mutation', () => {
+    const next = resizeColumn({}, '__proto__', 90);
+    expect(Object.getPrototypeOf(next.columnWidths)).toBe(null);
+    expect(next.columnWidths?.['__proto__']).toBe(90);
+  });
+});
 
 describe('parseGridViewState', () => {
   it('returns empty for non-objects', () => {

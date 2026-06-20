@@ -15,7 +15,12 @@ export {
   type HierarchyConfig,
   type GridSortSpec,
 } from './table-config.js';
-export { type GridViewState, parseGridViewState } from './grid-view-state.js';
+export {
+  type GridViewState,
+  parseGridViewState,
+  resizeColumn,
+  MIN_COLUMN_WIDTH,
+} from './grid-view-state.js';
 export {
   resolveColumnModel,
   humanizeColumnTitle,
