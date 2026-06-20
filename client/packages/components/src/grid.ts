@@ -23,6 +23,8 @@ export interface GridColumn {
   align?: 'left' | 'right' | 'center';
   /** Pins the column to a side; any pinned column switches the grid to fixed-width sticky layout. */
   pinned?: 'left' | 'right';
+  /** Whether a cell in this column can be edited (double-click opens an inline editor). */
+  editable?: boolean;
 }
 
 /**
@@ -72,6 +74,13 @@ export interface SolisGridOptions {
   columnMenu?: ColumnDescriptor[];
   /** Invoked with a column id + its new visibility when the user toggles it in the column chooser. */
   onColumnVisibilityChange?: (id: string, visible: boolean) => void;
+  /**
+   * Invoked when the user commits an inline edit (double-click an editable cell → text overlay →
+   * Enter/blur). The grid does NOT mutate the cell (no optimistic update): the table view validates +
+   * submits a command, marks the cell pending via {@link SolisGrid.setCellState}, and the authoritative
+   * value arrives later as a DELTA. Editing is enabled per column via {@link GridColumn.editable}.
+   */
+  onCellEdit?: (rowKey: string, columnId: string, value: string) => void;
   /** Invoked with a row's key when its row is clicked (e.g. the notification panel's row actions). */
   onRowActivate?: (key: string) => void;
   /** Whether header clicks sort. Default true; false for a source with a fixed order (no indicators). */
@@ -170,6 +179,9 @@ const STYLES = `
    flashes — its opaque background must not win over the change flash. */
 .sc-cell.sc-flash-up{background:rgba(0,160,0,0.30)}
 .sc-cell.sc-flash-down{background:rgba(200,0,0,0.30)}
+.sc-cell.sc-pending{opacity:0.6}
+.sc-cell.sc-rejected{box-shadow:inset 0 0 0 1px #c00}
+.sc-cell-editor{position:absolute;inset:0;width:100%;box-sizing:border-box;border:1px solid #4a90d9;font:inherit;padding:0 8px}
 `;
 
 function injectStyles(): void {
@@ -207,6 +219,7 @@ export class SolisGrid {
     position: 'before' | 'after'
   ) => void;
   private readonly onColumnVisibilityChange?: (id: string, visible: boolean) => void;
+  private readonly onCellEdit?: (rowKey: string, columnId: string, value: string) => void;
   private readonly onRowActivate?: (key: string) => void;
   private readonly sortable: boolean;
   private columnMenu: ColumnDescriptor[];
@@ -240,6 +253,11 @@ export class SolisGrid {
   // Set when a resize drag moves, so the synthetic click the browser fires after the drag (whose
   // target is the header cell, not the handle) is swallowed instead of toggling the sort.
   private suppressSortClick = false;
+  // The one open inline editor (one per grid); close(commit) ends it. Forced closes pass commit=false.
+  private activeEditor?: { rowKey: string; columnId: string; close: (commit: boolean) => void };
+  // Per-(rowKey, columnId) presentation state (pending/rejected), keyed by data (NOT the pooled cell
+  // element), so it survives row recycling and is re-applied on every bind.
+  private readonly cellStates = new Map<string, Map<string, { kind: 'pending' | 'rejected'; message?: string }>>();
 
   constructor(container: HTMLElement, store: GridRowSource, options: SolisGridOptions) {
     injectStyles();
@@ -254,6 +272,7 @@ export class SolisGrid {
     this.onColumnReorder = options.onColumnReorder;
     this.onColumnVisibilityChange = options.onColumnVisibilityChange;
     this.columnMenu = options.columnMenu ?? [];
+    this.onCellEdit = options.onCellEdit;
     this.onRowActivate = options.onRowActivate;
     this.sortable = options.sortable ?? true;
     this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
@@ -285,6 +304,17 @@ export class SolisGrid {
       const key = target?.closest<HTMLElement>('[data-key]')?.dataset['key'];
       if (key !== undefined) {
         this.onRowActivate(key);
+      }
+    });
+    this.body.addEventListener('dblclick', (event) => {
+      if (!this.onCellEdit) {
+        return;
+      }
+      const target = event.target as HTMLElement | null;
+      const rowKey = target?.closest<HTMLElement>('[data-key]')?.dataset['key'];
+      const columnId = target?.closest<HTMLElement>('[data-col]')?.dataset['col'];
+      if (rowKey !== undefined && columnId !== undefined && this.isColumnEditable(columnId)) {
+        this.beginEdit(rowKey, columnId);
       }
     });
 
@@ -772,6 +802,7 @@ export class SolisGrid {
   /** Detaches store/timer listeners (call on panel teardown). */
   destroy(): void {
     this.unsubscribe();
+    this.cancelEdit();
     this.endResizeDrag(); // a drag interrupted by teardown must not leak document listeners
     this.endReorderDrag();
     this.closeColumnMenu();
@@ -789,6 +820,7 @@ export class SolisGrid {
     this.endResizeDrag();
     this.endReorderDrag();
     this.closeColumnMenu();
+    this.cancelEdit(); // the columns/cells are about to be rebuilt — drop any open editor
     if (columnMenu) {
       this.columnMenu = columnMenu;
     }
@@ -844,6 +876,7 @@ export class SolisGrid {
   }
 
   private onScroll(): void {
+    this.cancelEdit(); // scrolling cancels an open editor (the cell may recycle); never commits
     // Mirror horizontal scroll onto the (overflow-hidden) header so pinned/centre columns track the
     // body — before the vertical-range early-return, since a pure horizontal scroll changes neither.
     if (this.pinned) {
@@ -875,6 +908,9 @@ export class SolisGrid {
     // Recycle rows that left the window.
     for (const [key, entry] of this.bound) {
       if (!present.has(key)) {
+        if (this.activeEditor?.rowKey === key) {
+          this.cancelEdit(); // the edited row scrolled out of the window — cancel, don't commit
+        }
         entry.el.style.display = 'none';
         this.pool.push(entry);
         this.bound.delete(key);
@@ -898,14 +934,17 @@ export class SolisGrid {
     entry.el.style.transform = `translateY(${String(row.index * this.rowHeight)}px)`;
     entry.el.dataset['key'] = row.key;
     entry.rendered = {};
+    const states = this.cellStates.get(row.key);
     this.columns.forEach((column, i) => {
       const value = row.fields[column.id];
       const cell = entry.cells[i];
       if (cell) {
         cell.textContent = formatCell(value);
-        // A pooled cell may carry a stale flash from its previous key — clear it on rebind.
+        // A pooled cell may carry a stale flash/edit state from its previous key — clear on rebind,
+        // then re-apply this row's keyed pending/rejected state (it follows the data, not the element).
         cell.classList.remove('sc-flash-up', 'sc-flash-down');
         this.flashed.delete(cell);
+        this.applyCellState(cell, states?.get(column.id));
       }
       entry.rendered[column.id] = value;
     });
@@ -925,6 +964,14 @@ export class SolisGrid {
         return;
       }
       cell.textContent = formatCell(next);
+      // An authoritative DELTA on this cell supersedes a prior rejected edit; cancel an editor open
+      // on it (its value just changed underneath) and clear the rejected mark.
+      if (this.activeEditor?.rowKey === row.key && this.activeEditor.columnId === column.id) {
+        this.cancelEdit();
+      }
+      if (this.cellStates.get(row.key)?.get(column.id)?.kind === 'rejected') {
+        this.setCellState(row.key, column.id, null);
+      }
       if (column.flashOnChange) {
         const dir = flashDirection(prev, next);
         if (dir) {
@@ -952,6 +999,7 @@ export class SolisGrid {
     const cells: HTMLElement[] = this.columns.map((column) => {
       const cell = document.createElement('div');
       cell.className = 'sc-cell';
+      cell.dataset['col'] = column.id; // for the edit double-click target + keyed cell-state lookups
       cell.setAttribute('role', 'gridcell');
       this.layoutCell(cell, column);
       el.appendChild(cell);
@@ -959,6 +1007,129 @@ export class SolisGrid {
     });
     this.spacer.appendChild(el);
     return { el, cells, rendered: {} };
+  }
+
+  // ── Inline editing ──────────────────────────────────────────────────────────────────────────────
+
+  private isColumnEditable(columnId: string): boolean {
+    return this.columns[this.columnIndexById.get(columnId) ?? -1]?.editable === true;
+  }
+
+  /** The live cell element for (rowKey, columnId), or undefined when the row isn't currently bound. */
+  private cellElement(rowKey: string, columnId: string): HTMLElement | undefined {
+    const index = this.columnIndexById.get(columnId);
+    if (index === undefined) {
+      return undefined;
+    }
+    return this.bound.get(rowKey)?.cells[index];
+  }
+
+  /**
+   * Open the inline editor over a cell. A pending cell does not reopen; any other open editor is
+   * cancelled first. The editor overlays the cell (no optimistic mutation of the displayed value);
+   * Enter/blur commits, Escape cancels, and forced closes (scroll/recycle/teardown) cancel.
+   */
+  private beginEdit(rowKey: string, columnId: string): void {
+    if (this.cellStates.get(rowKey)?.get(columnId)?.kind === 'pending') {
+      return; // an in-flight cell can't be re-edited until it settles
+    }
+    this.activeEditor?.close(false);
+    const cell = this.cellElement(rowKey, columnId);
+    if (!cell) {
+      return;
+    }
+    const input = document.createElement('input');
+    input.className = 'sc-cell-editor';
+    input.value = cell.textContent; // an element's textContent is a string ('' when empty)
+    const previousPosition = cell.style.position;
+    cell.style.position = 'relative'; // anchor the absolutely-positioned overlay to this cell
+    cell.classList.add('sc-editing');
+
+    let done = false;
+    const close = (commit: boolean): void => {
+      if (done) {
+        return; // guard the blur that fires when we remove the input during an Enter/forced close
+      }
+      done = true;
+      const value = input.value;
+      input.remove();
+      cell.classList.remove('sc-editing');
+      cell.style.position = previousPosition;
+      this.activeEditor = undefined;
+      if (commit) {
+        this.onCellEdit?.(rowKey, columnId, value);
+      }
+    };
+    input.addEventListener('keydown', (event) => {
+      if (event.key === 'Enter') {
+        event.preventDefault();
+        close(true);
+      } else if (event.key === 'Escape') {
+        event.preventDefault();
+        close(false);
+      }
+    });
+    input.addEventListener('blur', () => {
+      close(true);
+    });
+    cell.appendChild(input);
+    // preventScroll: focusing the input must not scroll the body (which would fire onScroll and
+    // immediately cancel the editor we're opening).
+    input.focus({ preventScroll: true });
+    input.select();
+    this.activeEditor = { rowKey, columnId, close };
+  }
+
+  /** Force-cancel any open editor (scroll, recycle, column rebuild, teardown) without committing. */
+  private cancelEdit(): void {
+    this.activeEditor?.close(false);
+  }
+
+  /**
+   * Set (or clear with {@code state === null}) a cell's presentation state, keyed by data so it
+   * survives row recycling. The table view drives this: `pending` on submit, `null` on result,
+   * `rejected` (with a message) on reject/timeout.
+   */
+  setCellState(
+    rowKey: string,
+    columnId: string,
+    state: 'pending' | 'rejected' | null,
+    message?: string
+  ): void {
+    let row = this.cellStates.get(rowKey);
+    if (state === null) {
+      row?.delete(columnId);
+      if (row && row.size === 0) {
+        this.cellStates.delete(rowKey);
+      }
+    } else {
+      if (!row) {
+        row = new Map();
+        this.cellStates.set(rowKey, row);
+      }
+      row.set(columnId, message === undefined ? { kind: state } : { kind: state, message });
+    }
+    const cell = this.cellElement(rowKey, columnId);
+    if (cell) {
+      this.applyCellState(cell, this.cellStates.get(rowKey)?.get(columnId));
+    }
+  }
+
+  private applyCellState(
+    cell: HTMLElement,
+    state: { kind: 'pending' | 'rejected'; message?: string } | undefined
+  ): void {
+    cell.classList.remove('sc-pending', 'sc-rejected');
+    if (state) {
+      cell.classList.add(state.kind === 'pending' ? 'sc-pending' : 'sc-rejected');
+      if (state.message !== undefined) {
+        cell.setAttribute('title', state.message);
+      } else {
+        cell.removeAttribute('title');
+      }
+    } else {
+      cell.removeAttribute('title');
+    }
   }
 
   private scheduleFlashClear(): void {

@@ -597,3 +597,190 @@ describe('SolisGrid pinned columns', () => {
     grid.destroy();
   });
 });
+
+describe('SolisGrid inline editing', () => {
+  interface Row {
+    key: string;
+    index: number;
+    fields: Record<string, string>;
+  }
+  function controllable(initial: Row[]) {
+    let rows = initial;
+    const subs = new Set<() => void>();
+    const source: GridRowSource = {
+      rows: () => rows,
+      total: () => rows.length,
+      onChange: (cb) => {
+        subs.add(cb);
+        return () => subs.delete(cb);
+      },
+    };
+    return {
+      source,
+      setRows(next: Row[]) {
+        rows = next;
+        subs.forEach((cb) => {
+          cb();
+        });
+      },
+    };
+  }
+
+  function attached(): HTMLElement {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    return container;
+  }
+
+  function editableGrid(
+    container: HTMLElement,
+    source: GridRowSource,
+    onCellEdit: (k: string, c: string, v: string) => void
+  ) {
+    return new SolisGrid(container, source, {
+      columns: [
+        { id: 'symbol', title: 'Symbol' },
+        { id: 'qty', title: 'Qty', editable: true },
+      ],
+      onCellEdit,
+    });
+  }
+
+  function dblclick(container: HTMLElement, rowKey: string, columnId: string): void {
+    container
+      .querySelector<HTMLElement>(`.sc-row[data-key="${rowKey}"] [data-col="${columnId}"]`)
+      ?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+  }
+  const editor = (container: HTMLElement): HTMLInputElement | null =>
+    container.querySelector<HTMLInputElement>('.sc-cell-editor');
+  const row = (): Row[] => [{ key: 'A', index: 0, fields: { symbol: 'A', qty: '10' } }];
+
+  it('opens an editor on an editable cell only, prefilled with the value', () => {
+    const container = attached();
+    const grid = editableGrid(container, controllable(row()).source, () => undefined);
+    dblclick(container, 'A', 'symbol'); // not editable
+    expect(editor(container)).toBeNull();
+    dblclick(container, 'A', 'qty'); // editable
+    expect(editor(container)?.value).toBe('10');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('commits on Enter (once); the trailing blur does not double-fire', () => {
+    const container = attached();
+    const edits: Array<[string, string, string]> = [];
+    const grid = editableGrid(container, controllable(row()).source, (k, c, v) => edits.push([k, c, v]));
+    dblclick(container, 'A', 'qty');
+    const input = editor(container);
+    if (input) {
+      input.value = '42';
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      input.dispatchEvent(new Event('blur')); // the removal-induced blur must not re-commit
+    }
+    expect(edits).toEqual([['A', 'qty', '42']]);
+    expect(editor(container)).toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('cancels on Escape without committing or mutating the cell', () => {
+    const container = attached();
+    const edits: unknown[] = [];
+    const grid = editableGrid(container, controllable(row()).source, (...a) => edits.push(a));
+    dblclick(container, 'A', 'qty');
+    const input = editor(container);
+    if (input) {
+      input.value = '99';
+      input.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    }
+    expect(edits).toEqual([]);
+    expect(editor(container)).toBeNull();
+    expect(container.querySelector('.sc-row[data-key="A"] [data-col="qty"]')?.textContent).toBe('10');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('commits on blur', () => {
+    const container = attached();
+    const edits: Array<[string, string, string]> = [];
+    const grid = editableGrid(container, controllable(row()).source, (k, c, v) => edits.push([k, c, v]));
+    dblclick(container, 'A', 'qty');
+    const input = editor(container);
+    if (input) {
+      input.value = '7';
+      input.dispatchEvent(new Event('blur'));
+    }
+    expect(edits).toEqual([['A', 'qty', '7']]);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('does not reopen a pending cell', () => {
+    const container = attached();
+    const grid = editableGrid(container, controllable(row()).source, () => undefined);
+    grid.setCellState('A', 'qty', 'pending');
+    dblclick(container, 'A', 'qty');
+    expect(editor(container)).toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('applies pending/rejected cell state + title and clears it', () => {
+    const container = attached();
+    const grid = editableGrid(container, controllable(row()).source, () => undefined);
+    const cell = (): HTMLElement | null =>
+      container.querySelector('.sc-row[data-key="A"] [data-col="qty"]');
+    grid.setCellState('A', 'qty', 'pending');
+    expect(cell()?.classList.contains('sc-pending')).toBe(true);
+    grid.setCellState('A', 'qty', 'rejected', 'exceeds limit');
+    expect(cell()?.classList.contains('sc-pending')).toBe(false);
+    expect(cell()?.classList.contains('sc-rejected')).toBe(true);
+    expect(cell()?.getAttribute('title')).toBe('exceeds limit');
+    grid.setCellState('A', 'qty', null);
+    expect(cell()?.classList.contains('sc-rejected')).toBe(false);
+    expect(cell()?.getAttribute('title')).toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('re-applies keyed cell state after a row recycles and rebinds', () => {
+    const container = attached();
+    const ctl = controllable(row());
+    const grid = editableGrid(container, ctl.source, () => undefined);
+    grid.setCellState('A', 'qty', 'rejected', 'nope');
+    ctl.setRows([{ key: 'B', index: 0, fields: { symbol: 'B', qty: '20' } }]); // A recycles out
+    ctl.setRows(row()); // A rebinds (to a pooled cell)
+    const cell = container.querySelector('.sc-row[data-key="A"] [data-col="qty"]');
+    expect(cell?.classList.contains('sc-rejected')).toBe(true); // state followed the rowKey
+    grid.destroy();
+    container.remove();
+  });
+
+  it('clears a rejected cell when an authoritative DELTA changes its value', () => {
+    const container = attached();
+    const ctl = controllable(row());
+    const grid = editableGrid(container, ctl.source, () => undefined);
+    grid.setCellState('A', 'qty', 'rejected', 'nope');
+    ctl.setRows([{ key: 'A', index: 0, fields: { symbol: 'A', qty: '11' } }]); // qty changes (DELTA)
+    const cell = container.querySelector('.sc-row[data-key="A"] [data-col="qty"]');
+    expect(cell?.classList.contains('sc-rejected')).toBe(false);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('cancels an open editor on scroll without committing', () => {
+    const container = attached();
+    const edits: unknown[] = [];
+    const grid = editableGrid(container, controllable(row()).source, (...a) => edits.push(a));
+    dblclick(container, 'A', 'qty');
+    const input = editor(container);
+    if (input) {
+      input.value = '5';
+    }
+    container.querySelector('.sc-grid-body')?.dispatchEvent(new Event('scroll'));
+    expect(editor(container)).toBeNull();
+    expect(edits).toEqual([]);
+    grid.destroy();
+    container.remove();
+  });
+});
