@@ -39,15 +39,25 @@ public abstract class SubscriptionView implements AutoCloseable {
         // flat views have no hierarchy
     }
 
+    /** Replace the membership filter (flat views, tables.md T8); a tree view ignores it. */
+    public void updateFilter(final RowFilter filter) {
+        // only a flat ViewInstance filters membership; see filtersSupported()
+    }
+
+    /** Whether this view honours a user filter (a flat view does; a tree view does not — MVP). */
+    public boolean filtersSupported() {
+        return false;
+    }
+
     /**
-     * Applies a full-state SUBSCRIBE_UPDATE (doc 08 T19) — the sort and the expand set together — as one
-     * atomic change emitting a single window diff. The default applies them sequentially, which is
-     * correct for a flat view (its expand set is a no-op, so {@link #updateSort} is the only emit);
-     * {@link TreeViewInstance} overrides it to re-flatten once under its monitor so the conflation timer
-     * can never observe a new-sort / old-expansion intermediate window.
+     * Applies a full-state SUBSCRIBE_UPDATE (doc 08 T19) — sort, the membership filter, and the expand
+     * set together — as one atomic change emitting a single window diff. The default applies them
+     * sequentially; the concrete views override it to do their relevant pair under one monitor with a
+     * single rebuild/re-flatten, so the conflation timer can never observe an intermediate window.
      */
-    public void applyUpdate(final List<SortKey> sort, final Set<RecordKey> expanded) {
+    public void applyUpdate(final List<SortKey> sort, final RowFilter filter, final Set<RecordKey> expanded) {
         updateSort(sort);
+        updateFilter(filter);
         updateExpanded(expanded);
     }
 

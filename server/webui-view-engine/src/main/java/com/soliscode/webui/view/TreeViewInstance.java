@@ -76,9 +76,14 @@ public final class TreeViewInstance extends SubscriptionView {
         }
     }
 
-    /** Sets both sort and expansion under one critical section so a full-state update emits once. */
+    /**
+     * Sets both sort and expansion under one critical section so a full-state update emits once. A tree
+     * view does not filter (tables.md T8 is flat-only for the MVP; a tree+filter SUBSCRIBE is rejected),
+     * so the filter argument is ignored.
+     */
     @Override
-    public void applyUpdate(final List<SortKey> newSort, final Set<RecordKey> newExpanded) {
+    public void applyUpdate(final List<SortKey> newSort, final RowFilter ignoredFilter,
+            final Set<RecordKey> newExpanded) {
         synchronized (table) {
             this.sort = List.copyOf(newSort);
             this.expanded = Set.copyOf(newExpanded);

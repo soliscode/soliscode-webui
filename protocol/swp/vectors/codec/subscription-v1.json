@@ -292,6 +292,51 @@
         }
       },
       "json": "{\"seq\":10,\"type\":\"SUBSCRIBE_UPDATE\",\"subId\":7,\"payload\":{\"sort\":[{\"column\":\"id\",\"dir\":\"SORT_DIR_DESC\"}],\"hierarchyExpand\":[\"a\"]}}"
+    },
+    {
+      "name": "subscribe-filter.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 11,
+        "type": "SUBSCRIBE",
+        "subId": 7,
+        "payload": {
+          "tableRef": "prices",
+          "filter": "{\"all\":[{\"col\":\"price\",\"op\":\"gte\",\"values\":[\"100\"]},{\"col\":\"symbol\",\"op\":\"contains\",\"values\":[\"AAP\"]}]}",
+          "sort": [
+            {
+              "column": "symbol",
+              "dir": "SORT_DIR_ASC"
+            }
+          ],
+          "viewport": {
+            "first": 0,
+            "last": 49,
+            "overscan": 10
+          },
+          "cadenceMs": 100
+        }
+      },
+      "bytesB64": "CAsQFBgHKoUBCgZwcmljZXMaZ3siYWxsIjpbeyJjb2wiOiJwcmljZSIsIm9wIjoiZ3RlIiwidmFsdWVzIjpbIjEwMCJdfSx7ImNvbCI6InN5bWJvbCIsIm9wIjoiY29udGFpbnMiLCJ2YWx1ZXMiOlsiQUFQIl19XX0iCgoGc3ltYm9sEAEqBBAxGAowZA=="
+    },
+    {
+      "name": "subscribe-update-filter.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 12,
+        "type": "SUBSCRIBE_UPDATE",
+        "subId": 7,
+        "payload": {
+          "filter": "{\"all\":[{\"col\":\"symbol\",\"op\":\"contains\",\"values\":[\"AAP\"]}]}",
+          "sort": [
+            {
+              "column": "symbol",
+              "dir": "SORT_DIR_ASC"
+            }
+          ]
+        }
+      },
+      "json": "{\"seq\":12,\"type\":\"SUBSCRIBE_UPDATE\",\"subId\":7,\"payload\":{\"filter\":\"{\\\"all\\\":[{\\\"col\\\":\\\"symbol\\\",\\\"op\\\":\\\"contains\\\",\\\"values\\\":[\\\"AAP\\\"]}]}\",\"sort\":[{\"column\":\"symbol\",\"dir\":\"SORT_DIR_ASC\"}]}}"
     }
   ]
 }

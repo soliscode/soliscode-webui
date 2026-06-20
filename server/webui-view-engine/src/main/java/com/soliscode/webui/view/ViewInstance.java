@@ -50,8 +50,25 @@ public final class ViewInstance extends SubscriptionView {
     }
 
     /** Replaces the membership filter, rebuilding membership and re-emitting the window. */
+    @Override
     public void updateFilter(final RowFilter newFilter) {
         synchronized (table) {
+            this.filter = Objects.requireNonNull(newFilter, "newFilter");
+            rebuild();
+        }
+    }
+
+    @Override
+    public boolean filtersSupported() {
+        return true;
+    }
+
+    /** Sets sort + filter under one critical section so a full-state update rebuilds membership once. */
+    @Override
+    public void applyUpdate(final List<SortKey> newSort, final RowFilter newFilter,
+            final java.util.Set<RecordKey> ignoredExpanded) {
+        synchronized (table) {
+            this.sort = List.copyOf(newSort);
             this.filter = Objects.requireNonNull(newFilter, "newFilter");
             rebuild();
         }
