@@ -9,10 +9,12 @@
  *  1.5: WS_GET/WS_PUT/WS_LIST/WS_DELETE/WS_RESULT — owner-scoped resource CRUD (M3.13).
  *  1.6: METADATA_UPDATE — live metadata adoption (M3.14).
  *  1.7: COMMAND/COMMAND_ACK/COMMAND_RESULT/COMMAND_REJECT/COMMAND_TIMEOUT — command
- *  lifecycle (M5.18). 1.8: NOTIFICATION — server-originated notifications (M5.20). All additive. */
-export const PROTOCOL_VERSION = '1.8';
+ *  lifecycle (M5.18). 1.8: NOTIFICATION — server-originated notifications (M5.20).
+ *  1.9: Subscribe.hierarchy{parentKey} tree descriptor + INVALID_HIERARCHY reject (M6.21).
+ *  All additive. */
+export const PROTOCOL_VERSION = '1.9';
 export const PROTOCOL_VERSION_MAJOR = 1;
-export const PROTOCOL_VERSION_MINOR = 8;
+export const PROTOCOL_VERSION_MINOR = 9;
 
 /** WebSocket subprotocol tokens (doc 08 §Transport and negotiation). */
 export const SUBPROTOCOL_PROTO = 'swp.v1.proto';

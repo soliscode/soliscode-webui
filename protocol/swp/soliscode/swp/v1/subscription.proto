@@ -17,6 +17,8 @@ enum SubscribeRejectCode {
   SUBSCRIBE_REJECT_CODE_UNKNOWN_TABLE = 2;
   SUBSCRIBE_REJECT_CODE_LIMIT_EXCEEDED = 3;
   SUBSCRIBE_REJECT_CODE_INVALID_FILTER = 4;
+  // The hierarchy descriptor names a parent_key that is not a real column of the table.
+  SUBSCRIBE_REJECT_CODE_INVALID_HIERARCHY = 5;
 }
 
 enum TableHealth {
@@ -39,6 +41,19 @@ message Subscribe {
   uint32 cadence_ms = 6;
   // Initially-expanded keys for tree (hierarchical) views (doc 08; subscription-manager.md).
   repeated string hierarchy_expand = 7;
+  // Tree-view descriptor; present ⇒ a server-flattened hierarchy, absent ⇒ a flat view
+  // (view-engine.md §Tree views; tables.md T18). Set once at SUBSCRIBE — SUBSCRIBE_UPDATE
+  // changes only sort + hierarchy_expand, never the tree structure.
+  Hierarchy hierarchy = 8;
+}
+
+// Tree (hierarchical) view descriptor: rows are flattened pre-order over a self-referencing
+// parent_key relation (view-engine.md §Tree views). Each emitted row carries the synthetic
+// depth + expandability fields so the client renders the indent + caret without holding a tree.
+message Hierarchy {
+  // The column whose value is each row's parent key — a self-reference into the same table's
+  // key space. A blank/dangling value marks a root. Must be a real column of the subscribed table.
+  string parent_key = 1;
 }
 
 // S→C: subscription confirmed with the column schema and current total rows.

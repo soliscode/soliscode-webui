@@ -9,12 +9,12 @@ import com.soliscode.webui.common.record.RecordKey;
 
 /**
  * One client subscription's view over a {@link MaterializedTable}: a flat {@link ViewInstance} or a
- * {@link TreeViewInstance}. A package-private abstract class so the table-facing callbacks
- * ({@link #seed}/{@link #onRowChange}/{@link #onClear}) stay package-private — only the owning table
- * (which serializes them under its monitor) may call them — while the control surface
- * (sort/viewport/expansion/size/close) is public on the concrete view types that callers hold.
+ * {@link TreeViewInstance}. The table-facing callbacks ({@link #seed}/{@link #onRowChange}/
+ * {@link #onClear}) are kept package-private — only the owning table (which serializes them under its
+ * monitor) may call them — while the control surface (sort/viewport/expansion/size/close) is public
+ * so a subscription holder (e.g. the session) can drive either view type through this common base.
  */
-abstract class SubscriptionView implements AutoCloseable {
+public abstract class SubscriptionView implements AutoCloseable {
 
     /** Seed initial membership from the table's current rows and emit the first window. */
     abstract void seed(Map<RecordKey, FieldMap> rows);

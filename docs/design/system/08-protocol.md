@@ -67,9 +67,9 @@ that uses an unsigned number agree on every value.
 
 | Type | Direction | Purpose |
 |------|-----------|---------|
-| `SUBSCRIBE` | C→S | `{sub_id, view_ref or table_ref, filter, sort[], viewport{first,last,overscan}, hierarchyExpand[], cadence_ms}` |
+| `SUBSCRIBE` | C→S | `{sub_id, view_ref or table_ref, filter, sort[], viewport{first,last,overscan}, hierarchyExpand[], hierarchy{parentKey}, cadence_ms}` |
 | `SUBSCRIBED` | S→C | Confirms: schema (column ids/types), `total_rows`, initial flags |
-| `SUBSCRIBE_REJECT` | S→C | Code: `UNAUTHORIZED`, `UNKNOWN_TABLE`, `LIMIT_EXCEEDED`, `INVALID_FILTER` |
+| `SUBSCRIBE_REJECT` | S→C | Code: `UNAUTHORIZED`, `UNKNOWN_TABLE`, `LIMIT_EXCEEDED`, `INVALID_FILTER`, `INVALID_HIERARCHY` |
 | `SUBSCRIBE_UPDATE` | C→S | Change filter/sort/expand without teardown |
 | `VIEWPORT` | C→S | Scroll: new window `{first,last}` |
 | `SNAPSHOT` | S→C | Chunked viewport rows: `{chunk_seq, rows[], done}` — priority above deltas |

@@ -12,8 +12,9 @@ public final class SwpProtocol {
     // 1.5: WS_GET/WS_PUT/WS_LIST/WS_DELETE/WS_RESULT — owner-scoped resource CRUD (M3.13).
     // 1.6: METADATA_UPDATE — live metadata adoption (M3.14).
     // 1.7: COMMAND/COMMAND_ACK/COMMAND_RESULT/COMMAND_REJECT/COMMAND_TIMEOUT — command lifecycle
-    // (M5.18). 1.8: NOTIFICATION — server-originated notifications (M5.20). All additive.
-    public static final int VERSION_MINOR = 8;
+    // (M5.18). 1.8: NOTIFICATION — server-originated notifications (M5.20).
+    // 1.9: Subscribe.hierarchy{parent_key} tree descriptor + INVALID_HIERARCHY reject (M6.21). All additive.
+    public static final int VERSION_MINOR = 9;
     public static final String VERSION = VERSION_MAJOR + "." + VERSION_MINOR;
 
     /** WebSocket subprotocol tokens (doc 08, section "Transport and negotiation"). */
