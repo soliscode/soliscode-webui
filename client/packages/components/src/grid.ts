@@ -311,6 +311,9 @@ export class SolisGrid {
         return;
       }
       const target = event.target as HTMLElement | null;
+      if (target?.closest('.sc-cell-editor')) {
+        return; // a double-click inside the open editor must not restart it (would discard the text)
+      }
       const rowKey = target?.closest<HTMLElement>('[data-key]')?.dataset['key'];
       const columnId = target?.closest<HTMLElement>('[data-col]')?.dataset['col'];
       if (rowKey !== undefined && columnId !== undefined && this.isColumnEditable(columnId)) {
@@ -671,8 +674,12 @@ export class SolisGrid {
         return; // a click, not a drag — let it sort
       }
       const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-col]');
-      const targetId = target?.dataset['col'];
-      // Ignore a drop on the same column, on no column, or on ANOTHER grid's header.
+      // The drop target must be a HEADER cell of THIS grid — body cells also carry data-col now, and
+      // another grid's header is out of scope.
+      if (!target || !this.headerEl.contains(target)) {
+        return;
+      }
+      const targetId = target.dataset['col'];
       if (targetId === undefined || targetId === columnId || !this.columnIndexById.has(targetId)) {
         return;
       }
@@ -963,14 +970,15 @@ export class SolisGrid {
       if (!cell) {
         return;
       }
-      cell.textContent = formatCell(next);
-      // An authoritative DELTA on this cell supersedes a prior rejected edit; cancel an editor open
-      // on it (its value just changed underneath) and clear the rejected mark.
+      // An authoritative DELTA on this cell supersedes an in-progress edit. Cancel an editor open on it
+      // BEFORE rewriting textContent — replacing the text removes the input child, and that removal's
+      // blur would otherwise commit; cancelling first (done-guarded) makes the trailing blur a no-op.
       if (this.activeEditor?.rowKey === row.key && this.activeEditor.columnId === column.id) {
         this.cancelEdit();
       }
+      cell.textContent = formatCell(next);
       if (this.cellStates.get(row.key)?.get(column.id)?.kind === 'rejected') {
-        this.setCellState(row.key, column.id, null);
+        this.setCellState(row.key, column.id, null); // a DELTA clears a prior rejected mark
       }
       if (column.flashOnChange) {
         const dir = flashDirection(prev, next);
@@ -1041,8 +1049,12 @@ export class SolisGrid {
     const input = document.createElement('input');
     input.className = 'sc-cell-editor';
     input.value = cell.textContent; // an element's textContent is a string ('' when empty)
+    // Anchor the absolutely-positioned overlay to the cell. A pinned cell is already positioned
+    // (position:sticky) so leave it alone; only a static cell needs an explicit relative.
     const previousPosition = cell.style.position;
-    cell.style.position = 'relative'; // anchor the absolutely-positioned overlay to this cell
+    if (previousPosition === '') {
+      cell.style.position = 'relative';
+    }
     cell.classList.add('sc-editing');
 
     let done = false;

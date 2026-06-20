@@ -336,6 +336,29 @@ describe('SolisGrid column reorder', () => {
     container.remove();
   });
 
+  it('ignores a drop on a BODY cell (only header cells are reorder targets)', () => {
+    const container = attachedContainer();
+    const moves: Move[] = [];
+    const source: GridRowSource = {
+      rows: () => [{ key: 'r1', index: 0, fields: { a: '1', b: '2', c: '3' } }],
+      total: () => 1,
+      onChange: () => () => undefined,
+    };
+    const grid = new SolisGrid(container, source, {
+      columns: cols(),
+      onColumnReorder: (dragged, target, position) => moves.push({ dragged, target, position }),
+    });
+    // Start a header drag on 'a', release over a BODY cell of column 'c'.
+    container.querySelector<HTMLElement>('.sc-grid-header [data-col="a"]')
+      ?.dispatchEvent(new MouseEvent('mousedown', { clientX: 10, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 40 }));
+    container.querySelector<HTMLElement>('.sc-row [data-col="c"]')
+      ?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    expect(moves).toEqual([]); // a body cell is not a reorder drop target
+    grid.destroy();
+    container.remove();
+  });
+
   it('does not reorder across pin regions (a cross-region drop is a no-op)', () => {
     const container = attachedContainer();
     const moves: Move[] = [];
@@ -780,6 +803,54 @@ describe('SolisGrid inline editing', () => {
     container.querySelector('.sc-grid-body')?.dispatchEvent(new Event('scroll'));
     expect(editor(container)).toBeNull();
     expect(edits).toEqual([]);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('cancels (not commits) an open editor when a DELTA changes the edited cell', () => {
+    const container = attached();
+    const edits: unknown[] = [];
+    const ctl = controllable(row());
+    const grid = editableGrid(container, ctl.source, (...a) => edits.push(a));
+    dblclick(container, 'A', 'qty');
+    const input = editor(container);
+    if (input) {
+      input.value = '999';
+    }
+    ctl.setRows([{ key: 'A', index: 0, fields: { symbol: 'A', qty: '11' } }]); // DELTA: qty changes
+    expect(editor(container)).toBeNull(); // editor cancelled
+    expect(edits).toEqual([]); // the input's removal blur must NOT have committed
+    expect(container.querySelector('.sc-row[data-key="A"] [data-col="qty"]')?.textContent).toBe('11');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('a double-click inside the open editor does not restart it (keeps typed text)', () => {
+    const container = attached();
+    const grid = editableGrid(container, controllable(row()).source, () => undefined);
+    dblclick(container, 'A', 'qty');
+    const input = editor(container);
+    if (input) {
+      input.value = 'typed';
+      input.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    }
+    expect(editor(container)?.value).toBe('typed'); // same editor, text preserved
+    grid.destroy();
+    container.remove();
+  });
+
+  it('does not override position:sticky when editing a pinned cell', () => {
+    const container = attached();
+    const grid = new SolisGrid(container, controllable(row()).source, {
+      columns: [
+        { id: 'symbol', title: 'Symbol', width: 100, pinned: 'left' },
+        { id: 'qty', title: 'Qty', width: 100, pinned: 'left', editable: true },
+      ],
+      onCellEdit: () => undefined,
+    });
+    dblclick(container, 'A', 'qty');
+    const cell = container.querySelector<HTMLElement>('.sc-row[data-key="A"] [data-col="qty"]');
+    expect(cell?.style.position).toBe('sticky'); // not clobbered to 'relative'
     grid.destroy();
     container.remove();
   });
