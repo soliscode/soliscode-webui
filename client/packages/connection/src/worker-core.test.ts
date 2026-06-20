@@ -445,6 +445,62 @@ describe('worker tree (hierarchy) subscriptions', () => {
     expect(sub?.hierarchy?.parentKey).toBe('parent');
     expect(sub?.hierarchyExpand).toEqual(['a', 'a-1']); // the post-expand state, not the original
   });
+
+  it('a fresh-session WELCOME re-subscribe restores the latest expand', async () => {
+    const drivers = connectDev();
+    drivers.send({
+      type: 'subscribe',
+      subId: 7,
+      spec: { tableRef: 'tree', hierarchyParentKey: 'parent', hierarchyExpand: ['a'] },
+    });
+    socket().emit(serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 2n })));
+    drivers.send({ type: 'subscribeUpdate', subId: 7, expandedKeys: ['a', 'a-1'] });
+    socket().close();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    // Reconnect yields a FRESH session (WELCOME, not RESUMED) ⇒ re-subscribe everything from the spec.
+    socket(1).emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-2', resumeToken: 'r-2' })));
+    const resub = socket(1).sent.map((b) => decodeProto(b)).find((f) => f.type === MsgType.SUBSCRIBE);
+    const sub = resub?.payload as Subscribe | undefined;
+    expect(sub?.hierarchy?.parentKey).toBe('parent');
+    expect(sub?.hierarchyExpand).toEqual(['a', 'a-1']);
+  });
+
+  it('buffers an expand change made during the reconnect window and applies it on resume', async () => {
+    const drivers = connectDev();
+    drivers.send({
+      type: 'subscribe',
+      subId: 7,
+      spec: { tableRef: 'tree', hierarchyParentKey: 'parent', hierarchyExpand: ['a'] },
+    });
+    socket().emit(serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 2n })));
+    socket().close(); // drop FIRST — the socket is gone when the update arrives
+    drivers.send({ type: 'subscribeUpdate', subId: 7, expandedKeys: ['a', 'a-1'] }); // mid-outage
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    // CONTINUOUS resume keeps the (stale) server sub; the buffered update flushes to correct it.
+    socket(1).emit(
+      serverFrame(7, MsgType.RESUMED, 0, create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.CONTINUOUS }] }))
+    );
+    const update = socket(1)
+      .sent.map((b) => decodeProto(b))
+      .find((f) => f.type === MsgType.SUBSCRIBE_UPDATE);
+    expect(update).toBeDefined();
+    expect((update?.payload as SubscribeUpdate | undefined)?.hierarchyExpand).toEqual(['a', 'a-1']);
+  });
+
+  it('updateExpanded([]) collapses all yet preserves the sort (full-state)', () => {
+    const drivers = connectDev();
+    drivers.send({
+      type: 'subscribe',
+      subId: 7,
+      spec: { tableRef: 'tree', sort: [{ column: 'id', dir: 'asc' }], hierarchyParentKey: 'parent', hierarchyExpand: ['a'] },
+    });
+    drivers.send({ type: 'subscribeUpdate', subId: 7, expandedKeys: [] }); // collapse all
+    const update = lastFrame(socket().sent).payload as SubscribeUpdate;
+    expect(update.hierarchyExpand).toEqual([]);
+    expect(update.sort.map((s) => s.column)).toEqual(['id']);
+  });
 });
 
 describe('worker reconnect + resume', () => {

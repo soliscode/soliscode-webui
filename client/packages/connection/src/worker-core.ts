@@ -979,10 +979,13 @@ export function runConnectionWorker(
     if (!wantConnected) {
       return;
     }
-    // Otherwise buffer until the handshake (WELCOME/RESUMED) completes, then flush in order.
+    // Otherwise buffer until the handshake (WELCOME/RESUMED) completes, then flush in order. We buffer
+    // even while socketless (during reconnect backoff): wantConnected guarantees a reconnect is
+    // scheduled, and dropping here would lose a sort/expand change made mid-outage — the remembered
+    // spec would then re-subscribe stale tree state (full-state SUBSCRIBE_UPDATE, doc 08 T19).
     if (ready) {
       processRequest(port, request);
-    } else if (socket) {
+    } else {
       pending.push({ port, request });
     }
   };
