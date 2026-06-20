@@ -110,6 +110,10 @@ export interface SolisGridOptions {
   onFilterChange?: (filter: GridFilter) => void;
   /** Debounce (ms) before a filter edit fires {@link onFilterChange}; default 300 (tables.md T8/T9). */
   filterDebounceMs?: number;
+  /** Renders a full-text search box above the header (tables.md T9). Pair with {@link onSearchChange}. */
+  searchable?: boolean;
+  /** Invoked (debounced) with the search query when the user edits the search box. */
+  onSearchChange?: (query: string) => void;
 }
 
 export interface ViewportRange {
@@ -295,6 +299,9 @@ const STYLES = `
 .sc-caret{display:inline-block;width:1.1em;text-align:center;user-select:none;color:#555}
 .sc-caret-toggle{cursor:pointer}
 .sc-tree-label{overflow:hidden;text-overflow:ellipsis}
+/* Full-text search box (tables.md T9): a single input above the header. */
+.sc-search{flex:none;display:flex;align-items:center;gap:6px;padding:3px 6px;border-bottom:1px solid #ddd;background:#f4f4f4}
+.sc-search-input{flex:1;box-sizing:border-box;border:1px solid #ccc;border-radius:3px;font:inherit;font-size:12px;padding:1px 6px}
 /* Per-column filter row (tables.md T8): one input per column, aligned to the header tracks. */
 .sc-filter-row{display:flex;flex:none;border-bottom:1px solid #ddd;background:#fafafa}
 .sc-filter-row .sc-cell{padding:1px 4px}
@@ -348,6 +355,10 @@ export class SolisGrid {
   private filterRowEl?: HTMLElement;
   private readonly filterInputs = new Map<string, HTMLInputElement>();
   private filterDebounce: ReturnType<typeof setTimeout> | undefined;
+  private readonly searchable: boolean;
+  private readonly onSearchChange?: (query: string) => void;
+  private searchInputEl?: HTMLInputElement;
+  private searchDebounce: ReturnType<typeof setTimeout> | undefined;
   private columnMenu: ColumnDescriptor[];
   private columnMenuEl?: HTMLElement;
   private columnMenuCleanup?: () => void;
@@ -406,6 +417,8 @@ export class SolisGrid {
     this.expandedKeys = new Set(options.expandedKeys ?? []);
     this.onFilterChange = options.onFilterChange;
     this.filterDebounceMs = options.filterDebounceMs ?? 300;
+    this.searchable = options.searchable ?? false;
+    this.onSearchChange = options.onSearchChange;
     this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
     this.computePinLayout();
     if (options.initialSort) {
@@ -463,11 +476,17 @@ export class SolisGrid {
     });
 
     this.filterRowEl = this.buildFilterRow();
-    if (this.filterRowEl) {
-      root.append(this.headerEl, this.filterRowEl, this.body);
-    } else {
-      root.append(this.headerEl, this.body);
+    const searchRow = this.buildSearchRow();
+    const stack: HTMLElement[] = [];
+    if (searchRow) {
+      stack.push(searchRow);
     }
+    stack.push(this.headerEl);
+    if (this.filterRowEl) {
+      stack.push(this.filterRowEl);
+    }
+    stack.push(this.body);
+    root.append(...stack);
     container.appendChild(root);
 
     this.unsubscribe = store.onChange(() => {
@@ -543,6 +562,40 @@ export class SolisGrid {
       this.filterDebounce = undefined;
       this.onFilterChange?.(this.collectFilter());
     }, this.filterDebounceMs);
+  }
+
+  /** Build the full-text search box (tables.md T9), or undefined when search is off. */
+  private buildSearchRow(): HTMLElement | undefined {
+    if (!this.onSearchChange || !this.searchable) {
+      return undefined;
+    }
+    const row = document.createElement('div');
+    row.className = 'sc-search';
+    const input = document.createElement('input');
+    input.className = 'sc-search-input';
+    input.type = 'search';
+    input.placeholder = 'Search…';
+    input.setAttribute('aria-label', 'Search');
+    input.addEventListener('input', () => {
+      if (this.searchDebounce) {
+        clearTimeout(this.searchDebounce);
+      }
+      const query = input.value;
+      this.searchDebounce = setTimeout(() => {
+        this.searchDebounce = undefined;
+        this.onSearchChange?.(query.trim());
+      }, this.filterDebounceMs);
+    });
+    row.appendChild(input);
+    this.searchInputEl = input;
+    return row;
+  }
+
+  /** Set the search box text (restore/revert) without emitting a change. */
+  setSearch(query: string): void {
+    if (this.searchInputEl) {
+      this.searchInputEl.value = query;
+    }
   }
 
   /** Assemble the structured filter from the current per-column filter inputs (clauses ANDed). */
@@ -1050,6 +1103,9 @@ export class SolisGrid {
     }
     if (this.filterDebounce !== undefined) {
       clearTimeout(this.filterDebounce); // a pending filter emit must not fire after teardown
+    }
+    if (this.searchDebounce !== undefined) {
+      clearTimeout(this.searchDebounce);
     }
   }
 

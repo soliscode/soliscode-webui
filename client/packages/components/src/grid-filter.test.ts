@@ -15,9 +15,34 @@ describe('serializeFilter', () => {
     );
   });
 
+  it('serializes the anyOf (search) group into the `any` array', () => {
+    expect(
+      serializeFilter({
+        clauses: [{ column: 'qty', op: 'gte', values: ['10'] }],
+        anyOf: [
+          { column: 'symbol', op: 'contains', values: ['AAP'] },
+          { column: 'name', op: 'contains', values: ['AAP'] },
+        ],
+      })
+    ).toBe(
+      '{"v":1,"all":[{"col":"qty","op":"gte","values":["10"]}],' +
+        '"any":[{"col":"symbol","op":"contains","values":["AAP"]},{"col":"name","op":"contains","values":["AAP"]}]}'
+    );
+  });
+
+  it('omits an empty anyOf, and a search-only filter still serializes', () => {
+    expect(serializeFilter({ clauses: [{ column: 'a', op: 'eq', values: ['1'] }], anyOf: [] })).toBe(
+      '{"v":1,"all":[{"col":"a","op":"eq","values":["1"]}]}'
+    );
+    expect(serializeFilter({ clauses: [], anyOf: [{ column: 's', op: 'contains', values: ['x'] }] })).toBe(
+      '{"v":1,"all":[],"any":[{"col":"s","op":"contains","values":["x"]}]}'
+    );
+  });
+
   it('serializes an empty/undefined filter to the no-filter sentinel', () => {
     expect(serializeFilter(undefined)).toBe('');
     expect(serializeFilter({ clauses: [] })).toBe('');
+    expect(serializeFilter({ clauses: [], anyOf: [] })).toBe('');
   });
 });
 

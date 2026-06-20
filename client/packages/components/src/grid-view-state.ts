@@ -26,6 +26,8 @@ export interface GridViewState {
   expandedKeys?: string[];
   /** The active user filter (server-evaluated, tables.md T8); absent ⇒ no filter. */
   filter?: GridFilter;
+  /** The active full-text search query (tables.md T9); absent/empty ⇒ no search. */
+  search?: string;
 }
 
 /** The minimum width (px) a column resize can shrink to; the grid clamps live drag to it too. */
@@ -139,6 +141,10 @@ export function parseGridViewState(value: unknown): GridViewState {
   const filter = parseGridFilter(record['filter']);
   if (filter) {
     state.filter = filter;
+  }
+  const search = record['search'];
+  if (typeof search === 'string' && search !== '') {
+    state.search = search;
   }
   return state;
 }

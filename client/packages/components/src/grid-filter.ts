@@ -15,7 +15,10 @@ export interface GridFilterClause {
 }
 
 export interface GridFilter {
+  /** Per-column clauses, ANDed (the filter row, T8). */
   clauses: GridFilterClause[];
+  /** Full-text search clauses, ORed and intersected with {@link clauses} (the search box, T9). */
+  anyOf?: GridFilterClause[];
 }
 
 const OPS: ReadonlySet<string> = new Set<GridFilterOp>([
@@ -34,13 +37,18 @@ const OPS: ReadonlySet<string> = new Set<GridFilterOp>([
  * serializes to `''` — the empty string is the no-filter sentinel on the wire.
  */
 export function serializeFilter(filter: GridFilter | undefined): string {
-  if (!filter || filter.clauses.length === 0) {
+  const anyOf = filter?.anyOf ?? [];
+  if (!filter || (filter.clauses.length === 0 && anyOf.length === 0)) {
     return '';
   }
-  return JSON.stringify({
+  const wire: { v: number; all: unknown[]; any?: unknown[] } = {
     v: 1,
     all: filter.clauses.map((c) => ({ col: c.column, op: c.op, values: c.values })),
-  });
+  };
+  if (anyOf.length > 0) {
+    wire.any = anyOf.map((c) => ({ col: c.column, op: c.op, values: c.values }));
+  }
+  return JSON.stringify(wire);
 }
 
 /**
