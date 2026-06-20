@@ -51,6 +51,25 @@ export function resizeColumn(state: GridViewState, id: string, width: number): G
  * resolved order when it first hides a column; until hide exists there are no hidden columns, so the
  * reducer degenerates to `columnOrder = visibleOrder`.
  */
+/**
+ * Hide a column (client-only layout op). Normalizes {@link GridViewState.columnOrder} to the supplied
+ * full order (all columns incl. the one being hidden — from {@code resolveColumnModel(...).allColumns}),
+ * so the hidden column keeps its position and unhiding restores it (resolves the deferred reorder gap).
+ */
+export function hideColumn(state: GridViewState, id: string, fullOrder: string[]): GridViewState {
+  const hidden = state.hidden ?? [];
+  return {
+    ...state,
+    columnOrder: [...fullOrder],
+    hidden: hidden.includes(id) ? hidden : [...hidden, id],
+  };
+}
+
+/** Show a previously-hidden column; its position is restored from the (full) columnOrder. */
+export function showColumn(state: GridViewState, id: string): GridViewState {
+  return { ...state, hidden: (state.hidden ?? []).filter((h) => h !== id) };
+}
+
 export function reorderColumns(state: GridViewState, visibleOrder: string[]): GridViewState {
   const visibleSet = new Set(visibleOrder);
   const result = [...visibleOrder];

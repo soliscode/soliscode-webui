@@ -2,10 +2,33 @@ import { describe, expect, it } from 'vitest';
 
 import {
   MIN_COLUMN_WIDTH,
+  hideColumn,
   parseGridViewState,
   reorderColumns,
   resizeColumn,
+  showColumn,
 } from './grid-view-state.js';
+
+describe('hideColumn / showColumn', () => {
+  it('hides a column and normalizes columnOrder to the full order (so its position is kept)', () => {
+    const next = hideColumn({}, 'b', ['a', 'b', 'c']);
+    expect(next.hidden).toEqual(['b']);
+    expect(next.columnOrder).toEqual(['a', 'b', 'c']); // full order persisted, incl. the hidden id
+  });
+
+  it('does not duplicate an already-hidden id and preserves other state', () => {
+    const next = hideColumn({ hidden: ['b'], columnWidths: { a: 80 } }, 'b', ['a', 'b']);
+    expect(next.hidden).toEqual(['b']);
+    expect(next.columnWidths).toEqual({ a: 80 });
+  });
+
+  it('shows a hidden column (position restored from the full columnOrder)', () => {
+    const hiddenState = hideColumn({}, 'b', ['a', 'b', 'c']);
+    const shown = showColumn(hiddenState, 'b');
+    expect(shown.hidden).toEqual([]);
+    expect(shown.columnOrder).toEqual(['a', 'b', 'c']); // b still positioned between a and c
+  });
+});
 
 describe('reorderColumns', () => {
   it('sets columnOrder to the new visible order', () => {

@@ -10,7 +10,7 @@
  */
 import type { FieldVal, PanelRow } from '@soliscode/connection';
 
-import type { HeaderRow } from './column-model.js';
+import type { ColumnDescriptor, HeaderRow } from './column-model.js';
 import { MIN_COLUMN_WIDTH } from './grid-view-state.js';
 
 export interface GridColumn {
@@ -62,6 +62,13 @@ export interface SolisGridOptions {
    * the column model, then calls {@link SolisGrid.setColumns}. A client-only layout op — no round-trip.
    */
   onColumnReorder?: (orderedIds: string[]) => void;
+  /**
+   * The full column set (visible + hidden) for the header context-menu column chooser. With
+   * {@link onColumnVisibilityChange}, a right-click on the header opens a checklist to hide/show columns.
+   */
+  columnMenu?: ColumnDescriptor[];
+  /** Invoked with a column id + its new visibility when the user toggles it in the column chooser. */
+  onColumnVisibilityChange?: (id: string, visible: boolean) => void;
   /** Invoked with a row's key when its row is clicked (e.g. the notification panel's row actions). */
   onRowActivate?: (key: string) => void;
   /** Whether header clicks sort. Default true; false for a source with a fixed order (no indicators). */
@@ -134,7 +141,7 @@ const REORDER_THRESHOLD_PX = 4;
 const STYLE_ID = 'sc-grid-styles';
 const STYLES = `
 .sc-grid{display:flex;flex-direction:column;height:100%;font:13px/1.5 system-ui,sans-serif}
-.sc-grid-header{display:flex;flex:none;border-bottom:1px solid #ccc;font-weight:600;user-select:none}
+.sc-grid-header{display:flex;flex:none;min-height:1.5em;border-bottom:1px solid #ccc;font-weight:600;user-select:none}
 .sc-grid-header .sc-cell{cursor:pointer}
 .sc-grid-header-grouped .sc-cell{display:flex;align-items:center;border-right:1px solid #eee}
 .sc-grid-header-grouped .sc-group-cell{justify-content:center;border-bottom:1px solid #ddd}
@@ -142,6 +149,11 @@ const STYLES = `
 .sc-resize-handle{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize;z-index:1}
 .sc-resize-handle:hover{background:rgba(0,0,0,0.12)}
 .sc-grid-header .sc-reorderable{cursor:grab}
+.sc-col-menu{position:fixed;background:#fff;border:1px solid #ccc;box-shadow:0 2px 8px rgba(0,0,0,0.2);z-index:10;padding:4px 0;font:13px/1.5 system-ui,sans-serif}
+.sc-col-menu-item{padding:4px 14px;cursor:pointer;white-space:nowrap;user-select:none}
+.sc-col-menu-item:hover{background:#eee}
+.sc-col-menu-item-disabled{color:#aaa;cursor:default}
+.sc-col-menu-item-disabled:hover{background:none}
 .sc-grid-body{flex:1;overflow:auto;position:relative}
 .sc-grid-spacer{position:relative;width:100%}
 .sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
@@ -190,8 +202,12 @@ export class SolisGrid {
   private readonly onSort?: (column: string, dir: 'asc' | 'desc') => void;
   private readonly onColumnResize?: (id: string, width: number) => void;
   private readonly onColumnReorder?: (orderedIds: string[]) => void;
+  private readonly onColumnVisibilityChange?: (id: string, visible: boolean) => void;
   private readonly onRowActivate?: (key: string) => void;
   private readonly sortable: boolean;
+  private columnMenu: ColumnDescriptor[];
+  private columnMenuEl?: HTMLElement;
+  private columnMenuCleanup?: () => void;
 
   private headerEl: HTMLElement;
   private readonly body: HTMLElement;
@@ -227,6 +243,8 @@ export class SolisGrid {
     this.onSort = options.onSort;
     this.onColumnResize = options.onColumnResize;
     this.onColumnReorder = options.onColumnReorder;
+    this.onColumnVisibilityChange = options.onColumnVisibilityChange;
+    this.columnMenu = options.columnMenu ?? [];
     this.onRowActivate = options.onRowActivate;
     this.sortable = options.sortable ?? true;
     this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
@@ -282,7 +300,74 @@ export class SolisGrid {
     } else {
       this.buildFlatHeader(header);
     }
+    if (this.columnMenu.length > 0 && this.onColumnVisibilityChange) {
+      header.addEventListener('contextmenu', (event) => {
+        event.preventDefault();
+        this.openColumnMenu(event.clientX, event.clientY);
+      });
+    }
     return header;
+  }
+
+  /** Open the header column chooser at (x, y): a checklist of all columns toggling hide/show. */
+  private openColumnMenu(x: number, y: number): void {
+    this.closeColumnMenu();
+    if (this.columnMenu.length === 0) {
+      return;
+    }
+    const menu = document.createElement('div');
+    menu.className = 'sc-col-menu';
+    menu.style.left = `${String(x)}px`;
+    menu.style.top = `${String(y)}px`;
+    const visibleCount = this.columnMenu.filter((descriptor) => !descriptor.hidden).length;
+    for (const descriptor of this.columnMenu) {
+      const item = document.createElement('div');
+      item.className = 'sc-col-menu-item';
+      item.dataset['col'] = descriptor.id;
+      item.textContent = `${descriptor.hidden ? '☐' : '☑'} ${descriptor.title}`;
+      // At least one column must stay visible: the last visible column can't be hidden (otherwise the
+      // header collapses and the chooser becomes unreachable). Such an item is shown disabled.
+      if (!descriptor.hidden && visibleCount <= 1) {
+        item.classList.add('sc-col-menu-item-disabled');
+        item.setAttribute('title', 'At least one column must remain visible');
+      } else {
+        item.addEventListener('click', () => {
+          // Toggle: a hidden column becomes visible (true), a visible one becomes hidden (false).
+          this.onColumnVisibilityChange?.(descriptor.id, descriptor.hidden);
+          this.closeColumnMenu();
+        });
+      }
+      menu.appendChild(item);
+    }
+    const onDocMouseDown = (event: MouseEvent): void => {
+      if (!menu.contains(event.target as Node)) {
+        this.closeColumnMenu();
+      }
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        this.closeColumnMenu();
+      }
+    };
+    this.columnMenuCleanup = (): void => {
+      document.removeEventListener('mousedown', onDocMouseDown);
+      document.removeEventListener('keydown', onKey);
+    };
+    document.addEventListener('mousedown', onDocMouseDown);
+    document.addEventListener('keydown', onKey);
+    document.body.appendChild(menu);
+    this.columnMenuEl = menu;
+  }
+
+  private closeColumnMenu(): void {
+    if (this.columnMenuEl) {
+      this.columnMenuEl.remove();
+      this.columnMenuEl = undefined;
+    }
+    if (this.columnMenuCleanup) {
+      this.columnMenuCleanup();
+      this.columnMenuCleanup = undefined;
+    }
   }
 
   private buildFlatHeader(header: HTMLElement): void {
@@ -538,19 +623,24 @@ export class SolisGrid {
     this.unsubscribe();
     this.endResizeDrag(); // a drag interrupted by teardown must not leak document listeners
     this.endReorderDrag();
+    this.closeColumnMenu();
     if (this.flashTimer !== undefined) {
       clearTimeout(this.flashTimer);
     }
   }
 
   /**
-   * Replace the column set and (optionally) header rows live — used after a reorder/visibility change
-   * re-resolves the column model. Rebuilds the header and re-pools the body rows in the new order; the
-   * sort/viewport state and the store subscription persist.
+   * Replace the column set and (optionally) header rows + chooser list live — used after a reorder or
+   * visibility change re-resolves the column model. Rebuilds the header and re-pools the body rows in
+   * the new order; the sort/viewport state and the store subscription persist.
    */
-  setColumns(columns: GridColumn[], headerRows?: HeaderRow[]): void {
+  setColumns(columns: GridColumn[], headerRows?: HeaderRow[], columnMenu?: ColumnDescriptor[]): void {
     this.endResizeDrag();
     this.endReorderDrag();
+    this.closeColumnMenu();
+    if (columnMenu) {
+      this.columnMenu = columnMenu;
+    }
     this.columns = columns;
     this.columnIndexById.clear();
     columns.forEach((column, index) => this.columnIndexById.set(column.id, index));

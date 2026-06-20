@@ -175,6 +175,20 @@ describe('resolveColumnModel', () => {
     expect(model.leaves[0]?.editable).toEqual(binding);
   });
 
+  it('reports allColumns in full order with hidden flags (hidden excluded from leaves but listed)', () => {
+    const model = resolveColumnModel(
+      config({ columns: [col('a'), col('b'), col('c')] }),
+      ['a', 'b', 'c'],
+      { hidden: ['b'] }
+    );
+    expect(model.leaves.map((l) => l.id)).toEqual(['a', 'c']); // b hidden from the rendered leaves
+    expect(model.allColumns).toEqual([
+      { id: 'a', title: 'A', hidden: false },
+      { id: 'b', title: 'B', hidden: true }, // still listed (the chooser un-hides it)
+      { id: 'c', title: 'C', hidden: false },
+    ]);
+  });
+
   it('ignores empty groups (no title or no children)', () => {
     const model = resolveColumnModel(
       config({ columns: [col('a')], columnGroups: [{ title: '', children: ['a'] }, { title: 'G', children: [] }] }),
