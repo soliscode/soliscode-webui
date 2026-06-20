@@ -11,6 +11,7 @@
 import type { FieldVal, PanelRow } from '@soliscode/connection';
 
 import type { ColumnDescriptor, HeaderRow } from './column-model.js';
+import type { GridFilter, GridFilterClause } from './grid-filter.js';
 import { MIN_COLUMN_WIDTH } from './grid-view-state.js';
 
 export interface GridColumn {
@@ -25,6 +26,12 @@ export interface GridColumn {
   pinned?: 'left' | 'right';
   /** Whether a cell in this column can be edited (double-click opens an inline editor). */
   editable?: boolean;
+  /**
+   * Enables a per-column filter input (tables.md T8). `'text'` does a `contains`; `'number'` accepts a
+   * comparison/range syntax (`>100`, `>=1`, `<5`, `100..200`, or a bare `100` for equals). Absent ⇒ the
+   * column has no filter input. The table view derives this from the column's schema type.
+   */
+  filterKind?: 'text' | 'number';
 }
 
 /**
@@ -95,6 +102,14 @@ export interface SolisGridOptions {
   expandedKeys?: string[];
   /** Invoked when an expander caret is clicked, with the row key and the desired next expanded state. */
   onToggleExpand?: (rowKey: string, expand: boolean) => void;
+  /**
+   * Invoked (debounced) with the assembled structured filter whenever the user edits a per-column
+   * filter input. Providing it renders the filter row for columns that declare a {@link GridColumn.filterKind}.
+   * The table view serializes the filter and drives a full-state SUBSCRIBE_UPDATE.
+   */
+  onFilterChange?: (filter: GridFilter) => void;
+  /** Debounce (ms) before a filter edit fires {@link onFilterChange}; default 300 (tables.md T8/T9). */
+  filterDebounceMs?: number;
 }
 
 export interface ViewportRange {
@@ -157,6 +172,73 @@ function formatCell(value: FieldVal | undefined): string {
   return value instanceof Uint8Array ? '…' : String(value);
 }
 
+/** True when {@code text} is a non-empty, finite numeric literal (a guard before building a clause). */
+function isFiniteNumber(text: string): boolean {
+  return text !== '' && Number.isFinite(Number(text));
+}
+
+/**
+ * Parse one filter input's text into clause(s) for {@code column}. Text → a single `contains`. Number →
+ * `>`/`>=`/`<`/`<=` prefixes, an `a..b` range (two clauses), or a bare value (`eq`); a non-numeric value
+ * yields no clause (so an in-progress number doesn't round-trip a reject).
+ */
+function parseFilterInput(column: string, kind: 'text' | 'number', text: string): GridFilterClause[] {
+  if (kind === 'text') {
+    return [{ column, op: 'contains', values: [text] }];
+  }
+  const dots = text.indexOf('..');
+  if (dots >= 0) {
+    const lo = text.slice(0, dots).trim();
+    const hi = text.slice(dots + 2).trim();
+    const clauses: GridFilterClause[] = [];
+    if (isFiniteNumber(lo)) {
+      clauses.push({ column, op: 'gte', values: [lo] });
+    }
+    if (isFiniteNumber(hi)) {
+      clauses.push({ column, op: 'lte', values: [hi] });
+    }
+    return clauses;
+  }
+  const match = /^(>=|<=|>|<)?\s*(.*)$/.exec(text);
+  const prefix = match?.[1] ?? '';
+  const value = (match?.[2] ?? '').trim();
+  if (!isFiniteNumber(value)) {
+    return [];
+  }
+  const op: GridFilterClause['op'] =
+    prefix === '>' ? 'gt' : prefix === '>=' ? 'gte' : prefix === '<' ? 'lt' : prefix === '<=' ? 'lte' : 'eq';
+  return [{ column, op, values: [value] }];
+}
+
+/** Reverse of {@link parseFilterInput}: render a column's clauses back into the compact input text. */
+function clausesToInput(clauses: GridFilterClause[]): string {
+  const gte = clauses.find((c) => c.op === 'gte')?.values[0];
+  const lte = clauses.find((c) => c.op === 'lte')?.values[0];
+  if (clauses.length === 2 && gte !== undefined && lte !== undefined) {
+    return `${gte}..${lte}`;
+  }
+  const clause = clauses[0];
+  if (!clause) {
+    return '';
+  }
+  const value = clause.values[0] ?? '';
+  switch (clause.op) {
+    case 'contains':
+    case 'eq':
+      return value;
+    case 'gt':
+      return `>${value}`;
+    case 'gte':
+      return `>=${value}`;
+    case 'lt':
+      return `<${value}`;
+    case 'lte':
+      return `<=${value}`;
+    default:
+      return value;
+  }
+}
+
 /** A row's tree depth (zero-based) and whether it has children, from its synthetic fields. */
 function treeMeta(row: PanelRow): { depth: number; hasChildren: boolean } {
   const depth = row.fields[DEPTH_FIELD];
@@ -213,6 +295,11 @@ const STYLES = `
 .sc-caret{display:inline-block;width:1.1em;text-align:center;user-select:none;color:#555}
 .sc-caret-toggle{cursor:pointer}
 .sc-tree-label{overflow:hidden;text-overflow:ellipsis}
+/* Per-column filter row (tables.md T8): one input per column, aligned to the header tracks. */
+.sc-filter-row{display:flex;flex:none;border-bottom:1px solid #ddd;background:#fafafa}
+.sc-filter-row .sc-cell{padding:1px 4px}
+.sc-filter-input{width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:2px;font:inherit;font-size:12px;padding:0 4px}
+.sc-filter-input.sc-filter-active{border-color:#4a90d9;background:#eef5fc}
 `;
 
 function injectStyles(): void {
@@ -256,6 +343,11 @@ export class SolisGrid {
   private readonly hierarchical: boolean;
   private readonly onToggleExpand?: (rowKey: string, expand: boolean) => void;
   private expandedKeys: Set<string>;
+  private readonly onFilterChange?: (filter: GridFilter) => void;
+  private readonly filterDebounceMs: number;
+  private filterRowEl?: HTMLElement;
+  private readonly filterInputs = new Map<string, HTMLInputElement>();
+  private filterDebounce: ReturnType<typeof setTimeout> | undefined;
   private columnMenu: ColumnDescriptor[];
   private columnMenuEl?: HTMLElement;
   private columnMenuCleanup?: () => void;
@@ -312,6 +404,8 @@ export class SolisGrid {
     this.hierarchical = options.hierarchical ?? false;
     this.onToggleExpand = options.onToggleExpand;
     this.expandedKeys = new Set(options.expandedKeys ?? []);
+    this.onFilterChange = options.onFilterChange;
+    this.filterDebounceMs = options.filterDebounceMs ?? 300;
     this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
     this.computePinLayout();
     if (options.initialSort) {
@@ -368,7 +462,12 @@ export class SolisGrid {
       }
     });
 
-    root.append(this.headerEl, this.body);
+    this.filterRowEl = this.buildFilterRow();
+    if (this.filterRowEl) {
+      root.append(this.headerEl, this.filterRowEl, this.body);
+    } else {
+      root.append(this.headerEl, this.body);
+    }
     container.appendChild(root);
 
     this.unsubscribe = store.onChange(() => {
@@ -398,6 +497,83 @@ export class SolisGrid {
       });
     }
     return header;
+  }
+
+  /**
+   * Build the per-column filter row (tables.md T8) — one input per column that declares a filterKind,
+   * aligned to the column tracks. Returns undefined when filtering is off (no handler / no filterable
+   * column), so the row isn't rendered. Editing an input debounces an {@link onFilterChange} with the
+   * assembled structured filter.
+   */
+  private buildFilterRow(): HTMLElement | undefined {
+    if (!this.onFilterChange || !this.columns.some((column) => column.filterKind)) {
+      return undefined;
+    }
+    const row = document.createElement('div');
+    row.className = 'sc-filter-row';
+    this.filterInputs.clear();
+    for (const column of this.columns) {
+      const cell = document.createElement('div');
+      cell.className = 'sc-cell';
+      this.layoutCell(cell, column);
+      if (column.filterKind) {
+        const input = document.createElement('input');
+        input.className = 'sc-filter-input';
+        input.type = 'text';
+        input.placeholder = column.filterKind === 'number' ? '> < .. =' : 'contains…';
+        input.setAttribute('aria-label', `Filter ${column.title}`);
+        input.dataset['col'] = column.id;
+        input.addEventListener('input', () => {
+          input.classList.toggle('sc-filter-active', input.value.trim() !== '');
+          this.scheduleFilterEmit();
+        });
+        cell.appendChild(input);
+        this.filterInputs.set(column.id, input);
+      }
+      row.appendChild(cell);
+    }
+    return row;
+  }
+
+  private scheduleFilterEmit(): void {
+    if (this.filterDebounce) {
+      clearTimeout(this.filterDebounce);
+    }
+    this.filterDebounce = setTimeout(() => {
+      this.filterDebounce = undefined;
+      this.onFilterChange?.(this.collectFilter());
+    }, this.filterDebounceMs);
+  }
+
+  /** Assemble the structured filter from the current per-column filter inputs (clauses ANDed). */
+  private collectFilter(): GridFilter {
+    const clauses: GridFilterClause[] = [];
+    for (const column of this.columns) {
+      const input = this.filterInputs.get(column.id);
+      const text = input?.value.trim() ?? '';
+      if (column.filterKind && text !== '') {
+        clauses.push(...parseFilterInput(column.id, column.filterKind, text));
+      }
+    }
+    return { clauses };
+  }
+
+  /**
+   * Populate the filter inputs from a structured filter (restore on mount, or revert after a rejected
+   * filter) WITHOUT emitting a change — the caller owns the committed state.
+   */
+  setFilter(filter: GridFilter): void {
+    const byColumn = new Map<string, GridFilterClause[]>();
+    for (const clause of filter.clauses) {
+      const list = byColumn.get(clause.column) ?? [];
+      list.push(clause);
+      byColumn.set(clause.column, list);
+    }
+    for (const [columnId, input] of this.filterInputs) {
+      const value = clausesToInput(byColumn.get(columnId) ?? []);
+      input.value = value;
+      input.classList.toggle('sc-filter-active', value !== '');
+    }
   }
 
   /** Open the header column chooser at (x, y): a checklist of all columns toggling hide/show. */
@@ -563,11 +739,20 @@ export class SolisGrid {
       // right edge — hence right-pinned columns — line up regardless of whether the body scrollbar shows.
       this.body.style.scrollbarGutter = 'stable';
       this.headerEl.style.scrollbarGutter = 'stable';
+      if (this.filterRowEl) {
+        // The filter row tracks the header: overflow-hidden + the same gutter, scroll-mirrored in onScroll.
+        this.filterRowEl.style.overflow = 'hidden';
+        this.filterRowEl.style.scrollbarGutter = 'stable';
+      }
     } else {
       this.spacer.style.width = '';
       this.headerEl.style.overflow = '';
       this.body.style.scrollbarGutter = '';
       this.headerEl.style.scrollbarGutter = '';
+      if (this.filterRowEl) {
+        this.filterRowEl.style.overflow = '';
+        this.filterRowEl.style.scrollbarGutter = '';
+      }
     }
     const widthFor = (row: BoundRow): void => {
       if (this.pinned) {
@@ -863,6 +1048,9 @@ export class SolisGrid {
     if (this.flashTimer !== undefined) {
       clearTimeout(this.flashTimer);
     }
+    if (this.filterDebounce !== undefined) {
+      clearTimeout(this.filterDebounce); // a pending filter emit must not fire after teardown
+    }
   }
 
   /**
@@ -889,6 +1077,21 @@ export class SolisGrid {
     this.headerEl = nextHeader;
     if (this.sortable) {
       this.renderSortIndicators();
+    }
+
+    // Rebuild the per-column filter row to match the new columns, preserving the active filter.
+    if (this.filterRowEl) {
+      const active = this.collectFilter();
+      const nextFilterRow = this.buildFilterRow();
+      if (nextFilterRow) {
+        this.filterRowEl.replaceWith(nextFilterRow);
+        this.filterRowEl = nextFilterRow;
+        this.setFilter(active);
+      } else {
+        this.filterRowEl.remove();
+        this.filterRowEl = undefined;
+        this.filterInputs.clear();
+      }
     }
 
     // The body cells differ by column (count/order), so discard every pooled/bound row and rebuild.
@@ -931,10 +1134,13 @@ export class SolisGrid {
 
   private onScroll(): void {
     this.cancelEdit(); // scrolling cancels an open editor (the cell may recycle); never commits
-    // Mirror horizontal scroll onto the (overflow-hidden) header so pinned/centre columns track the
-    // body — before the vertical-range early-return, since a pure horizontal scroll changes neither.
+    // Mirror horizontal scroll onto the (overflow-hidden) header + filter row so pinned/centre columns
+    // track the body — before the vertical-range early-return, since a pure h-scroll changes neither.
     if (this.pinned) {
       this.headerEl.scrollLeft = this.body.scrollLeft;
+      if (this.filterRowEl) {
+        this.filterRowEl.scrollLeft = this.body.scrollLeft;
+      }
     }
     this.emitViewport();
   }

@@ -1,7 +1,8 @@
 import type { PanelRow } from '@soliscode/connection';
-import { describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { HeaderRow } from './column-model.js';
+import type { GridFilter } from './grid-filter.js';
 import { SolisGrid, computeRange, flashDirection, type GridRowSource } from './grid.js';
 
 function emptySource(): GridRowSource {
@@ -1067,6 +1068,138 @@ describe('SolisGrid viewport + recycling', () => {
     expect(container.querySelectorAll('.sc-row[data-key="b"]').length).toBe(1);
     ctl.set([r('a', 0)]); // b leaves the window → recycled
     expect(container.querySelectorAll('.sc-row[data-key="b"]').length).toBe(0);
+    grid.destroy();
+    container.remove();
+  });
+});
+
+describe('SolisGrid filter row', () => {
+  function emptySrc(): GridRowSource {
+    return { rows: () => [], total: () => 0, onChange: () => () => undefined };
+  }
+  function mount(opts: {
+    onFilterChange?: (f: GridFilter) => void;
+    columns?: { id: string; title: string; filterKind?: 'text' | 'number' }[];
+  }) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, emptySrc(), {
+      columns: opts.columns ?? [
+        { id: 'symbol', title: 'Symbol', filterKind: 'text' },
+        { id: 'price', title: 'Price', filterKind: 'number' },
+        { id: 'note', title: 'Note' }, // no filterKind → no input
+      ],
+      filterDebounceMs: 10,
+      onFilterChange: opts.onFilterChange,
+    });
+    return { container, grid };
+  }
+  const input = (container: HTMLElement, col: string): HTMLInputElement | null =>
+    container.querySelector<HTMLInputElement>(`.sc-filter-row [data-col="${col}"]`);
+
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('renders a filter input per filterable column and none for the rest', () => {
+    const { container, grid } = mount({ onFilterChange: () => undefined });
+    expect(input(container, 'symbol')).not.toBeNull();
+    expect(input(container, 'price')).not.toBeNull();
+    expect(input(container, 'note')).toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('does not render a filter row without a handler or any filterable column', () => {
+    const a = document.createElement('div');
+    new SolisGrid(a, emptySrc(), { columns: [{ id: 'x', title: 'X', filterKind: 'text' }] }); // no handler
+    expect(a.querySelector('.sc-filter-row')).toBeNull();
+    const b = document.createElement('div');
+    new SolisGrid(b, emptySrc(), { columns: [{ id: 'x', title: 'X' }], onFilterChange: () => undefined });
+    expect(b.querySelector('.sc-filter-row')).toBeNull();
+  });
+
+  it('debounces and emits a structured filter from the inputs', () => {
+    const emitted: GridFilter[] = [];
+    const { container, grid } = mount({ onFilterChange: (f) => emitted.push(f) });
+    const symbol = input(container, 'symbol');
+    const price = input(container, 'price');
+    if (symbol) {
+      symbol.value = 'AAP';
+      symbol.dispatchEvent(new Event('input'));
+    }
+    if (price) {
+      price.value = '>=100';
+      price.dispatchEvent(new Event('input'));
+    }
+    expect(emitted).toHaveLength(0); // debounced
+    vi.advanceTimersByTime(10);
+    expect(emitted.at(-1)).toEqual({
+      clauses: [
+        { column: 'symbol', op: 'contains', values: ['AAP'] },
+        { column: 'price', op: 'gte', values: ['100'] },
+      ],
+    });
+    grid.destroy();
+    container.remove();
+  });
+
+  it('parses number ranges and bare equals', () => {
+    const emitted: GridFilter[] = [];
+    const { container, grid } = mount({ onFilterChange: (f) => emitted.push(f) });
+    const price = input(container, 'price');
+    if (price) {
+      price.value = '100..200';
+      price.dispatchEvent(new Event('input'));
+    }
+    vi.advanceTimersByTime(10);
+    expect(emitted.at(-1)).toEqual({
+      clauses: [
+        { column: 'price', op: 'gte', values: ['100'] },
+        { column: 'price', op: 'lte', values: ['200'] },
+      ],
+    });
+    if (price) {
+      price.value = '42';
+      price.dispatchEvent(new Event('input'));
+    }
+    vi.advanceTimersByTime(10);
+    expect(emitted.at(-1)).toEqual({ clauses: [{ column: 'price', op: 'eq', values: ['42'] }] });
+    grid.destroy();
+    container.remove();
+  });
+
+  it('ignores a non-numeric number input (no clause, no spurious round-trip)', () => {
+    const emitted: GridFilter[] = [];
+    const { container, grid } = mount({ onFilterChange: (f) => emitted.push(f) });
+    const price = input(container, 'price');
+    if (price) {
+      price.value = '>';
+      price.dispatchEvent(new Event('input'));
+    }
+    vi.advanceTimersByTime(10);
+    expect(emitted.at(-1)).toEqual({ clauses: [] });
+    grid.destroy();
+    container.remove();
+  });
+
+  it('setFilter populates the inputs (restore/revert) without emitting', () => {
+    const emitted: GridFilter[] = [];
+    const { container, grid } = mount({ onFilterChange: (f) => emitted.push(f) });
+    grid.setFilter({
+      clauses: [
+        { column: 'symbol', op: 'contains', values: ['MSFT'] },
+        { column: 'price', op: 'gte', values: ['10'] },
+        { column: 'price', op: 'lte', values: ['20'] },
+      ],
+    });
+    expect(input(container, 'symbol')?.value).toBe('MSFT');
+    expect(input(container, 'price')?.value).toBe('10..20');
+    vi.advanceTimersByTime(50);
+    expect(emitted).toHaveLength(0); // setFilter does not emit
     grid.destroy();
     container.remove();
   });
