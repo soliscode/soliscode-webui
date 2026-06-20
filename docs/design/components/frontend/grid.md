@@ -54,7 +54,13 @@ div.sc-grid (role=grid, aria-rowcount, aria-colcount)
 Row elements are **pooled**: `poolSize = visibleRows + 2×overscanRows`. Scroll/add/remove/move
 never creates or destroys row DOM — a row element is re-bound to a new `(viewIndex, rowKey)` by
 rewriting its transform and cell contents. Cells write via `textContent` only (XSS posture,
-doc 09). Pinned columns render in separate left/right body strips sharing the row pool index.
+doc 09). Pinned columns stay fixed during horizontal scroll via `position:sticky` on the pinned
+cells (cumulative left/right offsets), keeping a single pooled row rather than separate strips
+(M6.21 amendment, Codex-reviewed): the proven pooling/flash/changed-cell hot path is preserved
+unchanged, and `role=row` stays one element. In pinned mode the grid lays columns out at fixed
+widths (content-width rows) so the body scrolls horizontally and the header `scrollLeft` mirrors it;
+columns render left-pinned → centre → right-pinned (the column model's render order), while the
+persisted column order and the chooser/reorder operate on the logical order.
 
 **Imperative cell updater registry.** On row bind, each cell registers its `CellUpdater` in a
 registry keyed by `(rowKey, columnId)` (a `Map<RowKey, Map<columnId, CellUpdater>>`), and

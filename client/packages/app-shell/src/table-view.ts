@@ -11,8 +11,8 @@
 import {
   SolisGrid,
   hideColumn,
+  moveColumn,
   parseGridViewState,
-  reorderColumns,
   resizeColumn,
   resolveColumnModel,
   showColumn,
@@ -52,6 +52,9 @@ function toGridColumn(leaf: ResolvedLeafColumn): GridColumn {
   }
   if (leaf.align !== undefined) {
     column.align = leaf.align;
+  }
+  if (leaf.pinned !== undefined) {
+    column.pinned = leaf.pinned;
   }
   return column;
 }
@@ -138,10 +141,11 @@ export function mountTableView(
         viewState = resizeColumn(viewState, column, width);
         host?.setViewState(viewState);
       },
-      onColumnReorder: (orderedIds) => {
-        // Client-only: persist the order, re-resolve the model (so group/hidden/pin invariants hold),
-        // and rebuild the grid in the new order. No subscription round-trip.
-        viewState = reorderColumns(viewState, orderedIds);
+      onColumnReorder: (draggedId, targetId, position) => {
+        // Client-only: apply the semantic move to the LOGICAL order (render order moves pins to the
+        // edges), re-resolve, and rebuild. No subscription round-trip.
+        const logicalOrder = resolve().allColumns.map((descriptor) => descriptor.id);
+        viewState = moveColumn(viewState, logicalOrder, draggedId, targetId, position);
         applyLayoutChange();
       },
       onColumnVisibilityChange: (column, visible) => {

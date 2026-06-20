@@ -175,6 +175,36 @@ describe('resolveColumnModel', () => {
     expect(model.leaves[0]?.editable).toEqual(binding);
   });
 
+  it('renders leaves in pin order (left, centre, right) while allColumns stays logical', () => {
+    const model = resolveColumnModel(
+      config({
+        columns: [col('a'), col('b', { pinned: 'right' }), col('c', { pinned: 'left' }), col('d')],
+      }),
+      ['a', 'b', 'c', 'd'],
+      {}
+    );
+    // leaves = render order: left-pinned (c), centre (a, d), right-pinned (b) — each region stable.
+    expect(model.leaves.map((l) => l.id)).toEqual(['c', 'a', 'd', 'b']);
+    expect(model.leaves.map((l) => l.pinned)).toEqual(['left', undefined, undefined, 'right']);
+    // allColumns stays in logical order (what reorder/persistence + the chooser use).
+    expect(model.allColumns.map((c) => c.id)).toEqual(['a', 'b', 'c', 'd']);
+  });
+
+  it('splits a header group at a pin-region boundary (adjacent members in different regions)', () => {
+    const model = resolveColumnModel(
+      config({
+        columns: [col('bid', { pinned: 'left' }), col('ask')],
+        columnGroups: [{ title: 'Quote', children: ['bid', 'ask'] }],
+      }),
+      ['bid', 'ask'],
+      {}
+    );
+    // render order [bid(left), ask(centre)] — adjacent + same group, but a single sticky group cell
+    // can't span the left/centre boundary, so the run is split into two group cells.
+    const groupCells = (model.headerRows[0] ?? []).filter((c) => c.id.startsWith('group:'));
+    expect(groupCells.map((c) => c.leafIds)).toEqual([['bid'], ['ask']]);
+  });
+
   it('reports allColumns in full order with hidden flags (hidden excluded from leaves but listed)', () => {
     const model = resolveColumnModel(
       config({ columns: [col('a'), col('b'), col('c')] }),

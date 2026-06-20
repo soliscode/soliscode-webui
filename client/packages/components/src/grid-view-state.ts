@@ -70,20 +70,29 @@ export function showColumn(state: GridViewState, id: string): GridViewState {
   return { ...state, hidden: (state.hidden ?? []).filter((h) => h !== id) };
 }
 
-export function reorderColumns(state: GridViewState, visibleOrder: string[]): GridViewState {
-  const visibleSet = new Set(visibleOrder);
-  const result = [...visibleOrder];
-  const previous = state.columnOrder ?? [];
-  let anchorIndex = -1; // index in `result` of the last visible id seen while scanning `previous`
-  for (const id of previous) {
-    if (visibleSet.has(id)) {
-      anchorIndex = result.indexOf(id);
-    } else if (!result.includes(id)) {
-      result.splice(anchorIndex + 1, 0, id);
-      anchorIndex += 1;
-    }
+/**
+ * Move a column within the LOGICAL order (a client-only layout op). The grid emits a semantic move
+ * (dragged id, target id, before/after) and the caller supplies the current full logical order (from
+ * {@code resolveColumnModel(...).allColumns} — all columns incl. hidden); we relocate the dragged id
+ * relative to the target and persist the whole order. Because render order moves pinned columns to the
+ * edges, the grid's rendered order is NOT the logical order — so reorder must be expressed this way,
+ * not as a visible-order array. Hidden columns ride along untouched (so their positions are kept).
+ * A no-op (dragged/target absent, or equal) returns the state unchanged.
+ */
+export function moveColumn(
+  state: GridViewState,
+  logicalOrder: string[],
+  draggedId: string,
+  targetId: string,
+  position: 'before' | 'after'
+): GridViewState {
+  if (draggedId === targetId || !logicalOrder.includes(draggedId) || !logicalOrder.includes(targetId)) {
+    return state;
   }
-  return { ...state, columnOrder: result };
+  const order = logicalOrder.filter((id) => id !== draggedId);
+  const targetIndex = order.indexOf(targetId);
+  order.splice(position === 'after' ? targetIndex + 1 : targetIndex, 0, draggedId);
+  return { ...state, columnOrder: order };
 }
 
 /** Defensively parse a persisted GridViewState from untrusted JSON (the workspace document). */
