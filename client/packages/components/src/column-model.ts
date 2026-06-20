@@ -38,11 +38,20 @@ export interface HeaderCell {
 
 export type HeaderRow = HeaderCell[];
 
+/** A column in the full resolved set (visible + hidden) — drives the column chooser + order normalization. */
+export interface ColumnDescriptor {
+  id: string;
+  title: string;
+  hidden: boolean;
+}
+
 export interface ColumnModel {
   /** Visible leaf columns in resolved order (hidden excluded; the order overlay still records them). */
   leaves: ResolvedLeafColumn[];
   /** Header rows top-to-bottom: one row with no groups, two when any column is grouped. */
   headerRows: HeaderRow[];
+  /** Every resolved column in order, including hidden ones — the chooser list + the full column order. */
+  allColumns: ColumnDescriptor[];
 }
 
 /** Turns `bidSize` → `Bid Size`, `price` → `Price`: column refs/ids carry no title in metadata. */
@@ -121,14 +130,17 @@ export function resolveColumnModel(
   }
 
   const leaves: ResolvedLeafColumn[] = [];
+  const allColumns: ColumnDescriptor[] = [];
   for (const id of ordered) {
+    const cfg = configByRef.get(id);
+    const title = cfg?.title ?? humanizeColumnTitle(id);
+    allColumns.push({ id, title, hidden: hidden.has(id) });
     if (hidden.has(id)) {
       continue;
     }
-    const cfg = configByRef.get(id);
     const leaf: ResolvedLeafColumn = {
       id,
-      title: cfg?.title ?? humanizeColumnTitle(id),
+      title,
       flashOnChange: cfg?.flashOnChange ?? false,
     };
     if (cfg?.format !== undefined) {
@@ -152,7 +164,7 @@ export function resolveColumnModel(
     leaves.push(leaf);
   }
 
-  return { leaves, headerRows: buildHeaderRows(leaves, groupOf, groupTitle) };
+  return { leaves, headerRows: buildHeaderRows(leaves, groupOf, groupTitle), allColumns };
 }
 
 /**

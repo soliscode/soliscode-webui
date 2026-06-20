@@ -10,10 +10,14 @@
  */
 import {
   SolisGrid,
+  hideColumn,
   parseGridViewState,
   reorderColumns,
   resizeColumn,
   resolveColumnModel,
+  showColumn,
+  type ColumnDescriptor,
+  type ColumnModel,
   type GridColumn,
   type GridViewState,
   type HeaderRow,
@@ -98,16 +102,25 @@ export function mountTableView(
     // The live schema is authoritative for which columns exist; resolve the column model against the
     // persisted overlay (order, visibility, widths, alignment, groups) — re-run on a column-layout op.
     const schemaIds = info.schema.map((column) => column.id);
-    const resolveColumns = (): { columns: GridColumn[]; headerRows: HeaderRow[] } => {
-      const resolved = resolveColumnModel(tableConfig, schemaIds, viewState);
-      return { columns: resolved.leaves.map(toGridColumn), headerRows: resolved.headerRows };
+    const resolve = (): ColumnModel => resolveColumnModel(tableConfig, schemaIds, viewState);
+    const view3 = (model: ColumnModel): { columns: GridColumn[]; headerRows: HeaderRow[]; menu: ColumnDescriptor[] } => ({
+      columns: model.leaves.map(toGridColumn),
+      headerRows: model.headerRows,
+      menu: model.allColumns,
+    });
+    // Persist viewState, re-resolve, and rebuild the grid — the shared tail of every column-layout op.
+    const applyLayoutChange = (): void => {
+      host?.setViewState(viewState);
+      const next = view3(resolve());
+      grid?.setColumns(next.columns, next.headerRows, next.menu);
     };
-    const initial = resolveColumns();
+    const initial = view3(resolve());
 
     const firstSort = sort[0];
     grid = new SolisGrid(container, store, {
       columns: initial.columns,
       headerRows: initial.headerRows,
+      columnMenu: initial.menu,
       rowHeight: ROW_HEIGHT_PX,
       overscan: OVERSCAN_ROWS,
       initialSort: firstSort ? { column: firstSort.column, dir: firstSort.dir } : undefined,
@@ -129,9 +142,15 @@ export function mountTableView(
         // Client-only: persist the order, re-resolve the model (so group/hidden/pin invariants hold),
         // and rebuild the grid in the new order. No subscription round-trip.
         viewState = reorderColumns(viewState, orderedIds);
-        host?.setViewState(viewState);
-        const next = resolveColumns();
-        grid?.setColumns(next.columns, next.headerRows);
+        applyLayoutChange();
+      },
+      onColumnVisibilityChange: (column, visible) => {
+        // Client-only hide/show. Hiding normalizes columnOrder to the current full order so the hidden
+        // column keeps its place; showing restores it from that order.
+        viewState = visible
+          ? showColumn(viewState, column)
+          : hideColumn(viewState, column, resolve().allColumns.map((descriptor) => descriptor.id));
+        applyLayoutChange();
       },
     });
   });

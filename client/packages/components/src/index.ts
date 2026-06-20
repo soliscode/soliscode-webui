@@ -20,12 +20,15 @@ export {
   parseGridViewState,
   resizeColumn,
   reorderColumns,
+  hideColumn,
+  showColumn,
   MIN_COLUMN_WIDTH,
 } from './grid-view-state.js';
 export {
   resolveColumnModel,
   humanizeColumnTitle,
   type ColumnModel,
+  type ColumnDescriptor,
   type ResolvedLeafColumn,
   type HeaderCell,
   type HeaderRow,

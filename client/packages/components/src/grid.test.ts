@@ -347,6 +347,38 @@ describe('SolisGrid column reorder', () => {
     container.remove();
   });
 
+  it('setColumns updates the chooser menu list', () => {
+    const container = attachedContainer();
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: cols(),
+      columnMenu: [
+        { id: 'a', title: 'A', hidden: false },
+        { id: 'b', title: 'B', hidden: false },
+        { id: 'c', title: 'C', hidden: false },
+      ],
+      onColumnVisibilityChange: () => undefined,
+    });
+    grid.setColumns(
+      [
+        { id: 'a', title: 'A' },
+        { id: 'c', title: 'C' },
+      ],
+      undefined,
+      [
+        { id: 'a', title: 'A', hidden: false },
+        { id: 'b', title: 'B', hidden: true },
+        { id: 'c', title: 'C', hidden: false },
+      ]
+    );
+    container.querySelector<HTMLElement>('.sc-grid-header')
+      ?.dispatchEvent(new MouseEvent('contextmenu', { clientX: 5, clientY: 5, bubbles: true }));
+    const items = [...document.querySelectorAll('.sc-col-menu-item')].map((i) => i.textContent);
+    expect(items).toEqual(['☑ A', '☐ B', '☑ C']); // B now shows as hidden in the chooser
+    document.querySelector<HTMLElement>('.sc-col-menu')?.remove();
+    grid.destroy();
+    container.remove();
+  });
+
   it('setColumns rebuilds the header in the new order', () => {
     const container = document.createElement('div');
     const grid = new SolisGrid(container, emptySource(), { columns: cols() });
@@ -361,5 +393,91 @@ describe('SolisGrid column reorder', () => {
       'B',
     ]);
     grid.destroy();
+  });
+});
+
+describe('SolisGrid column chooser (hide/show)', () => {
+  function attached(): HTMLElement {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    return container;
+  }
+
+  function openMenu(container: HTMLElement): void {
+    container.querySelector<HTMLElement>('.sc-grid-header')
+      ?.dispatchEvent(new MouseEvent('contextmenu', { clientX: 5, clientY: 5, bubbles: true }));
+  }
+
+  it('opens a checklist on header right-click and toggles a visible column to hidden', () => {
+    const container = attached();
+    const changes: Array<{ id: string; visible: boolean }> = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [
+        { id: 'a', title: 'A' },
+        { id: 'b', title: 'B' },
+      ],
+      columnMenu: [
+        { id: 'a', title: 'A', hidden: false },
+        { id: 'b', title: 'B', hidden: false },
+      ],
+      onColumnVisibilityChange: (id, visible) => changes.push({ id, visible }),
+    });
+    openMenu(container);
+    const itemB = [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item')].find(
+      (i) => i.dataset['col'] === 'b'
+    );
+    itemB?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(changes).toEqual([{ id: 'b', visible: false }]); // visible column → hide
+    expect(document.querySelector('.sc-col-menu')).toBeNull(); // menu closes on select
+    grid.destroy();
+    container.remove();
+  });
+
+  it('toggles a hidden column back to visible', () => {
+    const container = attached();
+    const changes: Array<{ id: string; visible: boolean }> = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [{ id: 'a', title: 'A' }],
+      columnMenu: [
+        { id: 'a', title: 'A', hidden: false },
+        { id: 'b', title: 'B', hidden: true },
+      ],
+      onColumnVisibilityChange: (id, visible) => changes.push({ id, visible }),
+    });
+    openMenu(container);
+    const itemB = [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item')].find(
+      (i) => i.dataset['col'] === 'b'
+    );
+    itemB?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(changes).toEqual([{ id: 'b', visible: true }]); // hidden column → show
+    grid.destroy();
+    container.remove();
+  });
+
+  it('closes the menu on an outside mousedown and removes its listeners on destroy', () => {
+    const container = attached();
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [{ id: 'a', title: 'A' }],
+      columnMenu: [{ id: 'a', title: 'A', hidden: false }],
+      onColumnVisibilityChange: () => undefined,
+    });
+    openMenu(container);
+    expect(document.querySelector('.sc-col-menu')).not.toBeNull();
+    document.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); // outside click
+    expect(document.querySelector('.sc-col-menu')).toBeNull();
+
+    openMenu(container);
+    grid.destroy(); // teardown with the menu open
+    expect(document.querySelector('.sc-col-menu')).toBeNull();
+    container.remove();
+  });
+
+  it('renders no chooser without a columnMenu + callback', () => {
+    const container = attached();
+    const grid = new SolisGrid(container, emptySource(), { columns: [{ id: 'a', title: 'A' }] });
+    openMenu(container);
+    expect(document.querySelector('.sc-col-menu')).toBeNull();
+    grid.destroy();
+    container.remove();
   });
 });
