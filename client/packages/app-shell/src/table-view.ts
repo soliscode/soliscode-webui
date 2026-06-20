@@ -11,10 +11,13 @@
 import {
   SolisGrid,
   parseGridViewState,
+  reorderColumns,
   resizeColumn,
   resolveColumnModel,
   type GridColumn,
   type GridViewState,
+  type HeaderRow,
+  type ResolvedLeafColumn,
   type TableViewConfig,
 } from '@soliscode/components';
 import { PanelStore, type ConnectionClient, type SortSpec } from '@soliscode/connection';
@@ -36,6 +39,18 @@ const EMPTY_TABLE_CONFIG: TableViewConfig = {
   search: false,
   defaultSort: [],
 };
+
+/** Map a resolved leaf column to the grid's column shape (presentation only; data is server-windowed). */
+function toGridColumn(leaf: ResolvedLeafColumn): GridColumn {
+  const column: GridColumn = { id: leaf.id, title: leaf.title, flashOnChange: leaf.flashOnChange };
+  if (leaf.width !== undefined) {
+    column.width = leaf.width;
+  }
+  if (leaf.align !== undefined) {
+    column.align = leaf.align;
+  }
+  return column;
+}
 
 /**
  * Mounts a table view into `container` and returns a disposer. The grid is built once the SUBSCRIBED
@@ -73,34 +88,26 @@ export function mountTableView(
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
   });
+  const tableConfig = view.tableConfig ?? EMPTY_TABLE_CONFIG;
   const offSubscribed = channel.onSubscribed((info) => {
     // Build the grid once, when the schema is known; later SUBSCRIBED echoes (e.g. after a resort)
     // must not rebuild it.
     if (grid) {
       return;
     }
-    // Resolve the column model from the view's config, the live schema (authoritative), and the
-    // persisted overlay: order, visibility, widths, alignment, titles (groups render in a later slice).
-    const model = resolveColumnModel(
-      view.tableConfig ?? EMPTY_TABLE_CONFIG,
-      info.schema.map((column) => column.id),
-      viewState
-    );
-    const columns: GridColumn[] = model.leaves.map((leaf) => {
-      const column: GridColumn = { id: leaf.id, title: leaf.title, flashOnChange: leaf.flashOnChange };
-      if (leaf.width !== undefined) {
-        column.width = leaf.width;
-      }
-      if (leaf.align !== undefined) {
-        column.align = leaf.align;
-      }
-      return column;
-    });
+    // The live schema is authoritative for which columns exist; resolve the column model against the
+    // persisted overlay (order, visibility, widths, alignment, groups) — re-run on a column-layout op.
+    const schemaIds = info.schema.map((column) => column.id);
+    const resolveColumns = (): { columns: GridColumn[]; headerRows: HeaderRow[] } => {
+      const resolved = resolveColumnModel(tableConfig, schemaIds, viewState);
+      return { columns: resolved.leaves.map(toGridColumn), headerRows: resolved.headerRows };
+    };
+    const initial = resolveColumns();
 
     const firstSort = sort[0];
     grid = new SolisGrid(container, store, {
-      columns,
-      headerRows: model.headerRows,
+      columns: initial.columns,
+      headerRows: initial.headerRows,
       rowHeight: ROW_HEIGHT_PX,
       overscan: OVERSCAN_ROWS,
       initialSort: firstSort ? { column: firstSort.column, dir: firstSort.dir } : undefined,
@@ -117,6 +124,14 @@ export function mountTableView(
         // A client-only column-layout op: persist the new width; no subscription round-trip.
         viewState = resizeColumn(viewState, column, width);
         host?.setViewState(viewState);
+      },
+      onColumnReorder: (orderedIds) => {
+        // Client-only: persist the order, re-resolve the model (so group/hidden/pin invariants hold),
+        // and rebuild the grid in the new order. No subscription round-trip.
+        viewState = reorderColumns(viewState, orderedIds);
+        host?.setViewState(viewState);
+        const next = resolveColumns();
+        grid?.setColumns(next.columns, next.headerRows);
       },
     });
   });

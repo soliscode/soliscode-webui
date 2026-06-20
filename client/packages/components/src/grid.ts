@@ -56,6 +56,12 @@ export interface SolisGridOptions {
    * op — no subscription round-trip.
    */
   onColumnResize?: (id: string, width: number) => void;
+  /**
+   * Invoked with the new visible-leaf order (ids) when the user drops a header drag onto another
+   * column. Providing it enables header-drag reorder; the table view persists the order and re-resolves
+   * the column model, then calls {@link SolisGrid.setColumns}. A client-only layout op — no round-trip.
+   */
+  onColumnReorder?: (orderedIds: string[]) => void;
   /** Invoked with a row's key when its row is clicked (e.g. the notification panel's row actions). */
   onRowActivate?: (key: string) => void;
   /** Whether header clicks sort. Default true; false for a source with a fixed order (no indicators). */
@@ -122,6 +128,9 @@ function formatCell(value: FieldVal | undefined): string {
   return value instanceof Uint8Array ? '…' : String(value);
 }
 
+/** Pointer travel (px) before a header mousedown is treated as a reorder drag rather than a sort click. */
+const REORDER_THRESHOLD_PX = 4;
+
 const STYLE_ID = 'sc-grid-styles';
 const STYLES = `
 .sc-grid{display:flex;flex-direction:column;height:100%;font:13px/1.5 system-ui,sans-serif}
@@ -132,6 +141,7 @@ const STYLES = `
 .sc-grid-header .sc-resizable{position:relative}
 .sc-resize-handle{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize;z-index:1}
 .sc-resize-handle:hover{background:rgba(0,0,0,0.12)}
+.sc-grid-header .sc-reorderable{cursor:grab}
 .sc-grid-body{flex:1;overflow:auto;position:relative}
 .sc-grid-spacer{position:relative;width:100%}
 .sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
@@ -171,17 +181,19 @@ interface BoundRow {
 /** A virtualized, imperatively-updated grid over a PanelStore. */
 export class SolisGrid {
   private readonly store: GridRowSource;
-  private readonly columns: GridColumn[];
+  // Mutable so setColumns can swap the column set (reorder/visibility); the elements are the grid's own.
+  private columns: GridColumn[];
   private readonly rowHeight: number;
   private readonly overscan: number;
   private readonly flashDurationMs: number;
   private readonly onViewport?: (first: number, last: number) => void;
   private readonly onSort?: (column: string, dir: 'asc' | 'desc') => void;
   private readonly onColumnResize?: (id: string, width: number) => void;
+  private readonly onColumnReorder?: (orderedIds: string[]) => void;
   private readonly onRowActivate?: (key: string) => void;
   private readonly sortable: boolean;
 
-  private readonly headerEl: HTMLElement;
+  private headerEl: HTMLElement;
   private readonly body: HTMLElement;
   private readonly spacer: HTMLElement;
   private readonly headerCells = new Map<string, HTMLElement>();
@@ -198,6 +210,8 @@ export class SolisGrid {
   // The document-level handlers of the in-flight resize drag, so they're removed on release AND on
   // destroy() (a drag interrupted by teardown must not leak listeners or fire late).
   private activeResize?: { onMove: (event: MouseEvent) => void; onUp: () => void };
+  // The in-flight header-reorder drag (same teardown discipline as activeResize).
+  private activeReorder?: { onMove: (event: MouseEvent) => void; onUp: (event: MouseEvent) => void };
   // Set when a resize drag moves, so the synthetic click the browser fires after the drag (whose
   // target is the header cell, not the handle) is swallowed instead of toggling the sort.
   private suppressSortClick = false;
@@ -212,6 +226,7 @@ export class SolisGrid {
     this.onViewport = options.onViewport;
     this.onSort = options.onSort;
     this.onColumnResize = options.onColumnResize;
+    this.onColumnReorder = options.onColumnReorder;
     this.onRowActivate = options.onRowActivate;
     this.sortable = options.sortable ?? true;
     this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
@@ -278,6 +293,7 @@ export class SolisGrid {
       this.setHeaderLabel(cell, column.title);
       applyCellLayout(cell, column);
       this.wireHeaderCell(cell, column.id);
+      this.addReorderDrag(cell, column.id);
       this.addResizeHandle(cell, column.id);
       header.appendChild(cell);
     }
@@ -340,6 +356,7 @@ export class SolisGrid {
             cell.style.textAlign = column.align;
           }
           this.wireHeaderCell(cell, column.id);
+          this.addReorderDrag(cell, column.id);
           this.addResizeHandle(cell, column.id);
         } else {
           cell.classList.add('sc-group-cell');
@@ -377,6 +394,7 @@ export class SolisGrid {
     handle.className = 'sc-resize-handle';
     handle.addEventListener('mousedown', (event) => {
       event.preventDefault();
+      event.stopPropagation(); // don't let the cell mousedown also start a reorder drag
       this.beginResize(columnId, event.clientX);
     });
     // A click on the handle must not bubble to the header cell (which would toggle the sort).
@@ -384,6 +402,70 @@ export class SolisGrid {
       event.stopPropagation();
     });
     headerCell.appendChild(handle);
+  }
+
+  /** Enable header-drag reorder on a leaf cell (when onColumnReorder is provided). */
+  private addReorderDrag(headerCell: HTMLElement, columnId: string): void {
+    if (!this.onColumnReorder) {
+      return;
+    }
+    headerCell.classList.add('sc-reorderable');
+    headerCell.addEventListener('mousedown', (event) => {
+      this.beginReorder(columnId, event.clientX);
+    });
+  }
+
+  /**
+   * Drag loop for a header reorder: arm on mousedown, treat it as a reorder only once the pointer
+   * actually moves (so a plain click still sorts), and on release emit the new visible order if the
+   * drop landed on a different leaf header cell. The grid does not self-reorder — the table view
+   * re-resolves the column model and calls {@link setColumns}, so group/hidden/pin invariants hold.
+   */
+  private beginReorder(columnId: string, startX: number): void {
+    this.endReorderDrag(); // defensive
+    let moved = false;
+    const onMove = (event: MouseEvent): void => {
+      if (!moved && Math.abs(event.clientX - startX) > REORDER_THRESHOLD_PX) {
+        moved = true;
+        this.suppressSortClick = true; // a real drag → swallow the trailing sort click
+      }
+    };
+    const onUp = (event: MouseEvent): void => {
+      this.endReorderDrag();
+      window.setTimeout(() => {
+        this.suppressSortClick = false;
+      }, 0);
+      if (!moved) {
+        return; // a click, not a drag — let it sort
+      }
+      const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-col]');
+      const targetId = target?.dataset['col'];
+      // Ignore a drop on the same column, on no column, or on ANOTHER grid's header (the released
+      // target must be one of this grid's columns — guards a cross-grid drag).
+      if (targetId === undefined || targetId === columnId || !this.columnIndexById.has(targetId)) {
+        return;
+      }
+      const order = this.columns.map((column) => column.id);
+      const from = order.indexOf(columnId);
+      const targetIndex = order.indexOf(targetId);
+      order.splice(from, 1);
+      // Insert AFTER the target when dragging rightward, BEFORE when dragging leftward — so dropping
+      // onto an adjacent column swaps them (insert-before alone would no-op a rightward adjacent drop).
+      const insertAt = from < targetIndex ? order.indexOf(targetId) + 1 : order.indexOf(targetId);
+      order.splice(insertAt, 0, columnId);
+      this.onColumnReorder?.(order);
+    };
+    this.activeReorder = { onMove, onUp };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }
+
+  private endReorderDrag(): void {
+    if (this.activeReorder) {
+      document.removeEventListener('mousemove', this.activeReorder.onMove);
+      document.removeEventListener('mouseup', this.activeReorder.onUp);
+      this.activeReorder = undefined;
+    }
   }
 
   /** Drag loop for a column resize: live-update the width on move, persist once on release. */
@@ -455,9 +537,46 @@ export class SolisGrid {
   destroy(): void {
     this.unsubscribe();
     this.endResizeDrag(); // a drag interrupted by teardown must not leak document listeners
+    this.endReorderDrag();
     if (this.flashTimer !== undefined) {
       clearTimeout(this.flashTimer);
     }
+  }
+
+  /**
+   * Replace the column set and (optionally) header rows live — used after a reorder/visibility change
+   * re-resolves the column model. Rebuilds the header and re-pools the body rows in the new order; the
+   * sort/viewport state and the store subscription persist.
+   */
+  setColumns(columns: GridColumn[], headerRows?: HeaderRow[]): void {
+    this.endResizeDrag();
+    this.endReorderDrag();
+    this.columns = columns;
+    this.columnIndexById.clear();
+    columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
+
+    this.headerCells.clear();
+    const nextHeader = this.buildHeader(headerRows);
+    this.headerEl.replaceWith(nextHeader);
+    this.headerEl = nextHeader;
+    if (this.sortable) {
+      this.renderSortIndicators();
+    }
+
+    // The body cells differ by column (count/order), so discard every pooled/bound row and rebuild.
+    for (const entry of this.bound.values()) {
+      entry.el.remove();
+    }
+    for (const entry of this.pool) {
+      entry.el.remove();
+    }
+    this.bound.clear();
+    this.pool.length = 0;
+    this.flashed.clear();
+    this.render();
+    // A header-row-count change (flat ↔ grouped) changes the body height, hence the visible range —
+    // re-emit the viewport so the subscription window matches the new layout.
+    this.onScroll();
   }
 
   private toggleSort(column: string): void {

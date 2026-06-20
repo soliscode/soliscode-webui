@@ -241,3 +241,125 @@ describe('SolisGrid column resize', () => {
     expect(resized).toEqual([]); // listeners gone — nothing fires after destroy
   });
 });
+
+describe('SolisGrid column reorder', () => {
+  function cols() {
+    return [
+      { id: 'a', title: 'A' },
+      { id: 'b', title: 'B' },
+      { id: 'c', title: 'C' },
+    ];
+  }
+
+  // The drop is detected from the mouseup's target bubbling to the document listener, so the grid must
+  // be attached to the document for these interaction tests.
+  function attachedContainer(): HTMLElement {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    return container;
+  }
+
+  function drag(container: HTMLElement, fromId: string, toCell: HTMLElement | null): void {
+    container.querySelector<HTMLElement>(`[data-col="${fromId}"]`)
+      ?.dispatchEvent(new MouseEvent('mousedown', { clientX: 10, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 40 })); // real drag (>4px)
+    toCell?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+  }
+
+  it('drops AFTER the target when dragging rightward, BEFORE when dragging leftward', () => {
+    const container = attachedContainer();
+    const orders: string[][] = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: cols(),
+      onColumnReorder: (order) => orders.push(order),
+    });
+    // a (index 0) dragged onto c (index 2) → rightward → a after c.
+    drag(container, 'a', container.querySelector<HTMLElement>('[data-col="c"]'));
+    expect(orders.at(-1)).toEqual(['b', 'c', 'a']);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('swaps a column with its adjacent neighbour (rightward adjacent is not a no-op)', () => {
+    const container = attachedContainer();
+    const orders: string[][] = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: cols(),
+      onColumnReorder: (order) => orders.push(order),
+    });
+    drag(container, 'a', container.querySelector<HTMLElement>('[data-col="b"]')); // a onto its right neighbour b
+    expect(orders).toEqual([['b', 'a', 'c']]); // swapped, not unchanged
+    grid.destroy();
+    container.remove();
+  });
+
+  it('ignores a drop on another grid’s header cell (drop target scoped to this grid)', () => {
+    const containerA = attachedContainer();
+    const containerB = attachedContainer();
+    const orders: string[][] = [];
+    const gridA = new SolisGrid(containerA, emptySource(), {
+      columns: cols(),
+      onColumnReorder: (order) => orders.push(order),
+    });
+    const gridB = new SolisGrid(containerB, emptySource(), { columns: [{ id: 'x', title: 'X' }] });
+
+    // Start a drag in grid A, release over grid B's header cell.
+    drag(containerA, 'a', containerB.querySelector<HTMLElement>('[data-col="x"]'));
+    expect(orders).toEqual([]); // x isn't grid A's column — no reorder
+    gridA.destroy();
+    gridB.destroy();
+    containerA.remove();
+    containerB.remove();
+  });
+
+  it('does not reorder on a plain header click (no drag) — that path sorts', () => {
+    const container = attachedContainer();
+    const orders: string[][] = [];
+    const sorts: string[] = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: cols(),
+      onColumnReorder: (order) => orders.push(order),
+      onSort: (id) => sorts.push(id),
+    });
+    const cellA = container.querySelector<HTMLElement>('[data-col="a"]');
+    cellA?.dispatchEvent(new MouseEvent('mousedown', { clientX: 10, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); // no move
+    cellA?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(orders).toEqual([]); // no reorder
+    expect(sorts).toEqual(['a']); // sorted instead
+    grid.destroy();
+    container.remove();
+  });
+
+  it('ignores a drop on the same column or outside any header cell', () => {
+    const container = attachedContainer();
+    const orders: string[][] = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: cols(),
+      onColumnReorder: (order) => orders.push(order),
+    });
+    const cellA = container.querySelector<HTMLElement>('[data-col="a"]');
+    cellA?.dispatchEvent(new MouseEvent('mousedown', { clientX: 10, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 40 }));
+    cellA?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); // drop on itself
+    expect(orders).toEqual([]);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('setColumns rebuilds the header in the new order', () => {
+    const container = document.createElement('div');
+    const grid = new SolisGrid(container, emptySource(), { columns: cols() });
+    grid.setColumns([
+      { id: 'c', title: 'C' },
+      { id: 'a', title: 'A' },
+      { id: 'b', title: 'B' },
+    ]);
+    expect([...container.querySelectorAll('.sc-grid-header .sc-cell')].map((c) => c.textContent)).toEqual([
+      'C',
+      'A',
+      'B',
+    ]);
+    grid.destroy();
+  });
+});

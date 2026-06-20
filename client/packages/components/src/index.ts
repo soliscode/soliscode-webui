@@ -19,6 +19,7 @@ export {
   type GridViewState,
   parseGridViewState,
   resizeColumn,
+  reorderColumns,
   MIN_COLUMN_WIDTH,
 } from './grid-view-state.js';
 export {
