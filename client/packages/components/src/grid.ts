@@ -85,6 +85,16 @@ export interface SolisGridOptions {
   onRowActivate?: (key: string) => void;
   /** Whether header clicks sort. Default true; false for a source with a fixed order (no indicators). */
   sortable?: boolean;
+  /**
+   * Tree (hierarchical) view: render a depth indent + expander caret in the FIRST column from each
+   * row's synthetic {@code _sc_depth}/{@code _sc_hasChildren} fields (the server flattens the tree; the
+   * client holds none). Pair with {@link expandedKeys} (caret direction) and {@link onToggleExpand}.
+   */
+  hierarchical?: boolean;
+  /** Currently-expanded row keys (tree views) — drives the caret glyph (▾ expanded / ▸ collapsed). */
+  expandedKeys?: string[];
+  /** Invoked when an expander caret is clicked, with the row key and the desired next expanded state. */
+  onToggleExpand?: (rowKey: string, expand: boolean) => void;
 }
 
 export interface ViewportRange {
@@ -147,11 +157,28 @@ function formatCell(value: FieldVal | undefined): string {
   return value instanceof Uint8Array ? '…' : String(value);
 }
 
+/** A row's tree depth (zero-based) and whether it has children, from its synthetic fields. */
+function treeMeta(row: PanelRow): { depth: number; hasChildren: boolean } {
+  const depth = row.fields[DEPTH_FIELD];
+  return {
+    depth: typeof depth === 'number' ? depth : 0,
+    hasChildren: row.fields[HAS_CHILDREN_FIELD] === true,
+  };
+}
+
 /** Pointer travel (px) before a header mousedown is treated as a reorder drag rather than a sort click. */
 const REORDER_THRESHOLD_PX = 4;
 
 /** Effective width for a flex column when the grid switches to fixed-width (pinned) layout. */
 const DEFAULT_COLUMN_WIDTH = 120;
+
+/** Reserved synthetic tree fields a hierarchical view carries per row (mirror the server's
+ *  TreeViewInstance). They are NOT columns — they ride in the row field map to drive the expander. */
+const DEPTH_FIELD = '_sc_depth';
+const HAS_CHILDREN_FIELD = '_sc_hasChildren';
+/** Per-depth indent (px) added to the expander column; the base 8px matches the `.sc-cell` padding. */
+const TREE_INDENT_PX = 14;
+const CELL_PAD_PX = 8;
 
 const STYLE_ID = 'sc-grid-styles';
 const STYLES = `
@@ -182,6 +209,10 @@ const STYLES = `
 .sc-cell.sc-pending{opacity:0.6}
 .sc-cell.sc-rejected{box-shadow:inset 0 0 0 1px #c00}
 .sc-cell-editor{position:absolute;inset:0;width:100%;box-sizing:border-box;border:1px solid #4a90d9;font:inherit;padding:0 8px}
+/* Tree expander: a fixed-width caret keeps leaf labels aligned under their parents' labels. */
+.sc-caret{display:inline-block;width:1.1em;text-align:center;user-select:none;color:#555}
+.sc-caret-toggle{cursor:pointer}
+.sc-tree-label{overflow:hidden;text-overflow:ellipsis}
 `;
 
 function injectStyles(): void {
@@ -222,6 +253,9 @@ export class SolisGrid {
   private readonly onCellEdit?: (rowKey: string, columnId: string, value: string) => void;
   private readonly onRowActivate?: (key: string) => void;
   private readonly sortable: boolean;
+  private readonly hierarchical: boolean;
+  private readonly onToggleExpand?: (rowKey: string, expand: boolean) => void;
+  private expandedKeys: Set<string>;
   private columnMenu: ColumnDescriptor[];
   private columnMenuEl?: HTMLElement;
   private columnMenuCleanup?: () => void;
@@ -275,6 +309,9 @@ export class SolisGrid {
     this.onCellEdit = options.onCellEdit;
     this.onRowActivate = options.onRowActivate;
     this.sortable = options.sortable ?? true;
+    this.hierarchical = options.hierarchical ?? false;
+    this.onToggleExpand = options.onToggleExpand;
+    this.expandedKeys = new Set(options.expandedKeys ?? []);
     this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
     this.computePinLayout();
     if (options.initialSort) {
@@ -297,10 +334,20 @@ export class SolisGrid {
       this.onScroll();
     });
     this.body.addEventListener('click', (event) => {
+      const target = event.target as HTMLElement | null;
+      // An expander caret toggles its row's expansion; it is consumed here so it never falls through to
+      // row activation (even if no toggle handler is wired).
+      const caret = target?.closest<HTMLElement>('.sc-caret-toggle');
+      if (caret) {
+        const rowKey = caret.closest<HTMLElement>('[data-key]')?.dataset['key'];
+        if (rowKey !== undefined) {
+          this.onToggleExpand?.(rowKey, !this.expandedKeys.has(rowKey));
+        }
+        return;
+      }
       if (!this.onRowActivate) {
         return;
       }
-      const target = event.target as HTMLElement | null;
       const key = target?.closest<HTMLElement>('[data-key]')?.dataset['key'];
       if (key !== undefined) {
         this.onRowActivate(key);
@@ -935,6 +982,50 @@ export class SolisGrid {
     this.scheduleFlashClear();
   }
 
+  /**
+   * Paint the expander column for a tree row: a depth indent, a caret (▾ expanded / ▸ collapsed for a
+   * node with children; a blank fixed-width spacer for a leaf, so labels stay aligned), then the value.
+   * The caret glyph follows {@link expandedKeys}; the row data carries no expansion state.
+   */
+  private paintTreeCell(
+    cell: HTMLElement,
+    value: FieldVal | undefined,
+    rowKey: string,
+    depth: number,
+    hasChildren: boolean
+  ): void {
+    cell.textContent = '';
+    cell.style.paddingLeft = `${String(CELL_PAD_PX + depth * TREE_INDENT_PX)}px`;
+    const caret = document.createElement('span');
+    caret.className = 'sc-caret';
+    if (hasChildren) {
+      caret.classList.add('sc-caret-toggle');
+      caret.textContent = this.expandedKeys.has(rowKey) ? '▾' : '▸';
+    }
+    const label = document.createElement('span');
+    label.className = 'sc-tree-label';
+    label.textContent = formatCell(value);
+    cell.append(caret, label);
+  }
+
+  /**
+   * Replace the expanded-key set and repoint the carets of currently-bound rows (the row data is
+   * unchanged — only the glyph flips). Called by the table view right after a toggle, so the caret
+   * responds immediately while the membership delta (children entering/leaving) streams in.
+   */
+  setExpandedKeys(keys: string[]): void {
+    this.expandedKeys = new Set(keys);
+    if (!this.hierarchical) {
+      return;
+    }
+    for (const [rowKey, entry] of this.bound) {
+      const caret = entry.cells[0]?.querySelector<HTMLElement>('.sc-caret-toggle');
+      if (caret) {
+        caret.textContent = this.expandedKeys.has(rowKey) ? '▾' : '▸';
+      }
+    }
+  }
+
   private bindRow(row: PanelRow): BoundRow {
     const entry = this.pool.pop() ?? this.createRow();
     entry.el.style.display = 'flex';
@@ -942,11 +1033,16 @@ export class SolisGrid {
     entry.el.dataset['key'] = row.key;
     entry.rendered = {};
     const states = this.cellStates.get(row.key);
+    const tree = this.hierarchical ? treeMeta(row) : undefined;
     this.columns.forEach((column, i) => {
       const value = row.fields[column.id];
       const cell = entry.cells[i];
       if (cell) {
-        cell.textContent = formatCell(value);
+        if (i === 0 && tree) {
+          this.paintTreeCell(cell, value, row.key, tree.depth, tree.hasChildren);
+        } else {
+          cell.textContent = formatCell(value);
+        }
         // A pooled cell may carry a stale flash/edit state from its previous key — clear on rebind,
         // then re-apply this row's keyed pending/rejected state (it follows the data, not the element).
         cell.classList.remove('sc-flash-up', 'sc-flash-down');
@@ -955,19 +1051,49 @@ export class SolisGrid {
       }
       entry.rendered[column.id] = value;
     });
+    if (tree) {
+      entry.rendered[DEPTH_FIELD] = tree.depth;
+      entry.rendered[HAS_CHILDREN_FIELD] = tree.hasChildren;
+    }
     return entry;
   }
 
   private updateRow(entry: BoundRow, row: PanelRow): void {
     entry.el.style.transform = `translateY(${String(row.index * this.rowHeight)}px)`;
+    // Tree expander column: re-paint when the value OR the depth/hasChildren meta changes (a re-parent
+    // or a leaf gaining children arrives as a field patch, not a column change), preserving the caret.
+    const tree = this.hierarchical ? treeMeta(row) : undefined;
     this.columns.forEach((column, i) => {
       const next = row.fields[column.id];
       const prev = entry.rendered[column.id];
-      if (next === prev) {
-        return;
-      }
       const cell = entry.cells[i];
       if (!cell) {
+        return;
+      }
+      if (i === 0 && tree) {
+        const metaChanged =
+          tree.depth !== entry.rendered[DEPTH_FIELD] ||
+          tree.hasChildren !== entry.rendered[HAS_CHILDREN_FIELD];
+        if (next !== prev || metaChanged) {
+          if (this.activeEditor?.rowKey === row.key && this.activeEditor.columnId === column.id) {
+            this.cancelEdit();
+          }
+          this.paintTreeCell(cell, next, row.key, tree.depth, tree.hasChildren);
+          if (next !== prev) {
+            if (this.cellStates.get(row.key)?.get(column.id)?.kind === 'rejected') {
+              this.setCellState(row.key, column.id, null); // an authoritative DELTA clears a reject mark
+            }
+            if (column.flashOnChange) {
+              this.flashCell(cell, prev, next);
+            }
+          }
+        }
+        entry.rendered[column.id] = next;
+        entry.rendered[DEPTH_FIELD] = tree.depth;
+        entry.rendered[HAS_CHILDREN_FIELD] = tree.hasChildren;
+        return;
+      }
+      if (next === prev) {
         return;
       }
       // An authoritative DELTA on this cell supersedes an in-progress edit. Cancel an editor open on it
@@ -992,6 +1118,16 @@ export class SolisGrid {
       // field that disappears then returns with the same value would short-circuit and stay blank.
       entry.rendered[column.id] = next;
     });
+  }
+
+  /** Flash a cell up/down for a numeric change (shared by the tree expander + plain cell paths). */
+  private flashCell(cell: HTMLElement, prev: FieldVal | undefined, next: FieldVal | undefined): void {
+    const dir = flashDirection(prev, next);
+    if (dir) {
+      cell.classList.remove('sc-flash-up', 'sc-flash-down');
+      cell.classList.add(dir === 'up' ? 'sc-flash-up' : 'sc-flash-down');
+      this.flashed.add(cell);
+    }
   }
 
   private createRow(): BoundRow {
@@ -1048,7 +1184,10 @@ export class SolisGrid {
     }
     const input = document.createElement('input');
     input.className = 'sc-cell-editor';
-    input.value = cell.textContent; // an element's textContent is a string ('' when empty)
+    // Seed from the value only. In a tree expander cell that's the `.sc-tree-label` span (so the caret
+    // glyph + indent are never folded into the edited text); a plain cell's textContent is the value.
+    const label = cell.querySelector<HTMLElement>(':scope > .sc-tree-label');
+    input.value = label ? label.textContent : cell.textContent;
     // Anchor the absolutely-positioned overlay to the cell. A pinned cell is already positioned
     // (position:sticky) so leave it alone; only a static cell needs an explicit relative.
     const previousPosition = cell.style.position;
