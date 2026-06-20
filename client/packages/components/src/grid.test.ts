@@ -1034,20 +1034,27 @@ describe('SolisGrid viewport + recycling', () => {
   }
   const r = (key: string, index: number): PanelRow => ({ key, index, fields: { label: key } });
 
-  it('re-emits the viewport when the row total grows (a small table never scrolls)', () => {
+  it('re-emits the viewport on data change (a small table never scrolls), but not redundantly', () => {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const ranges: [number, number][] = [];
     const ctl = mutableSource([]);
     const grid = new SolisGrid(container, ctl.source, {
       columns: [{ id: 'label', title: 'N' }],
+      overscan: 8,
       onViewport: (first, last) => ranges.push([first, last]),
     });
     // Total 0 at mount ⇒ no viewport emitted (the SUBSCRIBE's initial window stands).
     expect(ranges).toEqual([]);
-    ctl.set([r('a', 0), r('b', 1), r('c', 2), r('d', 3)]); // grow to 4
-    const last = ranges.at(-1);
-    expect(last?.[1]).toBeGreaterThanOrEqual(3); // window now covers the new rows, not stuck at [0,0]
+    ctl.set([r('a', 0), r('b', 1), r('c', 2), r('d', 3)]); // grow to 4 → window covers all rows
+    expect(ranges).toEqual([[0, 3]]);
+    ctl.set([r('a', 0), r('b', 1), r('c', 2), r('d', 3)]); // same total → no redundant emit
+    expect(ranges).toEqual([[0, 3]]);
+    ctl.set([r('a', 0)]); // shrink to 1 → window follows down
+    expect(ranges).toEqual([
+      [0, 3],
+      [0, 0],
+    ]);
     grid.destroy();
     container.remove();
   });

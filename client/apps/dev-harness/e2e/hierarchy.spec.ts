@@ -11,9 +11,16 @@ test('expands and collapses a server-flattened tree view', async ({ page }) => {
   await page.locator('[data-view="view.tree"]').first().click();
   await expect(page.locator('.sc-grid')).toBeVisible();
 
-  // Collapsed: only the two roots are visible (the subtree is excluded server-side).
   const rootA = page.locator('.sc-row[data-key="a"]');
   await expect(rootA).toHaveCount(1, { timeout: 15_000 });
+  // Normalize to collapsed: the expand set autosaves to the workspace, so a prior run (or a retry
+  // against a reused server) may restore `a` already expanded — collapse it before asserting baseline.
+  if ((await page.locator('.sc-row[data-key="a-1"]').count()) > 0) {
+    await rootA.locator('.sc-caret-toggle').click();
+    await expect(page.locator('.sc-row[data-key="a-1"]')).toHaveCount(0, { timeout: 10_000 });
+  }
+
+  // Collapsed: only the two roots are visible (the subtree is excluded server-side).
   await expect(page.locator('.sc-row[data-key="b"]')).toHaveCount(1);
   await expect(page.locator('.sc-row[data-key="a-1"]')).toHaveCount(0);
   await expect(rootA.locator('.sc-caret-toggle')).toHaveText('▸'); // collapsed glyph
@@ -29,9 +36,11 @@ test('expands and collapses a server-flattened tree view', async ({ page }) => {
   await page.locator('.sc-row[data-key="a-1"] .sc-caret-toggle').click();
   await expect(page.locator('.sc-row[data-key="a-1-x"]')).toHaveCount(1, { timeout: 10_000 });
 
-  // Collapse root `a` → the whole subtree leaves; the sibling root remains.
+  // Collapse root `a` → the whole subtree (both children + the grandchild) leaves; the sibling remains.
   await rootA.locator('.sc-caret-toggle').click();
   await expect(page.locator('.sc-row[data-key="a-1"]')).toHaveCount(0, { timeout: 10_000 });
+  await expect(page.locator('.sc-row[data-key="a-2"]')).toHaveCount(0);
   await expect(page.locator('.sc-row[data-key="a-1-x"]')).toHaveCount(0);
   await expect(page.locator('.sc-row[data-key="b"]')).toHaveCount(1);
+  await expect(rootA.locator('.sc-caret-toggle')).toHaveText('▸'); // back to collapsed glyph
 });
