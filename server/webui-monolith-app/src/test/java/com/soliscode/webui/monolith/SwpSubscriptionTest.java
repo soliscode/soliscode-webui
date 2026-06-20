@@ -286,6 +286,89 @@ class SwpSubscriptionTest {
         }
     }
 
+    @Test
+    void userFilterNarrowsMembershipAndUpdateReplacesIt() throws Exception {
+        final int sub = 13;
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO,
+                    Hello.newBuilder().setToken("dev")
+                            .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000), "no WELCOME");
+
+            // A structured user filter (tables.md T8): symbol == SIM00001 → exactly that one row.
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, sub, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TABLE_REF)
+                    .setFilter("{\"all\":[{\"col\":\"symbol\",\"op\":\"eq\",\"values\":[\"SIM00001\"]}]}")
+                    .addSort(SortKey.newBuilder().setColumn("symbol").setDir(SortDir.SORT_DIR_ASC))
+                    .setViewport(Viewport.newBuilder().setFirst(0).setLast(49))
+                    .build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, sub, 5_000), "no SUBSCRIBED");
+            final Delta seed = awaitUpsertDelta(client, sub, 5_000);
+            assertNotNull(seed, "no seed DELTA");
+            assertEquals(Set.of("SIM00001"), upsertKeys(seed), "filter admits only the matching row");
+            assertEquals(1, seed.getTotalRows(), "filtered total");
+
+            // A full-state SUBSCRIBE_UPDATE with a different filter replaces membership (SIM00002).
+            send(session, new SwpFrame(3, MsgType.MSG_TYPE_SUBSCRIBE_UPDATE, sub, 0, SubscribeUpdate.newBuilder()
+                    .setFilter("{\"all\":[{\"col\":\"symbol\",\"op\":\"eq\",\"values\":[\"SIM00002\"]}]}")
+                    .addSort(SortKey.newBuilder().setColumn("symbol").setDir(SortDir.SORT_DIR_ASC))
+                    .build()));
+            final Delta updated = awaitUpsertDelta(client, sub, 5_000);
+            assertNotNull(updated, "no DELTA after filter update");
+            assertTrue(upsertKeys(updated).contains("SIM00002"), "new filter admits SIM00002");
+            assertEquals(1, updated.getTotalRows(), "filtered total after update");
+
+            send(session, new SwpFrame(4, MsgType.MSG_TYPE_UNSUBSCRIBE, sub, 0, Unsubscribe.getDefaultInstance()));
+        } finally {
+            session.close();
+        }
+    }
+
+    @Test
+    void invalidFilterIsRejectedWithInvalidFilterCode() throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO,
+                    Hello.newBuilder().setToken("dev")
+                            .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000), "no WELCOME");
+
+            // Unknown column → INVALID_FILTER.
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, 14, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TABLE_REF)
+                    .setFilter("{\"all\":[{\"col\":\"nope\",\"op\":\"eq\",\"values\":[\"x\"]}]}")
+                    .build()));
+            final SwpFrame badColumn = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 14, 5_000);
+            assertNotNull(badColumn, "no reject for unknown filter column");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_FILTER,
+                    ((SubscribeReject) badColumn.payload()).getCode());
+
+            // Malformed filter JSON → INVALID_FILTER.
+            send(session, new SwpFrame(3, MsgType.MSG_TYPE_SUBSCRIBE, 15, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TABLE_REF).setFilter("not json{").build()));
+            final SwpFrame badJson = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 15, 5_000);
+            assertNotNull(badJson, "no reject for malformed filter JSON");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_FILTER,
+                    ((SubscribeReject) badJson.payload()).getCode());
+
+            // A filter combined with a hierarchy view is rejected (tree+filter is out for the MVP).
+            send(session, new SwpFrame(4, MsgType.MSG_TYPE_SUBSCRIBE, 16, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TREE_TABLE_REF)
+                    .setHierarchy(Hierarchy.newBuilder().setParentKey(MarketDataBackend.TREE_PARENT_COLUMN))
+                    .setFilter("{\"all\":[{\"col\":\"label\",\"op\":\"contains\",\"values\":[\"x\"]}]}")
+                    .build()));
+            final SwpFrame treeFilter = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 16, 5_000);
+            assertNotNull(treeFilter, "no reject for tree+filter");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_FILTER,
+                    ((SubscribeReject) treeFilter.payload()).getCode());
+        } finally {
+            session.close();
+        }
+    }
+
     /** Awaits the first DELTA for {@code subId} that carries at least one upsert. */
     private Delta awaitUpsertDelta(final Client client, final int subId, final long timeoutMs)
             throws InterruptedException {

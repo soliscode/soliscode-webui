@@ -5,6 +5,7 @@ import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
@@ -21,12 +22,14 @@ import org.slf4j.LoggerFactory;
 import com.google.protobuf.ByteString;
 import com.google.protobuf.Message;
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.conflation.ConflationScheduler;
 import com.soliscode.webui.monolith.ResumeBuffer.SentFrame;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
+import com.soliscode.webui.protocol.v1.ColumnType;
 import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.FieldValue;
 import com.soliscode.webui.protocol.v1.MsgType;
@@ -43,7 +46,9 @@ import com.soliscode.webui.protocol.v1.SubscribeUpdate;
 import com.soliscode.webui.protocol.v1.Subscribed;
 import com.soliscode.webui.protocol.v1.ViewportUpdate;
 import com.soliscode.webui.protocol.v1.Welcome;
+import com.soliscode.webui.view.FilterCompileException;
 import com.soliscode.webui.view.RowFilter;
+import com.soliscode.webui.view.RowFilters;
 import com.soliscode.webui.view.SortKey;
 import com.soliscode.webui.view.SubscriptionView;
 import com.soliscode.webui.view.ViewDelta;
@@ -82,6 +87,8 @@ final class ResumableSession {
     private final SwpCodec codec = new SwpCodec();
     private final AtomicLong seq = new AtomicLong(0);
     private final Map<Integer, SubscriptionView> views = new ConcurrentHashMap<>();
+    // Per-subscription column types, so a SUBSCRIBE_UPDATE can recompile its user filter (tables.md T8).
+    private final Map<Integer, Map<String, FieldType>> subFieldTypes = new ConcurrentHashMap<>();
     private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
     private final Object sendLock = new Object();
     private final ResumeBuffer resumeBuffer;
@@ -359,6 +366,21 @@ final class ResumableSession {
                     .build());
             return;
         }
+        // User filter (tables.md T8): a tree view can't filter (MVP), and the filter is compiled +
+        // validated against the schema BEFORE any teardown so a bad filter rejects without disturbing
+        // an existing subscription on this subId (cf. the hierarchy validation above).
+        final Map<String, FieldType> fieldTypes = fieldTypes(handle.schema());
+        if (parentKey != null && !sub.getFilter().isBlank()) {
+            rejectFilter(subId, "filter is not supported with a hierarchy view");
+            return;
+        }
+        final RowFilter filter;
+        try {
+            filter = compileFilter(sub.getFilter(), fieldTypes);
+        } catch (final FilterCompileException e) {
+            rejectFilter(subId, e.getMessage());
+            return;
+        }
         // Rate limit (doc 09): typed reject when the SUBSCRIBE token bucket is empty.
         if (!allowSubscribe()) {
             rejectLimit(subId, "subscribe rate exceeded");
@@ -380,7 +402,7 @@ final class ResumableSession {
         final List<SortKey> sort = mapSort(sub.getSortList());
         final Viewport viewport = mapViewport(sub, limits.maxViewportRows());
         final SubscriptionView view = parentKey == null
-                ? handle.table().createView(RowFilter.all(), sort, viewport, subSink)
+                ? handle.table().createView(filter, sort, viewport, subSink)
                 : handle.table().createTreeView(parentKey, sort,
                         mapExpanded(sub.getHierarchyExpandList()), viewport, subSink);
         send(subId, MsgType.MSG_TYPE_SUBSCRIBED, Subscribed.newBuilder()
@@ -390,6 +412,7 @@ final class ResumableSession {
         final ViewDeltaSink conflationSink = conflation.register(subId);
         subSink.activate(conflationSink);
         views.put(subId, view);
+        subFieldTypes.put(subId, fieldTypes); // remembered so a later SUBSCRIBE_UPDATE recompiles its filter
         conflation.flush(subId);
     }
 
@@ -422,12 +445,26 @@ final class ResumableSession {
 
     void onSubscribeUpdate(final int subId, final SubscribeUpdate update) {
         final SubscriptionView view = views.get(subId);
-        if (view != null) {
-            // SUBSCRIBE_UPDATE is full-state (doc 08 T19): apply sort + the expand set as one atomic
-            // change (a no-op expand for a flat view; a single re-flatten for a tree view) so no
-            // intermediate new-sort/old-expansion window can leak through the conflation timer.
-            view.applyUpdate(mapSort(update.getSortList()), mapExpanded(update.getHierarchyExpandList()));
+        if (view == null) {
+            return;
         }
+        if (!view.filtersSupported() && !update.getFilter().isBlank()) {
+            rejectFilter(subId, "filter is not supported on this view");
+            return;
+        }
+        // A bad filter rejects the UPDATE (INVALID_FILTER) and leaves the live view/filter untouched;
+        // the client treats a post-SUBSCRIBED reject as non-terminal and reverts (handled client-side).
+        final RowFilter filter;
+        try {
+            filter = compileFilter(update.getFilter(), subFieldTypes.getOrDefault(subId, Map.of()));
+        } catch (final FilterCompileException e) {
+            rejectFilter(subId, e.getMessage());
+            return;
+        }
+        // SUBSCRIBE_UPDATE is full-state (doc 08 T19): apply sort + filter + the expand set as one atomic
+        // change (each view applies its relevant pair) so no intermediate window leaks via the conflation
+        // timer.
+        view.applyUpdate(mapSort(update.getSortList()), filter, mapExpanded(update.getHierarchyExpandList()));
     }
 
     void onUnsubscribe(final int subId) {
@@ -440,7 +477,46 @@ final class ResumableSession {
             view.close();
         }
         conflation.deregister(subId);
+        subFieldTypes.remove(subId);
         lastTotal.remove(subId);
+    }
+
+    /** Typed reject for an unparseable/invalid user filter (tables.md T8; doc 08 §SUBSCRIBE_REJECT). */
+    private void rejectFilter(final int subId, final String message) {
+        send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+                .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_FILTER)
+                .setMessage("invalid filter: " + message)
+                .build());
+    }
+
+    /**
+     * Compiles the wire filter string into a membership {@link RowFilter} (blank ⇒ admit all). The
+     * Phase-3 entitlement predicate (doc 09) composes here as {@code entitlement && userFilter}; the MVP
+     * entitlement is a pass-through, so the user filter is the membership filter.
+     */
+    private static RowFilter compileFilter(final String json, final Map<String, FieldType> fieldTypes) {
+        return RowFilters.compile(FilterCodec.parse(json), fieldTypes);
+    }
+
+    private static Map<String, FieldType> fieldTypes(final List<ColumnSchema> schema) {
+        final Map<String, FieldType> types = new HashMap<>(schema.size() * 2);
+        for (final ColumnSchema column : schema) {
+            types.put(column.getId(), fieldType(column.getType()));
+        }
+        return types;
+    }
+
+    private static FieldType fieldType(final ColumnType type) {
+        return switch (type) {
+            case COLUMN_TYPE_STRING -> FieldType.STRING;
+            case COLUMN_TYPE_INT64 -> FieldType.INT64;
+            case COLUMN_TYPE_FLOAT64 -> FieldType.FLOAT64;
+            case COLUMN_TYPE_DECIMAL -> FieldType.DECIMAL;
+            case COLUMN_TYPE_BOOL -> FieldType.BOOL;
+            case COLUMN_TYPE_TIMESTAMP -> FieldType.TIMESTAMP;
+            case COLUMN_TYPE_ENUM -> FieldType.ENUM;
+            default -> FieldType.BYTES;
+        };
     }
 
     private static boolean isColumn(final List<ColumnSchema> schema, final String columnId) {

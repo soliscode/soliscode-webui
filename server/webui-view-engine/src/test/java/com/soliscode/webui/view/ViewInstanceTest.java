@@ -2,6 +2,7 @@ package com.soliscode.webui.view;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
@@ -76,6 +77,22 @@ class ViewInstanceTest {
         table.apply(new RecordDelta.Patch(k("k1"), FieldMap.builder().int64("a", 0).build()));
         assertEquals(0, model.total(), "patch below threshold evicts");
         assertTrue(model.keys().isEmpty());
+    }
+
+    @Test
+    void applyUpdateSetsSortAndFilterAtomically() {
+        final ViewInstance view = table.createView(RowFilter.all(),
+                List.of(SortKey.asc("a")), Viewport.of(0, 10), model);
+        upsert(table, "k1", row(1, "x"));
+        upsert(table, "k2", row(2, "y"));
+        upsert(table, "k3", row(3, "x"));
+        assertEquals(List.of(k("k1"), k("k2"), k("k3")), model.keys());
+        assertTrue(view.filtersSupported());
+        // A full-state SUBSCRIBE_UPDATE: switch to desc(a) AND keep only b == "x", in one rebuild.
+        final RowFilter onlyX = (key, r) -> "x".equals(r.getString("b"));
+        view.applyUpdate(List.of(SortKey.desc("a")), onlyX, Set.of());
+        assertEquals(List.of(k("k3"), k("k1")), model.keys());
+        assertEquals(2, model.total());
     }
 
     @Test

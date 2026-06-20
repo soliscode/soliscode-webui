@@ -115,7 +115,8 @@ class TreeViewInstanceTest {
         seedForest();
         assertEquals(List.of(k("r1"), k("r2")), model.keys());
         // A full-state SUBSCRIBE_UPDATE applied atomically: switch to name DESC AND expand r1 + c1.
-        view.applyUpdate(List.of(SortKey.desc("name")), Set.of(k("r1"), k("c1")));
+        // (A tree view ignores the filter argument — tree+filter is rejected at SUBSCRIBE.)
+        view.applyUpdate(List.of(SortKey.desc("name")), RowFilter.all(), Set.of(k("r1"), k("c1")));
         // roots desc (r2, r1); r1's children desc (c2, c1); c1 expanded → g1.
         assertEquals(List.of(k("r2"), k("r1"), k("c2"), k("c1"), k("g1")), model.keys());
         assertEquals(5, model.total());
