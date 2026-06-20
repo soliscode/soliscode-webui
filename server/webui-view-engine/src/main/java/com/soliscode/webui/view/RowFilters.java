@@ -1,0 +1,233 @@
+package com.soliscode.webui.view;
+
+import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.Objects;
+import java.util.Set;
+import java.util.function.BiFunction;
+import java.util.function.Function;
+import java.util.function.IntPredicate;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.FieldType;
+import com.soliscode.webui.view.FilterSpec.Clause;
+import com.soliscode.webui.view.FilterSpec.Op;
+
+/**
+ * Compiles a structured {@link FilterSpec} into a typed {@link RowFilter} validated against a table
+ * schema (tables.md T8). Each clause becomes a per-column predicate over the value's canonical carrier
+ * (a {@link BigDecimal} for a decimal column, {@code Long} epoch-micros for a timestamp, …) so compares
+ * are exact — no expression parsing or evaluation runs on the row path. The clauses are ANDed.
+ *
+ * <p>Validation is fail-closed for the client: an unknown column, an operator that doesn't apply to the
+ * column type, an unparseable value, or a cap exceeded throws {@link FilterCompileException} (→
+ * {@code SUBSCRIBE_REJECT {INVALID_FILTER}}). At evaluation time a row missing the column fails the
+ * clause (excluded) rather than being treated as a zero/empty default.
+ */
+public final class RowFilters {
+
+    /** Max clauses in one filter (a per-column UI can't realistically exceed this). */
+    static final int MAX_CLAUSES = 64;
+    /** Max values in a single {@code IN} clause. */
+    static final int MAX_IN_VALUES = 256;
+    /** Max characters in a single clause value. */
+    static final int MAX_VALUE_LENGTH = 1024;
+
+    private RowFilters() {
+    }
+
+    /** Compiles {@code spec} against {@code schema} (column id → type); an empty spec admits all rows. */
+    public static RowFilter compile(final FilterSpec spec, final Map<String, FieldType> schema) {
+        Objects.requireNonNull(spec, "spec");
+        Objects.requireNonNull(schema, "schema");
+        final List<Clause> clauses = spec.clauses();
+        if (clauses.isEmpty()) {
+            return RowFilter.all();
+        }
+        if (clauses.size() > MAX_CLAUSES) {
+            throw new FilterCompileException(
+                    "too many filter clauses: " + clauses.size() + " (max " + MAX_CLAUSES + ")");
+        }
+        final List<RowFilter> predicates = new ArrayList<>(clauses.size());
+        for (final Clause clause : clauses) {
+            predicates.add(clausePredicate(clause, schema));
+        }
+        return (key, row) -> {
+            for (final RowFilter predicate : predicates) {
+                if (!predicate.test(key, row)) {
+                    return false;
+                }
+            }
+            return true;
+        };
+    }
+
+    private static RowFilter clausePredicate(final Clause clause, final Map<String, FieldType> schema) {
+        final String column = clause.column();
+        final FieldType type = schema.get(column);
+        if (type == null) {
+            throw new FilterCompileException("unknown filter column: " + column);
+        }
+        final Op op = clause.op();
+        final List<String> values = clause.values();
+        validateArity(column, op, values);
+        return switch (type) {
+            case STRING, ENUM -> textClause(column, op, values);
+            case INT64, TIMESTAMP -> comparableClause(column, op, values, FieldMap::getLong, RowFilters::parseLong);
+            case FLOAT64 -> comparableClause(column, op, values, FieldMap::getDouble, RowFilters::parseDouble);
+            case DECIMAL -> comparableClause(column, op, values, FieldMap::getDecimal, RowFilters::parseDecimal);
+            case BOOL -> boolClause(column, op, values);
+            case BYTES -> throw new FilterCompileException("filter not supported on a bytes column: " + column);
+        };
+    }
+
+    private static void validateArity(final String column, final Op op, final List<String> values) {
+        if (values.isEmpty()) {
+            throw new FilterCompileException("filter clause requires a value: " + column);
+        }
+        for (final String value : values) {
+            if (value.length() > MAX_VALUE_LENGTH) {
+                throw new FilterCompileException("filter value too long for column: " + column);
+            }
+        }
+        if (op == Op.IN) {
+            if (values.size() > MAX_IN_VALUES) {
+                throw new FilterCompileException(
+                        "too many IN values for column: " + column + " (max " + MAX_IN_VALUES + ")");
+            }
+        } else if (values.size() != 1) {
+            throw new FilterCompileException("operator " + op + " takes exactly one value: " + column);
+        }
+    }
+
+    private static RowFilter textClause(final String column, final Op op, final List<String> values) {
+        switch (op) {
+            case CONTAINS -> {
+                final String needle = values.get(0);
+                return (key, row) -> {
+                    final String value = row.getString(column);
+                    return value != null && value.contains(needle);
+                };
+            }
+            case EQ -> {
+                final String target = values.get(0);
+                return (key, row) -> target.equals(row.getString(column));
+            }
+            case NEQ -> {
+                final String target = values.get(0);
+                return (key, row) -> {
+                    final String value = row.getString(column);
+                    return value != null && !value.equals(target);
+                };
+            }
+            case IN -> {
+                final Set<String> allowed = Set.copyOf(values);
+                return (key, row) -> {
+                    final String value = row.getString(column);
+                    return value != null && allowed.contains(value);
+                };
+            }
+            default -> throw new FilterCompileException(
+                    "operator " + op + " is not valid for a text column: " + column);
+        }
+    }
+
+    private static RowFilter boolClause(final String column, final Op op, final List<String> values) {
+        final boolean target = parseBool(values.get(0));
+        return switch (op) {
+            case EQ -> (key, row) -> {
+                final Boolean value = row.getBool(column);
+                return value != null && value == target;
+            };
+            case NEQ -> (key, row) -> {
+                final Boolean value = row.getBool(column);
+                return value != null && value != target;
+            };
+            default -> throw new FilterCompileException(
+                    "operator " + op + " is not valid for a boolean column: " + column);
+        };
+    }
+
+    private static <T extends Comparable<T>> RowFilter comparableClause(final String column, final Op op,
+            final List<String> values, final BiFunction<FieldMap, String, T> extract, final Function<String, T> parse) {
+        if (op == Op.CONTAINS) {
+            throw new FilterCompileException("operator CONTAINS is not valid for column: " + column);
+        }
+        if (op == Op.IN) {
+            final List<T> allowed = values.stream().map(parse).toList();
+            return (key, row) -> {
+                final T value = extract.apply(row, column);
+                if (value == null) {
+                    return false;
+                }
+                for (final T candidate : allowed) {
+                    if (value.compareTo(candidate) == 0) {
+                        return true;
+                    }
+                }
+                return false;
+            };
+        }
+        final T target = parse.apply(values.get(0));
+        final IntPredicate accept = comparison(op);
+        return (key, row) -> {
+            final T value = extract.apply(row, column);
+            return value != null && accept.test(value.compareTo(target));
+        };
+    }
+
+    /** Maps an operator to a test on a {@link Comparable#compareTo} sign (compiled once, not per row). */
+    private static IntPredicate comparison(final Op op) {
+        return switch (op) {
+            case EQ -> sign -> sign == 0;
+            case NEQ -> sign -> sign != 0;
+            case LT -> sign -> sign < 0;
+            case LTE -> sign -> sign <= 0;
+            case GT -> sign -> sign > 0;
+            case GTE -> sign -> sign >= 0;
+            default -> throw new FilterCompileException("operator " + op + " is not a comparison");
+        };
+    }
+
+    private static Long parseLong(final String value) {
+        try {
+            return Long.valueOf(value.trim());
+        } catch (final NumberFormatException e) {
+            throw new FilterCompileException("not an integer: " + value);
+        }
+    }
+
+    private static Double parseDouble(final String value) {
+        final double parsed;
+        try {
+            parsed = Double.parseDouble(value.trim());
+        } catch (final NumberFormatException e) {
+            throw new FilterCompileException("not a number: " + value);
+        }
+        if (!Double.isFinite(parsed)) {
+            throw new FilterCompileException("not a finite number: " + value);
+        }
+        return parsed;
+    }
+
+    private static BigDecimal parseDecimal(final String value) {
+        try {
+            return new BigDecimal(value.trim());
+        } catch (final NumberFormatException e) {
+            throw new FilterCompileException("not a decimal: " + value);
+        }
+    }
+
+    private static boolean parseBool(final String value) {
+        final String trimmed = value.trim();
+        if ("true".equalsIgnoreCase(trimmed)) {
+            return true;
+        }
+        if ("false".equalsIgnoreCase(trimmed)) {
+            return false;
+        }
+        throw new FilterCompileException("not a boolean: " + value);
+    }
+}

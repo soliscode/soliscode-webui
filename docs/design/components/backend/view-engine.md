@@ -72,9 +72,14 @@ preserving single-writer.
 
 Per client subscription, pinned to its table's shard set:
 
-1. **Membership** — the client filter (CEL, capped) evaluated per record; membership set is a
-   key set with a generation stamp. The Phase 3 `EntitlementFilter` SPI hook (doc 09) sits in
-   this stage; MVP installs a pass-through.
+1. **Membership** — the client filter evaluated per record; membership set is a key set with a
+   generation stamp. The user filter (tables.md T8) is a **structured `FilterSpec`** (an AND of
+   per-column clauses) compiled by `RowFilters.compile` to a typed `RowFilter` (BigDecimal/long-micros/
+   string-set compares) and validated against the table schema — not a free-form expression, so no
+   parsing/eval runs on the row path (CEL stays for trusted virtual-table metadata only). Capped
+   (clause/value/IN-set limits); an invalid spec is a client error → `SUBSCRIBE_REJECT {INVALID_FILTER}`.
+   The Phase 3 `EntitlementFilter` SPI hook (doc 09) sits in this stage (evaluated as
+   `entitlement && userFilter`); MVP installs a pass-through.
 2. **Order** — an **order-statistic tree** (weight-augmented balanced BST) over
    `(sortKeyTuple, recordKey)` with typed multi-column comparators. The tree maps key → rank and
    rank → key in O(log n), giving stable row indices under churn. Trees are **shared per
