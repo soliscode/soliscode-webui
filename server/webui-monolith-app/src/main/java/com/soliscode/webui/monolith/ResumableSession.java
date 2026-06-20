@@ -423,10 +423,10 @@ final class ResumableSession {
     void onSubscribeUpdate(final int subId, final SubscribeUpdate update) {
         final SubscriptionView view = views.get(subId);
         if (view != null) {
-            // SUBSCRIBE_UPDATE is full-state (doc 08 T19): apply sort and the expand set together. The
-            // expand set is a no-op for a flat view; for a tree view it re-flattens the membership.
-            view.updateSort(mapSort(update.getSortList()));
-            view.updateExpanded(mapExpanded(update.getHierarchyExpandList()));
+            // SUBSCRIBE_UPDATE is full-state (doc 08 T19): apply sort + the expand set as one atomic
+            // change (a no-op expand for a flat view; a single re-flatten for a tree view) so no
+            // intermediate new-sort/old-expansion window can leak through the conflation timer.
+            view.applyUpdate(mapSort(update.getSortList()), mapExpanded(update.getHierarchyExpandList()));
         }
     }
 

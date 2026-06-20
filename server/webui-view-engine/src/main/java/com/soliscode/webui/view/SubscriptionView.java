@@ -39,6 +39,18 @@ public abstract class SubscriptionView implements AutoCloseable {
         // flat views have no hierarchy
     }
 
+    /**
+     * Applies a full-state SUBSCRIBE_UPDATE (doc 08 T19) — the sort and the expand set together — as one
+     * atomic change emitting a single window diff. The default applies them sequentially, which is
+     * correct for a flat view (its expand set is a no-op, so {@link #updateSort} is the only emit);
+     * {@link TreeViewInstance} overrides it to re-flatten once under its monitor so the conflation timer
+     * can never observe a new-sort / old-expansion intermediate window.
+     */
+    public void applyUpdate(final List<SortKey> sort, final Set<RecordKey> expanded) {
+        updateSort(sort);
+        updateExpanded(expanded);
+    }
+
     @Override
     public abstract void close();
 }
