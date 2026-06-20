@@ -20,14 +20,14 @@ import {
   type ToastNotifier,
 } from '@soliscode/components';
 import { CommandTracker, type ConnectionClient } from '@soliscode/connection';
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
 import { MenuBar, ViewCatalog } from './chrome.js';
 import { mountFormView } from './form-view.js';
 import { interpret, viewCatalog, type AppModel, type ViewModel } from './interpreter.js';
 import { mountNotificationPanel } from './notification-view.js';
 import { createPanelHost, type PanelHost } from './panel-host.js';
-import { mountTableView } from './table-view.js';
+import { mountTableView, type TableEditingServices } from './table-view.js';
 import { parseWorkspace, serializeWorkspace } from './workspace-document.js';
 
 /** The builtin notification panel view id (notification-center.md); not part of metadata. */
@@ -58,10 +58,11 @@ function mountView(
   connection: ConnectionClient,
   tracker: CommandTracker | null,
   command: CommandDefinition | undefined,
-  host: PanelHost
+  host: PanelHost,
+  editing: TableEditingServices
 ): () => void {
   if (view.panelType === 'table') {
-    return mountTableView(container, view, connection, host);
+    return mountTableView(container, view, connection, host, editing);
   }
   if (view.panelType === 'form') {
     if (command && tracker) {
@@ -235,6 +236,20 @@ export function AppShell({
     });
   }, []);
 
+  // Server-side services an editable table needs, as accessors (not captured objects) so a tracker or
+  // catalog swap (connection change / live metadata update) can't go stale. Reject/timeout surface in
+  // the notification panel via the center's client raise.
+  const editingServices = useMemo<TableEditingServices>(
+    () => ({
+      getCommand: (id) => model.commands.get(id),
+      getTracker: () => trackerRef.current,
+      raiseNotification: (notification) => {
+        notificationRef.current?.center.raise(notification);
+      },
+    }),
+    [model]
+  );
+
   const openWith = useCallback(
     (controller: LayoutController, viewId: string): void => {
       if (viewId === NOTIFICATIONS_VIEW_ID) {
@@ -261,11 +276,12 @@ export function AppShell({
             connection,
             trackerRef.current,
             model.commands.get(view.command ?? ''),
-            createPanelHost(viewId, viewStateRef.current, scheduleSave)
+            createPanelHost(viewId, viewStateRef.current, scheduleSave),
+            editingServices
           ),
       });
     },
-    [model, connection, mountNotifications, scheduleSave]
+    [model, connection, mountNotifications, scheduleSave, editingServices]
   );
 
   // Rebuilds a restored panel's content from its persisted content id (= a view id), reusing the same
@@ -285,11 +301,12 @@ export function AppShell({
               connection,
               trackerRef.current,
               model.commands.get(view.command ?? ''),
-              createPanelHost(panelId, viewStateRef.current, scheduleSave)
+              createPanelHost(panelId, viewStateRef.current, scheduleSave),
+              editingServices
             )
         : undefined;
     },
-    [model, connection, mountNotifications, scheduleSave]
+    [model, connection, mountNotifications, scheduleSave, editingServices]
   );
 
   const handleLayoutReady = useCallback(

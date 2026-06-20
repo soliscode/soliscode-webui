@@ -34,6 +34,12 @@ export {
   type HeaderRow,
 } from './column-model.js';
 export {
+  preflightEditBinding,
+  buildEditParams,
+  type EditPreflight,
+  type EditParams,
+} from './edit-binding.js';
+export {
   createNotificationRowSource,
   NOTIFICATION_COLUMNS,
   type NotificationRowSource,

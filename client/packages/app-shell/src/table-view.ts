@@ -10,24 +10,39 @@
  */
 import {
   SolisGrid,
+  buildEditParams,
   hideColumn,
   moveColumn,
   parseGridViewState,
+  preflightEditBinding,
   resizeColumn,
   resolveColumnModel,
   showColumn,
+  type ClientNotification,
   type ColumnDescriptor,
   type ColumnModel,
+  type CommandDefinition,
   type GridColumn,
   type GridViewState,
   type HeaderRow,
   type ResolvedLeafColumn,
   type TableViewConfig,
 } from '@soliscode/components';
-import { PanelStore, type ConnectionClient, type SortSpec } from '@soliscode/connection';
+import { PanelStore, type CommandTracker, type ConnectionClient, type SortSpec } from '@soliscode/connection';
 
 import type { ViewModel } from './interpreter.js';
 import type { PanelHost } from './panel-host.js';
+
+/**
+ * Server-side services the editable table needs, supplied by the shell as accessors (not captured
+ * objects) so a tracker/catalog swap can't go stale (Codex review): the command catalog, the window's
+ * command tracker, and the client notification raiser (reject/timeout surface in the notification panel).
+ */
+export interface TableEditingServices {
+  getCommand(id: string): CommandDefinition | undefined;
+  getTracker(): CommandTracker | null;
+  raiseNotification(notification: ClientNotification): void;
+}
 
 const INITIAL_VIEWPORT_ROWS = 50;
 const STREAM_CADENCE_MS = 100;
@@ -68,7 +83,8 @@ export function mountTableView(
   container: HTMLElement,
   view: ViewModel,
   connection: ConnectionClient,
-  host?: PanelHost
+  host?: PanelHost,
+  editing?: TableEditingServices
 ): () => void {
   if (!view.table) {
     container.textContent = `View "${view.id}" is a table view with no bound table.`;
@@ -96,6 +112,129 @@ export function mountTableView(
     store.applyDelta(delta);
   });
   const tableConfig = view.tableConfig ?? EMPTY_TABLE_CONFIG;
+
+  // ── Editing (server-authoritative) ──────────────────────────────────────────────────────────────
+  // Preflight each binding against the command catalog: only a valid binding makes its column editable;
+  // a misconfigured one is logged and the column stays read-only (never submit an incomplete command).
+  const bindingByColumn = new Map(tableConfig.editable.map((bind) => [bind.column, bind]));
+  const editableIds = new Set<string>();
+  if (editing) {
+    for (const bind of tableConfig.editable) {
+      const pre = preflightEditBinding(bind, editing.getCommand(bind.command));
+      if (pre.editable) {
+        editableIds.add(bind.column);
+      } else {
+        console.warn(`[table-view] ${pre.error ?? 'invalid edit binding'}`);
+      }
+    }
+  }
+  // A table-view-local edit status region (the PanelHost has no status API yet); an absolute overlay
+  // shown only on an edit error. Restored on dispose.
+  const previousContainerPosition = container.style.position;
+  container.style.position = 'relative';
+  const statusEl = document.createElement('div');
+  statusEl.className = 'sc-table-status';
+  statusEl.setAttribute('role', 'status');
+  Object.assign(statusEl.style, {
+    position: 'absolute',
+    left: '0',
+    right: '0',
+    bottom: '0',
+    display: 'none',
+    padding: '2px 8px',
+    background: '#fde8e8',
+    color: '#900',
+    font: '12px system-ui, sans-serif',
+    zIndex: '5',
+  });
+  container.appendChild(statusEl);
+  const setStatus = (message: string): void => {
+    statusEl.textContent = message;
+    statusEl.style.display = message === '' ? 'none' : 'block';
+  };
+
+  // Marked cells (pending/rejected) tracked so they can be pruned when their row leaves the window —
+  // bounds the grid's keyed state without breaking within-window recycle (the row stays in the store).
+  const markedCells = new Map<string, Set<string>>();
+  const markCell = (
+    rowKey: string,
+    columnId: string,
+    state: 'pending' | 'rejected' | null,
+    message?: string
+  ): void => {
+    grid?.setCellState(rowKey, columnId, state, message);
+    if (state === null) {
+      const columns = markedCells.get(rowKey);
+      columns?.delete(columnId);
+      if (columns && columns.size === 0) {
+        markedCells.delete(rowKey);
+      }
+    } else {
+      let columns = markedCells.get(rowKey);
+      if (!columns) {
+        columns = new Set();
+        markedCells.set(rowKey, columns);
+      }
+      columns.add(columnId);
+    }
+  };
+
+  const handleEdit = (rowKey: string, columnId: string, value: string): void => {
+    const bind = bindingByColumn.get(columnId);
+    const command = bind ? editing?.getCommand(bind.command) : undefined;
+    if (!bind || !command || !editing) {
+      return;
+    }
+    const row = store.rows().find((candidate) => candidate.key === rowKey);
+    if (!row) {
+      return;
+    }
+    const built = buildEditParams(bind, command, value, row.fields);
+    if (!built.ok) {
+      markCell(rowKey, columnId, 'rejected', built.message); // client-side block — no submit
+      setStatus(built.message);
+      return;
+    }
+    const tracker = editing.getTracker();
+    if (!tracker) {
+      return;
+    }
+    setStatus('');
+    markCell(rowKey, columnId, 'pending'); // sent/acked stay pending; no optimistic value
+    const handle = tracker.submit(command.id, built.params, { timeoutMs: command.timeoutMs });
+    handle.onChange((state) => {
+      if (state.phase === 'result') {
+        markCell(rowKey, columnId, null); // the authoritative value arrives as a DELTA
+      } else if (state.phase === 'reject') {
+        const fieldError = state.fieldErrors.find((error) => error.field === bind.valueParam);
+        const message = fieldError?.message ?? state.message;
+        markCell(rowKey, columnId, 'rejected', message);
+        setStatus(message);
+        editing.raiseNotification({ severity: 'error', title: `Edit rejected: ${columnId}`, body: message });
+      } else if (state.phase === 'timeout') {
+        const message = command.unknownOutcomeGuidance ?? 'The edit timed out — its outcome is unknown.';
+        markCell(rowKey, columnId, 'rejected', message);
+        setStatus(message);
+        editing.raiseNotification({ severity: 'warning', title: `Edit timed out: ${columnId}`, body: message });
+      }
+    });
+  };
+
+  // Prune marked cells whose row left the store window (a no-op within-window recycle keeps the row).
+  const offPrune = store.onChange(() => {
+    if (markedCells.size === 0) {
+      return;
+    }
+    const present = new Set(store.rows().map((candidate) => candidate.key));
+    for (const [rowKey, columns] of [...markedCells]) {
+      if (!present.has(rowKey)) {
+        for (const columnId of [...columns]) {
+          markCell(rowKey, columnId, null);
+        }
+      }
+    }
+  });
+
   const offSubscribed = channel.onSubscribed((info) => {
     // Build the grid once, when the schema is known; later SUBSCRIBED echoes (e.g. after a resort)
     // must not rebuild it.
@@ -107,7 +246,13 @@ export function mountTableView(
     const schemaIds = info.schema.map((column) => column.id);
     const resolve = (): ColumnModel => resolveColumnModel(tableConfig, schemaIds, viewState);
     const view3 = (model: ColumnModel): { columns: GridColumn[]; headerRows: HeaderRow[]; menu: ColumnDescriptor[] } => ({
-      columns: model.leaves.map(toGridColumn),
+      columns: model.leaves.map((leaf) => {
+        const column = toGridColumn(leaf);
+        if (editableIds.has(leaf.id)) {
+          column.editable = true; // a preflighted binding made this column editable
+        }
+        return column;
+      }),
       headerRows: model.headerRows,
       menu: model.allColumns,
     });
@@ -127,6 +272,7 @@ export function mountTableView(
       rowHeight: ROW_HEIGHT_PX,
       overscan: OVERSCAN_ROWS,
       initialSort: firstSort ? { column: firstSort.column, dir: firstSort.dir } : undefined,
+      onCellEdit: editing ? handleEdit : undefined,
       onViewport: (first, last) => {
         channel.setViewport(first, last);
       },
@@ -166,7 +312,10 @@ export function mountTableView(
     offDelta();
     offSubscribed();
     offReject();
+    offPrune();
     channel.unsubscribe();
     grid?.destroy();
+    statusEl.remove();
+    container.style.position = previousContainerPosition;
   };
 }
