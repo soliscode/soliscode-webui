@@ -151,6 +151,38 @@ class RowFiltersTest {
     }
 
     @Test
+    void malformedCarrierFailsClosedWithoutThrowing() {
+        final FieldMap wrong = FieldMap.builder()
+                .int64("symbol", 5L) // a STRING column holding a Long
+                .string("qty", "100") // an INT64 column holding a String
+                .string("active", "true") // a BOOL column holding a String
+                .build();
+        assertFalse(test(compile(clause("symbol", Op.EQ, "5")), wrong));
+        assertFalse(test(compile(clause("symbol", Op.CONTAINS, "5")), wrong));
+        assertFalse(test(compile(clause("qty", Op.GT, "1")), wrong));
+        assertFalse(test(compile(clause("active", Op.EQ, "true")), wrong));
+    }
+
+    @Test
+    void nanFloatRowIsExcludedFromComparisons() {
+        final FieldMap nan = FieldMap.builder().float64("ratio", Double.NaN).build();
+        assertFalse(test(compile(clause("ratio", Op.GT, "0")), nan));
+        assertFalse(test(compile(clause("ratio", Op.LT, "0")), nan));
+        assertFalse(test(compile(clause("ratio", Op.EQ, "0")), nan));
+    }
+
+    @Test
+    void exactMaximaAreAccepted() {
+        final List<String> maxIn = IntStream.range(0, RowFilters.MAX_IN_VALUES)
+                .mapToObj(Integer::toString).collect(Collectors.toList());
+        RowFilters.compile(spec(new Clause("qty", Op.IN, maxIn)), SCHEMA);
+        RowFilters.compile(spec(clause("symbol", Op.EQ, "x".repeat(RowFilters.MAX_VALUE_LENGTH))), SCHEMA);
+        final List<Clause> maxClauses = IntStream.range(0, RowFilters.MAX_CLAUSES)
+                .mapToObj(i -> clause("qty", Op.GT, "0")).collect(Collectors.toList());
+        RowFilters.compile(new FilterSpec(maxClauses), SCHEMA);
+    }
+
+    @Test
     void unknownColumnRejected() {
         assertThrows(FilterCompileException.class, () -> compile(clause("nope", Op.EQ, "x")));
     }

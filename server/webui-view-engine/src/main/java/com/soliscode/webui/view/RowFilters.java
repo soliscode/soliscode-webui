@@ -75,9 +75,9 @@ public final class RowFilters {
         validateArity(column, op, values);
         return switch (type) {
             case STRING, ENUM -> textClause(column, op, values);
-            case INT64, TIMESTAMP -> comparableClause(column, op, values, FieldMap::getLong, RowFilters::parseLong);
-            case FLOAT64 -> comparableClause(column, op, values, FieldMap::getDouble, RowFilters::parseDouble);
-            case DECIMAL -> comparableClause(column, op, values, FieldMap::getDecimal, RowFilters::parseDecimal);
+            case INT64, TIMESTAMP -> comparableClause(column, op, values, RowFilters::asLong, RowFilters::parseLong);
+            case FLOAT64 -> comparableClause(column, op, values, RowFilters::asDouble, RowFilters::parseDouble);
+            case DECIMAL -> comparableClause(column, op, values, RowFilters::asDecimal, RowFilters::parseDecimal);
             case BOOL -> boolClause(column, op, values);
             case BYTES -> throw new FilterCompileException("filter not supported on a bytes column: " + column);
         };
@@ -107,25 +107,25 @@ public final class RowFilters {
             case CONTAINS -> {
                 final String needle = values.get(0);
                 return (key, row) -> {
-                    final String value = row.getString(column);
+                    final String value = asString(row, column);
                     return value != null && value.contains(needle);
                 };
             }
             case EQ -> {
                 final String target = values.get(0);
-                return (key, row) -> target.equals(row.getString(column));
+                return (key, row) -> target.equals(asString(row, column));
             }
             case NEQ -> {
                 final String target = values.get(0);
                 return (key, row) -> {
-                    final String value = row.getString(column);
+                    final String value = asString(row, column);
                     return value != null && !value.equals(target);
                 };
             }
             case IN -> {
                 final Set<String> allowed = Set.copyOf(values);
                 return (key, row) -> {
-                    final String value = row.getString(column);
+                    final String value = asString(row, column);
                     return value != null && allowed.contains(value);
                 };
             }
@@ -138,11 +138,11 @@ public final class RowFilters {
         final boolean target = parseBool(values.get(0));
         return switch (op) {
             case EQ -> (key, row) -> {
-                final Boolean value = row.getBool(column);
+                final Boolean value = asBool(row, column);
                 return value != null && value == target;
             };
             case NEQ -> (key, row) -> {
-                final Boolean value = row.getBool(column);
+                final Boolean value = asBool(row, column);
                 return value != null && value != target;
             };
             default -> throw new FilterCompileException(
@@ -156,6 +156,7 @@ public final class RowFilters {
             throw new FilterCompileException("operator CONTAINS is not valid for column: " + column);
         }
         if (op == Op.IN) {
+            // IN applies to comparable columns too (exact set membership via compareTo), not only text.
             final List<T> allowed = values.stream().map(parse).toList();
             return (key, row) -> {
                 final T value = extract.apply(row, column);
@@ -189,6 +190,30 @@ public final class RowFilters {
             case GTE -> sign -> sign >= 0;
             default -> throw new FilterCompileException("operator " + op + " is not a comparison");
         };
+    }
+
+    // Carrier accessors used by the row predicates: a value of the wrong carrier type (a malformed
+    // source row) or an absent column yields null → the clause fails closed, and nothing throws on the
+    // row path. A NaN double is treated as absent so it can't satisfy an ordering comparison.
+
+    private static String asString(final FieldMap row, final String column) {
+        return row.get(column) instanceof final String value ? value : null;
+    }
+
+    private static Long asLong(final FieldMap row, final String column) {
+        return row.get(column) instanceof final Long value ? value : null;
+    }
+
+    private static Double asDouble(final FieldMap row, final String column) {
+        return row.get(column) instanceof final Double value && !value.isNaN() ? value : null;
+    }
+
+    private static BigDecimal asDecimal(final FieldMap row, final String column) {
+        return row.get(column) instanceof final BigDecimal value ? value : null;
+    }
+
+    private static Boolean asBool(final FieldMap row, final String column) {
+        return row.get(column) instanceof final Boolean value ? value : null;
     }
 
     private static Long parseLong(final String value) {
