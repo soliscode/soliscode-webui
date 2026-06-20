@@ -22,7 +22,7 @@ public final class MaterializedTable {
 
     private final String tableId;
     private final Map<RecordKey, FieldMap> rows = new HashMap<>();
-    private final List<ViewInstance> views = new ArrayList<>();
+    private final List<SubscriptionView> views = new ArrayList<>();
 
     public MaterializedTable(final String id) {
         this.tableId = id;
@@ -60,24 +60,41 @@ public final class MaterializedTable {
             }
             case RecordDelta.Clear ignored -> {
                 rows.clear();
-                for (final ViewInstance view : views) {
+                for (final SubscriptionView view : views) {
                     view.onClear();
                 }
             }
         }
     }
 
-    /** Creates a view over this table, seeded from the current rows (emits initial deltas). */
+    /** Creates a flat view over this table, seeded from the current rows (emits initial deltas). */
     public synchronized ViewInstance createView(final RowFilter filter, final List<SortKey> sort,
             final Viewport viewport, final ViewDeltaSink sink) {
         final ViewInstance view = new ViewInstance(this, filter, sort, viewport, sink);
-        views.add(view);
-        view.seed(rows);
+        register(view);
         return view;
     }
 
+    /**
+     * Creates a hierarchical (tree) view: rows are flattened pre-order over the {@code parentKey}
+     * relation, with collapsed subtrees excluded and {@code _sc_depth}/{@code _sc_hasChildren} on each
+     * emitted row (view-engine.md §Tree views). Seeded from the current rows.
+     */
+    public synchronized TreeViewInstance createTreeView(final String parentKeyColumn,
+            final List<SortKey> sort, final java.util.Set<RecordKey> expanded, final Viewport viewport,
+            final ViewDeltaSink sink) {
+        final TreeViewInstance view = new TreeViewInstance(this, parentKeyColumn, sort, expanded, viewport, sink);
+        register(view);
+        return view;
+    }
+
+    private void register(final SubscriptionView view) {
+        views.add(view);
+        view.seed(rows);
+    }
+
     private void notifyChange(final RecordKey key, final FieldMap previous, final FieldMap current) {
-        for (final ViewInstance view : views) {
+        for (final SubscriptionView view : views) {
             view.onRowChange(key, previous, current);
         }
     }
@@ -86,7 +103,7 @@ public final class MaterializedTable {
         return new HashMap<>(rows);
     }
 
-    synchronized void removeView(final ViewInstance view) {
+    synchronized void removeView(final SubscriptionView view) {
         views.remove(view);
     }
 }

@@ -1,0 +1,44 @@
+package com.soliscode.webui.view;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordKey;
+
+/**
+ * One client subscription's view over a {@link MaterializedTable}: a flat {@link ViewInstance} or a
+ * {@link TreeViewInstance}. A package-private abstract class so the table-facing callbacks
+ * ({@link #seed}/{@link #onRowChange}/{@link #onClear}) stay package-private — only the owning table
+ * (which serializes them under its monitor) may call them — while the control surface
+ * (sort/viewport/expansion/size/close) is public on the concrete view types that callers hold.
+ */
+abstract class SubscriptionView implements AutoCloseable {
+
+    /** Seed initial membership from the table's current rows and emit the first window. */
+    abstract void seed(Map<RecordKey, FieldMap> rows);
+
+    /** Apply one record change (insert/update/delete via null {@code current}) and emit any deltas. */
+    abstract void onRowChange(RecordKey key, FieldMap previous, FieldMap current);
+
+    /** The table was cleared; drop membership and re-emit. */
+    abstract void onClear();
+
+    /** Membership size — the view's total visible row count (collapsed subtrees excluded for trees). */
+    public abstract long membershipSize();
+
+    /** Replace the sort and re-emit. */
+    public abstract void updateSort(List<SortKey> sort);
+
+    /** Scroll the viewport and emit the window difference. */
+    public abstract void setViewport(Viewport viewport);
+
+    /** Replace the expanded-key set (tree views); a flat view ignores it. */
+    public void updateExpanded(final Set<RecordKey> expanded) {
+        // flat views have no hierarchy
+    }
+
+    @Override
+    public abstract void close();
+}
