@@ -40,6 +40,28 @@ export function resizeColumn(state: GridViewState, id: string, width: number): G
   return { ...state, columnWidths };
 }
 
+/**
+ * Persist a new column order from the grid's visible-leaf order (a client-only layout op — no server
+ * round-trip). Ids in the previous order that aren't currently visible (hidden columns, arriving in a
+ * later slice) are re-inserted after the visible id they previously followed, so unhiding restores
+ * their place rather than dropping them. Returns a new state.
+ */
+export function reorderColumns(state: GridViewState, visibleOrder: string[]): GridViewState {
+  const visibleSet = new Set(visibleOrder);
+  const result = [...visibleOrder];
+  const previous = state.columnOrder ?? [];
+  let anchorIndex = -1; // index in `result` of the last visible id seen while scanning `previous`
+  for (const id of previous) {
+    if (visibleSet.has(id)) {
+      anchorIndex = result.indexOf(id);
+    } else if (!result.includes(id)) {
+      result.splice(anchorIndex + 1, 0, id);
+      anchorIndex += 1;
+    }
+  }
+  return { ...state, columnOrder: result };
+}
+
 /** Defensively parse a persisted GridViewState from untrusted JSON (the workspace document). */
 export function parseGridViewState(value: unknown): GridViewState {
   if (typeof value !== 'object' || value === null) {

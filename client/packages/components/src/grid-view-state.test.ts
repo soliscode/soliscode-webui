@@ -1,6 +1,34 @@
 import { describe, expect, it } from 'vitest';
 
-import { MIN_COLUMN_WIDTH, parseGridViewState, resizeColumn } from './grid-view-state.js';
+import {
+  MIN_COLUMN_WIDTH,
+  parseGridViewState,
+  reorderColumns,
+  resizeColumn,
+} from './grid-view-state.js';
+
+describe('reorderColumns', () => {
+  it('sets columnOrder to the new visible order', () => {
+    expect(reorderColumns({}, ['c', 'a', 'b']).columnOrder).toEqual(['c', 'a', 'b']);
+  });
+
+  it('preserves the rest of the state', () => {
+    const next = reorderColumns({ columnWidths: { a: 80 } }, ['b', 'a']);
+    expect(next.columnWidths).toEqual({ a: 80 });
+    expect(next.columnOrder).toEqual(['b', 'a']);
+  });
+
+  it('re-inserts a previously-hidden column after the visible column it followed', () => {
+    // previous order [a,b,c] with b hidden (not in the new visible order); reordered to [c,a].
+    const next = reorderColumns({ columnOrder: ['a', 'b', 'c'] }, ['c', 'a']);
+    expect(next.columnOrder).toEqual(['c', 'a', 'b']); // b stays after a (its old predecessor)
+  });
+
+  it('re-inserts a leading hidden column at the start', () => {
+    const next = reorderColumns({ columnOrder: ['h', 'a', 'b'] }, ['b', 'a']); // h hidden, was first
+    expect(next.columnOrder).toEqual(['h', 'b', 'a']);
+  });
+});
 
 describe('resizeColumn', () => {
   it('sets a column width, rounding, and returns a new state', () => {
