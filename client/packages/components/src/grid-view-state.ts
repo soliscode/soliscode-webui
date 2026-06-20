@@ -23,6 +23,23 @@ export interface GridViewState {
   sort?: GridSortSpec[];
 }
 
+/** The minimum width (px) a column resize can shrink to; the grid clamps live drag to it too. */
+export const MIN_COLUMN_WIDTH = 40;
+
+/**
+ * Set a column's persisted width (a client-only column-layout op — no server round-trip), clamped to
+ * {@link MIN_COLUMN_WIDTH} and rounded. Returns a new state; the width record is null-prototype so a
+ * column id like `__proto__` is stored as data, not as a prototype mutation (cf. parseGridViewState).
+ */
+export function resizeColumn(state: GridViewState, id: string, width: number): GridViewState {
+  const columnWidths = Object.assign(
+    Object.create(null) as Record<string, number>,
+    state.columnWidths
+  );
+  columnWidths[id] = Math.max(MIN_COLUMN_WIDTH, Math.round(width));
+  return { ...state, columnWidths };
+}
+
 /** Defensively parse a persisted GridViewState from untrusted JSON (the workspace document). */
 export function parseGridViewState(value: unknown): GridViewState {
   if (typeof value !== 'object' || value === null) {

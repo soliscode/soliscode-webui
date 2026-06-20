@@ -131,3 +131,75 @@ describe('SolisGrid header', () => {
     grid.destroy();
   });
 });
+
+describe('SolisGrid column resize', () => {
+  it('adds resize handles only when onColumnResize is provided', () => {
+    const container = document.createElement('div');
+    const noResize = new SolisGrid(container, emptySource(), { columns: [{ id: 'a', title: 'A' }] });
+    expect(container.querySelector('.sc-resize-handle')).toBeNull();
+    noResize.destroy();
+
+    const container2 = document.createElement('div');
+    const resizable = new SolisGrid(container2, emptySource(), {
+      columns: [{ id: 'a', title: 'A' }],
+      onColumnResize: () => undefined,
+    });
+    expect(container2.querySelector('.sc-resize-handle')).not.toBeNull();
+    resizable.destroy();
+  });
+
+  it('updates the column width live during a drag and fires onColumnResize once on release', () => {
+    const container = document.createElement('div');
+    const resized: Array<{ id: string; width: number }> = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [
+        { id: 'a', title: 'A', width: 100 },
+        { id: 'b', title: 'B', width: 100 },
+      ],
+      onColumnResize: (id, width) => resized.push({ id, width }),
+    });
+
+    const handle = container.querySelector<HTMLElement>('[data-col="a"] .sc-resize-handle');
+    handle?.dispatchEvent(new MouseEvent('mousedown', { clientX: 200, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 240 })); // +40 → 140
+    const headerA = container.querySelector<HTMLElement>('[data-col="a"]');
+    expect(headerA?.style.flex).toBe('0 0 140px'); // live update before release
+
+    document.dispatchEvent(new MouseEvent('mouseup', {}));
+    expect(resized).toEqual([{ id: 'a', width: 140 }]); // persisted once on release
+
+    // After release, further moves do nothing (listeners removed).
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 500 }));
+    expect(resized).toHaveLength(1);
+    grid.destroy();
+  });
+
+  it('clamps a shrink to the minimum width', () => {
+    const container = document.createElement('div');
+    const resized: number[] = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [{ id: 'a', title: 'A', width: 100 }],
+      onColumnResize: (_id, width) => resized.push(width),
+    });
+    const handle = container.querySelector<HTMLElement>('[data-col="a"] .sc-resize-handle');
+    handle?.dispatchEvent(new MouseEvent('mousedown', { clientX: 200, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 0 })); // -200 → clamped to 40
+    document.dispatchEvent(new MouseEvent('mouseup', {}));
+    expect(resized).toEqual([40]);
+    grid.destroy();
+  });
+
+  it('keeps the resize handle and sort indicator after a sort (label is a separate span)', () => {
+    const container = document.createElement('div');
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [{ id: 'a', title: 'A', width: 100 }],
+      onColumnResize: () => undefined,
+      onSort: () => undefined,
+    });
+    const headerA = container.querySelector<HTMLElement>('[data-col="a"]');
+    headerA?.dispatchEvent(new MouseEvent('click', { bubbles: true })); // sort
+    expect(headerA?.textContent).toContain('▲'); // indicator shown
+    expect(headerA?.querySelector('.sc-resize-handle')).not.toBeNull(); // handle survives
+    grid.destroy();
+  });
+});

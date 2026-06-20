@@ -11,6 +11,7 @@
 import {
   SolisGrid,
   parseGridViewState,
+  resizeColumn,
   resolveColumnModel,
   type GridColumn,
   type GridViewState,
@@ -110,6 +111,11 @@ export function mountTableView(
         channel.updateSort([{ column, dir }]);
         // Write the WHOLE state (setViewState replaces) so any persisted column layout survives.
         viewState = { ...viewState, sort: [{ column, dir }] };
+        host?.setViewState(viewState);
+      },
+      onColumnResize: (column, width) => {
+        // A client-only column-layout op: persist the new width; no subscription round-trip.
+        viewState = resizeColumn(viewState, column, width);
         host?.setViewState(viewState);
       },
     });

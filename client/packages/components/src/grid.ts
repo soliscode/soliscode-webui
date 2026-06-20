@@ -11,6 +11,7 @@
 import type { FieldVal, PanelRow } from '@soliscode/connection';
 
 import type { HeaderRow } from './column-model.js';
+import { MIN_COLUMN_WIDTH } from './grid-view-state.js';
 
 export interface GridColumn {
   id: string;
@@ -48,6 +49,13 @@ export interface SolisGridOptions {
   initialSort?: { column: string; dir: 'asc' | 'desc' };
   onViewport?: (first: number, last: number) => void;
   onSort?: (column: string, dir: 'asc' | 'desc') => void;
+  /**
+   * Invoked with a column id + its new width (px) when the user finishes a header resize drag.
+   * Providing it enables the resize handles; the grid updates widths live during the drag and fires
+   * this once on release (the table view persists it into GridViewState). A client-only column-layout
+   * op — no subscription round-trip.
+   */
+  onColumnResize?: (id: string, width: number) => void;
   /** Invoked with a row's key when its row is clicked (e.g. the notification panel's row actions). */
   onRowActivate?: (key: string) => void;
   /** Whether header clicks sort. Default true; false for a source with a fixed order (no indicators). */
@@ -121,6 +129,9 @@ const STYLES = `
 .sc-grid-header .sc-cell{cursor:pointer}
 .sc-grid-header-grouped .sc-cell{display:flex;align-items:center;border-right:1px solid #eee}
 .sc-grid-header-grouped .sc-group-cell{justify-content:center;border-bottom:1px solid #ddd}
+.sc-grid-header .sc-resizable{position:relative}
+.sc-resize-handle{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize;z-index:1}
+.sc-resize-handle:hover{background:rgba(0,0,0,0.12)}
 .sc-grid-body{flex:1;overflow:auto;position:relative}
 .sc-grid-spacer{position:relative;width:100%}
 .sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
@@ -166,12 +177,15 @@ export class SolisGrid {
   private readonly flashDurationMs: number;
   private readonly onViewport?: (first: number, last: number) => void;
   private readonly onSort?: (column: string, dir: 'asc' | 'desc') => void;
+  private readonly onColumnResize?: (id: string, width: number) => void;
   private readonly onRowActivate?: (key: string) => void;
   private readonly sortable: boolean;
 
+  private readonly headerEl: HTMLElement;
   private readonly body: HTMLElement;
   private readonly spacer: HTMLElement;
   private readonly headerCells = new Map<string, HTMLElement>();
+  private readonly columnIndexById = new Map<string, number>();
   private readonly bound = new Map<string, BoundRow>();
   private readonly pool: BoundRow[] = [];
   private readonly flashed = new Set<HTMLElement>();
@@ -191,8 +205,10 @@ export class SolisGrid {
     this.flashDurationMs = options.flashDurationMs ?? 400;
     this.onViewport = options.onViewport;
     this.onSort = options.onSort;
+    this.onColumnResize = options.onColumnResize;
     this.onRowActivate = options.onRowActivate;
     this.sortable = options.sortable ?? true;
+    this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
     if (options.initialSort) {
       this.sortColumn = options.initialSort.column;
       this.sortDir = options.initialSort.dir;
@@ -202,7 +218,7 @@ export class SolisGrid {
     root.className = 'sc-grid';
     root.setAttribute('role', 'grid');
 
-    const header = this.buildHeader(options.headerRows);
+    this.headerEl = this.buildHeader(options.headerRows);
 
     this.body = document.createElement('div');
     this.body.className = 'sc-grid-body';
@@ -223,7 +239,7 @@ export class SolisGrid {
       }
     });
 
-    root.append(header, this.body);
+    root.append(this.headerEl, this.body);
     container.appendChild(root);
 
     this.unsubscribe = store.onChange(() => {
@@ -253,11 +269,34 @@ export class SolisGrid {
       const cell = document.createElement('div');
       cell.className = 'sc-cell';
       cell.dataset['col'] = column.id;
-      cell.textContent = column.title;
+      this.setHeaderLabel(cell, column.title);
       applyCellLayout(cell, column);
       this.wireHeaderCell(cell, column.id);
+      this.addResizeHandle(cell, column.id);
       header.appendChild(cell);
     }
+  }
+
+  /**
+   * Set a leaf header cell's text via a dedicated `.sc-label` span, so the sort indicator can be
+   * rewritten without clobbering the cell's other children (the resize handle).
+   */
+  private setHeaderLabel(cell: HTMLElement, text: string): void {
+    let label = cell.querySelector<HTMLElement>(':scope > .sc-label');
+    if (!label) {
+      label = document.createElement('span');
+      label.className = 'sc-label';
+      cell.textContent = '';
+      cell.appendChild(label);
+    }
+    label.textContent = text;
+  }
+
+  /** The grid-template-columns track list for the grouped header: a px track per fixed column, else 1fr. */
+  private gridTemplateColumns(): string {
+    return this.columns
+      .map((column) => (column.width !== undefined ? `${String(column.width)}px` : '1fr'))
+      .join(' ');
   }
 
   /**
@@ -269,9 +308,7 @@ export class SolisGrid {
   private buildGroupedHeader(header: HTMLElement, headerRows: HeaderRow[]): void {
     header.classList.add('sc-grid-header-grouped');
     header.style.display = 'grid';
-    header.style.gridTemplateColumns = this.columns
-      .map((column) => (column.width !== undefined ? `${String(column.width)}px` : '1fr'))
-      .join(' ');
+    header.style.gridTemplateColumns = this.gridTemplateColumns();
     header.style.gridTemplateRows = `repeat(${String(headerRows.length)}, auto)`;
 
     const columnById = new Map(this.columns.map((column) => [column.id, column]));
@@ -292,10 +329,12 @@ export class SolisGrid {
         const column = isLeaf ? columnById.get(headerCell.id) : undefined;
         if (column) {
           cell.dataset['col'] = column.id;
+          this.setHeaderLabel(cell, headerCell.title); // leaf label in a span (sort-indicator safe)
           if (column.align !== undefined) {
             cell.style.textAlign = column.align;
           }
           this.wireHeaderCell(cell, column.id);
+          this.addResizeHandle(cell, column.id);
         } else {
           cell.classList.add('sc-group-cell');
           cell.style.cursor = 'default';
@@ -314,6 +353,75 @@ export class SolisGrid {
       cell.style.cursor = 'default';
     }
     this.headerCells.set(columnId, cell);
+  }
+
+  /** Add a drag handle at a leaf header cell's right edge that resizes the column (when enabled). */
+  private addResizeHandle(headerCell: HTMLElement, columnId: string): void {
+    if (!this.onColumnResize) {
+      return;
+    }
+    headerCell.classList.add('sc-resizable');
+    const handle = document.createElement('div');
+    handle.className = 'sc-resize-handle';
+    handle.addEventListener('mousedown', (event) => {
+      event.preventDefault();
+      this.beginResize(columnId, event.clientX);
+    });
+    // A click on the handle must not bubble to the header cell (which would toggle the sort).
+    handle.addEventListener('click', (event) => {
+      event.stopPropagation();
+    });
+    headerCell.appendChild(handle);
+  }
+
+  /** Drag loop for a column resize: live-update the width on move, persist once on release. */
+  private beginResize(columnId: string, startX: number): void {
+    const index = this.columnIndexById.get(columnId);
+    if (index === undefined) {
+      return;
+    }
+    const headerCell = this.headerCells.get(columnId);
+    const startWidth =
+      this.columns[index]?.width ?? Math.round(headerCell?.getBoundingClientRect().width ?? 0);
+
+    const onMove = (event: MouseEvent): void => {
+      this.applyColumnWidth(index, Math.max(MIN_COLUMN_WIDTH, startWidth + (event.clientX - startX)));
+    };
+    const onUp = (): void => {
+      document.removeEventListener('mousemove', onMove);
+      document.removeEventListener('mouseup', onUp);
+      const width = this.columns[index]?.width;
+      if (width !== undefined) {
+        this.onColumnResize?.(columnId, width);
+      }
+    };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }
+
+  /** Apply a column's width live to the header track/cell and every pooled body cell at its index. */
+  private applyColumnWidth(index: number, width: number): void {
+    const column = this.columns[index];
+    if (!column) {
+      return;
+    }
+    column.width = Math.round(width);
+    if (this.headerEl.classList.contains('sc-grid-header-grouped')) {
+      this.headerEl.style.gridTemplateColumns = this.gridTemplateColumns();
+    } else {
+      const headerCell = this.headerCells.get(column.id);
+      if (headerCell) {
+        headerCell.style.flex = `0 0 ${String(column.width)}px`;
+      }
+    }
+    const apply = (row: BoundRow): void => {
+      const cell = row.cells[index];
+      if (cell) {
+        cell.style.flex = `0 0 ${String(column.width)}px`;
+      }
+    };
+    this.bound.forEach(apply);
+    this.pool.forEach(apply);
   }
 
   /** Detaches store/timer listeners (call on panel teardown). */
@@ -338,8 +446,10 @@ export class SolisGrid {
   private renderSortIndicators(): void {
     for (const [id, cell] of this.headerCells) {
       const base = this.columns.find((c) => c.id === id)?.title ?? id;
-      cell.textContent =
-        id === this.sortColumn ? `${base} ${this.sortDir === 'asc' ? '▲' : '▼'}` : base;
+      this.setHeaderLabel(
+        cell,
+        id === this.sortColumn ? `${base} ${this.sortDir === 'asc' ? '▲' : '▼'}` : base
+      );
     }
   }
 
