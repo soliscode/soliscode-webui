@@ -21,6 +21,8 @@ export interface GridColumn {
   width?: number;
   /** Cell text alignment; defaults to start (left) when absent. */
   align?: 'left' | 'right' | 'center';
+  /** Pins the column to a side; any pinned column switches the grid to fixed-width sticky layout. */
+  pinned?: 'left' | 'right';
 }
 
 /**
@@ -57,11 +59,12 @@ export interface SolisGridOptions {
    */
   onColumnResize?: (id: string, width: number) => void;
   /**
-   * Invoked with the new visible-leaf order (ids) when the user drops a header drag onto another
-   * column. Providing it enables header-drag reorder; the table view persists the order and re-resolves
-   * the column model, then calls {@link SolisGrid.setColumns}. A client-only layout op — no round-trip.
+   * Invoked when the user drops a header drag onto another column in the SAME pin region: a semantic
+   * move (dragged id, target id, before/after). The table view applies it to the LOGICAL column order
+   * (render order moves pinned columns to the edges, so a visible-order array would be ambiguous) and
+   * re-resolves + {@link SolisGrid.setColumns}. A client-only layout op — no subscription round-trip.
    */
-  onColumnReorder?: (orderedIds: string[]) => void;
+  onColumnReorder?: (draggedId: string, targetId: string, position: 'before' | 'after') => void;
   /**
    * The full column set (visible + hidden) for the header context-menu column chooser. With
    * {@link onColumnVisibilityChange}, a right-click on the header opens a checklist to hide/show columns.
@@ -138,6 +141,9 @@ function formatCell(value: FieldVal | undefined): string {
 /** Pointer travel (px) before a header mousedown is treated as a reorder drag rather than a sort click. */
 const REORDER_THRESHOLD_PX = 4;
 
+/** Effective width for a flex column when the grid switches to fixed-width (pinned) layout. */
+const DEFAULT_COLUMN_WIDTH = 120;
+
 const STYLE_ID = 'sc-grid-styles';
 const STYLES = `
 .sc-grid{display:flex;flex-direction:column;height:100%;font:13px/1.5 system-ui,sans-serif}
@@ -160,6 +166,8 @@ const STYLES = `
 .sc-cell{flex:1 1 0;box-sizing:border-box;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .sc-flash-up{background:rgba(0,160,0,0.30)}
 .sc-flash-down{background:rgba(200,0,0,0.30)}
+.sc-cell.sc-pinned{position:sticky;z-index:2;background:#fff}
+.sc-grid-header .sc-cell.sc-pinned{z-index:3;background:#fff}
 `;
 
 function injectStyles(): void {
@@ -170,16 +178,6 @@ function injectStyles(): void {
   style.id = STYLE_ID;
   style.textContent = STYLES;
   document.head.appendChild(style);
-}
-
-/** Apply a column's fixed width + text alignment to one header or body cell (default: flex, start). */
-function applyCellLayout(cell: HTMLElement, column: GridColumn): void {
-  if (column.width !== undefined) {
-    cell.style.flex = `0 0 ${String(column.width)}px`;
-  }
-  if (column.align !== undefined) {
-    cell.style.textAlign = column.align;
-  }
 }
 
 interface BoundRow {
@@ -201,13 +199,22 @@ export class SolisGrid {
   private readonly onViewport?: (first: number, last: number) => void;
   private readonly onSort?: (column: string, dir: 'asc' | 'desc') => void;
   private readonly onColumnResize?: (id: string, width: number) => void;
-  private readonly onColumnReorder?: (orderedIds: string[]) => void;
+  private readonly onColumnReorder?: (
+    draggedId: string,
+    targetId: string,
+    position: 'before' | 'after'
+  ) => void;
   private readonly onColumnVisibilityChange?: (id: string, visible: boolean) => void;
   private readonly onRowActivate?: (key: string) => void;
   private readonly sortable: boolean;
   private columnMenu: ColumnDescriptor[];
   private columnMenuEl?: HTMLElement;
   private columnMenuCleanup?: () => void;
+  // Pinned-column layout: when any column is pinned the grid switches to fixed-width content (so the
+  // body scrolls horizontally) and pins stay put via position:sticky at these cumulative offsets.
+  private pinned = false;
+  private contentWidth = 0;
+  private readonly pinnedOffsets = new Map<string, { side: 'left' | 'right'; offset: number }>();
 
   private headerEl: HTMLElement;
   private readonly body: HTMLElement;
@@ -248,6 +255,7 @@ export class SolisGrid {
     this.onRowActivate = options.onRowActivate;
     this.sortable = options.sortable ?? true;
     this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
+    this.computePinLayout();
     if (options.initialSort) {
       this.sortColumn = options.initialSort.column;
       this.sortDir = options.initialSort.dir;
@@ -288,6 +296,7 @@ export class SolisGrid {
       this.renderSortIndicators();
     }
     this.render();
+    this.applyContentWidth();
     // Emit the initial viewport from the actual rendered height, not just on the first scroll.
     this.onScroll();
   }
@@ -376,7 +385,7 @@ export class SolisGrid {
       cell.className = 'sc-cell';
       cell.dataset['col'] = column.id;
       this.setHeaderLabel(cell, column.title);
-      applyCellLayout(cell, column);
+      this.layoutCell(cell, column);
       this.wireHeaderCell(cell, column.id);
       this.addReorderDrag(cell, column.id);
       this.addResizeHandle(cell, column.id);
@@ -399,11 +408,90 @@ export class SolisGrid {
     label.textContent = text;
   }
 
-  /** The grid-template-columns track list for the grouped header: a px track per fixed column, else 1fr. */
+  /** The grid-template-columns track list for the grouped header: px per column (fixed in pinned mode). */
   private gridTemplateColumns(): string {
     return this.columns
-      .map((column) => (column.width !== undefined ? `${String(column.width)}px` : '1fr'))
+      .map((column) =>
+        this.pinned
+          ? `${String(this.effectiveWidth(column))}px`
+          : column.width !== undefined
+            ? `${String(column.width)}px`
+            : '1fr'
+      )
       .join(' ');
+  }
+
+  private effectiveWidth(column: GridColumn): number {
+    return column.width ?? DEFAULT_COLUMN_WIDTH;
+  }
+
+  /**
+   * Recompute pinned-column layout from the current columns: whether any column is pinned (→ fixed-width
+   * content mode), the total content width, and each pinned column's cumulative sticky offset (left
+   * pins measured from the left edge, right pins from the right). Render order is left → centre → right.
+   */
+  private computePinLayout(): void {
+    this.pinnedOffsets.clear();
+    this.pinned = this.columns.some((column) => column.pinned !== undefined);
+    this.contentWidth = this.columns.reduce((sum, column) => sum + this.effectiveWidth(column), 0);
+    if (!this.pinned) {
+      return;
+    }
+    let left = 0;
+    for (const column of this.columns) {
+      if (column.pinned === 'left') {
+        this.pinnedOffsets.set(column.id, { side: 'left', offset: left });
+        left += this.effectiveWidth(column);
+      }
+    }
+    let right = 0;
+    for (let i = this.columns.length - 1; i >= 0; i -= 1) {
+      const column = this.columns[i];
+      if (column?.pinned === 'right') {
+        this.pinnedOffsets.set(column.id, { side: 'right', offset: right });
+        right += this.effectiveWidth(column);
+      }
+    }
+  }
+
+  /** Apply a column's width + alignment to a header/body cell, incl. sticky positioning when pinned. */
+  private layoutCell(cell: HTMLElement, column: GridColumn): void {
+    if (column.align !== undefined) {
+      cell.style.textAlign = column.align;
+    }
+    if (this.pinned) {
+      cell.style.flex = `0 0 ${String(this.effectiveWidth(column))}px`;
+      const pin = this.pinnedOffsets.get(column.id);
+      if (pin) {
+        cell.classList.add('sc-pinned');
+        cell.style.position = 'sticky';
+        cell.style[pin.side] = `${String(pin.offset)}px`;
+      }
+    } else if (column.width !== undefined) {
+      cell.style.flex = `0 0 ${String(column.width)}px`;
+    }
+  }
+
+  /** Size the scroller content to the fixed column total in pinned mode (so the body scrolls h-ly). */
+  private applyContentWidth(): void {
+    if (this.pinned) {
+      this.spacer.style.width = `${String(this.contentWidth)}px`;
+      this.headerEl.style.overflow = 'hidden';
+    } else {
+      this.spacer.style.width = '';
+      this.headerEl.style.overflow = '';
+    }
+    const widthFor = (row: BoundRow): void => {
+      if (this.pinned) {
+        row.el.style.right = 'auto';
+        row.el.style.width = `${String(this.contentWidth)}px`;
+      } else {
+        row.el.style.right = '';
+        row.el.style.width = '';
+      }
+    };
+    this.bound.forEach(widthFor);
+    this.pool.forEach(widthFor);
   }
 
   /**
@@ -525,20 +613,24 @@ export class SolisGrid {
       }
       const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-col]');
       const targetId = target?.dataset['col'];
-      // Ignore a drop on the same column, on no column, or on ANOTHER grid's header (the released
-      // target must be one of this grid's columns — guards a cross-grid drag).
+      // Ignore a drop on the same column, on no column, or on ANOTHER grid's header.
       if (targetId === undefined || targetId === columnId || !this.columnIndexById.has(targetId)) {
         return;
       }
-      const order = this.columns.map((column) => column.id);
-      const from = order.indexOf(columnId);
-      const targetIndex = order.indexOf(targetId);
-      order.splice(from, 1);
-      // Insert AFTER the target when dragging rightward, BEFORE when dragging leftward — so dropping
-      // onto an adjacent column swaps them (insert-before alone would no-op a rightward adjacent drop).
-      const insertAt = from < targetIndex ? order.indexOf(targetId) + 1 : order.indexOf(targetId);
-      order.splice(insertAt, 0, columnId);
-      this.onColumnReorder?.(order);
+      const fromIndex = this.columnIndexById.get(columnId);
+      const targetIndex = this.columnIndexById.get(targetId);
+      if (fromIndex === undefined || targetIndex === undefined) {
+        return;
+      }
+      // Reorder only within the same pin region (left/centre/right) — a cross-region drop is a no-op;
+      // moving between regions is a (future) pin operation, not a reorder.
+      if (this.columns[fromIndex]?.pinned !== this.columns[targetIndex]?.pinned) {
+        return;
+      }
+      // Emit a semantic move on the LOGICAL order: drop AFTER the target when dragging rightward in
+      // render order, BEFORE when leftward (so an adjacent drop swaps). Same region ⇒ render-order
+      // direction matches logical-order direction.
+      this.onColumnReorder?.(columnId, targetId, fromIndex < targetIndex ? 'after' : 'before');
     };
     this.activeReorder = { onMove, onUp };
     document.addEventListener('mousemove', onMove);
@@ -600,6 +692,11 @@ export class SolisGrid {
       return;
     }
     column.width = Math.round(width);
+    if (this.pinned) {
+      // A width change shifts pinned offsets + content width: recompute and re-apply all cell layouts.
+      this.relayoutPinned();
+      return;
+    }
     if (this.headerEl.classList.contains('sc-grid-header-grouped')) {
       this.headerEl.style.gridTemplateColumns = this.gridTemplateColumns();
     } else {
@@ -616,6 +713,31 @@ export class SolisGrid {
     };
     this.bound.forEach(apply);
     this.pool.forEach(apply);
+  }
+
+  /** Recompute pinned offsets/content width and re-apply layout to every header + body cell. */
+  private relayoutPinned(): void {
+    this.computePinLayout();
+    if (this.headerEl.classList.contains('sc-grid-header-grouped')) {
+      this.headerEl.style.gridTemplateColumns = this.gridTemplateColumns();
+    }
+    for (const [id, cell] of this.headerCells) {
+      const column = this.columns[this.columnIndexById.get(id) ?? -1];
+      if (column) {
+        this.layoutCell(cell, column);
+      }
+    }
+    const apply = (row: BoundRow): void => {
+      this.columns.forEach((column, i) => {
+        const cell = row.cells[i];
+        if (cell) {
+          this.layoutCell(cell, column);
+        }
+      });
+    };
+    this.bound.forEach(apply);
+    this.pool.forEach(apply);
+    this.applyContentWidth();
   }
 
   /** Detaches store/timer listeners (call on panel teardown). */
@@ -644,6 +766,7 @@ export class SolisGrid {
     this.columns = columns;
     this.columnIndexById.clear();
     columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
+    this.computePinLayout();
 
     this.headerCells.clear();
     const nextHeader = this.buildHeader(headerRows);
@@ -664,6 +787,7 @@ export class SolisGrid {
     this.pool.length = 0;
     this.flashed.clear();
     this.render();
+    this.applyContentWidth();
     // A header-row-count change (flat ↔ grouped) changes the body height, hence the visible range —
     // re-emit the viewport so the subscription window matches the new layout.
     this.onScroll();
@@ -691,6 +815,11 @@ export class SolisGrid {
   }
 
   private onScroll(): void {
+    // Mirror horizontal scroll onto the (overflow-hidden) header so pinned/centre columns track the
+    // body — before the vertical-range early-return, since a pure horizontal scroll changes neither.
+    if (this.pinned) {
+      this.headerEl.scrollLeft = this.body.scrollLeft;
+    }
     const range = computeRange(
       this.body.scrollTop,
       this.body.clientHeight,
@@ -786,11 +915,16 @@ export class SolisGrid {
     el.className = 'sc-row';
     el.setAttribute('role', 'row');
     el.style.height = `${String(this.rowHeight)}px`;
+    if (this.pinned) {
+      // Content-width row so it can overflow the body and scroll horizontally with the pinned cells.
+      el.style.right = 'auto';
+      el.style.width = `${String(this.contentWidth)}px`;
+    }
     const cells: HTMLElement[] = this.columns.map((column) => {
       const cell = document.createElement('div');
       cell.className = 'sc-cell';
       cell.setAttribute('role', 'gridcell');
-      applyCellLayout(cell, column);
+      this.layoutCell(cell, column);
       el.appendChild(cell);
       return cell;
     });

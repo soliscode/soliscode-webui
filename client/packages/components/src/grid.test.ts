@@ -266,29 +266,19 @@ describe('SolisGrid column reorder', () => {
     toCell?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
   }
 
-  it('drops AFTER the target when dragging rightward, BEFORE when dragging leftward', () => {
-    const container = attachedContainer();
-    const orders: string[][] = [];
-    const grid = new SolisGrid(container, emptySource(), {
-      columns: cols(),
-      onColumnReorder: (order) => orders.push(order),
-    });
-    // a (index 0) dragged onto c (index 2) → rightward → a after c.
-    drag(container, 'a', container.querySelector<HTMLElement>('[data-col="c"]'));
-    expect(orders.at(-1)).toEqual(['b', 'c', 'a']);
-    grid.destroy();
-    container.remove();
-  });
+  type Move = { dragged: string; target: string; position: 'before' | 'after' };
 
-  it('swaps a column with its adjacent neighbour (rightward adjacent is not a no-op)', () => {
+  it('emits a semantic move: AFTER the target dragging rightward, BEFORE dragging leftward', () => {
     const container = attachedContainer();
-    const orders: string[][] = [];
+    const moves: Move[] = [];
     const grid = new SolisGrid(container, emptySource(), {
       columns: cols(),
-      onColumnReorder: (order) => orders.push(order),
+      onColumnReorder: (dragged, target, position) => moves.push({ dragged, target, position }),
     });
-    drag(container, 'a', container.querySelector<HTMLElement>('[data-col="b"]')); // a onto its right neighbour b
-    expect(orders).toEqual([['b', 'a', 'c']]); // swapped, not unchanged
+    drag(container, 'a', container.querySelector<HTMLElement>('[data-col="c"]')); // a→c rightward
+    expect(moves.at(-1)).toEqual({ dragged: 'a', target: 'c', position: 'after' });
+    drag(container, 'c', container.querySelector<HTMLElement>('[data-col="a"]')); // c→a leftward
+    expect(moves.at(-1)).toEqual({ dragged: 'c', target: 'a', position: 'before' });
     grid.destroy();
     container.remove();
   });
@@ -296,16 +286,15 @@ describe('SolisGrid column reorder', () => {
   it('ignores a drop on another grid’s header cell (drop target scoped to this grid)', () => {
     const containerA = attachedContainer();
     const containerB = attachedContainer();
-    const orders: string[][] = [];
+    const moves: Move[] = [];
     const gridA = new SolisGrid(containerA, emptySource(), {
       columns: cols(),
-      onColumnReorder: (order) => orders.push(order),
+      onColumnReorder: (dragged, target, position) => moves.push({ dragged, target, position }),
     });
     const gridB = new SolisGrid(containerB, emptySource(), { columns: [{ id: 'x', title: 'X' }] });
 
-    // Start a drag in grid A, release over grid B's header cell.
     drag(containerA, 'a', containerB.querySelector<HTMLElement>('[data-col="x"]'));
-    expect(orders).toEqual([]); // x isn't grid A's column — no reorder
+    expect(moves).toEqual([]); // x isn't grid A's column — no reorder
     gridA.destroy();
     gridB.destroy();
     containerA.remove();
@@ -314,35 +303,53 @@ describe('SolisGrid column reorder', () => {
 
   it('does not reorder on a plain header click (no drag) — that path sorts', () => {
     const container = attachedContainer();
-    const orders: string[][] = [];
+    const moves: Move[] = [];
     const sorts: string[] = [];
     const grid = new SolisGrid(container, emptySource(), {
       columns: cols(),
-      onColumnReorder: (order) => orders.push(order),
+      onColumnReorder: (dragged, target, position) => moves.push({ dragged, target, position }),
       onSort: (id) => sorts.push(id),
     });
     const cellA = container.querySelector<HTMLElement>('[data-col="a"]');
     cellA?.dispatchEvent(new MouseEvent('mousedown', { clientX: 10, bubbles: true }));
     document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); // no move
     cellA?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
-    expect(orders).toEqual([]); // no reorder
+    expect(moves).toEqual([]); // no reorder
     expect(sorts).toEqual(['a']); // sorted instead
     grid.destroy();
     container.remove();
   });
 
-  it('ignores a drop on the same column or outside any header cell', () => {
+  it('ignores a drop on the same column', () => {
     const container = attachedContainer();
-    const orders: string[][] = [];
+    const moves: Move[] = [];
     const grid = new SolisGrid(container, emptySource(), {
       columns: cols(),
-      onColumnReorder: (order) => orders.push(order),
+      onColumnReorder: (dragged, target, position) => moves.push({ dragged, target, position }),
     });
     const cellA = container.querySelector<HTMLElement>('[data-col="a"]');
     cellA?.dispatchEvent(new MouseEvent('mousedown', { clientX: 10, bubbles: true }));
     document.dispatchEvent(new MouseEvent('mousemove', { clientX: 40 }));
     cellA?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); // drop on itself
-    expect(orders).toEqual([]);
+    expect(moves).toEqual([]);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('does not reorder across pin regions (a cross-region drop is a no-op)', () => {
+    const container = attachedContainer();
+    const moves: Move[] = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [
+        { id: 'a', title: 'A', pinned: 'left' },
+        { id: 'b', title: 'B' },
+        { id: 'c', title: 'C' },
+      ],
+      onColumnReorder: (dragged, target, position) => moves.push({ dragged, target, position }),
+    });
+    // Drag the pinned column a onto the centre column c — different region → ignored.
+    drag(container, 'a', container.querySelector<HTMLElement>('[data-col="c"]'));
+    expect(moves).toEqual([]);
     grid.destroy();
     container.remove();
   });
@@ -501,5 +508,63 @@ describe('SolisGrid column chooser (hide/show)', () => {
     expect(document.querySelector('.sc-col-menu')).toBeNull();
     grid.destroy();
     container.remove();
+  });
+});
+
+describe('SolisGrid pinned columns', () => {
+  // jsdom has no layout/sticky; assert the applied styles/offsets + scrollLeft sync. The visual
+  // fixation while horizontally scrolling is covered by the dev-harness Playwright smoke test.
+  function pinnedGrid(container: HTMLElement) {
+    return new SolisGrid(container, emptySource(), {
+      columns: [
+        { id: 'a', title: 'A', width: 100, pinned: 'left' },
+        { id: 'b', title: 'B', width: 100, pinned: 'left' },
+        { id: 'c', title: 'C', width: 100 },
+        { id: 'd', title: 'D', width: 100, pinned: 'right' },
+      ],
+    });
+  }
+
+  it('applies sticky positioning + cumulative offsets to pinned header cells', () => {
+    const container = document.createElement('div');
+    const grid = pinnedGrid(container);
+    const cell = (id: string): HTMLElement | null =>
+      container.querySelector<HTMLElement>(`.sc-grid-header [data-col="${id}"]`);
+
+    expect(cell('a')?.classList.contains('sc-pinned')).toBe(true);
+    expect(cell('a')?.style.position).toBe('sticky');
+    expect(cell('a')?.style.left).toBe('0px'); // first left-pin
+    expect(cell('b')?.style.left).toBe('100px'); // after a's 100px
+    expect(cell('d')?.style.right).toBe('0px'); // only right-pin
+    expect(cell('c')?.classList.contains('sc-pinned')).toBe(false); // centre column not sticky
+    grid.destroy();
+  });
+
+  it('switches to fixed content-width layout (spacer width = sum of column widths)', () => {
+    const container = document.createElement('div');
+    const grid = pinnedGrid(container);
+    expect(container.querySelector<HTMLElement>('.sc-grid-spacer')?.style.width).toBe('400px');
+    expect(container.querySelector<HTMLElement>('.sc-grid-header')?.style.overflow).toBe('hidden');
+    grid.destroy();
+  });
+
+  it('mirrors the body horizontal scroll onto the header', () => {
+    const container = document.createElement('div');
+    const grid = pinnedGrid(container);
+    const body = container.querySelector<HTMLElement>('.sc-grid-body');
+    const header = container.querySelector<HTMLElement>('.sc-grid-header');
+    if (body) {
+      body.scrollLeft = 75;
+      body.dispatchEvent(new Event('scroll'));
+    }
+    expect(header?.scrollLeft).toBe(75);
+    grid.destroy();
+  });
+
+  it('does not switch to fixed layout when no column is pinned (flex stays)', () => {
+    const container = document.createElement('div');
+    const grid = new SolisGrid(container, emptySource(), { columns: [{ id: 'a', title: 'A' }] });
+    expect(container.querySelector<HTMLElement>('.sc-grid-spacer')?.style.width).toBe('');
+    grid.destroy();
   });
 });

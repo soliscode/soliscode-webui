@@ -41,10 +41,10 @@
       "table": "prices",
       "config": {
         "columns": [
-          { "ref": "symbol" },
-          { "ref": "price", "flashOnChange": true },
-          { "ref": "bidSize" },
-          { "ref": "askSize" }
+          { "ref": "symbol", "pinned": "left", "width": 300 },
+          { "ref": "price", "flashOnChange": true, "width": 300 },
+          { "ref": "bidSize", "width": 300 },
+          { "ref": "askSize", "width": 300 }
         ],
         "defaultSort": [{ "column": "symbol", "dir": "asc" }]
       }

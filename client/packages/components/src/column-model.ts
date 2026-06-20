@@ -164,7 +164,20 @@ export function resolveColumnModel(
     leaves.push(leaf);
   }
 
-  return { leaves, headerRows: buildHeaderRows(leaves, groupOf, groupTitle), allColumns };
+  // Render order: left-pinned, then unpinned (centre), then right-pinned — each region keeping its
+  // relative logical order (a stable partition). The header is built from this render order; the
+  // LOGICAL order lives in allColumns (the chooser + reorder/persistence operate on that).
+  const renderLeaves = [
+    ...leaves.filter((leaf) => leaf.pinned === 'left'),
+    ...leaves.filter((leaf) => leaf.pinned === undefined),
+    ...leaves.filter((leaf) => leaf.pinned === 'right'),
+  ];
+
+  return {
+    leaves: renderLeaves,
+    headerRows: buildHeaderRows(renderLeaves, groupOf, groupTitle),
+    allColumns,
+  };
 }
 
 /**
@@ -259,11 +272,12 @@ function buildHeaderRows(
       index += 1;
       continue;
     }
-    // A contiguous run of leaves in the same group (contiguity is guaranteed by the projection).
+    // A contiguous run of leaves in the same group AND the same pin region — a group header cell can't
+    // span the left/centre/right boundary (each region is its own sticky context), so split there.
     const run: ResolvedLeafColumn[] = [];
     while (index < leaves.length) {
       const next = leaves[index];
-      if (!next || groupOf.get(next.id) !== group) {
+      if (!next || groupOf.get(next.id) !== group || next.pinned !== leaf.pinned) {
         break;
       }
       run.push(next);

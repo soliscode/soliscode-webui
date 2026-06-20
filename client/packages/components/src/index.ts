@@ -19,7 +19,7 @@ export {
   type GridViewState,
   parseGridViewState,
   resizeColumn,
-  reorderColumns,
+  moveColumn,
   hideColumn,
   showColumn,
   MIN_COLUMN_WIDTH,

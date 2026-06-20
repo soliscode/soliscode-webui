@@ -3,8 +3,8 @@ import { describe, expect, it } from 'vitest';
 import {
   MIN_COLUMN_WIDTH,
   hideColumn,
+  moveColumn,
   parseGridViewState,
-  reorderColumns,
   resizeColumn,
   showColumn,
 } from './grid-view-state.js';
@@ -30,26 +30,31 @@ describe('hideColumn / showColumn', () => {
   });
 });
 
-describe('reorderColumns', () => {
-  it('sets columnOrder to the new visible order', () => {
-    expect(reorderColumns({}, ['c', 'a', 'b']).columnOrder).toEqual(['c', 'a', 'b']);
+describe('moveColumn', () => {
+  const order = ['a', 'b', 'c', 'd'];
+
+  it('moves a column before the target', () => {
+    expect(moveColumn({}, order, 'd', 'b', 'before').columnOrder).toEqual(['a', 'd', 'b', 'c']);
+  });
+
+  it('moves a column after the target', () => {
+    expect(moveColumn({}, order, 'a', 'c', 'after').columnOrder).toEqual(['b', 'c', 'a', 'd']);
+  });
+
+  it('carries hidden columns along untouched (they stay in the logical order)', () => {
+    // b is hidden but still in the logical order; moving a after c leaves b in place.
+    expect(moveColumn({ hidden: ['b'] }, order, 'a', 'c', 'after').columnOrder).toEqual(['b', 'c', 'a', 'd']);
+  });
+
+  it('is a no-op for an absent or equal id (state unchanged)', () => {
+    const state = { columnOrder: ['x'] };
+    expect(moveColumn(state, order, 'a', 'a', 'before')).toBe(state);
+    expect(moveColumn(state, order, 'zzz', 'b', 'before')).toBe(state);
   });
 
   it('preserves the rest of the state', () => {
-    const next = reorderColumns({ columnWidths: { a: 80 } }, ['b', 'a']);
+    const next = moveColumn({ columnWidths: { a: 80 } }, order, 'a', 'b', 'after');
     expect(next.columnWidths).toEqual({ a: 80 });
-    expect(next.columnOrder).toEqual(['b', 'a']);
-  });
-
-  it('re-inserts a previously-hidden column after the visible column it followed', () => {
-    // previous order [a,b,c] with b hidden (not in the new visible order); reordered to [c,a].
-    const next = reorderColumns({ columnOrder: ['a', 'b', 'c'] }, ['c', 'a']);
-    expect(next.columnOrder).toEqual(['c', 'a', 'b']); // b stays after a (its old predecessor)
-  });
-
-  it('re-inserts a leading hidden column at the start', () => {
-    const next = reorderColumns({ columnOrder: ['h', 'a', 'b'] }, ['b', 'a']); // h hidden, was first
-    expect(next.columnOrder).toEqual(['h', 'b', 'a']);
   });
 });
 
