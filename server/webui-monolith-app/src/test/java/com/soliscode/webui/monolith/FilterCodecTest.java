@@ -46,6 +46,27 @@ class FilterCodecTest {
     }
 
     @Test
+    void parsesTheAnyOrGroup() {
+        final FilterSpec spec = FilterCodec.parse(
+                "{\"all\":[],\"any\":[{\"col\":\"symbol\",\"op\":\"contains\",\"values\":[\"AAP\"]},"
+                        + "{\"col\":\"name\",\"op\":\"contains\",\"values\":[\"AAP\"]}]}");
+        assertTrue(spec.clauses().isEmpty());
+        assertEquals(2, spec.anyOf().size());
+        assertEquals(Op.CONTAINS, spec.anyOf().get(0).op());
+    }
+
+    @Test
+    void anyDefaultsToEmptyWhenAbsent() {
+        assertTrue(FilterCodec.parse("{\"all\":[{\"col\":\"a\",\"op\":\"eq\",\"values\":[\"1\"]}]}").anyOf().isEmpty());
+    }
+
+    @Test
+    void rejectsNonArrayAny() {
+        rejects("{\"all\":[],\"any\":5}");
+        rejects("{\"all\":[],\"any\":[7]}");
+    }
+
+    @Test
     void rejectsMalformedOrTrailingJson() {
         rejects("not json{");
         rejects("{\"all\":[]} trailing"); // FAIL_ON_TRAILING_TOKENS

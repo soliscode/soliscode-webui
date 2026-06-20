@@ -43,25 +43,40 @@ public final class RowFilters {
         Objects.requireNonNull(spec, "spec");
         Objects.requireNonNull(schema, "schema");
         final List<Clause> clauses = spec.clauses();
-        if (clauses.isEmpty()) {
+        final List<Clause> anyOf = spec.anyOf();
+        if (clauses.size() + anyOf.size() > MAX_CLAUSES) {
+            throw new FilterCompileException("too many filter clauses: " + (clauses.size() + anyOf.size())
+                    + " (max " + MAX_CLAUSES + ")");
+        }
+        final List<RowFilter> andPredicates = compileEach(clauses, schema);
+        final List<RowFilter> orPredicates = compileEach(anyOf, schema);
+        if (andPredicates.isEmpty() && orPredicates.isEmpty()) {
             return RowFilter.all();
         }
-        if (clauses.size() > MAX_CLAUSES) {
-            throw new FilterCompileException(
-                    "too many filter clauses: " + clauses.size() + " (max " + MAX_CLAUSES + ")");
-        }
+        return (key, row) -> {
+            for (final RowFilter predicate : andPredicates) {
+                if (!predicate.test(key, row)) {
+                    return false; // every AND clause must hold
+                }
+            }
+            if (orPredicates.isEmpty()) {
+                return true;
+            }
+            for (final RowFilter predicate : orPredicates) {
+                if (predicate.test(key, row)) {
+                    return true; // any OR clause suffices
+                }
+            }
+            return false;
+        };
+    }
+
+    private static List<RowFilter> compileEach(final List<Clause> clauses, final Map<String, FieldType> schema) {
         final List<RowFilter> predicates = new ArrayList<>(clauses.size());
         for (final Clause clause : clauses) {
             predicates.add(clausePredicate(clause, schema));
         }
-        return (key, row) -> {
-            for (final RowFilter predicate : predicates) {
-                if (!predicate.test(key, row)) {
-                    return false;
-                }
-            }
-            return true;
-        };
+        return predicates;
     }
 
     private static RowFilter clausePredicate(final Clause clause, final Map<String, FieldType> schema) {
