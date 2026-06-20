@@ -2,6 +2,8 @@ package com.soliscode.webui.monolith;
 
 import java.net.URI;
 import java.nio.ByteBuffer;
+import java.util.HashSet;
+import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
@@ -24,9 +26,11 @@ import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.Hello;
+import com.soliscode.webui.protocol.v1.Hierarchy;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.ProtocolVersion;
 import com.soliscode.webui.protocol.v1.Row;
+import com.soliscode.webui.protocol.v1.RowRef;
 import com.soliscode.webui.protocol.v1.SortDir;
 import com.soliscode.webui.protocol.v1.SortKey;
 import com.soliscode.webui.protocol.v1.Subscribe;
@@ -37,8 +41,10 @@ import com.soliscode.webui.protocol.v1.Subscribed;
 import com.soliscode.webui.protocol.v1.Unsubscribe;
 import com.soliscode.webui.protocol.v1.Viewport;
 import com.soliscode.webui.protocol.v1.ViewportUpdate;
+import com.soliscode.webui.view.TreeViewInstance;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -174,6 +180,177 @@ class SwpSubscriptionTest {
         } finally {
             session.close();
         }
+    }
+
+    @Test
+    void treeSubscriptionFlattensExpandsAndRejectsBadParentKey() throws Exception {
+        final int treeSub = 12;
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO,
+                    Hello.newBuilder().setToken("dev")
+                            .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000), "no WELCOME");
+
+            // A hierarchy descriptor naming a column that isn't on the table is rejected as INVALID_HIERARCHY.
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, 11, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TREE_TABLE_REF)
+                    .setHierarchy(Hierarchy.newBuilder().setParentKey("not-a-column"))
+                    .build()));
+            final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 11, 5_000);
+            assertNotNull(reject, "no SUBSCRIBE_REJECT for bad parent_key");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_HIERARCHY,
+                    ((SubscribeReject) reject.payload()).getCode());
+
+            // A tree subscription: flatten the static 'tree' fixture over its 'parent' relation, id ASC.
+            send(session, new SwpFrame(3, MsgType.MSG_TYPE_SUBSCRIBE, treeSub, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TREE_TABLE_REF)
+                    .addSort(SortKey.newBuilder().setColumn("id").setDir(SortDir.SORT_DIR_ASC))
+                    .setViewport(Viewport.newBuilder().setFirst(0).setLast(49))
+                    .setHierarchy(Hierarchy.newBuilder().setParentKey(MarketDataBackend.TREE_PARENT_COLUMN))
+                    .build()));
+            final SwpFrame subscribed = await(client, MsgType.MSG_TYPE_SUBSCRIBED, treeSub, 5_000);
+            assertNotNull(subscribed, "no SUBSCRIBED for tree");
+            assertEquals(3, ((Subscribed) subscribed.payload()).getSchemaCount(), "tree schema id/parent/label");
+
+            // Collapsed: only the two roots are visible, in pre-order (id ASC: a@0, b@1); the subtree is
+            // excluded from BOTH the window and the total.
+            final Delta seed = awaitUpsertDelta(client, treeSub, 5_000);
+            assertNotNull(seed, "no seed DELTA");
+            assertEquals(Set.of("a", "b"), upsertKeys(seed), "collapsed → roots only");
+            assertEquals(2, seed.getTotalRows(), "collapsed total excludes the subtree");
+            assertEquals(0, index(seed, "a"), "root a is first");
+            assertEquals(1, index(seed, "b"), "root b is second");
+            assertEquals(0, depth(seed, "a"), "root depth");
+            assertTrue(hasChildren(seed, "a"), "root a is expandable");
+            assertEquals(0, depth(seed, "b"), "root depth");
+            assertFalse(hasChildren(seed, "b"), "leaf root b is not expandable");
+
+            // Expand a: its children enter pre-order right after it (a@0, a-1@1, a-2@2), depth 1.
+            send(session, new SwpFrame(4, MsgType.MSG_TYPE_SUBSCRIBE_UPDATE, treeSub, 0,
+                    SubscribeUpdate.newBuilder()
+                            .addSort(SortKey.newBuilder().setColumn("id").setDir(SortDir.SORT_DIR_ASC))
+                            .addHierarchyExpand("a")
+                            .build()));
+            final Delta expandA = awaitUpsertDelta(client, treeSub, 5_000);
+            assertNotNull(expandA, "no DELTA after expand a");
+            assertTrue(upsertKeys(expandA).containsAll(Set.of("a-1", "a-2")), "a's children entered");
+            assertEquals(4, expandA.getTotalRows(), "total now counts the revealed children");
+            assertEquals(1, index(expandA, "a-1"), "first child directly under its parent");
+            assertEquals(2, index(expandA, "a-2"), "second child in sibling order");
+            assertEquals(1, depth(expandA, "a-1"), "child depth");
+            assertTrue(hasChildren(expandA, "a-1"), "a-1 has its own child");
+            assertEquals(1, depth(expandA, "a-2"), "child depth");
+            assertFalse(hasChildren(expandA, "a-2"), "a-2 is a leaf");
+
+            // Expand a AND a-1: the grandchild enters at depth 2, index 2 (between a-1@1 and a-2@3).
+            send(session, new SwpFrame(5, MsgType.MSG_TYPE_SUBSCRIBE_UPDATE, treeSub, 0,
+                    SubscribeUpdate.newBuilder()
+                            .addSort(SortKey.newBuilder().setColumn("id").setDir(SortDir.SORT_DIR_ASC))
+                            .addHierarchyExpand("a").addHierarchyExpand("a-1")
+                            .build()));
+            final Delta expandA1 = awaitUpsertDelta(client, treeSub, 5_000);
+            assertNotNull(expandA1, "no DELTA after expand a-1");
+            assertTrue(upsertKeys(expandA1).contains("a-1-x"), "grandchild entered");
+            assertEquals(5, expandA1.getTotalRows(), "total counts the grandchild");
+            assertEquals(2, index(expandA1, "a-1-x"), "grandchild sits directly under a-1");
+            assertEquals(2, depth(expandA1, "a-1-x"), "grandchild depth");
+
+            // A re-SUBSCRIBE on the LIVE sub with a bad parent_key rejects WITHOUT tearing the sub down
+            // (validation precedes teardown) — proven by the collapse below still driving the same view.
+            send(session, new SwpFrame(6, MsgType.MSG_TYPE_SUBSCRIBE, treeSub, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TREE_TABLE_REF)
+                    .setHierarchy(Hierarchy.newBuilder().setParentKey("not-a-column"))
+                    .build()));
+            final SwpFrame liveReject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, treeSub, 5_000);
+            assertNotNull(liveReject, "no reject for bad re-subscribe");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_HIERARCHY,
+                    ((SubscribeReject) liveReject.payload()).getCode());
+
+            // Collapse (full-state SUBSCRIBE_UPDATE with an empty expand set, NOT additive): the whole
+            // subtree leaves and the total returns to the two roots — and the still-live view answers it.
+            send(session, new SwpFrame(7, MsgType.MSG_TYPE_SUBSCRIBE_UPDATE, treeSub, 0,
+                    SubscribeUpdate.newBuilder()
+                            .addSort(SortKey.newBuilder().setColumn("id").setDir(SortDir.SORT_DIR_ASC))
+                            .build()));
+            final Delta collapse = awaitDeleteDelta(client, treeSub, 5_000);
+            assertNotNull(collapse, "no DELTA after collapse");
+            assertTrue(deleteKeys(collapse).containsAll(Set.of("a-1", "a-2", "a-1-x")), "subtree left");
+            assertEquals(2, collapse.getTotalRows(), "collapse restores the root-only total");
+
+            send(session, new SwpFrame(8, MsgType.MSG_TYPE_UNSUBSCRIBE, treeSub, 0,
+                    Unsubscribe.getDefaultInstance()));
+        } finally {
+            session.close();
+        }
+    }
+
+    /** Awaits the first DELTA for {@code subId} that carries at least one upsert. */
+    private Delta awaitUpsertDelta(final Client client, final int subId, final long timeoutMs)
+            throws InterruptedException {
+        final long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        while (System.nanoTime() < deadline) {
+            final SwpFrame frame = await(client, MsgType.MSG_TYPE_DELTA, subId,
+                    (deadline - System.nanoTime()) / 1_000_000L);
+            if (frame != null && ((Delta) frame.payload()).getUpsertsCount() > 0) {
+                return (Delta) frame.payload();
+            }
+        }
+        return null;
+    }
+
+    /** Awaits the first DELTA for {@code subId} that carries at least one delete (e.g. a collapse). */
+    private Delta awaitDeleteDelta(final Client client, final int subId, final long timeoutMs)
+            throws InterruptedException {
+        final long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        while (System.nanoTime() < deadline) {
+            final SwpFrame frame = await(client, MsgType.MSG_TYPE_DELTA, subId,
+                    (deadline - System.nanoTime()) / 1_000_000L);
+            if (frame != null && ((Delta) frame.payload()).getDeletesCount() > 0) {
+                return (Delta) frame.payload();
+            }
+        }
+        return null;
+    }
+
+    private static Set<String> upsertKeys(final Delta delta) {
+        final Set<String> keys = new HashSet<>();
+        for (final Row row : delta.getUpsertsList()) {
+            keys.add(row.getKey());
+        }
+        return keys;
+    }
+
+    private static Set<String> deleteKeys(final Delta delta) {
+        final Set<String> keys = new HashSet<>();
+        for (final RowRef ref : delta.getDeletesList()) {
+            keys.add(ref.getKey());
+        }
+        return keys;
+    }
+
+    /** The pre-order rank (server-sorted index) of the upsert for {@code key}. */
+    private static int index(final Delta delta, final String key) {
+        return upsert(delta, key).getIndex();
+    }
+
+    /** The synthetic tree depth on the upsert for {@code key} (view-engine.md §Tree views). */
+    private static long depth(final Delta delta, final String key) {
+        return upsert(delta, key).getFieldsOrThrow(TreeViewInstance.DEPTH_FIELD).getInt64Value();
+    }
+
+    private static boolean hasChildren(final Delta delta, final String key) {
+        return upsert(delta, key).getFieldsOrThrow(TreeViewInstance.HAS_CHILDREN_FIELD).getBoolValue();
+    }
+
+    private static Row upsert(final Delta delta, final String key) {
+        for (final Row row : delta.getUpsertsList()) {
+            if (row.getKey().equals(key)) {
+                return row;
+            }
+        }
+        throw new AssertionError("no upsert for key " + key + " in " + upsertKeys(delta));
     }
 
     /** Awaits the first DELTA carrying at least one upsert and returns that row. */

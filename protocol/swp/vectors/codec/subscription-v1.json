@@ -219,6 +219,79 @@
         }
       },
       "json": "{\"seq\":6,\"type\":\"DELTA\",\"subId\":7,\"payload\":{\"patches\":[{\"key\":\"AAPL\",\"fields\":{\"price\":{\"decimalValue\":\"187.44\"}}}],\"deletes\":[{\"index\":4,\"key\":\"ZZZZ\"}],\"moves\":[{\"fromIndex\":2,\"toIndex\":1,\"key\":\"MSFT\"}],\"totalRows\":\"3119\",\"freshnessTs\":\"1765532000180000\"}}"
+    },
+    {
+      "name": "subscribe-hierarchy.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 9,
+        "type": "SUBSCRIBE",
+        "subId": 7,
+        "payload": {
+          "tableRef": "tree",
+          "sort": [
+            {
+              "column": "id",
+              "dir": "SORT_DIR_ASC"
+            }
+          ],
+          "viewport": {
+            "first": 0,
+            "last": 49,
+            "overscan": 10
+          },
+          "cadenceMs": 100,
+          "hierarchyExpand": [
+            "a",
+            "a-1"
+          ],
+          "hierarchy": {
+            "parentKey": "parent"
+          }
+        }
+      },
+      "bytesB64": "CAkQFBgHKigKBHRyZWUiBgoCaWQQASoEEDEYCjBkOgFhOgNhLTFCCAoGcGFyZW50"
+    },
+    {
+      "name": "subscribe-hierarchy.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 9,
+        "type": "SUBSCRIBE",
+        "subId": 7,
+        "payload": {
+          "tableRef": "tree",
+          "hierarchyExpand": [
+            "a",
+            "a-1"
+          ],
+          "hierarchy": {
+            "parentKey": "parent"
+          }
+        }
+      },
+      "json": "{\"seq\":9,\"type\":\"SUBSCRIBE\",\"subId\":7,\"payload\":{\"tableRef\":\"tree\",\"hierarchyExpand\":[\"a\",\"a-1\"],\"hierarchy\":{\"parentKey\":\"parent\"}}}"
+    },
+    {
+      "name": "subscribe-update-expand.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 10,
+        "type": "SUBSCRIBE_UPDATE",
+        "subId": 7,
+        "payload": {
+          "sort": [
+            {
+              "column": "id",
+              "dir": "SORT_DIR_DESC"
+            }
+          ],
+          "hierarchyExpand": [
+            "a"
+          ]
+        }
+      },
+      "json": "{\"seq\":10,\"type\":\"SUBSCRIBE_UPDATE\",\"subId\":7,\"payload\":{\"sort\":[{\"column\":\"id\",\"dir\":\"SORT_DIR_DESC\"}],\"hierarchyExpand\":[\"a\"]}}"
     }
   ]
 }

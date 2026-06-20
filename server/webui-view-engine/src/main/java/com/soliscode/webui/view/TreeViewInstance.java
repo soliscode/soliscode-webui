@@ -76,6 +76,16 @@ public final class TreeViewInstance extends SubscriptionView {
         }
     }
 
+    /** Sets both sort and expansion under one critical section so a full-state update emits once. */
+    @Override
+    public void applyUpdate(final List<SortKey> newSort, final Set<RecordKey> newExpanded) {
+        synchronized (table) {
+            this.sort = List.copyOf(newSort);
+            this.expanded = Set.copyOf(newExpanded);
+            emit();
+        }
+    }
+
     @Override
     public void setViewport(final Viewport newViewport) {
         synchronized (table) {

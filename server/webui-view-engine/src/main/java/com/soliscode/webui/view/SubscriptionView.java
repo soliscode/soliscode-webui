@@ -9,12 +9,12 @@ import com.soliscode.webui.common.record.RecordKey;
 
 /**
  * One client subscription's view over a {@link MaterializedTable}: a flat {@link ViewInstance} or a
- * {@link TreeViewInstance}. A package-private abstract class so the table-facing callbacks
- * ({@link #seed}/{@link #onRowChange}/{@link #onClear}) stay package-private — only the owning table
- * (which serializes them under its monitor) may call them — while the control surface
- * (sort/viewport/expansion/size/close) is public on the concrete view types that callers hold.
+ * {@link TreeViewInstance}. The table-facing callbacks ({@link #seed}/{@link #onRowChange}/
+ * {@link #onClear}) are kept package-private — only the owning table (which serializes them under its
+ * monitor) may call them — while the control surface (sort/viewport/expansion/size/close) is public
+ * so a subscription holder (e.g. the session) can drive either view type through this common base.
  */
-abstract class SubscriptionView implements AutoCloseable {
+public abstract class SubscriptionView implements AutoCloseable {
 
     /** Seed initial membership from the table's current rows and emit the first window. */
     abstract void seed(Map<RecordKey, FieldMap> rows);
@@ -37,6 +37,18 @@ abstract class SubscriptionView implements AutoCloseable {
     /** Replace the expanded-key set (tree views); a flat view ignores it. */
     public void updateExpanded(final Set<RecordKey> expanded) {
         // flat views have no hierarchy
+    }
+
+    /**
+     * Applies a full-state SUBSCRIBE_UPDATE (doc 08 T19) — the sort and the expand set together — as one
+     * atomic change emitting a single window diff. The default applies them sequentially, which is
+     * correct for a flat view (its expand set is a no-op, so {@link #updateSort} is the only emit);
+     * {@link TreeViewInstance} overrides it to re-flatten once under its monitor so the conflation timer
+     * can never observe a new-sort / old-expansion intermediate window.
+     */
+    public void applyUpdate(final List<SortKey> sort, final Set<RecordKey> expanded) {
+        updateSort(sort);
+        updateExpanded(expanded);
     }
 
     @Override

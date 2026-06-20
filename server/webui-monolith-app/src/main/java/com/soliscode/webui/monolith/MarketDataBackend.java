@@ -2,7 +2,9 @@ package com.soliscode.webui.monolith;
 
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.annotation.PostConstruct;
 import jakarta.annotation.PreDestroy;
@@ -12,7 +14,9 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import com.soliscode.webui.command.CommandCatalog;
+import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.TableSpec;
@@ -45,6 +49,15 @@ public final class MarketDataBackend {
     /** The single demo source table id for M1. */
     public static final String TABLE_REF = "prices";
 
+    /**
+     * A small, static, deterministic self-referencing tree table (M6.21 hierarchy). It is NOT fed by
+     * the simulator — its rows are fixed at startup — so subscription tests can assert flattened order,
+     * collapsed totals, and expand without churn. The dev-harness metadata + Playwright e2e build on it.
+     */
+    public static final String TREE_TABLE_REF = "tree";
+    /** The {@code tree} table's parent-reference column (a self-reference into the row-key space). */
+    public static final String TREE_PARENT_COLUMN = "parent";
+
     private static final String SOURCE_ID = TABLE_REF + "-sim";
     private static final String UI_SERVER_ID = "monolith-ui";
     /** The bundled dev-harness application id (doc 07); its commands compile into the command catalog. */
@@ -59,10 +72,19 @@ public final class MarketDataBackend {
             column("askSize", ColumnType.COLUMN_TYPE_INT64),
             column("lastUpdate", ColumnType.COLUMN_TYPE_TIMESTAMP));
 
+    /** The {@code tree} table's real columns ({@code parent} is the self-reference; not synthetic). */
+    private static final List<ColumnSchema> TREE_SCHEMA = List.of(
+            column("id", ColumnType.COLUMN_TYPE_STRING),
+            column(TREE_PARENT_COLUMN, ColumnType.COLUMN_TYPE_STRING),
+            column("label", ColumnType.COLUMN_TYPE_STRING));
+
     /** Container-instantiated endpoints (not Spring beans) reach the shared backend through this. */
     private static volatile MarketDataBackend instance;
 
     private final MaterializedTable table = new MaterializedTable(TABLE_REF);
+    private final MaterializedTable treeTable = new MaterializedTable(TREE_TABLE_REF);
+    // Subscribable tables by ref → the table + the schema announced in SUBSCRIBED.
+    private final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
     private final NotificationGateway notifications;
 
     private InProcTransport transport;
@@ -127,8 +149,40 @@ public final class MarketDataBackend {
         // receive binding are the tracked follow-up.
         commandService = new CommandService(transport, host::activePlugin, commandCatalog());
 
+        // Register the subscribable tables. The simulator-fed prices table and the static tree fixture.
+        tables.put(TABLE_REF, new TableHandle(table, SCHEMA));
+        tables.put(TREE_TABLE_REF, new TableHandle(treeTable, TREE_SCHEMA));
+        seedTree();
+
         instance = this;
         log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
+    }
+
+    /**
+     * Seeds the static demo tree (M6.21): two roots, a subtree under {@code a} two levels deep. Sorting
+     * by {@code id} keeps siblings deterministic. The {@code parent} column references the row key space.
+     * <pre>
+     *   a (Alpha)            depth 0
+     *   ├─ a-1 (Alpha-1)     depth 1, hasChildren
+     *   │  └─ a-1-x          depth 2
+     *   └─ a-2 (Alpha-2)     depth 1, leaf
+     *   b (Bravo)            depth 0, leaf
+     * </pre>
+     */
+    private void seedTree() {
+        treeTable.apply(treeNode("a", "", "Alpha"));
+        treeTable.apply(treeNode("b", "", "Bravo"));
+        treeTable.apply(treeNode("a-1", "a", "Alpha-1"));
+        treeTable.apply(treeNode("a-2", "a", "Alpha-2"));
+        treeTable.apply(treeNode("a-1-x", "a-1", "Alpha-1-X"));
+    }
+
+    private static RecordDelta treeNode(final String id, final String parent, final String label) {
+        return new RecordDelta.Upsert(RecordKey.of(id), FieldMap.builder()
+                .string("id", id)
+                .string(TREE_PARENT_COLUMN, parent)
+                .string("label", label)
+                .build());
     }
 
     /** The monolith's command service (router + adapter bridge), or null before startup. */
@@ -168,12 +222,13 @@ public final class MarketDataBackend {
         }
     }
 
-    public MaterializedTable table() {
-        return table;
+    /** The subscribable table + schema for {@code tableRef}, or empty if no such table exists. */
+    public Optional<TableHandle> tableHandle(final String tableRef) {
+        return Optional.ofNullable(tables.get(tableRef));
     }
 
-    public List<ColumnSchema> schema() {
-        return SCHEMA;
+    /** A subscribable table and the column schema announced in its SUBSCRIBED frame. */
+    public record TableHandle(MaterializedTable table, List<ColumnSchema> schema) {
     }
 
     private static void closeQuietly(final AutoCloseable closeable) {

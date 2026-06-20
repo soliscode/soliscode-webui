@@ -5,8 +5,10 @@ import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -24,6 +26,7 @@ import com.soliscode.webui.conflation.ConflationScheduler;
 import com.soliscode.webui.monolith.ResumeBuffer.SentFrame;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.FieldValue;
 import com.soliscode.webui.protocol.v1.MsgType;
@@ -42,9 +45,9 @@ import com.soliscode.webui.protocol.v1.ViewportUpdate;
 import com.soliscode.webui.protocol.v1.Welcome;
 import com.soliscode.webui.view.RowFilter;
 import com.soliscode.webui.view.SortKey;
+import com.soliscode.webui.view.SubscriptionView;
 import com.soliscode.webui.view.ViewDelta;
 import com.soliscode.webui.view.ViewDeltaSink;
-import com.soliscode.webui.view.ViewInstance;
 import com.soliscode.webui.view.Viewport;
 
 /**
@@ -78,7 +81,7 @@ final class ResumableSession {
     private final MarketDataBackend backend;
     private final SwpCodec codec = new SwpCodec();
     private final AtomicLong seq = new AtomicLong(0);
-    private final Map<Integer, ViewInstance> views = new ConcurrentHashMap<>();
+    private final Map<Integer, SubscriptionView> views = new ConcurrentHashMap<>();
     private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
     private final Object sendLock = new Object();
     private final ResumeBuffer resumeBuffer;
@@ -328,18 +331,31 @@ final class ResumableSession {
     }
 
     void onSubscribe(final int subId, final Subscribe sub) {
-        if (!MarketDataBackend.TABLE_REF.equals(sub.getTableRef())) {
+        final String tableRef = sub.getTableRef();
+        final Optional<MarketDataBackend.TableHandle> lookup = backend.tableHandle(tableRef);
+        if (lookup.isEmpty()) {
             send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNKNOWN_TABLE)
-                    .setMessage("unknown table: " + sub.getTableRef())
+                    .setMessage("unknown table: " + tableRef)
                     .build());
             return;
         }
         // Resource-level RBAC (doc 09): the session's roles must satisfy the table's requiredRoles.
-        if (!authorizer.canSubscribe(roles, sub.getTableRef())) {
+        if (!authorizer.canSubscribe(roles, tableRef)) {
             send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
-                    .setMessage("not entitled to " + sub.getTableRef())
+                    .setMessage("not entitled to " + tableRef)
+                    .build());
+            return;
+        }
+        final MarketDataBackend.TableHandle handle = lookup.get();
+        // Tree descriptor: validate parent_key is a real column BEFORE tearing down the live sub, so a
+        // typo rejects without disturbing an existing subscription on this subId (doc 08 §Tree views).
+        final String parentKey = sub.hasHierarchy() ? sub.getHierarchy().getParentKey() : null;
+        if (parentKey != null && !isColumn(handle.schema(), parentKey)) {
+            send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+                    .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_HIERARCHY)
+                    .setMessage("unknown hierarchy parent_key column: " + parentKey)
                     .build());
             return;
         }
@@ -354,18 +370,21 @@ final class ResumableSession {
             return;
         }
         // A re-SUBSCRIBE on a live subId tears the old subscription down first (no leak).
-        final ViewInstance previous = views.remove(subId);
+        final SubscriptionView previous = views.remove(subId);
         if (previous != null) {
             previous.close();
             conflation.deregister(subId);
         }
         // Buffer the view seed; register conflation only after SUBSCRIBED so no DELTA precedes it.
         final SubSink subSink = new SubSink(conflation, subId);
-        final ViewInstance view = backend.table().createView(
-                RowFilter.all(), mapSort(sub.getSortList()),
-                mapViewport(sub, limits.maxViewportRows()), subSink);
+        final List<SortKey> sort = mapSort(sub.getSortList());
+        final Viewport viewport = mapViewport(sub, limits.maxViewportRows());
+        final SubscriptionView view = parentKey == null
+                ? handle.table().createView(RowFilter.all(), sort, viewport, subSink)
+                : handle.table().createTreeView(parentKey, sort,
+                        mapExpanded(sub.getHierarchyExpandList()), viewport, subSink);
         send(subId, MsgType.MSG_TYPE_SUBSCRIBED, Subscribed.newBuilder()
-                .addAllSchema(backend.schema())
+                .addAllSchema(handle.schema())
                 .setTotalRows(view.membershipSize())
                 .build());
         final ViewDeltaSink conflationSink = conflation.register(subId);
@@ -375,7 +394,7 @@ final class ResumableSession {
     }
 
     void onViewport(final int subId, final ViewportUpdate update) {
-        final ViewInstance view = views.get(subId);
+        final SubscriptionView view = views.get(subId);
         if (view != null) {
             view.setViewport(mapViewport(update.getViewport(), limits.maxViewportRows()));
         }
@@ -402,9 +421,12 @@ final class ResumableSession {
     }
 
     void onSubscribeUpdate(final int subId, final SubscribeUpdate update) {
-        final ViewInstance view = views.get(subId);
+        final SubscriptionView view = views.get(subId);
         if (view != null) {
-            view.updateSort(mapSort(update.getSortList()));
+            // SUBSCRIBE_UPDATE is full-state (doc 08 T19): apply sort + the expand set as one atomic
+            // change (a no-op expand for a flat view; a single re-flatten for a tree view) so no
+            // intermediate new-sort/old-expansion window can leak through the conflation timer.
+            view.applyUpdate(mapSort(update.getSortList()), mapExpanded(update.getHierarchyExpandList()));
         }
     }
 
@@ -413,12 +435,30 @@ final class ResumableSession {
     }
 
     private void dropSub(final int subId) {
-        final ViewInstance view = views.remove(subId);
+        final SubscriptionView view = views.remove(subId);
         if (view != null) {
             view.close();
         }
         conflation.deregister(subId);
         lastTotal.remove(subId);
+    }
+
+    private static boolean isColumn(final List<ColumnSchema> schema, final String columnId) {
+        for (final ColumnSchema column : schema) {
+            if (column.getId().equals(columnId)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Maps the SWP {@code hierarchy_expand} key strings to the view engine's record keys. */
+    private static Set<RecordKey> mapExpanded(final List<String> keys) {
+        final Set<RecordKey> expanded = new HashSet<>(keys.size() * 2);
+        for (final String key : keys) {
+            expanded.add(RecordKey.of(key));
+        }
+        return expanded;
     }
 
     /** Conflation flush callback (timer or explicit): encode and send one DELTA per subscription. */
@@ -435,7 +475,7 @@ final class ResumableSession {
 
     /** Releases views + conflation; callers latch {@code closed} under lifecycleLock before calling. */
     private void closeResources() {
-        for (final ViewInstance view : views.values()) {
+        for (final SubscriptionView view : views.values()) {
             view.close();
         }
         views.clear();
