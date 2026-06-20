@@ -17,12 +17,14 @@ import {
   preflightEditBinding,
   resizeColumn,
   resolveColumnModel,
+  serializeFilter,
   showColumn,
   type ClientNotification,
   type ColumnDescriptor,
   type ColumnModel,
   type CommandDefinition,
   type GridColumn,
+  type GridFilter,
   type GridViewState,
   type HeaderRow,
   type ResolvedLeafColumn,
@@ -64,6 +66,26 @@ const EMPTY_TABLE_CONFIG: TableViewConfig = {
   search: false,
   defaultSort: [],
 };
+
+/**
+ * Map a SUBSCRIBED column type to the grid's filter input kind (tables.md T8). Mirrors the protocol
+ * ColumnType ordinals (1 STRING, 2 INT64, 3 FLOAT64, 4 DECIMAL, 5 BOOL, 6 TIMESTAMP, 7 ENUM, 8 BYTES);
+ * BOOL/BYTES get no filter input in the MVP.
+ */
+function filterKindFor(columnType: number | undefined): 'text' | 'number' | undefined {
+  switch (columnType) {
+    case 1: // STRING
+    case 7: // ENUM
+      return 'text';
+    case 2: // INT64
+    case 3: // FLOAT64
+    case 4: // DECIMAL
+    case 6: // TIMESTAMP
+      return 'number';
+    default:
+      return undefined;
+  }
+}
 
 /** Map a resolved leaf column to the grid's column shape (presentation only; data is server-windowed). */
 function toGridColumn(leaf: ResolvedLeafColumn): GridColumn {
@@ -122,6 +144,11 @@ export function mountTableView(
   const channel = connection.subscribe(subscribeSpec);
 
   let grid: SolisGrid | undefined;
+  // Filter state (tables.md T8). The initial SUBSCRIBE is filter-less; a persisted filter is applied as a
+  // post-SUBSCRIBED update so a stale one can't wedge the panel — it just reverts. committedFilter is what
+  // the server is believed to hold; pendingRevert is the value to roll back to on a reject.
+  let committedFilter: GridFilter = { clauses: [] };
+  let pendingRevert: GridFilter = { clauses: [] };
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
   });
@@ -290,6 +317,8 @@ export function mountTableView(
     // The live schema is authoritative for which columns exist; resolve the column model against the
     // persisted overlay (order, visibility, widths, alignment, groups) — re-run on a column-layout op.
     const schemaIds = info.schema.map((column) => column.id);
+    const schemaTypeById = new Map(info.schema.map((column) => [column.id, column.type]));
+    const userFilterEnabled = tableConfig.userFilter;
     const resolve = (): ColumnModel => resolveColumnModel(tableConfig, schemaIds, viewState);
     const view3 = (model: ColumnModel): { columns: GridColumn[]; headerRows: HeaderRow[]; menu: ColumnDescriptor[] } => ({
       columns: model.leaves.map((leaf) => {
@@ -297,11 +326,27 @@ export function mountTableView(
         if (editableIds.has(leaf.id)) {
           column.editable = true; // a preflighted binding made this column editable
         }
+        if (userFilterEnabled) {
+          const kind = filterKindFor(schemaTypeById.get(leaf.id));
+          if (kind) {
+            column.filterKind = kind; // renders this column's filter input
+          }
+        }
         return column;
       }),
       headerRows: model.headerRows,
       menu: model.allColumns,
     });
+
+    // Filter edits (tables.md T8): committedFilter/pendingRevert are hoisted (onReject reverts to them).
+    const applyFilter = (filter: GridFilter): void => {
+      pendingRevert = committedFilter;
+      committedFilter = filter;
+      viewState = { ...viewState, filter: filter.clauses.length > 0 ? filter : undefined };
+      host?.setViewState(viewState);
+      channel.updateFilter(serializeFilter(filter));
+      setStatus('');
+    };
     // Persist viewState, re-resolve, and rebuild the grid — the shared tail of every column-layout op.
     const applyLayoutChange = (): void => {
       host?.setViewState(viewState);
@@ -321,6 +366,7 @@ export function mountTableView(
       hierarchical: tableConfig.hierarchy !== undefined,
       expandedKeys: viewState.expandedKeys ?? [],
       onToggleExpand: tableConfig.hierarchy ? toggleExpand : undefined,
+      onFilterChange: userFilterEnabled ? applyFilter : undefined,
       onCellEdit: editing ? handleEdit : undefined,
       onViewport: (first, last) => {
         channel.setViewport(first, last);
@@ -352,8 +398,27 @@ export function mountTableView(
         applyLayoutChange();
       },
     });
+    // Restore a persisted filter into the inputs and apply it as a post-SUBSCRIBED update (so an
+    // initial bad/stale filter reverts rather than wedging the panel).
+    if (userFilterEnabled && viewState.filter && viewState.filter.clauses.length > 0) {
+      grid.setFilter(viewState.filter);
+      applyFilter(viewState.filter);
+    }
   });
   const offReject = channel.onReject((rejection) => {
+    // A non-terminal reject is a rejected SUBSCRIBE_UPDATE (the live stream stays) — in practice an
+    // invalid filter. Revert to the last good filter and keep the grid, rather than replacing the panel.
+    if (!rejection.terminal) {
+      committedFilter = pendingRevert;
+      viewState = {
+        ...viewState,
+        filter: committedFilter.clauses.length > 0 ? committedFilter : undefined,
+      };
+      host?.setViewState(viewState);
+      grid?.setFilter(committedFilter);
+      setStatus(`Filter rejected: ${rejection.message}`);
+      return;
+    }
     container.textContent = `Subscription to "${view.table ?? ''}" rejected: ${rejection.message} (code ${String(rejection.code)}).`;
   });
 
