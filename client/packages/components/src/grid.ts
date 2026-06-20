@@ -440,14 +440,19 @@ export class SolisGrid {
       }
       const target = (event.target as HTMLElement | null)?.closest<HTMLElement>('[data-col]');
       const targetId = target?.dataset['col'];
-      if (targetId === undefined || targetId === columnId) {
+      // Ignore a drop on the same column, on no column, or on ANOTHER grid's header (the released
+      // target must be one of this grid's columns — guards a cross-grid drag).
+      if (targetId === undefined || targetId === columnId || !this.columnIndexById.has(targetId)) {
         return;
       }
       const order = this.columns.map((column) => column.id);
       const from = order.indexOf(columnId);
+      const targetIndex = order.indexOf(targetId);
       order.splice(from, 1);
-      const to = order.indexOf(targetId);
-      order.splice(to, 0, columnId); // insert before the drop target
+      // Insert AFTER the target when dragging rightward, BEFORE when dragging leftward — so dropping
+      // onto an adjacent column swaps them (insert-before alone would no-op a rightward adjacent drop).
+      const insertAt = from < targetIndex ? order.indexOf(targetId) + 1 : order.indexOf(targetId);
+      order.splice(insertAt, 0, columnId);
       this.onColumnReorder?.(order);
     };
     this.activeReorder = { onMove, onUp };
@@ -569,6 +574,9 @@ export class SolisGrid {
     this.pool.length = 0;
     this.flashed.clear();
     this.render();
+    // A header-row-count change (flat ↔ grouped) changes the body height, hence the visible range —
+    // re-emit the viewport so the subscription window matches the new layout.
+    this.onScroll();
   }
 
   private toggleSort(column: string): void {
