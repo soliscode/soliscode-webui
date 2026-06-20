@@ -369,6 +369,49 @@ class SwpSubscriptionTest {
         }
     }
 
+    @Test
+    void badFilterUpdateRejectsButKeepsTheSubscriptionLive() throws Exception {
+        final int sub = 17;
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO,
+                    Hello.newBuilder().setToken("dev")
+                            .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000), "no WELCOME");
+
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, sub, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TABLE_REF)
+                    .setFilter("{\"all\":[{\"col\":\"symbol\",\"op\":\"eq\",\"values\":[\"SIM00001\"]}]}")
+                    .addSort(SortKey.newBuilder().setColumn("symbol").setDir(SortDir.SORT_DIR_ASC))
+                    .setViewport(Viewport.newBuilder().setFirst(0).setLast(49))
+                    .build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, sub, 5_000), "no SUBSCRIBED");
+            assertEquals(Set.of("SIM00001"), upsertKeys(awaitUpsertDelta(client, sub, 5_000)), "seed");
+
+            // A bad UPDATE filter (unknown column) is rejected — but the subscription stays live.
+            send(session, new SwpFrame(3, MsgType.MSG_TYPE_SUBSCRIBE_UPDATE, sub, 0, SubscribeUpdate.newBuilder()
+                    .setFilter("{\"all\":[{\"col\":\"nope\",\"op\":\"eq\",\"values\":[\"x\"]}]}")
+                    .build()));
+            final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, sub, 5_000);
+            assertNotNull(reject, "no reject for bad update filter");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_FILTER,
+                    ((SubscribeReject) reject.payload()).getCode());
+
+            // The still-live view answers a subsequent VALID update (proves it wasn't torn down).
+            send(session, new SwpFrame(4, MsgType.MSG_TYPE_SUBSCRIBE_UPDATE, sub, 0, SubscribeUpdate.newBuilder()
+                    .setFilter("{\"all\":[{\"col\":\"symbol\",\"op\":\"eq\",\"values\":[\"SIM00002\"]}]}")
+                    .addSort(SortKey.newBuilder().setColumn("symbol").setDir(SortDir.SORT_DIR_ASC))
+                    .build()));
+            assertTrue(upsertKeys(awaitUpsertDelta(client, sub, 5_000)).contains("SIM00002"),
+                    "the live view applied the later valid filter");
+
+            send(session, new SwpFrame(5, MsgType.MSG_TYPE_UNSUBSCRIBE, sub, 0, Unsubscribe.getDefaultInstance()));
+        } finally {
+            session.close();
+        }
+    }
+
     /** Awaits the first DELTA for {@code subId} that carries at least one upsert. */
     private Delta awaitUpsertDelta(final Client client, final int subId, final long timeoutMs)
             throws InterruptedException {

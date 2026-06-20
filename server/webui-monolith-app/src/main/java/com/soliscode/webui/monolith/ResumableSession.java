@@ -366,6 +366,12 @@ final class ResumableSession {
                     .build());
             return;
         }
+        // Rate limit (doc 09) BEFORE the (more expensive) filter compile, so invalid-filter attempts
+        // still consume a token and can't bypass the SUBSCRIBE limiter.
+        if (!allowSubscribe()) {
+            rejectLimit(subId, "subscribe rate exceeded");
+            return;
+        }
         // User filter (tables.md T8): a tree view can't filter (MVP), and the filter is compiled +
         // validated against the schema BEFORE any teardown so a bad filter rejects without disturbing
         // an existing subscription on this subId (cf. the hierarchy validation above).
@@ -379,11 +385,6 @@ final class ResumableSession {
             filter = compileFilter(sub.getFilter(), fieldTypes);
         } catch (final FilterCompileException e) {
             rejectFilter(subId, e.getMessage());
-            return;
-        }
-        // Rate limit (doc 09): typed reject when the SUBSCRIBE token bucket is empty.
-        if (!allowSubscribe()) {
-            rejectLimit(subId, "subscribe rate exceeded");
             return;
         }
         // Max concurrent subscriptions (C3 cap); a re-SUBSCRIBE of a live sub doesn't add one.

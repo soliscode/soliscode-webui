@@ -5,6 +5,7 @@ import java.util.List;
 import java.util.Locale;
 
 import com.fasterxml.jackson.core.JacksonException;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.view.FilterCompileException;
@@ -26,7 +27,10 @@ import com.soliscode.webui.view.FilterSpec.Op;
  */
 final class FilterCodec {
 
-    private static final ObjectMapper MAPPER = new ObjectMapper();
+    // FAIL_ON_TRAILING_TOKENS rejects "{...} garbage" / concatenated JSON rather than silently taking
+    // the first value — every malformed input must be a clean INVALID_FILTER, not a partial accept.
+    private static final ObjectMapper MAPPER =
+            new ObjectMapper().enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
     /** Raw-string guard before parsing; the structured caps (clauses/values) live in RowFilters. */
     private static final int MAX_JSON_LENGTH = 8192;
 
@@ -42,13 +46,14 @@ final class FilterCodec {
         }
         final JsonNode root;
         try {
-            root = MAPPER.readTree(json);
+            root = MAPPER.readValue(json, JsonNode.class);
         } catch (final JacksonException e) {
             throw new FilterCompileException("malformed filter JSON");
         }
         if (root == null || !root.isObject()) {
             throw new FilterCompileException("filter must be a JSON object");
         }
+        // Version is optional and defaults to 1 (forward-compat); only an explicit non-1 value is rejected.
         final JsonNode version = root.get("v");
         if (version != null && (!version.isInt() || version.asInt() != 1)) {
             throw new FilterCompileException("unsupported filter version");
