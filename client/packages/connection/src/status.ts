@@ -40,6 +40,12 @@ export interface SubscribeSpec {
   last?: number;
   cadenceMs?: number;
   /**
+   * Server-evaluated membership filter (tables.md T8) — the structured user filter serialized to the
+   * wire JSON string (`{"all":[{col,op,values}]}`); empty/absent ⇒ no filter. The worker keeps this
+   * current for re-subscribe.
+   */
+  filter?: string;
+  /**
    * Tree (hierarchical) view: the self-referencing parent-key column. Present ⇒ the server flattens
    * the table over this relation (view-engine.md §Tree views); absent ⇒ a flat view. Set once at
    * SUBSCRIBE — a SUBSCRIBE_UPDATE changes only sort + the expand set, never the tree structure.
@@ -87,9 +93,10 @@ export type PortRequest =
   | { type: 'authExchange'; code: string; verifier: string }
   | { type: 'logout' }
   | { type: 'subscribe'; subId: number; spec: SubscribeSpec }
-  // A full-state SUBSCRIBE_UPDATE (doc 08 T19). Either dimension may be omitted; the worker fills the
-  // missing one from the remembered spec so the wire frame always carries the complete sort + expand.
-  | { type: 'subscribeUpdate'; subId: number; sort?: SortSpec[]; expandedKeys?: string[] }
+  // A full-state SUBSCRIBE_UPDATE (doc 08 T19). Any dimension may be omitted; the worker fills the
+  // missing ones from the remembered spec so the wire frame always carries the complete sort + filter +
+  // expand.
+  | { type: 'subscribeUpdate'; subId: number; sort?: SortSpec[]; expandedKeys?: string[]; filter?: string }
   | { type: 'viewport'; subId: number; first: number; last: number }
   | { type: 'unsubscribe'; subId: number }
   // Diagnostic: drop the current socket to exercise reconnect + resume (a connection self-test; the
@@ -231,5 +238,9 @@ export interface NotificationMessage {
 export type SubMessage =
   | { kind: 'subscribed'; subId: number; schema: DecodedColumn[]; totalRows: number }
   | { kind: 'delta'; subId: number; delta: DecodedDelta }
-  | { kind: 'reject'; subId: number; code: number; message: string }
+  // `terminal` is false for a reject that arrives AFTER the stream was confirmed (a SUBSCRIBE_UPDATE
+  // reject, e.g. INVALID_FILTER): the subscription stays live and the panel reverts the change, rather
+  // than tearing the stream down. A reject before SUBSCRIBED (unknown table, bad initial filter) is
+  // terminal.
+  | { kind: 'reject'; subId: number; code: number; message: string; terminal: boolean }
   | { kind: 'tableStatus'; subId: number; status: SubStatus };

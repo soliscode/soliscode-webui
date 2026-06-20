@@ -241,6 +241,7 @@ export function runConnectionWorker(
   let heartbeatMs = DEFAULT_HEARTBEAT_MS; // negotiated in WELCOME; reused on resume
   const lastSeqBySub = new Map<number, bigint>(); // subId → highest seq seen (0 = control)
   const subscriptions = new Map<number, SubscribeSpec>(); // remembered for re-subscribe
+  const confirmedSubs = new Set<number>(); // subIds that have received SUBSCRIBED (drives reject terminality)
   // Bumped on logout / expiry so an in-flight exchange or refresh that resolves afterwards is
   // discarded instead of repopulating tokens for a session the user already ended.
   let authEpoch = 0;
@@ -431,6 +432,7 @@ export function runConnectionWorker(
     reconnectAttempt = 0;
     lastSeqBySub.clear();
     subscriptions.clear();
+    confirmedSubs.clear();
     subPorts.clear();
     metadataPorts.clear(); // abandon in-flight metadata requests (windows time out)
     wsPorts.clear(); // likewise for in-flight WS_* requests
@@ -471,6 +473,7 @@ export function runConnectionWorker(
           // WELCOME's control seq (clearing wiped the one tracked at the top of onMessage).
           lastSeqBySub.clear();
           lastSeqBySub.set(frame.subId, frame.seq);
+          confirmedSubs.clear(); // not confirmed in the new session until each re-SUBSCRIBED arrives
           resubscribeAll();
         }
         everWelcomed = true;
@@ -498,6 +501,7 @@ export function runConnectionWorker(
       case MsgType.SUBSCRIBED: {
         const sub = frame.payload as Subscribed;
         const schema: DecodedColumn[] = sub.schema.map((c) => ({ id: c.id, type: c.type }));
+        confirmedSubs.add(frame.subId); // a later reject is now an update-reject, not a teardown
         routeInbound(frame.subId, {
           kind: 'subscribed',
           subId: frame.subId,
@@ -515,17 +519,23 @@ export function runConnectionWorker(
         break;
       case MsgType.SUBSCRIBE_REJECT: {
         const reject = frame.payload as SubscribeReject;
+        // A reject AFTER the stream was confirmed is a SUBSCRIBE_UPDATE reject (e.g. a bad filter): the
+        // live subscription stays — the panel reverts the change. Only a reject before SUBSCRIBED tears
+        // the stream down (unknown table, bad initial filter), so a reconnect doesn't re-subscribe it.
+        const terminal = !confirmedSubs.has(frame.subId);
         routeInbound(frame.subId, {
           kind: 'reject',
           subId: frame.subId,
           code: reject.code,
           message: reject.message,
+          terminal,
         });
-        // Reject is terminal — release the routing entry and forget the stream entirely so a
-        // reconnect doesn't re-subscribe a rejected stream that has no receiving port.
-        subPorts.delete(frame.subId);
-        subscriptions.delete(frame.subId);
-        lastSeqBySub.delete(frame.subId);
+        if (terminal) {
+          subPorts.delete(frame.subId);
+          subscriptions.delete(frame.subId);
+          lastSeqBySub.delete(frame.subId);
+          confirmedSubs.delete(frame.subId);
+        }
         break;
       }
       case MsgType.TABLE_STATUS: {
@@ -744,9 +754,11 @@ export function runConnectionWorker(
         // sort change never collapses the tree (and an expand change never drops the sort).
         const sort = request.sort ?? spec?.sort ?? [];
         const expandedKeys = request.expandedKeys ?? spec?.hierarchyExpand ?? [];
+        const filter = request.filter ?? spec?.filter ?? '';
         if (spec) {
           spec.sort = sort; // keep the remembered spec current for re-subscribe
           spec.hierarchyExpand = expandedKeys;
+          spec.filter = filter;
         }
         sendFrame(
           MsgType.SUBSCRIBE_UPDATE,
@@ -757,6 +769,7 @@ export function runConnectionWorker(
               dir: s.dir === 'desc' ? SortDir.DESC : SortDir.ASC,
             })),
             hierarchyExpand: expandedKeys,
+            filter,
           })
         );
         break;
@@ -778,6 +791,7 @@ export function runConnectionWorker(
         sendFrame(MsgType.UNSUBSCRIBE, request.subId, create(UnsubscribeSchema, {}));
         subPorts.delete(request.subId);
         subscriptions.delete(request.subId);
+        confirmedSubs.delete(request.subId);
         lastSeqBySub.delete(request.subId);
         break;
       case 'metadataGet': {
@@ -1022,6 +1036,8 @@ function subscribePayload(spec: SubscribeSpec): ReturnType<typeof create> {
     // GAP/fresh-session re-snapshot restores the tree at the same expansion (doc 08 §resume).
     hierarchyExpand: spec.hierarchyExpand ?? [],
     hierarchy: spec.hierarchyParentKey ? { parentKey: spec.hierarchyParentKey } : undefined,
+    // Membership filter (tables.md T8); rides every (re)subscribe so the window restores filtered.
+    filter: spec.filter ?? '',
   });
 }
 

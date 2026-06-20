@@ -5,6 +5,7 @@
  * persistence boundary (a document may predate a field, or omit untouched ones); the column-state
  * owner writes the whole object back, since the host's setViewState replaces rather than merges.
  */
+import { parseGridFilter, type GridFilter } from './grid-filter.js';
 import type { GridSortSpec } from './table-config.js';
 
 export interface GridViewState {
@@ -23,6 +24,8 @@ export interface GridViewState {
   sort?: GridSortSpec[];
   /** Expanded row keys for a tree (hierarchical) view; absent/empty ⇒ all collapsed. */
   expandedKeys?: string[];
+  /** The active user filter (server-evaluated, tables.md T8); absent ⇒ no filter. */
+  filter?: GridFilter;
 }
 
 /** The minimum width (px) a column resize can shrink to; the grid clamps live drag to it too. */
@@ -131,6 +134,11 @@ export function parseGridViewState(value: unknown): GridViewState {
   const expandedKeys = stringArray(record['expandedKeys']);
   if (expandedKeys) {
     state.expandedKeys = expandedKeys;
+  }
+  // User filter: defensively parsed; a corrupt/schema-stale persisted filter degrades to undefined.
+  const filter = parseGridFilter(record['filter']);
+  if (filter) {
+    state.filter = filter;
   }
   return state;
 }

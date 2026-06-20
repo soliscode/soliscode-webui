@@ -119,6 +119,15 @@ describe('parseGridViewState', () => {
     });
   });
 
+  it('parses a structured user filter defensively, omitting a corrupt one', () => {
+    expect(
+      parseGridViewState({ filter: { clauses: [{ column: 'price', op: 'gte', values: ['100'] }] } })
+    ).toEqual({ filter: { clauses: [{ column: 'price', op: 'gte', values: ['100'] }] } });
+    expect(parseGridViewState({ filter: { clauses: [{ column: 'a', op: 'nope', values: ['x'] }] } })).toEqual({});
+    expect(parseGridViewState({ filter: 'garbage' })).toEqual({});
+    expect(parseGridViewState({})).toEqual({});
+  });
+
   it('parses expandedKeys defensively, dropping non-strings; omits an empty/absent list', () => {
     expect(parseGridViewState({ expandedKeys: ['a', 'a-1', '', 5] })).toEqual({
       expandedKeys: ['a', 'a-1'],

@@ -168,6 +168,7 @@ function makeConnection(
         setViewport: vi.fn(),
         updateSort: vi.fn(),
         updateExpanded: vi.fn(),
+        updateFilter: vi.fn(),
         unsubscribe: vi.fn(),
       };
     },
