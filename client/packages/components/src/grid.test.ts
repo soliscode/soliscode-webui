@@ -942,4 +942,70 @@ describe('SolisGrid tree (hierarchy)', () => {
     grid.destroy();
     container.remove();
   });
+
+  it('editing an expander cell seeds the editor with the label only, not the caret', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, sourceOf([treeRow('a', 0, 'Alpha', 0, true)]), {
+      columns: [{ id: 'label', title: 'Name', editable: true }],
+      hierarchical: true,
+      expandedKeys: ['a'],
+      onCellEdit: () => undefined,
+    });
+    firstCell(container, 'a')?.dispatchEvent(new MouseEvent('dblclick', { bubbles: true }));
+    const editor = container.querySelector<HTMLInputElement>('.sc-cell-editor');
+    expect(editor?.value).toBe('Alpha'); // the ▾ caret is NOT folded into the edited text
+    grid.destroy();
+    container.remove();
+  });
+
+  it('a caret click never activates the row (even with no toggle handler)', () => {
+    const activated: string[] = [];
+    const { container, grid } = mount([treeRow('a', 0, 'Alpha', 0, true)], { expandedKeys: [] });
+    grid.destroy();
+    container.remove();
+    // Re-mount with onRowActivate but NO onToggleExpand.
+    const c2 = document.createElement('div');
+    document.body.appendChild(c2);
+    const g2 = new SolisGrid(c2, sourceOf([treeRow('a', 0, 'Alpha', 0, true)]), {
+      columns: [{ id: 'label', title: 'Name' }],
+      hierarchical: true,
+      onRowActivate: (key) => activated.push(key),
+    });
+    c2.querySelector<HTMLElement>('.sc-row[data-key="a"] .sc-caret-toggle')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(activated).toEqual([]); // the caret is consumed; the row is not activated
+    g2.destroy();
+    c2.remove();
+  });
+
+  it('repaints the expander when hasChildren flips, preserving the value', () => {
+    let rows: PanelRow[] = [treeRow('a', 0, 'Alpha', 0, false)]; // a leaf initially
+    const subs = new Set<() => void>();
+    const source: GridRowSource = {
+      rows: () => rows,
+      total: () => rows.length,
+      onChange: (cb) => {
+        subs.add(cb);
+        return () => subs.delete(cb);
+      },
+    };
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, source, {
+      columns: [{ id: 'label', title: 'Name' }],
+      hierarchical: true,
+      expandedKeys: [],
+    });
+    expect(firstCell(container, 'a')?.querySelector('.sc-caret-toggle')).toBeNull(); // leaf: no caret
+    rows = [treeRow('a', 0, 'Alpha', 0, true)]; // it gained a child (a field patch, not a column change)
+    subs.forEach((cb) => {
+      cb();
+    });
+    const cell = firstCell(container, 'a');
+    expect(cell?.querySelector('.sc-caret-toggle')?.textContent).toBe('▸'); // caret appears
+    expect(cell?.querySelector('.sc-tree-label')?.textContent).toBe('Alpha'); // value preserved
+    grid.destroy();
+    container.remove();
+  });
 });

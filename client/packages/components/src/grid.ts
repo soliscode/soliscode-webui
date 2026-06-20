@@ -335,12 +335,13 @@ export class SolisGrid {
     });
     this.body.addEventListener('click', (event) => {
       const target = event.target as HTMLElement | null;
-      // An expander caret toggles its row's expansion; it does NOT activate the row.
+      // An expander caret toggles its row's expansion; it is consumed here so it never falls through to
+      // row activation (even if no toggle handler is wired).
       const caret = target?.closest<HTMLElement>('.sc-caret-toggle');
-      if (caret && this.onToggleExpand) {
+      if (caret) {
         const rowKey = caret.closest<HTMLElement>('[data-key]')?.dataset['key'];
         if (rowKey !== undefined) {
-          this.onToggleExpand(rowKey, !this.expandedKeys.has(rowKey));
+          this.onToggleExpand?.(rowKey, !this.expandedKeys.has(rowKey));
         }
         return;
       }
@@ -1078,8 +1079,13 @@ export class SolisGrid {
             this.cancelEdit();
           }
           this.paintTreeCell(cell, next, row.key, tree.depth, tree.hasChildren);
-          if (next !== prev && column.flashOnChange) {
-            this.flashCell(cell, prev, next);
+          if (next !== prev) {
+            if (this.cellStates.get(row.key)?.get(column.id)?.kind === 'rejected') {
+              this.setCellState(row.key, column.id, null); // an authoritative DELTA clears a reject mark
+            }
+            if (column.flashOnChange) {
+              this.flashCell(cell, prev, next);
+            }
           }
         }
         entry.rendered[column.id] = next;
@@ -1178,7 +1184,10 @@ export class SolisGrid {
     }
     const input = document.createElement('input');
     input.className = 'sc-cell-editor';
-    input.value = cell.textContent; // an element's textContent is a string ('' when empty)
+    // Seed from the value only. In a tree expander cell that's the `.sc-tree-label` span (so the caret
+    // glyph + indent are never folded into the edited text); a plain cell's textContent is the value.
+    const label = cell.querySelector<HTMLElement>(':scope > .sc-tree-label');
+    input.value = label ? label.textContent : cell.textContent;
     // Anchor the absolutely-positioned overlay to the cell. A pinned cell is already positioned
     // (position:sticky) so leave it alone; only a static cell needs an explicit relative.
     const previousPosition = cell.style.position;
