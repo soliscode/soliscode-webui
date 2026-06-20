@@ -46,7 +46,10 @@
           { "ref": "bidSize", "width": 300 },
           { "ref": "askSize", "width": 300 }
         ],
-        "defaultSort": [{ "column": "symbol", "dir": "asc" }]
+        "defaultSort": [{ "column": "symbol", "dir": "asc" }],
+        "editable": [
+          { "column": "symbol", "command": "cmd.order", "valueParam": "qty", "params": { "symbol": "symbol" } }
+        ]
       }
     },
     {

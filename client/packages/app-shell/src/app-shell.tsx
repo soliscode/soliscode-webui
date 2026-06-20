@@ -20,14 +20,14 @@ import {
   type ToastNotifier,
 } from '@soliscode/components';
 import { CommandTracker, type ConnectionClient } from '@soliscode/connection';
-import { useCallback, useEffect, useRef, useState, type ReactElement } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
 import { MenuBar, ViewCatalog } from './chrome.js';
 import { mountFormView } from './form-view.js';
 import { interpret, viewCatalog, type AppModel, type ViewModel } from './interpreter.js';
 import { mountNotificationPanel } from './notification-view.js';
 import { createPanelHost, type PanelHost } from './panel-host.js';
-import { mountTableView } from './table-view.js';
+import { mountTableView, type TableEditingServices } from './table-view.js';
 import { parseWorkspace, serializeWorkspace } from './workspace-document.js';
 
 /** The builtin notification panel view id (notification-center.md); not part of metadata. */
@@ -58,10 +58,11 @@ function mountView(
   connection: ConnectionClient,
   tracker: CommandTracker | null,
   command: CommandDefinition | undefined,
-  host: PanelHost
+  host: PanelHost,
+  editing: TableEditingServices
 ): () => void {
   if (view.panelType === 'table') {
-    return mountTableView(container, view, connection, host);
+    return mountTableView(container, view, connection, host, editing);
   }
   if (view.panelType === 'form') {
     if (command && tracker) {
@@ -110,6 +111,12 @@ export function AppShell({
   // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
   // reload. Open panels live in the layout and are untouched by a model change.
   const [model, setModel] = useState<AppModel>(initialModel);
+  // Latest model behind a ref so an already-open editable grid's command lookup stays current after a
+  // live metadata update (the editing services read this, not a captured model snapshot).
+  const modelRef = useRef<AppModel>(initialModel);
+  useEffect(() => {
+    modelRef.current = model;
+  }, [model]);
   // One command tracker per window (forms-engine.md): every form panel submits through it. Created in an
   // effect (not useMemo) so its connection subscription is owned by the same lifecycle that closes it —
   // a StrictMode double-invoke or a connection change can't leak a subscribed-but-never-closed tracker.
@@ -235,6 +242,20 @@ export function AppShell({
     });
   }, []);
 
+  // Server-side services an editable table needs, as accessors (not captured objects) so a tracker or
+  // catalog swap (connection change / live metadata update) can't go stale. Reject/timeout surface in
+  // the notification panel via the center's client raise.
+  const editingServices = useMemo<TableEditingServices>(
+    () => ({
+      getCommand: (id) => modelRef.current.commands.get(id),
+      getTracker: () => trackerRef.current,
+      raiseNotification: (notification) => {
+        notificationRef.current?.center.raise(notification);
+      },
+    }),
+    []
+  );
+
   const openWith = useCallback(
     (controller: LayoutController, viewId: string): void => {
       if (viewId === NOTIFICATIONS_VIEW_ID) {
@@ -261,11 +282,12 @@ export function AppShell({
             connection,
             trackerRef.current,
             model.commands.get(view.command ?? ''),
-            createPanelHost(viewId, viewStateRef.current, scheduleSave)
+            createPanelHost(viewId, viewStateRef.current, scheduleSave),
+            editingServices
           ),
       });
     },
-    [model, connection, mountNotifications, scheduleSave]
+    [model, connection, mountNotifications, scheduleSave, editingServices]
   );
 
   // Rebuilds a restored panel's content from its persisted content id (= a view id), reusing the same
@@ -285,11 +307,12 @@ export function AppShell({
               connection,
               trackerRef.current,
               model.commands.get(view.command ?? ''),
-              createPanelHost(panelId, viewStateRef.current, scheduleSave)
+              createPanelHost(panelId, viewStateRef.current, scheduleSave),
+              editingServices
             )
         : undefined;
     },
-    [model, connection, mountNotifications, scheduleSave]
+    [model, connection, mountNotifications, scheduleSave, editingServices]
   );
 
   const handleLayoutReady = useCallback(
