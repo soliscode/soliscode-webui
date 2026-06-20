@@ -118,4 +118,13 @@ describe('parseGridViewState', () => {
       sort: [{ column: 'a', dir: 'asc' }],
     });
   });
+
+  it('parses expandedKeys defensively, dropping non-strings; omits an empty/absent list', () => {
+    expect(parseGridViewState({ expandedKeys: ['a', 'a-1', '', 5] })).toEqual({
+      expandedKeys: ['a', 'a-1'],
+    });
+    expect(parseGridViewState({ expandedKeys: [] })).toEqual({});
+    expect(parseGridViewState({ expandedKeys: 'a' })).toEqual({});
+    expect(parseGridViewState({})).toEqual({});
+  });
 });

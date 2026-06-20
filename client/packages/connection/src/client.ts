@@ -67,7 +67,10 @@ export interface SubscriptionChannel {
   onReject(cb: (rejection: SubscribeRejection) => void): () => void;
   onStatus(cb: (status: SubStatus) => void): () => void;
   setViewport(first: number, last: number): void;
+  /** Change the server sort (full-state SUBSCRIBE_UPDATE; the worker preserves the current expand). */
   updateSort(sort: SortSpec[]): void;
+  /** Replace the tree expand set (full-state SUBSCRIBE_UPDATE; the worker preserves the current sort). */
+  updateExpanded(expandedKeys: string[]): void;
   unsubscribe(): void;
 }
 
@@ -417,6 +420,9 @@ export function createConnectionClient(
       },
       updateSort(sort) {
         send({ type: 'subscribeUpdate', subId, sort });
+      },
+      updateExpanded(expandedKeys) {
+        send({ type: 'subscribeUpdate', subId, expandedKeys });
       },
       unsubscribe() {
         send({ type: 'unsubscribe', subId });

@@ -28,7 +28,13 @@ import {
   type ResolvedLeafColumn,
   type TableViewConfig,
 } from '@soliscode/components';
-import { PanelStore, type CommandTracker, type ConnectionClient, type SortSpec } from '@soliscode/connection';
+import {
+  PanelStore,
+  type CommandTracker,
+  type ConnectionClient,
+  type SortSpec,
+  type SubscribeSpec,
+} from '@soliscode/connection';
 
 import type { ViewModel } from './interpreter.js';
 import type { PanelHost } from './panel-host.js';
@@ -95,23 +101,30 @@ export function mountTableView(
   // This panel owns the complete GridViewState (the host's setViewState replaces, not merges): seed it
   // from the persisted overlay so a sort write preserves column-layout state that later slices add.
   let viewState: GridViewState = parseGridViewState(host?.initialViewState);
+  const tableConfig = view.tableConfig ?? EMPTY_TABLE_CONFIG;
   // Restore the user's persisted sort before subscribing (so the first SUBSCRIBE carries it, rather
   // than subscribing on the default sort and then correcting); fall back to the view's default sort.
   const sort: SortSpec[] =
     viewState.sort ?? view.defaultSort.map((spec) => ({ column: spec.column, dir: spec.dir }));
-  const channel = connection.subscribe({
+  const subscribeSpec: SubscribeSpec = {
     tableRef: view.table,
     sort,
     first: 0,
     last: INITIAL_VIEWPORT_ROWS - 1,
     cadenceMs: STREAM_CADENCE_MS,
-  });
+  };
+  // Tree view: send the hierarchy descriptor + the persisted expand set on SUBSCRIBE (doc 08 §Tree
+  // views). The expand toggle UI (slice H4) mutates expandedKeys; here we just restore it.
+  if (tableConfig.hierarchy) {
+    subscribeSpec.hierarchyParentKey = tableConfig.hierarchy.parentKey;
+    subscribeSpec.hierarchyExpand = viewState.expandedKeys ?? [];
+  }
+  const channel = connection.subscribe(subscribeSpec);
 
   let grid: SolisGrid | undefined;
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
   });
-  const tableConfig = view.tableConfig ?? EMPTY_TABLE_CONFIG;
 
   // ── Editing (server-authoritative) ──────────────────────────────────────────────────────────────
   // Preflight each binding against the command catalog: only a valid binding makes its column editable;

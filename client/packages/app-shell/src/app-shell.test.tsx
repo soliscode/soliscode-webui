@@ -167,6 +167,7 @@ function makeConnection(
         onStatus: () => () => {},
         setViewport: vi.fn(),
         updateSort: vi.fn(),
+        updateExpanded: vi.fn(),
         unsubscribe: vi.fn(),
       };
     },
