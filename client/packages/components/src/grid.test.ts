@@ -1204,3 +1204,53 @@ describe('SolisGrid filter row', () => {
     container.remove();
   });
 });
+
+describe('SolisGrid search box', () => {
+  function emptySrc(): GridRowSource {
+    return { rows: () => [], total: () => 0, onChange: () => () => undefined };
+  }
+  beforeEach(() => {
+    vi.useFakeTimers();
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('renders a search box only when searchable + a handler are set', () => {
+    const a = document.createElement('div');
+    new SolisGrid(a, emptySrc(), { columns: [{ id: 'x', title: 'X' }], searchable: true, onSearchChange: () => undefined });
+    expect(a.querySelector('.sc-search-input')).not.toBeNull();
+    const b = document.createElement('div');
+    new SolisGrid(b, emptySrc(), { columns: [{ id: 'x', title: 'X' }], onSearchChange: () => undefined }); // not searchable
+    expect(b.querySelector('.sc-search-input')).toBeNull();
+    const c = document.createElement('div');
+    new SolisGrid(c, emptySrc(), { columns: [{ id: 'x', title: 'X' }], searchable: true }); // no handler
+    expect(c.querySelector('.sc-search-input')).toBeNull();
+  });
+
+  it('debounces and emits the trimmed search query; setSearch restores without emitting', () => {
+    const queries: string[] = [];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      searchable: true,
+      filterDebounceMs: 10,
+      onSearchChange: (q) => queries.push(q),
+    });
+    const box = container.querySelector<HTMLInputElement>('.sc-search-input');
+    if (box) {
+      box.value = '  AAP  ';
+      box.dispatchEvent(new Event('input'));
+    }
+    expect(queries).toHaveLength(0); // debounced
+    vi.advanceTimersByTime(10);
+    expect(queries).toEqual(['AAP']); // trimmed
+    grid.setSearch('MSFT');
+    expect(box?.value).toBe('MSFT');
+    vi.advanceTimersByTime(20);
+    expect(queries).toEqual(['AAP']); // setSearch does not emit
+    grid.destroy();
+    container.remove();
+  });
+});

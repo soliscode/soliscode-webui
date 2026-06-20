@@ -289,6 +289,7 @@ function interpretTableConfig(config: Json): TableViewConfig {
       align: alignOf(c['align']),
       flashOnChange: c['flashOnChange'] === true,
       pinned: pinnedOf(c['pinned']),
+      searchable: c['searchable'] === true,
     }));
 
   const columnGroups: ColumnGroup[] = arr(config['columnGroups'])

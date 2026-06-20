@@ -187,7 +187,7 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
           table: 'table.orders',
           config: {
             columns: [
-              { ref: 'symbol', pinned: 'left', title: 'Ticker' },
+              { ref: 'symbol', pinned: 'left', title: 'Ticker', searchable: true },
               { ref: 'qty', format: 'compactInt', align: 'right', width: 90, flashOnChange: true },
               { ref: 'note' },
             ],
@@ -213,9 +213,9 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
 
   it('parses rich columns (header, format, align, width, pinned, flash)', () => {
     expect(config?.columns).toEqual([
-      { ref: 'symbol', title: 'Ticker', format: undefined, width: undefined, align: undefined, flashOnChange: false, pinned: 'left' },
-      { ref: 'qty', title: undefined, format: 'compactInt', width: 90, align: 'right', flashOnChange: true, pinned: undefined },
-      { ref: 'note', title: undefined, format: undefined, width: undefined, align: undefined, flashOnChange: false, pinned: undefined },
+      { ref: 'symbol', title: 'Ticker', format: undefined, width: undefined, align: undefined, flashOnChange: false, pinned: 'left', searchable: true },
+      { ref: 'qty', title: undefined, format: 'compactInt', width: 90, align: 'right', flashOnChange: true, pinned: undefined, searchable: false },
+      { ref: 'note', title: undefined, format: undefined, width: undefined, align: undefined, flashOnChange: false, pinned: undefined, searchable: false },
     ]);
   });
 

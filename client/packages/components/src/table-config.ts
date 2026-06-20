@@ -47,6 +47,8 @@ export interface TableColumnConfig {
   flashOnChange: boolean;
   /** Pin the column to a body strip. */
   pinned?: 'left' | 'right';
+  /** Include this column in full-text search (tables.md T9); applies to text columns. */
+  searchable?: boolean;
 }
 
 /** A header group spanning columns (grid.md header groups; doc 07 `columnGroups`). */

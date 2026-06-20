@@ -144,11 +144,15 @@ export function mountTableView(
   const channel = connection.subscribe(subscribeSpec);
 
   let grid: SolisGrid | undefined;
-  // Filter state (tables.md T8). The initial SUBSCRIBE is filter-less; a persisted filter is applied as a
-  // post-SUBSCRIBED update so a stale one can't wedge the panel — it just reverts. committedFilter is what
-  // the server is believed to hold; pendingRevert is the value to roll back to on a reject.
+  // Filter + search state (tables.md T8/T9). The initial SUBSCRIBE is filter-less; a persisted filter is
+  // applied as a post-SUBSCRIBED update so a stale one can't wedge the panel — it just reverts.
+  // committedFilter is the combined (per-column AND + search OR) filter the server is believed to hold;
+  // pendingRevert is the value to roll back to on a reject. columnFilter/searchQuery are the two UI inputs
+  // that combine into it.
   let committedFilter: GridFilter = { clauses: [] };
   let pendingRevert: GridFilter = { clauses: [] };
+  let columnFilter: GridFilter = { clauses: [] };
+  let searchQuery = '';
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
   });
@@ -338,14 +342,37 @@ export function mountTableView(
       menu: model.allColumns,
     });
 
-    // Filter edits (tables.md T8): committedFilter/pendingRevert are hoisted (onReject reverts to them).
-    const applyFilter = (filter: GridFilter): void => {
+    // Full-text search (tables.md T9): the searchable text columns the search box ORs `contains` over.
+    const searchableColumns = tableConfig.columns
+      .filter((c) => c.searchable && filterKindFor(schemaTypeById.get(c.ref)) === 'text')
+      .map((c) => c.ref);
+    const searchEnabled = tableConfig.search && searchableColumns.length > 0;
+
+    // Combine the per-column filter (AND) + the search query (OR over searchable columns) into one
+    // server filter; persist both UI parts. committedFilter/pendingRevert give single-pending rollback.
+    const rebuildAndApply = (): void => {
+      const anyOf = searchQuery !== '' && searchableColumns.length > 0
+        ? searchableColumns.map((col) => ({ column: col, op: 'contains' as const, values: [searchQuery] }))
+        : [];
+      const combined: GridFilter = { clauses: columnFilter.clauses, anyOf };
       pendingRevert = committedFilter;
-      committedFilter = filter;
-      viewState = { ...viewState, filter: filter.clauses.length > 0 ? filter : undefined };
+      committedFilter = combined;
+      viewState = {
+        ...viewState,
+        filter: columnFilter.clauses.length > 0 ? columnFilter : undefined,
+        search: searchQuery || undefined,
+      };
       host?.setViewState(viewState);
-      channel.updateFilter(serializeFilter(filter));
+      channel.updateFilter(serializeFilter(combined));
       setStatus('');
+    };
+    const onColumnFilter = (filter: GridFilter): void => {
+      columnFilter = filter;
+      rebuildAndApply();
+    };
+    const onSearch = (query: string): void => {
+      searchQuery = query;
+      rebuildAndApply();
     };
     // Persist viewState, re-resolve, and rebuild the grid — the shared tail of every column-layout op.
     const applyLayoutChange = (): void => {
@@ -366,7 +393,9 @@ export function mountTableView(
       hierarchical: tableConfig.hierarchy !== undefined,
       expandedKeys: viewState.expandedKeys ?? [],
       onToggleExpand: tableConfig.hierarchy ? toggleExpand : undefined,
-      onFilterChange: userFilterEnabled ? applyFilter : undefined,
+      onFilterChange: userFilterEnabled ? onColumnFilter : undefined,
+      searchable: searchEnabled,
+      onSearchChange: searchEnabled ? onSearch : undefined,
       onCellEdit: editing ? handleEdit : undefined,
       onViewport: (first, last) => {
         channel.setViewport(first, last);
@@ -398,24 +427,34 @@ export function mountTableView(
         applyLayoutChange();
       },
     });
-    // Restore a persisted filter into the inputs and apply it as a post-SUBSCRIBED update (so an
-    // initial bad/stale filter reverts rather than wedging the panel).
-    if (userFilterEnabled && viewState.filter && viewState.filter.clauses.length > 0) {
-      grid.setFilter(viewState.filter);
-      applyFilter(viewState.filter);
+    // Restore a persisted filter + search into the inputs and apply them as a post-SUBSCRIBED update (so
+    // an initial bad/stale filter reverts rather than wedging the panel).
+    if (userFilterEnabled || searchEnabled) {
+      columnFilter = viewState.filter ?? { clauses: [] };
+      searchQuery = viewState.search ?? '';
+      grid.setFilter(columnFilter);
+      grid.setSearch(searchQuery);
+      if (columnFilter.clauses.length > 0 || searchQuery !== '') {
+        rebuildAndApply();
+      }
     }
   });
   const offReject = channel.onReject((rejection) => {
     // A non-terminal reject is a rejected SUBSCRIBE_UPDATE (the live stream stays) — in practice an
-    // invalid filter. Revert to the last good filter and keep the grid, rather than replacing the panel.
+    // invalid filter/search. Revert to the last good state and keep the grid, rather than replacing the
+    // panel. Re-derive the two UI inputs from the committed combined filter so later edits build on it.
     if (!rejection.terminal) {
       committedFilter = pendingRevert;
+      columnFilter = { clauses: committedFilter.clauses };
+      searchQuery = committedFilter.anyOf?.[0]?.values[0] ?? '';
       viewState = {
         ...viewState,
-        filter: committedFilter.clauses.length > 0 ? committedFilter : undefined,
+        filter: columnFilter.clauses.length > 0 ? columnFilter : undefined,
+        search: searchQuery || undefined,
       };
       host?.setViewState(viewState);
-      grid?.setFilter(committedFilter);
+      grid?.setFilter(columnFilter);
+      grid?.setSearch(searchQuery);
       setStatus(`Filter rejected: ${rejection.message}`);
       return;
     }
