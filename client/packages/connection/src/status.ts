@@ -39,6 +39,14 @@ export interface SubscribeSpec {
   first?: number;
   last?: number;
   cadenceMs?: number;
+  /**
+   * Tree (hierarchical) view: the self-referencing parent-key column. Present ⇒ the server flattens
+   * the table over this relation (view-engine.md §Tree views); absent ⇒ a flat view. Set once at
+   * SUBSCRIBE — a SUBSCRIBE_UPDATE changes only sort + the expand set, never the tree structure.
+   */
+  hierarchyParentKey?: string;
+  /** Initially-expanded row keys for a tree view; the worker keeps this current for re-subscribe. */
+  hierarchyExpand?: string[];
 }
 
 /** A decoded scalar field value (the worker maps an SWP FieldValue → a plain JS value). */
@@ -79,7 +87,9 @@ export type PortRequest =
   | { type: 'authExchange'; code: string; verifier: string }
   | { type: 'logout' }
   | { type: 'subscribe'; subId: number; spec: SubscribeSpec }
-  | { type: 'subscribeUpdate'; subId: number; sort: SortSpec[] }
+  // A full-state SUBSCRIBE_UPDATE (doc 08 T19). Either dimension may be omitted; the worker fills the
+  // missing one from the remembered spec so the wire frame always carries the complete sort + expand.
+  | { type: 'subscribeUpdate'; subId: number; sort?: SortSpec[]; expandedKeys?: string[] }
   | { type: 'viewport'; subId: number; first: number; last: number }
   | { type: 'unsubscribe'; subId: number }
   // Diagnostic: drop the current socket to exercise reconnect + resume (a connection self-test; the

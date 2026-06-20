@@ -21,6 +21,8 @@ export interface GridViewState {
   pinned?: Record<string, 'left' | 'right' | null>;
   /** The active sort (server-evaluated). */
   sort?: GridSortSpec[];
+  /** Expanded row keys for a tree (hierarchical) view; absent/empty ⇒ all collapsed. */
+  expandedKeys?: string[];
 }
 
 /** The minimum width (px) a column resize can shrink to; the grid clamps live drag to it too. */
@@ -124,6 +126,11 @@ export function parseGridViewState(value: unknown): GridViewState {
   const sort = parseSort(record['sort']);
   if (sort) {
     state.sort = sort;
+  }
+  // Expanded tree keys: an empty/absent list ⇒ collapsed (the default), so we only carry a non-empty one.
+  const expandedKeys = stringArray(record['expandedKeys']);
+  if (expandedKeys) {
+    state.expandedKeys = expandedKeys;
   }
   return state;
 }

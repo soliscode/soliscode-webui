@@ -19,8 +19,10 @@ import {
   Severity,
   ResumedSchema,
   ResumeVerdict,
+  type Subscribe,
   SubscribedSchema,
   SubscribeRejectSchema,
+  type SubscribeUpdate,
   type TokenRefresh,
   WelcomeSchema,
   type WsPut,
@@ -355,6 +357,95 @@ function tableStatusStates(posted: unknown[], subId: number): string[] {
     )
     .map((m) => m.status.state);
 }
+
+describe('worker tree (hierarchy) subscriptions', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** Boots dev mode and completes the handshake; returns the window drivers. */
+  function connectDev() {
+    const drivers = bootWorker({});
+    drivers.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-1', resumeToken: 'r-1', heartbeatMs: 5000 })
+      )
+    );
+    return drivers;
+  }
+
+  it('SUBSCRIBE carries the hierarchy descriptor + the initial expand set', () => {
+    const drivers = connectDev();
+    drivers.send({
+      type: 'subscribe',
+      subId: 7,
+      spec: { tableRef: 'tree', first: 0, last: 9, hierarchyParentKey: 'parent', hierarchyExpand: ['a'] },
+    });
+    const sub = lastFrame(socket().sent).payload as Subscribe;
+    expect(sub.hierarchy?.parentKey).toBe('parent');
+    expect(sub.hierarchyExpand).toEqual(['a']);
+  });
+
+  it('a sort-only SUBSCRIBE_UPDATE preserves the remembered expand set (full-state)', () => {
+    const drivers = connectDev();
+    drivers.send({
+      type: 'subscribe',
+      subId: 7,
+      spec: { tableRef: 'tree', hierarchyParentKey: 'parent', hierarchyExpand: ['a'] },
+    });
+    drivers.send({ type: 'subscribeUpdate', subId: 7, sort: [{ column: 'id', dir: 'desc' }] });
+    const update = lastFrame(socket().sent).payload as SubscribeUpdate;
+    expect(update.sort.map((s) => s.column)).toEqual(['id']);
+    expect(update.hierarchyExpand).toEqual(['a']); // not collapsed by a re-sort
+  });
+
+  it('an expand-only SUBSCRIBE_UPDATE preserves the remembered sort (full-state)', () => {
+    const drivers = connectDev();
+    drivers.send({
+      type: 'subscribe',
+      subId: 7,
+      spec: { tableRef: 'tree', sort: [{ column: 'id', dir: 'asc' }], hierarchyParentKey: 'parent' },
+    });
+    drivers.send({ type: 'subscribeUpdate', subId: 7, expandedKeys: ['a', 'a-1'] });
+    const update = lastFrame(socket().sent).payload as SubscribeUpdate;
+    expect(update.hierarchyExpand).toEqual(['a', 'a-1']);
+    expect(update.sort.map((s) => s.column)).toEqual(['id']); // sort survives an expand
+  });
+
+  it('a GAP re-subscribe restores the descriptor + the LATEST expand set', async () => {
+    const drivers = connectDev();
+    drivers.send({
+      type: 'subscribe',
+      subId: 7,
+      spec: { tableRef: 'tree', hierarchyParentKey: 'parent', hierarchyExpand: ['a'] },
+    });
+    socket().emit(serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 2n })));
+    drivers.send({ type: 'subscribeUpdate', subId: 7, expandedKeys: ['a', 'a-1'] }); // expand deeper
+    socket().close(); // drop
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(7, MsgType.RESUMED, 0, create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.GAP }] }))
+    );
+    const resub = socket(1).sent.map((b) => decodeProto(b)).find((f) => f.type === MsgType.SUBSCRIBE);
+    expect(resub).toBeDefined();
+    const sub = resub?.payload as Subscribe | undefined;
+    expect(sub?.hierarchy?.parentKey).toBe('parent');
+    expect(sub?.hierarchyExpand).toEqual(['a', 'a-1']); // the post-expand state, not the original
+  });
+});
 
 describe('worker reconnect + resume', () => {
   beforeEach(() => {

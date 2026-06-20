@@ -739,17 +739,24 @@ export function runConnectionWorker(
         break;
       case 'subscribeUpdate': {
         const spec = subscriptions.get(request.subId);
+        // SUBSCRIBE_UPDATE is full-state (doc 08 T19): the wire frame must carry BOTH sort and the
+        // expand set. The request may change only one; fill the other from the remembered spec so a
+        // sort change never collapses the tree (and an expand change never drops the sort).
+        const sort = request.sort ?? spec?.sort ?? [];
+        const expandedKeys = request.expandedKeys ?? spec?.hierarchyExpand ?? [];
         if (spec) {
-          spec.sort = request.sort; // keep the remembered spec current for re-subscribe
+          spec.sort = sort; // keep the remembered spec current for re-subscribe
+          spec.hierarchyExpand = expandedKeys;
         }
         sendFrame(
           MsgType.SUBSCRIBE_UPDATE,
           request.subId,
           create(SubscribeUpdateSchema, {
-            sort: request.sort.map((s) => ({
+            sort: sort.map((s) => ({
               column: s.column,
               dir: s.dir === 'desc' ? SortDir.DESC : SortDir.ASC,
             })),
+            hierarchyExpand: expandedKeys,
           })
         );
         break;
@@ -1008,6 +1015,10 @@ function subscribePayload(spec: SubscribeSpec): ReturnType<typeof create> {
     })),
     viewport: { first: spec.first ?? 0, last: spec.last ?? 49 },
     cadenceMs: spec.cadenceMs ?? 100,
+    // Tree view (absent ⇒ flat). The descriptor + the current expand set ride every (re)subscribe so a
+    // GAP/fresh-session re-snapshot restores the tree at the same expansion (doc 08 §resume).
+    hierarchyExpand: spec.hierarchyExpand ?? [],
+    hierarchy: spec.hierarchyParentKey ? { parentKey: spec.hierarchyParentKey } : undefined,
   });
 }
 
