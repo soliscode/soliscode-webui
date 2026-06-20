@@ -141,7 +141,7 @@ const REORDER_THRESHOLD_PX = 4;
 const STYLE_ID = 'sc-grid-styles';
 const STYLES = `
 .sc-grid{display:flex;flex-direction:column;height:100%;font:13px/1.5 system-ui,sans-serif}
-.sc-grid-header{display:flex;flex:none;border-bottom:1px solid #ccc;font-weight:600;user-select:none}
+.sc-grid-header{display:flex;flex:none;min-height:1.5em;border-bottom:1px solid #ccc;font-weight:600;user-select:none}
 .sc-grid-header .sc-cell{cursor:pointer}
 .sc-grid-header-grouped .sc-cell{display:flex;align-items:center;border-right:1px solid #eee}
 .sc-grid-header-grouped .sc-group-cell{justify-content:center;border-bottom:1px solid #ddd}
@@ -152,6 +152,8 @@ const STYLES = `
 .sc-col-menu{position:fixed;background:#fff;border:1px solid #ccc;box-shadow:0 2px 8px rgba(0,0,0,0.2);z-index:10;padding:4px 0;font:13px/1.5 system-ui,sans-serif}
 .sc-col-menu-item{padding:4px 14px;cursor:pointer;white-space:nowrap;user-select:none}
 .sc-col-menu-item:hover{background:#eee}
+.sc-col-menu-item-disabled{color:#aaa;cursor:default}
+.sc-col-menu-item-disabled:hover{background:none}
 .sc-grid-body{flex:1;overflow:auto;position:relative}
 .sc-grid-spacer{position:relative;width:100%}
 .sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
@@ -317,16 +319,24 @@ export class SolisGrid {
     menu.className = 'sc-col-menu';
     menu.style.left = `${String(x)}px`;
     menu.style.top = `${String(y)}px`;
+    const visibleCount = this.columnMenu.filter((descriptor) => !descriptor.hidden).length;
     for (const descriptor of this.columnMenu) {
       const item = document.createElement('div');
       item.className = 'sc-col-menu-item';
       item.dataset['col'] = descriptor.id;
       item.textContent = `${descriptor.hidden ? '☐' : '☑'} ${descriptor.title}`;
-      item.addEventListener('click', () => {
-        // Toggle: a hidden column becomes visible (true), a visible one becomes hidden (false).
-        this.onColumnVisibilityChange?.(descriptor.id, descriptor.hidden);
-        this.closeColumnMenu();
-      });
+      // At least one column must stay visible: the last visible column can't be hidden (otherwise the
+      // header collapses and the chooser becomes unreachable). Such an item is shown disabled.
+      if (!descriptor.hidden && visibleCount <= 1) {
+        item.classList.add('sc-col-menu-item-disabled');
+        item.setAttribute('title', 'At least one column must remain visible');
+      } else {
+        item.addEventListener('click', () => {
+          // Toggle: a hidden column becomes visible (true), a visible one becomes hidden (false).
+          this.onColumnVisibilityChange?.(descriptor.id, descriptor.hidden);
+          this.closeColumnMenu();
+        });
+      }
       menu.appendChild(item);
     }
     const onDocMouseDown = (event: MouseEvent): void => {

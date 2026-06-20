@@ -472,6 +472,28 @@ describe('SolisGrid column chooser (hide/show)', () => {
     container.remove();
   });
 
+  it('disables hiding the last visible column (one must remain)', () => {
+    const container = attached();
+    const changes: Array<{ id: string; visible: boolean }> = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [{ id: 'a', title: 'A' }],
+      columnMenu: [
+        { id: 'a', title: 'A', hidden: false }, // the only visible column
+        { id: 'b', title: 'B', hidden: true },
+      ],
+      onColumnVisibilityChange: (id, visible) => changes.push({ id, visible }),
+    });
+    openMenu(container);
+    const itemA = [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item')].find(
+      (i) => i.dataset['col'] === 'a'
+    );
+    expect(itemA?.classList.contains('sc-col-menu-item-disabled')).toBe(true);
+    itemA?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(changes).toEqual([]); // clicking the last visible column does nothing
+    grid.destroy();
+    container.remove();
+  });
+
   it('renders no chooser without a columnMenu + callback', () => {
     const container = attached();
     const grid = new SolisGrid(container, emptySource(), { columns: [{ id: 'a', title: 'A' }] });
