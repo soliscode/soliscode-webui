@@ -43,6 +43,23 @@ describe('preflightEditBinding', () => {
   it('allows omitting an optional param', () => {
     expect(preflightEditBinding(binding(), command).editable).toBe(true); // `note` is optional
   });
+
+  it('rejects a binding that also maps the valueParam (would overwrite the edited value)', () => {
+    expect(preflightEditBinding(binding({ params: { orderId: 'id', newQty: 'x' } }), command).editable).toBe(false);
+  });
+
+  it('rejects mapping a timestamp param from a row field (coercion mismatch)', () => {
+    const withTs: CommandDefinition = {
+      id: 'cmd.ts',
+      timeoutMs: 1000,
+      params: [
+        { id: 'newQty', type: 'int64', required: true },
+        { id: 'at', type: 'timestamp', required: true },
+      ],
+    };
+    const b: EditBinding = { column: 'qty', command: 'cmd.ts', valueParam: 'newQty', params: { at: 'updated' } };
+    expect(preflightEditBinding(b, withTs).editable).toBe(false);
+  });
 });
 
 describe('buildEditParams', () => {

@@ -23,8 +23,12 @@ test('edits a cell, submits a command, and shows the server reject', async ({ pa
   await editor.fill('2000000'); // exceeds the simulator's position limit
   await editor.press('Enter');
 
-  // The cell settles to rejected with the server's reason, and a notification is raised (panel, not
-  // toast-only): the bell/unread count reflects it.
+  // The cell settles to rejected with the SERVER's reason — "position limit" proves a real round-trip
+  // (a client int64 validation error would never say that; 2000000 is a valid int64).
   await expect(symbolCell).toHaveClass(/sc-rejected/, { timeout: 10_000 });
-  await expect(symbolCell).toHaveAttribute('title', /.+/); // inline reject message
+  await expect(symbolCell).toHaveAttribute('title', /position limit/i);
+
+  // The reject also lands in the notification panel (never toast-only): open it and find the entry.
+  await page.locator('[data-view="view.sc-notifications"]').first().click();
+  await expect(page.getByText(/Edit rejected/i).first()).toBeVisible({ timeout: 10_000 });
 });

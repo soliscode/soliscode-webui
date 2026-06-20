@@ -111,6 +111,12 @@ export function AppShell({
   // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
   // reload. Open panels live in the layout and are untouched by a model change.
   const [model, setModel] = useState<AppModel>(initialModel);
+  // Latest model behind a ref so an already-open editable grid's command lookup stays current after a
+  // live metadata update (the editing services read this, not a captured model snapshot).
+  const modelRef = useRef<AppModel>(initialModel);
+  useEffect(() => {
+    modelRef.current = model;
+  }, [model]);
   // One command tracker per window (forms-engine.md): every form panel submits through it. Created in an
   // effect (not useMemo) so its connection subscription is owned by the same lifecycle that closes it —
   // a StrictMode double-invoke or a connection change can't leak a subscribed-but-never-closed tracker.
@@ -241,13 +247,13 @@ export function AppShell({
   // the notification panel via the center's client raise.
   const editingServices = useMemo<TableEditingServices>(
     () => ({
-      getCommand: (id) => model.commands.get(id),
+      getCommand: (id) => modelRef.current.commands.get(id),
       getTracker: () => trackerRef.current,
       raiseNotification: (notification) => {
         notificationRef.current?.center.raise(notification);
       },
     }),
-    [model]
+    []
   );
 
   const openWith = useCallback(

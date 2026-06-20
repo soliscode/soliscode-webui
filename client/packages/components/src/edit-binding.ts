@@ -36,8 +36,18 @@ export function preflightEditBinding(
   }
   const covered = new Set<string>([binding.valueParam]);
   for (const commandParam of Object.keys(binding.params ?? {})) {
-    if (!params.has(commandParam)) {
+    const param = params.get(commandParam);
+    if (!param) {
       return { editable: false, error: `editable column "${binding.column}": mapped param "${commandParam}" is not a param of "${command.id}"` };
+    }
+    if (commandParam === binding.valueParam) {
+      // A row mapping for the valueParam would overwrite the edited value — a conflicting binding.
+      return { editable: false, error: `editable column "${binding.column}": param "${commandParam}" is both the valueParam and a row mapping` };
+    }
+    if (param.type === 'timestamp') {
+      // Row timestamp fields are already micros, but the field contract's toWire scales millis→micros;
+      // mapping a timestamp param from a row field would double-scale, so it isn't supported here.
+      return { editable: false, error: `editable column "${binding.column}": mapping a timestamp param ("${commandParam}") from a row field is not supported` };
     }
     covered.add(commandParam);
   }

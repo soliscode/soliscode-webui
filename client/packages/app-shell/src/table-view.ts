@@ -153,9 +153,12 @@ export function mountTableView(
     statusEl.style.display = message === '' ? 'none' : 'block';
   };
 
-  // Marked cells (pending/rejected) tracked so they can be pruned when their row leaves the window —
-  // bounds the grid's keyed state without breaking within-window recycle (the row stays in the store).
-  const markedCells = new Map<string, Set<string>>();
+  // Marked cells tracked by rowKey → column → kind. A `pending` mark is the in-flight + double-submit
+  // guard (edit-1 won't reopen a pending cell), so it is NEVER pruned — it's cleared only when its
+  // command settles. A `rejected` mark IS pruned when its row leaves the store window (bounds the
+  // grid's keyed state without breaking within-window recycle, where the row stays in the store).
+  const markedCells = new Map<string, Map<string, 'pending' | 'rejected'>>();
+  const rowPresent = (rowKey: string): boolean => store.rows().some((row) => row.key === rowKey);
   const markCell = (
     rowKey: string,
     columnId: string,
@@ -172,10 +175,10 @@ export function mountTableView(
     } else {
       let columns = markedCells.get(rowKey);
       if (!columns) {
-        columns = new Set();
+        columns = new Map();
         markedCells.set(rowKey, columns);
       }
-      columns.add(columnId);
+      columns.set(columnId, state);
     }
   };
 
@@ -201,6 +204,15 @@ export function mountTableView(
     }
     setStatus('');
     markCell(rowKey, columnId, 'pending'); // sent/acked stay pending; no optimistic value
+    // On a terminal outcome whose row has since left the window, surface the notification/status but
+    // don't re-mark the (unrendered) cell — that would resurrect pruned, off-window state.
+    const settleCell = (state: 'rejected', message: string): void => {
+      if (rowPresent(rowKey)) {
+        markCell(rowKey, columnId, state, message);
+      } else {
+        markCell(rowKey, columnId, null); // clear the pending mark; nothing to show off-window
+      }
+    };
     const handle = tracker.submit(command.id, built.params, { timeoutMs: command.timeoutMs });
     handle.onChange((state) => {
       if (state.phase === 'result') {
@@ -208,27 +220,31 @@ export function mountTableView(
       } else if (state.phase === 'reject') {
         const fieldError = state.fieldErrors.find((error) => error.field === bind.valueParam);
         const message = fieldError?.message ?? state.message;
-        markCell(rowKey, columnId, 'rejected', message);
+        settleCell('rejected', message);
         setStatus(message);
         editing.raiseNotification({ severity: 'error', title: `Edit rejected: ${columnId}`, body: message });
       } else if (state.phase === 'timeout') {
         const message = command.unknownOutcomeGuidance ?? 'The edit timed out — its outcome is unknown.';
-        markCell(rowKey, columnId, 'rejected', message);
+        settleCell('rejected', message);
         setStatus(message);
         editing.raiseNotification({ severity: 'warning', title: `Edit timed out: ${columnId}`, body: message });
       }
     });
   };
 
-  // Prune marked cells whose row left the store window (a no-op within-window recycle keeps the row).
+  // Prune REJECTED marks whose row left the store window (pending marks are in-flight — never pruned;
+  // they clear when their command settles). Within-window recycle keeps the row, so it isn't pruned.
   const offPrune = store.onChange(() => {
     if (markedCells.size === 0) {
       return;
     }
     const present = new Set(store.rows().map((candidate) => candidate.key));
     for (const [rowKey, columns] of [...markedCells]) {
-      if (!present.has(rowKey)) {
-        for (const columnId of [...columns]) {
+      if (present.has(rowKey)) {
+        continue;
+      }
+      for (const [columnId, kind] of [...columns]) {
+        if (kind === 'rejected') {
           markCell(rowKey, columnId, null);
         }
       }
