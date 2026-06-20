@@ -567,4 +567,33 @@ describe('SolisGrid pinned columns', () => {
     expect(container.querySelector<HTMLElement>('.sc-grid-spacer')?.style.width).toBe('');
     grid.destroy();
   });
+
+  it('applies sticky to grouped header leaf + group cells when the group is pinned', () => {
+    const container = document.createElement('div');
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [
+        { id: 'bid', title: 'Bid', width: 100, pinned: 'left' },
+        { id: 'ask', title: 'Ask', width: 100, pinned: 'left' },
+        { id: 'last', title: 'Last', width: 100 },
+      ],
+      headerRows: [
+        [
+          { id: 'group:g0', title: 'Quote', leafIds: ['bid', 'ask'], colSpan: 2, rowSpan: 1 },
+          { id: 'last', title: 'Last', leafIds: ['last'], colSpan: 1, rowSpan: 2 },
+        ],
+        [
+          { id: 'bid', title: 'Bid', leafIds: ['bid'], colSpan: 1, rowSpan: 1 },
+          { id: 'ask', title: 'Ask', leafIds: ['ask'], colSpan: 1, rowSpan: 1 },
+        ],
+      ],
+    });
+    const groupCell = container.querySelector<HTMLElement>('.sc-group-cell');
+    expect(groupCell?.classList.contains('sc-pinned')).toBe(true);
+    expect(groupCell?.style.left).toBe('0px'); // group anchored at its first leaf (bid) offset
+    const bid = container.querySelector<HTMLElement>('.sc-grid-header [data-col="bid"]');
+    const ask = container.querySelector<HTMLElement>('.sc-grid-header [data-col="ask"]');
+    expect(bid?.style.left).toBe('0px');
+    expect(ask?.style.left).toBe('100px'); // after bid's 100px
+    grid.destroy();
+  });
 });

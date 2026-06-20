@@ -164,10 +164,12 @@ const STYLES = `
 .sc-grid-spacer{position:relative;width:100%}
 .sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
 .sc-cell{flex:1 1 0;box-sizing:border-box;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.sc-flash-up{background:rgba(0,160,0,0.30)}
-.sc-flash-down{background:rgba(200,0,0,0.30)}
 .sc-cell.sc-pinned{position:sticky;z-index:2;background:#fff}
 .sc-grid-header .sc-cell.sc-pinned{z-index:3;background:#fff}
+/* Flash rules come AFTER (and match the specificity of) .sc-cell.sc-pinned so a pinned cell still
+   flashes — its opaque background must not win over the change flash. */
+.sc-cell.sc-flash-up{background:rgba(0,160,0,0.30)}
+.sc-cell.sc-flash-down{background:rgba(200,0,0,0.30)}
 `;
 
 function injectStyles(): void {
@@ -477,9 +479,15 @@ export class SolisGrid {
     if (this.pinned) {
       this.spacer.style.width = `${String(this.contentWidth)}px`;
       this.headerEl.style.overflow = 'hidden';
+      // Reserve the vertical-scrollbar gutter on BOTH the body and the (overflow-hidden) header so the
+      // right edge — hence right-pinned columns — line up regardless of whether the body scrollbar shows.
+      this.body.style.scrollbarGutter = 'stable';
+      this.headerEl.style.scrollbarGutter = 'stable';
     } else {
       this.spacer.style.width = '';
       this.headerEl.style.overflow = '';
+      this.body.style.scrollbarGutter = '';
+      this.headerEl.style.scrollbarGutter = '';
     }
     const widthFor = (row: BoundRow): void => {
       if (this.pinned) {
@@ -528,16 +536,37 @@ export class SolisGrid {
           if (column.align !== undefined) {
             cell.style.textAlign = column.align;
           }
+          this.applyHeaderSticky(cell, headerCell.leafIds); // pin a grouped leaf cell to its edge
           this.wireHeaderCell(cell, column.id);
           this.addReorderDrag(cell, column.id);
           this.addResizeHandle(cell, column.id);
         } else {
           cell.classList.add('sc-group-cell');
           cell.style.cursor = 'default';
+          this.applyHeaderSticky(cell, headerCell.leafIds); // pin a group label whose run is pinned
         }
         header.appendChild(cell);
       }
     });
+  }
+
+  /**
+   * Pin a grouped-header cell (leaf or group label) to its edge when its column(s) are pinned. The run
+   * shares one pin region (groups are split at region boundaries): a left run sticks at its first leaf's
+   * offset, a right run at its last leaf's offset (the smallest right offset). No-op when not pinned.
+   */
+  private applyHeaderSticky(cell: HTMLElement, leafIds: string[]): void {
+    const firstPin = this.pinnedOffsets.get(leafIds[0] ?? '');
+    if (!firstPin) {
+      return;
+    }
+    const anchorId = firstPin.side === 'left' ? leafIds[0] : leafIds[leafIds.length - 1];
+    const pin = this.pinnedOffsets.get(anchorId ?? '');
+    if (pin) {
+      cell.classList.add('sc-pinned');
+      cell.style.position = 'sticky';
+      cell.style[pin.side] = `${String(pin.offset)}px`;
+    }
   }
 
   private wireHeaderCell(cell: HTMLElement, columnId: string): void {
