@@ -20,7 +20,7 @@ import com.soliscode.webui.common.record.RecordKey;
  *
  * <p>All operations run under the owning table's monitor; the table serializes the per-record path.
  */
-public final class ViewInstance implements SubscriptionView {
+public final class ViewInstance extends SubscriptionView {
 
     private final MaterializedTable table;
     private final WindowDiffer differ;
@@ -83,7 +83,7 @@ public final class ViewInstance implements SubscriptionView {
     }
 
     @Override
-    public void seed(final Map<RecordKey, FieldMap> rows) {
+    void seed(final Map<RecordKey, FieldMap> rows) {
         for (final Map.Entry<RecordKey, FieldMap> entry : rows.entrySet()) {
             if (filter.test(entry.getKey(), entry.getValue())) {
                 insertMember(entry.getKey(), entry.getValue());
@@ -93,7 +93,7 @@ public final class ViewInstance implements SubscriptionView {
     }
 
     @Override
-    public void onRowChange(final RecordKey key, final FieldMap previous, final FieldMap current) {
+    void onRowChange(final RecordKey key, final FieldMap previous, final FieldMap current) {
         final boolean wasMember = members.containsKey(key);
         final boolean isMember = current != null && filter.test(key, current);
         // The rank the visible slice extends to (the target window end, so a non-full window that
@@ -122,7 +122,7 @@ public final class ViewInstance implements SubscriptionView {
     }
 
     @Override
-    public void onClear() {
+    void onClear() {
         tree = new OrderStatisticTree<>(new RowComparator(sort));
         members.clear();
         emitWindow();

@@ -1,6 +1,8 @@
 package com.soliscode.webui.view;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Deque;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
@@ -25,7 +27,7 @@ import com.soliscode.webui.common.record.RecordKey;
  * run under the owning table's monitor (the table serializes the per-record path), matching
  * {@link ViewInstance}.
  */
-public final class TreeViewInstance implements SubscriptionView {
+public final class TreeViewInstance extends SubscriptionView {
 
     /** Reserved synthetic field: a row's zero-based tree depth. */
     public static final String DEPTH_FIELD = "_sc_depth";
@@ -90,13 +92,13 @@ public final class TreeViewInstance implements SubscriptionView {
     }
 
     @Override
-    public void seed(final Map<RecordKey, FieldMap> rows) {
+    void seed(final Map<RecordKey, FieldMap> rows) {
         members.putAll(rows);
         emit();
     }
 
     @Override
-    public void onRowChange(final RecordKey key, final FieldMap previous, final FieldMap current) {
+    void onRowChange(final RecordKey key, final FieldMap previous, final FieldMap current) {
         if (current == null) {
             members.remove(key);
         } else {
@@ -107,7 +109,7 @@ public final class TreeViewInstance implements SubscriptionView {
     }
 
     @Override
-    public void onClear() {
+    void onClear() {
         members.clear();
         emit();
     }
@@ -139,33 +141,72 @@ public final class TreeViewInstance implements SubscriptionView {
         }
         final RowComparator comparator = new RowComparator(sort);
         sortByRow(roots, comparator);
-        final List<Row> out = new ArrayList<>(members.size());
-        final Set<RecordKey> visited = new HashSet<>(members.size() * 2);
-        for (final RecordKey root : roots) {
-            visit(root, 0, childrenByParent, comparator, out, visited);
+
+        // Full-forest reachability IGNORING expansion: this distinguishes collapsed children (reachable
+        // from a root — intentionally hidden, NOT surfaced) from rootless-cycle members (unreachable —
+        // surfaced as roots so data is never silently dropped).
+        final Set<RecordKey> reachable = new HashSet<>(members.size() * 2);
+        final Deque<RecordKey> queue = new ArrayDeque<>(roots);
+        while (!queue.isEmpty()) {
+            final RecordKey key = queue.poll();
+            if (!reachable.add(key)) {
+                continue;
+            }
+            queue.addAll(childrenByParent.getOrDefault(key.value(), List.of()));
         }
+        final List<RecordKey> seeds = new ArrayList<>(roots);
+        if (reachable.size() < members.size()) {
+            final List<RecordKey> orphans = new ArrayList<>();
+            for (final RecordKey key : members.keySet()) {
+                if (!reachable.contains(key)) {
+                    orphans.add(key);
+                }
+            }
+            sortByRow(orphans, comparator);
+            seeds.addAll(orphans); // rootless-cycle members become additional depth-0 roots
+        }
+
+        final List<Row> out = new ArrayList<>(members.size());
+        drain(seeds, childrenByParent, comparator, out, new HashSet<>(members.size() * 2));
         return out;
     }
 
-    private void visit(final RecordKey key, final int depth, final Map<String, List<RecordKey>> childrenByParent,
+    /**
+     * Iterative pre-order DFS from {@code seeds} (already sorted), pushing each expanded node's children
+     * in reverse so the first sorted child pops next. Iterative (not recursive) so a deeply-nested
+     * expanded tree can't overflow the call stack.
+     */
+    private void drain(final List<RecordKey> seeds, final Map<String, List<RecordKey>> childrenByParent,
             final RowComparator comparator, final List<Row> out, final Set<RecordKey> visited) {
-        if (!visited.add(key)) {
-            return; // cycle guard (a malformed parentKey chain must not loop)
-        }
-        final FieldMap fields = members.get(key);
-        if (fields == null) {
-            return;
-        }
-        final List<RecordKey> children = childrenByParent.getOrDefault(key.value(), List.of());
-        final boolean hasChildren = !children.isEmpty();
-        out.add(new Row(key, enrich(fields, depth, hasChildren)));
-        if (hasChildren && expanded.contains(key)) {
-            final List<RecordKey> sorted = new ArrayList<>(children);
-            sortByRow(sorted, comparator);
-            for (final RecordKey child : sorted) {
-                visit(child, depth + 1, childrenByParent, comparator, out, visited);
+        final Deque<Frame> stack = new ArrayDeque<>();
+        pushReversed(stack, seeds, 0);
+        while (!stack.isEmpty()) {
+            final Frame frame = stack.pop();
+            if (!visited.add(frame.key())) {
+                continue; // cycle/duplicate guard
+            }
+            final FieldMap fields = members.get(frame.key());
+            if (fields == null) {
+                continue;
+            }
+            final List<RecordKey> children = childrenByParent.getOrDefault(frame.key().value(), List.of());
+            final boolean hasChildren = !children.isEmpty();
+            out.add(new Row(frame.key(), enrich(fields, frame.depth(), hasChildren)));
+            if (hasChildren && expanded.contains(frame.key())) {
+                final List<RecordKey> sorted = new ArrayList<>(children);
+                sortByRow(sorted, comparator);
+                pushReversed(stack, sorted, frame.depth() + 1);
             }
         }
+    }
+
+    private static void pushReversed(final Deque<Frame> stack, final List<RecordKey> sortedKeys, final int depth) {
+        for (int i = sortedKeys.size() - 1; i >= 0; i--) {
+            stack.push(new Frame(sortedKeys.get(i), depth));
+        }
+    }
+
+    private record Frame(RecordKey key, int depth) {
     }
 
     private void sortByRow(final List<RecordKey> keys, final RowComparator comparator) {

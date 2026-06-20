@@ -140,6 +140,34 @@ class TreeViewInstanceTest {
     }
 
     @Test
+    void aRootlessCycleStillSurfacesItsRowsRatherThanDroppingThem() {
+        tree(Set.of());
+        // a → b → a: every node has a valid parent, so there is no root. The rows must still appear
+        // (as roots) instead of vanishing, and flattening must terminate.
+        upsert(table, "a", node("a", "b"));
+        upsert(table, "b", node("b", "a"));
+        assertEquals(2, model.total());
+        assertTrue(model.keys().contains(k("a")));
+        assertTrue(model.keys().contains(k("b")));
+    }
+
+    @Test
+    void aDeeplyNestedExpandedChainDoesNotOverflowTheStack() {
+        final int depthCount = 20_000;
+        final java.util.Set<RecordKey> allExpanded = new java.util.HashSet<>();
+        // Seed the table BEFORE attaching the view, so it flattens once (not once per upsert).
+        for (int i = 0; i < depthCount; i++) {
+            upsert(table, "n" + i, node(String.format("%06d", i), i == 0 ? "" : "n" + (i - 1)));
+            allExpanded.add(k("n" + i));
+        }
+        final TreeViewInstance view = table.createTreeView("parent", List.of(SortKey.asc("name")),
+                allExpanded, Viewport.of(0, 5), model);
+        assertEquals(depthCount, view.membershipSize()); // a 20k-deep chain flattened, no StackOverflowError
+        assertEquals(List.of(k("n0"), k("n1"), k("n2"), k("n3"), k("n4")), model.keys());
+        assertEquals(4, depth(k("n4")));
+    }
+
+    @Test
     void deletingAParentRepromotesNothingButDropsItsCollapsedSubtree() {
         final TreeViewInstance view = tree(Set.of(k("r1")));
         seedForest();
