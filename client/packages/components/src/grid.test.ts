@@ -1009,3 +1009,65 @@ describe('SolisGrid tree (hierarchy)', () => {
     container.remove();
   });
 });
+
+describe('SolisGrid viewport + recycling', () => {
+  function mutableSource(initial: PanelRow[]) {
+    let rows = initial;
+    const subs = new Set<() => void>();
+    const source: GridRowSource = {
+      rows: () => rows,
+      total: () => rows.length,
+      onChange: (cb) => {
+        subs.add(cb);
+        return () => subs.delete(cb);
+      },
+    };
+    return {
+      source,
+      set(next: PanelRow[]) {
+        rows = next;
+        subs.forEach((cb) => {
+          cb();
+        });
+      },
+    };
+  }
+  const r = (key: string, index: number): PanelRow => ({ key, index, fields: { label: key } });
+
+  it('re-emits the viewport on data change (a small table never scrolls), but not redundantly', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ranges: [number, number][] = [];
+    const ctl = mutableSource([]);
+    const grid = new SolisGrid(container, ctl.source, {
+      columns: [{ id: 'label', title: 'N' }],
+      overscan: 8,
+      onViewport: (first, last) => ranges.push([first, last]),
+    });
+    // Total 0 at mount ⇒ no viewport emitted (the SUBSCRIBE's initial window stands).
+    expect(ranges).toEqual([]);
+    ctl.set([r('a', 0), r('b', 1), r('c', 2), r('d', 3)]); // grow to 4 → window covers all rows
+    expect(ranges).toEqual([[0, 3]]);
+    ctl.set([r('a', 0), r('b', 1), r('c', 2), r('d', 3)]); // same total → no redundant emit
+    expect(ranges).toEqual([[0, 3]]);
+    ctl.set([r('a', 0)]); // shrink to 1 → window follows down
+    expect(ranges).toEqual([
+      [0, 3],
+      [0, 0],
+    ]);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('clears data-key on a recycled row so a departed row no longer matches by key', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ctl = mutableSource([r('a', 0), r('b', 1)]);
+    const grid = new SolisGrid(container, ctl.source, { columns: [{ id: 'label', title: 'N' }] });
+    expect(container.querySelectorAll('.sc-row[data-key="b"]').length).toBe(1);
+    ctl.set([r('a', 0)]); // b leaves the window → recycled
+    expect(container.querySelectorAll('.sc-row[data-key="b"]').length).toBe(0);
+    grid.destroy();
+    container.remove();
+  });
+});

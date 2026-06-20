@@ -936,6 +936,21 @@ export class SolisGrid {
     if (this.pinned) {
       this.headerEl.scrollLeft = this.body.scrollLeft;
     }
+    this.emitViewport();
+  }
+
+  /**
+   * Recompute the viewport window from scroll + panel height and emit it when it changed. Called on
+   * scroll AND on every data change ({@link render}) — a small table (e.g. a freshly-loaded or
+   * just-expanded tree) never scrolls, so without the render-time recompute the window would stay
+   * clamped to the row count at first paint (total 0 ⇒ a single-row window) and rows beyond it (a
+   * sibling, or a newly-expanded subtree) would never enter the server window. Emitting nothing while
+   * total is 0 leaves the SUBSCRIBE's initial viewport in force until the first rows arrive.
+   */
+  private emitViewport(): void {
+    if (this.store.total() === 0) {
+      return;
+    }
     const range = computeRange(
       this.body.scrollTop,
       this.body.clientHeight,
@@ -966,6 +981,9 @@ export class SolisGrid {
           this.cancelEdit(); // the edited row scrolled out of the window — cancel, don't commit
         }
         entry.el.style.display = 'none';
+        // Clear the key so a pooled (hidden) row no longer matches a `[data-key=…]` lookup — otherwise a
+        // departed/collapsed row keeps matching by key (it's just display:none) until the slot is reused.
+        delete entry.el.dataset['key'];
         this.pool.push(entry);
         this.bound.delete(key);
       }
@@ -980,6 +998,9 @@ export class SolisGrid {
       }
     }
     this.scheduleFlashClear();
+    // The row count may have grown/shrunk (seed, expand/collapse); re-emit the viewport so the server
+    // window covers the panel's visible capacity rather than staying clamped to the first-paint count.
+    this.emitViewport();
   }
 
   /**

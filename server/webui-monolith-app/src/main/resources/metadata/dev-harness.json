@@ -18,6 +18,17 @@
         { "id": "askSize", "type": "int64" },
         { "id": "lastUpdate", "type": "timestamp" }
       ]
+    },
+    {
+      "id": "tree",
+      "type": "source",
+      "source": "src.simulator",
+      "key": ["id"],
+      "columns": [
+        { "id": "id", "type": "string" },
+        { "id": "parent", "type": "string" },
+        { "id": "label", "type": "string" }
+      ]
     }
   ],
   "commands": [
@@ -57,6 +68,21 @@
       "title": "Order Entry",
       "panelType": "form",
       "config": { "command": "cmd.order" }
+    },
+    {
+      "id": "view.tree",
+      "title": "Tree",
+      "panelType": "table",
+      "table": "tree",
+      "config": {
+        "columns": [
+          { "ref": "label", "width": 320 },
+          { "ref": "id", "width": 160 },
+          { "ref": "parent", "width": 160 }
+        ],
+        "defaultSort": [{ "column": "id", "dir": "asc" }],
+        "hierarchy": { "parentKey": "parent" }
+      }
     }
   ],
   "menus": [
@@ -65,7 +91,8 @@
       "title": "Market",
       "items": [
         { "type": "open-view", "view": "view.prices" },
-        { "type": "open-view", "view": "view.order" }
+        { "type": "open-view", "view": "view.order" },
+        { "type": "open-view", "view": "view.tree" }
       ]
     }
   ]
