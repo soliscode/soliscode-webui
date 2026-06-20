@@ -195,6 +195,12 @@ export class SolisGrid {
   private sortDir: 'asc' | 'desc' = 'asc';
   private flashTimer: ReturnType<typeof setTimeout> | undefined;
   private lastRange: ViewportRange = { first: -1, last: -1 };
+  // The document-level handlers of the in-flight resize drag, so they're removed on release AND on
+  // destroy() (a drag interrupted by teardown must not leak listeners or fire late).
+  private activeResize?: { onMove: (event: MouseEvent) => void; onUp: () => void };
+  // Set when a resize drag moves, so the synthetic click the browser fires after the drag (whose
+  // target is the header cell, not the handle) is swallowed instead of toggling the sort.
+  private suppressSortClick = false;
 
   constructor(container: HTMLElement, store: GridRowSource, options: SolisGridOptions) {
     injectStyles();
@@ -347,6 +353,12 @@ export class SolisGrid {
   private wireHeaderCell(cell: HTMLElement, columnId: string): void {
     if (this.sortable) {
       cell.addEventListener('click', () => {
+        // Swallow the synthetic click that follows a resize drag (its target is the cell, so the
+        // handle's stopPropagation can't catch it) rather than toggling the sort.
+        if (this.suppressSortClick) {
+          this.suppressSortClick = false;
+          return;
+        }
         this.toggleSort(columnId);
       });
     } else {
@@ -380,23 +392,38 @@ export class SolisGrid {
     if (index === undefined) {
       return;
     }
+    this.endResizeDrag(); // defensive: end any prior drag before starting a new one
     const headerCell = this.headerCells.get(columnId);
     const startWidth =
       this.columns[index]?.width ?? Math.round(headerCell?.getBoundingClientRect().width ?? 0);
 
     const onMove = (event: MouseEvent): void => {
+      this.suppressSortClick = true; // a real drag → swallow the trailing synthetic sort click
       this.applyColumnWidth(index, Math.max(MIN_COLUMN_WIDTH, startWidth + (event.clientX - startX)));
     };
     const onUp = (): void => {
-      document.removeEventListener('mousemove', onMove);
-      document.removeEventListener('mouseup', onUp);
+      this.endResizeDrag();
+      // Fallback clear in case no synthetic click follows (e.g. mouseup outside the header cell).
+      window.setTimeout(() => {
+        this.suppressSortClick = false;
+      }, 0);
       const width = this.columns[index]?.width;
       if (width !== undefined) {
         this.onColumnResize?.(columnId, width);
       }
     };
+    this.activeResize = { onMove, onUp };
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseup', onUp);
+  }
+
+  /** Remove the in-flight resize drag's document listeners (on release, on a new drag, or on destroy). */
+  private endResizeDrag(): void {
+    if (this.activeResize) {
+      document.removeEventListener('mousemove', this.activeResize.onMove);
+      document.removeEventListener('mouseup', this.activeResize.onUp);
+      this.activeResize = undefined;
+    }
   }
 
   /** Apply a column's width live to the header track/cell and every pooled body cell at its index. */
@@ -427,6 +454,7 @@ export class SolisGrid {
   /** Detaches store/timer listeners (call on panel teardown). */
   destroy(): void {
     this.unsubscribe();
+    this.endResizeDrag(); // a drag interrupted by teardown must not leak document listeners
     if (this.flashTimer !== undefined) {
       clearTimeout(this.flashTimer);
     }

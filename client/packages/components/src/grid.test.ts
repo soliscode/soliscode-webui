@@ -202,4 +202,42 @@ describe('SolisGrid column resize', () => {
     expect(headerA?.querySelector('.sc-resize-handle')).not.toBeNull(); // handle survives
     grid.destroy();
   });
+
+  it('swallows the synthetic sort click that follows a resize drag, but not a later genuine click', () => {
+    const container = document.createElement('div');
+    const sorts: string[] = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [{ id: 'a', title: 'A', width: 100 }],
+      onColumnResize: () => undefined,
+      onSort: (id) => sorts.push(id),
+    });
+    const handle = container.querySelector<HTMLElement>('[data-col="a"] .sc-resize-handle');
+    const headerA = container.querySelector<HTMLElement>('[data-col="a"]');
+
+    handle?.dispatchEvent(new MouseEvent('mousedown', { clientX: 200, bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 150 })); // real drag (shrink)
+    document.dispatchEvent(new MouseEvent('mouseup', {}));
+    headerA?.dispatchEvent(new MouseEvent('click', { bubbles: true })); // synthetic post-drag click
+    expect(sorts).toEqual([]); // swallowed — no sort, no SUBSCRIBE_UPDATE
+
+    headerA?.dispatchEvent(new MouseEvent('click', { bubbles: true })); // a genuine later click
+    expect(sorts).toEqual(['a']); // sorts normally
+    grid.destroy();
+  });
+
+  it('removes the drag listeners on destroy so an interrupted drag does not fire late', () => {
+    const container = document.createElement('div');
+    const resized: number[] = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [{ id: 'a', title: 'A', width: 100 }],
+      onColumnResize: (_id, width) => resized.push(width),
+    });
+    const handle = container.querySelector<HTMLElement>('[data-col="a"] .sc-resize-handle');
+    handle?.dispatchEvent(new MouseEvent('mousedown', { clientX: 200, bubbles: true }));
+    grid.destroy(); // teardown mid-drag
+
+    document.dispatchEvent(new MouseEvent('mousemove', { clientX: 300 }));
+    document.dispatchEvent(new MouseEvent('mouseup', {}));
+    expect(resized).toEqual([]); // listeners gone — nothing fires after destroy
+  });
 });
