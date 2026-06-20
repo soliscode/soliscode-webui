@@ -264,6 +264,23 @@ export function mountTableView(
     }
   });
 
+  // Tree expand/collapse (slice H4): the client holds no tree — a caret toggle mutates the persisted
+  // expand set, re-points the caret immediately (optimistic), and sends a full-state SUBSCRIBE_UPDATE;
+  // the server re-flattens and streams the membership change (children entering/leaving) as a DELTA.
+  const toggleExpand = (rowKey: string, expand: boolean): void => {
+    const expanded = new Set(viewState.expandedKeys ?? []);
+    if (expand) {
+      expanded.add(rowKey);
+    } else {
+      expanded.delete(rowKey);
+    }
+    const expandedKeys = [...expanded];
+    viewState = { ...viewState, expandedKeys };
+    host?.setViewState(viewState);
+    channel.updateExpanded(expandedKeys);
+    grid?.setExpandedKeys(expandedKeys);
+  };
+
   const offSubscribed = channel.onSubscribed((info) => {
     // Build the grid once, when the schema is known; later SUBSCRIBED echoes (e.g. after a resort)
     // must not rebuild it.
@@ -301,6 +318,9 @@ export function mountTableView(
       rowHeight: ROW_HEIGHT_PX,
       overscan: OVERSCAN_ROWS,
       initialSort: firstSort ? { column: firstSort.column, dir: firstSort.dir } : undefined,
+      hierarchical: tableConfig.hierarchy !== undefined,
+      expandedKeys: viewState.expandedKeys ?? [],
+      onToggleExpand: tableConfig.hierarchy ? toggleExpand : undefined,
       onCellEdit: editing ? handleEdit : undefined,
       onViewport: (first, last) => {
         channel.setViewport(first, last);

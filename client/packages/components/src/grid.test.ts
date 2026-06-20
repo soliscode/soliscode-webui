@@ -1,3 +1,4 @@
+import type { PanelRow } from '@soliscode/connection';
 import { describe, expect, it } from 'vitest';
 
 import type { HeaderRow } from './column-model.js';
@@ -851,6 +852,93 @@ describe('SolisGrid inline editing', () => {
     dblclick(container, 'A', 'qty');
     const cell = container.querySelector<HTMLElement>('.sc-row[data-key="A"] [data-col="qty"]');
     expect(cell?.style.position).toBe('sticky'); // not clobbered to 'relative'
+    grid.destroy();
+    container.remove();
+  });
+});
+
+describe('SolisGrid tree (hierarchy)', () => {
+  function treeRow(
+    key: string,
+    index: number,
+    label: string,
+    depth: number,
+    hasChildren: boolean
+  ): PanelRow {
+    return { key, index, fields: { label, _sc_depth: depth, _sc_hasChildren: hasChildren } };
+  }
+  function sourceOf(rows: PanelRow[]): GridRowSource {
+    return { rows: () => rows, total: () => rows.length, onChange: () => () => undefined };
+  }
+  function mount(
+    rows: PanelRow[],
+    opts: Partial<{ expandedKeys: string[]; onToggleExpand: (k: string, e: boolean) => void }>
+  ) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, sourceOf(rows), {
+      columns: [{ id: 'label', title: 'Name' }],
+      hierarchical: true,
+      ...opts,
+    });
+    return { container, grid };
+  }
+  const firstCell = (container: HTMLElement, key: string): HTMLElement | null =>
+    container.querySelector<HTMLElement>(`.sc-row[data-key="${key}"] [data-col="label"]`);
+
+  it('renders a depth indent + an expander caret driven by expandedKeys', () => {
+    const rows = [treeRow('a', 0, 'Alpha', 0, true), treeRow('a-1', 1, 'Alpha-1', 1, false)];
+    const { container, grid } = mount(rows, { expandedKeys: ['a'] });
+    const aCell = firstCell(container, 'a');
+    expect(aCell?.querySelector('.sc-caret-toggle')?.textContent).toBe('▾'); // expanded
+    expect(aCell?.style.paddingLeft).toBe('8px'); // depth 0 → base padding only
+    expect(aCell?.querySelector('.sc-tree-label')?.textContent).toBe('Alpha');
+    const childCell = firstCell(container, 'a-1');
+    expect(childCell?.querySelector('.sc-caret-toggle')).toBeNull(); // a leaf has no toggle
+    expect(childCell?.style.paddingLeft).toBe('22px'); // 8 + 1*14
+    grid.destroy();
+    container.remove();
+  });
+
+  it('shows a collapsed caret for an unexpanded parent', () => {
+    const { container, grid } = mount([treeRow('a', 0, 'Alpha', 0, true)], { expandedKeys: [] });
+    expect(firstCell(container, 'a')?.querySelector('.sc-caret-toggle')?.textContent).toBe('▸');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('a caret click requests the next expansion state', () => {
+    const toggles: { key: string; expand: boolean }[] = [];
+    const { container, grid } = mount([treeRow('a', 0, 'Alpha', 0, true)], {
+      expandedKeys: [],
+      onToggleExpand: (key, expand) => toggles.push({ key, expand }),
+    });
+    firstCell(container, 'a')
+      ?.querySelector<HTMLElement>('.sc-caret-toggle')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(toggles).toEqual([{ key: 'a', expand: true }]);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('setExpandedKeys flips the caret glyph without a data change', () => {
+    const { container, grid } = mount([treeRow('a', 0, 'Alpha', 0, true)], { expandedKeys: [] });
+    expect(firstCell(container, 'a')?.querySelector('.sc-caret-toggle')?.textContent).toBe('▸');
+    grid.setExpandedKeys(['a']);
+    expect(firstCell(container, 'a')?.querySelector('.sc-caret-toggle')?.textContent).toBe('▾');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('a non-hierarchical grid renders a plain first cell (no caret, no indent)', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, sourceOf([treeRow('a', 0, 'Alpha', 0, true)]), {
+      columns: [{ id: 'label', title: 'Name' }],
+    });
+    const cell = firstCell(container, 'a');
+    expect(cell?.querySelector('.sc-caret')).toBeNull();
+    expect(cell?.textContent).toBe('Alpha');
     grid.destroy();
     container.remove();
   });
