@@ -73,8 +73,9 @@ preserving single-writer.
 Per client subscription, pinned to its table's shard set:
 
 1. **Membership** — the client filter evaluated per record; membership set is a key set with a
-   generation stamp. The user filter (tables.md T8) is a **structured `FilterSpec`** (an AND of
-   per-column clauses) compiled by `RowFilters.compile` to a typed `RowFilter` (BigDecimal/long-micros/
+   generation stamp. The user filter (tables.md T8/T9) is a **structured `FilterSpec`** — an AND of
+   per-column clauses, intersected with an optional OR group (`anyOf`) for full-text search across
+   searchable columns — compiled by `RowFilters.compile` to a typed `RowFilter` (BigDecimal/long-micros/
    string-set compares) and validated against the table schema — not a free-form expression, so no
    parsing/eval runs on the row path (CEL stays for trusted virtual-table metadata only). Capped
    (clause/value/IN-set limits); an invalid spec is a client error → `SUBSCRIBE_REJECT {INVALID_FILTER}`.

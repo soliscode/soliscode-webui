@@ -140,6 +140,31 @@ class RowFiltersTest {
     }
 
     @Test
+    void anyOfGroupIsOred() {
+        final RowFilter filter = RowFilters.compile(new FilterSpec(List.of(),
+                List.of(clause("symbol", Op.CONTAINS, "AAP"), clause("side", Op.EQ, "SELL"))), SCHEMA);
+        assertTrue(test(filter, row())); // symbol AAPL contains AAP (side is BUY, but it's an OR)
+        assertFalse(test(filter, FieldMap.builder().string("symbol", "MSFT").string("side", "BUY").build()));
+    }
+
+    @Test
+    void andClausesIntersectTheOrGroup() {
+        final RowFilter filter = RowFilters.compile(new FilterSpec(
+                List.of(clause("qty", Op.GTE, "100")), List.of(clause("symbol", Op.CONTAINS, "AAP"))), SCHEMA);
+        assertTrue(test(filter, row())); // qty 100 ≥ 100 AND symbol contains AAP
+        assertFalse(test(filter, FieldMap.builder().string("symbol", "AAPL").int64("qty", 5L).build())); // AND fails
+        assertFalse(test(filter, FieldMap.builder().string("symbol", "MSFT").int64("qty", 200L).build())); // OR fails
+    }
+
+    @Test
+    void combinedClauseAndAnyOfCapIsEnforced() {
+        final List<Clause> many = IntStream.range(0, RowFilters.MAX_CLAUSES)
+                .mapToObj(i -> clause("qty", Op.GT, "0")).collect(Collectors.toList());
+        assertThrows(FilterCompileException.class, () -> RowFilters.compile(
+                new FilterSpec(many, List.of(clause("symbol", Op.CONTAINS, "x"))), SCHEMA));
+    }
+
+    @Test
     void clausesAreAnded() {
         final RowFilter filter = compile(
                 clause("symbol", Op.CONTAINS, "AAP"),

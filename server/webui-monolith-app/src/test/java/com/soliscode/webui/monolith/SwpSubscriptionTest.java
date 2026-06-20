@@ -412,6 +412,37 @@ class SwpSubscriptionTest {
         }
     }
 
+    @Test
+    void searchOrGroupAdmitsRowsMatchingAnyClause() throws Exception {
+        final int sub = 18;
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO,
+                    Hello.newBuilder().setToken("dev")
+                            .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000), "no WELCOME");
+
+            // An OR group (tables.md T9 full-text search shape): symbol == SIM00001 OR symbol == SIM00002.
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, sub, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TABLE_REF)
+                    .setFilter("{\"all\":[],\"any\":[{\"col\":\"symbol\",\"op\":\"eq\",\"values\":[\"SIM00001\"]},"
+                            + "{\"col\":\"symbol\",\"op\":\"eq\",\"values\":[\"SIM00002\"]}]}")
+                    .addSort(SortKey.newBuilder().setColumn("symbol").setDir(SortDir.SORT_DIR_ASC))
+                    .setViewport(Viewport.newBuilder().setFirst(0).setLast(49))
+                    .build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, sub, 5_000), "no SUBSCRIBED");
+            final Delta seed = awaitUpsertDelta(client, sub, 5_000);
+            assertNotNull(seed, "no seed DELTA");
+            assertEquals(Set.of("SIM00001", "SIM00002"), upsertKeys(seed), "OR admits either match");
+            assertEquals(2, seed.getTotalRows(), "OR total");
+
+            send(session, new SwpFrame(3, MsgType.MSG_TYPE_UNSUBSCRIBE, sub, 0, Unsubscribe.getDefaultInstance()));
+        } finally {
+            session.close();
+        }
+    }
+
     /** Awaits the first DELTA for {@code subId} that carries at least one upsert. */
     private Delta awaitUpsertDelta(final Client client, final int subId, final long timeoutMs)
             throws InterruptedException {

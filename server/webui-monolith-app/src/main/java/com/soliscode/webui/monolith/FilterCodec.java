@@ -15,10 +15,13 @@ import com.soliscode.webui.view.FilterSpec.Op;
 
 /**
  * Parses the {@code Subscribe.filter} / {@code SubscribeUpdate.filter} wire string — a structured user
- * filter as JSON (tables.md T8) — into a {@link FilterSpec}. The grid is the only producer and the
+ * filter as JSON (tables.md T8/T9) — into a {@link FilterSpec}. The grid is the only producer and the
  * server the only consumer, so this is the single place the JSON shape is defined:
  *
- * <pre>{@code {"v":1,"all":[{"col":"price","op":"gte","values":["100"]}, ...]}}</pre>
+ * <pre>{@code {"v":1,"all":[{"col":"price","op":"gte","values":["100"]}, ...],"any":[ ... ]}}</pre>
+ *
+ * <p>{@code all} is the AND group (per-column user filters); the optional {@code any} is the OR group
+ * (full-text search across searchable columns).
  *
  * A blank string is the empty filter. Anything malformed (bad JSON, unknown operator, non-string value,
  * unsupported version, oversized) is a client error → {@link FilterCompileException}, which the session
@@ -58,15 +61,26 @@ final class FilterCodec {
         if (version != null && (!version.isInt() || version.asInt() != 1)) {
             throw new FilterCompileException("unsupported filter version");
         }
-        final JsonNode all = root.get("all");
-        if (all == null || !all.isArray()) {
-            throw new FilterCompileException("filter requires an 'all' array");
+        return new FilterSpec(clauses(root, "all", true), clauses(root, "any", false));
+    }
+
+    /** Parses a clause array; {@code required} ⇒ it must be present (the AND group), else absent ⇒ empty. */
+    private static List<Clause> clauses(final JsonNode root, final String field, final boolean required) {
+        final JsonNode array = root.get(field);
+        if (array == null || array.isNull()) {
+            if (required) {
+                throw new FilterCompileException("filter requires an '" + field + "' array");
+            }
+            return List.of();
+        }
+        if (!array.isArray()) {
+            throw new FilterCompileException("filter '" + field + "' must be an array");
         }
         final List<Clause> clauses = new ArrayList<>();
-        for (final JsonNode node : all) {
+        for (final JsonNode node : array) {
             clauses.add(clause(node));
         }
-        return new FilterSpec(clauses);
+        return clauses;
     }
 
     private static Clause clause(final JsonNode node) {
