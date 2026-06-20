@@ -57,6 +57,12 @@ export interface SubscribedInfo {
 export interface SubscribeRejection {
   code: number;
   message: string;
+  /**
+   * False when the subscription is still live (a SUBSCRIBE_UPDATE reject, e.g. an invalid filter) — the
+   * caller reverts the rejected change and keeps the stream. True for a reject before the stream was ever
+   * confirmed (unknown table, bad initial filter); the channel is then released.
+   */
+  terminal: boolean;
 }
 
 /** A live subscription: callbacks for its frames plus viewport/teardown controls. */
@@ -71,6 +77,12 @@ export interface SubscriptionChannel {
   updateSort(sort: SortSpec[]): void;
   /** Replace the tree expand set (full-state SUBSCRIBE_UPDATE; the worker preserves the current sort). */
   updateExpanded(expandedKeys: string[]): void;
+  /**
+   * Replace the membership filter — the structured user filter serialized to the wire JSON string
+   * (empty ⇒ no filter); full-state SUBSCRIBE_UPDATE, the worker preserves the current sort/expand. An
+   * invalid filter comes back via {@link onReject} with `terminal: false`.
+   */
+  updateFilter(filter: string): void;
   unsubscribe(): void;
 }
 
@@ -424,6 +436,9 @@ export function createConnectionClient(
       updateExpanded(expandedKeys) {
         send({ type: 'subscribeUpdate', subId, expandedKeys });
       },
+      updateFilter(filter) {
+        send({ type: 'subscribeUpdate', subId, filter });
+      },
       unsubscribe() {
         send({ type: 'unsubscribe', subId });
         channels.delete(subId);
@@ -444,10 +459,13 @@ export function createConnectionClient(
           break;
         case 'reject':
           for (const cb of rejectCbs) {
-            cb({ code: message.code, message: message.message });
+            cb({ code: message.code, message: message.message, terminal: message.terminal });
           }
-          // Reject is terminal — release the channel.
-          channels.delete(subId);
+          // Release the channel only when the reject tore the stream down; a non-terminal reject (a
+          // rejected SUBSCRIBE_UPDATE, e.g. a bad filter) leaves the live subscription in place.
+          if (message.terminal) {
+            channels.delete(subId);
+          }
           break;
         case 'tableStatus':
           for (const cb of statusCbs) {

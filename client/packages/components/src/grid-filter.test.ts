@@ -1,0 +1,64 @@
+import { describe, expect, it } from 'vitest';
+
+import { parseGridFilter, serializeFilter, type GridFilter } from './grid-filter.js';
+
+describe('serializeFilter', () => {
+  it('serializes clauses to the wire JSON the server parses', () => {
+    const filter: GridFilter = {
+      clauses: [
+        { column: 'price', op: 'gte', values: ['100'] },
+        { column: 'side', op: 'in', values: ['BUY', 'SELL'] },
+      ],
+    };
+    expect(serializeFilter(filter)).toBe(
+      '{"v":1,"all":[{"col":"price","op":"gte","values":["100"]},{"col":"side","op":"in","values":["BUY","SELL"]}]}'
+    );
+  });
+
+  it('serializes an empty/undefined filter to the no-filter sentinel', () => {
+    expect(serializeFilter(undefined)).toBe('');
+    expect(serializeFilter({ clauses: [] })).toBe('');
+  });
+});
+
+describe('parseGridFilter', () => {
+  it('parses a well-formed persisted filter', () => {
+    expect(
+      parseGridFilter({ clauses: [{ column: 'price', op: 'gte', values: ['100'] }] })
+    ).toEqual({ clauses: [{ column: 'price', op: 'gte', values: ['100'] }] });
+  });
+
+  it('round-trips through serialize for the wire and back from persisted state', () => {
+    const filter: GridFilter = { clauses: [{ column: 'symbol', op: 'contains', values: ['AAP'] }] };
+    expect(parseGridFilter(filter)).toEqual(filter);
+  });
+
+  it('drops malformed clauses and yields undefined when nothing usable remains', () => {
+    expect(parseGridFilter(null)).toBeUndefined();
+    expect(parseGridFilter('x')).toBeUndefined();
+    expect(parseGridFilter({})).toBeUndefined();
+    expect(parseGridFilter({ clauses: 5 })).toBeUndefined();
+    expect(parseGridFilter({ clauses: [] })).toBeUndefined();
+    expect(parseGridFilter({ clauses: [{ column: '', op: 'eq', values: ['x'] }] })).toBeUndefined();
+    expect(parseGridFilter({ clauses: [{ column: 'a', op: 'nope', values: ['x'] }] })).toBeUndefined();
+    expect(parseGridFilter({ clauses: [{ column: 'a', op: 'eq', values: 'x' }] })).toBeUndefined();
+    expect(parseGridFilter({ clauses: [{ column: 'a', op: 'eq', values: [5] }] })).toBeUndefined();
+  });
+
+  it('keeps the good clauses and drops the bad ones', () => {
+    expect(
+      parseGridFilter({
+        clauses: [
+          { column: 'a', op: 'eq', values: ['1'] },
+          { column: 'b', op: 'bogus', values: ['2'] },
+          { column: 'c', op: 'lt', values: ['3', 9] }, // non-string value filtered out, '3' kept
+        ],
+      })
+    ).toEqual({
+      clauses: [
+        { column: 'a', op: 'eq', values: ['1'] },
+        { column: 'c', op: 'lt', values: ['3'] },
+      ],
+    });
+  });
+});

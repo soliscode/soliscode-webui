@@ -25,6 +25,13 @@ export {
   MIN_COLUMN_WIDTH,
 } from './grid-view-state.js';
 export {
+  type GridFilter,
+  type GridFilterClause,
+  type GridFilterOp,
+  serializeFilter,
+  parseGridFilter,
+} from './grid-filter.js';
+export {
   resolveColumnModel,
   humanizeColumnTitle,
   type ColumnModel,

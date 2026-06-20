@@ -1064,3 +1064,97 @@ describe('worker notification routing', () => {
     expect(notifications(a.posted)[0]?.severity).toBe('info');
   });
 });
+
+function rejectsFor(posted: unknown[], subId: number) {
+  return posted.filter(
+    (m): m is { kind: 'reject'; subId: number; code: number; terminal: boolean } =>
+      typeof m === 'object' &&
+      m !== null &&
+      (m as { kind?: string }).kind === 'reject' &&
+      (m as { subId?: number }).subId === subId
+  );
+}
+
+describe('worker user filter (transport)', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const FILTER = '{"all":[{"col":"price","op":"gte","values":["100"]}]}';
+  const FILTER2 = '{"all":[{"col":"symbol","op":"contains","values":["AAP"]}]}';
+
+  function connectDev() {
+    const drivers = bootWorker({});
+    drivers.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-1', resumeToken: 'r-1', heartbeatMs: 5000 }))
+    );
+    return drivers;
+  }
+
+  it('SUBSCRIBE carries the filter', () => {
+    const d = connectDev();
+    d.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices', filter: FILTER } });
+    expect((lastFrame(socket().sent).payload as Subscribe).filter).toBe(FILTER);
+  });
+
+  it('a sort-only update preserves the filter; a filter-only update preserves the sort', () => {
+    const d = connectDev();
+    d.send({
+      type: 'subscribe',
+      subId: 7,
+      spec: { tableRef: 'prices', sort: [{ column: 'symbol', dir: 'asc' }], filter: FILTER },
+    });
+    d.send({ type: 'subscribeUpdate', subId: 7, sort: [{ column: 'symbol', dir: 'desc' }] });
+    let update = lastFrame(socket().sent).payload as SubscribeUpdate;
+    expect(update.filter).toBe(FILTER); // a re-sort does not drop the filter
+    expect(update.sort.map((s) => s.column)).toEqual(['symbol']);
+
+    d.send({ type: 'subscribeUpdate', subId: 7, filter: FILTER2 });
+    update = lastFrame(socket().sent).payload as SubscribeUpdate;
+    expect(update.filter).toBe(FILTER2);
+    expect(update.sort).toHaveLength(1); // a filter change does not drop the sort
+  });
+
+  it('a GAP re-subscribe restores the latest filter', async () => {
+    const d = connectDev();
+    d.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices', filter: FILTER } });
+    socket().emit(serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 1n })));
+    d.send({ type: 'subscribeUpdate', subId: 7, filter: FILTER2 }); // change the filter, then drop
+    socket().close();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(7, MsgType.RESUMED, 0, create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.GAP }] }))
+    );
+    const resub = socket(1).sent.map((b) => decodeProto(b)).find((f) => f.type === MsgType.SUBSCRIBE);
+    expect((resub?.payload as Subscribe | undefined)?.filter).toBe(FILTER2);
+  });
+
+  it('a reject before SUBSCRIBED is terminal; a reject after SUBSCRIBED is not', () => {
+    const d = connectDev();
+    // sub 7: rejected before it was ever confirmed → terminal.
+    d.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices', filter: 'bad' } });
+    socket().emit(
+      serverFrame(5, MsgType.SUBSCRIBE_REJECT, 7, create(SubscribeRejectSchema, { code: 4, message: 'invalid filter' }))
+    );
+    expect(rejectsFor(d.posted, 7).at(-1)?.terminal).toBe(true);
+
+    // sub 8: confirmed, then a bad filter UPDATE is rejected → non-terminal (the stream stays live).
+    d.send({ type: 'subscribe', subId: 8, spec: { tableRef: 'prices' } });
+    socket().emit(serverFrame(6, MsgType.SUBSCRIBED, 8, create(SubscribedSchema, { totalRows: 1n })));
+    d.send({ type: 'subscribeUpdate', subId: 8, filter: 'bad' });
+    socket().emit(
+      serverFrame(7, MsgType.SUBSCRIBE_REJECT, 8, create(SubscribeRejectSchema, { code: 4, message: 'invalid filter' }))
+    );
+    expect(rejectsFor(d.posted, 8).at(-1)?.terminal).toBe(false);
+  });
+});
