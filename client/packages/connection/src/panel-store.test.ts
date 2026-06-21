@@ -160,13 +160,14 @@ describe('PanelStore.series', () => {
       })
     );
     run();
-    store.applyDelta(delta({ patches: [row(0, 'AAPL', { ts: 2, px: 101 })], totalRows: 2 }));
+    // px arrives as a decimal *string* (the FieldVal reality) → coerced to a finite number.
+    store.applyDelta(delta({ patches: [row(0, 'AAPL', { ts: 2, px: '101.5' })], totalRows: 2 }));
     run();
 
-    // Only AAPL's points accumulate (MSFT is filtered out); decimal-as-string coerces to number.
+    // Only AAPL's points accumulate (MSFT is filtered out by keyFilter).
     expect(buf.renderData()).toEqual([
       { x: 1, y: 100 },
-      { x: 2, y: 101 },
+      { x: 2, y: 101.5 },
     ]);
   });
 
