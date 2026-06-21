@@ -10,6 +10,10 @@ export default defineConfig({
   timeout: 30_000,
   expect: { timeout: 15_000 },
   fullyParallel: false,
+  // One worker: every spec shares the single monolith server AND one owner-scoped workspace document, so
+  // parallel spec files race on persisted filter/search/expand state (a normalize in one clobbers another).
+  // Serial execution is the correct model for this shared-server harness.
+  workers: 1,
   retries: process.env.CI ? 1 : 0,
   reporter: 'list',
   use: { baseURL: 'http://localhost:4173', trace: 'on-first-retry' },

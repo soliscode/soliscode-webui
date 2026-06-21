@@ -121,6 +121,14 @@ export interface SolisGridOptions {
    * of {@link searchable}; works for hierarchical views too. Purely local — never persisted.
    */
   quickSearch?: boolean;
+  /**
+   * Enables keyboard navigation + a single focused ("active") cell (tables.md T23, grid.md). The grid
+   * root becomes the tab stop; arrows / PageUp-Down / Home-End move the active cell (scrolling the
+   * virtualizer), with `aria-activedescendant` + `aria-rowindex`/`aria-colindex` for assistive tech.
+   * The active cell is tracked by `(rowKey, columnId)` so it survives re-sort/rebind. Row selection +
+   * clipboard layer on top via {@link selectionMode} (a later slice).
+   */
+  keyboardNavigation?: boolean;
 }
 
 export interface ViewportRange {
@@ -274,6 +282,9 @@ const TREE_INDENT_PX = 14;
 const CELL_PAD_PX = 8;
 
 const STYLE_ID = 'sc-grid-styles';
+
+/** Per-instance id seed so each grid's cell ids (for aria-activedescendant) are unique on the page. */
+let gridInstanceSeq = 0;
 const STYLES = `
 .sc-grid{display:flex;flex-direction:column;height:100%;font:13px/1.5 system-ui,sans-serif}
 .sc-grid-header{display:flex;flex:none;min-height:1.5em;border-bottom:1px solid #ccc;font-weight:600;user-select:none}
@@ -292,7 +303,7 @@ const STYLES = `
 .sc-grid-body{flex:1;overflow:auto;position:relative}
 .sc-grid-spacer{position:relative;width:100%}
 .sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
-.sc-cell{flex:1 1 0;box-sizing:border-box;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sc-cell{position:relative;flex:1 1 0;box-sizing:border-box;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .sc-cell.sc-pinned{position:sticky;z-index:2;background:#fff}
 .sc-grid-header .sc-cell.sc-pinned{z-index:3;background:#fff}
 /* Flash rules come AFTER (and match the specificity of) .sc-cell.sc-pinned so a pinned cell still
@@ -328,6 +339,12 @@ const STYLES = `
    textContent only, so no substring spans. The current match is a thicker, opaque outline. */
 .sc-cell.sc-qs-match{outline:2px solid rgba(245,158,11,0.65);outline-offset:-2px}
 .sc-cell.sc-qs-current{outline:3px solid #f59e0b;outline-offset:-3px}
+/* Keyboard focus ring (tables.md T23): a pseudo-element inset border so it composes with the cell's own
+   background / flash / pinned / quick-search outline rather than replacing any of them. */
+.sc-grid:focus{outline:none}
+.sc-cell.sc-focus::after{content:'';position:absolute;inset:0;box-shadow:inset 0 0 0 2px #2563eb;pointer-events:none;z-index:4}
+/* Visually-hidden live region: announces value changes to the focused cell while streaming (Q5). */
+.sc-grid-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 `;
 
 function injectStyles(): void {
@@ -394,6 +411,16 @@ export class SolisGrid {
   // The current match, tracked by identity (rowKey,columnId) so it survives re-sort/scroll; cleared when
   // it leaves the loaded window or stops matching (never silently clamped to an unrelated match).
   private quickCurrent?: { rowKey: string; columnId: string };
+  // Keyboard navigation / virtual focus. The active cell is tracked by (rowKey, columnId) so it follows
+  // its row across re-sort/rebind; the root holds DOM focus and points aria-activedescendant at the
+  // active cell's id while it is bound. pendingFocus is a navigation target whose row is not yet loaded:
+  // we scroll toward it and resolve the key in render() once it arrives (generation supersedes stale ones).
+  private readonly keyboardNav: boolean;
+  private readonly gridId = `scg${String((gridInstanceSeq += 1))}`;
+  private focusCell?: { rowKey: string; columnId: string };
+  private pendingFocus?: { index: number; columnId: string; generation: number };
+  private focusGeneration = 0;
+  private liveRegionEl?: HTMLElement;
   private columnMenu: ColumnDescriptor[];
   private columnMenuEl?: HTMLElement;
   private columnMenuCleanup?: () => void;
@@ -456,6 +483,7 @@ export class SolisGrid {
     this.searchable = options.searchable ?? false;
     this.onSearchChange = options.onSearchChange;
     this.quickSearchEnabled = options.quickSearch ?? false;
+    this.keyboardNav = options.keyboardNavigation ?? false;
     this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
     this.computePinLayout();
     if (options.initialSort) {
@@ -467,18 +495,48 @@ export class SolisGrid {
     root.className = 'sc-grid';
     root.setAttribute('role', 'grid');
     this.root = root;
-    if (this.quickSearchEnabled) {
-      // Focusable so Cmd/Ctrl+F works after a click on a (non-focusable) cell, and so closing quick
-      // search can return focus to the grid rather than the document body.
+    if (this.quickSearchEnabled || this.keyboardNav) {
+      // Focusable so Cmd/Ctrl+F works after a click on a (non-focusable) cell, the active cell can hold
+      // virtual focus via aria-activedescendant, and closing quick search can return focus to the grid.
       root.tabIndex = 0;
       root.addEventListener('keydown', (event) => {
         if (
+          this.quickSearchEnabled &&
           (event.metaKey || event.ctrlKey) &&
           (event.key === 'f' || event.key === 'F') &&
           !event.defaultPrevented
         ) {
           event.preventDefault();
           this.openQuickSearch();
+          return;
+        }
+        // Navigation keys act only when the grid root itself has focus — never while a cell editor, the
+        // search/filter inputs, the quick-search box, or a header button is focused (event.target ≠ root).
+        if (this.keyboardNav && event.target === root) {
+          this.handleNavKey(event);
+        }
+      });
+    }
+    if (this.keyboardNav) {
+      root.setAttribute('aria-multiselectable', 'false'); // becomes true when selectionMode lands
+      const live = document.createElement('div');
+      live.className = 'sc-grid-live';
+      live.setAttribute('aria-live', 'polite');
+      live.setAttribute('aria-atomic', 'true');
+      this.liveRegionEl = live;
+      root.appendChild(live);
+      // A click on a cell sets the active cell (and focuses the root so keys flow). Activation (the
+      // notification panel's onRowActivate) is a separate, passive capability and stays click-driven.
+      root.addEventListener('mousedown', (event) => {
+        const target = event.target as HTMLElement | null;
+        if (target?.closest('.sc-cell-editor') || target?.closest('.sc-caret-toggle')) {
+          return; // editing / expander clicks keep their own behaviour
+        }
+        const rowKey = target?.closest<HTMLElement>('[data-key]')?.dataset['key'];
+        const columnId = target?.closest<HTMLElement>('[data-col]')?.dataset['col'];
+        if (rowKey !== undefined && columnId !== undefined) {
+          this.setFocusCell({ rowKey, columnId }, { scroll: false });
+          root.focus();
         }
       });
     }
@@ -910,6 +968,229 @@ export class SolisGrid {
     }
     if (this.quickSearchNextBtn) {
       this.quickSearchNextBtn.disabled = disabled;
+    }
+  }
+
+  // ── Keyboard navigation / virtual focus (tables.md T23) ───────────────────────────────────────────
+
+  /** Dispatch a navigation key (only called when the grid root itself holds focus). */
+  private handleNavKey(event: KeyboardEvent): void {
+    const page = Math.max(1, Math.floor(this.body.clientHeight / this.rowHeight) - 1);
+    switch (event.key) {
+      case 'ArrowDown':
+        this.moveFocusByRows(1);
+        break;
+      case 'ArrowUp':
+        this.moveFocusByRows(-1);
+        break;
+      case 'ArrowRight':
+        this.moveFocusByColumns(1);
+        break;
+      case 'ArrowLeft':
+        this.moveFocusByColumns(-1);
+        break;
+      case 'PageDown':
+        this.moveFocusByRows(page);
+        break;
+      case 'PageUp':
+        this.moveFocusByRows(-page);
+        break;
+      case 'Home':
+        this.focusRowIndex(0);
+        break;
+      case 'End':
+        this.focusRowIndex(this.store.total() - 1);
+        break;
+      default:
+        return; // not a nav key — let it through (Enter/Space/copy land in a later slice)
+    }
+    event.preventDefault();
+  }
+
+  private currentColumnId(): string {
+    return this.focusCell?.columnId ?? this.pendingFocus?.columnId ?? this.columns[0]?.id ?? '';
+  }
+
+  /** The focused row's current absolute index, the pending target, or -1 when there is no focus. */
+  private currentRowIndex(): number {
+    if (this.focusCell) {
+      const row = this.store.rows().find((r) => r.key === this.focusCell?.rowKey);
+      if (row) {
+        return row.index;
+      }
+    }
+    return this.pendingFocus?.index ?? -1;
+  }
+
+  private firstLoadedIndex(): number {
+    let min = -1;
+    for (const row of this.store.rows()) {
+      if (min < 0 || row.index < min) {
+        min = row.index;
+      }
+    }
+    return min < 0 ? 0 : min;
+  }
+
+  private moveFocusByRows(delta: number): void {
+    if (this.store.total() === 0) {
+      return;
+    }
+    const base = this.currentRowIndex();
+    const target = base < 0 ? this.firstLoadedIndex() : base + delta;
+    this.focusRowIndex(target);
+  }
+
+  private moveFocusByColumns(delta: number): void {
+    if (this.columns.length === 0) {
+      return;
+    }
+    const from = this.columnIndexById.get(this.currentColumnId()) ?? 0;
+    const targetCol = this.columns[Math.max(0, Math.min(from + delta, this.columns.length - 1))]?.id;
+    if (targetCol === undefined) {
+      return;
+    }
+    if (this.focusCell) {
+      this.setFocusCell({ rowKey: this.focusCell.rowKey, columnId: targetCol }, { scroll: true });
+    } else if (this.pendingFocus) {
+      this.pendingFocus = {
+        ...this.pendingFocus,
+        columnId: targetCol,
+        generation: (this.focusGeneration += 1),
+      };
+      this.scrollColumnIntoView(targetCol);
+    } else {
+      this.focusRowIndex(this.firstLoadedIndex(), targetCol);
+    }
+  }
+
+  /** Focus the cell at an absolute row index; if that row is not loaded, scroll toward it and resolve in render(). */
+  private focusRowIndex(index: number, columnId: string = this.currentColumnId()): void {
+    const total = this.store.total();
+    if (total === 0 || columnId === '') {
+      return;
+    }
+    const clamped = Math.max(0, Math.min(index, total - 1));
+    const row = this.store.rows().find((r) => r.index === clamped);
+    if (row) {
+      this.setFocusCell({ rowKey: row.key, columnId }, { scroll: true });
+      return;
+    }
+    // Target row not in the loaded window: record the target (generation supersedes stale ones), scroll
+    // toward it, and let render() resolve the key once the server delivers that window.
+    this.pendingFocus = { index: clamped, columnId, generation: (this.focusGeneration += 1) };
+    this.focusCell = undefined;
+    this.root.removeAttribute('aria-activedescendant');
+    this.applyFocusRing();
+    this.scrollRowIndexIntoView(clamped);
+    this.scrollColumnIntoView(columnId);
+  }
+
+  private setFocusCell(cell: { rowKey: string; columnId: string }, opts: { scroll: boolean }): void {
+    this.pendingFocus = undefined;
+    this.focusCell = cell;
+    this.applyFocusRing();
+    if (opts.scroll) {
+      const row = this.store.rows().find((r) => r.key === cell.rowKey);
+      if (row) {
+        this.scrollRowIndexIntoView(row.index);
+      }
+      this.scrollColumnIntoView(cell.columnId);
+    }
+    // Movement is announced by the aria-activedescendant change; the live region is reserved for
+    // streaming value updates to a stationary focus (avoids double announcements).
+  }
+
+  /** Resolve a pending (scrolled-to) focus once its row has loaded; superseded generations are ignored. */
+  private resolvePendingFocus(): void {
+    const pending = this.pendingFocus;
+    if (!pending || pending.generation !== this.focusGeneration) {
+      return;
+    }
+    const total = this.store.total();
+    if (total === 0) {
+      this.pendingFocus = undefined;
+      return;
+    }
+    const clamped = Math.max(0, Math.min(pending.index, total - 1));
+    const row = this.store.rows().find((r) => r.index === clamped);
+    if (row) {
+      this.pendingFocus = undefined;
+      this.focusCell = { rowKey: row.key, columnId: pending.columnId };
+    }
+  }
+
+  /** Re-derive the focus ring + aria-activedescendant from focusCell against the currently bound rows. */
+  private applyFocusRing(): void {
+    for (const entry of this.bound.values()) {
+      for (const cell of entry.cells) {
+        cell.classList.remove('sc-focus');
+      }
+    }
+    // If the focused column was hidden, fall back to the first column (keeping the row).
+    if (this.focusCell && !this.columnIndexById.has(this.focusCell.columnId)) {
+      const first = this.columns[0]?.id;
+      this.focusCell = first ? { rowKey: this.focusCell.rowKey, columnId: first } : undefined;
+    }
+    if (!this.focusCell) {
+      this.root.removeAttribute('aria-activedescendant');
+      return;
+    }
+    const entry = this.bound.get(this.focusCell.rowKey);
+    const index = this.columnIndexById.get(this.focusCell.columnId);
+    const cell = entry && index !== undefined ? entry.cells[index] : undefined;
+    if (cell) {
+      cell.classList.add('sc-focus');
+      this.root.setAttribute('aria-activedescendant', cell.id);
+    } else {
+      // The focused row is not currently loaded (scrolled out / pending) — keep the virtual focus but
+      // point at no DOM cell until it binds again.
+      this.root.removeAttribute('aria-activedescendant');
+    }
+  }
+
+  private scrollRowIndexIntoView(index: number): void {
+    const top = index * this.rowHeight;
+    const bottom = top + this.rowHeight;
+    const viewTop = this.body.scrollTop;
+    const viewBottom = viewTop + this.body.clientHeight;
+    if (top < viewTop) {
+      this.body.scrollTop = top;
+    } else if (bottom > viewBottom) {
+      this.body.scrollTop = bottom - this.body.clientHeight;
+    }
+  }
+
+  /** Horizontal scroll only matters in pinned mode (fixed-width content overflows the body). */
+  private scrollColumnIntoView(columnId: string): void {
+    if (!this.pinned) {
+      return;
+    }
+    const index = this.columnIndexById.get(columnId);
+    if (index === undefined) {
+      return;
+    }
+    let left = 0;
+    for (let i = 0; i < index; i += 1) {
+      const column = this.columns[i];
+      if (column) {
+        left += this.effectiveWidth(column);
+      }
+    }
+    const target = this.columns[index];
+    const right = left + (target ? this.effectiveWidth(target) : 0);
+    const viewLeft = this.body.scrollLeft;
+    const viewRight = viewLeft + this.body.clientWidth;
+    if (left < viewLeft) {
+      this.body.scrollLeft = left;
+    } else if (right > viewRight) {
+      this.body.scrollLeft = right - this.body.clientWidth;
+    }
+  }
+
+  private announce(text: string): void {
+    if (this.liveRegionEl) {
+      this.liveRegionEl.textContent = text;
     }
   }
 
@@ -1594,9 +1875,9 @@ export class SolisGrid {
         // Clear the key so a pooled (hidden) row no longer matches a `[data-key=…]` lookup — otherwise a
         // departed/collapsed row keeps matching by key (it's just display:none) until the slot is reused.
         delete entry.el.dataset['key'];
-        // Drop any quick-search marks so a pooled row carries no stale highlight (derived-state invariant).
+        // Drop quick-search + focus marks so a pooled row carries no stale class (derived-state invariant).
         for (const cell of entry.cells) {
-          cell.classList.remove('sc-qs-match', 'sc-qs-current');
+          cell.classList.remove('sc-qs-match', 'sc-qs-current', 'sc-focus');
         }
         this.pool.push(entry);
         this.bound.delete(key);
@@ -1617,6 +1898,12 @@ export class SolisGrid {
     // the per-render scan entirely when the bar is open but empty (the idle case) — nothing to highlight.
     if (this.quickSearchOpen && this.quickSearchQuery.trim() !== '') {
       this.reconcileQuickMatches({ scroll: false });
+    }
+    if (this.keyboardNav) {
+      this.root.setAttribute('aria-rowcount', String(total));
+      this.root.setAttribute('aria-colcount', String(this.columns.length));
+      this.resolvePendingFocus(); // a scrolled-to target row may have just loaded
+      this.applyFocusRing(); // re-derive the focus ring + aria-activedescendant after the rebind
     }
     // The row count may have grown/shrunk (seed, expand/collapse); re-emit the viewport so the server
     // window covers the panel's visible capacity rather than staying clamped to the first-paint count.
@@ -1672,6 +1959,9 @@ export class SolisGrid {
     entry.el.style.display = 'flex';
     entry.el.style.transform = `translateY(${String(row.index * this.rowHeight)}px)`;
     entry.el.dataset['key'] = row.key;
+    if (this.keyboardNav) {
+      entry.el.setAttribute('aria-rowindex', String(row.index + 1)); // 1-based virtual position (a11y)
+    }
     entry.rendered = {};
     const states = this.cellStates.get(row.key);
     const tree = this.hierarchical ? treeMeta(row) : undefined;
@@ -1684,10 +1974,14 @@ export class SolisGrid {
         } else {
           cell.textContent = formatCell(value);
         }
-        // A pooled cell may carry a stale flash/edit/quick-match state from its previous key — clear on
-        // rebind, then re-apply this row's keyed pending/rejected state (it follows the data, not the
-        // element). Quick-match classes are re-derived by the post-render reconcile, not here.
-        cell.classList.remove('sc-flash-up', 'sc-flash-down', 'sc-qs-match', 'sc-qs-current');
+        // A pooled cell may carry a stale flash/edit/quick-match/focus state from its previous key —
+        // clear on rebind, then re-apply this row's keyed pending/rejected state (it follows the data,
+        // not the element). Quick-match + focus classes are re-derived by the post-render reconcile.
+        cell.classList.remove('sc-flash-up', 'sc-flash-down', 'sc-qs-match', 'sc-qs-current', 'sc-focus');
+        if (this.keyboardNav) {
+          cell.id = `${this.gridId}-${row.key}-${column.id}`; // stable id for aria-activedescendant
+          cell.setAttribute('aria-colindex', String(i + 1));
+        }
         this.flashed.delete(cell);
         this.applyCellState(cell, states?.get(column.id));
       }
@@ -1702,6 +1996,9 @@ export class SolisGrid {
 
   private updateRow(entry: BoundRow, row: PanelRow): void {
     entry.el.style.transform = `translateY(${String(row.index * this.rowHeight)}px)`;
+    if (this.keyboardNav) {
+      entry.el.setAttribute('aria-rowindex', String(row.index + 1)); // a re-sort changes the row's index
+    }
     // Tree expander column: re-paint when the value OR the depth/hasChildren meta changes (a re-parent
     // or a leaf gaining children arrives as a field patch, not a column change), preserving the caret.
     const tree = this.hierarchical ? treeMeta(row) : undefined;
@@ -1745,6 +2042,15 @@ export class SolisGrid {
         this.cancelEdit();
       }
       cell.textContent = formatCell(next);
+      if (
+        this.keyboardNav &&
+        this.focusCell?.rowKey === row.key &&
+        this.focusCell.columnId === column.id
+      ) {
+        // Announce a streaming change to the *focused* cell (Q5): aria-activedescendant covers movement,
+        // this covers the value updating under a stationary focus.
+        this.announce(`${column.title}: ${formatCell(next)}`);
+      }
       if (this.cellStates.get(row.key)?.get(column.id)?.kind === 'rejected') {
         this.setCellState(row.key, column.id, null); // a DELTA clears a prior rejected mark
       }
