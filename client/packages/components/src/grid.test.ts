@@ -1307,3 +1307,156 @@ describe('SolisGrid search box', () => {
     container.remove();
   });
 });
+
+describe('SolisGrid quick search (loaded rows)', () => {
+  interface QRow {
+    key: string;
+    index: number;
+    fields: Record<string, string>;
+  }
+  function controllable(initial: QRow[]) {
+    let rows = initial;
+    const subs = new Set<() => void>();
+    const source: GridRowSource = {
+      rows: () => rows,
+      total: () => rows.length,
+      onChange: (cb) => {
+        subs.add(cb);
+        return () => subs.delete(cb);
+      },
+    };
+    return {
+      source,
+      setRows(next: QRow[]) {
+        rows = next;
+        subs.forEach((cb) => {
+          cb();
+        });
+      },
+    };
+  }
+  // Rows where the query 'aa' matches exactly two SYMBOL cells (rows A then C), for deterministic nav.
+  const ROWS: QRow[] = [
+    { key: 'A', index: 0, fields: { symbol: 'AAA', name: 'one' } },
+    { key: 'B', index: 1, fields: { symbol: 'BBB', name: 'two' } },
+    { key: 'C', index: 2, fields: { symbol: 'AAC', name: 'three' } },
+  ];
+  function mount(rows: QRow[] = ROWS) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ctl = controllable(rows);
+    const grid = new SolisGrid(container, ctl.source, {
+      columns: [
+        { id: 'symbol', title: 'Symbol' },
+        { id: 'name', title: 'Name' },
+      ],
+      quickSearch: true,
+    });
+    return { container, grid, ctl };
+  }
+  const type = (container: HTMLElement, value: string): void => {
+    const input = container.querySelector<HTMLInputElement>('.sc-quick-input');
+    if (input) {
+      input.value = value;
+      input.dispatchEvent(new Event('input'));
+    }
+  };
+  const count = (container: HTMLElement): string =>
+    container.querySelector('.sc-quick-count')?.textContent ?? '';
+  const click = (container: HTMLElement, label: string): void =>
+    container.querySelector<HTMLButtonElement>(`.sc-quick-btn[aria-label="${label}"]`)?.click();
+
+  it('renders a collapsed toolbar only when enabled', () => {
+    const off = document.createElement('div');
+    new SolisGrid(off, mount().ctl.source, { columns: [{ id: 'symbol', title: 'S' }] });
+    expect(off.querySelector('.sc-quick')).toBeNull();
+    const { container, grid } = mount();
+    expect(container.querySelector('.sc-quick-trigger')).not.toBeNull();
+    expect(container.querySelector('.sc-quick-input')).toBeNull(); // collapsed until opened
+    grid.destroy();
+    container.remove();
+  });
+
+  it('opens via the trigger and highlights matching cells in loaded rows', () => {
+    const { container, grid } = mount();
+    container.querySelector<HTMLButtonElement>('.sc-quick-trigger')?.click();
+    expect(container.querySelector('.sc-quick-input')).not.toBeNull();
+    type(container, 'aa');
+    expect(container.querySelectorAll('.sc-cell.sc-qs-match')).toHaveLength(2);
+    expect(count(container)).toBe('2 in loaded rows'); // no current selected yet
+    grid.destroy();
+    container.remove();
+  });
+
+  it('next/prev navigate matches with wraparound and a current marker', () => {
+    const { container, grid } = mount();
+    grid.openQuickSearch();
+    type(container, 'aa');
+    click(container, 'Next match'); // → first match (row A)
+    expect(container.querySelectorAll('.sc-cell.sc-qs-current')).toHaveLength(1);
+    expect(count(container)).toBe('1 / 2 in loaded rows');
+    const current1 = container.querySelector('.sc-row[data-key="A"] .sc-qs-current');
+    expect(current1).not.toBeNull();
+    click(container, 'Next match'); // → second match (row C)
+    expect(count(container)).toBe('2 / 2 in loaded rows');
+    click(container, 'Next match'); // wraps → first again
+    expect(count(container)).toBe('1 / 2 in loaded rows');
+    click(container, 'Previous match'); // wraps back → last
+    expect(count(container)).toBe('2 / 2 in loaded rows');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('an empty query matches nothing; no matches disables nav and labels "loaded rows"', () => {
+    const { container, grid } = mount();
+    grid.openQuickSearch();
+    type(container, '');
+    expect(container.querySelectorAll('.sc-qs-match')).toHaveLength(0);
+    expect(count(container)).toBe('');
+    type(container, 'zzz');
+    expect(container.querySelectorAll('.sc-qs-match')).toHaveLength(0);
+    expect(count(container)).toBe('No matches in loaded rows');
+    const next = container.querySelector<HTMLButtonElement>('.sc-quick-btn[aria-label="Next match"]');
+    expect(next?.disabled).toBe(true);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('re-derives matches when loaded rows change, without auto-scrolling (passive delta)', () => {
+    const { container, grid, ctl } = mount();
+    grid.openQuickSearch();
+    type(container, 'aa');
+    expect(container.querySelectorAll('.sc-cell.sc-qs-match')).toHaveLength(2);
+    // A delta drops one matching row + adds a non-matching one: the highlight set re-derives.
+    ctl.setRows([
+      { key: 'A', index: 0, fields: { symbol: 'AAA', name: 'one' } },
+      { key: 'D', index: 1, fields: { symbol: 'BBB', name: 'four' } },
+    ]);
+    expect(container.querySelectorAll('.sc-cell.sc-qs-match')).toHaveLength(1);
+    expect(count(container)).toBe('1 in loaded rows');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('closing clears highlights and collapses the toolbar', () => {
+    const { container, grid } = mount();
+    grid.openQuickSearch();
+    type(container, 'aa');
+    expect(container.querySelectorAll('.sc-qs-match').length).toBeGreaterThan(0);
+    grid.closeQuickSearch();
+    expect(container.querySelectorAll('.sc-qs-match')).toHaveLength(0);
+    expect(container.querySelector('.sc-quick-input')).toBeNull();
+    expect(container.querySelector('.sc-quick-trigger')).not.toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('Cmd/Ctrl+F opens quick search when the grid is focused', () => {
+    const { container, grid } = mount();
+    const root = container.querySelector<HTMLElement>('.sc-grid');
+    root?.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }));
+    expect(container.querySelector('.sc-quick-input')).not.toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+});

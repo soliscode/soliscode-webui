@@ -403,6 +403,9 @@ export function mountTableView(
       onFilterChange: userFilterEnabled ? onColumnFilter : undefined,
       searchable: searchEnabled,
       onSearchChange: searchEnabled ? onSearch : undefined,
+      // Client-only find-in-loaded-rows (tables.md T9), available on every table grid (incl. trees);
+      // independent of the server-side `search`, purely local, never persisted.
+      quickSearch: true,
       onCellEdit: editing ? handleEdit : undefined,
       onViewport: (first, last) => {
         channel.setViewport(first, last);
