@@ -143,4 +143,20 @@ describe('SettingsService — persistence', () => {
     await expect(acc.set('flash.ms', 7, 'view')).rejects.toThrow('ws down');
     expect(acc.get('flash.ms')).toBe(400); // rolled back to default
   });
+
+  it('rolls back a reset (restoring the prior value) when the store rejects the removal', async () => {
+    let failRemove = false;
+    const store: SettingsStore = {
+      load: () => Promise.resolve([]),
+      save: () => Promise.resolve(),
+      remove: () => (failRemove ? Promise.reject(new Error('ws down')) : Promise.resolve()),
+    };
+    const svc = new SettingsService({ store });
+    svc.register(DECL);
+    const acc = svc.accessor(FULL_CTX);
+    await acc.set('flash.ms', 500, 'view');
+    failRemove = true;
+    await expect(acc.reset('flash.ms', 'view')).rejects.toThrow('ws down');
+    expect(acc.get('flash.ms')).toBe(500); // prior value restored
+  });
 });
