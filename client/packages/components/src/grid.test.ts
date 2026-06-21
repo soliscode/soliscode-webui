@@ -1460,3 +1460,134 @@ describe('SolisGrid quick search (loaded rows)', () => {
     container.remove();
   });
 });
+
+describe('SolisGrid keyboard navigation (T23)', () => {
+  interface KRow {
+    key: string;
+    index: number;
+    fields: Record<string, string>;
+  }
+  function controllable(initial: KRow[]) {
+    let rows = initial;
+    const subs = new Set<() => void>();
+    const source: GridRowSource = {
+      rows: () => rows,
+      total: () => rows.length,
+      onChange: (cb) => {
+        subs.add(cb);
+        return () => subs.delete(cb);
+      },
+    };
+    return {
+      source,
+      setRows(next: KRow[]) {
+        rows = next;
+        subs.forEach((cb) => {
+          cb();
+        });
+      },
+    };
+  }
+  const ROWS: KRow[] = [
+    { key: 'A', index: 0, fields: { symbol: 'AAA', name: 'one' } },
+    { key: 'B', index: 1, fields: { symbol: 'BBB', name: 'two' } },
+    { key: 'C', index: 2, fields: { symbol: 'CCC', name: 'three' } },
+  ];
+  function mount(rows: KRow[] = ROWS) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ctl = controllable(rows);
+    const grid = new SolisGrid(container, ctl.source, {
+      columns: [
+        { id: 'symbol', title: 'Symbol' },
+        { id: 'name', title: 'Name' },
+      ],
+      keyboardNavigation: true,
+    });
+    return { container, grid, ctl };
+  }
+  const root = (c: HTMLElement): HTMLElement | null => c.querySelector('.sc-grid');
+  const key = (c: HTMLElement, k: string, opts: KeyboardEventInit = {}): void => {
+    root(c)?.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...opts }));
+  };
+  const focused = (c: HTMLElement): string | undefined =>
+    c.querySelector<HTMLElement>('.sc-cell.sc-focus')?.id;
+
+  it('sets up grid a11y attributes (rowcount/colcount, per-row rowindex, per-cell colindex + id)', () => {
+    const { container, grid } = mount();
+    const r = root(container);
+    expect(r?.getAttribute('tabindex')).toBe('0');
+    expect(r?.getAttribute('aria-rowcount')).toBe('3');
+    expect(r?.getAttribute('aria-colcount')).toBe('2');
+    expect(container.querySelector('.sc-row[data-key="A"]')?.getAttribute('aria-rowindex')).toBe('1');
+    const cellA = container.querySelector<HTMLElement>('.sc-row[data-key="A"] [data-col="symbol"]');
+    expect(cellA?.getAttribute('aria-colindex')).toBe('1');
+    expect(cellA?.id).toBeTruthy();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('Arrow keys initialize then move the focused cell (one at a time) + aria-activedescendant tracks it', () => {
+    const { container, grid } = mount();
+    key(container, 'ArrowDown'); // initialize → row A / symbol
+    expect(container.querySelector('.sc-row[data-key="A"] [data-col="symbol"].sc-focus')).not.toBeNull();
+    expect(root(container)?.getAttribute('aria-activedescendant')).toBe(focused(container));
+    key(container, 'ArrowDown'); // → row B
+    expect(container.querySelector('.sc-row[data-key="B"] [data-col="symbol"].sc-focus')).not.toBeNull();
+    key(container, 'ArrowRight'); // → column name
+    expect(container.querySelector('.sc-row[data-key="B"] [data-col="name"].sc-focus')).not.toBeNull();
+    expect(container.querySelectorAll('.sc-cell.sc-focus')).toHaveLength(1);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('Home/End focus the first/last loaded row', () => {
+    const { container, grid } = mount();
+    key(container, 'End');
+    expect(container.querySelector('.sc-row[data-key="C"] .sc-focus')).not.toBeNull();
+    key(container, 'Home');
+    expect(container.querySelector('.sc-row[data-key="A"] .sc-focus')).not.toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('focus follows its row by key across a re-sort, updating aria-rowindex', () => {
+    const { container, grid, ctl } = mount();
+    key(container, 'ArrowDown');
+    key(container, 'ArrowDown'); // focus row B (index 1)
+    expect(container.querySelector('.sc-row[data-key="B"] .sc-focus')).not.toBeNull();
+    ctl.setRows([
+      { key: 'B', index: 0, fields: { symbol: 'BBB', name: 'two' } },
+      { key: 'A', index: 1, fields: { symbol: 'AAA', name: 'one' } },
+      { key: 'C', index: 2, fields: { symbol: 'CCC', name: 'three' } },
+    ]);
+    const rowB = container.querySelector('.sc-row[data-key="B"]');
+    expect(rowB?.querySelector('.sc-focus')).not.toBeNull(); // focus stayed on B
+    expect(rowB?.getAttribute('aria-rowindex')).toBe('1'); // B is now the first row
+    grid.destroy();
+    container.remove();
+  });
+
+  it('a cell mousedown sets the focused cell', () => {
+    const { container, grid } = mount();
+    container
+      .querySelector('.sc-row[data-key="C"] [data-col="name"]')
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(container.querySelector('.sc-row[data-key="C"] [data-col="name"].sc-focus')).not.toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('announces a streaming value change to the focused cell via the live region', () => {
+    const { container, grid, ctl } = mount();
+    key(container, 'ArrowDown'); // focus A / symbol
+    ctl.setRows([
+      { key: 'A', index: 0, fields: { symbol: 'ZZZ', name: 'one' } }, // focused cell value changed
+      { key: 'B', index: 1, fields: { symbol: 'BBB', name: 'two' } },
+      { key: 'C', index: 2, fields: { symbol: 'CCC', name: 'three' } },
+    ]);
+    expect(container.querySelector('.sc-grid-live')?.textContent).toContain('ZZZ');
+    grid.destroy();
+    container.remove();
+  });
+});

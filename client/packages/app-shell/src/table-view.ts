@@ -406,6 +406,8 @@ export function mountTableView(
       // Client-only find-in-loaded-rows (tables.md T9), available on every table grid (incl. trees);
       // independent of the server-side `search`, purely local, never persisted.
       quickSearch: true,
+      // Keyboard navigation + a single focused cell (tables.md T23); row selection layers on later.
+      keyboardNavigation: true,
       onCellEdit: editing ? handleEdit : undefined,
       onViewport: (first, last) => {
         channel.setViewport(first, last);
