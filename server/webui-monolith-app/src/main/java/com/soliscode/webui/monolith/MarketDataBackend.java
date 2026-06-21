@@ -60,8 +60,6 @@ public final class MarketDataBackend {
 
     private static final String SOURCE_ID = TABLE_REF + "-sim";
     private static final String UI_SERVER_ID = "monolith-ui";
-    /** The bundled dev-harness application id (doc 07); its commands compile into the command catalog. */
-    private static final String APP_ID = "dev-harness";
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataBackend.class);
 
@@ -190,13 +188,13 @@ public final class MarketDataBackend {
         return commandService;
     }
 
-    /** Compile the command catalog from the active metadata, or empty if metadata is not yet published. */
+    /** Compile the command catalog from the active (profile-selected) metadata, or empty if none yet. */
     private static CommandCatalog commandCatalog() {
         final MetadataService metadata = MetadataService.instance();
         if (metadata == null) {
             return CommandCatalog.EMPTY;
         }
-        return metadata.active(APP_ID).map(CommandCatalog::compile).orElse(CommandCatalog.EMPTY);
+        return metadata.active(metadata.activeAppId()).map(CommandCatalog::compile).orElse(CommandCatalog.EMPTY);
     }
 
     /** The running backend, or null before startup (used by container-instantiated endpoints). */

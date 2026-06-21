@@ -1,5 +1,12 @@
 import { expect, test } from '@playwright/test';
 
+// Always reset the server's active metadata to the baseline AFTER this test (success OR failure), so a
+// shared-server suite never inherits v2 (which omits the baseline's pinned `symbol` that the pin/column
+// specs assert). The in-test start reset only guards this test against a prior run.
+test.afterEach(async ({ request }) => {
+  await request.post('http://localhost:8080/dev/metadata/reset');
+});
+
 // M3 task 14 acceptance: publishing a new view appears in a running client's menu WITHOUT a reload.
 // The server pushes METADATA_UPDATE; the app shell re-fetches + re-renders the menu/catalog live.
 test('adopts a published metadata change live — a new view appears without reload', async ({
@@ -41,4 +48,5 @@ test('adopts a published metadata change live — a new view appears without rel
   // And it works: opening the newly-adopted view renders a live grid.
   await page.locator('[data-view="view.top-movers"]').first().click();
   await expect(page.locator('.sc-grid')).toBeVisible({ timeout: 10_000 });
+  // The baseline reset for later specs happens in afterEach (so it runs even if this test fails above).
 });

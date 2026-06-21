@@ -285,7 +285,10 @@ public final class SwpEndpoint {
     private void onMetadataGet(final SwpFrame frame) {
         final MetadataGet get = frame.payload() instanceof final MetadataGet g
                 ? g : MetadataGet.getDefaultInstance();
-        final String appId = get.getAppId().isBlank() ? clientApp : get.getAppId();
+        // A blank appId means "this server's app" → the active (bundled) definition, NOT the HELLO client
+        // label: the monolith is single-active-app, and the active app is profile-selected (e.g. demo).
+        final String active = metadata == null ? clientApp : metadata.activeAppId();
+        final String appId = get.getAppId().isBlank() ? active : get.getAppId();
         final Metadata.Builder reply = Metadata.newBuilder().setAppId(appId);
         final Optional<AppDefinition> definition =
                 metadata == null ? Optional.empty() : metadata.active(appId);

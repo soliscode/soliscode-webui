@@ -36,6 +36,40 @@ importers:
         specifier: ^8.61.0
         version: 8.61.0(eslint@9.39.4(jiti@2.7.0))(typescript@5.9.3)
 
+  client/apps/demo:
+    dependencies:
+      '@soliscode/app-shell':
+        specifier: workspace:*
+        version: link:../../packages/app-shell
+      '@soliscode/connection':
+        specifier: workspace:*
+        version: link:../../packages/connection
+      dockview:
+        specifier: ^6.6.1
+        version: 6.6.1(react@19.2.7)
+      react:
+        specifier: ^19.2.7
+        version: 19.2.7
+      react-dom:
+        specifier: ^19.2.7
+        version: 19.2.7(react@19.2.7)
+    devDependencies:
+      '@types/node':
+        specifier: ^25.9.3
+        version: 25.9.3
+      '@types/react':
+        specifier: ^19.2.17
+        version: 19.2.17
+      '@types/react-dom':
+        specifier: ^19.2.3
+        version: 19.2.3(@types/react@19.2.17)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^7.3.0
+        version: 7.3.5(@types/node@25.9.3)(jiti@2.7.0)(yaml@2.9.0)
+
   client/apps/dev-harness:
     dependencies:
       '@soliscode/app-shell':

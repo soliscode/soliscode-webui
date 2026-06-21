@@ -286,6 +286,29 @@ describe('AppShell', () => {
     });
   });
 
+  it('opens defaultViews on a fresh session (no saved workspace)', async () => {
+    const { client, subscribeSpecs } = makeConnection(); // no savedDocument ⇒ load resolves undefined
+    render(
+      <AppShell model={interpret(METADATA)} connection={client} defaultViews={['view.prices']} />
+    );
+    // The prices view opens automatically (no click) once the load settles with no saved workspace.
+    await waitFor(() => {
+      expect(subscribeSpecs.some((s) => s.tableRef === 'prices')).toBe(true);
+    });
+  });
+
+  it('does NOT open defaultViews when a saved workspace exists (restore path wins)', async () => {
+    const { client, loadCount, subscribeSpecs } = makeConnection('{"version":1,"layout":{},"viewState":{}}');
+    render(
+      <AppShell model={interpret(METADATA)} connection={client} defaultViews={['view.prices']} />
+    );
+    await waitFor(() => {
+      expect(loadCount()).toBe(1); // the load settled with a present document
+    });
+    await flushMicrotasks();
+    expect(subscribeSpecs.some((s) => s.tableRef === 'prices')).toBe(false); // defaults NOT seeded
+  });
+
   it('adopts a metadata update live: a newly-published view appears in the menu without reload', async () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);

@@ -9,6 +9,7 @@ import {
   LayoutHost,
   type LayoutController,
   type MountForContent,
+  type OpenPanelSpec,
 } from '@soliscode/layout';
 import {
   createAntdToastNotifier,
@@ -49,6 +50,13 @@ export interface AppShellProps {
   connection: ConnectionClient;
   /** Test seam: override the toast/sound backends. Production uses AntD + Web Audio. */
   notificationBackends?: { notifier: ToastNotifier; player: SoundPlayer };
+  /**
+   * View ids to open on a FRESH session (no saved workspace) — a first-run/default layout. Opened with
+   * autosave suppressed, so a fresh session always starts here until the user changes the layout (which
+   * then persists and restores). A saved workspace (even an intentionally empty one) takes precedence.
+   * Pass a stable array reference. Demo/showcase apps use this; the dev-harness leaves it unset.
+   */
+  defaultViews?: string[];
 }
 
 /** Mounts a view's content into its panel container by panel type; returns the panel disposer. */
@@ -106,6 +114,7 @@ export function AppShell({
   model: initialModel,
   connection,
   notificationBackends,
+  defaultViews,
 }: AppShellProps): ReactElement {
   // The interpreted model is state, not just a prop: the shell adopts metadata changes live (doc 05)
   // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
@@ -257,13 +266,18 @@ export function AppShell({
   );
 
   const openWith = useCallback(
-    (controller: LayoutController, viewId: string): void => {
+    (
+      controller: LayoutController,
+      viewId: string,
+      position?: OpenPanelSpec['position']
+    ): void => {
       if (viewId === NOTIFICATIONS_VIEW_ID) {
         controller.openPanel({
           id: viewId,
           title: 'Notifications',
           contentId: viewId,
           mount: mountNotifications,
+          position,
         });
         return;
       }
@@ -275,6 +289,7 @@ export function AppShell({
         id: viewId,
         title: view.title,
         contentId: viewId,
+        position,
         mount: (container) =>
           mountView(
             container,
@@ -336,7 +351,33 @@ export function AppShell({
         (entry) => {
           // The load has settled: autosave may proceed from here (suppressed during restore below).
           loadSettledRef.current = true;
-          if (disposedRef.current || !entry || !entry.document || !controller.isEmpty()) {
+          if (disposedRef.current || !controller.isEmpty()) {
+            return; // disposed, or the user already opened something during the load window
+          }
+          if (!entry || !entry.document) {
+            // No saved workspace → open the app's default views (first-run layout). Suppress autosave
+            // during the opens so a fresh session always starts from defaults until the user changes the
+            // layout (which then persists). A present-but-empty saved layout is honoured by the restore
+            // path below, so an intentional empty workspace is never re-seeded with defaults. The first
+            // view anchors the layout; the rest TILE around it (right, then below) so the demo lands on
+            // several views at once rather than a stack of tabs.
+            if (defaultViews && defaultViews.length > 0) {
+              restoringRef.current = true;
+              try {
+                const [anchor, ...rest] = defaultViews;
+                if (anchor !== undefined) {
+                  openWith(controller, anchor);
+                  rest.forEach((viewId, i) => {
+                    openWith(controller, viewId, {
+                      referencePanelId: anchor,
+                      direction: i === 0 ? 'right' : 'below',
+                    });
+                  });
+                }
+              } finally {
+                restoringRef.current = false;
+              }
+            }
             return;
           }
           const parsed = parseWorkspace(entry.document);
@@ -365,7 +406,7 @@ export function AppShell({
         }
       );
     },
-    [openWith, connection, resolveMount, scheduleSave]
+    [openWith, connection, resolveMount, scheduleSave, defaultViews]
   );
 
   // Tear down on unmount (e.g. logout): mark disposed (so a late load() bails), clear the autosave

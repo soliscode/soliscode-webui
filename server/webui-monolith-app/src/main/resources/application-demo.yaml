@@ -1,0 +1,9 @@
+# Demo profile: serves the curated showcase Application Definition instead of the dev-harness one.
+# Activate ALONGSIDE dev (which enables accept-all auth + the simulator data plane), e.g.:
+#   java -jar webui-monolith-app.jar --spring.profiles.active=dev,demo
+# Only the bundled metadata changes; the simulator data sources (prices, tree) are reused. The
+# dev metadata republish/reset endpoints are disabled under this profile (DevMetadataController is
+# @Profile("dev & !demo")) so they cannot swap the demo app back to dev-harness.
+webui:
+  metadata:
+    bundled: /metadata/demo.json
