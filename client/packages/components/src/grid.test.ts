@@ -1591,3 +1591,179 @@ describe('SolisGrid keyboard navigation (T23)', () => {
     container.remove();
   });
 });
+
+describe('SolisGrid selection + clipboard (T20)', () => {
+  interface SRow {
+    key: string;
+    index: number;
+    fields: Record<string, string>;
+  }
+  function controllable(initial: SRow[]) {
+    let rows = initial;
+    const subs = new Set<() => void>();
+    const source: GridRowSource = {
+      rows: () => rows,
+      total: () => rows.length,
+      onChange: (cb) => {
+        subs.add(cb);
+        return () => subs.delete(cb);
+      },
+    };
+    return {
+      source,
+      setRows(next: SRow[]) {
+        rows = next;
+        subs.forEach((cb) => {
+          cb();
+        });
+      },
+    };
+  }
+  const ROWS: SRow[] = [
+    { key: 'A', index: 0, fields: { symbol: 'AAA', name: 'one' } },
+    { key: 'B', index: 1, fields: { symbol: 'BBB', name: 'two' } },
+    { key: 'C', index: 2, fields: { symbol: 'CCC', name: 'three' } },
+  ];
+  function mount(rows: SRow[] = ROWS) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ctl = controllable(rows);
+    const grid = new SolisGrid(container, ctl.source, {
+      columns: [
+        { id: 'symbol', title: 'Symbol' },
+        { id: 'name', title: 'Name' },
+      ],
+      keyboardNavigation: true,
+      selectionMode: 'multiple',
+    });
+    return { container, grid, ctl };
+  }
+  const root = (c: HTMLElement): HTMLElement | null => c.querySelector('.sc-grid');
+  const md = (c: HTMLElement, key: string, opts: MouseEventInit = {}): void => {
+    c.querySelector(`.sc-row[data-key="${key}"] [data-col="symbol"]`)?.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, ...opts })
+    );
+  };
+  const kd = (c: HTMLElement, k: string, opts: KeyboardEventInit = {}): void => {
+    root(c)?.dispatchEvent(new KeyboardEvent('keydown', { key: k, bubbles: true, ...opts }));
+  };
+  const selected = (c: HTMLElement): string[] =>
+    [...c.querySelectorAll('.sc-row.sc-selected')]
+      .map((r) => r.getAttribute('data-key') ?? '')
+      .sort();
+
+  it('marks the root aria-multiselectable', () => {
+    const { container, grid } = mount();
+    expect(root(container)?.getAttribute('aria-multiselectable')).toBe('true');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('click selects a single row (+ aria-selected); clicking another moves the selection', () => {
+    const { container, grid } = mount();
+    md(container, 'A');
+    expect(selected(container)).toEqual(['A']);
+    expect(container.querySelector('.sc-row[data-key="A"]')?.getAttribute('aria-selected')).toBe('true');
+    md(container, 'C');
+    expect(selected(container)).toEqual(['C']);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('Ctrl/Cmd-click toggles rows into a multi-selection', () => {
+    const { container, grid } = mount();
+    md(container, 'A');
+    md(container, 'C', { ctrlKey: true });
+    expect(selected(container)).toEqual(['A', 'C']);
+    md(container, 'A', { ctrlKey: true }); // toggle A off
+    expect(selected(container)).toEqual(['C']);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('Shift-click selects the inclusive range from the anchor', () => {
+    const { container, grid } = mount();
+    md(container, 'A');
+    md(container, 'C', { shiftKey: true });
+    expect(selected(container)).toEqual(['A', 'B', 'C']);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('Space selects the focused row; Ctrl/Cmd+Space toggles', () => {
+    const { container, grid } = mount();
+    kd(container, 'ArrowDown'); // focus row A
+    kd(container, ' ');
+    expect(selected(container)).toEqual(['A']);
+    kd(container, 'ArrowDown'); // focus row B
+    kd(container, ' ', { ctrlKey: true });
+    expect(selected(container)).toEqual(['A', 'B']);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('selection survives a re-sort (keyed by rowKey)', () => {
+    const { container, grid, ctl } = mount();
+    md(container, 'B');
+    expect(selected(container)).toEqual(['B']);
+    ctl.setRows([
+      { key: 'B', index: 0, fields: { symbol: 'BBB', name: 'two' } },
+      { key: 'A', index: 1, fields: { symbol: 'AAA', name: 'one' } },
+      { key: 'C', index: 2, fields: { symbol: 'CCC', name: 'three' } },
+    ]);
+    expect(selected(container)).toEqual(['B']); // still selected after the reorder
+    grid.destroy();
+    container.remove();
+  });
+
+  it('mouse selection + copy work with selectionMode alone (no keyboardNavigation)', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ctl = controllable(ROWS);
+    const grid = new SolisGrid(container, ctl.source, {
+      columns: [
+        { id: 'symbol', title: 'Symbol' },
+        { id: 'name', title: 'Name' },
+      ],
+      selectionMode: 'multiple', // NO keyboardNavigation
+    });
+    md(container, 'A');
+    expect(selected(container)).toEqual(['A']);
+    root(container)?.focus();
+    const captured: string[] = [];
+    const ev = Object.assign(new Event('copy', { cancelable: true }), {
+      clipboardData: {
+        setData: (_type: string, value: string): void => {
+          captured.push(value);
+        },
+      },
+    });
+    root(container)?.dispatchEvent(ev);
+    expect(captured[0]).toContain('AAA');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('a copy event writes the selection as TSV (header + selected rows, index order)', () => {
+    const { container, grid } = mount();
+    md(container, 'A');
+    md(container, 'C', { ctrlKey: true });
+    root(container)?.focus();
+    const captured: string[] = [];
+    const ev = Object.assign(new Event('copy', { cancelable: true }), {
+      clipboardData: {
+        setData: (_type: string, value: string): void => {
+          captured.push(value);
+        },
+      },
+    });
+    root(container)?.dispatchEvent(ev);
+    expect(captured).toHaveLength(1);
+    expect(captured[0]).toContain('Symbol\tName'); // header row
+    expect(captured[0]).toContain('AAA');
+    expect(captured[0]).toContain('CCC');
+    expect(captured[0]).not.toContain('BBB'); // B not selected
+    grid.destroy();
+    container.remove();
+  });
+});

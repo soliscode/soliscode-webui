@@ -91,11 +91,19 @@ notification panel — never toast-only (doc 05 error handling).
 `SUBSCRIBE_UPDATE {hierarchyExpand}` — the server re-flattens; the grid treats the result as
 ordinary index-addressed deltas. `expandedKeys` persists in view state.
 
-**Selection and keyboard.** Single/range/multi row selection (click, Shift/Ctrl, drag);
-selection is keyed by `rowKey`, surviving moves. Roving tabindex with one focused cell:
-arrows/PageUp/PageDown/Home/End navigate (scrolling the virtualizer), Enter edits, Space selects,
-Ctrl+C copies selection as TSV, type-ahead jumps within the sort column. Focus is preserved
-across row re-binds by `rowKey`, not element identity.
+**Selection and keyboard.** Single/range/multi row selection (click, Shift-click range, Ctrl/Cmd-click
+toggle); selection is keyed by `rowKey`, surviving moves. One focused ("active") cell uses **virtual
+focus** — the root is the single tab stop and `aria-activedescendant` points at the active cell (true
+roving tabindex is impractical when cells recycle): arrows/PageUp/PageDown/Home/End navigate (scrolling
+the virtualizer; navigating to an unloaded row scrolls toward it and resolves the key once that window
+loads), Enter edits-or-activates, Space/Ctrl-Cmd+Space/Shift+Space select, Ctrl/Cmd+C copies the
+selection as TSV (header + selected rows, via the `copy` event so native copy inside inputs is intact).
+Focus + selection are derived presentation (a composing pseudo-element ring + a row overlay, cleared on
+rebind/recycle, reconciled each render), preserved across re-binds by `rowKey`, not element identity;
+the root carries `aria-rowcount`/`aria-colcount`/`aria-multiselectable` with per-row `aria-rowindex` and
+per-cell `aria-colindex`. **MVP scope:** selection + clipboard are viewport-scoped (only loaded rows; a
+Shift range whose anchor scrolled out resets); type-ahead and drag-select are deferred, and full
+keyboard operability of the header menus is tracked separately.
 
 **Quick search (loaded rows, tables.md T9).** A client-only find toolbar (opened by Cmd/Ctrl+F when
 the grid is focused, or its trigger button) highlights and steps between matches within the *loaded*

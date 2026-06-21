@@ -126,9 +126,17 @@ export interface SolisGridOptions {
    * root becomes the tab stop; arrows / PageUp-Down / Home-End move the active cell (scrolling the
    * virtualizer), with `aria-activedescendant` + `aria-rowindex`/`aria-colindex` for assistive tech.
    * The active cell is tracked by `(rowKey, columnId)` so it survives re-sort/rebind. Row selection +
-   * clipboard layer on top via {@link selectionMode} (a later slice).
+   * clipboard layer on top via {@link selectionMode}.
    */
   keyboardNavigation?: boolean;
+  /**
+   * Row selection (tables.md T20). `'multiple'` enables single click, Ctrl/Cmd-click toggle, Shift-click
+   * range, and the keyboard equivalents (Space / Ctrl-Cmd+Space / Shift+Space); Ctrl/Cmd+C copies the
+   * selection as TSV. Selection is keyed by `rowKey` (survives re-sort) but **viewport-scoped** for MVP:
+   * only loaded rows can be selected/copied, and a range whose anchor has scrolled out resets. Pairs
+   * with {@link keyboardNavigation} for the keyboard paths. Default `'none'`.
+   */
+  selectionMode?: 'none' | 'multiple';
 }
 
 export interface ViewportRange {
@@ -342,7 +350,13 @@ const STYLES = `
 /* Keyboard focus ring (tables.md T23): a pseudo-element inset border so it composes with the cell's own
    background / flash / pinned / quick-search outline rather than replacing any of them. */
 .sc-grid:focus{outline:none}
+/* Only the ring pseudo-element is raised (z-index 4) — NOT the whole cell, which would lift its text
+   over pinned columns (z-index 2) during horizontal scroll. The pseudo still paints above the selection
+   overlay (3) via the shared row stacking context. */
 .sc-cell.sc-focus::after{content:'';position:absolute;inset:0;box-shadow:inset 0 0 0 2px #2563eb;pointer-events:none;z-index:4}
+/* Row selection (tables.md T20): a row-level overlay (pseudo-element) so it composes with the cells'
+   own / pinned / flash backgrounds instead of replacing them; the focused cell (z-index 4) stays above it. */
+.sc-row.sc-selected::after{content:'';position:absolute;inset:0;background:rgba(37,99,235,0.14);pointer-events:none;z-index:3}
 /* Visually-hidden live region: announces value changes to the focused cell while streaming (Q5). */
 .sc-grid-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
 `;
@@ -425,6 +439,11 @@ export class SolisGrid {
   private pendingFocus?: { index: number; columnId: string; generation: number };
   private focusGeneration = 0;
   private liveRegionEl?: HTMLElement;
+  // Row selection (tables.md T20), keyed by rowKey so it survives re-sort; viewport-scoped for MVP.
+  // selectionAnchor is the range pivot (Shift extends from it); reset when it scrolls out of the window.
+  private readonly selectionMode: 'none' | 'multiple';
+  private readonly selected = new Set<string>();
+  private selectionAnchor?: string;
   private columnMenu: ColumnDescriptor[];
   private columnMenuEl?: HTMLElement;
   private columnMenuCleanup?: () => void;
@@ -488,6 +507,7 @@ export class SolisGrid {
     this.onSearchChange = options.onSearchChange;
     this.quickSearchEnabled = options.quickSearch ?? false;
     this.keyboardNav = options.keyboardNavigation ?? false;
+    this.selectionMode = options.selectionMode ?? 'none';
     this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
     this.computePinLayout();
     if (options.initialSort) {
@@ -499,9 +519,10 @@ export class SolisGrid {
     root.className = 'sc-grid';
     root.setAttribute('role', 'grid');
     this.root = root;
-    if (this.quickSearchEnabled || this.keyboardNav) {
+    if (this.quickSearchEnabled || this.keyboardNav || this.selectionMode !== 'none') {
       // Focusable so Cmd/Ctrl+F works after a click on a (non-focusable) cell, the active cell can hold
-      // virtual focus via aria-activedescendant, and closing quick search can return focus to the grid.
+      // virtual focus via aria-activedescendant, selection can receive a copy event, and closing quick
+      // search can return focus to the grid.
       root.tabIndex = 0;
       root.addEventListener('keydown', (event) => {
         if (
@@ -514,23 +535,36 @@ export class SolisGrid {
           this.openQuickSearch();
           return;
         }
-        // Navigation keys act only when the grid root itself has focus — never while a cell editor, the
-        // search/filter inputs, the quick-search box, or a header button is focused (event.target ≠ root).
-        if (this.keyboardNav && event.target === root) {
-          this.handleNavKey(event);
+        // Navigation + selection keys act only when the grid root itself has focus — never while a cell
+        // editor, the search/filter inputs, the quick-search box, or a header button is focused.
+        if (event.target === root) {
+          if (this.selectionMode !== 'none' && this.handleSelectionKey(event)) {
+            return;
+          }
+          if (this.keyboardNav) {
+            this.handleNavKey(event);
+          }
+        }
+      });
+      // Ctrl/Cmd+C → copy the selection as TSV. Handle the copy EVENT (not the chord) and only when the
+      // grid root itself holds focus, so native copy inside the search/filter/quick-search inputs is intact.
+      root.addEventListener('copy', (event) => {
+        if (this.selectionMode === 'none' || document.activeElement !== root) {
+          return;
+        }
+        const tsv = this.selectionTsv();
+        if (tsv !== '' && event.clipboardData) {
+          event.clipboardData.setData('text/plain', tsv);
+          event.preventDefault();
         }
       });
     }
-    if (this.keyboardNav) {
-      root.setAttribute('aria-multiselectable', 'false'); // becomes true when selectionMode lands
-      const live = document.createElement('div');
-      live.className = 'sc-grid-live';
-      live.setAttribute('aria-live', 'polite');
-      live.setAttribute('aria-atomic', 'true');
-      this.liveRegionEl = live;
-      root.appendChild(live);
-      // A click on a cell sets the active cell (and focuses the root so keys flow). Activation (the
-      // notification panel's onRowActivate) is a separate, passive capability and stays click-driven.
+    if (this.keyboardNav || this.selectionMode !== 'none') {
+      if (this.selectionMode === 'multiple') {
+        root.setAttribute('aria-multiselectable', 'true');
+      }
+      // A click on a cell sets the active cell + selection (and focuses the root so keys flow). Activation
+      // (the notification panel's onRowActivate) is a separate, passive capability and stays click-driven.
       root.addEventListener('mousedown', (event) => {
         const target = event.target as HTMLElement | null;
         if (target?.closest('.sc-cell-editor') || target?.closest('.sc-caret-toggle')) {
@@ -538,11 +572,31 @@ export class SolisGrid {
         }
         const rowKey = target?.closest<HTMLElement>('[data-key]')?.dataset['key'];
         const columnId = target?.closest<HTMLElement>('[data-col]')?.dataset['col'];
-        if (rowKey !== undefined && columnId !== undefined) {
-          this.setFocusCell({ rowKey, columnId }, { scroll: false });
-          root.focus();
+        if (rowKey === undefined || columnId === undefined) {
+          return;
         }
+        if (this.keyboardNav) {
+          this.setFocusCell({ rowKey, columnId }, { scroll: false });
+        }
+        if (this.selectionMode !== 'none') {
+          if (event.shiftKey) {
+            this.selectRange(rowKey); // extend from the anchor
+          } else if (event.metaKey || event.ctrlKey) {
+            this.toggleSelect(rowKey);
+          } else {
+            this.selectSingle(rowKey);
+          }
+        }
+        root.focus();
       });
+    }
+    if (this.keyboardNav) {
+      const live = document.createElement('div');
+      live.className = 'sc-grid-live';
+      live.setAttribute('aria-live', 'polite');
+      live.setAttribute('aria-atomic', 'true');
+      this.liveRegionEl = live;
+      root.appendChild(live);
       // Tabbing into the grid must show a focused cell (the root's own outline is suppressed). Initialize
       // to the first loaded cell when there is no focus yet — without scrolling (a tab-in shouldn't jump).
       root.addEventListener('focus', () => {
@@ -1017,10 +1071,115 @@ export class SolisGrid {
       case 'End':
         this.focusRowIndex(this.store.total() - 1);
         break;
+      case 'Enter': {
+        const fc = this.focusCell;
+        if (!fc) {
+          return;
+        }
+        // Enter opens the editor on an editable cell (only with a commit handler, like dblclick), else
+        // activates the row's default action (T23).
+        if (this.onCellEdit && this.isColumnEditable(fc.columnId)) {
+          this.beginEdit(fc.rowKey, fc.columnId);
+        } else {
+          this.onRowActivate?.(fc.rowKey);
+        }
+        break;
+      }
       default:
-        return; // not a nav key — let it through (Enter/Space/copy land in a later slice)
+        return; // not a handled key — let it through
     }
     event.preventDefault();
+  }
+
+  // ── Row selection + clipboard (tables.md T20) ─────────────────────────────────────────────────────
+
+  /** Handle a selection key (Space + modifiers) when the root holds focus; returns true if consumed. */
+  private handleSelectionKey(event: KeyboardEvent): boolean {
+    if (event.key !== ' ' && event.key !== 'Spacebar') {
+      return false;
+    }
+    const rowKey = this.focusCell?.rowKey;
+    if (rowKey === undefined) {
+      return false;
+    }
+    event.preventDefault();
+    if (event.metaKey || event.ctrlKey) {
+      this.toggleSelect(rowKey); // Ctrl/Cmd+Space toggles
+    } else if (event.shiftKey) {
+      this.selectRange(rowKey); // Shift+Space extends from the anchor
+    } else {
+      this.selectSingle(rowKey); // Space selects just this row
+    }
+    return true;
+  }
+
+  private selectSingle(rowKey: string): void {
+    this.selected.clear();
+    this.selected.add(rowKey);
+    this.selectionAnchor = rowKey;
+    this.applySelection();
+  }
+
+  private toggleSelect(rowKey: string): void {
+    if (this.selected.has(rowKey)) {
+      this.selected.delete(rowKey);
+    } else {
+      this.selected.add(rowKey);
+    }
+    this.selectionAnchor = rowKey;
+    this.applySelection();
+  }
+
+  /** Select the inclusive index range from the anchor to rowKey (both must be loaded; else fall back). */
+  private selectRange(rowKey: string): void {
+    const rows = this.store.rows();
+    const anchorRow =
+      this.selectionAnchor !== undefined ? rows.find((r) => r.key === this.selectionAnchor) : undefined;
+    const toRow = rows.find((r) => r.key === rowKey);
+    if (!anchorRow || !toRow) {
+      // The anchor scrolled out of the loaded window (selection is viewport-scoped): reset to a single.
+      this.selectSingle(rowKey);
+      return;
+    }
+    const lo = Math.min(anchorRow.index, toRow.index);
+    const hi = Math.max(anchorRow.index, toRow.index);
+    this.selected.clear();
+    for (const row of rows) {
+      if (row.index >= lo && row.index <= hi) {
+        this.selected.add(row.key);
+      }
+    }
+    this.applySelection();
+  }
+
+  /** Re-derive the sc-selected class + aria-selected on the bound rows from the selection set. */
+  private applySelection(): void {
+    if (this.selectionMode === 'none') {
+      return;
+    }
+    for (const [key, entry] of this.bound) {
+      const on = this.selected.has(key);
+      entry.el.classList.toggle('sc-selected', on);
+      entry.el.setAttribute('aria-selected', on ? 'true' : 'false');
+    }
+  }
+
+  /** The selected loaded rows (or the focused row when none) as TSV: a header + one row per line. */
+  private selectionTsv(): string {
+    const all = this.store.rows();
+    let rows = all.filter((r) => this.selected.has(r.key)).sort((a, b) => a.index - b.index);
+    if (rows.length === 0 && this.focusCell) {
+      rows = all.filter((r) => r.key === this.focusCell?.rowKey);
+    }
+    if (rows.length === 0) {
+      return '';
+    }
+    const escape = (text: string): string => text.replace(/[\t\n\r]+/g, ' ');
+    const header = this.columns.map((c) => escape(c.title)).join('\t');
+    const body = rows
+      .map((row) => this.columns.map((c) => escape(formatCell(row.fields[c.id]))).join('\t'))
+      .join('\n');
+    return `${header}\n${body}`;
   }
 
   private currentColumnId(): string {
@@ -1234,6 +1393,13 @@ export class SolisGrid {
   private announce(text: string): void {
     if (this.liveRegionEl) {
       this.liveRegionEl.textContent = text;
+    }
+  }
+
+  /** Return focus to the grid root (after a keyboard edit commit/cancel) so navigation keys keep working. */
+  private returnFocusToRoot(): void {
+    if (this.keyboardNav) {
+      this.root.focus();
     }
   }
 
@@ -1922,6 +2088,7 @@ export class SolisGrid {
         for (const cell of entry.cells) {
           cell.classList.remove('sc-qs-match', 'sc-qs-current', 'sc-focus');
         }
+        entry.el.classList.remove('sc-selected'); // row-level selection mark — also derived
         this.pool.push(entry);
         this.bound.delete(key);
       }
@@ -1948,6 +2115,7 @@ export class SolisGrid {
       this.resolvePendingFocus(); // a scrolled-to target row may have just loaded
       this.applyFocusRing(); // re-derive the focus ring + aria-activedescendant after the rebind
     }
+    this.applySelection(); // re-derive the sc-selected class on the (re)bound rows (no-op when 'none')
     // The row count may have grown/shrunk (seed, expand/collapse); re-emit the viewport so the server
     // window covers the panel's visible capacity rather than staying clamped to the first-paint count.
     this.emitViewport();
@@ -2213,9 +2381,11 @@ export class SolisGrid {
       if (event.key === 'Enter') {
         event.preventDefault();
         close(true);
+        this.returnFocusToRoot(); // keyboard commit → keep keys flowing (not on a blur-driven close)
       } else if (event.key === 'Escape') {
         event.preventDefault();
         close(false);
+        this.returnFocusToRoot();
       }
     });
     input.addEventListener('blur', () => {
