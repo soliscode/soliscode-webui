@@ -5,7 +5,7 @@
 ## Summary
 
 A Workspace is a saved layout plus panel state: window bounds, dock trees, and per-panel
-`{viewId, viewState}`. Workspaces are named, autosaved, stored server-side per user, and restored
+`{viewState, framework}` (`viewState` keyed per view). Workspaces are named, autosaved, stored server-side per user, and restored
 to interactive state in under 3 seconds. Model:
 [../system/05-frontend-architecture.md](../system/05-frontend-architecture.md) (layout and
 windowing model); persistence via `WS_*` messages in
@@ -19,8 +19,8 @@ windowing model); persistence via `WS_*` messages in
 
 ## Functional behavior
 
-- T1. Workspace document shape: `{windows: [{bounds, dockLayout}], panels: {panelId: {viewId,
-  viewState, framework}}}` plus name and modified timestamp. `viewState` is **view-owned**
+- T1. Workspace document shape: `{windows: [{bounds, dockLayout}], panels: {panelId: {viewState,
+  framework}}}` plus name and modified timestamp. `viewState` is **view-owned**
   (schema-declared, persisted opaquely, T4); `framework` is **framework-owned** panel state the
   view cannot reset — currently `{linkChannel?}` (panel-linking.md). It is owned by the user (keyed
   by subject id; server enforces owner-only access).

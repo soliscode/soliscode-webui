@@ -7,7 +7,7 @@
 Generates AntD forms from command parameter declarations in the Application Definition, runs
 client-side validation that mirrors the server's rules, submits through the `CommandTracker`,
 and renders the full command lifecycle inline — including `field_errors` mapped back onto
-fields. Implements the `form` panelType and the grid's cell-editor validation reuse.
+fields. Implements the `form` view type and the grid's cell-editor validation reuse.
 
 ## Public interface
 
@@ -15,7 +15,7 @@ fields. Implements the `form` panelType and the grid's cell-editor validation re
 interface CommandFormProps extends PanelHostProps {
   command: CommandDefinition;            // doc 07 "commands" entry (params, timeoutMs, roles)
   layout?: FormLayoutConfig;             // from form-view config: order, groups, widths
-  initialValues?: Record<string, unknown>;   // e.g. from selected grid row (composite views)
+  initialValues?: Record<string, unknown>;   // e.g. from selected grid row (multi-view panels)
   onResult?: (payload: unknown) => void;
 }
 // Field type mapping is extensible:
@@ -96,7 +96,7 @@ a cell.
 
 - Unknown param type (newer metadata than client): field renders as read-only JSON input with a
   warning — form remains submittable only if the param is optional; otherwise disabled with a
-  "reload view" hint (matches METADATA_UPDATE breaking-change posture).
+  "reload panel" hint (matches METADATA_UPDATE breaking-change posture).
 - `field_errors` naming mismatch: unmatched errors are never dropped — they aggregate in the
   form-level alert.
 - Disconnect mid-flight: tracker yields `timeout{disconnected}`; form shows outcome-unknown.

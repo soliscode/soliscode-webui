@@ -5,15 +5,15 @@
 ## Responsibility
 
 Dockview integration and the windowing model: one dock tree per top-level window, the panel host
-contract every panelType implementation mounts under, cross-window panel moves, the window
-registry, and workspace serialization/restore. It is the structural layer — React-owned, low
-rate — between the app shell and panel implementations.
+contract every view implementation mounts under, cross-window panel moves, the window registry,
+and workspace serialization/restore. It is the structural layer — React-owned, low rate — between
+the app shell and view implementations.
 
 ## Public interface
 
 ```ts
 interface LayoutManager {
-  openPanel(viewId: string, opts?: { target?: GroupRef; floating?: boolean }): PanelId;
+  openPanel(panelId: string, opts?: { target?: GroupRef; floating?: boolean }): PanelId;
   closePanel(panelId: PanelId): void;
   movePanelToWindow(panelId: PanelId, windowId: string): Promise<void>;
   serialize(): WindowLayout;                 // this window's dock tree + panel states
@@ -21,14 +21,14 @@ interface LayoutManager {
   onLayoutChange(cb: () => void): Unsubscribe;   // feeds debounced workspace autosave
 }
 
-// The contract a panelType implementation receives (grid, chart, form, editor, custom):
+// The contract each leaf view implementation receives (grid, chart, form, editor, custom):
 interface PanelHostProps {
   panelId: PanelId;
-  view: ViewDefinition;                      // resolved view metadata incl. config block
-  store: PanelStore;                         // created per panel by the host (table/chart views)
+  view: ViewModel;                           // resolved leaf-view metadata incl. config block
+  store: PanelStore;                         // created per view by the host (table/chart views)
   settings: SettingsAccessor;                // cascade-resolved, panel-scoped (settings-framework.md)
   status: PanelStatusApi;                    // set/clear status strip: live|stale|gap|error
-  viewState: { get<T>(): T; set(next: unknown): void };  // view-owned, schema-declared (Workspace)
+  viewState: { get<T>(): T; set(next: unknown): void };  // view-owned, keyed <panelId>/<viewId> (Workspace)
   selection: SelectionApi;                   // panel reports user/link-origin selection (panel-linking.md)
   visibility: { visible: boolean; onChange(cb: (v: boolean) => void): Unsubscribe };
 }
@@ -50,19 +50,22 @@ interface WindowRegistry {                   // Zustand store, synced via the wo
 ## Internal design
 
 **Dock tree per window.** Each top-level window hosts one Dockview instance (ADR-0008): tabbed
-panels, splits, floating groups, drag between groups. Panel components are registered with
-Dockview via a single generic `PanelHost` frame component that resolves the view's `panelType`
-to its implementation (from the app shell's component map) and supplies `PanelHostProps`. The
-host also renders the panel chrome shared by all types: title, status strip, **link-group control**
+panels, splits, floating groups, drag between groups. Panels are registered with Dockview via a
+single generic `PanelHost` frame component that mounts the panel's `layout` — an app-arranged
+split tree of views — and, for each leaf view, resolves its `type` to an implementation (from the
+app shell's component map) and supplies `PanelHostProps` (a single-view panel is the one-leaf
+case). The user docks and resizes *panels*; the views *within* a panel are fixed by the layout.
+The host also renders the panel chrome shared by all types: title, status strip, **link-group control**
 (colored channel join/leave — panel-linking.md), panel header menu (panel-scope settings,
 close/float/move-to-window). A panel's channel is **framework-owned panel state**
 (`panels[panelId].framework.linkChannel` in the Workspace, workspaces.md) — *not* the view's
 `viewState` — so it persists and survives cross-window moves; the host calls the link bus
 `join`/`leave` on mount, restore, move, and control changes.
 
-**Panel lifecycle.** `openPanel(viewId)`: look up the view in the catalog → create the
-`PanelStore` (table/chart types; the host owns store creation and `dispose()`) → add a Dockview
-panel → the type component mounts and binds. Close reverses it: unbind → `dispose()` (which
+**Panel lifecycle.** `openPanel(panelId)`: look up the panel in the catalog → add a Dockview
+panel and mount its `layout` → the host creates a `PanelStore` per table/chart leaf view (and
+owns its `dispose()`) → each leaf view component mounts and binds. Close reverses it: unbind →
+`dispose()` each view's store (which
 unsubscribes via the connection layer) → remove from tree. Visibility (hidden tab, minimized
 floating group) propagates through `visibility` so stores can drop to keep-alive cadence.
 
@@ -73,7 +76,7 @@ drop-target overlay the registry renders in each window during a cross-window dr
 broadcast via the worker).
 
 **Cross-window panel move.** Panels cannot literally move DOM across windows, so:
-`movePanelToWindow` = (1) capture `{viewId, viewState, framework}` (including
+`movePanelToWindow` = (1) capture `{panelId, viewState, framework}` (including
 `framework.linkChannel`) + dock position hint, (2) close locally (store disposed, subscription torn
 down), (3) send `PANEL_OPEN{...}` to the target window via the worker's window registry channel,
 (4) target opens the panel, rejoins its link channel, and hydrates a fresh subscription from
@@ -89,31 +92,32 @@ layout fragment remains in the last-saved workspace.
 
 ```json
 { "windows": [ { "windowId": "w1", "bounds": {...}, "dockLayout": { /* Dockview toJSON */ } } ],
-  "panels": { "p-17": { "viewId": "view.watchlist",
-                        "viewState": { /* view-owned, per view-state schema */ },
-                        "framework": { "linkChannel": "red" } /* framework-owned, panel-linking.md */ } } }
+  "panels": { "panel.watchlist": {
+                "viewState": { "<viewId>": { /* view-owned, per view-state schema */ } },
+                "framework": { "linkChannel": "red" } /* framework-owned, panel-linking.md */ } } }
 ```
 
-`dockLayout` is Dockview's own serialized tree referencing panel ids; `panels` is flat so view
-state survives layout edits. `viewState` is view-owned; `framework` is framework-owned state the
-view cannot reset (currently `linkChannel`). Saved via `WS_PUT` (debounced autosave on `onLayoutChange` + named
+`dockLayout` is Dockview's own serialized tree referencing panel ids (each a catalog panel);
+`panels` is flat so view state survives layout edits. `viewState` is view-owned, keyed per leaf
+view (`<viewId>`); `framework` is framework-owned panel state the view cannot reset (currently
+`linkChannel`). Saved via `WS_PUT` (debounced autosave on `onLayoutChange` + named
 saves); restore: open windows (popup blockers require a user gesture → restore prompt listing
 windows), apply each window's `dockLayout`, mount panels with stored `viewState`, then hydrate
 subscriptions asynchronously — interactivity does not await data (L7/L8).
 
 ## Interactions
 
-- [app-shell](app-shell.md): provides the view catalog and panelType component map; invokes
-  restore on boot; routes menu `open-view` items to `openPanel`.
+- [app-shell](app-shell.md): provides the panel catalog and view-`type` component map; invokes
+  restore on boot; routes menu `open-panel` items to `openPanel`.
 - [connection](connection.md): window registration, registry sync, cross-window messages.
-- [data-layer](data-layer.md): PanelStore creation/disposal per panel.
+- [data-layer](data-layer.md): PanelStore creation/disposal per view.
 - [settings-framework](settings-framework.md): builds the panel-scoped `SettingsAccessor`.
 - Protocol: `WS_GET/WS_PUT/WS_LIST` for workspaces; `ACTION_LOG` events for panel
   open/close/move (doc 10 capture list).
 
 ## Failure modes
 
-- Restore references a removed view (breaking metadata change): panel renders the "reload view"
+- Restore references a removed view (breaking metadata change): panel renders the "reload panel"
   placeholder instead of the type component; layout intact.
 - Popup blocked during restore: prompt lists unopened windows; their panels stay pending, the
   rest of the workspace proceeds (no all-or-nothing restore).

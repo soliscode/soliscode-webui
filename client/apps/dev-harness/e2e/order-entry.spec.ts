@@ -8,7 +8,7 @@ test('order entry: submit → server reject (field error) → fix → result', a
   await expect(page.getByTestId('state')).toHaveText('connected');
 
   // Open the order-entry form view from the metadata-driven catalog.
-  const open = page.locator('[data-view="view.order"]').first();
+  const open = page.locator('[data-panel="panel.order"]').first();
   await expect(open).toBeVisible();
   await open.click();
 

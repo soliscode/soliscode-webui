@@ -23,7 +23,7 @@ windowing model), ADR-0008 (Dockview).
 - T1. Each top-level window hosts one Dockview dock tree supporting: tabbed panel groups,
   horizontal/vertical splits (drag a tab to an edge target), floating groups within the window,
   and drag-and-dock between groups with visual drop targets.
-- T2. Panels open from the metadata-driven menus (`open-view` items), from other views (e.g.
+- T2. Panels open from the metadata-driven menus (`open-panel` items), from other views (e.g.
   context-menu "open chart for symbol"), or by workspace restore. Opening targets the active
   group by default; modifier-drag of a menu item docks directly.
 - T3. Tab affordances: reorder within group, tear off to float, close button, overflow dropdown
@@ -40,7 +40,7 @@ windowing model), ADR-0008 (Dockview).
   [panel-linking.md](panel-linking.md); shown only for views that declare a `linking` block),
   **settings menu** (gear: panel-scope settings per [settings.md](settings.md), view-specific
   actions, "reset view state"), and **close**.
-- T6. Panels with a pending "reload view" badge (breaking `METADATA_UPDATE`) show it in the
+- T6. Panels with a pending "reload panel" badge (breaking `METADATA_UPDATE`) show it in the
   header next to the status indicator.
 
 ### Multiple top-level windows
@@ -51,7 +51,7 @@ windowing model), ADR-0008 (Dockview).
   elected leader owns the socket — behavior is identical to the user).
 - T8. Per-user capacity target: 4–8 top-level windows, 20–40 active panels (C2); the shell warns
   (not blocks) past configured soft limits.
-- T9. A panel moves between windows by serializing its `{viewId, viewState}`, closing it in the
+- T9. A panel moves between windows by serializing its `{panelId, viewState}`, closing it in the
   source dock tree (subscription torn down with the panel's store), and reopening it in the
   target window's tree, which hydrates a fresh subscription from the view state
   (serialize → close → reopen, [../components/frontend/layout-manager.md](../components/frontend/layout-manager.md)).
@@ -82,8 +82,7 @@ windowing model), ADR-0008 (Dockview).
 
 ## Metadata/config surface
 
-Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `views[]` supply panel
-types/titles; `menus[]` define what can be opened; `defaultWorkspace` provides the initial
+Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `panels[]` supply the views and titles; `menus[]` define what can be opened; `defaultWorkspace` provides the initial
 multi-window layout for first-run users. Panel-header settings content comes from each view's
 `settings` blocks with `panel` scope.
 

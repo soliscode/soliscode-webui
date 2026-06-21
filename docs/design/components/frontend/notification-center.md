@@ -15,7 +15,7 @@ Optionally bridges to the Web Notifications API for background windows.
 interface Notification {                     // mirrors the NOTIFICATION payload (doc 08)
   id: string; severity: 'info'|'success'|'warning'|'error'|'critical';
   title: string; body?: string; eventClass: string; ts: number;
-  actions?: NotificationAction[];            // e.g. open-view, ack
+  actions?: NotificationAction[];            // e.g. open-panel, ack
   origin: 'server'|'client'; ack?: { by: 'user'; ts: number };
 }
 interface NotificationCenter {
@@ -50,12 +50,11 @@ notification panel).
 `critical` severity bypasses the bucket but still groups beyond 3 simultaneous. Toasts show only
 in the focused window (worker tells who's focused) to avoid 8-window toast storms.
 
-**Notification panel view.** A framework-registered view (`view.sc-notifications`, panelType
-`table`) — the standard [grid](grid.md) bound to a **local table adapter**: an in-window
+**Notification panel.** A framework-registered panel (`panel.sc-notifications`, a `table` view) — the standard [grid](grid.md) bound to a **local table adapter**: an in-window
 implementation of the `SubscriptionChannel`/PanelStore feed over the store contents (no server
 subscription; sort/filter run locally since the table is small and bounded). Columns: ts,
 severity (icon cell renderer), title, eventClass, ack state; severity filter and ack/ack-all in
-the panel toolbar; row action invokes `actions[]` (e.g. open-view).
+the panel toolbar; row action invokes `actions[]` (e.g. open-panel).
 
 **Sound engine.** One lazily-created `AudioContext` per window, but only the *focused* window
 (or leader if none focused) plays — coordinated via the worker — so one event yields one sound.

@@ -7,7 +7,7 @@
 The framework's table panel type: a custom high-rate grid that renders server-sorted viewports
 from a `PanelStore`, updating cells imperatively outside React. React (with TanStack Table's
 headless model) owns structure — columns, header, grouping, editing chrome; the data plane owns
-cell text, flashes, and row recycling. Implements the `table` panelType from view metadata.
+cell text, flashes, and row recycling. Implements the `table` view type from view metadata.
 
 ## Public interface
 

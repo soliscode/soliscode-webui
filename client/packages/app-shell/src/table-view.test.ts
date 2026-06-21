@@ -66,14 +66,13 @@ function tableConfig(overrides: Partial<TableViewConfig> = {}): TableViewConfig 
 
 function view(config: TableViewConfig): ViewModel {
   return {
-    id: 'view.prices',
+    id: 'view0',
     title: 'Prices',
-    panelType: 'table',
+    type: 'table',
     table: 'prices',
     columns: [{ ref: 'symbol', flashOnChange: false }],
     defaultSort: [{ column: 'symbol', dir: 'asc' }],
     tableConfig: config,
-    requiredRoles: [],
   };
 }
 

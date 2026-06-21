@@ -43,7 +43,7 @@ function useSetting<T>(id: string, ctx?: SettingsContext): T;  // React hook ove
 
 **Registry.** Declarations come from two sources merged at boot: framework/code registrations
 (e.g. theme selection, notification sounds) and per-view `settings` arrays in the Application
-Definition (registered when the view catalog is built; `METADATA_UPDATE` re-registers
+Definition (registered when the panel catalog is built; `METADATA_UPDATE` re-registers
 additively). Declarations are validated against the declaration schema; duplicate ids must be
 identical declarations (idempotent re-registration) or are rejected with a logged error.
 

@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-// M6.21 (H5): hierarchical (tree) tables. The dev-harness `view.tree` binds the static, deterministic
+// M6.21 (H5): hierarchical (tree) tables. The dev-harness `panel.tree` binds the static, deterministic
 // `tree` backend table (two roots; a 2-level subtree under `a`) with `hierarchy { parentKey: "parent" }`.
 // The server flattens the tree and streams membership; the grid renders a caret + depth indent in the
 // first column and a caret toggle drives a full-state SUBSCRIBE_UPDATE. Exercised through the shell.
@@ -8,7 +8,7 @@ test('expands and collapses a server-flattened tree view', async ({ page }) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-view="view.tree"]').first().click();
+  await page.locator('[data-panel="panel.tree"]').first().click();
   await expect(page.locator('.sc-grid')).toBeVisible();
 
   const rootA = page.locator('.sc-row[data-key="a"]');

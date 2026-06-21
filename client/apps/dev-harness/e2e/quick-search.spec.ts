@@ -8,7 +8,7 @@ test('quick-search highlights and jumps within loaded rows (no server round-trip
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-view="view.prices"]').first().click();
+  await page.locator('[data-panel="panel.prices"]').first().click();
   await expect(page.locator('.sc-grid')).toBeVisible();
 
   // Normalize any persisted server filter/search so the top rows (SIM0000x) are the loaded window.

@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { interpret, viewCatalog } from './interpreter.js';
+import { interpret, panelCatalog, panelViews, type AppModel } from './interpreter.js';
+
+/** The (single) view of a single-view panel, for the common assertions. */
+function firstView(model: AppModel, panelId: string) {
+  const panel = model.panels.get(panelId);
+  return panel ? panelViews(panel)[0] : undefined;
+}
 
 const DEFINITION = JSON.stringify({
   metadataVersion: '1.0',
@@ -20,31 +26,33 @@ const DEFINITION = JSON.stringify({
       requiredRoles: ['viewer'],
     },
   ],
-  views: [
+  panels: [
     {
-      id: 'view.watchlist',
+      id: 'panel.watchlist',
       title: 'Watchlist',
-      panelType: 'table',
-      table: 'table.quotes',
-      config: {
-        columns: [
-          { ref: 'symbol', pinned: 'left' },
-          { ref: 'bid', format: 'price', flashOnChange: true },
-        ],
-        defaultSort: [{ column: 'symbol', dir: 'asc' }],
-        unknownConfigField: 1,
-      },
       requiredRoles: ['viewer'],
+      view: {
+        type: 'table',
+        table: 'table.quotes',
+        config: {
+          columns: [
+            { ref: 'symbol', pinned: 'left' },
+            { ref: 'bid', format: 'price', flashOnChange: true },
+          ],
+          defaultSort: [{ column: 'symbol', dir: 'asc' }],
+          unknownConfigField: 1,
+        },
+      },
     },
-    { id: 'view.all', title: 'All', panelType: 'table', table: 'table.quotes' },
-    { id: 'view.order', title: 'Order', panelType: 'form', config: { command: 'cmd.submit' } },
+    { id: 'panel.all', title: 'All', view: { type: 'table', table: 'table.quotes' } },
+    { id: 'panel.order', title: 'Order', view: { type: 'form', config: { command: 'cmd.submit' } } },
   ],
   menus: [
     {
       id: 'menu.market',
       title: 'Market',
       items: [
-        { type: 'open-view', view: 'view.watchlist' },
+        { type: 'open-panel', panel: 'panel.watchlist' },
         { type: 'separator' },
         { type: 'builtin', action: 'settings' },
       ],
@@ -72,9 +80,11 @@ describe('interpret', () => {
     expect(table?.requiredRoles).toEqual(['viewer']);
   });
 
-  it('interprets a table view from its config columns + sort', () => {
-    const view = model.views.get('view.watchlist');
-    expect(view?.panelType).toBe('table');
+  it('interprets a single-view table panel from its config columns + sort', () => {
+    const panel = model.panels.get('panel.watchlist');
+    expect(panel?.layout.kind).toBe('view');
+    const view = firstView(model, 'panel.watchlist');
+    expect(view?.type).toBe('table');
     expect(view?.table).toBe('table.quotes');
     expect(view?.columns).toEqual([
       { ref: 'symbol', flashOnChange: false, pinned: 'left' },
@@ -84,34 +94,62 @@ describe('interpret', () => {
   });
 
   it('leaves columns empty when none are configured (the shell renders the runtime schema)', () => {
-    // Empty columns ⇒ "render all columns from the SUBSCRIBED schema" — correct for source AND
-    // virtual tables (the latter have no static `columns` to default from).
-    const view = model.views.get('view.all');
+    const view = firstView(model, 'panel.all');
     expect(view?.columns).toEqual([]);
     expect(view?.table).toBe('table.quotes');
   });
 
   it('reads a form view command from config', () => {
-    expect(model.views.get('view.order')?.command).toBe('cmd.submit');
+    expect(firstView(model, 'panel.order')?.command).toBe('cmd.submit');
   });
 
   it('reads menus with their items', () => {
     const menu = model.menus[0];
     expect(menu?.title).toBe('Market');
     expect(menu?.items[0]).toEqual({
-      type: 'open-view',
-      view: 'view.watchlist',
+      type: 'open-panel',
+      panel: 'panel.watchlist',
       action: undefined,
     });
-    expect(menu?.items[2]).toEqual({ type: 'builtin', view: undefined, action: 'settings' });
+    expect(menu?.items[2]).toEqual({ type: 'builtin', panel: undefined, action: 'settings' });
   });
 
-  it('lists the view catalog in document order', () => {
-    expect(viewCatalog(model).map((v) => v.id)).toEqual([
-      'view.watchlist',
-      'view.all',
-      'view.order',
+  it('lists the panel catalog in document order', () => {
+    expect(panelCatalog(model).map((p) => p.id)).toEqual([
+      'panel.watchlist',
+      'panel.all',
+      'panel.order',
     ]);
+  });
+
+  it('parses a multi-view panel with a split layout (app-arranged views)', () => {
+    const split = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        panels: [
+          {
+            id: 'panel.trade',
+            title: 'Trade',
+            layout: {
+              direction: 'column',
+              children: [
+                { size: 2, view: { id: 'grid', type: 'table', table: 't' } },
+                { size: 1, view: { id: 'order', type: 'form', config: { command: 'c' } } },
+              ],
+            },
+          },
+        ],
+      })
+    );
+    const panel = split.panels.get('panel.trade');
+    expect(panel?.layout.kind).toBe('split');
+    if (panel?.layout.kind === 'split') {
+      expect(panel.layout.direction).toBe('column');
+      expect(panel.layout.children.map((c) => c.size)).toEqual([2, 1]);
+    }
+    const views = panel ? panelViews(panel) : [];
+    expect(views.map((v) => v.id)).toEqual(['grid', 'order']);
+    expect(views.map((v) => v.type)).toEqual(['table', 'form']);
   });
 
   it('is lenient — unknown fields are ignored, missing sections default empty', () => {
@@ -119,7 +157,7 @@ describe('interpret', () => {
     expect(minimal.app.id).toBe('a');
     expect(minimal.app.title).toBe('a'); // falls back to id
     expect(minimal.tables.size).toBe(0);
-    expect(minimal.views.size).toBe(0);
+    expect(minimal.panels.size).toBe(0);
     expect(minimal.commands.size).toBe(0);
     expect(minimal.sounds).toEqual([]);
     expect(minimal.menus).toEqual([]);
@@ -179,37 +217,39 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
   const model = interpret(
     JSON.stringify({
       app: { id: 'a' },
-      views: [
+      panels: [
         {
-          id: 'view.blotter',
+          id: 'panel.blotter',
           title: 'Blotter',
-          panelType: 'table',
-          table: 'table.orders',
-          config: {
-            columns: [
-              { ref: 'symbol', pinned: 'left', title: 'Ticker', searchable: true },
-              { ref: 'qty', format: 'compactInt', align: 'right', width: 90, flashOnChange: true },
-              { ref: 'note' },
-            ],
-            columnGroups: [{ title: 'Order', children: ['symbol', 'qty'] }],
-            defaultSort: [{ column: 'symbol', dir: 'desc' }],
-            hierarchy: { parentKey: 'parentOrderId' },
-            editable: [
-              { column: 'qty', command: 'cmd.amend', valueParam: 'newQty', params: { orderId: 'id' } },
-              { column: '', command: 'cmd.x', valueParam: 'v' }, // dropped: no column
-              { column: 'note', command: 'cmd.z' }, // dropped: no valueParam
-            ],
-            userFilter: true,
-            search: true,
-            updateCadenceMs: 100,
+          view: {
+            type: 'table',
+            table: 'table.orders',
+            config: {
+              columns: [
+                { ref: 'symbol', pinned: 'left', title: 'Ticker', searchable: true },
+                { ref: 'qty', format: 'compactInt', align: 'right', width: 90, flashOnChange: true },
+                { ref: 'note' },
+              ],
+              columnGroups: [{ title: 'Order', children: ['symbol', 'qty'] }],
+              defaultSort: [{ column: 'symbol', dir: 'desc' }],
+              hierarchy: { parentKey: 'parentOrderId' },
+              editable: [
+                { column: 'qty', command: 'cmd.amend', valueParam: 'newQty', params: { orderId: 'id' } },
+                { column: '', command: 'cmd.x', valueParam: 'v' }, // dropped: no column
+                { column: 'note', command: 'cmd.z' }, // dropped: no valueParam
+              ],
+              userFilter: true,
+              search: true,
+              updateCadenceMs: 100,
+            },
           },
         },
-        { id: 'view.order', title: 'Order', panelType: 'form', config: { command: 'cmd.submit' } },
+        { id: 'panel.order', title: 'Order', view: { type: 'form', config: { command: 'cmd.submit' } } },
       ],
     })
   );
 
-  const config = model.views.get('view.blotter')?.tableConfig;
+  const config = firstView(model, 'panel.blotter')?.tableConfig;
 
   it('parses rich columns (header, format, align, width, pinned, flash)', () => {
     expect(config?.columns).toEqual([
@@ -234,15 +274,14 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
     ]);
   });
 
-  it('defaults a bare table view and omits tableConfig for non-table panels', () => {
+  it('defaults a bare table view and omits tableConfig for a form view', () => {
     const model2 = interpret(
       JSON.stringify({
         app: { id: 'a' },
-        views: [{ id: 'v', title: 'V', panelType: 'table', table: 't' }],
+        panels: [{ id: 'p', title: 'V', view: { type: 'table', table: 't' } }],
       })
     );
-    const bare = model2.views.get('v')?.tableConfig;
-    expect(bare).toEqual({
+    expect(firstView(model2, 'p')?.tableConfig).toEqual({
       columns: [],
       columnGroups: [],
       hierarchy: undefined,
@@ -252,6 +291,6 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
       updateCadenceMs: undefined,
       defaultSort: [],
     });
-    expect(model.views.get('view.order')?.tableConfig).toBeUndefined();
+    expect(firstView(model, 'panel.order')?.tableConfig).toBeUndefined();
   });
 });

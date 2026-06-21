@@ -10,7 +10,7 @@ test('grid stays responsive (few long frames) under a scroll storm while streami
 
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  await page.locator('[data-view="view.prices"]').first().click();
+  await page.locator('[data-panel="panel.prices"]').first().click();
   await expect(page.locator('.sc-grid')).toBeVisible();
   await page.locator('.sc-search-input').fill('');
   await page.locator('.sc-filter-row [data-col="symbol"]').fill('');

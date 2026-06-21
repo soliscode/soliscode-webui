@@ -11,8 +11,8 @@ The non-framework trees of the monorepo
 - **Key contents**:
   - `metadata/app-definition.json` — the doc-07 examples made real: sources (`src.marketdata`
     on `webui-plugin-kafka` or simulator, `src.oms` on simulator), `table.quotes`,
-    `table.positions`, virtual `table.position-summary`, views (`view.watchlist`,
-    `view.blotter` with hierarchy, `view.positions`, order-entry form), `cmd.submit-order`,
+    `table.positions`, virtual `table.position-summary`, panels (`panel.watchlist`,
+    `panel.blotter` with hierarchy, `panel.positions`, order-entry form), `cmd.submit-order`,
     menus, `theme.dark`/`density.compact`, settings, sounds, `defaultWorkspace`. Validated in
     CI against `app-definition.schema.json`; doubles as the golden fixture for
     `webui-metadata` tests.

@@ -33,39 +33,42 @@
       ]
     }
   ],
-  "views": [
+  "panels": [
     {
-      "id": "view.prices",
+      "id": "panel.prices",
       "title": "Prices",
-      "panelType": "table",
-      "table": "prices",
-      "config": {
-        "columns": [
-          { "ref": "symbol", "searchable": true },
-          { "ref": "price", "flashOnChange": true },
-          { "ref": "bidSize" },
-          { "ref": "askSize" }
-        ],
-        "defaultSort": [{ "column": "symbol", "dir": "asc" }],
-        "userFilter": true,
-        "search": true
+      "view": {
+        "type": "table",
+        "table": "prices",
+        "config": {
+          "columns": [
+            { "ref": "symbol", "pinned": "left", "width": 300, "searchable": true },
+            { "ref": "price", "flashOnChange": true, "width": 300 },
+            { "ref": "bidSize", "width": 300 },
+            { "ref": "askSize", "width": 300 }
+          ],
+          "defaultSort": [{ "column": "symbol", "dir": "asc" }],
+          "userFilter": true,
+          "search": true
+        }
       }
     },
     {
-      "id": "view.top-movers",
+      "id": "panel.top-movers",
       "title": "Top Movers",
-      "panelType": "table",
-      "table": "prices",
-      "config": {
-        "columns": [{ "ref": "symbol" }, { "ref": "price", "flashOnChange": true }],
-        "defaultSort": [{ "column": "price", "dir": "desc" }]
+      "view": {
+        "type": "table",
+        "table": "prices",
+        "config": {
+          "columns": [{ "ref": "symbol" }, { "ref": "price", "flashOnChange": true }],
+          "defaultSort": [{ "column": "price", "dir": "desc" }]
+        }
       }
     },
     {
-      "id": "view.order",
+      "id": "panel.order",
       "title": "Order Entry",
-      "panelType": "form",
-      "config": { "command": "cmd.order" }
+      "view": { "type": "form", "command": "cmd.order" }
     }
   ],
   "menus": [
@@ -73,9 +76,9 @@
       "id": "menu.main",
       "title": "Market",
       "items": [
-        { "type": "open-view", "view": "view.prices" },
-        { "type": "open-view", "view": "view.top-movers" },
-        { "type": "open-view", "view": "view.order" }
+        { "type": "open-panel", "panel": "panel.prices" },
+        { "type": "open-panel", "panel": "panel.top-movers" },
+        { "type": "open-panel", "panel": "panel.order" }
       ]
     }
   ]

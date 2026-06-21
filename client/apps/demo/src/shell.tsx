@@ -10,8 +10,9 @@ import 'dockview/dist/styles/dockview.css';
 import { readOidcConfig } from './oidc-env.js';
 
 // On a fresh session (no saved workspace), open this layout so the demo lands on content, not an empty
-// dock: the full-featured prices grid, the hierarchy tree, and the order-entry form. Stable reference.
-const DEFAULT_VIEWS = ['view.prices', 'view.tree', 'view.order'];
+// dock: the full-featured prices panel, the multi-view "Trade" panel (a quotes grid + order form laid
+// out by the app, not the user), and the hierarchy tree. Stable reference.
+const DEFAULT_PANELS = ['panel.prices', 'panel.trade', 'panel.tree'];
 
 const stateEl = document.querySelector('[data-testid="state"]');
 const authEl = document.querySelector('[data-testid="auth"]');
@@ -79,7 +80,7 @@ async function bootShell(): Promise<void> {
     }
     const model = interpret(metadata.definition);
     root = createRoot(rootEl);
-    root.render(<AppShell model={model} connection={client} defaultViews={DEFAULT_VIEWS} />);
+    root.render(<AppShell model={model} connection={client} defaultPanels={DEFAULT_PANELS} />);
     rootEl.dataset['ready'] = 'true';
   } catch (error) {
     rootEl.textContent = `Failed to load application definition: ${String(error)}`;

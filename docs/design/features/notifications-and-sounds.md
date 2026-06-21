@@ -44,7 +44,7 @@ Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-arch
   notification panel on click. `critical` severity bypasses the bucket but still groups beyond 3
   simultaneous ([../components/frontend/notification-center.md](../components/frontend/notification-center.md)).
   Suppressed toasts still enter the store and play at most one grouped sound.
-- T6. `actions[]` render as toast buttons (e.g. "Open blotter" → open-view, command actions gated
+- T6. `actions[]` render as toast buttons (e.g. "Open blotter" → open-panel, command actions gated
   by role); the same actions appear in the panel row.
 
 ### Notification panel

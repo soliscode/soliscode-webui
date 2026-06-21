@@ -45,7 +45,7 @@ monolith path < 50 ms p95 at 50k/sec simulator rate (leaves budget for bus + sca
 
 12. Metadata model + JSON Schema + validation (refs, types, CEL type-check); MetadataRepository;
     METADATA_GET/METADATA. **AC**: invalid-definition corpus rejected with precise errors.
-13. App shell: load definition, menus, view catalog, open table views in Dockview panels;
+13. App shell: load definition, menus, panel catalog, open panels in Dockview;
     workspace save/restore (WS_* messages, repository). **AC**: L7/L8 measured on example
     workspace; Playwright workspace round-trip.
 14. METADATA_UPDATE push + live adoption of additive changes. **AC**: publish new view → appears

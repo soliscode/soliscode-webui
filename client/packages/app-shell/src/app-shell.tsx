@@ -23,25 +23,30 @@ import {
 import { CommandTracker, type ConnectionClient } from '@soliscode/connection';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
-import { MenuBar, ViewCatalog } from './chrome.js';
+import { MenuBar, PanelCatalog } from './chrome.js';
 import { mountFormView } from './form-view.js';
-import { interpret, viewCatalog, type AppModel, type ViewModel } from './interpreter.js';
+import {
+  interpret,
+  panelCatalog,
+  type AppModel,
+  type LayoutNode,
+  type PanelModel,
+  type ViewModel,
+} from './interpreter.js';
 import { mountNotificationPanel } from './notification-view.js';
 import { createPanelHost, type PanelHost } from './panel-host.js';
 import { mountTableView, type TableEditingServices } from './table-view.js';
 import { parseWorkspace, serializeWorkspace } from './workspace-document.js';
 
-/** The builtin notification panel view id (notification-center.md); not part of metadata. */
-const NOTIFICATIONS_VIEW_ID = 'view.sc-notifications';
-/** The framework-provided notification view, surfaced in the catalog alongside metadata views. The
- *  shell intercepts its id in openWith/resolveMount to mount the panel, so panelType is informational
- *  (`table` per notification-center.md: the standard grid over a local adapter). */
-const NOTIFICATIONS_VIEW: ViewModel = {
-  id: NOTIFICATIONS_VIEW_ID,
+/** The builtin notification panel id (notification-center.md); not part of metadata. */
+const NOTIFICATIONS_PANEL_ID = 'panel.sc-notifications';
+/** The framework-provided notification panel, surfaced in the catalog alongside metadata panels. The
+ *  shell intercepts its id in openWith/resolveMount to mount the notification view, so the layout below
+ *  is only a placeholder used for the catalog title. */
+const NOTIFICATIONS_PANEL: PanelModel = {
+  id: NOTIFICATIONS_PANEL_ID,
   title: 'Notifications',
-  panelType: 'table',
-  columns: [],
-  defaultSort: [],
+  layout: { kind: 'view', view: { id: 'view0', type: 'table', title: 'Notifications', columns: [], defaultSort: [] } },
   requiredRoles: [],
 };
 
@@ -51,37 +56,86 @@ export interface AppShellProps {
   /** Test seam: override the toast/sound backends. Production uses AntD + Web Audio. */
   notificationBackends?: { notifier: ToastNotifier; player: SoundPlayer };
   /**
-   * View ids to open on a FRESH session (no saved workspace) — a first-run/default layout. Opened with
+   * Panel ids to open on a FRESH session (no saved workspace) — a first-run/default layout. Opened with
    * autosave suppressed, so a fresh session always starts here until the user changes the layout (which
    * then persists and restores). A saved workspace (even an intentionally empty one) takes precedence.
    * Pass a stable array reference. Demo/showcase apps use this; the dev-harness leaves it unset.
    */
-  defaultViews?: string[];
+  defaultPanels?: string[];
 }
 
-/** Mounts a view's content into its panel container by panel type; returns the panel disposer. */
-function mountView(
+/**
+ * Mount a panel into its (Dockview) container: render its app-fixed layout tree as a non-interactive
+ * nested flex split, mounting each leaf VIEW's content (the user docks panels but can't rearrange views
+ * within one). Returns a disposer over every mounted view.
+ */
+function mountPanel(
   container: HTMLElement,
+  panel: PanelModel,
+  connection: ConnectionClient,
+  tracker: CommandTracker | null,
+  commands: Map<string, CommandDefinition>,
+  makeHost: (viewKey: string) => PanelHost,
+  editing: TableEditingServices
+): () => void {
+  const disposers: Array<() => void> = [];
+  const render = (node: LayoutNode, parent: HTMLElement): void => {
+    if (node.kind === 'split') {
+      const split = document.createElement('div');
+      split.className = 'sc-panel-split';
+      split.style.cssText = `display:flex;flex-direction:${node.direction};flex:1 1 0;min-width:0;min-height:0`;
+      for (const child of node.children) {
+        const cell = document.createElement('div');
+        cell.style.cssText = `flex:${String(child.size)} 1 0;min-width:0;min-height:0;display:flex;flex-direction:column`;
+        split.appendChild(cell);
+        render(child.node, cell);
+      }
+      parent.appendChild(split);
+      return;
+    }
+    const viewEl = document.createElement('div');
+    viewEl.className = 'sc-panel-view';
+    viewEl.dataset['view'] = node.view.id;
+    viewEl.style.cssText = 'flex:1 1 0;min-width:0;min-height:0;position:relative;overflow:hidden';
+    parent.appendChild(viewEl);
+    disposers.push(
+      mountViewContent(viewEl, `${panel.id}/${node.view.id}`, node.view, connection, tracker, commands, makeHost, editing)
+    );
+  };
+  container.style.cssText = 'display:flex;flex-direction:column;height:100%';
+  render(panel.layout, container);
+  return () => {
+    for (const dispose of disposers) {
+      dispose();
+    }
+    container.replaceChildren();
+  };
+}
+
+/** Mount one view's content (table/form/…) into a leaf container; returns its disposer. */
+function mountViewContent(
+  container: HTMLElement,
+  viewKey: string,
   view: ViewModel,
   connection: ConnectionClient,
   tracker: CommandTracker | null,
-  command: CommandDefinition | undefined,
-  host: PanelHost,
+  commands: Map<string, CommandDefinition>,
+  makeHost: (viewKey: string) => PanelHost,
   editing: TableEditingServices
 ): () => void {
-  if (view.panelType === 'table') {
-    return mountTableView(container, view, connection, host, editing);
+  if (view.type === 'table') {
+    return mountTableView(container, view, connection, makeHost(viewKey), editing);
   }
-  if (view.panelType === 'form') {
+  if (view.type === 'form') {
+    const command = commands.get(view.command ?? '');
     if (command && tracker) {
       return mountFormView(container, command, tracker);
     }
     container.textContent = `Form view "${view.title}" references an unknown command.`;
     return () => {};
   }
-  // chart/editor/composite/custom ship in later phases (doc 02/05); render a clear placeholder
-  // rather than an empty panel so an unimplemented view type is obvious, not silently blank.
-  container.textContent = `View "${view.title}" uses panel type "${view.panelType}", which is not yet supported.`;
+  // chart/editor/custom ship in later phases (doc 02/05); a clear placeholder beats a blank region.
+  container.textContent = `View "${view.title}" uses type "${view.type}", which is not yet supported.`;
   return () => {};
 }
 
@@ -114,7 +168,7 @@ export function AppShell({
   model: initialModel,
   connection,
   notificationBackends,
-  defaultViews,
+  defaultPanels,
 }: AppShellProps): ReactElement {
   // The interpreted model is state, not just a prop: the shell adopts metadata changes live (doc 05)
   // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
@@ -162,7 +216,7 @@ export function AppShell({
       sounds: soundsRef.current,
       isFocused: () => (typeof document === 'undefined' ? true : document.hasFocus()),
       openPanel: () => {
-        openViewRef.current(NOTIFICATIONS_VIEW_ID);
+        openViewRef.current(NOTIFICATIONS_PANEL_ID);
       },
     });
     notificationRef.current = runtime;
@@ -207,10 +261,11 @@ export function AppShell({
     if (!controller) {
       return;
     }
-    // Prune view state to panels still open, so closed panels don't accumulate in the envelope.
+    // Prune view state to panels still open, so closed panels don't accumulate in the envelope. Keys
+    // are `${panelId}/${viewId}` (a panel can host several views), so prune by the panel-id prefix.
     const live = new Set(controller.panels().map((panel) => panel.id));
     const viewState = Object.fromEntries(
-      [...viewStateRef.current].filter(([panelId]) => live.has(panelId))
+      [...viewStateRef.current].filter(([key]) => live.has(key.split('/')[0] ?? key))
     );
     const document = serializeWorkspace(controller.serialize(), viewState);
     void connection.workspaces
@@ -268,36 +323,36 @@ export function AppShell({
   const openWith = useCallback(
     (
       controller: LayoutController,
-      viewId: string,
+      panelId: string,
       position?: OpenPanelSpec['position']
     ): void => {
-      if (viewId === NOTIFICATIONS_VIEW_ID) {
+      if (panelId === NOTIFICATIONS_PANEL_ID) {
         controller.openPanel({
-          id: viewId,
+          id: panelId,
           title: 'Notifications',
-          contentId: viewId,
+          contentId: panelId,
           mount: mountNotifications,
           position,
         });
         return;
       }
-      const view = model.views.get(viewId);
-      if (!view) {
+      const panel = model.panels.get(panelId);
+      if (!panel) {
         return;
       }
       controller.openPanel({
-        id: viewId,
-        title: view.title,
-        contentId: viewId,
+        id: panelId,
+        title: panel.title,
+        contentId: panelId,
         position,
         mount: (container) =>
-          mountView(
+          mountPanel(
             container,
-            view,
+            panel,
             connection,
             trackerRef.current,
-            model.commands.get(view.command ?? ''),
-            createPanelHost(viewId, viewStateRef.current, scheduleSave),
+            model.commands,
+            (viewKey) => createPanelHost(viewKey, viewStateRef.current, scheduleSave),
             editingServices
           ),
       });
@@ -305,24 +360,24 @@ export function AppShell({
     [model, connection, mountNotifications, scheduleSave, editingServices]
   );
 
-  // Rebuilds a restored panel's content from its persisted content id (= a view id), reusing the same
-  // mount path as opening a view. A content id with no matching view resolves to undefined, so the
+  // Rebuilds a restored panel's content from its persisted content id (= a panel id), reusing the same
+  // mount path as opening a panel. A content id with no matching panel resolves to undefined, so the
   // layout's restore renders that panel empty rather than failing.
   const resolveMount = useCallback<MountForContent>(
-    (contentId, panelId) => {
-      if (contentId === NOTIFICATIONS_VIEW_ID) {
+    (contentId) => {
+      if (contentId === NOTIFICATIONS_PANEL_ID) {
         return mountNotifications;
       }
-      const view = model.views.get(contentId);
-      return view
+      const panel = model.panels.get(contentId);
+      return panel
         ? (container) =>
-            mountView(
+            mountPanel(
               container,
-              view,
+              panel,
               connection,
               trackerRef.current,
-              model.commands.get(view.command ?? ''),
-              createPanelHost(panelId, viewStateRef.current, scheduleSave),
+              model.commands,
+              (viewKey) => createPanelHost(viewKey, viewStateRef.current, scheduleSave),
               editingServices
             )
         : undefined;
@@ -361,10 +416,10 @@ export function AppShell({
             // path below, so an intentional empty workspace is never re-seeded with defaults. The first
             // view anchors the layout; the rest TILE around it (right, then below) so the demo lands on
             // several views at once rather than a stack of tabs.
-            if (defaultViews && defaultViews.length > 0) {
+            if (defaultPanels && defaultPanels.length > 0) {
               restoringRef.current = true;
               try {
-                const [anchor, ...rest] = defaultViews;
+                const [anchor, ...rest] = defaultPanels;
                 if (anchor !== undefined) {
                   openWith(controller, anchor);
                   rest.forEach((viewId, i) => {
@@ -406,7 +461,7 @@ export function AppShell({
         }
       );
     },
-    [openWith, connection, resolveMount, scheduleSave, defaultViews]
+    [openWith, connection, resolveMount, scheduleSave, defaultPanels]
   );
 
   // Tear down on unmount (e.g. logout): mark disposed (so a late load() bails), clear the autosave
@@ -439,11 +494,11 @@ export function AppShell({
     openViewRef.current = openView;
   }, [openView]);
 
-  const viewTitle = useCallback(
-    (viewId: string): string =>
-      viewId === NOTIFICATIONS_VIEW_ID
-        ? NOTIFICATIONS_VIEW.title
-        : (model.views.get(viewId)?.title ?? viewId),
+  const panelTitle = useCallback(
+    (panelId: string): string =>
+      panelId === NOTIFICATIONS_PANEL_ID
+        ? NOTIFICATIONS_PANEL.title
+        : (model.panels.get(panelId)?.title ?? panelId),
     [model]
   );
 
@@ -490,15 +545,15 @@ export function AppShell({
 
   return (
     <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
-      <MenuBar menus={model.menus} viewTitle={viewTitle} onOpenView={openView} />
+      <MenuBar menus={model.menus} panelTitle={panelTitle} onOpenPanel={openView} />
       <div className="sc-app-body" style={BODY_STYLE}>
-        <ViewCatalog
-          views={
-            model.views.has(NOTIFICATIONS_VIEW_ID)
-              ? viewCatalog(model)
-              : [...viewCatalog(model), NOTIFICATIONS_VIEW]
+        <PanelCatalog
+          panels={
+            model.panels.has(NOTIFICATIONS_PANEL_ID)
+              ? panelCatalog(model)
+              : [...panelCatalog(model), NOTIFICATIONS_PANEL]
           }
-          onOpenView={openView}
+          onOpenPanel={openView}
         />
         <main className="sc-app-main" style={MAIN_STYLE}>
           <LayoutHost className="dockview-theme-light" onReady={handleLayoutReady} />

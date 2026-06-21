@@ -4,7 +4,7 @@
 
 ## Responsibility
 
-The `chart` panelType: a thin, disciplined wrapper around Apache ECharts that binds series to
+The `chart` view type: a thin, disciplined wrapper around Apache ECharts that binds series to
 table columns per view metadata, applies streaming updates per frame from data-layer series
 buffers, and derives its theme from the token system. It owns ECharts lifecycle and keeps all
 high-rate work off React.

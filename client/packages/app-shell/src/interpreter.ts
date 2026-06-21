@@ -50,28 +50,56 @@ export interface SortSpec {
   dir: 'asc' | 'desc';
 }
 
+/**
+ * A VIEW: one typed content widget (table/form/chart/…) bound to a table/command, living inside a
+ * panel's layout. `id` is unique WITHIN its panel (it keys the view's persisted state + linking).
+ */
 export interface ViewModel {
   id: string;
-  title: string;
-  panelType: string;
-  /** The bound table id (table panels). */
+  /** The content type: table | form | chart | editor | custom (was the old top-level `panelType`). */
+  type: string;
+  /** The bound table id (table views). */
   table?: string;
-  /** The bound command id (form panels). */
+  /** The bound command id (form views). */
   command?: string;
   columns: ViewColumn[];
   defaultSort: SortSpec[];
   /**
-   * The normalized grid configuration for `table` panels (columns, groups, hierarchy, editable,
-   * filter/search), parsed from the view's `config` block. Undefined for non-table panels. The
-   * legacy `columns`/`defaultSort` above remain for the v1 grid until SolisGrid v2 consumes this.
+   * The normalized grid configuration for `table` views (columns, groups, hierarchy, editable,
+   * filter/search), parsed from the view's `config` block. Undefined for non-table views.
    */
   tableConfig?: TableViewConfig;
+  /** Display title (used as the view's region label when a panel shows more than one view). */
+  title: string;
+}
+
+/**
+ * A panel's intra-panel arrangement of views, fixed by the app (the user docks panels but can't
+ * rearrange views within one). A leaf holds one view; a split lays children out in a row/column with
+ * relative {@link SizedNode.size} weights. Rendered as a non-interactive nested flex layout.
+ */
+export type LayoutNode =
+  | { kind: 'view'; view: ViewModel }
+  | { kind: 'split'; direction: 'row' | 'column'; children: SizedNode[] };
+
+export interface SizedNode {
+  /** Relative flex weight within the parent split (default 1). */
+  size: number;
+  node: LayoutNode;
+}
+
+/** A PANEL: the user-dockable unit (one Dockview panel). Its layout of views is app-arranged. */
+export interface PanelModel {
+  id: string;
+  title: string;
+  layout: LayoutNode;
   requiredRoles: string[];
 }
 
 export interface MenuItem {
   type: string;
-  view?: string;
+  /** The panel id an `open-panel` item opens. */
+  panel?: string;
   action?: string;
 }
 
@@ -85,7 +113,8 @@ export interface MenuModel {
 export interface AppModel {
   app: AppInfo;
   tables: Map<string, TableModel>;
-  views: Map<string, ViewModel>;
+  /** Panels by id (the dockable units); each holds a layout of views. */
+  panels: Map<string, PanelModel>;
   /** Commands by id, compiled for the forms engine (params + deadline + guidance). */
   commands: Map<string, CommandDefinition>;
   /** Per-event-class sound declarations (defaults + customizability) for the sound engine. */
@@ -163,14 +192,14 @@ export function interpret(json: string): AppModel {
     });
   }
 
-  const views = new Map<string, ViewModel>();
-  for (const raw of arr(root['views'])) {
-    const v = obj(raw);
-    const id = str(v['id']);
+  const panels = new Map<string, PanelModel>();
+  for (const raw of arr(root['panels'])) {
+    const p = obj(raw);
+    const id = str(p['id']);
     if (!id) {
       continue;
     }
-    views.set(id, interpretView(id, v));
+    panels.set(id, interpretPanel(id, p));
   }
 
   const commands = new Map<string, CommandDefinition>();
@@ -213,12 +242,12 @@ export function interpret(json: string): AppModel {
         .map(obj)
         .map((item) => ({
           type: str(item['type']),
-          view: str(item['view']) || undefined,
+          panel: str(item['panel']) || undefined,
           action: str(item['action']) || undefined,
         })),
     }));
 
-  return { app, tables, views, commands, sounds, menus };
+  return { app, tables, panels, commands, sounds, menus };
 }
 
 function bound(value: unknown): number | string | undefined {
@@ -242,6 +271,40 @@ function interpretParam(p: Json): FieldDeclaration {
   };
 }
 
+/**
+ * Interpret a panel: its layout of views. A panel declares either `layout` (a split tree) or, as a
+ * shorthand for the common single-view case, a bare `view`. An empty/absent layout yields a single
+ * empty view leaf (the shell renders an "unsupported" placeholder), keeping the model total.
+ */
+function interpretPanel(id: string, p: Json): PanelModel {
+  const layout =
+    p['layout'] !== undefined
+      ? interpretLayout(obj(p['layout']), 0)
+      : ({ kind: 'view', view: interpretView(viewId(obj(p['view']), 0), obj(p['view'])) } as LayoutNode);
+  return { id, title: str(p['title'], id), layout, requiredRoles: roles(p['requiredRoles']) };
+}
+
+/** A view's id within its panel; defaults to a positional id so single-view panels can omit it. */
+function viewId(v: Json, index: number): string {
+  return str(v['id']) || `view${String(index)}`;
+}
+
+/** Recursively parse a layout node: a split (has `children`) or a leaf view (its `view`/inline fields). */
+function interpretLayout(node: Json, index: number): LayoutNode {
+  if (Array.isArray(node['children'])) {
+    return {
+      kind: 'split',
+      direction: node['direction'] === 'row' ? 'row' : 'column',
+      children: arr(node['children']).map((child, i) => {
+        const c = obj(child);
+        return { size: num(c['size']) ?? 1, node: interpretLayout(c, i) };
+      }),
+    };
+  }
+  const v = obj(node['view']);
+  return { kind: 'view', view: interpretView(viewId(v, index), v) };
+}
+
 function interpretView(id: string, v: Json): ViewModel {
   const config = obj(v['config']);
   const table = str(v['table']) || undefined;
@@ -263,16 +326,16 @@ function interpretView(id: string, v: Json): ViewModel {
     .filter((s) => str(s['column']) !== '')
     .map((s) => ({ column: str(s['column']), dir: s['dir'] === 'desc' ? 'desc' : 'asc' }));
 
+  const type = str(v['type']);
   return {
     id,
     title: str(v['title'], id),
-    panelType: str(v['panelType']),
+    type,
     table,
     command: str(config['command']) || str(v['command']) || undefined,
     columns,
     defaultSort,
-    tableConfig: str(v['panelType']) === 'table' ? interpretTableConfig(config) : undefined,
-    requiredRoles: roles(v['requiredRoles']),
+    tableConfig: type === 'table' ? interpretTableConfig(config) : undefined,
   };
 }
 
@@ -329,7 +392,23 @@ function interpretTableConfig(config: Json): TableViewConfig {
   };
 }
 
-/** The view catalog: every view, in document order (what menus + a catalog UI list). */
-export function viewCatalog(model: AppModel): ViewModel[] {
-  return [...model.views.values()];
+/** The panel catalog: every panel, in document order (what menus + a catalog UI list). */
+export function panelCatalog(model: AppModel): PanelModel[] {
+  return [...model.panels.values()];
+}
+
+/** Every view across all panels' layouts, in document order (depth-first). */
+export function panelViews(panel: PanelModel): ViewModel[] {
+  const out: ViewModel[] = [];
+  const walk = (node: LayoutNode): void => {
+    if (node.kind === 'view') {
+      out.push(node.view);
+    } else {
+      node.children.forEach((c) => {
+        walk(c.node);
+      });
+    }
+  };
+  walk(panel.layout);
+  return out;
 }
