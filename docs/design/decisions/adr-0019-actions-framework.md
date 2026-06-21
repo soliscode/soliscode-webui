@@ -1,0 +1,105 @@
+# ADR-0019 — Actions as a scoped affordance layer over commands
+
+**Status**: Proposed
+**Date**: 2026-06-21
+
+## Context
+
+Users invoke operations from many places: the app menu bar, a panel's header, a view's toolbar,
+and per-row in a grid. Today these affordances are specified by **five unrelated mechanisms**:
+`menus[]` items (`open-panel` / `builtin` / `separator`), the panel-header built-ins, `editable[]`
+cell→command bindings, `NotificationAction.actions[]`, and the **deferred** FDC3 "intents"
+([ADR-0016](adr-0016-panel-linking-fdc3-channels.md), which explicitly reserved "an intent
+resolver / action API" for Phase 2). Each has its own shape, so a new surface means a new schema,
+and there is no single way to place a command on a toolbar, a row context menu, or a menu path.
+
+Separately, **commands** (doc 07) are well-defined *server operations*: `source`, typed `params`,
+`timeoutMs`, `unknownOutcomeGuidance`, `requiredRoles`, with a result lifecycle (`COMMAND` frame,
+`CommandTracker`). What is missing is the *presentation/binding layer* that decides **where** an
+operation appears, **what it's called**, **when it's enabled**, and **what context it carries**.
+
+Forces:
+
+- A panel may host multiple views (ADR-0018); a view may have a selection; a grid has rows. Actions
+  must attach at the right granularity and carry the right context (selected keys, the row's
+  fields).
+- The framework is metadata-driven: which actions exist, and where, must come from the Application
+  Definition, not code (custom views aside).
+- Actions are user-initiated and low-rate; they must not be pushed onto the data-plane hot path
+  (L3).
+- We should not duplicate command metadata, and we should not invent a new protocol surface for
+  what `COMMAND` already does.
+
+## Decision
+
+Introduce an **action**: a metadata-declared, scoped UI affordance that *invokes* a target. An
+action is distinct from a command and references one by id; it is **not** a replacement for the
+command schema.
+
+1. **Two layers.** *Command* = server operation (unchanged). *Action* = affordance + binding that
+   triggers a target. The target is a discriminated union: **`command`** (the common case),
+   **`builtin`** (a framework function), **`openPanel`** (navigation), or **`intent`** (FDC3
+   `raiseIntent`, Phase 2).
+2. **Positional scope** at four levels — **global** (top-level `actions[]`), **panel** (a panel's
+   `actions[]`), **view** (a view's `actions[]`, carrying the current selection), and **row** (a
+   table view's `config.rowActions[]`, carrying the one row). Scope is set by *where* the action is
+   declared, not by a field. An `ActionRegistry` merges scoped declarations, paralleling the
+   settings scope cascade.
+3. **Declaration fields**: `name`, `label`, `icon` (named token or asset ref), `menuLocation`
+   (hierarchical), optional `placement`/`primary` (toolbar vs menu vs row-inline), optional
+   `requiredRoles` (a client-side hide hint; server authz stays authoritative), optional
+   `enabledWhen`/`visibleWhen` (a **new** client-side CEL context, not doc 07's server-side
+   virtual-table expressions), optional `selection` (single/multi + bounds, view scope), and
+   `target` with a `bind` mapping the runtime context (`row.<col>`/`row.key`, `selection.*`,
+   literals — the existing forms-prefill spelling, not a new one) to command params.
+4. **Invocation modes** for command targets: **`form`** (open the command's form prefilled) or
+   **`submit`** (optional confirm, then submit). Multi-select prefers one command call with an
+   array param, falling back to per-row.
+5. **Unify existing surfaces.** `menus[]` becomes sugar for / derived from global actions;
+   `NotificationAction` keeps its `NOTIFICATION` wire shape (doc 08) and is only *rendered*
+   client-side through the shared action dispatcher (no payload change); `editable[]` stays for
+   inline cell editing while row *operations* move to `rowActions[]`. The Phase-2 intent resolver
+   becomes the `intent` target.
+6. **No new protocol.** Command actions reuse `COMMAND` and `CommandTracker`; built-in/navigation
+   actions and the `NotificationAction` rendering are client-only; invocations are `ACTION_LOG`
+   capture points (doc 10).
+
+Design detail: [actions-framework.md](../components/frontend/actions-framework.md). On acceptance,
+the schema folds into [07 — Metadata Schema](../system/07-metadata-schema.md).
+
+## Alternatives considered
+
+- **Extend commands to carry presentation (label/icon/menu/scope) directly.** Rejected: a command
+  is a single server operation but may be surfaced in several places with different labels/contexts
+  (a row "Cancel" and a toolbar "Cancel selected"); presentation is many-to-one over commands, and
+  baking it in conflates wire concern with UI placement.
+- **Keep the five mechanisms; just add a sixth for the new surfaces.** Rejected: more parallel
+  schemas, more drift, no uniform placement/binding/enablement story.
+- **Code-only action registration (like custom panels/fields).** Rejected as the default: actions
+  must be metadata-driven for the no-code app model. A code path remains for custom views' bespoke
+  actions, as an extension.
+- **User-rearrangeable action placement.** Rejected, consistent with ADR-0018: the application
+  curates placement (`menuLocation`/`placement`); the user does not re-author it.
+
+## Consequences
+
+- **Positive:** one declaration model for every invocable affordance; uniform authz, enablement,
+  icon/label, and context binding; the long-deferred action/intent API (ADR-0016) gets a home and
+  generalizes beyond intents; no new protocol or command duplication; `ACTION_LOG` capture becomes
+  uniform.
+- **Negative / cost:** a new framework subsystem (`ActionRegistry` + rendering surfaces + CEL
+  enablement) and migration of `menus[]`/`NotificationAction` onto it; CEL evaluation in
+  `enabledWhen` adds a (lazy, off-hot-path) client cost; multi-select bulk semantics need a clear
+  convention per command (array param vs per-row).
+- **Relationship to other ADRs:** realizes the Phase-2 action API reserved by **ADR-0016**; binds
+  the row/selection context defined by **ADR-0016** (selection) and **ADR-0018** (panels/views);
+  reuses the command lifecycle of **ADR-0015**/doc 08. Action `requiredRoles` is a client-side hide
+  hint only — server per-table/command authorization stays authoritative (doc 09), consistent with
+  **ADR-0018**'s panel-level role-gating. Supersedes nothing.
+- **Follow-ups on acceptance:** fold the schema into doc 07 — including the new `enabledWhen`/
+  `visibleWhen`/`bind` CEL context grammar and a **list/array param type** for `bulk: "array"`
+  (doc 07 params are scalar today) — with `MetadataValidator` checks (unique `name` per scope, known
+  target ids, valid `menuLocation`, `bind` typed against the target command's params); add the
+  decision to the
+  executive-summary table; sequence implementation as command/builtin/openPanel targets first,
+  `intent` target with the Phase-2 resolver.
