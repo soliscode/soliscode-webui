@@ -1,0 +1,312 @@
+/**
+ * SolisChart: the `chart` view type (components/frontend/charts.md). A thin React wrapper around
+ * Apache ECharts that owns the instance lifecycle, binds series to a {@link PanelStore}'s columns,
+ * streams updates per frame off the React tree, derives its theme from the token system, and resizes
+ * with its Dockview panel. React renders only the container div; all high-rate work runs in a single
+ * mount effect (no re-render per tick).
+ *
+ * ECharts is tree-shaken: `echarts/core` plus the used charts (line/bar/candlestick), components
+ * (grid/tooltip/dataZoom/legend), and the canvas renderer — registered once at module load.
+ */
+import { deriveEChartsTheme, type TokenMap } from '@soliscode/theme';
+import type { PanelStore } from '@soliscode/connection';
+import { BarChart, CandlestickChart, LineChart } from 'echarts/charts';
+import {
+  DataZoomComponent,
+  GridComponent,
+  LegendComponent,
+  TooltipComponent,
+} from 'echarts/components';
+import * as echarts from 'echarts/core';
+import type { EChartsType } from 'echarts/core';
+import { CanvasRenderer } from 'echarts/renderers';
+import type { ReactElement } from 'react';
+import { useEffect, useRef } from 'react';
+
+import type { ChartViewConfig } from './chart-config.js';
+import { buildChartOption } from './chart-options.js';
+import {
+  createFlushScheduler,
+  createSeriesFeeds,
+  type FlushScheduler,
+  type Raf,
+} from './chart-stream.js';
+
+echarts.use([
+  LineChart,
+  BarChart,
+  CandlestickChart,
+  GridComponent,
+  TooltipComponent,
+  DataZoomComponent,
+  LegendComponent,
+  CanvasRenderer,
+]);
+
+/** The registered name of the token-derived ECharts theme (charts.md §Theming). */
+const ACTIVE_THEME = 'sc-active';
+
+/**
+ * The theme surface the chart needs: the concrete-resolved token map (ECharts can't read `var()`,
+ * theme-engine.md) and a change subscription. `ThemeEngine` from `@soliscode/theme` satisfies it.
+ */
+export interface ChartThemeSource {
+  tokens(): Readonly<TokenMap>;
+  onChange(listener: () => void): () => void;
+}
+
+/** The subset of the shell's panel host the chart uses to persist zoom / visible-series view state. */
+export interface ChartPanelHost {
+  readonly initialViewState: unknown;
+  setViewState(state: unknown): void;
+}
+
+/** Persisted chart view state (charts.md): the dataZoom window and which series are visible. */
+export interface ChartViewState {
+  zoom?: { start: number; end: number };
+  visibleSeries?: string[];
+}
+
+/** Parse opaque persisted view state into a {@link ChartViewState}, ignoring anything malformed. */
+export function parseChartViewState(raw: unknown): ChartViewState {
+  if (typeof raw !== 'object' || raw === null) {
+    return {};
+  }
+  const obj = raw as Record<string, unknown>;
+  const state: ChartViewState = {};
+  const zoom = obj['zoom'];
+  if (typeof zoom === 'object' && zoom !== null) {
+    const z = zoom as Record<string, unknown>;
+    if (typeof z['start'] === 'number' && typeof z['end'] === 'number') {
+      state.zoom = { start: z['start'], end: z['end'] };
+    }
+  }
+  const visible = obj['visibleSeries'];
+  if (Array.isArray(visible) && visible.every((v): v is string => typeof v === 'string')) {
+    state.visibleSeries = visible;
+  }
+  return state;
+}
+
+export interface SolisChartProps {
+  /**
+   * The per-panel row model this chart binds its series to. SolisChart takes ownership of the store's
+   * listener lifecycle: it disposes the store on unmount (the only teardown `PanelStore.series()`
+   * offers — there is no per-feed unsubscribe). Pass a **dedicated** store and do not register your
+   * own `onChange` on it (it would be cleared on unmount); the caller still owns the connection
+   * subscription that feeds the store its deltas.
+   */
+  store: PanelStore;
+  /** The normalized chart view config (stable across renders — drives a full re-init when changed). */
+  config: ChartViewConfig;
+  /** Token-derived theme + change events; omit to render with ECharts' default theme. */
+  theme?: ChartThemeSource;
+  /** Persists zoom / visible-series view state across sessions (the shell's panel host). */
+  host?: ChartPanelHost;
+  /** Extra class on the container (always carries `sc-chart`). */
+  className?: string;
+  /** Injected in tests; defaults to `requestAnimationFrame`. */
+  raf?: Raf;
+}
+
+const defaultRaf: Raf = (cb) => {
+  if (typeof requestAnimationFrame === 'function') {
+    requestAnimationFrame(() => {
+      cb();
+    });
+  } else {
+    setTimeout(cb, 16);
+  }
+};
+
+/** The legend item names ECharts resolved for the current option (its declared series). */
+function legendNames(chart: EChartsType): string[] {
+  // getOption() returns a normalized option whose component blocks are arrays; the chart's own types
+  // don't narrow to this shape, so read it through an explicit projection.
+  const option = chart.getOption() as unknown as { legend?: { data?: string[] }[] };
+  return option.legend?.[0]?.data ?? [];
+}
+
+/** The current dataZoom window as start/end percentages, or undefined when unzoomed. */
+function readZoom(chart: EChartsType): { start: number; end: number } | undefined {
+  const option = chart.getOption() as unknown as {
+    dataZoom?: { start?: number; end?: number }[];
+  };
+  const dz = option.dataZoom?.[0];
+  if (dz === undefined || typeof dz.start !== 'number' || typeof dz.end !== 'number') {
+    return undefined;
+  }
+  return { start: dz.start, end: dz.end };
+}
+
+/** The currently-visible series names from the legend's selection map, or undefined when unset. */
+function readVisible(chart: EChartsType): string[] | undefined {
+  const option = chart.getOption() as unknown as {
+    legend?: { selected?: Record<string, boolean> }[];
+  };
+  const selected = option.legend?.[0]?.selected;
+  if (selected === undefined) {
+    return undefined;
+  }
+  return Object.keys(selected).filter((name) => selected[name]);
+}
+
+/**
+ * The chart view. Mounts ECharts into a container div, streams the store's series buffers into it one
+ * `setOption` per frame, re-inits on theme change (ECharts themes are init-time), and resizes with the
+ * panel. Returns a container the panel sizes; everything else lives in the mount effect.
+ */
+export function SolisChart({
+  store,
+  config,
+  theme,
+  host,
+  className,
+  raf,
+}: SolisChartProps): ReactElement {
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (el === null) {
+      return undefined;
+    }
+    const schedule = raf ?? defaultRaf;
+    const feeds = createSeriesFeeds(store, config);
+    const baseOption = buildChartOption(config);
+
+    let chart: EChartsType | null = null;
+    let scheduler: FlushScheduler | null = null;
+    // The chart owns its view state in memory; the host persists it (replace-not-merge, charts.md).
+    let viewState = parseChartViewState(host?.initialViewState);
+
+    const persist = (): void => {
+      host?.setViewState(viewState);
+    };
+
+    const onZoom = (): void => {
+      if (chart === null) {
+        return;
+      }
+      const zoom = readZoom(chart);
+      if (zoom !== undefined) {
+        viewState = { ...viewState, zoom };
+        persist();
+      }
+    };
+
+    const onLegend = (): void => {
+      if (chart === null) {
+        return;
+      }
+      viewState = { ...viewState, visibleSeries: readVisible(chart) };
+      persist();
+    };
+
+    const build = (): void => {
+      if (theme !== undefined) {
+        echarts.registerTheme(ACTIVE_THEME, deriveEChartsTheme(theme.tokens()));
+      }
+      const c = echarts.init(el, theme !== undefined ? ACTIVE_THEME : null, { renderer: 'canvas' });
+      c.setOption(baseOption);
+      if (viewState.visibleSeries !== undefined) {
+        const visible = viewState.visibleSeries;
+        const selected: Record<string, boolean> = {};
+        for (const name of legendNames(c)) {
+          selected[name] = visible.includes(name);
+        }
+        c.setOption({ legend: [{ selected }] });
+      }
+      if (viewState.zoom !== undefined) {
+        c.dispatchAction({
+          type: 'dataZoom',
+          start: viewState.zoom.start,
+          end: viewState.zoom.end,
+        });
+      }
+      c.on('datazoom', onZoom);
+      c.on('legendselectchanged', onLegend);
+      chart = c;
+      scheduler = createFlushScheduler(c, feeds, schedule);
+      // Seed the first paint from rows already buffered when the feeds were created.
+      for (const feed of feeds) {
+        feed.setWindow(el.clientWidth);
+      }
+      scheduler.request();
+    };
+
+    build();
+
+    // Theme switch: ECharts themes are init-time, so capture state, dispose, and re-init (charts.md).
+    const offTheme = theme?.onChange(() => {
+      if (chart !== null) {
+        const zoom = readZoom(chart);
+        const visibleSeries = readVisible(chart);
+        // Only overwrite captured fields when present, so a seeded zoom/selection survives a switch
+        // made while the chart is unzoomed / has no explicit selection.
+        viewState = {
+          ...viewState,
+          ...(zoom !== undefined ? { zoom } : {}),
+          ...(visibleSeries !== undefined ? { visibleSeries } : {}),
+        };
+        chart.dispose();
+      }
+      scheduler?.dispose();
+      build();
+    });
+
+    // Each post-flush store notify (already rAF-coalesced) requests one chart flush.
+    const offData = store.onChange(() => {
+      scheduler?.request();
+    });
+
+    // Panel/splitter resize: coalesce to a frame, resize the canvas, and re-window the buffers.
+    let resizePending = false;
+    const observer = new ResizeObserver(() => {
+      if (resizePending) {
+        return;
+      }
+      resizePending = true;
+      schedule(() => {
+        resizePending = false;
+        if (chart === null) {
+          return;
+        }
+        chart.resize();
+        const width = el.clientWidth;
+        for (const feed of feeds) {
+          feed.setWindow(width);
+        }
+        scheduler?.request();
+      });
+    });
+    observer.observe(el);
+
+    return () => {
+      observer.disconnect();
+      offData();
+      if (offTheme !== undefined) {
+        offTheme();
+      }
+      scheduler?.dispose();
+      chart?.dispose();
+      // Null the refs so a resize frame queued before unmount no-ops via the `chart === null` guards
+      // instead of calling resize() on the disposed instance — ResizeObserver.disconnect() does not
+      // cancel an already-scheduled rAF.
+      chart = null;
+      scheduler = null;
+      // SolisChart owns the store's feed lifecycle: PanelStore.series() registers a listener with no
+      // per-feed unsubscribe, so dispose() is the only teardown (it also drops this effect's
+      // onChange). The caller must give the chart a dedicated store and owns the subscription itself.
+      store.dispose();
+    };
+  }, [store, config, theme, host, raf]);
+
+  return (
+    <div
+      ref={containerRef}
+      className={className === undefined ? 'sc-chart' : `sc-chart ${className}`}
+      style={{ width: '100%', height: '100%' }}
+    />
+  );
+}
