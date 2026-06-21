@@ -1,0 +1,30 @@
+{
+  "name": "@soliscode/theme",
+  "version": "0.1.0",
+  "description": "Theme engine: three-tier color tokens (ref/semantic/component) + density resolved to CSS custom properties on :root, with AntD + ECharts derivation (ADR-0017; docs/design/components/frontend/theme-engine.md). Dependency-free — persistence is an injected port.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "vite build && tsc --emitDeclarationOnly -p tsconfig.build.json",
+    "test": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.3",
+    "@vitest/coverage-v8": "^4.1.8",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.0",
+    "vitest": "^4.1.8"
+  }
+}
