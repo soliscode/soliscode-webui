@@ -22,8 +22,10 @@ import {
 } from '@soliscode/components';
 import { CommandTracker, type ConnectionClient } from '@soliscode/connection';
 import { ThemeEngine } from '@soliscode/theme';
+import { ConfigProvider } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
+import { deriveAntdTheme } from './antd-theme.js';
 import { MenuBar, PanelCatalog } from './chrome.js';
 import { mountFormView } from './form-view.js';
 import {
@@ -37,6 +39,7 @@ import {
 import { mountNotificationPanel } from './notification-view.js';
 import { createPanelHost, type PanelHost } from './panel-host.js';
 import { mountTableView, type TableEditingServices } from './table-view.js';
+import { ThemeSwitcher } from './theme-switcher.js';
 import { parseWorkspace, serializeWorkspace } from './workspace-document.js';
 
 /** The builtin notification panel id (notification-center.md); not part of metadata. */
@@ -151,6 +154,17 @@ const SHELL_STYLE = {
   flexDirection: 'column',
   height: '100%',
   minHeight: 0,
+  // Themed chrome: these cascade from the ThemeEngine's `:root` variables (light/dark per theme).
+  background: 'var(--sc-color-bg)',
+  color: 'var(--sc-color-text)',
+} as const;
+
+const TOPBAR_STYLE = {
+  display: 'flex',
+  alignItems: 'center',
+  justifyContent: 'space-between',
+  gap: '8px',
+  borderBottom: '1px solid var(--sc-color-border)',
 } as const;
 
 const BODY_STYLE = {
@@ -181,26 +195,31 @@ export function AppShell({
   useEffect(() => {
     modelRef.current = model;
   }, [model]);
-  // Theme engine per window (theme-engine.md): registers the built-in + app themes, resolves the
-  // active color/density to concrete tokens, and writes them to `:root` so the browser cascades all
-  // `--sc-*` styling. Created mount-once; app themes re-register live on METADATA_UPDATE.
-  const themeEngineRef = useRef<ThemeEngine | null>(null);
+  // Theme engine per window (theme-engine.md): constructed once (pure — built-ins + the app's default
+  // ids), then an effect registers the app themes, writes the active theme's tokens to `:root` so the
+  // browser cascades all `--sc-*` styling, and re-applies on a live METADATA_UPDATE. A tick re-renders
+  // on theme change so the AntD ConfigProvider + dockview class re-derive.
+  const [engine] = useState(
+    () =>
+      new ThemeEngine({
+        defaultColor: initialModel.defaultThemes.light,
+        defaultDark: initialModel.defaultThemes.dark,
+        defaultDensity: initialModel.defaultThemes.density,
+      })
+  );
+  // Only the setter is needed: bumping it re-renders so the inline AntD/dockview derivation re-reads
+  // the engine's freshly-resolved tokens on a theme switch.
+  const [, setThemeTick] = useState(0);
   useEffect(() => {
-    const engine = new ThemeEngine({
-      defaultColor: modelRef.current.defaultThemes.light,
-      defaultDark: modelRef.current.defaultThemes.dark,
-      defaultDensity: modelRef.current.defaultThemes.density,
-    });
-    engine.registerThemes(modelRef.current.themes);
+    engine.registerThemes(model.themes);
     engine.applyTo(document.documentElement.style);
-    themeEngineRef.current = engine;
+    const offChange = engine.onChange(() => {
+      setThemeTick((t) => t + 1);
+    });
     return () => {
-      themeEngineRef.current = null;
+      offChange();
     };
-  }, []);
-  useEffect(() => {
-    themeEngineRef.current?.registerThemes(model.themes);
-  }, [model.themes]);
+  }, [engine, model.themes]);
   // One command tracker per window (forms-engine.md): every form panel submits through it. Created in an
   // effect (not useMemo) so its connection subscription is owned by the same lifecycle that closes it —
   // a StrictMode double-invoke or a connection change can't leak a subscribed-but-never-closed tracker.
@@ -564,22 +583,31 @@ export function AppShell({
     };
   }, [connection]);
 
+  // Cheap; recomputed each render (a theme switch bumps state → re-render → fresh resolved tokens).
+  const antdTheme = deriveAntdTheme(engine.tokens(), engine.mode());
+  const dockviewClass = engine.mode() === 'dark' ? 'dockview-theme-dark' : 'dockview-theme-light';
+
   return (
-    <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
-      <MenuBar menus={model.menus} panelTitle={panelTitle} onOpenPanel={openView} />
-      <div className="sc-app-body" style={BODY_STYLE}>
-        <PanelCatalog
-          panels={
-            model.panels.has(NOTIFICATIONS_PANEL_ID)
-              ? panelCatalog(model)
-              : [...panelCatalog(model), NOTIFICATIONS_PANEL]
-          }
-          onOpenPanel={openView}
-        />
-        <main className="sc-app-main" style={MAIN_STYLE}>
-          <LayoutHost className="dockview-theme-light" onReady={handleLayoutReady} />
-        </main>
+    <ConfigProvider theme={antdTheme}>
+      <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
+        <div className="sc-app-topbar" style={TOPBAR_STYLE}>
+          <MenuBar menus={model.menus} panelTitle={panelTitle} onOpenPanel={openView} />
+          <ThemeSwitcher engine={engine} />
+        </div>
+        <div className="sc-app-body" style={BODY_STYLE}>
+          <PanelCatalog
+            panels={
+              model.panels.has(NOTIFICATIONS_PANEL_ID)
+                ? panelCatalog(model)
+                : [...panelCatalog(model), NOTIFICATIONS_PANEL]
+            }
+            onOpenPanel={openView}
+          />
+          <main className="sc-app-main" style={MAIN_STYLE}>
+            <LayoutHost className={dockviewClass} onReady={handleLayoutReady} />
+          </main>
+        </div>
       </div>
-    </div>
+    </ConfigProvider>
   );
 }

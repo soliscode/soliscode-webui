@@ -114,6 +114,11 @@ export class ThemeEngine {
     return { color: this.colorId, density: this.densityId };
   }
 
+  /** The active color theme's mode (light/dark) — drives the AntD algorithm + dockview theme class. */
+  mode(): 'light' | 'dark' {
+    return this.colorThemes.get(this.colorId)?.mode ?? 'light';
+  }
+
   /** App-designated default light/dark ids, for OS `prefers-color-scheme` sync (T14). */
   osSyncPair(): { light: string; dark: string } {
     return { light: this.lightId, dark: this.darkId };
