@@ -95,4 +95,11 @@ describe('ThemeEngine', () => {
     expect(target.props['--sc-color-bg']).toBe('#abcdef'); // re-applied without an explicit switch
     expect(engine.tokens()['--sc-color-bg']).toBe('#abcdef');
   });
+
+  it('mode() reflects the active color theme mode', () => {
+    const engine = new ThemeEngine();
+    expect(engine.mode()).toBe('light');
+    engine.setColorTheme('theme.dark');
+    expect(engine.mode()).toBe('dark');
+  });
 });

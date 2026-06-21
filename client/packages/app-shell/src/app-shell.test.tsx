@@ -249,6 +249,14 @@ describe('AppShell', () => {
     expect(root.getPropertyValue('--sc-row-height')).toBe('28px'); // normal density
   });
 
+  it('renders the color + density switcher in the top bar (built-in themes)', () => {
+    const { client } = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    expect(screen.getByText('light')).toBeInTheDocument(); // built-in color options
+    expect(screen.getByText('dark')).toBeInTheDocument();
+    expect(screen.getByText('compact')).toBeInTheDocument(); // built-in density option
+  });
+
   it('opens a table view: subscribes with the view spec and builds the grid from its columns', async () => {
     const { client, subscribeSpecs, emitSubscribed } = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={client} />);
