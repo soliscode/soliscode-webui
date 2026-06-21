@@ -78,6 +78,21 @@ describe('SeriesBuffer — append (time series)', () => {
     expect(data.every((p) => p.x >= 50 && p.x <= 60)).toBe(true);
     expect(buf.rawLength).toBe(200); // raw unaffected by the window
   });
+
+  it('pushMany appends a batch of points', () => {
+    const buf = new SeriesBuffer({ historyDepth: 100 });
+    buf.pushMany([
+      { x: 1, y: 10 },
+      { x: 2, y: 20 },
+      { x: 3, y: 30 },
+    ]);
+    expect(buf.rawLength).toBe(3);
+    expect(buf.renderData()).toEqual([
+      { x: 1, y: 10 },
+      { x: 2, y: 20 },
+      { x: 3, y: 30 },
+    ]);
+  });
 });
 
 describe('SeriesBuffer — update (keyed/category)', () => {
