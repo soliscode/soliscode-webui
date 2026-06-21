@@ -21,7 +21,9 @@ test('keyboard navigation moves the focused cell and scrolls the virtualizer to 
   // A cell click sets the active cell (and focuses the grid so keys flow); aria-activedescendant follows.
   await page.locator('.sc-row[data-key="SIM00000"] [data-col="symbol"]').click();
   await expect(page.locator('.sc-cell.sc-focus')).toHaveCount(1);
-  await expect(grid).toHaveAttribute('aria-activedescendant', /SIM00000-symbol$/);
+  const focusedId = await page.locator('.sc-cell.sc-focus').getAttribute('id');
+  expect(focusedId).toBeTruthy();
+  await expect(grid).toHaveAttribute('aria-activedescendant', focusedId ?? '');
 
   // ArrowDown → next row; ArrowRight → next column (exactly one focused cell throughout).
   await grid.press('ArrowDown');

@@ -417,6 +417,10 @@ export class SolisGrid {
   // we scroll toward it and resolve the key in render() once it arrives (generation supersedes stale ones).
   private readonly keyboardNav: boolean;
   private readonly gridId = `scg${String((gridInstanceSeq += 1))}`;
+  // Maps a (rowKey, columnId) pair to a safe, injective DOM id for aria-activedescendant. Keys can be
+  // arbitrary strings (whitespace, delimiters), which would break/alias a string-built id — so we mint
+  // a plain `${gridId}c<n>` id per pair instead, keyed by a length-prefixed pair that can't collide.
+  private readonly cellIdMap = new Map<string, string>();
   private focusCell?: { rowKey: string; columnId: string };
   private pendingFocus?: { index: number; columnId: string; generation: number };
   private focusGeneration = 0;
@@ -537,6 +541,18 @@ export class SolisGrid {
         if (rowKey !== undefined && columnId !== undefined) {
           this.setFocusCell({ rowKey, columnId }, { scroll: false });
           root.focus();
+        }
+      });
+      // Tabbing into the grid must show a focused cell (the root's own outline is suppressed). Initialize
+      // to the first loaded cell when there is no focus yet — without scrolling (a tab-in shouldn't jump).
+      root.addEventListener('focus', () => {
+        if (this.focusCell || this.pendingFocus) {
+          return;
+        }
+        const row = this.store.rows().find((r) => r.index === this.firstLoadedIndex());
+        const columnId = this.columns[0]?.id;
+        if (row && columnId !== undefined) {
+          this.setFocusCell({ rowKey: row.key, columnId }, { scroll: false });
         }
       });
     }
@@ -1112,12 +1128,27 @@ export class SolisGrid {
       this.pendingFocus = undefined;
       return;
     }
+    // Persist the clamp so a later total *increase* can't revive a stale out-of-range target.
     const clamped = Math.max(0, Math.min(pending.index, total - 1));
+    pending.index = clamped;
+    // Index-based resolution (a positional jump): after a re-sort the row at this index may differ from
+    // the one in view when navigation started — that is the intended "go to position N" behaviour.
     const row = this.store.rows().find((r) => r.index === clamped);
     if (row) {
       this.pendingFocus = undefined;
       this.focusCell = { rowKey: row.key, columnId: pending.columnId };
     }
+  }
+
+  /** A safe, injective DOM id for a cell, minted once per (rowKey, columnId) pair (see cellIdMap). */
+  private cellDomId(rowKey: string, columnId: string): string {
+    const pair = `${String(rowKey.length)}:${rowKey}:${columnId}`; // length-prefixed → injective
+    let id = this.cellIdMap.get(pair);
+    if (id === undefined) {
+      id = `${this.gridId}c${String(this.cellIdMap.size)}`;
+      this.cellIdMap.set(pair, id);
+    }
+    return id;
   }
 
   /** Re-derive the focus ring + aria-activedescendant from focusCell against the currently bound rows. */
@@ -1170,21 +1201,33 @@ export class SolisGrid {
     if (index === undefined) {
       return;
     }
-    let left = 0;
-    for (let i = 0; i < index; i += 1) {
-      const column = this.columns[i];
-      if (column) {
-        left += this.effectiveWidth(column);
-      }
-    }
     const target = this.columns[index];
-    const right = left + (target ? this.effectiveWidth(target) : 0);
-    const viewLeft = this.body.scrollLeft;
-    const viewRight = viewLeft + this.body.clientWidth;
+    if (!target || target.pinned) {
+      return; // a pinned column is sticky — always on screen, never scroll for it
+    }
+    // The center column's content-space extent, and the gutters that left/right pinned columns reserve
+    // (they float over the center, so a center cell under a gutter is NOT actually visible).
+    let left = 0;
+    let leftGutter = 0;
+    let rightGutter = 0;
+    this.columns.forEach((column, i) => {
+      const width = this.effectiveWidth(column);
+      if (i < index) {
+        left += width;
+      }
+      if (column.pinned === 'left') {
+        leftGutter += width;
+      } else if (column.pinned === 'right') {
+        rightGutter += width;
+      }
+    });
+    const right = left + this.effectiveWidth(target);
+    const viewLeft = this.body.scrollLeft + leftGutter;
+    const viewRight = this.body.scrollLeft + this.body.clientWidth - rightGutter;
     if (left < viewLeft) {
-      this.body.scrollLeft = left;
+      this.body.scrollLeft = left - leftGutter;
     } else if (right > viewRight) {
-      this.body.scrollLeft = right - this.body.clientWidth;
+      this.body.scrollLeft = right - this.body.clientWidth + rightGutter;
     }
   }
 
@@ -1979,7 +2022,7 @@ export class SolisGrid {
         // not the element). Quick-match + focus classes are re-derived by the post-render reconcile.
         cell.classList.remove('sc-flash-up', 'sc-flash-down', 'sc-qs-match', 'sc-qs-current', 'sc-focus');
         if (this.keyboardNav) {
-          cell.id = `${this.gridId}-${row.key}-${column.id}`; // stable id for aria-activedescendant
+          cell.id = this.cellDomId(row.key, column.id); // safe, injective id for aria-activedescendant
           cell.setAttribute('aria-colindex', String(i + 1));
         }
         this.flashed.delete(cell);
@@ -2019,6 +2062,13 @@ export class SolisGrid {
           }
           this.paintTreeCell(cell, next, row.key, tree.depth, tree.hasChildren);
           if (next !== prev) {
+            if (
+              this.keyboardNav &&
+              this.focusCell?.rowKey === row.key &&
+              this.focusCell.columnId === column.id
+            ) {
+              this.announce(`${column.title}: ${formatCell(next)}`); // focused tree cell value changed (Q5)
+            }
             if (this.cellStates.get(row.key)?.get(column.id)?.kind === 'rejected') {
               this.setCellState(row.key, column.id, null); // an authoritative DELTA clears a reject mark
             }
