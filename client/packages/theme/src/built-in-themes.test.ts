@@ -62,7 +62,9 @@ describe('built-in themes', () => {
         ...t.tokens.component,
       }).forEach((k) => colorKeys.add(k));
     }
-    const densityKeys = Object.keys(DENSITY_NORMAL.tokens);
+    const densityKeys = [DENSITY_COMPACT, DENSITY_NORMAL, DENSITY_SPACIOUS].flatMap((d) =>
+      Object.keys(d.tokens)
+    );
     expect(densityKeys.some((k) => colorKeys.has(k))).toBe(false);
   });
 
