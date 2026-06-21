@@ -26,6 +26,7 @@ import { ConfigProvider } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
 import { deriveAntdTheme } from './antd-theme.js';
+import { mountChartView } from './chart-view.js';
 import { MenuBar, PanelCatalog } from './chrome.js';
 import { mountFormView } from './form-view.js';
 import {
@@ -80,7 +81,8 @@ function mountPanel(
   tracker: CommandTracker | null,
   commands: Map<string, CommandDefinition>,
   makeHost: (viewKey: string) => PanelHost,
-  editing: TableEditingServices
+  editing: TableEditingServices,
+  theme: ThemeEngine
 ): () => void {
   const disposers: Array<() => void> = [];
   const render = (node: LayoutNode, parent: HTMLElement): void => {
@@ -103,7 +105,17 @@ function mountPanel(
     viewEl.style.cssText = 'flex:1 1 0;min-width:0;min-height:0;position:relative;overflow:hidden';
     parent.appendChild(viewEl);
     disposers.push(
-      mountViewContent(viewEl, `${panel.id}/${node.view.id}`, node.view, connection, tracker, commands, makeHost, editing)
+      mountViewContent(
+        viewEl,
+        `${panel.id}/${node.view.id}`,
+        node.view,
+        connection,
+        tracker,
+        commands,
+        makeHost,
+        editing,
+        theme
+      )
     );
   };
   container.style.cssText = 'display:flex;flex-direction:column;height:100%';
@@ -116,7 +128,7 @@ function mountPanel(
   };
 }
 
-/** Mount one view's content (table/form/…) into a leaf container; returns its disposer. */
+/** Mount one view's content (table/form/chart/…) into a leaf container; returns its disposer. */
 function mountViewContent(
   container: HTMLElement,
   viewKey: string,
@@ -125,7 +137,8 @@ function mountViewContent(
   tracker: CommandTracker | null,
   commands: Map<string, CommandDefinition>,
   makeHost: (viewKey: string) => PanelHost,
-  editing: TableEditingServices
+  editing: TableEditingServices,
+  theme: ThemeEngine
 ): () => void {
   if (view.type === 'table') {
     return mountTableView(container, view, connection, makeHost(viewKey), editing);
@@ -138,7 +151,10 @@ function mountViewContent(
     container.textContent = `Form view "${view.title}" references an unknown command.`;
     return () => {};
   }
-  // chart/editor/custom ship in later phases (doc 02/05); a clear placeholder beats a blank region.
+  if (view.type === 'chart') {
+    return mountChartView(container, view, connection, theme, makeHost(viewKey));
+  }
+  // editor/custom ship in later phases (doc 02/05); a clear placeholder beats a blank region.
   container.textContent = `View "${view.title}" uses type "${view.type}", which is not yet supported.`;
   return () => {};
 }
@@ -393,11 +409,12 @@ export function AppShell({
             trackerRef.current,
             model.commands,
             (viewKey) => createPanelHost(viewKey, viewStateRef.current, scheduleSave),
-            editingServices
+            editingServices,
+            engine
           ),
       });
     },
-    [model, connection, mountNotifications, scheduleSave, editingServices]
+    [model, connection, mountNotifications, scheduleSave, editingServices, engine]
   );
 
   // Rebuilds a restored panel's content from its persisted content id (= a panel id), reusing the same
@@ -418,11 +435,12 @@ export function AppShell({
               trackerRef.current,
               model.commands,
               (viewKey) => createPanelHost(viewKey, viewStateRef.current, scheduleSave),
-              editingServices
+              editingServices,
+              engine
             )
         : undefined;
     },
-    [model, connection, mountNotifications, scheduleSave, editingServices]
+    [model, connection, mountNotifications, scheduleSave, editingServices, engine]
   );
 
   const handleLayoutReady = useCallback(

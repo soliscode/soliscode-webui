@@ -1,0 +1,244 @@
+import type { ChartViewConfig } from '@soliscode/components';
+import { SolisChart } from '@soliscode/components';
+import { PanelStore } from '@soliscode/connection';
+import type {
+  ConnectionClient,
+  DecodedDelta,
+  SubscribeRejection,
+  SubscribeSpec,
+  SubscriptionChannel,
+} from '@soliscode/connection';
+import type { ReactElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+
+import { buildChartSubscribeSpec, mountChartView } from './chart-view.js';
+import type { ViewModel } from './interpreter.js';
+
+// ECharts can't paint under jsdom (no canvas context), so stub the React root: SolisChart is never
+// committed, its mount effect never runs echarts.init, and we assert the wiring around it instead.
+vi.mock('react-dom/client', () => ({ createRoot: vi.fn() }));
+
+interface RootStub {
+  render: ReturnType<typeof vi.fn>;
+  unmount: ReturnType<typeof vi.fn>;
+}
+
+interface Harness {
+  connection: ConnectionClient;
+  subscribeSpecs: SubscribeSpec[];
+  unsubscribe: ReturnType<typeof vi.fn>;
+  emitDelta: (delta: DecodedDelta) => void;
+  emitReject: (rejection: SubscribeRejection) => void;
+  root: RootStub;
+}
+
+function makeHarness(): Harness {
+  let deltaCb: ((delta: DecodedDelta) => void) | undefined;
+  let rejectCb: ((rejection: SubscribeRejection) => void) | undefined;
+  const subscribeSpecs: SubscribeSpec[] = [];
+  const unsubscribe = vi.fn();
+  const channel: SubscriptionChannel = {
+    subId: 1,
+    onSubscribed: () => () => undefined,
+    onDelta: (cb) => {
+      deltaCb = cb;
+      return () => undefined;
+    },
+    onReject: (cb) => {
+      rejectCb = cb;
+      return () => undefined;
+    },
+    onStatus: () => () => undefined,
+    setViewport: vi.fn(),
+    updateSort: vi.fn(),
+    updateExpanded: vi.fn(),
+    updateFilter: vi.fn(),
+    unsubscribe,
+  };
+  const connection = {
+    subscribe: (spec: SubscribeSpec): SubscriptionChannel => {
+      subscribeSpecs.push(spec);
+      return channel;
+    },
+  } as unknown as ConnectionClient;
+  const root: RootStub = { render: vi.fn(), unmount: vi.fn() };
+  vi.mocked(createRoot).mockReturnValue(root as unknown as ReturnType<typeof createRoot>);
+  return {
+    connection,
+    subscribeSpecs,
+    unsubscribe,
+    emitDelta: (delta) => deltaCb?.(delta),
+    emitReject: (rejection) => rejectCb?.(rejection),
+    root,
+  };
+}
+
+function chartConfig(overrides: Partial<ChartViewConfig> = {}): ChartViewConfig {
+  return {
+    chartType: 'line',
+    series: [{ id: 'px', column: 'price' }],
+    xAxis: { column: 'lastUpdate', type: 'time' },
+    historyDepth: 500,
+    ...overrides,
+  };
+}
+
+function chartView(overrides: Partial<ViewModel> = {}): ViewModel {
+  return {
+    id: 'chart0',
+    title: 'Price',
+    type: 'chart',
+    table: 'prices',
+    columns: [],
+    defaultSort: [],
+    chartConfig: chartConfig(),
+    ...overrides,
+  };
+}
+
+const theme = { tokens: () => ({}), onChange: () => () => undefined };
+const host = { initialViewState: undefined, setViewState: vi.fn() };
+
+function delta(partial: Partial<DecodedDelta>): DecodedDelta {
+  return { upserts: [], patches: [], deletes: [], moves: [], totalRows: 0, ...partial };
+}
+
+/** The SolisChart element passed to the (last) root.render call. */
+function renderedElement(root: RootStub, call = 0): ReactElement {
+  return root.render.mock.calls[call]?.[0] as ReactElement;
+}
+
+describe('buildChartSubscribeSpec', () => {
+  it('windows a default key count with the default cadence', () => {
+    expect(buildChartSubscribeSpec('prices', chartConfig())).toEqual({
+      tableRef: 'prices',
+      first: 0,
+      last: 63,
+      cadenceMs: 100,
+    });
+  });
+
+  it('honours the configured cadence', () => {
+    expect(buildChartSubscribeSpec('prices', chartConfig({ updateCadenceMs: 250 })).cadenceMs).toBe(
+      250
+    );
+  });
+
+  it('sizes the viewport from seriesCap when the view splits by key', () => {
+    expect(
+      buildChartSubscribeSpec('prices', chartConfig({ seriesKey: 'symbol', seriesCap: 8 })).last
+    ).toBe(7);
+  });
+
+  it('falls back to the default window when seriesKey is set without a cap', () => {
+    expect(buildChartSubscribeSpec('prices', chartConfig({ seriesKey: 'symbol' })).last).toBe(63);
+  });
+});
+
+describe('mountChartView', () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+  });
+  afterEach(() => {
+    vi.clearAllMocks();
+  });
+
+  it('renders SolisChart over a store fed by the subscription', () => {
+    const h = makeHarness();
+    const container = document.createElement('div');
+    const config = chartConfig();
+
+    mountChartView(container, chartView({ chartConfig: config }), h.connection, theme, host);
+
+    expect(h.subscribeSpecs).toEqual([buildChartSubscribeSpec('prices', config)]);
+    expect(createRoot).toHaveBeenCalledWith(container);
+    const element = renderedElement(h.root);
+    expect(element.type).toBe(SolisChart);
+    const props = element.props as {
+      store: PanelStore;
+      config: ChartViewConfig;
+      theme: unknown;
+      host: unknown;
+    };
+    expect(props.config).toBe(config);
+    expect(props.theme).toBe(theme);
+    expect(props.host).toBe(host);
+
+    // Deltas flow into the rendered chart's store.
+    h.emitDelta(
+      delta({
+        upserts: [{ index: 0, key: 'AAA', fields: { price: 1, lastUpdate: 1 } }],
+        totalRows: 1,
+      })
+    );
+    props.store.flush();
+    expect(props.store.size()).toBe(1);
+  });
+
+  it('replaces the chart with an error on a terminal reject (via the React root, not textContent)', () => {
+    const h = makeHarness();
+    const container = document.createElement('div');
+    mountChartView(container, chartView(), h.connection, theme, host);
+
+    h.emitReject({ terminal: true, code: 7, message: 'no such table' });
+
+    expect(h.root.render).toHaveBeenCalledTimes(2);
+    const error = renderedElement(h.root, 1);
+    const props = error.props as { className: string; children: string };
+    expect(props.className).toBe('sc-chart-error');
+    expect(props.children).toContain('no such table');
+    expect(props.children).toContain('7');
+  });
+
+  it('ignores a non-terminal reject', () => {
+    const h = makeHarness();
+    mountChartView(document.createElement('div'), chartView(), h.connection, theme, host);
+    h.emitReject({ terminal: false, code: 3, message: 'transient' });
+    expect(h.root.render).toHaveBeenCalledTimes(1); // only the initial SolisChart render
+  });
+
+  it('renders a placeholder and opens no subscription when the chart config is missing', () => {
+    const h = makeHarness();
+    const container = document.createElement('div');
+    const dispose = mountChartView(
+      container,
+      chartView({ chartConfig: undefined }),
+      h.connection,
+      theme,
+      host
+    );
+
+    expect(container.textContent).toContain('missing its chart configuration');
+    expect(h.subscribeSpecs).toEqual([]);
+    expect(createRoot).not.toHaveBeenCalled();
+    expect(() => {
+      dispose();
+    }).not.toThrow();
+  });
+
+  it('renders a placeholder when the bound table is missing', () => {
+    const h = makeHarness();
+    const container = document.createElement('div');
+    mountChartView(container, chartView({ table: undefined }), h.connection, theme, host);
+    expect(container.textContent).toContain('missing its chart configuration or a bound table');
+    expect(h.subscribeSpecs).toEqual([]);
+  });
+
+  it('unsubscribes and unmounts the root on dispose', async () => {
+    const h = makeHarness();
+    const dispose = mountChartView(
+      document.createElement('div'),
+      chartView(),
+      h.connection,
+      theme,
+      host
+    );
+
+    dispose();
+    expect(h.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(h.root.unmount).not.toHaveBeenCalled(); // deferred to a microtask
+    await Promise.resolve();
+    expect(h.root.unmount).toHaveBeenCalledTimes(1);
+  });
+});
