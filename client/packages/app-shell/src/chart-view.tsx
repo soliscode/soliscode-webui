@@ -76,8 +76,10 @@ export function mountChartView(
     offDelta();
     offReject();
     channel.unsubscribe();
-    // Defer so we never unmount synchronously inside a React render/commit (Dockview may dispose a panel
-    // mid-cycle); SolisChart's unmount disposes the store's feeds.
+    // The store's teardown rides on SolisChart's unmount (it owns the store's feed lifecycle and calls
+    // store.dispose()); defer the unmount so we never tear down synchronously inside a React
+    // render/commit (Dockview may dispose a panel mid-cycle). A terminal reject already replaced the
+    // chart with an error element, so its unmount disposed the store earlier — dispose() is idempotent.
     queueMicrotask(() => {
       root.unmount();
     });
