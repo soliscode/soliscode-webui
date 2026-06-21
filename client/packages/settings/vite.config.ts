@@ -1,7 +1,6 @@
 import { defineConfig } from 'vite';
 
-// Lib mode (doc 12); single entry. The settings core is dependency-free; the connection-backed
-// persistence + the AntD dialog arrive with the milestone wiring slice.
+// Lib mode (doc 12); single entry. React + AntD are peers — externalized, not bundled.
 export default defineConfig({
   build: {
     lib: {
@@ -9,5 +8,8 @@ export default defineConfig({
       formats: ['es'],
     },
     sourcemap: true,
+    rollupOptions: {
+      external: ['react', 'react-dom', 'react/jsx-runtime', 'antd'],
+    },
   },
 });

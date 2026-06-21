@@ -1,7 +1,7 @@
 {
   "name": "@soliscode/settings",
   "version": "0.1.0",
-  "description": "Settings framework: scoped declaration registry + cascade (view → panel → app → global → default), context-bound accessors with live watch, and an injected persistence port (docs/design/components/frontend/settings-framework.md). Core is dependency-free; the WS_* persistence + dialog UI arrive with the milestone wiring.",
+  "description": "Settings framework: scoped declaration registry + cascade (view → panel → app → global → default), context-bound accessors with live watch + an injected persistence port, the useSetting React hook, and the schema-driven settings form (docs/design/components/frontend/settings-framework.md). The WS_* persistence backend arrives with the server settings resource.",
   "type": "module",
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
@@ -20,9 +20,22 @@
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
   },
+  "peerDependencies": {
+    "antd": "^6.4.4",
+    "react": "^19.0.0",
+    "react-dom": "^19.0.0"
+  },
   "devDependencies": {
+    "@testing-library/jest-dom": "^6.9.1",
+    "@testing-library/react": "^16.3.2",
     "@types/node": "^25.9.3",
+    "@types/react": "^19.2.17",
+    "@types/react-dom": "^19.2.3",
     "@vitest/coverage-v8": "^4.1.8",
+    "antd": "^6.4.4",
+    "jsdom": "^29.1.1",
+    "react": "^19.2.7",
+    "react-dom": "^19.2.7",
     "typescript": "^5.9.3",
     "vite": "^7.3.0",
     "vitest": "^4.1.8"
