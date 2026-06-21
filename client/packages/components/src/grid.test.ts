@@ -1716,6 +1716,34 @@ describe('SolisGrid selection + clipboard (T20)', () => {
     container.remove();
   });
 
+  it('mouse selection + copy work with selectionMode alone (no keyboardNavigation)', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ctl = controllable(ROWS);
+    const grid = new SolisGrid(container, ctl.source, {
+      columns: [
+        { id: 'symbol', title: 'Symbol' },
+        { id: 'name', title: 'Name' },
+      ],
+      selectionMode: 'multiple', // NO keyboardNavigation
+    });
+    md(container, 'A');
+    expect(selected(container)).toEqual(['A']);
+    root(container)?.focus();
+    const captured: string[] = [];
+    const ev = Object.assign(new Event('copy', { cancelable: true }), {
+      clipboardData: {
+        setData: (_type: string, value: string): void => {
+          captured.push(value);
+        },
+      },
+    });
+    root(container)?.dispatchEvent(ev);
+    expect(captured[0]).toContain('AAA');
+    grid.destroy();
+    container.remove();
+  });
+
   it('a copy event writes the selection as TSV (header + selected rows, index order)', () => {
     const { container, grid } = mount();
     md(container, 'A');

@@ -350,7 +350,9 @@ const STYLES = `
 /* Keyboard focus ring (tables.md T23): a pseudo-element inset border so it composes with the cell's own
    background / flash / pinned / quick-search outline rather than replacing any of them. */
 .sc-grid:focus{outline:none}
-.sc-cell.sc-focus{z-index:4}
+/* Only the ring pseudo-element is raised (z-index 4) — NOT the whole cell, which would lift its text
+   over pinned columns (z-index 2) during horizontal scroll. The pseudo still paints above the selection
+   overlay (3) via the shared row stacking context. */
 .sc-cell.sc-focus::after{content:'';position:absolute;inset:0;box-shadow:inset 0 0 0 2px #2563eb;pointer-events:none;z-index:4}
 /* Row selection (tables.md T20): a row-level overlay (pseudo-element) so it composes with the cells'
    own / pinned / flash backgrounds instead of replacing them; the focused cell (z-index 4) stays above it. */
@@ -517,9 +519,10 @@ export class SolisGrid {
     root.className = 'sc-grid';
     root.setAttribute('role', 'grid');
     this.root = root;
-    if (this.quickSearchEnabled || this.keyboardNav) {
+    if (this.quickSearchEnabled || this.keyboardNav || this.selectionMode !== 'none') {
       // Focusable so Cmd/Ctrl+F works after a click on a (non-focusable) cell, the active cell can hold
-      // virtual focus via aria-activedescendant, and closing quick search can return focus to the grid.
+      // virtual focus via aria-activedescendant, selection can receive a copy event, and closing quick
+      // search can return focus to the grid.
       root.tabIndex = 0;
       root.addEventListener('keydown', (event) => {
         if (
@@ -556,14 +559,10 @@ export class SolisGrid {
         }
       });
     }
-    if (this.keyboardNav) {
-      root.setAttribute('aria-multiselectable', this.selectionMode === 'multiple' ? 'true' : 'false');
-      const live = document.createElement('div');
-      live.className = 'sc-grid-live';
-      live.setAttribute('aria-live', 'polite');
-      live.setAttribute('aria-atomic', 'true');
-      this.liveRegionEl = live;
-      root.appendChild(live);
+    if (this.keyboardNav || this.selectionMode !== 'none') {
+      if (this.selectionMode === 'multiple') {
+        root.setAttribute('aria-multiselectable', 'true');
+      }
       // A click on a cell sets the active cell + selection (and focuses the root so keys flow). Activation
       // (the notification panel's onRowActivate) is a separate, passive capability and stays click-driven.
       root.addEventListener('mousedown', (event) => {
@@ -576,7 +575,9 @@ export class SolisGrid {
         if (rowKey === undefined || columnId === undefined) {
           return;
         }
-        this.setFocusCell({ rowKey, columnId }, { scroll: false });
+        if (this.keyboardNav) {
+          this.setFocusCell({ rowKey, columnId }, { scroll: false });
+        }
         if (this.selectionMode !== 'none') {
           if (event.shiftKey) {
             this.selectRange(rowKey); // extend from the anchor
@@ -588,6 +589,14 @@ export class SolisGrid {
         }
         root.focus();
       });
+    }
+    if (this.keyboardNav) {
+      const live = document.createElement('div');
+      live.className = 'sc-grid-live';
+      live.setAttribute('aria-live', 'polite');
+      live.setAttribute('aria-atomic', 'true');
+      this.liveRegionEl = live;
+      root.appendChild(live);
       // Tabbing into the grid must show a focused cell (the root's own outline is suppressed). Initialize
       // to the first loaded cell when there is no focus yet — without scrolling (a tab-in shouldn't jump).
       root.addEventListener('focus', () => {
@@ -1067,8 +1076,9 @@ export class SolisGrid {
         if (!fc) {
           return;
         }
-        // Enter opens the editor on an editable cell, else activates the row's default action (T23).
-        if (this.isColumnEditable(fc.columnId)) {
+        // Enter opens the editor on an editable cell (only with a commit handler, like dblclick), else
+        // activates the row's default action (T23).
+        if (this.onCellEdit && this.isColumnEditable(fc.columnId)) {
           this.beginEdit(fc.rowKey, fc.columnId);
         } else {
           this.onRowActivate?.(fc.rowKey);
@@ -1383,6 +1393,13 @@ export class SolisGrid {
   private announce(text: string): void {
     if (this.liveRegionEl) {
       this.liveRegionEl.textContent = text;
+    }
+  }
+
+  /** Return focus to the grid root (after a keyboard edit commit/cancel) so navigation keys keep working. */
+  private returnFocusToRoot(): void {
+    if (this.keyboardNav) {
+      this.root.focus();
     }
   }
 
@@ -2364,9 +2381,11 @@ export class SolisGrid {
       if (event.key === 'Enter') {
         event.preventDefault();
         close(true);
+        this.returnFocusToRoot(); // keyboard commit → keep keys flowing (not on a blur-driven close)
       } else if (event.key === 'Escape') {
         event.preventDefault();
         close(false);
+        this.returnFocusToRoot();
       }
     });
     input.addEventListener('blur', () => {
