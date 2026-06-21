@@ -11,6 +11,7 @@ export default defineConfig({
         'react',
         'react-dom',
         'react/jsx-runtime',
+        'antd',
         'dockview',
         '@soliscode/components',
         '@soliscode/connection',

@@ -21,4 +21,14 @@ describe('deriveAntdTheme', () => {
     expect(cfg.token?.colorBgBase).toBe('#0f1318'); // dark fallback
     expect(cfg.token?.colorTextBase).toBe('#f7f9fb');
   });
+
+  it('maps the density tier to AntD control sizing (px → number)', () => {
+    const cfg = deriveAntdTheme(
+      { '--sc-control-height': '24px', '--sc-font-size': '12px', '--sc-pad': '4px' },
+      'light'
+    );
+    expect(cfg.token?.controlHeight).toBe(24);
+    expect(cfg.token?.fontSize).toBe(12);
+    expect(cfg.token?.padding).toBe(4);
+  });
 });

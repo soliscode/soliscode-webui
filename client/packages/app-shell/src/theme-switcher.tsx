@@ -19,6 +19,7 @@ export function ThemeSwitcher({ engine }: { engine: ThemeEngine }): ReactElement
     <Space size="middle" data-theme-switcher="">
       <Segmented
         size="small"
+        aria-label="Color theme"
         value={current.color}
         options={engine.list('color').map((t) => ({ value: t.id, label: label(t.id) }))}
         onChange={(value) => {
@@ -27,6 +28,7 @@ export function ThemeSwitcher({ engine }: { engine: ThemeEngine }): ReactElement
       />
       <Segmented
         size="small"
+        aria-label="Density"
         value={current.density}
         options={engine.list('density').map((t) => ({ value: t.id, label: label(t.id) }))}
         onChange={(value) => {
