@@ -277,32 +277,30 @@ function interpretParam(p: Json): FieldDeclaration {
  * empty view leaf (the shell renders an "unsupported" placeholder), keeping the model total.
  */
 function interpretPanel(id: string, p: Json): PanelModel {
-  const layout =
-    p['layout'] !== undefined
-      ? interpretLayout(obj(p['layout']), 0)
-      : ({ kind: 'view', view: interpretView(viewId(obj(p['view']), 0), obj(p['view'])) } as LayoutNode);
-  return { id, title: str(p['title'], id), layout, requiredRoles: roles(p['requiredRoles']) };
-}
-
-/** A view's id within its panel; defaults to a positional id so single-view panels can omit it. */
-function viewId(v: Json, index: number): string {
-  return str(v['id']) || `view${String(index)}`;
-}
-
-/** Recursively parse a layout node: a split (has `children`) or a leaf view (its `view`/inline fields). */
-function interpretLayout(node: Json, index: number): LayoutNode {
-  if (Array.isArray(node['children'])) {
+  // One monotonic counter across the whole panel: defaulted view ids are unique and follow
+  // document order (depth-first), so per-view workspace state keyed `${panelId}/${viewId}` never
+  // collides between leaves of nested splits (doc 07). An explicit `id` is used as-is.
+  let nextLeaf = 0;
+  const leaf = (v: Json): LayoutNode => ({
+    kind: 'view',
+    view: interpretView(str(v['id']) || `view${String(nextLeaf++)}`, v),
+  });
+  // Recursively parse a layout node: a split (has a `children` array) or a leaf view.
+  const walk = (node: Json): LayoutNode => {
+    if (!Array.isArray(node['children'])) {
+      return leaf(obj(node['view']));
+    }
     return {
       kind: 'split',
       direction: node['direction'] === 'row' ? 'row' : 'column',
-      children: arr(node['children']).map((child, i) => {
+      children: arr(node['children']).map((child) => {
         const c = obj(child);
-        return { size: num(c['size']) ?? 1, node: interpretLayout(c, i) };
+        return { size: num(c['size']) ?? 1, node: walk(c) };
       }),
     };
-  }
-  const v = obj(node['view']);
-  return { kind: 'view', view: interpretView(viewId(v, index), v) };
+  };
+  const layout = p['layout'] !== undefined ? walk(obj(p['layout'])) : leaf(obj(p['view']));
+  return { id, title: str(p['title'], id), layout, requiredRoles: roles(p['requiredRoles']) };
 }
 
 function interpretView(id: string, v: Json): ViewModel {

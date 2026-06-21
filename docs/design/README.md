@@ -52,7 +52,10 @@ Used consistently across all documents:
 - **SWP** — SolisCode Wire Protocol, the bidirectional client/server protocol.
 - **Record** — a keyed row `{tableId, key, fields}`; **RecordDelta** — upsert/patch/delete.
 - **Table** — a named, keyed, typed stream of Records (source table or virtual table).
-- **View** — a client-facing projection of a table: filter, sort, viewport window.
-- **Panel** — one view instance docked in a layout; **Workspace** — a saved layout + panel state.
-- **Application Definition** — versioned JSON metadata describing an application's views, tables,
-  commands, and settings; interpreted by the client at runtime.
+- **View** — a typed leaf inside a panel (`table | chart | form | editor | custom`) projecting a
+  table or command: for table views, filter, sort, viewport window.
+- **Panel** — a dockable unit that lays out one or more views (a split tree the application
+  arranges; the user docks and resizes panels but not the views within one); **Workspace** — a
+  saved layout + per-view panel state.
+- **Application Definition** — versioned JSON metadata describing an application's panels (and
+  their views), tables, commands, and settings; interpreted by the client at runtime.

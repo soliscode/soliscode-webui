@@ -164,9 +164,15 @@ cannot change it.
 ```
 
 A panel declares **exactly one** of `view` (single-view shorthand) or `layout` (a split tree);
-publishing rejects a panel with neither. View ids are unique within their panel (defaulted to
-`view0`, `view1`, … in document order when omitted) and address per-view workspace state as
-`"<panelId>/<viewId>"`.
+publishing rejects a panel with neither or both. View ids are unique within their panel (defaulted
+to `view0`, `view1`, … in document order when omitted, and validated for uniqueness at publish
+time) and address per-view workspace state as `"<panelId>/<viewId>"`.
+
+`requiredRoles` is declared at the **panel** level — it gates whether the panel appears in menus
+and opens. A panel's individual views are not separately role-gated in metadata; server-side
+authorization is still enforced per each bound table's or command's own `requiredRoles` at
+subscribe/command time, so a user may open a panel yet receive an `UNAUTHORIZED` subscribe reject
+for a view whose table they lack.
 
 Hierarchical example (order blotter): `"hierarchy": { "parentKey": "parentOrderId" }` in a table
 view's config enables tree display over a self-referencing key. Chart view config names the chart

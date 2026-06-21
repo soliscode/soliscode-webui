@@ -414,16 +414,16 @@ export function AppShell({
             // during the opens so a fresh session always starts from defaults until the user changes the
             // layout (which then persists). A present-but-empty saved layout is honoured by the restore
             // path below, so an intentional empty workspace is never re-seeded with defaults. The first
-            // view anchors the layout; the rest TILE around it (right, then below) so the demo lands on
-            // several views at once rather than a stack of tabs.
+            // panel anchors the layout; the rest TILE around it (right, then below) so the demo lands on
+            // several panels at once rather than a stack of tabs.
             if (defaultPanels && defaultPanels.length > 0) {
               restoringRef.current = true;
               try {
                 const [anchor, ...rest] = defaultPanels;
                 if (anchor !== undefined) {
                   openWith(controller, anchor);
-                  rest.forEach((viewId, i) => {
-                    openWith(controller, viewId, {
+                  rest.forEach((panelId, i) => {
+                    openWith(controller, panelId, {
                       referencePanelId: anchor,
                       direction: i === 0 ? 'right' : 'below',
                     });
