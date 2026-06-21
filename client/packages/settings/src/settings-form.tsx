@@ -80,7 +80,13 @@ function Field({
 }): ReactElement {
   const value = useSetting<unknown>(accessor, decl.id);
   const commit = (next: unknown): void => {
-    void accessor.set(decl.id, next, scope);
+    // A cleared control (e.g. InputNumber → null) resets the scope override so the value falls back
+    // through the cascade to its inherited/default, rather than stranding at null.
+    if (next === null || next === undefined) {
+      void accessor.reset(decl.id, scope);
+    } else {
+      void accessor.set(decl.id, next, scope);
+    }
   };
   return (
     <Form.Item label={decl.title} help={decl.ui?.help} data-setting={decl.id}>
