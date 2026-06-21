@@ -74,8 +74,15 @@ Per task, the loop is:
 
 1. **Branch** off `main`: `feat/<milestone>-<short-slug>` (e.g. `feat/m5.20-toast-policy`).
 2. **Implement**; route any *significant design change* through a Codex review **before** coding it.
+   When Codex is unavailable, use the `design-reviewer` subagent (`.claude/agents/`) as the
+   stand-in gate.
 3. **Codex MCP review** of the MR: every MR is reviewed by the Codex MCP; findings (or an explicit
    all-clear) are posted as an MR comment, and resolutions are posted back after addressing them.
+   **Fallback reviewers** — when Codex is unavailable, run the project subagents in
+   `.claude/agents/`: `design-reviewer` (the pre-implementation design gate) and `code-reviewer`
+   (the MR review). They return actionable findings with `file:line` refs + a verdict but do **not**
+   post to GitLab — post their output to the MR yourself via `glab mr note`. A retroactive Codex
+   review is still owed for any MR merged without one.
 4. **Green build**: the relevant server + client gates above pass locally.
 5. **Merge** (see below), then comment the MR on the issue and **close it** when the task's acceptance
    criteria are met.

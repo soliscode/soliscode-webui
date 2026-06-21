@@ -27,8 +27,8 @@ client/packages/protocol/src/gen/
 .classpath
 .settings/
 
-# Claude Code local settings
-.claude/
+# Claude Code: share agents + project config; keep only machine-local settings out
+.claude/settings.local.json
 
 # jqwik persisted failure database (regenerated per run)
 .jqwik-database
