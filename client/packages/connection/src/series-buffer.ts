@@ -1,0 +1,200 @@
+/**
+ * SeriesBuffer: the per-chart-series data-plane buffer (data-layer.md §Series buffers;
+ * features/charts.md T3/T5/T6). It retains up to `historyDepth` raw `(x, y)` points fed from
+ * SNAPSHOT/DELTA (or query backfill) and, on demand, returns a render array downsampled to the
+ * panel's pixel budget with **LTTB** (Largest-Triangle-Three-Buckets). Raw retention is kept
+ * separate from the render output, so zooming re-downsamples from the raw points rather than from a
+ * previously-downsampled array.
+ *
+ * Two append semantics (T5), chosen by the caller from the table key vs the series x-binding:
+ * - `append` — a monotonic time series; each point is added at its `x` (a later point with the same
+ *   `x` replaces the last). LTTB applies.
+ * - `update` — a keyed/category series (e.g. a live value per symbol); a point replaces the value
+ *   for an existing `x`, else is appended. Returned as-is (no LTTB — the x values are categorical).
+ *
+ * Pure and host-agnostic: the buffer is fed by `push`/`pushMany` and read by `renderData`; the
+ * chart wrapper owns the rAF flush (charts.md). Candlestick OHLC aggregation is not modeled here —
+ * that path uses server-side bars, handled by the chart component.
+ */
+
+export interface SeriesPoint {
+  x: number;
+  y: number;
+}
+
+export interface SeriesBufferOptions {
+  /** Max raw points retained (the ring cap); from the view config `historyDepth`. */
+  historyDepth: number;
+  /** Append (time-series) vs update (keyed/category) semantics (features/charts.md T5). */
+  mode?: 'append' | 'update';
+  /** Initial render budget (max points after downsampling); `setWindow` overrides it. */
+  maxPoints?: number;
+}
+
+/** An inclusive x-range the render output is clipped to (zoom window); raw retention is unaffected. */
+export interface SeriesRange {
+  min: number;
+  max: number;
+}
+
+/**
+ * Largest-Triangle-Three-Buckets downsampling: reduce `data` (ascending x) to at most `threshold`
+ * points while preserving the visual shape, always keeping the first and last point. Returns the
+ * input unchanged when it already fits or `threshold < 3`.
+ */
+export function lttb(data: readonly SeriesPoint[], threshold: number): SeriesPoint[] {
+  const n = data.length;
+  if (threshold >= n || threshold < 3) {
+    return data.slice();
+  }
+  const at = (i: number): SeriesPoint => {
+    const p = data[i];
+    if (p === undefined) {
+      throw new RangeError(`lttb: index ${String(i)} out of range`);
+    }
+    return p;
+  };
+
+  const sampled: SeriesPoint[] = [at(0)];
+  const bucketSize = (n - 2) / (threshold - 2);
+  let a = 0; // index of the previously-selected point (anchor of the triangle)
+
+  for (let i = 0; i < threshold - 2; i++) {
+    // Average point of the NEXT bucket — the third triangle vertex.
+    const nextStart = Math.floor((i + 1) * bucketSize) + 1;
+    const nextEnd = Math.min(Math.floor((i + 2) * bucketSize) + 1, n);
+    let avgX = 0;
+    let avgY = 0;
+    for (let j = nextStart; j < nextEnd; j++) {
+      avgX += at(j).x;
+      avgY += at(j).y;
+    }
+    const span = nextEnd - nextStart || 1;
+    avgX /= span;
+    avgY /= span;
+
+    // Pick the point in THIS bucket forming the largest triangle with the anchor + next average.
+    const rangeStart = Math.floor(i * bucketSize) + 1;
+    const rangeEnd = Math.floor((i + 1) * bucketSize) + 1;
+    const anchor = at(a);
+    let maxArea = -1;
+    let chosen = rangeStart;
+    for (let j = rangeStart; j < rangeEnd; j++) {
+      const pj = at(j);
+      const area = Math.abs(
+        (anchor.x - avgX) * (pj.y - anchor.y) - (anchor.x - pj.x) * (avgY - anchor.y)
+      );
+      if (area > maxArea) {
+        maxArea = area;
+        chosen = j;
+      }
+    }
+    sampled.push(at(chosen));
+    a = chosen;
+  }
+
+  sampled.push(at(n - 1));
+  return sampled;
+}
+
+export class SeriesBuffer {
+  private readonly cap: number;
+  private readonly mode: 'append' | 'update';
+  /** Raw points in x-order (append mode). */
+  private readonly points: SeriesPoint[] = [];
+  /** x → y, insertion-ordered (update mode). */
+  private readonly keyed = new Map<number, number>();
+  private budget: number;
+  private range: SeriesRange | undefined;
+  private dirtyFlag = true;
+
+  constructor(opts: SeriesBufferOptions) {
+    this.cap = Math.max(1, Math.floor(opts.historyDepth));
+    this.mode = opts.mode ?? 'append';
+    this.budget = Math.max(2, Math.floor(opts.maxPoints ?? this.cap));
+  }
+
+  /** Append/update a point (semantics per the buffer's mode). */
+  push(x: number, y: number): void {
+    if (this.mode === 'update') {
+      if (!this.keyed.has(x) && this.keyed.size >= this.cap) {
+        const oldest = this.keyed.keys().next().value;
+        if (oldest !== undefined) {
+          this.keyed.delete(oldest);
+        }
+      }
+      this.keyed.set(x, y);
+    } else {
+      const last = this.points[this.points.length - 1];
+      if (last !== undefined && x <= last.x) {
+        // Same or out-of-order timestamp: replace the last point rather than regress the axis.
+        last.x = x;
+        last.y = y;
+      } else {
+        this.points.push({ x, y });
+        // Lazy trim with 25% slack so steady-state appends stay amortized O(1).
+        if (this.points.length > this.cap * 1.25) {
+          this.points.splice(0, this.points.length - this.cap);
+        }
+      }
+    }
+    this.dirtyFlag = true;
+  }
+
+  pushMany(points: readonly SeriesPoint[]): void {
+    for (const p of points) {
+      this.push(p.x, p.y);
+    }
+  }
+
+  /** Drop all retained points (on re-snapshot / GAP — charts.md: no mixed-epoch series). */
+  clear(): void {
+    this.points.length = 0;
+    this.keyed.clear();
+    this.dirtyFlag = true;
+  }
+
+  /**
+   * Set the render budget from the panel's pixel width (≈ 2× width, charts.md downsampling handoff)
+   * and an optional zoom range. Marks the buffer dirty so the next `renderData` re-downsamples.
+   */
+  setWindow(widthPx: number, range?: SeriesRange): void {
+    this.budget = Math.max(2, Math.ceil(widthPx * 2));
+    this.range = range;
+    this.dirtyFlag = true;
+  }
+
+  /** True since the last `renderData` if points changed or the window moved. */
+  get dirty(): boolean {
+    return this.dirtyFlag;
+  }
+
+  /**
+   * Number of raw points exposed to rendering (the logical retention, ≤ historyDepth). The append
+   * ring keeps up to 25% slack internally for amortized trimming; that slack is not exposed here or
+   * by {@link renderData}.
+   */
+  get rawLength(): number {
+    return this.mode === 'update' ? this.keyed.size : Math.min(this.points.length, this.cap);
+  }
+
+  /**
+   * The render array for the current window: raw points clipped to the zoom range, then (append
+   * mode) LTTB-downsampled to the budget. Marks the buffer clean.
+   */
+  renderData(): SeriesPoint[] {
+    this.dirtyFlag = false;
+    const raw =
+      this.mode === 'update'
+        ? Array.from(this.keyed, ([x, y]) => ({ x, y }))
+        : this.points.slice(Math.max(0, this.points.length - this.cap));
+
+    const r = this.range;
+    const windowed = r === undefined ? raw : raw.filter((p) => p.x >= r.min && p.x <= r.max);
+
+    if (this.mode === 'update' || windowed.length <= this.budget) {
+      return windowed;
+    }
+    return lttb(windowed, this.budget);
+  }
+}
