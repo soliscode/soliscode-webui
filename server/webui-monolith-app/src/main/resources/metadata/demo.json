@@ -44,62 +44,98 @@
       ]
     }
   ],
-  "views": [
+  "panels": [
     {
-      "id": "view.prices",
+      "id": "panel.prices",
       "title": "Prices",
-      "panelType": "table",
-      "table": "prices",
-      "config": {
-        "columns": [
-          { "ref": "symbol", "pinned": "left", "width": 220, "searchable": true },
-          { "ref": "price", "flashOnChange": true, "width": 150, "align": "right" },
-          { "ref": "bidSize", "width": 140, "align": "right" },
-          { "ref": "askSize", "width": 140, "align": "right" }
-        ],
-        "columnGroups": [{ "title": "Market Data", "children": ["price", "bidSize", "askSize"] }],
-        "defaultSort": [{ "column": "symbol", "dir": "asc" }],
-        "userFilter": true,
-        "search": true,
-        "editable": [
-          { "column": "askSize", "command": "cmd.order", "valueParam": "qty", "params": { "symbol": "symbol" } }
+      "view": {
+        "type": "table",
+        "table": "prices",
+        "config": {
+          "columns": [
+            { "ref": "symbol", "pinned": "left", "width": 220, "searchable": true },
+            { "ref": "price", "flashOnChange": true, "width": 150, "align": "right" },
+            { "ref": "bidSize", "width": 140, "align": "right" },
+            { "ref": "askSize", "width": 140, "align": "right" }
+          ],
+          "columnGroups": [{ "title": "Market Data", "children": ["price", "bidSize", "askSize"] }],
+          "defaultSort": [{ "column": "symbol", "dir": "asc" }],
+          "userFilter": true,
+          "search": true,
+          "editable": [
+            { "column": "askSize", "command": "cmd.order", "valueParam": "qty", "params": { "symbol": "symbol" } }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.trade",
+      "title": "Trade",
+      "layout": {
+        "direction": "column",
+        "children": [
+          {
+            "size": 3,
+            "view": {
+              "id": "quotes",
+              "type": "table",
+              "table": "prices",
+              "config": {
+                "columns": [
+                  { "ref": "symbol", "pinned": "left", "width": 200, "searchable": true },
+                  { "ref": "price", "flashOnChange": true, "width": 150, "align": "right" },
+                  { "ref": "bidSize", "width": 130, "align": "right" },
+                  { "ref": "askSize", "width": 130, "align": "right" }
+                ],
+                "defaultSort": [{ "column": "symbol", "dir": "asc" }],
+                "search": true
+              }
+            }
+          },
+          {
+            "size": 2,
+            "view": { "id": "order", "type": "form", "command": "cmd.order" }
+          }
         ]
       }
     },
     {
-      "id": "view.watchlist",
+      "id": "panel.watchlist",
       "title": "Watchlist",
-      "panelType": "table",
-      "table": "prices",
-      "config": {
-        "columns": [
-          { "ref": "symbol", "pinned": "left", "width": 200, "searchable": true },
-          { "ref": "price", "flashOnChange": true, "width": 150, "align": "right" }
-        ],
-        "defaultSort": [{ "column": "price", "dir": "desc" }],
-        "search": true
+      "view": {
+        "type": "table",
+        "table": "prices",
+        "config": {
+          "columns": [
+            { "ref": "symbol", "pinned": "left", "width": 200, "searchable": true },
+            { "ref": "price", "flashOnChange": true, "width": 150, "align": "right" }
+          ],
+          "defaultSort": [{ "column": "price", "dir": "desc" }],
+          "search": true
+        }
       }
     },
     {
-      "id": "view.tree",
+      "id": "panel.tree",
       "title": "Hierarchy",
-      "panelType": "table",
-      "table": "tree",
-      "config": {
-        "columns": [
-          { "ref": "label", "width": 340 },
-          { "ref": "id", "width": 160 },
-          { "ref": "parent", "width": 160 }
-        ],
-        "defaultSort": [{ "column": "id", "dir": "asc" }],
-        "hierarchy": { "parentKey": "parent" }
+      "view": {
+        "type": "table",
+        "table": "tree",
+        "config": {
+          "columns": [
+            { "ref": "label", "width": 340 },
+            { "ref": "id", "width": 160 },
+            { "ref": "parent", "width": 160 }
+          ],
+          "defaultSort": [{ "column": "id", "dir": "asc" }],
+          "hierarchy": { "parentKey": "parent" }
+        }
       }
     },
     {
-      "id": "view.order",
+      "id": "panel.order",
       "title": "Order Entry",
-      "panelType": "form",
-      "config": { "command": "cmd.order" }
+      "view": { "type": "form", "command": "cmd.order" }
     }
   ],
   "menus": [
@@ -107,10 +143,11 @@
       "id": "menu.main",
       "title": "Market",
       "items": [
-        { "type": "open-view", "view": "view.prices" },
-        { "type": "open-view", "view": "view.watchlist" },
-        { "type": "open-view", "view": "view.tree" },
-        { "type": "open-view", "view": "view.order" }
+        { "type": "open-panel", "panel": "panel.prices" },
+        { "type": "open-panel", "panel": "panel.trade" },
+        { "type": "open-panel", "panel": "panel.watchlist" },
+        { "type": "open-panel", "panel": "panel.tree" },
+        { "type": "open-panel", "panel": "panel.order" }
       ]
     }
   ]

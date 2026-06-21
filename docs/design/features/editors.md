@@ -16,7 +16,7 @@ views bind content to a table cell or query result and save through the command 
 
 ## Functional behavior
 
-- T1. `panelType: "editor"` hosts a Monaco editor in a Panel; standard panel header and status
+- T1. `type: "editor"` hosts a Monaco editor in a Panel; standard panel header and status
   strip apply ([layout-and-windowing.md](layout-and-windowing.md) T5).
 - T2. Content binding: view config names the content source — a `QUERY` (one-shot fetch) or a
   subscribed single-record field; subscribed content shows an "updated on server" banner with a

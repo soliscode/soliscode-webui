@@ -9,7 +9,7 @@ test('saves the workspace and restores the open view across a reload', async ({ 
 
   // Open the prices view, then wait for the debounced autosave to actually reach the server — the
   // shell publishes the saved revision as a data attribute, a deterministic signal (no fixed sleep).
-  await page.locator('[data-view="view.prices"]').first().click();
+  await page.locator('[data-panel="panel.prices"]').first().click();
   await expect(page.locator('.sc-grid')).toBeVisible();
   await expect(page.locator('.sc-app-shell')).toHaveAttribute(
     'data-workspace-saved-revision',

@@ -38,8 +38,8 @@ class SwpMetadataUpdateIntegrationTest {
             client.metadataGet("", "", 1);
             final Metadata initial = (Metadata) client.await(MsgType.MSG_TYPE_METADATA, 5_000).payload();
             assertEquals("0.1.0", initial.getVersion());
-            assertTrue(initial.getDefinition().contains("view.prices"));
-            assertTrue(!initial.getDefinition().contains("view.top-movers"), "no new view yet");
+            assertTrue(initial.getDefinition().contains("panel.prices"));
+            assertTrue(!initial.getDefinition().contains("panel.top-movers"), "no new view yet");
 
             // Publish a new active version (adds view.top-movers) — broadcasts METADATA_UPDATE.
             MetadataService.instance().publishBundledUpdate();
@@ -55,7 +55,7 @@ class SwpMetadataUpdateIntegrationTest {
             client.metadataGet("", "", 2);
             final Metadata updated = (Metadata) client.await(MsgType.MSG_TYPE_METADATA, 5_000).payload();
             assertEquals("0.2.0", updated.getVersion());
-            assertTrue(updated.getDefinition().contains("view.top-movers"), "new view served");
+            assertTrue(updated.getDefinition().contains("panel.top-movers"), "new view served");
         } finally {
             client.close();
         }

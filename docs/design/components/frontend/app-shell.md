@@ -5,7 +5,7 @@
 ## Responsibility
 
 The composition root: boots a window from auth to restored workspace, interprets the Application
-Definition into menus, the view catalog, and panel instantiation, adopts `METADATA_UPDATE`s,
+Definition into menus, the panel catalog, and panel instantiation, adopts `METADATA_UPDATE`s,
 owns error boundaries, and captures client telemetry and user-action audit events. Applications
 are thin entries over this package (`examples/market-app/web`).
 
@@ -15,17 +15,17 @@ are thin entries over this package (`examples/market-app/web`).
 function createApp(opts: {
   serverUrl: string;
   appId: string;
-  customPanels?: Record<string, React.ComponentType<PanelHostProps>>; // 'custom' panelTypes
+  customPanels?: Record<string, React.ComponentType<PanelHostProps>>; // 'custom' view types
   customFields?: FieldRegistration[];                                  // forms-engine
 }): { mount(el: HTMLElement): void };
 
-interface ViewCatalog {                      // built from metadata "views"
-  get(viewId: string): ViewDefinition | undefined;
-  list(filter?: { panelType?: PanelType }): ViewDefinition[];
+interface PanelCatalog {                      // built from metadata "panels"
+  get(panelId: string): PanelModel | undefined;
+  list(): PanelModel[];                       // document order
   onChange(cb: (diff: CatalogDiff) => void): Unsubscribe;   // METADATA_UPDATE adoption
 }
 interface AppShellContext {                  // provided to all components via React context
-  catalog: ViewCatalog; layout: LayoutManager; settings: SettingsRegistry;
+  catalog: PanelCatalog; layout: LayoutManager; settings: SettingsRegistry;
   themes: ThemeEngine; notifications: NotificationCenter; connection: ConnectionClient;
 }
 ```
@@ -42,7 +42,7 @@ interface AppShellContext {                  // provided to all components via R
 3. **Connect** — worker `HELLO`/`WELCOME` (already done if another window connected first);
    shell renders the chrome skeleton immediately, not gated on connect.
 4. **Metadata** — `METADATA_GET {appId}` (ETag-cached); validate `metadataVersion`
-   compatibility; build menus, register views in the catalog (incl. each view's `linking`
+   compatibility; build menus, register panels in the catalog (incl. each view's `linking`
    emit/consume bindings, panel-linking.md), register themes — built-in + app + the user's saved
    themes loaded via the Theme service ([theme-engine](theme-engine.md)) — settings declarations,
    sound map.
@@ -50,23 +50,25 @@ interface AppShellContext {                  // provided to all components via R
    [layout-manager](layout-manager.md) restores the dock tree and prompts for secondary windows;
    panels mount without awaiting data (L7), subscriptions hydrate async (L8).
 
-**Metadata interpreter.** Menus: `menus[]` entries map to the AntD menu bar — `open-view` items
-call `layout.openPanel(viewId)`, `builtin` actions map to shell functions (settings dialog,
+**Metadata interpreter.** Menus: `menus[]` entries map to the AntD menu bar — `open-panel` items
+call `layout.openPanel(panelId)`, `builtin` actions map to shell functions (settings dialog,
 notification panel, workspace save/load), unauthorized items are hidden (server remains
-authoritative, doc 09). View catalog: `views[]` keyed by id with resolved table/command
-references. **Panel instantiation by `panelType`**: a component map
+authoritative, doc 09). Panel catalog: `panels[]` keyed by id, each with its `layout` (a split
+tree of typed views) resolved to table/command references. **Panel mounting**: a panel mounts its
+layout tree — split nodes become nested flex rows/columns at their declared `size`; each leaf
+**view** instantiates by its `type` from a component map
 `{table: SolisGrid, chart: SolisChart, form: CommandForm, editor: CodeEditorPanel /* Phase 2 */,
-composite: CompositePanel, custom: customPanels[name]}` — `composite` lays out child views per
-its config; `custom` resolves from the compiled-in registration map (remote bundles are
-Phase 3, doc 05). The `editor` slot is reserved in MVP: until Phase 2 (doc 02,
-features/editors.md) metadata referencing it fails publish validation.
+custom: customPanels[name]}`. A single-view panel is the degenerate one-leaf tree; the user docks
+and resizes panels but cannot rearrange views within one. `custom` resolves from the compiled-in
+registration map (remote bundles are Phase 3, doc 05). The `editor` slot is reserved in MVP: until
+Phase 2 (doc 02, features/editors.md) metadata referencing it fails publish validation.
 
 **METADATA_UPDATE adoption.** On push, the shell fetches the new version and diffs the catalog:
 
-- **Additive** (minor — new views/tables/commands, new optional config): adopted live; menus and
+- **Additive** (minor — new panels/tables/commands, new optional config): adopted live; menus and
   catalog update in place; open panels are untouched (`CatalogDiff.added`).
-- **Breaking** (major — removed/retyped columns, removed views): affected open panels get a
-  **"reload view" badge** on the panel chrome and keep running against the old version (server
+- **Breaking** (major — removed/retyped columns, removed panels): affected open panels get a
+  **"reload panel" badge** on the panel chrome and keep running against the old version (server
   serves it through the grace period, doc 07); reload re-instantiates the panel on the new
   definition. Unaffected panels adopt live. The app-level version banner appears when the grace
   period nears expiry.
@@ -80,8 +82,8 @@ notification and ship an error report.
 **Client telemetry and ACTION_LOG capture.** The shell owns both batching pipelines (lowest
 priority lane, ≤ 1 batch/s, bounded local ring with loss-on-crash accepted — doc 10):
 
-- **ACTION_LOG capture points** (semantic, per doc 10): panel open/close/move (layout hooks),
-  view open (catalog/menu), sort/filter/expand changes (`SUBSCRIBE_UPDATE` interception),
+- **ACTION_LOG capture points** (semantic, per doc 10): panel open/close/move (layout hooks +
+  catalog/menu), sort/filter/expand changes (`SUBSCRIBE_UPDATE` interception),
   command submitted (CommandTracker, params minus `sensitive` fields), settings changed
   (settings bus), workspace saved/loaded, login/logout, notification interactions, panel
   link/unlink (panel-linking.md), theme create/copy/save/select (theme-engine.md). Events are

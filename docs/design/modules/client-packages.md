@@ -121,9 +121,9 @@ peerDependencies wherever used. Architecture context:
 - **Purpose**: composition root — metadata interpreter and application chrome; thin app
   entries (like `examples/market-app/web`) depend on this one package.
 - **Public exports**: `createApp(config)` bootstrap (OIDC login → fetch Application
-  Definition → menus/view catalog/default workspace), panel-type registry
-  (`table|chart|form|editor|composite|custom` + custom component map), `METADATA_UPDATE`
-  live-adoption handling ("reload view" badging), user-action audit capture, client-metrics
+  Definition → menus/panel catalog/default workspace), view-type registry
+  (`table|chart|form|editor|custom` + custom component map), `METADATA_UPDATE`
+  live-adoption handling ("reload panel" badging), user-action audit capture, client-metrics
   emitter.
 - **Internal**: metadata → component wiring, workspace autosave debounce, error boundaries +
   error reporting.

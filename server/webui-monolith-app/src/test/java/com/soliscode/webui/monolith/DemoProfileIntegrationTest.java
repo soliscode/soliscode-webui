@@ -44,7 +44,7 @@ class DemoProfileIntegrationTest {
             final Metadata md = (Metadata) client.await(MsgType.MSG_TYPE_METADATA, 5_000).payload();
             assertEquals("demo", md.getAppId());
             assertEquals("1.0.0", md.getVersion());
-            assertTrue(md.getDefinition().contains("view.watchlist"), "demo views served");
+            assertTrue(md.getDefinition().contains("panel.watchlist"), "demo views served");
             assertTrue(md.getDefinition().contains("Market Data"), "column group served");
         } finally {
             client.close();

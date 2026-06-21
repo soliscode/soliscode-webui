@@ -94,23 +94,24 @@ client (`CommandTracker`), which exposes per-correlation lifecycle state
 - **Top-level windows** opened via `window.open` to the app shell URL with a window id; they join
   the SharedWorker and register in a window registry (Zustand, synced via worker) so panels can
   be moved across windows (serialize panel state → close → reopen in target).
-- **Workspace** = `{windows: [{bounds, dockLayout}], panels: {panelId: {viewId, viewState,
-  framework}}}` (`viewState` view-owned; `framework` framework-owned, e.g. `linkChannel`) —
+- **Workspace** = `{windows: [{bounds, dockLayout}], panels: {panelId: {viewState,
+  framework}}}` (`viewState` per-view, view-owned; `framework` framework-owned, e.g. `linkChannel`) —
   saved to server (debounced autosave + named save); restore opens windows (user gesture
   required by popup blockers → restore prompt lists windows to open), mounts panels, then
   hydrates subscriptions. Interactive at < 3 s (L7) because mounting does not await data;
   hydration completes asynchronously (L8).
-- View state per panel (columns, sort, filter, expand state, chart ranges) is part of workspace;
-  views declare their state schema in metadata.
+- View state (columns, sort, filter, expand state, chart ranges) is part of workspace, keyed per
+  view within its panel (`<panelId>/<viewId>`); views declare their state schema in metadata.
 
 ## Metadata-driven app shell
 
 On login the shell fetches the Application Definition (doc 07), then: builds menus, registers
-views in the view catalog, applies default workspace if none saved. Opening a view instantiates
-the panel type named by the view (`table | chart | form | editor | composite | custom`; `editor`
-is reserved in the type set but ships in Phase 2, doc 02) with its config block. `custom` panel types resolve from a registered component map (compiled-in for MVP;
-remote bundles are Phase 3). `METADATA_UPDATE` diffs the catalog live; breaking changes badge
-affected panels with "reload view".
+panels in the panel catalog, applies default workspace if none saved. Opening a panel mounts its
+`layout` — a split tree of typed **views** the application arranges; each leaf view instantiates
+the component named by its `type` (`table | chart | form | editor | custom`; `editor` is reserved
+in the type set but ships in Phase 2, doc 02) with its config block. `custom` view types resolve
+from a registered component map (compiled-in for MVP; remote bundles are Phase 3). `METADATA_UPDATE`
+diffs the catalog live; breaking changes badge affected panels with "reload panel".
 
 ## Theming
 

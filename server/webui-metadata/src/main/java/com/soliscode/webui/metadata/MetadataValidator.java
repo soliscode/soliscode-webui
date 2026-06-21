@@ -28,8 +28,9 @@ public final class MetadataValidator {
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "bytes", "enum");
     private static final Set<String> PARAM_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum");
-    private static final Set<String> PANEL_TYPES =
-            Set.of("table", "chart", "form", "editor", "composite", "custom");
+    // A view's content type. Multi-view panels are expressed by a panel's layout tree, so `composite`
+    // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
+    private static final Set<String> VIEW_TYPES = Set.of("table", "chart", "form", "editor", "custom");
     private static final Set<String> PIPELINE_OPS =
             Set.of("filter", "project", "derive", "join", "aggregate");
 
@@ -53,7 +54,7 @@ public final class MetadataValidator {
         private final List<MetadataError> errors = new ArrayList<>();
         private final Set<String> dataSourceIds = new HashSet<>();
         private final Set<String> tableIds = new HashSet<>();
-        private final Set<String> viewIds = new HashSet<>();
+        private final Set<String> panelIds = new HashSet<>();
         private final Set<String> commandIds = new HashSet<>();
         private final Set<String> allIds = new HashSet<>();
         private final Map<String, JsonNode> virtualTables = new LinkedHashMap<>();
@@ -68,7 +69,7 @@ public final class MetadataValidator {
             collectIds();
             validateDataSources();
             validateTables();
-            validateViews();
+            validatePanels();
             validateCommands();
             validateMenus();
             detectVirtualTableCycles();
@@ -90,7 +91,7 @@ public final class MetadataValidator {
         private void collectIds() {
             collect("dataSources", dataSourceIds);
             collect("tables", tableIds);
-            collect("views", viewIds);
+            collect("panels", panelIds);
             collect("commands", commandIds);
             collect("menus", new HashSet<>()); // menus get ids too (uniqueness), but aren't ref targets
         }
@@ -179,28 +180,60 @@ public final class MetadataValidator {
             }
         }
 
-        private void validateViews() {
-            forEach("views", (i, node, base) -> {
+        private void validatePanels() {
+            forEach("panels", (i, node, base) -> {
                 requireId(base + "/id", node.path("id"));
                 requireString(base + "/title", node.path("title"));
                 requireRoles(base, node);
-                final String panelType = node.path("panelType").asText("");
-                if (!PANEL_TYPES.contains(panelType)) {
-                    err(base + "/panelType", "unknown panelType: " + panelType);
-                }
-                if ("table".equals(panelType)) {
-                    final String table = node.path("table").asText("");
-                    if (table.isEmpty()) {
-                        err(base + "/table", "a table view requires a 'table'");
-                    } else if (!tableIds.contains(table)) {
-                        err(base + "/table", "unknown table: " + table);
-                    }
-                }
-                final String command = node.path("config").path("command").asText("");
-                if (!command.isEmpty() && !commandIds.contains(command)) {
-                    err(base + "/config/command", "unknown command: " + command);
+                // A panel declares either a `layout` (split tree of views) or, as a shorthand for the
+                // common single-view case, a bare `view`.
+                if (node.has("layout")) {
+                    validateLayout(node.path("layout"), base + "/layout");
+                } else if (node.has("view")) {
+                    validateView(node.path("view"), base + "/view");
+                } else {
+                    err(base, "a panel requires a 'view' or a 'layout'");
                 }
             });
+        }
+
+        /** A layout node is a split (has a `children` array) or a leaf (has a `view`). Recurses. */
+        private void validateLayout(final JsonNode node, final String base) {
+            if (node.path("children").isArray()) {
+                final JsonNode children = node.path("children");
+                if (children.isEmpty()) {
+                    err(base + "/children", "a split requires at least one child");
+                }
+                for (int j = 0; j < children.size(); j++) {
+                    validateLayout(children.get(j), base + "/children/" + j);
+                }
+            } else if (node.has("view")) {
+                validateView(node.path("view"), base + "/view");
+            } else {
+                err(base, "a layout node requires 'children' (a split) or a 'view' (a leaf)");
+            }
+        }
+
+        /** A view (a content widget): a known type, a valid table (table views) + command (form views). */
+        private void validateView(final JsonNode view, final String base) {
+            final String type = view.path("type").asText("");
+            if (!VIEW_TYPES.contains(type)) {
+                err(base + "/type", "unknown view type: " + type);
+            }
+            if ("table".equals(type)) {
+                final String table = view.path("table").asText("");
+                if (table.isEmpty()) {
+                    err(base + "/table", "a table view requires a 'table'");
+                } else if (!tableIds.contains(table)) {
+                    err(base + "/table", "unknown table: " + table);
+                }
+            }
+            // A command may be named at the view top level or in its config (form views).
+            final String configCommand = view.path("config").path("command").asText("");
+            final String command = configCommand.isEmpty() ? view.path("command").asText("") : configCommand;
+            if (!command.isEmpty() && !commandIds.contains(command)) {
+                err(base + "/command", "unknown command: " + command);
+            }
         }
 
         private void validateCommands() {
@@ -242,12 +275,12 @@ public final class MetadataValidator {
                 }
                 for (int j = 0; j < items.size(); j++) {
                     final JsonNode item = items.get(j);
-                    if ("open-view".equals(item.path("type").asText(""))) {
-                        final String view = item.path("view").asText("");
-                        if (view.isEmpty()) {
-                            err(base + "/items/" + j + "/view", "open-view requires a 'view'");
-                        } else if (!viewIds.contains(view)) {
-                            err(base + "/items/" + j + "/view", "unknown view: " + view);
+                    if ("open-panel".equals(item.path("type").asText(""))) {
+                        final String panel = item.path("panel").asText("");
+                        if (panel.isEmpty()) {
+                            err(base + "/items/" + j + "/panel", "open-panel requires a 'panel'");
+                        } else if (!panelIds.contains(panel)) {
+                            err(base + "/items/" + j + "/panel", "unknown panel: " + panel);
                         }
                     }
                 }

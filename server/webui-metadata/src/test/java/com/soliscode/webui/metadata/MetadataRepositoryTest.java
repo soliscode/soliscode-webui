@@ -13,7 +13,7 @@ class MetadataRepositoryTest {
     private static final String VALID =
             """
             { "metadataVersion": "1.0", "app": { "id": "market-app", "version": "1.4.0" },
-              "views": [ { "id": "v", "title": "T", "panelType": "custom" } ] }
+              "panels": [ { "id": "p", "title": "T", "view": { "type": "custom" } } ] }
             """;
 
     private final MetadataRepository repository = new MetadataRepository();

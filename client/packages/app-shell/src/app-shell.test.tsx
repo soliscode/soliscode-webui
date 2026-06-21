@@ -31,46 +31,48 @@ const METADATA = JSON.stringify({
       ],
     },
   ],
-  views: [
+  panels: [
     {
-      id: 'view.prices',
+      id: 'panel.prices',
       title: 'Prices',
-      panelType: 'table',
-      table: 'prices',
-      config: {
-        columns: [
-          { ref: 'symbol' },
-          { ref: 'price', flashOnChange: true },
-          { ref: 'bidSize' },
-          { ref: 'askSize' },
-        ],
-        defaultSort: [{ column: 'symbol', dir: 'asc' }],
+      view: {
+        type: 'table',
+        table: 'prices',
+        config: {
+          columns: [
+            { ref: 'symbol' },
+            { ref: 'price', flashOnChange: true },
+            { ref: 'bidSize' },
+            { ref: 'askSize' },
+          ],
+          defaultSort: [{ column: 'symbol', dir: 'asc' }],
+        },
       },
     },
   ],
   menus: [
-    { id: 'menu.main', title: 'Market', items: [{ type: 'open-view', view: 'view.prices' }] },
+    { id: 'menu.main', title: 'Market', items: [{ type: 'open-panel', panel: 'panel.prices' }] },
   ],
 });
 
-// A later metadata version that adds a second view + menu item — used to test live adoption.
+// A later metadata version that adds a second panel + menu item — used to test live adoption.
 const METADATA_V2 = JSON.stringify({
   metadataVersion: '1.0',
   app: { id: 'dev-harness', version: '0.2.0', title: 'Dev Harness' },
   tables: [
     { id: 'prices', type: 'source', key: ['symbol'], columns: [{ id: 'symbol', type: 'string' }] },
   ],
-  views: [
-    { id: 'view.prices', title: 'Prices', panelType: 'table', table: 'prices', config: {} },
-    { id: 'view.top-movers', title: 'Top Movers', panelType: 'table', table: 'prices', config: {} },
+  panels: [
+    { id: 'panel.prices', title: 'Prices', view: { type: 'table', table: 'prices', config: {} } },
+    { id: 'panel.top-movers', title: 'Top Movers', view: { type: 'table', table: 'prices', config: {} } },
   ],
   menus: [
     {
       id: 'menu.main',
       title: 'Market',
       items: [
-        { type: 'open-view', view: 'view.prices' },
-        { type: 'open-view', view: 'view.top-movers' },
+        { type: 'open-panel', panel: 'panel.prices' },
+        { type: 'open-panel', panel: 'panel.top-movers' },
       ],
     },
   ],
@@ -231,8 +233,8 @@ describe('AppShell', () => {
 
     expect(screen.getByRole('navigation', { name: 'Application menu' })).toBeInTheDocument();
     expect(screen.getByText('Market')).toBeInTheDocument();
-    expect(screen.getByRole('complementary', { name: 'View catalog' })).toBeInTheDocument();
-    // Both the menu item and the catalog list reference the view by its title.
+    expect(screen.getByRole('complementary', { name: 'Panel catalog' })).toBeInTheDocument();
+    // Both the menu item and the catalog list reference the panel by its title.
     expect(screen.getAllByRole('button', { name: 'Prices' }).length).toBeGreaterThanOrEqual(2);
   });
 
@@ -289,7 +291,7 @@ describe('AppShell', () => {
   it('opens defaultViews on a fresh session (no saved workspace)', async () => {
     const { client, subscribeSpecs } = makeConnection(); // no savedDocument ⇒ load resolves undefined
     render(
-      <AppShell model={interpret(METADATA)} connection={client} defaultViews={['view.prices']} />
+      <AppShell model={interpret(METADATA)} connection={client} defaultPanels={['panel.prices']} />
     );
     // The prices view opens automatically (no click) once the load settles with no saved workspace.
     await waitFor(() => {
@@ -300,7 +302,7 @@ describe('AppShell', () => {
   it('does NOT open defaultViews when a saved workspace exists (restore path wins)', async () => {
     const { client, loadCount, subscribeSpecs } = makeConnection('{"version":1,"layout":{},"viewState":{}}');
     render(
-      <AppShell model={interpret(METADATA)} connection={client} defaultViews={['view.prices']} />
+      <AppShell model={interpret(METADATA)} connection={client} defaultPanels={['panel.prices']} />
     );
     await waitFor(() => {
       expect(loadCount()).toBe(1); // the load settled with a present document
@@ -376,7 +378,7 @@ describe('AppShell', () => {
     );
     const savedDocument = first.saves.at(-1)?.document ?? '';
     // The persisted layout is the serialized dock tree carrying the opened view's content id.
-    expect(savedDocument).toContain('view.prices');
+    expect(savedDocument).toContain('panel.prices');
     view.unmount();
 
     // Phase 2: a fresh shell handed that saved document restores the view — no click needed.
@@ -407,7 +409,7 @@ describe('AppShell', () => {
     // Inject a persisted sort for the panel into the saved envelope (the user re-sorted by price desc;
     // the view's default sort is symbol asc).
     const envelope = JSON.parse(first.saves.at(-1)?.document ?? '{}') as Record<string, unknown>;
-    envelope['viewState'] = { 'view.prices': { sort: [{ column: 'price', dir: 'desc' }] } };
+    envelope['viewState'] = { 'panel.prices/view0': { sort: [{ column: 'price', dir: 'desc' }] } };
 
     // Phase 2: a fresh shell restores → the first SUBSCRIBE carries the persisted sort, not the default.
     const second = makeConnection(JSON.stringify(envelope));
@@ -469,7 +471,7 @@ describe('AppShell', () => {
       />
     );
     const open = await waitFor(() => {
-      const el = document.querySelector<HTMLElement>('[data-view="view.sc-notifications"]');
+      const el = document.querySelector<HTMLElement>('[data-panel="panel.sc-notifications"]');
       if (!el) {
         throw new Error('notification catalog entry not rendered');
       }

@@ -3,9 +3,10 @@
 ## Principles
 
 - An **Application Definition** is a versioned JSON document fully describing one application:
-  data sources, tables, virtual tables, views, commands, menus, themes, settings, and role
-  requirements. The client renders the app by interpreting it; the server uses the same document
-  to authorize, instantiate sources/virtual tables, and route commands.
+  data sources, tables, virtual tables, panels (and the views they lay out), commands, menus,
+  themes, settings, and role requirements. The client renders the app by interpreting it; the
+  server uses the same document to authorize, instantiate sources/virtual tables, and route
+  commands.
 - Validated by a published **JSON Schema** (`metadata-schema/app-definition.schema.json`,
   versioned `metadataVersion`, compatibility rules per ADR-0015). The Metadata Service rejects
   invalid or type-incoherent definitions at publish time (expression type-check, reference check,
@@ -26,7 +27,7 @@
   },
   "dataSources": [ ... ],
   "tables":      [ ... ],
-  "views":       [ ... ],
+  "panels":      [ ... ],
   "commands":    [ ... ],
   "menus":       [ ... ],
   "themes":      [ ... ],
@@ -101,45 +102,76 @@ Source tables declare schema + origin; virtual tables declare an operator pipeli
 Expressions use CEL; the publish-time type-checker verifies them against column types. Virtual
 tables can reference other virtual tables (DAG; cycles rejected).
 
-## Views
+## Panels and views
 
-A view binds a panel type to a table/command set with configuration and contributed settings.
+A **panel** is a dockable unit of the workspace (a Dockview tab/window). A panel lays out one or
+more **views**; the application controls that arrangement, while the user docks and resizes
+*panels* but cannot rearrange the views *within* a panel. A **view** binds one view type
+(`table | chart | form | editor | custom`; `custom` names a registered component) to a
+table/command set with configuration and contributed settings.
+
+A single-view panel uses the `view` shorthand:
 
 ```json
 {
-  "id": "view.watchlist",
+  "id": "panel.watchlist",
   "title": "Watchlist",
-  "panelType": "table",
-  "table": "table.quotes",
-  "config": {
-    "columns": [
-      { "ref": "symbol", "pinned": "left" },
-      { "ref": "bid", "format": "price", "flashOnChange": true },
-      { "ref": "ask", "format": "price", "flashOnChange": true },
-      { "ref": "last", "format": "price", "flashOnChange": true },
-      { "ref": "volume", "format": "compactInt" }
-    ],
-    "columnGroups": [ { "title": "Quote", "children": ["bid", "ask", "last"] } ],
-    "defaultSort": [ { "column": "symbol", "dir": "asc" } ],
-    "userFilter": true, "search": true,
-    "editable": [],
-    "updateCadenceMs": 100
-  },
-  "settings": [
-    { "id": "flashDurationMs", "type": "integer", "default": 400,
-      "minimum": 0, "maximum": 2000, "title": "Flash duration (ms)",
-      "scopes": ["panel", "global"] }
-  ],
-  "requiredRoles": ["viewer"]
+  "requiredRoles": ["viewer"],
+  "view": {
+    "type": "table",
+    "table": "table.quotes",
+    "config": {
+      "columns": [
+        { "ref": "symbol", "pinned": "left" },
+        { "ref": "bid", "format": "price", "flashOnChange": true },
+        { "ref": "ask", "format": "price", "flashOnChange": true },
+        { "ref": "last", "format": "price", "flashOnChange": true },
+        { "ref": "volume", "format": "compactInt" }
+      ],
+      "columnGroups": [ { "title": "Quote", "children": ["bid", "ask", "last"] } ],
+      "defaultSort": [ { "column": "symbol", "dir": "asc" } ],
+      "userFilter": true, "search": true,
+      "editable": [],
+      "updateCadenceMs": 100
+    },
+    "settings": [
+      { "id": "flashDurationMs", "type": "integer", "default": 400,
+        "minimum": 0, "maximum": 2000, "title": "Flash duration (ms)",
+        "scopes": ["panel", "global"] }
+    ]
+  }
 }
 ```
 
-Hierarchical example (order blotter): `"hierarchy": { "parentKey": "parentOrderId" }` in config
-enables tree display over a self-referencing key. `panelType` is one of
-`table | chart | form | editor | composite | custom` (`custom` names a registered component).
+A multi-view panel declares a `layout` instead — a **split tree** of rows/columns with relative
+sizes. Each `children` entry carries a `size` (a flex weight) and is either a leaf (a `view`) or a
+nested split (its own `direction` + `children`). The application owns this arrangement; the user
+cannot change it.
 
-Chart view config names the chart type, series→column bindings, and history depth; form view
-config references a command and lays out its parameters.
+```json
+{
+  "id": "panel.trade",
+  "title": "Trade",
+  "layout": {
+    "direction": "column",
+    "children": [
+      { "size": 3, "view": { "id": "quotes", "type": "table", "table": "table.quotes",
+                             "config": { "...": "table view config" } } },
+      { "size": 2, "view": { "id": "order",  "type": "form",  "command": "cmd.submit-order" } }
+    ]
+  }
+}
+```
+
+A panel declares **exactly one** of `view` (single-view shorthand) or `layout` (a split tree);
+publishing rejects a panel with neither. View ids are unique within their panel (defaulted to
+`view0`, `view1`, … in document order when omitted) and address per-view workspace state as
+`"<panelId>/<viewId>"`.
+
+Hierarchical example (order blotter): `"hierarchy": { "parentKey": "parentOrderId" }` in a table
+view's config enables tree display over a self-referencing key. Chart view config names the chart
+type, series→column bindings, and history depth; a form view's config (or a top-level `command`)
+references a command and lays out its parameters.
 
 ### Panel linking (per view)
 
@@ -208,8 +240,8 @@ every command (publish-time validation) since any command can time out during fa
 "menus": [
   { "id": "menu.market", "title": "Market",
     "items": [
-      { "type": "open-view", "view": "view.watchlist" },
-      { "type": "open-view", "view": "view.blotter" },
+      { "type": "open-panel", "panel": "panel.watchlist" },
+      { "type": "open-panel", "panel": "panel.blotter" },
       { "type": "separator" },
       { "type": "builtin", "action": "settings" } ] }
 ],
@@ -255,10 +287,10 @@ contrast lint (Q5).
 
 ## Versioning and runtime updates
 
-- `app.version` is semver. **Additive** changes (new views/tables/commands, new optional config)
+- `app.version` is semver. **Additive** changes (new panels/tables/commands, new optional config)
   are minor and adopted live by connected clients via `METADATA_UPDATE`. **Breaking** changes
-  (removed/retyped columns, removed views) are major; open panels on affected views show
-  "reload view" and continue on the old version until reloaded (server keeps serving the prior
+  (removed/retyped columns, removed panels) are major; open panels on affected views show
+  "reload panel" and continue on the old version until reloaded (server keeps serving the prior
   version's tables for a configured grace period).
 - The Metadata Service stores all versions (MetadataRepository); publish is
   validate → persist → activate → push. Rollback = re-activate previous version.

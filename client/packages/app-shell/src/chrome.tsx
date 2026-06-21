@@ -1,21 +1,21 @@
 /**
- * The shell chrome: the menu bar built from the metadata menus and the view catalog listing every
- * view. Both are pure React (low rate) — they render structure and emit an "open this view" intent;
- * the panel that opens hosts the data plane outside React (doc 05). Buttons carry `data-view` so the
+ * The shell chrome: the menu bar built from the metadata menus and the panel catalog listing every
+ * panel. Both are pure React (low rate) — they render structure and emit an "open this panel" intent;
+ * the panel that opens hosts the data plane outside React (doc 05). Buttons carry `data-panel` so the
  * host's menu/catalog wiring is addressable in tests and by panel-linking later.
  */
 import type { ReactElement } from 'react';
 
-import type { MenuModel, ViewModel } from './interpreter.js';
+import type { MenuModel } from './interpreter.js';
 
 interface ChromeProps {
-  onOpenView: (viewId: string) => void;
+  onOpenPanel: (panelId: string) => void;
 }
 
 export interface MenuBarProps extends ChromeProps {
   menus: MenuModel[];
-  /** Resolves a view id to its display title (menu items reference a view, not a label). */
-  viewTitle: (viewId: string) => string;
+  /** Resolves a panel id to its display title (menu items reference a panel, not a label). */
+  panelTitle: (panelId: string) => string;
 }
 
 const MENU_BAR_STYLE = {
@@ -27,7 +27,7 @@ const MENU_BAR_STYLE = {
   font: '13px/1.5 system-ui, sans-serif',
 } as const;
 
-export function MenuBar({ menus, viewTitle, onOpenView }: MenuBarProps): ReactElement {
+export function MenuBar({ menus, panelTitle, onOpenPanel }: MenuBarProps): ReactElement {
   return (
     <nav className="sc-menubar" aria-label="Application menu" style={MENU_BAR_STYLE}>
       {menus.map((menu) => (
@@ -41,20 +41,20 @@ export function MenuBar({ menus, viewTitle, onOpenView }: MenuBarProps): ReactEl
             {menu.title}
           </span>
           {menu.items
-            .filter((item) => item.type === 'open-view' && item.view !== undefined)
+            .filter((item) => item.type === 'open-panel' && item.panel !== undefined)
             .map((item) => {
-              const viewId = item.view as string;
+              const panelId = item.panel as string;
               return (
                 <button
-                  key={viewId}
+                  key={panelId}
                   type="button"
                   className="sc-menu-item"
-                  data-view={viewId}
+                  data-panel={panelId}
                   onClick={() => {
-                    onOpenView(viewId);
+                    onOpenPanel(panelId);
                   }}
                 >
-                  {viewTitle(viewId)}
+                  {panelTitle(panelId)}
                 </button>
               );
             })}
@@ -64,8 +64,8 @@ export function MenuBar({ menus, viewTitle, onOpenView }: MenuBarProps): ReactEl
   );
 }
 
-export interface ViewCatalogProps extends ChromeProps {
-  views: ViewModel[];
+export interface PanelCatalogProps extends ChromeProps {
+  panels: { id: string; title: string }[];
 }
 
 const CATALOG_STYLE = {
@@ -76,27 +76,27 @@ const CATALOG_STYLE = {
   font: '13px/1.6 system-ui, sans-serif',
 } as const;
 
-export function ViewCatalog({ views, onOpenView }: ViewCatalogProps): ReactElement {
+export function PanelCatalog({ panels, onOpenPanel }: PanelCatalogProps): ReactElement {
   return (
-    <aside className="sc-catalog" aria-label="View catalog" style={CATALOG_STYLE}>
+    <aside className="sc-catalog" aria-label="Panel catalog" style={CATALOG_STYLE}>
       <h2
         style={{ fontSize: '12px', textTransform: 'uppercase', color: '#666', margin: '0 0 8px' }}
       >
-        Views
+        Panels
       </h2>
       <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-        {views.map((view) => (
-          <li key={view.id} style={{ marginBottom: '4px' }}>
+        {panels.map((panel) => (
+          <li key={panel.id} style={{ marginBottom: '4px' }}>
             <button
               type="button"
               className="sc-catalog-item"
-              data-view={view.id}
+              data-panel={panel.id}
               onClick={() => {
-                onOpenView(view.id);
+                onOpenPanel(panel.id);
               }}
               style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
             >
-              {view.title}
+              {panel.title}
             </button>
           </li>
         ))}

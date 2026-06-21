@@ -13,7 +13,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 class MetadataValidatorTest {
 
-    /** A complete, valid definition exercising sources, source + virtual tables, views, command, menu. */
+    /** A complete, valid definition: sources, source + virtual tables, a single-view panel, a
+     *  multi-view (split) panel, a command, and a menu. */
     private static final String VALID =
             """
             {
@@ -36,11 +37,14 @@ class MetadataValidatorTest {
                     { "op": "derive", "columns": [ { "id": "mid", "type": "decimal", "expr": "(bid+ask)/2" } ] }
                   ], "requiredRoles": ["trader"] }
               ],
-              "views": [
-                { "id": "view.watchlist", "title": "Watchlist", "panelType": "table",
-                  "table": "table.quotes", "requiredRoles": ["viewer"] },
-                { "id": "view.order", "title": "Order", "panelType": "form",
-                  "config": { "command": "cmd.submit-order" } }
+              "panels": [
+                { "id": "panel.watchlist", "title": "Watchlist", "requiredRoles": ["viewer"],
+                  "view": { "type": "table", "table": "table.quotes" } },
+                { "id": "panel.trade", "title": "Trade", "layout": {
+                  "direction": "column", "children": [
+                    { "size": 2, "view": { "id": "quotes", "type": "table", "table": "table.quotes" } },
+                    { "size": 1, "view": { "id": "order", "type": "form", "command": "cmd.submit-order" } }
+                  ] } }
               ],
               "commands": [
                 { "id": "cmd.submit-order", "title": "Submit Order", "source": "src.oms", "timeoutMs": 5000,
@@ -53,7 +57,7 @@ class MetadataValidatorTest {
               ],
               "menus": [
                 { "id": "menu.market", "title": "Market", "items": [
-                  { "type": "open-view", "view": "view.watchlist" },
+                  { "type": "open-panel", "panel": "panel.watchlist" },
                   { "type": "separator" },
                   { "type": "builtin", "action": "settings" }
                 ] }
@@ -89,19 +93,40 @@ class MetadataValidatorTest {
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "dataSources": [ { "id": "dup", "plugin": "p" } ],
-                  "views": [ { "id": "dup", "title": "T", "panelType": "custom" } ] }
+                  "panels": [ { "id": "dup", "title": "T", "view": { "type": "custom" } } ] }
                 """,
                 "duplicate id: dup");
     }
 
     @Test
-    void aViewReferencingAnUnknownTableIsRejected() {
+    void aTableViewReferencingAnUnknownTableIsRejected() {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "views": [ { "id": "v", "title": "T", "panelType": "table", "table": "nope" } ] }
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "nope" } } ] }
                 """,
                 "unknown table: nope");
+    }
+
+    @Test
+    void aViewInsideALayoutReferencingAnUnknownTableIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "layout": { "children": [
+                    { "view": { "id": "g", "type": "table", "table": "nope" } } ] } } ] }
+                """,
+                "unknown table: nope");
+    }
+
+    @Test
+    void aPanelWithNeitherViewNorLayoutIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T" } ] }
+                """,
+                "requires a 'view' or a 'layout'");
     }
 
     @Test
@@ -128,13 +153,13 @@ class MetadataValidatorTest {
     }
 
     @Test
-    void anUnknownPanelTypeIsRejected() {
+    void anUnknownViewTypeIsRejected() {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "views": [ { "id": "v", "title": "T", "panelType": "grid" } ] }
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "grid" } } ] }
                 """,
-                "unknown panelType: grid");
+                "unknown view type: grid");
     }
 
     @Test
@@ -148,13 +173,13 @@ class MetadataValidatorTest {
     }
 
     @Test
-    void aMenuOpeningAnUnknownViewIsRejected() {
+    void aMenuOpeningAnUnknownPanelIsRejected() {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "menus": [ { "id": "m", "items": [ { "type": "open-view", "view": "nope" } ] } ] }
+                  "menus": [ { "id": "m", "items": [ { "type": "open-panel", "panel": "nope" } ] } ] }
                 """,
-                "unknown view: nope");
+                "unknown panel: nope");
     }
 
     @Test
@@ -186,7 +211,7 @@ class MetadataValidatorTest {
         assertRejected(
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
-                  "views": [ { "id": true, "title": "T", "panelType": "custom" } ] }
+                  "panels": [ { "id": true, "title": "T", "view": { "type": "custom" } } ] }
                 """,
                 "id must be a string");
     }

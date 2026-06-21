@@ -4,7 +4,7 @@
 
 ## Summary
 
-The forms engine generates fields and forms from metadata: a `panelType: "form"` view references
+The forms engine generates fields and forms from metadata: a `type: "form"` view references
 a command and lays out its parameters; field types, bounds, and required-ness come from the
 command's param schema, so the client validation mirrors exactly what the server enforces.
 Submission runs the SWP command lifecycle with inline status. Architecture:
@@ -67,7 +67,7 @@ commands: [../system/08-protocol.md](../system/08-protocol.md).
 
 ### Form surfaces
 
-- T12. **Standalone form views**: `panelType: "form"` opens as a Panel (e.g. order entry docked
+- T12. **Standalone form views**: `type: "form"` opens as a Panel (e.g. order entry docked
   in the layout), with layout config (field order, sections, columns) from the view config.
 - T13. **Embedded forms**: views may embed a form bound to a command (e.g. order-entry strip in a
   watchlist; a dialog raised from a context-menu command). Embedded instances may be pre-filled

@@ -62,7 +62,7 @@ compiled CEL programs, resolved reference graph — built once at activation and
 Steps 1–4 are pure; a failure anywhere leaves no trace beyond the audit event.
 
 **Versioning semantics** (doc 07): additive = minor — clients adopt live; breaking = major —
-affected open panels show "reload view" and keep running against the **prior version**, which
+affected open panels show "reload panel" and keep running against the **prior version**, which
 the service continues serving (definitions, and the View Engine keeps prior-version virtual
 tables evaluable) for a configured grace period (default 24 h). The diff classifier
 (added/removed/retyped per resource) computes the `METADATA_UPDATE` hints and decides

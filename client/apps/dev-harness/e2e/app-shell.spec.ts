@@ -8,7 +8,7 @@ test('app shell opens the prices table view and live-updates it', async ({ page 
   await expect(page.getByTestId('state')).toHaveText('connected');
 
   // The shell renders the catalog/menu from metadata; both reference the prices view by title.
-  const open = page.locator('[data-view="view.prices"]').first();
+  const open = page.locator('[data-panel="panel.prices"]').first();
   await expect(open).toBeVisible();
   await expect(open).toHaveText('Prices');
   await open.click();

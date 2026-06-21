@@ -5,7 +5,7 @@
 ## Summary
 
 The chart component wraps Apache ECharts behind the framework's streaming data plane: a
-`panelType: "chart"` view binds chart series to Table columns via metadata, receives the same
+`type: "chart"` view binds chart series to Table columns via metadata, receives the same
 `SNAPSHOT`/`DELTA` stream as a grid, and updates series buffers imperatively per animation frame.
 Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-architecture.md)
 (rendering strategy).
@@ -78,7 +78,7 @@ Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-arch
 
 ## Metadata/config surface
 
-`panelType: "chart"` view config per
+`type: "chart"` view config per
 [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `chartType`, `series[]`
 (column bindings, names, styles), `seriesKey`, `historyDepth`, `maxPoints`, `updateCadenceMs`,
 axis formats, and Phase 2 `echartsOptions` pass-through. Contributed `settings` may expose e.g.
