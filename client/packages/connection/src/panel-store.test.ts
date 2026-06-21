@@ -146,3 +146,58 @@ describe('PanelStore at scale (hot-path correctness)', () => {
     expect(store.size()).toBe(3_000);
   });
 });
+
+describe('PanelStore.series', () => {
+  it('feeds a SeriesBuffer from row deltas (append time series, scoped by keyFilter)', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    const buf = store.series({ xColumn: 'ts', yColumn: 'px', keyFilter: 'AAPL', depth: 100 });
+
+    store.applyDelta(
+      delta({
+        upserts: [row(0, 'AAPL', { ts: 1, px: 100 }), row(1, 'MSFT', { ts: 1, px: 50 })],
+        totalRows: 2,
+      })
+    );
+    run();
+    // px arrives as a decimal *string* (the FieldVal reality) → coerced to a finite number.
+    store.applyDelta(delta({ patches: [row(0, 'AAPL', { ts: 2, px: '101.5' })], totalRows: 2 }));
+    run();
+
+    // Only AAPL's points accumulate (MSFT is filtered out by keyFilter).
+    expect(buf.renderData()).toEqual([
+      { x: 1, y: 100 },
+      { x: 2, y: 101.5 },
+    ]);
+  });
+
+  it('feeds one point per key in update mode (no keyFilter)', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    const buf = store.series({ xColumn: 'x', yColumn: 'y', mode: 'update', depth: 100 });
+
+    store.applyDelta(
+      delta({ upserts: [row(0, 'a', { x: 1, y: 10 }), row(1, 'b', { x: 2, y: 20 })], totalRows: 2 })
+    );
+    run();
+    store.applyDelta(delta({ patches: [row(0, 'a', { x: 1, y: 15 })], totalRows: 2 }));
+    run();
+
+    expect(buf.renderData()).toEqual([
+      { x: 1, y: 15 }, // updated
+      { x: 2, y: 20 },
+    ]);
+  });
+
+  it('dispose() stops the feed', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    const buf = store.series({ xColumn: 'ts', yColumn: 'px', keyFilter: 'a', depth: 100 });
+    store.applyDelta(delta({ upserts: [row(0, 'a', { ts: 1, px: 100 })], totalRows: 1 }));
+    run();
+    store.dispose();
+    store.applyDelta(delta({ patches: [row(0, 'a', { ts: 2, px: 200 })], totalRows: 1 }));
+    run();
+    expect(buf.renderData()).toEqual([{ x: 1, y: 100 }]); // no point added after dispose
+  });
+});
