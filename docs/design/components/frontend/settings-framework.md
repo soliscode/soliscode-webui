@@ -5,14 +5,14 @@
 ## Responsibility
 
 A registry of typed, schema-described settings contributed by views (metadata) and framework code,
-resolved through a scope cascade (panel → view-type → app → global → default), rendered
+resolved through a scope cascade (view → panel → app → global → default), rendered
 generically in the global settings dialog and panel header menus, persisted server-side, and
 propagated live to consumers via an event bus.
 
 ## Public interface
 
 ```ts
-type Scope = 'global' | 'app' | 'view-type' | 'panel';
+type Scope = 'global' | 'app' | 'panel' | 'view'; // most specific (view) wins (ADR-0018)
 
 interface SettingsRegistry {
   register(decl: SettingDeclaration): void;     // code registration
@@ -50,7 +50,7 @@ identical declarations (idempotent re-registration) or are rejected with a logge
 **Scope cascade resolution.** Stored values live in per-scope maps:
 
 ```
-panel[panelId][id] → view[panelId/viewId][id] → app[appId][id] → global[id] → declaration.default
+view[panelId/viewId][id] → panel[panelId][id] → app[appId][id] → global[id] → declaration.default
 ```
 
 The `panel` scope spans the whole panel (all its views); the narrower `view` scope is keyed by the
@@ -77,7 +77,7 @@ structure sections. The same renderer serves both surfaces; custom widgets regis
 `registerSettingWidget(name, component)`.
 
 **Surfaces.** (1) **Global settings dialog** (top-level window menu, `builtin: settings` menu
-action): tabs per scope — Global, per-App, per view-type — each rendering its registered
+action): tabs per scope — Global, per-App — each rendering its registered
 declarations; shows the effective value, the scope it came from, and "reset to inherited".
 (2) **Panel header menu**: declarations whose `scopes` include `panel`, rendered inline in a
 popover, bound to that panel's context.
