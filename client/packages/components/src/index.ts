@@ -23,6 +23,24 @@ export {
   type OhlcBinding,
 } from './chart-config.js';
 export {
+  SolisChart,
+  parseChartViewState,
+  type SolisChartProps,
+  type ChartThemeSource,
+  type ChartPanelHost,
+  type ChartViewState,
+} from './solis-chart.js';
+export { buildChartOption, registerChartType, type ChartOptionBuilder } from './chart-options.js';
+export {
+  createSeriesFeeds,
+  createFlushScheduler,
+  type SeriesFeed,
+  type ChartTarget,
+  type ChartDatum,
+  type FlushScheduler,
+  type Raf,
+} from './chart-stream.js';
+export {
   type GridViewState,
   parseGridViewState,
   resizeColumn,

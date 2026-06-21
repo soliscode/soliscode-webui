@@ -21,10 +21,12 @@
     "lint": "eslint ."
   },
   "dependencies": {
-    "@soliscode/connection": "workspace:*"
+    "@soliscode/connection": "workspace:*",
+    "@soliscode/theme": "workspace:*"
   },
   "peerDependencies": {
     "antd": "^6.4.4",
+    "echarts": "^6.1.0",
     "react": "^19.0.0",
     "react-dom": "^19.0.0"
   },
@@ -36,6 +38,7 @@
     "@types/react-dom": "^19.2.3",
     "@vitest/coverage-v8": "^4.1.8",
     "antd": "^6.4.4",
+    "echarts": "^6.1.0",
     "jsdom": "^29.1.1",
     "react": "^19.2.7",
     "react-dom": "^19.2.7",
