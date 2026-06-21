@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>SolisCode Demo</title>
+    <style>
+      html,
+      body {
+        margin: 0;
+        height: 100%;
+      }
+      body {
+        display: flex;
+        flex-direction: column;
+      }
+      .sc-statusbar {
+        flex: none;
+        padding: 4px 12px;
+        border-bottom: 1px solid #ccc;
+        font:
+          12px/1.5 system-ui,
+          sans-serif;
+        color: #555;
+        display: flex;
+        align-items: center;
+        gap: 12px;
+      }
+      .sc-statusbar a {
+        color: #2563eb;
+        text-decoration: none;
+      }
+      #root {
+        flex: 1;
+        min-height: 0;
+      }
+    </style>
+  </head>
+  <body>
+    <div class="sc-statusbar">
+      <strong>SolisCode Demo</strong>
+      <span
+        >connection: <strong data-testid="state">init</strong> · auth:
+        <strong data-testid="auth">unauthenticated</strong></span
+      >
+      <button type="button" data-testid="login" hidden>Log in</button>
+      <button type="button" data-testid="logout" hidden>Log out</button>
+      <a href="index.html" style="margin-left: auto">← About this demo</a>
+    </div>
+    <div id="root" data-testid="shell-root"></div>
+    <script type="module" src="/src/shell.tsx"></script>
+  </body>
+</html>

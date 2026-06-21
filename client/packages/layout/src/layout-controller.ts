@@ -36,6 +36,12 @@ export interface OpenPanelSpec {
   contentId?: string;
   /** Paints the panel's imperative content into the container; returns a disposer run on close/move. */
   mount: PanelMount;
+  /**
+   * Optional placement relative to an existing panel, to TILE rather than tab (e.g. a default layout
+   * that shows several views at once). Omit ⇒ a new tab in the active group. The referenced panel must
+   * already be open.
+   */
+  position?: { referencePanelId: string; direction: 'left' | 'right' | 'above' | 'below' };
 }
 
 export interface LayoutController {
@@ -162,6 +168,15 @@ export function createLayoutController(
         component: MOUNTED_COMPONENT,
         title: spec.title,
         params,
+        // Tile relative to an existing panel when asked; otherwise Dockview tabs it into the active group.
+        ...(spec.position
+          ? {
+              position: {
+                referencePanel: spec.position.referencePanelId,
+                direction: spec.position.direction,
+              },
+            }
+          : {}),
       });
       return true;
     },

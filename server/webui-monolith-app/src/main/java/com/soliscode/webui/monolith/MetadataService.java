@@ -10,6 +10,7 @@ import jakarta.annotation.PostConstruct;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
+import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
 import com.soliscode.webui.command.CommandCatalog;
@@ -28,17 +29,23 @@ import com.soliscode.webui.protocol.v1.MsgType;
 public final class MetadataService {
 
     private static final Logger log = LoggerFactory.getLogger(MetadataService.class);
-    private static final String BUNDLED = "/metadata/dev-harness.json";
+    /** The default bundled definition; overridden by `webui.metadata.bundled` (e.g. the `demo` profile). */
+    private static final String DEFAULT_BUNDLED = "/metadata/dev-harness.json";
     /** A second bundled definition (adds a view) used by the dev republish endpoint to exercise live adoption. */
     private static final String BUNDLED_UPDATE = "/metadata/dev-harness-v2.json";
     private static volatile MetadataService instance;
 
     private final MetadataRepository repository = new MetadataRepository();
+    private final String bundledPath;
     private volatile String activeAppId = "";
+
+    MetadataService(@Value("${webui.metadata.bundled:" + DEFAULT_BUNDLED + "}") final String bundled) {
+        this.bundledPath = bundled;
+    }
 
     @PostConstruct
     void publishBundled() {
-        final AppDefinition published = repository.publish(read(BUNDLED));
+        final AppDefinition published = repository.publish(read(bundledPath));
         instance = this;
         this.activeAppId = published.appId();
         activateCommands(published);
@@ -106,9 +113,9 @@ public final class MetadataService {
         return publishAndNotify(read(BUNDLED_UPDATE));
     }
 
-    /** Dev/diagnostic: re-publish + re-activate the baseline definition (and push METADATA_UPDATE). */
+    /** Dev/diagnostic: re-publish + re-activate the configured baseline definition (push METADATA_UPDATE). */
     public AppDefinition publishBundledBaseline() {
-        return publishAndNotify(read(BUNDLED));
+        return publishAndNotify(read(bundledPath));
     }
 
     private static String read(final String resource) {

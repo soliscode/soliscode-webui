@@ -1,0 +1,100 @@
+// Demo app entry for the metadata-driven React app shell (doc 05). It owns the SharedWorker +
+// connection, fetches the active Application Definition (the monolith serves `demo.json` under the
+// `demo` profile), interprets it, and mounts <AppShell> with a default first-run layout so the demo
+// opens with views already showing. All functionality is the framework's — only the metadata differs.
+import { AppShell, interpret } from '@soliscode/app-shell';
+import { createConnectionClient } from '@soliscode/connection';
+import { createRoot, type Root } from 'react-dom/client';
+import 'dockview/dist/styles/dockview.css';
+
+import { readOidcConfig } from './oidc-env.js';
+
+// On a fresh session (no saved workspace), open this layout so the demo lands on content, not an empty
+// dock: the full-featured prices grid, the hierarchy tree, and the order-entry form. Stable reference.
+const DEFAULT_VIEWS = ['view.prices', 'view.tree', 'view.order'];
+
+const stateEl = document.querySelector('[data-testid="state"]');
+const authEl = document.querySelector('[data-testid="auth"]');
+const loginBtn = document.querySelector<HTMLButtonElement>('[data-testid="login"]');
+const logoutBtn = document.querySelector<HTMLButtonElement>('[data-testid="logout"]');
+const rootEl = document.getElementById('root');
+
+const worker = new SharedWorker(new URL('./swp.worker.ts', import.meta.url), {
+  type: 'module',
+  name: 'swp-demo',
+});
+
+// Derive ws/wss from the page protocol so the demo works behind TLS, not just local http.
+const wsScheme = location.protocol === 'https:' ? 'wss' : 'ws';
+const wsUrl = `${wsScheme}://${location.hostname}:8080/swp`;
+const oidc = readOidcConfig();
+const client = createConnectionClient(worker, { url: wsUrl, oidc });
+
+client.onStatus((status) => {
+  if (stateEl) {
+    stateEl.textContent = status.state;
+  }
+});
+
+if (loginBtn) {
+  loginBtn.onclick = (): void => void client.login();
+}
+if (logoutBtn) {
+  logoutBtn.onclick = (): void => {
+    client.logout();
+  };
+}
+
+let root: Root | undefined;
+let booting = false;
+client.onAuth((auth) => {
+  if (authEl) {
+    authEl.textContent = auth.state;
+  }
+  const authed = auth.state === 'authenticated';
+  if (loginBtn) {
+    loginBtn.hidden = !oidc || authed;
+  }
+  if (logoutBtn) {
+    logoutBtn.hidden = !oidc || !authed;
+  }
+  if (authed) {
+    if (!root && !booting) {
+      void bootShell();
+    }
+  } else if (auth.state === 'unauthenticated' || auth.state === 'expired') {
+    teardownShell();
+  }
+});
+
+async function bootShell(): Promise<void> {
+  if (!rootEl || root || booting) {
+    return;
+  }
+  booting = true;
+  try {
+    const metadata = await client.getMetadata();
+    if (client.authState() !== 'authenticated') {
+      return;
+    }
+    const model = interpret(metadata.definition);
+    root = createRoot(rootEl);
+    root.render(<AppShell model={model} connection={client} defaultViews={DEFAULT_VIEWS} />);
+    rootEl.dataset['ready'] = 'true';
+  } catch (error) {
+    rootEl.textContent = `Failed to load application definition: ${String(error)}`;
+  } finally {
+    booting = false;
+  }
+}
+
+function teardownShell(): void {
+  if (root) {
+    root.unmount();
+    root = undefined;
+  }
+  if (rootEl) {
+    delete rootEl.dataset['ready'];
+    rootEl.replaceChildren();
+  }
+}

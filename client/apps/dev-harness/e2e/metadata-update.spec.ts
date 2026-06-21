@@ -41,4 +41,9 @@ test('adopts a published metadata change live — a new view appears without rel
   // And it works: opening the newly-adopted view renders a live grid.
   await page.locator('[data-view="view.top-movers"]').first().click();
   await expect(page.locator('.sc-grid')).toBeVisible({ timeout: 10_000 });
+
+  // Reset the server's active metadata back to the baseline so this test doesn't leave v2 active for the
+  // rest of the (shared-server) suite — v2 omits the baseline's pinned `symbol`, which the column/pin
+  // specs assert. Self-isolation at the start guards against a prior run; this guards the runs after.
+  expect((await request.post('http://localhost:8080/dev/metadata/reset')).ok()).toBeTruthy();
 });
