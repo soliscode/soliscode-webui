@@ -121,6 +121,9 @@ importers:
       '@soliscode/layout':
         specifier: workspace:*
         version: link:../layout
+      '@soliscode/theme':
+        specifier: workspace:*
+        version: link:../theme
     devDependencies:
       '@testing-library/jest-dom':
         specifier: ^6.9.1

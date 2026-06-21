@@ -68,7 +68,11 @@ export class ThemeEngine {
     this.registerThemes(BUILTIN_THEMES);
   }
 
-  /** Register built-in + Application Definition themes (idempotent; later wins by id). */
+  /**
+   * Register built-in + Application Definition themes (idempotent; later wins by id). Re-applies to
+   * registered `:root` sinks so a live re-register that changes the *active* theme's tokens (e.g. a
+   * METADATA_UPDATE) repaints immediately (no-op during construction — no targets yet).
+   */
   registerThemes(themes: readonly ThemeDefinition[]): void {
     for (const theme of themes) {
       if (theme.kind === 'color') {
@@ -78,6 +82,7 @@ export class ThemeEngine {
       }
     }
     this.recompute();
+    this.applyAll();
   }
 
   list(kind: Axis): ThemeSummary[] {

@@ -238,6 +238,17 @@ describe('AppShell', () => {
     expect(screen.getAllByRole('button', { name: 'Prices' }).length).toBeGreaterThanOrEqual(2);
   });
 
+  it('boots the theme engine and writes the active theme tokens to :root', () => {
+    const { client } = makeConnection();
+    document.documentElement.removeAttribute('style'); // clean slate
+    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    const root = document.documentElement.style;
+    // Default built-in light theme: the raw var() chain on the semantic token + the concrete ramp.
+    expect(root.getPropertyValue('--sc-color-bg')).toBe('var(--sc-ref-neutral-50)');
+    expect(root.getPropertyValue('--sc-ref-neutral-50')).toBe('#f7f9fb');
+    expect(root.getPropertyValue('--sc-row-height')).toBe('28px'); // normal density
+  });
+
   it('opens a table view: subscribes with the view spec and builds the grid from its columns', async () => {
     const { client, subscribeSpecs, emitSubscribed } = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={client} />);

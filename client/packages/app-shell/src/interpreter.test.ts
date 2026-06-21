@@ -443,3 +443,55 @@ describe('interpret — chart view config (M6.22)', () => {
     expect(firstView(model, 'panel.grid')?.chartConfig).toBeUndefined();
   });
 });
+
+describe('interpret — themes (M6.23)', () => {
+  const model = interpret(
+    JSON.stringify({
+      app: { id: 'a' },
+      themes: [
+        {
+          id: 'theme.midnight',
+          kind: 'color',
+          mode: 'dark',
+          tokens: { semantic: { '--sc-color-bg': '#000' } },
+        },
+        { id: 'density.cozy', kind: 'density', tokens: { '--sc-row-height': '30px' } },
+      ],
+      defaultThemes: { light: 'theme.light', dark: 'theme.midnight', density: 'density.cozy' },
+    })
+  );
+
+  it('parses app themes (color + density) with provenance app', () => {
+    expect(model.themes.map((t) => t.id)).toEqual(['theme.midnight', 'density.cozy']);
+    const color = model.themes.find((t) => t.id === 'theme.midnight');
+    expect(color?.kind).toBe('color');
+    if (color?.kind === 'color') {
+      expect(color.mode).toBe('dark');
+      expect(color.provenance).toBe('app');
+      expect(color.tokens.semantic?.['--sc-color-bg']).toBe('#000');
+    }
+    const density = model.themes.find((t) => t.id === 'density.cozy');
+    expect(density?.kind).toBe('density');
+    if (density?.kind === 'density') {
+      expect(density.tokens['--sc-row-height']).toBe('30px');
+    }
+  });
+
+  it('parses defaultThemes per axis', () => {
+    expect(model.defaultThemes).toEqual({
+      light: 'theme.light',
+      dark: 'theme.midnight',
+      density: 'density.cozy',
+    });
+  });
+
+  it('defaults to empty themes + undefined defaults when absent', () => {
+    const minimal = interpret(JSON.stringify({ app: { id: 'a' } }));
+    expect(minimal.themes).toEqual([]);
+    expect(minimal.defaultThemes).toEqual({
+      light: undefined,
+      dark: undefined,
+      density: undefined,
+    });
+  });
+});

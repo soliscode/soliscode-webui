@@ -21,6 +21,7 @@ import {
   type ToastNotifier,
 } from '@soliscode/components';
 import { CommandTracker, type ConnectionClient } from '@soliscode/connection';
+import { ThemeEngine } from '@soliscode/theme';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
 import { MenuBar, PanelCatalog } from './chrome.js';
@@ -180,6 +181,26 @@ export function AppShell({
   useEffect(() => {
     modelRef.current = model;
   }, [model]);
+  // Theme engine per window (theme-engine.md): registers the built-in + app themes, resolves the
+  // active color/density to concrete tokens, and writes them to `:root` so the browser cascades all
+  // `--sc-*` styling. Created mount-once; app themes re-register live on METADATA_UPDATE.
+  const themeEngineRef = useRef<ThemeEngine | null>(null);
+  useEffect(() => {
+    const engine = new ThemeEngine({
+      defaultColor: modelRef.current.defaultThemes.light,
+      defaultDark: modelRef.current.defaultThemes.dark,
+      defaultDensity: modelRef.current.defaultThemes.density,
+    });
+    engine.registerThemes(modelRef.current.themes);
+    engine.applyTo(document.documentElement.style);
+    themeEngineRef.current = engine;
+    return () => {
+      themeEngineRef.current = null;
+    };
+  }, []);
+  useEffect(() => {
+    themeEngineRef.current?.registerThemes(model.themes);
+  }, [model.themes]);
   // One command tracker per window (forms-engine.md): every form panel submits through it. Created in an
   // effect (not useMemo) so its connection subscription is owned by the same lifecycle that closes it —
   // a StrictMode double-invoke or a connection change can't leak a subscribed-but-never-closed tracker.

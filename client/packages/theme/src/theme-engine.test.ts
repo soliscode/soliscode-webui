@@ -76,4 +76,23 @@ describe('ThemeEngine', () => {
     const engine = new ThemeEngine({ defaultColor: 'theme.light', defaultDark: 'theme.dark' });
     expect(engine.osSyncPair()).toEqual({ light: 'theme.light', dark: 'theme.dark' });
   });
+
+  it('re-registering the active theme with new tokens repaints registered sinks (live update)', () => {
+    const engine = new ThemeEngine();
+    const target = recordingTarget();
+    engine.applyTo(target);
+    expect(target.props['--sc-color-bg']).toBe('var(--sc-ref-neutral-50)');
+    // A METADATA_UPDATE replaces the active light theme with an app theme overriding the bg.
+    engine.registerThemes([
+      {
+        id: 'theme.light',
+        kind: 'color',
+        mode: 'light',
+        provenance: 'app',
+        tokens: { semantic: { '--sc-color-bg': '#abcdef' } },
+      },
+    ]);
+    expect(target.props['--sc-color-bg']).toBe('#abcdef'); // re-applied without an explicit switch
+    expect(engine.tokens()['--sc-color-bg']).toBe('#abcdef');
+  });
 });
