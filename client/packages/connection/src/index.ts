@@ -44,7 +44,7 @@ export {
   type PkcePair,
   type TokenSet,
 } from './auth.js';
-export { PanelStore, type PanelRow } from './panel-store.js';
+export { PanelStore, type PanelRow, type SeriesBinding } from './panel-store.js';
 export {
   SeriesBuffer,
   lttb,
