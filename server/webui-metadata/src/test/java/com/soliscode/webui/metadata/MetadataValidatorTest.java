@@ -227,6 +227,24 @@ class MetadataValidatorTest {
     }
 
     @Test
+    void aChartViewWithAnUnknownTableIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "C", "view": { "type": "chart", "table": "nope",
+                    "config": { "chartType": "line", "xAxis": { "column": "ts" },
+                      "series": [ { "id": "s", "column": "px" } ] } } } ] }
+                """,
+                "unknown table: nope");
+    }
+
+    @Test
+    void aChartWithNonArraySeriesIsRejected() {
+        assertRejected(chartDef("\"chartType\": \"line\", \"xAxis\": { \"column\": \"ts\" }, \"series\": \"oops\""),
+                "a chart requires at least one series");
+    }
+
+    @Test
     void aSourceTableWithAnUnknownDataSourceIsRejected() {
         assertRejected(
                 """

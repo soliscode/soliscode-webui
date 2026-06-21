@@ -363,7 +363,12 @@ function interpretChartConfig(config: Json): ChartViewConfig {
       const o = obj(s['ohlc']);
       const ohlc: OhlcBinding | undefined =
         str(o['open']) && str(o['high']) && str(o['low']) && str(o['close'])
-          ? { open: str(o['open']), high: str(o['high']), low: str(o['low']), close: str(o['close']) }
+          ? {
+              open: str(o['open']),
+              high: str(o['high']),
+              low: str(o['low']),
+              close: str(o['close']),
+            }
           : undefined;
       return {
         id: str(s['id']),

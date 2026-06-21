@@ -385,8 +385,24 @@ describe('interpret — chart view config (M6.22)', () => {
     expect(cfg?.chartType).toBe('line');
     expect(cfg?.xAxis).toEqual({ column: 'ts', type: 'time', format: 'time' });
     expect(cfg?.series).toEqual([
-      { id: 's.bid', name: 'Bid', column: 'bid', ohlc: undefined, volume: undefined, format: 'price', color: '#26c281' },
-      { id: 's.ask', name: undefined, column: 'ask', ohlc: undefined, volume: undefined, format: undefined, color: undefined },
+      {
+        id: 's.bid',
+        name: 'Bid',
+        column: 'bid',
+        ohlc: undefined,
+        volume: undefined,
+        format: 'price',
+        color: '#26c281',
+      },
+      {
+        id: 's.ask',
+        name: undefined,
+        column: 'ask',
+        ohlc: undefined,
+        volume: undefined,
+        format: undefined,
+        color: undefined,
+      },
     ]);
     expect(cfg?.seriesKey).toBe('symbol');
     expect(cfg?.seriesCap).toBe(8);

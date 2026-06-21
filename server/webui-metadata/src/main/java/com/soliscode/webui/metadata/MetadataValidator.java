@@ -263,7 +263,9 @@ public final class MetadataValidator {
          * at least one series binding exactly one of a `column` (line/area/bar) or a complete `ohlc`
          * (candlestick). Column-ref-to-schema checks (T9) are deferred — the validator does not yet
          * index table columns for any view (grid columns are unchecked too), so that is a separate,
-         * consistent hardening.
+         * consistent hardening. The chartType↔binding coupling (candlestick ⇒ ohlc, line/area/bar ⇒
+         * column) is likewise not enforced here — a mismatch renders oddly rather than rejecting;
+         * tighten when the chart component lands (slice 4).
          */
         private void validateChart(final JsonNode view, final String base) {
             final String table = view.path("table").asText("");
