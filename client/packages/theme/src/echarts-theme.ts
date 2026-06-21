@@ -1,0 +1,88 @@
+/**
+ * ECharts theme derivation (theme-engine.md §ECharts derivation; charts.md §Theming T15). ECharts
+ * can't read CSS `var()`, so the engine feeds it the **concrete resolved** token map and this maps
+ * it to an ECharts theme object registered as `sc-active`: background/text, axis + grid colours, the
+ * categorical series palette (`--sc-ref-series-*`), and up/down colours for candlesticks. Pure: a
+ * `TokenMap` in, a plain theme object out — no ECharts import (the chart wrapper registers it).
+ */
+import type { ScVar, TokenMap } from './tokens.js';
+
+interface AxisStyle {
+  axisLine: { lineStyle: { color: string } };
+  axisTick: { lineStyle: { color: string } };
+  axisLabel: { color: string };
+  splitLine: { lineStyle: { color: string } };
+}
+
+export interface EChartsTheme {
+  backgroundColor: string;
+  textStyle: { color: string };
+  /** The categorical series palette (ECharts cycles through it per series). */
+  color: string[];
+  categoryAxis: AxisStyle;
+  valueAxis: AxisStyle;
+  legend: { textStyle: { color: string } };
+  tooltip: { backgroundColor: string; borderColor: string; textStyle: { color: string } };
+  candlestick: {
+    itemStyle: { color: string; color0: string; borderColor: string; borderColor0: string };
+  };
+}
+
+/** First non-empty resolved value among `names`, else `fallback` (so a chart always renders). */
+function pick(resolved: Readonly<TokenMap>, fallback: string, ...names: ScVar[]): string {
+  for (const name of names) {
+    const value = resolved[name];
+    if (value !== undefined && value !== '') {
+      return value;
+    }
+  }
+  return fallback;
+}
+
+/** Collect `--sc-ref-series-1..N` (contiguous) into the categorical palette. */
+function seriesPalette(resolved: Readonly<TokenMap>): string[] {
+  const out: string[] = [];
+  for (let i = 1; ; i++) {
+    const color = resolved[`--sc-ref-series-${String(i)}`];
+    if (color === undefined || color === '') {
+      break;
+    }
+    out.push(color);
+  }
+  return out;
+}
+
+export function deriveEChartsTheme(resolved: Readonly<TokenMap>): EChartsTheme {
+  const text = pick(resolved, '#1f2937', '--sc-color-text');
+  const muted = pick(resolved, '#6b7785', '--sc-color-text-muted');
+  const axis = pick(resolved, muted, '--sc-chart-axis', '--sc-color-border');
+  const grid = pick(resolved, '#e5e7eb', '--sc-chart-grid', '--sc-color-border');
+  const palette = seriesPalette(resolved);
+  const axisStyle: AxisStyle = {
+    axisLine: { lineStyle: { color: axis } },
+    axisTick: { lineStyle: { color: axis } },
+    axisLabel: { color: muted },
+    splitLine: { lineStyle: { color: grid } },
+  };
+  return {
+    backgroundColor: pick(resolved, 'transparent', '--sc-chart-bg', '--sc-color-bg'),
+    textStyle: { color: text },
+    color: palette.length > 0 ? palette : ['#3b82f6', '#26c281', '#e8a33d', '#a855f7'],
+    categoryAxis: axisStyle,
+    valueAxis: axisStyle,
+    legend: { textStyle: { color: text } },
+    tooltip: {
+      backgroundColor: pick(resolved, '#ffffff', '--sc-color-surface', '--sc-color-bg'),
+      borderColor: pick(resolved, grid, '--sc-color-border'),
+      textStyle: { color: text },
+    },
+    candlestick: {
+      itemStyle: {
+        color: pick(resolved, '#1ea672', '--sc-chart-up', '--sc-up'),
+        color0: pick(resolved, '#dc2626', '--sc-chart-down', '--sc-down'),
+        borderColor: pick(resolved, '#1ea672', '--sc-chart-up', '--sc-up'),
+        borderColor0: pick(resolved, '#dc2626', '--sc-chart-down', '--sc-down'),
+      },
+    },
+  };
+}

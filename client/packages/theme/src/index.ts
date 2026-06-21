@@ -20,3 +20,11 @@ export {
   DEFAULT_COLOR_DARK,
   DEFAULT_DENSITY,
 } from './built-in-themes.js';
+export { mergeTokens, flattenTokens, resolveTokens } from './resolve.js';
+export { deriveEChartsTheme, type EChartsTheme } from './echarts-theme.js';
+export {
+  ThemeEngine,
+  type StyleTarget,
+  type ThemeSummary,
+  type ThemeEngineOptions,
+} from './theme-engine.js';
