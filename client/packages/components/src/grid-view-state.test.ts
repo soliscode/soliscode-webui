@@ -6,8 +6,28 @@ import {
   moveColumn,
   parseGridViewState,
   resizeColumn,
+  setColumnPin,
   showColumn,
 } from './grid-view-state.js';
+
+describe('setColumnPin', () => {
+  it('pins left/right and unpins (null), preserving other state', () => {
+    const left = setColumnPin({ columnWidths: { a: 80 } }, 'a', 'left');
+    expect(left.pinned).toEqual({ a: 'left' });
+    expect(left.columnWidths).toEqual({ a: 80 });
+    const right = setColumnPin(left, 'a', 'right'); // switch side
+    expect(right.pinned).toEqual({ a: 'right' });
+    const unpinned = setColumnPin(right, 'a', null); // explicit unpin (overrides a metadata pin)
+    expect(unpinned.pinned).toEqual({ a: null });
+  });
+
+  it('merges with existing overrides and stores a prototype-polluting id as data', () => {
+    const next = setColumnPin({ pinned: { a: 'left' } }, '__proto__', 'right');
+    expect(next.pinned?.['a']).toBe('left');
+    expect(next.pinned?.['__proto__']).toBe('right');
+    expect(Object.getPrototypeOf({})).toBe(Object.prototype); // no pollution
+  });
+});
 
 describe('hideColumn / showColumn', () => {
   it('hides a column and normalizes columnOrder to the full order (so its position is kept)', () => {

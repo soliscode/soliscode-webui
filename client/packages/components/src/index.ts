@@ -22,6 +22,7 @@ export {
   moveColumn,
   hideColumn,
   showColumn,
+  setColumnPin,
   MIN_COLUMN_WIDTH,
 } from './grid-view-state.js';
 export {

@@ -76,7 +76,11 @@ setting) removes expired classes in batches — no per-cell timers, no style thr
 **Column features.** Resize (header drag, double-click autofit), reorder (header drag with drop
 indicator), pin left/right, header groups from `columnGroups`, show/hide via the panel header
 menu. All mutate `GridViewState` (persisted via the workspace) and re-render the header through
-React; body cells re-bind on the next frame.
+React; body cells re-bind on the next frame. **Pin/unpin** is a per-column toggle in the header
+column chooser (right-click): each row carries left/right pin buttons (the active side pressed);
+clicking the active side unpins, the other side switches it. It writes a `GridViewState.pinned`
+override (`'left'`/`'right'`, or `null` to explicitly unpin a metadata-pinned column) and
+resolveColumnModel re-derives the left → centre → right render order — a client-only layout op.
 
 **Editing flow.** Double-click/Enter on an `editable` column opens the registered cell editor
 (anchored overlay). Commit: client-side validation from the bound command's param schema
