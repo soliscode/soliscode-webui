@@ -89,7 +89,13 @@ export function parseChartViewState(raw: unknown): ChartViewState {
 }
 
 export interface SolisChartProps {
-  /** The per-panel row model this chart binds its series to (the caller owns its subscription). */
+  /**
+   * The per-panel row model this chart binds its series to. SolisChart takes ownership of the store's
+   * listener lifecycle: it disposes the store on unmount (the only teardown `PanelStore.series()`
+   * offers — there is no per-feed unsubscribe). Pass a **dedicated** store and do not register your
+   * own `onChange` on it (it would be cleared on unmount); the caller still owns the connection
+   * subscription that feeds the store its deltas.
+   */
   store: PanelStore;
   /** The normalized chart view config (stable across renders — drives a full re-init when changed). */
   config: ChartViewConfig;
@@ -234,7 +240,15 @@ export function SolisChart({
     // Theme switch: ECharts themes are init-time, so capture state, dispose, and re-init (charts.md).
     const offTheme = theme?.onChange(() => {
       if (chart !== null) {
-        viewState = { ...viewState, zoom: readZoom(chart), visibleSeries: readVisible(chart) };
+        const zoom = readZoom(chart);
+        const visibleSeries = readVisible(chart);
+        // Only overwrite captured fields when present, so a seeded zoom/selection survives a switch
+        // made while the chart is unzoomed / has no explicit selection.
+        viewState = {
+          ...viewState,
+          ...(zoom !== undefined ? { zoom } : {}),
+          ...(visibleSeries !== undefined ? { visibleSeries } : {}),
+        };
         chart.dispose();
       }
       scheduler?.dispose();
@@ -276,8 +290,14 @@ export function SolisChart({
       }
       scheduler?.dispose();
       chart?.dispose();
-      // The chart owns the store's feed lifecycle (store.series has no per-feed unsubscribe); the
-      // caller owns the connection subscription separately.
+      // Null the refs so a resize frame queued before unmount no-ops via the `chart === null` guards
+      // instead of calling resize() on the disposed instance — ResizeObserver.disconnect() does not
+      // cancel an already-scheduled rAF.
+      chart = null;
+      scheduler = null;
+      // SolisChart owns the store's feed lifecycle: PanelStore.series() registers a listener with no
+      // per-feed unsubscribe, so dispose() is the only teardown (it also drops this effect's
+      // onChange). The caller must give the chart a dedicated store and owns the subscription itself.
       store.dispose();
     };
   }, [store, config, theme, host, raf]);

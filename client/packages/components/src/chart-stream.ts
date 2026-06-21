@@ -55,6 +55,10 @@ function indexByX(points: readonly { x: number; y: number }[]): Map<number, numb
  * A candlestick series backed by four `update`-mode buffers sharing the x (bar timestamp). Update mode
  * skips LTTB so the four stay index-aligned; `renderData` zips them by x into ECharts' `[x, open,
  * close, low, high]` item order. (Candlestick OHLC aggregation is server-side, charts.md / SeriesBuffer.)
+ *
+ * Each bar row must carry all four OHLC fields: the store only pushes a point when both x and y are
+ * finite, so a row missing one field leaves that buffer without the x and the zip renders `NaN` for
+ * that component of the candle (a broken bar, not cross-bar corruption).
  */
 class OhlcFeed implements SeriesFeed {
   constructor(
@@ -94,8 +98,9 @@ class OhlcFeed implements SeriesFeed {
 /**
  * Build a {@link SeriesFeed} per `config.series` from the store. 4b binds in `update` mode keyed by the
  * x column — correct for both a single advancing row and a row-per-point table, with no inter-row
- * corruption. Append-mode LTTB downsampling (a per-series `keyFilter` enumerated from `seriesKey`) is
- * the T10 follow-up tracked on issue #22.
+ * corruption. Trade-offs (all addressed by the T10 follow-up on issue #22): no LTTB downsampling, and
+ * points render in x-value (Map insertion) order, which assumes rows arrive x-ordered — the intended
+ * path for high-rate / out-of-order time-axis lines is append mode + LTTB via a `seriesKey`/keyFilter.
  */
 export function createSeriesFeeds(store: PanelStore, config: ChartViewConfig): SeriesFeed[] {
   const x = config.xAxis.column;
