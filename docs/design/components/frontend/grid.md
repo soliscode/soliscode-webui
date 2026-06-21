@@ -97,6 +97,15 @@ arrows/PageUp/PageDown/Home/End navigate (scrolling the virtualizer), Enter edit
 Ctrl+C copies selection as TSV, type-ahead jumps within the sort column. Focus is preserved
 across row re-binds by `rowKey`, not element identity.
 
+**Quick search (loaded rows, tables.md T9).** A client-only find toolbar (opened by Cmd/Ctrl+F when
+the grid is focused, or its trigger button) highlights and steps between matches within the *loaded*
+viewport rows only — no `SUBSCRIBE_UPDATE`, distinct from the server-side full search. Matches derive
+from the rendered display string across visible columns; highlight classes are fully derived state
+(cleared on row rebind, reconciled after each render, never persisted). The counter labels results
+"loaded rows"; a passive delta re-derives matches but never auto-scrolls — only explicit next/prev
+navigation scrolls, and only the grid body (never page/dock ancestors). The current match is tracked
+by `(rowKey, columnId)` and cleared (not clamped) if it leaves the loaded window.
+
 **Accessibility (Q5).** `role=grid` with `aria-rowcount`/`aria-rowindex` reflecting virtual
 positions; full keyboard operability of grid, header menus, and editors is MVP; WCAG 2.1 AA
 contrast comes from theme tokens. Full screen-reader support for streaming cells is best-effort
