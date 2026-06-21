@@ -9,6 +9,7 @@
   "scripts": {
     "build": "turbo run build",
     "test": "turbo run test",
+    "bench": "turbo run bench",
     "lint": "turbo run lint",
     "typecheck": "turbo run typecheck",
     "codegen": "turbo run codegen",

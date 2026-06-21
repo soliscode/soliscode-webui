@@ -21,6 +21,7 @@
   "scripts": {
     "build": "vite build && tsc --emitDeclarationOnly -p tsconfig.build.json",
     "test": "vitest run --coverage",
+    "bench": "vitest bench --run",
     "typecheck": "tsc --noEmit",
     "lint": "eslint ."
   },

@@ -13,6 +13,10 @@
       "dependsOn": ["codegen"],
       "outputs": ["coverage/**"]
     },
+    "bench": {
+      "dependsOn": ["codegen"],
+      "cache": false
+    },
     "typecheck": {
       "dependsOn": ["^build", "codegen"]
     },
