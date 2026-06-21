@@ -42,9 +42,11 @@ An action's **scope is positional** — set by *where it is declared*, not by a 
 | **View** | a view's `actions[]` | the view + its **current selection** (0..N rows) | view toolbar / context menu |
 | **Row** | a table view's `config.rowActions[]` | the **one row** (`key` + `fields`) | row context menu / inline buttons |
 
-This mirrors the settings scope cascade (`panel → view → app → global`,
-[settings-framework.md](settings-framework.md)); an `ActionRegistry` merges scoped declarations the
-same way a `SettingsRegistry` merges scoped settings.
+This is **analogous to** (not identical to) the settings scope cascade
+(`panel → view-type → app → global`, [settings-framework.md](settings-framework.md)): an
+`ActionRegistry` merges scoped declarations the way a `SettingsRegistry` merges scoped settings. The
+scope *sets* differ — actions add a **row** scope and key the view scope per **view instance**
+(`panelId/viewId`), whereas settings use a per **view-type** scope.
 
 ## Metadata schema (proposed; folds into doc 07)
 
@@ -53,37 +55,44 @@ same way a `SettingsRegistry` merges scoped settings.
 {
   "name": "amend-order",            // identity (unique within its scope)
   "label": "Amend…",                // menu/button text
-  "icon": "edit",                   // named icon token, or { "asset": "icons/amend.svg" }
+  "icon": "edit",                   // named icon (AntD @ant-design/icons name; registry TBD) or { "asset": "icons/amend.svg" }
   "menuLocation": "Order/Amend",    // hierarchical menu path (menu surfaces)
   "placement": "toolbar",           // menu | toolbar | context | row-inline | overflow (optional)
   "primary": true,                  // promote to a visible button vs the overflow menu (optional)
-  "requiredRoles": ["trader"],      // optional; effective = own ∪ target command's requiredRoles
-  "enabledWhen": "status == 'OPEN'",// optional CEL over the action context (see below)
+  "requiredRoles": ["trader"],      // optional client-side HIDE hint; server authz stays authoritative
+  "enabledWhen": "status == 'OPEN'",// optional CEL over the action context (see Resolution)
   "visibleWhen": "true",            // optional CEL; default visible
   "selection": { "mode": "multi", "min": 1 }, // view-scope only: single|multi + optional min/max
   "target": { /* discriminated union — what it does */ }
 }
 ```
 
-**`target` — what the action does** (exactly one):
+**`target` — what the action does.** A target is **presence-discriminated**: it carries exactly one
+of `command` / `builtin` / `openPanel` / `intent` (no separate `kind` tag in metadata — the
+interpreter normalizes it to the tagged `ActionTarget` in the interface below).
 
 ```jsonc
-{ "command": "cmd.amend", "mode": "form",          // form | submit
-  "confirm": "Cancel {n} orders?",                 // optional confirmation (submit mode)
-  "bind": { "orderId": "@row.key", "qty": "qty" } }// context → command params (see binding)
-{ "builtin": "saveWorkspace" }                     // settings | openNotifications | saveWorkspace | …
-{ "openPanel": "panel.blotter", "position": {…} }  // navigation (subsumes menu open-panel)
-{ "intent": "ViewChart", "context": {…} }          // FDC3 raiseIntent — Phase 2
+{ "command": "cmd.amend", "mode": "form",            // form | submit
+  "confirm": "Cancel {selection.count} order(s)?",   // optional confirm (submit); interpolates the context
+  "bulk": "array",                                   // multi-select: array | per-row (submit mode; see below)
+  "bind": { "orderId": "row.key", "qty": "row.qty" } } // context → command params (see binding)
+{ "builtin": "saveWorkspace" }                       // settings | openNotifications | saveWorkspace | …
+{ "openPanel": "panel.blotter", "position": {…} }    // navigation (subsumes menu open-panel)
+{ "intent": "ViewChart", "context": {…} }            // FDC3 raiseIntent — in-app resolver, Phase 2
 ```
 
-**Context binding (`bind`)** maps an action's runtime context to command params. Sources:
+**Context binding (`bind`)** maps an action's runtime context to command params (`{ param: source }`,
+the same direction as forms-engine prefill). It uses the **unprefixed `row.<col>` spelling already
+specified for embedded-form prefill** (forms.md T13, `{"symbol": "row.symbol"}`) — extended, not
+forked. Sources:
 
-- a **column id** (`"qty"`) → that field of the row / single selection;
-- `@row.key` / `@row.fields.<col>` — the row (row scope);
-- `@selection.keys` / `@selection.rows` / `@selection.count` — the selection (view scope);
+- `row.<col>` — a field of the row (row scope) or the single selected row;
+- `row.key` — the row's key;
+- `selection.keys` / `selection.rows` / `selection.count` — the selection (view scope);
 - a literal (`{ "lit": "BUY" }`).
 
-This generalizes today's `editable` binding (`{ valueParam, params: { orderId: 'id' } }`).
+This generalizes today's `editable` binding (`{ valueParam, params: { orderId: 'id' } }`) and shares
+forms-engine's prefill mapping rather than introducing a second spelling (CLAUDE.md drift rule).
 
 **Per-level placement examples:**
 
@@ -100,17 +109,18 @@ This generalizes today's `editable` binding (`{ valueParam, params: { orderId: '
 "view": { "type": "table", "table": "table.orders",
   "actions": [
     { "name": "cancel-selected", "label": "Cancel", "icon": "close", "placement": "toolbar",
-      "selection": { "mode": "multi", "min": 1 }, "enabledWhen": "@selection.count > 0",
-      "target": { "command": "cmd.cancel", "mode": "submit",
-                  "confirm": "Cancel {n} order(s)?", "bind": { "orderIds": "@selection.keys" } } }
+      "selection": { "mode": "multi", "min": 1 }, "enabledWhen": "selection.count > 0",
+      "target": { "command": "cmd.cancel", "mode": "submit", "bulk": "array",
+                  "confirm": "Cancel {selection.count} order(s)?",
+                  "bind": { "orderIds": "selection.keys" } } }
   ] }
 
 // Row (operates on the one row)
 "config": { "rowActions": [
   { "name": "amend", "label": "Amend…", "icon": "edit", "menuLocation": "Amend",
-    "enabledWhen": "status == 'OPEN'",
+    "enabledWhen": "status == 'OPEN'",   // bare identifiers = the row's fields (row scope)
     "target": { "command": "cmd.amend", "mode": "form",
-                "bind": { "orderId": "@row.key", "qty": "qty" } } }
+                "bind": { "orderId": "row.key", "qty": "row.qty" } } }
 ] }
 ```
 
@@ -121,9 +131,11 @@ type ActionScope = 'global' | 'panel' | 'view' | 'row';
 type Placement = 'menu' | 'toolbar' | 'context' | 'row-inline' | 'overflow';
 type IconRef = string | { asset: string };
 
+// Metadata declares a target presence-discriminated (one of command/builtin/openPanel/intent, no
+// `kind`); the interpreter normalizes it to this tagged union:
 type ActionTarget =
   | { kind: 'command'; command: string; mode: 'form' | 'submit'; confirm?: string;
-      bind?: Record<string, BindSource> }
+      bulk?: 'array' | 'per-row'; bind?: Record<string, BindSource> }
   | { kind: 'builtin'; builtin: string }
   | { kind: 'openPanel'; panel: string; position?: OpenPanelPosition }
   | { kind: 'intent'; intent: string; context?: Record<string, unknown> }; // Phase 2
@@ -159,11 +171,18 @@ settings registry. Duplicate `name` within a scope is a publish-time validation 
 a logged drop (client).
 
 **Resolution at a surface.** `list(scope, ctx)` returns the actions for that surface, after:
-(1) **authorization** — hide if the user lacks the effective `requiredRoles` (own ∪ the target
-command's); the server remains authoritative; (2) **visibility** — drop if `visibleWhen` is false;
-(3) **enablement** — evaluate `enabledWhen` (CEL) against `ctx` to set `enabled`. CEL reuses the
-expression engine already used for virtual tables (doc 07); the context exposes `@row.*`,
-`@selection.*`, `@panel.*`.
+(1) **authorization** — `requiredRoles` is a client-side **hide hint** only (effective = own ∪ the
+target command's); the server's per-table/command authorization (doc 09) stays authoritative, so
+this does **not** re-open ADR-0018's panel-level role-gating decision; (2) **visibility** — drop if
+`visibleWhen` is false; (3) **enablement** — evaluate `enabledWhen` against `ctx` to set `enabled`.
+
+This is a **new, client-side CEL evaluation site with a new context** — distinct from doc 07's
+existing server-side, column-typed virtual-table expressions. The CEL *language* is shared, but the
+binding is new: at **row** scope, bare identifiers resolve to the row's fields (as virtual-table CEL
+binds columns and forms CEL binds param values, forms.md T6); `selection.count` / `selection.*` are
+available at **view** scope, and `panel.id` (extensible) at **panel** scope. Defining this context —
+and the `enabledWhen`/`visibleWhen`/`bind` grammar — is a doc 07 fold-in obligation on acceptance,
+alongside the `MetadataValidator` checks.
 
 **Invocation (`invoke`).** Re-checks authz + enablement, binds `ctx` → params, then dispatches by
 `target.kind`:
@@ -171,15 +190,19 @@ expression engine already used for virtual tables (doc 07); the context exposes 
 - **command / `mode: "form"`** → open a forms-engine form for the command, **prefilled** with the
   bound params (forms-engine.md already supports prefill from a selected row); submission rides the
   normal `CommandTracker` lifecycle.
-- **command / `mode: "submit"`** → optional `confirm` dialog, then submit through `CommandTracker`
-  with the bound params. **Multi-select**: prefer a single command call with an array param
-  (`@selection.keys`); if the command's param schema is scalar, fall back to one call per selected
-  row, surfaced as a grouped progress toast.
+- **command / `mode: "submit"`** → optional `confirm` dialog (placeholders interpolate the context,
+  e.g. `{selection.count}`), then submit through `CommandTracker` with the bound params.
+  **Multi-select** is governed by the target's `bulk`: `"array"` binds the selection to one
+  **array/list-typed** param (e.g. `selection.keys`) and submits a single command; `"per-row"`
+  submits one command per selected row, surfaced as a grouped progress toast. `MetadataValidator`
+  checks `bind` against the target command's param types. *(doc 07 today has only scalar param types
+  — `string|enum|int64|decimal|timestamp`; `bulk: "array"` requires adding a list param type — a
+  fold-in obligation.)*
 - **builtin** → the shell's built-in function map (settings dialog, save/load workspace, open
   notifications, etc.).
 - **openPanel** → `layout.openPanel(panel, position)`.
-- **intent** → the panel-linking intent resolver (**Phase 2**, ADR-0016); declared now, inert until
-  then.
+- **intent** → the panel-linking **in-app intent resolver** (**Phase 2**, ADR-0016; the *external*
+  FDC3/OpenFin bridge is Phase 3); declared now, inert until then.
 
 **Rendering surfaces** (`@soliscode/components` + chrome):
 
@@ -203,9 +226,10 @@ expression engine already used for virtual tables (doc 07); the context exposes 
   `SelectionApi` snapshot, the hovered/target row) and renders panel-header + row surfaces.
 - **forms-engine** — renders prefilled command forms for `mode: "form"`.
 - **data-layer** — `CommandTracker` executes command targets and reports lifecycle.
-- **notification-center** — `NotificationAction` becomes the `target` union subset (`command`,
-  `openPanel`, `ack` built-in).
-- **panel-linking** — the `intent` target dispatches through the Phase-2 intent resolver.
+- **notification-center** — the server-originated `NOTIFICATION` wire payload (doc 08) is
+  **unchanged**; the client renders each `NotificationAction` through the same action dispatcher
+  (`command` / `openPanel` / `ack` built-in) — a client-side convergence, not a payload change.
+- **panel-linking** — the `intent` target dispatches through the Phase-2 in-app intent resolver.
 
 **Protocol:** **no new SWP frames.** Command actions reuse `COMMAND` (doc 08) and the
 `CommandTracker` lifecycle (`ack`/`result`/`reject`/`timeout`, `unknownOutcomeGuidance`); built-in
@@ -218,7 +242,8 @@ and navigation actions are client-only. Action invocations are `ACTION_LOG` capt
   both; a `menus[]` entry is sugar for a global action. Target state: the menu bar is derived from
   global actions, with `menus[]` retained only as grouping/ordering hints.
 - **`editable[]`** → unchanged for inline cell editing; row *operations* move to `rowActions[]`.
-- **`NotificationAction`** → re-expressed over the `target` union (no behavior change).
+- **`NotificationAction`** → its `NOTIFICATION` wire shape (doc 08) is unchanged; only the *client*
+  rendering routes it through the shared action dispatcher (no protocol change).
 
 ## Failure modes
 
@@ -240,7 +265,7 @@ invalidated on the row's delta.
 ## Testing notes
 
 - Unit: interpreter (metadata → registry across the four scopes), binding resolution
-  (`@row`/`@selection`/column/literal), authz + `enabledWhen`/`visibleWhen` filtering, target
+  (`row.*`/`selection.*`/literal), authz + `enabledWhen`/`visibleWhen` filtering, target
   dispatch (mocked CommandTracker/layout/shell).
 - Cross-language: per-level action declaration is validated by the server (`MetadataValidator`) and
   interpreted by the client — pin shared valid/invalid fixtures (CLAUDE.md cross-language drift

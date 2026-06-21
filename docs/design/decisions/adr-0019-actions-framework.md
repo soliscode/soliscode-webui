@@ -47,18 +47,22 @@ command schema.
    settings scope cascade.
 3. **Declaration fields**: `name`, `label`, `icon` (named token or asset ref), `menuLocation`
    (hierarchical), optional `placement`/`primary` (toolbar vs menu vs row-inline), optional
-   `requiredRoles`, optional `enabledWhen`/`visibleWhen` (CEL over the action context), optional
-   `selection` (single/multi + bounds, view scope), and `target` with a `bind` mapping the runtime
-   context (`@row`, `@selection`, column ids, literals) to command params.
+   `requiredRoles` (a client-side hide hint; server authz stays authoritative), optional
+   `enabledWhen`/`visibleWhen` (a **new** client-side CEL context, not doc 07's server-side
+   virtual-table expressions), optional `selection` (single/multi + bounds, view scope), and
+   `target` with a `bind` mapping the runtime context (`row.<col>`/`row.key`, `selection.*`,
+   literals — the existing forms-prefill spelling, not a new one) to command params.
 4. **Invocation modes** for command targets: **`form`** (open the command's form prefilled) or
    **`submit`** (optional confirm, then submit). Multi-select prefers one command call with an
    array param, falling back to per-row.
 5. **Unify existing surfaces.** `menus[]` becomes sugar for / derived from global actions;
-   `NotificationAction` is re-expressed over the `target` union; `editable[]` stays for inline cell
-   editing while row *operations* move to `rowActions[]`. The Phase-2 intent resolver becomes the
-   `intent` target.
-6. **No new protocol.** Command actions reuse `COMMAND` and `CommandTracker`; invocations are
-   `ACTION_LOG` capture points (doc 10).
+   `NotificationAction` keeps its `NOTIFICATION` wire shape (doc 08) and is only *rendered*
+   client-side through the shared action dispatcher (no payload change); `editable[]` stays for
+   inline cell editing while row *operations* move to `rowActions[]`. The Phase-2 intent resolver
+   becomes the `intent` target.
+6. **No new protocol.** Command actions reuse `COMMAND` and `CommandTracker`; built-in/navigation
+   actions and the `NotificationAction` rendering are client-only; invocations are `ACTION_LOG`
+   capture points (doc 10).
 
 Design detail: [actions-framework.md](../components/frontend/actions-framework.md). On acceptance,
 the schema folds into [07 — Metadata Schema](../system/07-metadata-schema.md).
@@ -89,8 +93,13 @@ the schema folds into [07 — Metadata Schema](../system/07-metadata-schema.md).
   convention per command (array param vs per-row).
 - **Relationship to other ADRs:** realizes the Phase-2 action API reserved by **ADR-0016**; binds
   the row/selection context defined by **ADR-0016** (selection) and **ADR-0018** (panels/views);
-  reuses the command lifecycle of **ADR-0015**/doc 08. Supersedes nothing.
-- **Follow-ups on acceptance:** fold the schema into doc 07 (with `MetadataValidator` checks:
-  unique `name` per scope, known target ids, valid `menuLocation`); add the decision to the
+  reuses the command lifecycle of **ADR-0015**/doc 08. Action `requiredRoles` is a client-side hide
+  hint only — server per-table/command authorization stays authoritative (doc 09), consistent with
+  **ADR-0018**'s panel-level role-gating. Supersedes nothing.
+- **Follow-ups on acceptance:** fold the schema into doc 07 — including the new `enabledWhen`/
+  `visibleWhen`/`bind` CEL context grammar and a **list/array param type** for `bulk: "array"`
+  (doc 07 params are scalar today) — with `MetadataValidator` checks (unique `name` per scope, known
+  target ids, valid `menuLocation`, `bind` typed against the target command's params); add the
+  decision to the
   executive-summary table; sequence implementation as command/builtin/openPanel targets first,
   `intent` target with the Phase-2 resolver.
