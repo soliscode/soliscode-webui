@@ -1,0 +1,249 @@
+# Actions Framework
+
+**Package**: `@soliscode/app-shell` (registry + interpreter + global menu), `@soliscode/layout`
+(panel/view/row placement + context binding), `@soliscode/components` (rendering surfaces);
+reuses `@soliscode/data` (`CommandTracker`).
+
+> **Status: Draft (Proposed) — [ADR-0019](../../decisions/adr-0019-actions-framework.md).**
+> Pending the design-review gate. On acceptance, the metadata schema below folds into
+> [07 — Metadata Schema](../../system/07-metadata-schema.md) and the decision is added to the
+> [executive-summary decision table](../../system/01-executive-summary.md).
+
+## Responsibility
+
+A single, scoped model for **user-invocable actions** declared in the Application Definition and
+surfaced consistently across the UI. An **action** is the *affordance* (label, icon, placement,
+enablement) that, when invoked, *does something*; the "something" is usually a **command** (a
+server operation, doc 07) but may also be a framework built-in, a panel navigation, or — later — an
+FDC3 intent. Actions therefore sit one layer **above** commands and never re-declare a command's
+`source`/`params`/`timeout`.
+
+This unifies five affordance mechanisms that exist piecemeal today:
+
+| Today | Becomes |
+|------|---------|
+| `menus[]` items (`open-panel`, `builtin`, `separator`) | **global** actions with a `menuLocation` |
+| panel header built-ins (close/float/move, settings) | **panel** actions (+ framework built-ins) |
+| `editable[]` cell→command bindings; grid context menu (tables.md T21) | **row** actions (edit bindings stay for inline cell edit) |
+| `NotificationAction.actions[]` (`open-panel`, `command`, `ack`) | actions reusing the same `target` union |
+| Phase-2 **intents** (`raiseIntent`/ViewChart, [ADR-0016](../../decisions/adr-0016-panel-linking-fdc3-channels.md)) | actions with an `intent` target |
+
+It realizes the "intent resolver / action API" that ADR-0016 reserved for Phase 2, generalized
+from intents-only to global/panel/view/row scopes.
+
+## Levels (scope)
+
+An action's **scope is positional** — set by *where it is declared*, not by a field:
+
+| Scope | Declared in | Context it receives | Default surface |
+|------|-------------|---------------------|-----------------|
+| **Global** | top-level `actions[]` | app only | menu bar |
+| **Panel** | a panel's `actions[]` | the panel | panel header (toolbar + overflow) |
+| **View** | a view's `actions[]` | the view + its **current selection** (0..N rows) | view toolbar / context menu |
+| **Row** | a table view's `config.rowActions[]` | the **one row** (`key` + `fields`) | row context menu / inline buttons |
+
+This mirrors the settings scope cascade (`panel → view → app → global`,
+[settings-framework.md](settings-framework.md)); an `ActionRegistry` merges scoped declarations the
+same way a `SettingsRegistry` merges scoped settings.
+
+## Metadata schema (proposed; folds into doc 07)
+
+```jsonc
+// Common action shape
+{
+  "name": "amend-order",            // identity (unique within its scope)
+  "label": "Amend…",                // menu/button text
+  "icon": "edit",                   // named icon token, or { "asset": "icons/amend.svg" }
+  "menuLocation": "Order/Amend",    // hierarchical menu path (menu surfaces)
+  "placement": "toolbar",           // menu | toolbar | context | row-inline | overflow (optional)
+  "primary": true,                  // promote to a visible button vs the overflow menu (optional)
+  "requiredRoles": ["trader"],      // optional; effective = own ∪ target command's requiredRoles
+  "enabledWhen": "status == 'OPEN'",// optional CEL over the action context (see below)
+  "visibleWhen": "true",            // optional CEL; default visible
+  "selection": { "mode": "multi", "min": 1 }, // view-scope only: single|multi + optional min/max
+  "target": { /* discriminated union — what it does */ }
+}
+```
+
+**`target` — what the action does** (exactly one):
+
+```jsonc
+{ "command": "cmd.amend", "mode": "form",          // form | submit
+  "confirm": "Cancel {n} orders?",                 // optional confirmation (submit mode)
+  "bind": { "orderId": "@row.key", "qty": "qty" } }// context → command params (see binding)
+{ "builtin": "saveWorkspace" }                     // settings | openNotifications | saveWorkspace | …
+{ "openPanel": "panel.blotter", "position": {…} }  // navigation (subsumes menu open-panel)
+{ "intent": "ViewChart", "context": {…} }          // FDC3 raiseIntent — Phase 2
+```
+
+**Context binding (`bind`)** maps an action's runtime context to command params. Sources:
+
+- a **column id** (`"qty"`) → that field of the row / single selection;
+- `@row.key` / `@row.fields.<col>` — the row (row scope);
+- `@selection.keys` / `@selection.rows` / `@selection.count` — the selection (view scope);
+- a literal (`{ "lit": "BUY" }`).
+
+This generalizes today's `editable` binding (`{ valueParam, params: { orderId: 'id' } }`).
+
+**Per-level placement examples:**
+
+```jsonc
+// Global
+"actions": [
+  { "name": "save-ws", "label": "Save Workspace", "icon": "save",
+    "menuLocation": "File/Save Workspace", "target": { "builtin": "saveWorkspace" } },
+  { "name": "open-blotter", "label": "Blotter", "icon": "table",
+    "menuLocation": "Market/Blotter", "target": { "openPanel": "panel.blotter" } }
+]
+
+// View (operates on the current selection)
+"view": { "type": "table", "table": "table.orders",
+  "actions": [
+    { "name": "cancel-selected", "label": "Cancel", "icon": "close", "placement": "toolbar",
+      "selection": { "mode": "multi", "min": 1 }, "enabledWhen": "@selection.count > 0",
+      "target": { "command": "cmd.cancel", "mode": "submit",
+                  "confirm": "Cancel {n} order(s)?", "bind": { "orderIds": "@selection.keys" } } }
+  ] }
+
+// Row (operates on the one row)
+"config": { "rowActions": [
+  { "name": "amend", "label": "Amend…", "icon": "edit", "menuLocation": "Amend",
+    "enabledWhen": "status == 'OPEN'",
+    "target": { "command": "cmd.amend", "mode": "form",
+                "bind": { "orderId": "@row.key", "qty": "qty" } } }
+] }
+```
+
+## Public interface
+
+```ts
+type ActionScope = 'global' | 'panel' | 'view' | 'row';
+type Placement = 'menu' | 'toolbar' | 'context' | 'row-inline' | 'overflow';
+type IconRef = string | { asset: string };
+
+type ActionTarget =
+  | { kind: 'command'; command: string; mode: 'form' | 'submit'; confirm?: string;
+      bind?: Record<string, BindSource> }
+  | { kind: 'builtin'; builtin: string }
+  | { kind: 'openPanel'; panel: string; position?: OpenPanelPosition }
+  | { kind: 'intent'; intent: string; context?: Record<string, unknown> }; // Phase 2
+
+interface ActionModel {                 // resolved from metadata
+  name: string; label: string; icon?: IconRef; scope: ActionScope;
+  menuLocation?: string; placement: Placement; primary: boolean;
+  selection?: { mode: 'single' | 'multi'; min?: number; max?: number };
+  enabledWhen?: string; visibleWhen?: string; requiredRoles: string[];
+  target: ActionTarget;
+}
+
+interface ActionContext {               // assembled by the host at invocation
+  panelId?: string; viewId?: string;
+  selection?: { keys: RowKey[]; rows: Record<string, unknown>[] };  // view scope
+  row?: { key: RowKey; fields: Record<string, unknown> };           // row scope
+}
+
+interface ActionRegistry {
+  // visible + authorized actions for a surface, with enablement resolved against ctx
+  list(scope: ActionScope, ctx: Partial<ActionContext>): Array<ActionModel & { enabled: boolean }>;
+  invoke(name: string, ctx: ActionContext): void;          // binds + dispatches by target
+  onChange(cb: () => void): Unsubscribe;                    // METADATA_UPDATE re-registration
+}
+```
+
+## Internal design
+
+**Registry.** Built by the app-shell interpreter alongside the panel catalog: global actions from
+the top-level `actions[]`, and panel/view/row actions resolved while walking each panel's layout
+(keyed by `panelId` / `panelId/viewId`). `METADATA_UPDATE` re-registers additively, like the
+settings registry. Duplicate `name` within a scope is a publish-time validation error (server) and
+a logged drop (client).
+
+**Resolution at a surface.** `list(scope, ctx)` returns the actions for that surface, after:
+(1) **authorization** — hide if the user lacks the effective `requiredRoles` (own ∪ the target
+command's); the server remains authoritative; (2) **visibility** — drop if `visibleWhen` is false;
+(3) **enablement** — evaluate `enabledWhen` (CEL) against `ctx` to set `enabled`. CEL reuses the
+expression engine already used for virtual tables (doc 07); the context exposes `@row.*`,
+`@selection.*`, `@panel.*`.
+
+**Invocation (`invoke`).** Re-checks authz + enablement, binds `ctx` → params, then dispatches by
+`target.kind`:
+
+- **command / `mode: "form"`** → open a forms-engine form for the command, **prefilled** with the
+  bound params (forms-engine.md already supports prefill from a selected row); submission rides the
+  normal `CommandTracker` lifecycle.
+- **command / `mode: "submit"`** → optional `confirm` dialog, then submit through `CommandTracker`
+  with the bound params. **Multi-select**: prefer a single command call with an array param
+  (`@selection.keys`); if the command's param schema is scalar, fall back to one call per selected
+  row, surfaced as a grouped progress toast.
+- **builtin** → the shell's built-in function map (settings dialog, save/load workspace, open
+  notifications, etc.).
+- **openPanel** → `layout.openPanel(panel, position)`.
+- **intent** → the panel-linking intent resolver (**Phase 2**, ADR-0016); declared now, inert until
+  then.
+
+**Rendering surfaces** (`@soliscode/components` + chrome):
+
+- **Menu bar** (global) — built from global actions' `menuLocation`. `menus[]` is **deprecated as a
+  parallel system**: it remains only as optional ordering/grouping hints over the action-derived
+  tree (see Migration).
+- **Panel header** (panel) — `primary` actions as toolbar buttons, the rest in the header overflow
+  menu, beside the framework built-ins (close/float/move-to-window) the layout manager already
+  renders.
+- **View toolbar / context menu** (view) — selection-aware; an action with `selection.min` is
+  disabled until the selection satisfies it.
+- **Row** (row) — `rowActions[]` as the right-click context menu and, for `primary` ones, inline
+  hover buttons. Inline **cell editing** stays governed by `editable[]` (grid.md); `rowActions` are
+  row-level operations.
+
+## Interactions
+
+- **app-shell** — interprets `actions[]` into the registry; renders the global menu bar; owns the
+  built-in function map and `ACTION_LOG` capture (doc 10).
+- **layout-manager** — supplies `ActionContext` from the panel host (`panelId`, `viewId`,
+  `SelectionApi` snapshot, the hovered/target row) and renders panel-header + row surfaces.
+- **forms-engine** — renders prefilled command forms for `mode: "form"`.
+- **data-layer** — `CommandTracker` executes command targets and reports lifecycle.
+- **notification-center** — `NotificationAction` becomes the `target` union subset (`command`,
+  `openPanel`, `ack` built-in).
+- **panel-linking** — the `intent` target dispatches through the Phase-2 intent resolver.
+
+**Protocol:** **no new SWP frames.** Command actions reuse `COMMAND` (doc 08) and the
+`CommandTracker` lifecycle (`ack`/`result`/`reject`/`timeout`, `unknownOutcomeGuidance`); built-in
+and navigation actions are client-only. Action invocations are `ACTION_LOG` capture points
+(doc 10 already logs "command submitted" and "panel open").
+
+## Migration
+
+- **`menus[]`** → global `actions[]` with `menuLocation`. For a transition the interpreter accepts
+  both; a `menus[]` entry is sugar for a global action. Target state: the menu bar is derived from
+  global actions, with `menus[]` retained only as grouping/ordering hints.
+- **`editable[]`** → unchanged for inline cell editing; row *operations* move to `rowActions[]`.
+- **`NotificationAction`** → re-expressed over the `target` union (no behavior change).
+
+## Failure modes
+
+- **Unknown target** (command/panel id) — publish-time validation rejects it; at runtime a
+  defensive guard disables the action and logs.
+- **`enabledWhen` CEL error** — treat as *disabled* (fail safe), log once.
+- **Command reject/timeout** — handled by `CommandTracker` UX (forms.md), incl.
+  `unknownOutcomeGuidance`; bulk per-row failures report per-row in the grouped toast.
+- **Unauthorized at the server** despite a client-shown action — server `SUBSCRIBE`/command reject
+  is authoritative; the action result surfaces the rejection.
+
+## Performance notes
+
+Actions are **user-initiated and low-rate**, so they ride the normal React path and never touch the
+data-plane hot path (L3 unaffected). `enabledWhen` is evaluated lazily per surface open (e.g. on
+context-menu/toolbar render), not per frame; results may be memoized per `(action, rowKey)` and
+invalidated on the row's delta.
+
+## Testing notes
+
+- Unit: interpreter (metadata → registry across the four scopes), binding resolution
+  (`@row`/`@selection`/column/literal), authz + `enabledWhen`/`visibleWhen` filtering, target
+  dispatch (mocked CommandTracker/layout/shell).
+- Cross-language: per-level action declaration is validated by the server (`MetadataValidator`) and
+  interpreted by the client — pin shared valid/invalid fixtures (CLAUDE.md cross-language drift
+  rule), e.g. duplicate `name`, unknown command/panel target, bad `menuLocation`.
+- E2E: a row action opening a prefilled form and submitting; a view action over a multi-row
+  selection; a global action opening a panel; authz hiding an action.

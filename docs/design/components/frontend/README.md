@@ -18,6 +18,7 @@ meets its [SLOs](../../system/03-nfr-and-slos.md).
 | [theme-engine](theme-engine.md) | Three-tier color tokens (seeds→semantic→component) via CSS `var()` chains, density axis, seed→ramp generation, user-theme editor + store, AntD/ECharts bridge |
 | [panel-linking](panel-linking.md) | Client-only context channels (FDC3-aligned): colored link groups, cross-window worker bus, retention + echo-suppression, metadata emit/consume |
 | [settings-framework](settings-framework.md) | Settings registry, scope cascade, schema-driven rendering, live propagation |
+| [actions-framework](actions-framework.md) | Scoped user-invocable actions (global/panel/view/row) over commands/built-ins/navigation/intents: registry, context binding, placement, enablement, lifecycle — **draft, ADR-0019** |
 | [notification-center](notification-center.md) | Notification store, toasts, notification panel view, sound engine, Web Notifications |
 | [forms-engine](forms-engine.md) | Metadata-driven AntD form generation, validation, command submission lifecycle |
 | [app-shell](app-shell.md) | Boot sequence, metadata interpreter, METADATA_UPDATE adoption, error boundaries, telemetry |
@@ -39,6 +40,7 @@ Packages are defined in [12 — Monorepo Layout](../../system/12-monorepo-layout
 | panel-linking | `@soliscode/connection` (worker bus core) + `@soliscode/data` (context model + consume) + `@soliscode/layout` (header control) + `@soliscode/app-shell` (emit/metadata) |
 | theme-engine | `@soliscode/theme` |
 | settings-framework | `@soliscode/settings` |
+| actions-framework | `@soliscode/app-shell` (registry/interpreter) + `@soliscode/layout` (placement/context) + `@soliscode/components` (rendering); reuses `@soliscode/data` (CommandTracker) |
 | app-shell | `@soliscode/app-shell` |
 | (generated SWP types + codec) | `@soliscode/protocol` — no separate design doc; generated from `protocol/swp/` via Buf |
 
