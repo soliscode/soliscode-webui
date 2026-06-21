@@ -31,6 +31,7 @@ public final class MetadataValidator {
     // A view's content type. Multi-view panels are expressed by a panel's layout tree, so `composite`
     // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
     private static final Set<String> VIEW_TYPES = Set.of("table", "chart", "form", "editor", "custom");
+    private static final Set<String> CHART_TYPES = Set.of("line", "area", "bar", "candlestick");
     private static final Set<String> PIPELINE_OPS =
             Set.of("filter", "project", "derive", "join", "aggregate");
 
@@ -246,11 +247,56 @@ public final class MetadataValidator {
                     err(base + "/table", "unknown table: " + table);
                 }
             }
+            if ("chart".equals(type)) {
+                validateChart(view, base);
+            }
             // A command may be named at the view top level or in its config (form views).
             final String configCommand = view.path("config").path("command").asText("");
             final String command = configCommand.isEmpty() ? view.path("command").asText("") : configCommand;
             if (!command.isEmpty() && !commandIds.contains(command)) {
                 err(base + "/command", "unknown command: " + command);
+            }
+        }
+
+        /**
+         * A chart view (features/charts.md): a bound table, a known chart type, an x-axis column, and
+         * at least one series binding exactly one of a `column` (line/area/bar) or a complete `ohlc`
+         * (candlestick). Column-ref-to-schema checks (T9) are deferred — the validator does not yet
+         * index table columns for any view (grid columns are unchecked too), so that is a separate,
+         * consistent hardening.
+         */
+        private void validateChart(final JsonNode view, final String base) {
+            final String table = view.path("table").asText("");
+            if (table.isEmpty()) {
+                err(base + "/table", "a chart view requires a 'table'");
+            } else if (!tableIds.contains(table)) {
+                err(base + "/table", "unknown table: " + table);
+            }
+            final JsonNode config = view.path("config");
+            if (!CHART_TYPES.contains(config.path("chartType").asText(""))) {
+                err(base + "/config/chartType", "unknown chart type: " + config.path("chartType").asText(""));
+            }
+            if (config.path("xAxis").path("column").asText("").isEmpty()) {
+                err(base + "/config/xAxis", "a chart requires an 'xAxis.column'");
+            }
+            final JsonNode series = config.path("series");
+            if (!series.isArray() || series.isEmpty()) {
+                err(base + "/config/series", "a chart requires at least one series");
+                return;
+            }
+            for (int s = 0; s < series.size(); s++) {
+                final JsonNode ser = series.get(s);
+                final String sbase = base + "/config/series/" + s;
+                requireString(sbase + "/id", ser.path("id"));
+                final boolean hasColumn = !ser.path("column").asText("").isEmpty();
+                final JsonNode ohlc = ser.path("ohlc");
+                final boolean hasOhlc = !ohlc.path("open").asText("").isEmpty()
+                        && !ohlc.path("high").asText("").isEmpty()
+                        && !ohlc.path("low").asText("").isEmpty()
+                        && !ohlc.path("close").asText("").isEmpty();
+                if (hasColumn == hasOhlc) {
+                    err(sbase, "a chart series binds exactly one of 'column' or a complete 'ohlc'");
+                }
             }
         }
 

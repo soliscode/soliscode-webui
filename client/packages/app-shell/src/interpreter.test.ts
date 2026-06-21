@@ -328,3 +328,102 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
     expect(firstView(model, 'panel.order')?.tableConfig).toBeUndefined();
   });
 });
+
+describe('interpret — chart view config (M6.22)', () => {
+  const model = interpret(
+    JSON.stringify({
+      app: { id: 'a' },
+      panels: [
+        {
+          id: 'panel.price-chart',
+          title: 'Price',
+          view: {
+            type: 'chart',
+            table: 'table.quotes',
+            config: {
+              chartType: 'line',
+              xAxis: { column: 'ts', type: 'time', format: 'time' },
+              series: [
+                { id: 's.bid', name: 'Bid', column: 'bid', format: 'price', color: '#26c281' },
+                { id: 's.ask', column: 'ask' },
+              ],
+              seriesKey: 'symbol',
+              seriesCap: 8,
+              historyDepth: 5000,
+              maxPoints: 800,
+              updateCadenceMs: 200,
+            },
+          },
+        },
+        {
+          id: 'panel.ohlc',
+          title: 'OHLC',
+          view: {
+            type: 'chart',
+            table: 'table.bars',
+            config: {
+              chartType: 'candlestick',
+              xAxis: { column: 'bucket', type: 'time' },
+              series: [
+                {
+                  id: 's.ohlc',
+                  ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' },
+                  volume: 'vol',
+                },
+              ],
+            },
+          },
+        },
+        { id: 'panel.bare', title: 'Bare', view: { type: 'chart', table: 't', config: {} } },
+        { id: 'panel.grid', title: 'Grid', view: { type: 'table', table: 't' } },
+      ],
+    })
+  );
+
+  it('parses chart type, x-axis, and line/area/bar series bindings', () => {
+    const cfg = firstView(model, 'panel.price-chart')?.chartConfig;
+    expect(cfg?.chartType).toBe('line');
+    expect(cfg?.xAxis).toEqual({ column: 'ts', type: 'time', format: 'time' });
+    expect(cfg?.series).toEqual([
+      { id: 's.bid', name: 'Bid', column: 'bid', ohlc: undefined, volume: undefined, format: 'price', color: '#26c281' },
+      { id: 's.ask', name: undefined, column: 'ask', ohlc: undefined, volume: undefined, format: undefined, color: undefined },
+    ]);
+    expect(cfg?.seriesKey).toBe('symbol');
+    expect(cfg?.seriesCap).toBe(8);
+    expect(cfg?.historyDepth).toBe(5000);
+    expect(cfg?.maxPoints).toBe(800);
+    expect(cfg?.updateCadenceMs).toBe(200);
+  });
+
+  it('parses candlestick OHLC + volume bindings', () => {
+    const cfg = firstView(model, 'panel.ohlc')?.chartConfig;
+    expect(cfg?.chartType).toBe('candlestick');
+    expect(cfg?.series[0]).toEqual({
+      id: 's.ohlc',
+      name: undefined,
+      column: undefined,
+      ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' },
+      volume: 'vol',
+      format: undefined,
+      color: undefined,
+    });
+  });
+
+  it('defaults a bare chart config (line, empty series, time x-axis, historyDepth 1000)', () => {
+    const cfg = firstView(model, 'panel.bare')?.chartConfig;
+    expect(cfg).toEqual({
+      chartType: 'line',
+      series: [],
+      xAxis: { column: '', type: 'time', format: undefined },
+      seriesKey: undefined,
+      seriesCap: undefined,
+      historyDepth: 1000,
+      maxPoints: undefined,
+      updateCadenceMs: undefined,
+    });
+  });
+
+  it('omits chartConfig for non-chart views', () => {
+    expect(firstView(model, 'panel.grid')?.chartConfig).toBeUndefined();
+  });
+});

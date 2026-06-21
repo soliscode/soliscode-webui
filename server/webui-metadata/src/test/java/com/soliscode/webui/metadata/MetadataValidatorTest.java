@@ -153,6 +153,79 @@ class MetadataValidatorTest {
                 "duplicate view id within panel: dup");
     }
 
+    /** A chart-view definition over a valid table `t` (columns ts/px), with the given `config` body. */
+    private static String chartDef(final String config) {
+        return """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s",
+                    "columns": [ { "id": "ts", "type": "timestamp" }, { "id": "px", "type": "decimal" } ] } ],
+                  "panels": [ { "id": "p", "title": "C", "view": { "type": "chart", "table": "t",
+                    "config": { %s } } } ] }
+                """.formatted(config);
+    }
+
+    @Test
+    void aWellFormedLineChartPasses() {
+        final String json = chartDef(
+                "\"chartType\": \"line\", \"xAxis\": { \"column\": \"ts\", \"type\": \"time\" }, "
+                        + "\"series\": [ { \"id\": \"s.px\", \"column\": \"px\" } ]");
+        assertTrue(validator.validate(json).isEmpty(), () -> "expected no errors but got " + validator.validate(json));
+    }
+
+    @Test
+    void aWellFormedCandlestickChartPasses() {
+        final String json = chartDef(
+                "\"chartType\": \"candlestick\", \"xAxis\": { \"column\": \"ts\", \"type\": \"time\" }, "
+                        + "\"series\": [ { \"id\": \"s.ohlc\", "
+                        + "\"ohlc\": { \"open\": \"px\", \"high\": \"px\", \"low\": \"px\", \"close\": \"px\" } } ]");
+        assertTrue(validator.validate(json).isEmpty(), () -> "expected no errors but got " + validator.validate(json));
+    }
+
+    @Test
+    void anUnknownChartTypeIsRejected() {
+        assertRejected(chartDef("\"chartType\": \"pie\", \"xAxis\": { \"column\": \"ts\" }, "
+                + "\"series\": [ { \"id\": \"s\", \"column\": \"px\" } ]"), "unknown chart type: pie");
+    }
+
+    @Test
+    void aChartWithoutAnXAxisColumnIsRejected() {
+        assertRejected(chartDef("\"chartType\": \"line\", "
+                + "\"series\": [ { \"id\": \"s\", \"column\": \"px\" } ]"), "a chart requires an 'xAxis.column'");
+    }
+
+    @Test
+    void aChartWithoutSeriesIsRejected() {
+        assertRejected(chartDef("\"chartType\": \"line\", \"xAxis\": { \"column\": \"ts\" }, \"series\": [ ]"),
+                "a chart requires at least one series");
+    }
+
+    @Test
+    void aChartSeriesBindingNeitherColumnNorOhlcIsRejected() {
+        assertRejected(chartDef("\"chartType\": \"line\", \"xAxis\": { \"column\": \"ts\" }, "
+                + "\"series\": [ { \"id\": \"s\" } ]"), "exactly one of 'column' or a complete 'ohlc'");
+    }
+
+    @Test
+    void aChartSeriesBindingBothColumnAndOhlcIsRejected() {
+        assertRejected(chartDef("\"chartType\": \"candlestick\", \"xAxis\": { \"column\": \"ts\" }, "
+                + "\"series\": [ { \"id\": \"s\", \"column\": \"px\", "
+                + "\"ohlc\": { \"open\": \"px\", \"high\": \"px\", \"low\": \"px\", \"close\": \"px\" } } ]"),
+                "exactly one of 'column' or a complete 'ohlc'");
+    }
+
+    @Test
+    void aChartViewWithoutATableIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "C", "view": { "type": "chart",
+                    "config": { "chartType": "line", "xAxis": { "column": "ts" },
+                      "series": [ { "id": "s", "column": "px" } ] } } } ] }
+                """,
+                "a chart view requires a 'table'");
+    }
+
     @Test
     void aSourceTableWithAnUnknownDataSourceIsRejected() {
         assertRejected(

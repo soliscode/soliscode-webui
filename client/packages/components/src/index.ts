@@ -16,6 +16,13 @@ export {
   type GridSortSpec,
 } from './table-config.js';
 export {
+  type ChartViewConfig,
+  type ChartType,
+  type ChartSeries,
+  type ChartXAxis,
+  type OhlcBinding,
+} from './chart-config.js';
+export {
   type GridViewState,
   parseGridViewState,
   resizeColumn,

@@ -1,0 +1,80 @@
+/**
+ * The normalized chart-view configuration the chart (SolisChart) consumes, built from view
+ * metadata (doc 07 view `config` block; features/charts.md, components/frontend/charts.md). Like
+ * {@link ./table-config}, it lives in `@soliscode/components` — below the shell's interpreter — so
+ * the chart depends on no shell types; the shell parses metadata into this shape.
+ *
+ * MVP chart types are `line | area | bar | candlestick` (doc 02; features/charts.md T1); the full
+ * ECharts catalog arrives in Phase 2 via an `echartsOptions` pass-through (T2), not modeled here.
+ * This is the structural contract; presentation defaults (palette colors, axis fonts, point
+ * budgets) are applied by the chart from the active theme, not baked in here.
+ */
+
+/** The MVP chart types (features/charts.md T1). */
+export type ChartType = 'line' | 'area' | 'bar' | 'candlestick';
+
+/** OHLC column bindings for a candlestick series (features/charts.md T9). */
+export interface OhlcBinding {
+  open: string;
+  high: string;
+  low: string;
+  close: string;
+}
+
+/**
+ * One chart series bound to the view's table. `line | area | bar` series bind a single `column`
+ * (the y value); `candlestick` series bind `ohlc` (+ optional `volume` sub-series). The x value
+ * comes from the shared {@link ChartXAxis}. When the view sets `seriesKey`, the declared series act
+ * as a template instantiated once per distinct key value (features/charts.md T10).
+ */
+export interface ChartSeries {
+  /** Series id, unique within the view; keys the ECharts series and the data-layer SeriesBuffer. */
+  id: string;
+  /** Display name (legend/tooltip); falls back to `id` when absent. */
+  name?: string;
+  /** The y-value column ref (line/area/bar). Mutually exclusive with `ohlc`. */
+  column?: string;
+  /** OHLC column refs (candlestick). Mutually exclusive with `column`. */
+  ohlc?: OhlcBinding;
+  /** Optional volume column rendered as a paired sub-series (candlestick). */
+  volume?: string;
+  /** Value format id (doc 07 formats: price, compactInt, …) for the tooltip/crosshair readout. */
+  format?: string;
+  /** Optional fixed color; defaults to the next `--sc-ref-series-*` palette entry when absent. */
+  color?: string;
+}
+
+/** The shared x-axis binding (features/charts.md T9; components/frontend/charts.md). */
+export interface ChartXAxis {
+  /** The x-value column ref. */
+  column: string;
+  /** Axis kind: a time axis (epoch values) or a discrete category axis. */
+  type: 'time' | 'category';
+  /** Optional tick/label format id (timestamp formats for a time axis). */
+  format?: string;
+}
+
+/** The normalized `type: "chart"` view configuration (doc 07; features/charts.md §Metadata). */
+export interface ChartViewConfig {
+  chartType: ChartType;
+  /** Series bindings (or, with `seriesKey`, the per-key series template). */
+  series: ChartSeries[];
+  xAxis: ChartXAxis;
+  /**
+   * Optional column that splits one table into N series by distinct value — one series per key
+   * (features/charts.md T10), capped by {@link seriesCap}.
+   */
+  seriesKey?: string;
+  /** Max distinct series instantiated when `seriesKey` is set (the series cap, T10). */
+  seriesCap?: number;
+  /** Raw points retained per series — the data-layer ring-buffer bound (features/charts.md T6). */
+  historyDepth: number;
+  /**
+   * Max rendered points after LTTB downsampling. When absent the chart derives it from the panel's
+   * pixel width × a density factor (features/charts.md T6); raw retention stays bounded by
+   * {@link historyDepth}.
+   */
+  maxPoints?: number;
+  /** Conflation cadence in ms for the bound subscription (features/charts.md T7; default 100). */
+  updateCadenceMs?: number;
+}
