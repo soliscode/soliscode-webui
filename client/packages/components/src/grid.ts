@@ -1473,6 +1473,7 @@ export class SolisGrid {
     button.addEventListener('click', () => {
       this.onColumnPinChange?.(descriptor.id, active ? null : side); // toggle: re-clicking the side unpins
       this.closeColumnMenu();
+      this.returnFocusToRoot(); // a deliberate chooser action keeps keyboard nav alive
     });
     return button;
   }
@@ -1507,6 +1508,7 @@ export class SolisGrid {
           label.addEventListener('click', () => {
             this.onColumnVisibilityChange?.(descriptor.id, descriptor.hidden);
             this.closeColumnMenu();
+            this.returnFocusToRoot(); // a deliberate chooser action keeps keyboard nav alive
           });
         }
       }
