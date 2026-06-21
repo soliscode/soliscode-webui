@@ -382,6 +382,10 @@ export function mountTableView(
       host?.setViewState(viewState);
       const next = view3(resolve());
       grid?.setColumns(next.columns, next.headerRows, next.menu);
+      // Re-assert the authoritative per-column filter onto the rebuilt row: hiding/showing columns can
+      // drop or re-add their inputs, so the committed filter (which the server still holds) is restored
+      // here rather than left to the grid's best-effort preservation across the column swap.
+      grid?.setFilter(columnFilter);
     };
     const initial = view3(resolve());
 
@@ -450,7 +454,18 @@ export function mountTableView(
     // invalid filter/search. Revert to the last good state and keep the grid, rather than replacing the
     // panel. Re-derive the two UI inputs from the committed combined filter so later edits build on it.
     if (!rejection.terminal) {
-      committedFilter = pendingRevert;
+      // Revert to the last-good filter. pendingRevert is the value before the rejected edit; but edits are
+      // only debounced, not strictly serialized, so with overlapping in-flight updates pendingRevert can
+      // itself be a filter the server rejects. Guard against re-sending the very filter that was just
+      // rejected (which would loop: resend → reject → resend …) by falling back to the always-valid empty
+      // filter, and drop the revert floor to empty so any further reject in a storm settles, never loops.
+      const rejected = serializeFilter(committedFilter);
+      let revertTarget = pendingRevert;
+      if (serializeFilter(revertTarget) === rejected) {
+        revertTarget = { clauses: [] };
+      }
+      committedFilter = revertTarget;
+      pendingRevert = { clauses: [] };
       columnFilter = { clauses: committedFilter.clauses };
       searchQuery = committedFilter.anyOf?.[0]?.values[0] ?? '';
       viewState = {
@@ -462,10 +477,8 @@ export function mountTableView(
       grid?.setFilter(columnFilter);
       grid?.setSearch(searchQuery);
       // The worker optimistically cached the REJECTED filter as this stream's remembered spec, so a later
-      // sort/expand update (full-state) or a reconnect re-subscribe would resend the bad filter and reject
-      // again. Re-send the reverted (last-good) filter to overwrite that cache; it is known-good, so it
-      // won't itself reject. (Single-pending rollback: filter edits are debounced, so at most one update
-      // is in flight; overlapping in-flight updates are out of scope.)
+      // sort/expand update (full-state) or a reconnect re-subscribe would otherwise resend the bad filter.
+      // Re-send the reverted (now known-safe) filter to overwrite that cache.
       channel.updateFilter(serializeFilter(committedFilter));
       setStatus(`Filter rejected: ${rejection.message}`);
       return;

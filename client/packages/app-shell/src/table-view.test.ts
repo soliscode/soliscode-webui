@@ -111,6 +111,31 @@ describe('mountTableView filter/search', () => {
     dispose();
   });
 
+  it('does not loop re-sending a rejected filter when updates overlap (settles to the empty filter)', () => {
+    const h = makeHarness();
+    const dispose = mountTableView(container, view(tableConfig()), h.connection);
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    const inputEl = container.querySelector<HTMLInputElement>('.sc-filter-row [data-col="symbol"]');
+    // Two overlapping edits (both rejected here): pendingRevert ends up holding a to-be-rejected filter.
+    if (inputEl) {
+      inputEl.value = 'AAA';
+      inputEl.dispatchEvent(new Event('input'));
+    }
+    vi.advanceTimersByTime(300);
+    if (inputEl) {
+      inputEl.value = 'BBB';
+      inputEl.dispatchEvent(new Event('input'));
+    }
+    vi.advanceTimersByTime(300);
+    // A storm of non-terminal rejects must NOT keep re-sending a non-empty (rejected) filter forever.
+    for (let i = 0; i < 5; i += 1) {
+      h.emitReject({ code: 4, message: 'bad', terminal: false });
+    }
+    expect(h.updateFilterCalls.at(-1)).toBe(''); // settled on the always-valid empty filter
+    expect(h.updateFilterCalls.slice(-2).every((f) => f === '')).toBe(true); // no bad filter resurfaces
+    dispose();
+  });
+
   it('does not render filter/search controls for a hierarchical view (server rejects tree+filter)', () => {
     const h = makeHarness();
     const config = tableConfig({ search: true, hierarchy: { parentKey: 'parent' } });

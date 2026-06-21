@@ -1146,6 +1146,9 @@ export class SolisGrid {
     this.endReorderDrag();
     this.closeColumnMenu();
     this.cancelEdit(); // the columns/cells are about to be rebuilt — drop any open editor
+    // Capture the active filter BEFORE the column swap: collectFilter reads this.columns, so once the new
+    // (possibly fewer) columns are in place the values for columns being hidden are no longer reachable.
+    const activeFilter = this.filterRowEl ? this.collectFilter() : undefined;
     if (columnMenu) {
       this.columnMenu = columnMenu;
     }
@@ -1166,7 +1169,6 @@ export class SolisGrid {
     // handle the case where the row was previously absent (every filterable column had been hidden) but a
     // filterable column is now visible again — buildFilterRow returns a row, so re-insert it.
     {
-      const active = this.filterRowEl ? this.collectFilter() : undefined;
       const nextFilterRow = this.buildFilterRow();
       if (this.filterRowEl) {
         if (nextFilterRow) {
@@ -1182,8 +1184,8 @@ export class SolisGrid {
         this.headerEl.after(nextFilterRow);
         this.filterRowEl = nextFilterRow;
       }
-      if (active && this.filterRowEl) {
-        this.setFilter(active);
+      if (activeFilter && this.filterRowEl) {
+        this.setFilter(activeFilter);
       }
     }
 
