@@ -45,6 +45,13 @@ export {
   type TokenSet,
 } from './auth.js';
 export { PanelStore, type PanelRow } from './panel-store.js';
+export {
+  SeriesBuffer,
+  lttb,
+  type SeriesPoint,
+  type SeriesBufferOptions,
+  type SeriesRange,
+} from './series-buffer.js';
 export { runConnectionWorker } from './worker-core.js';
 export {
   CommandTracker,
