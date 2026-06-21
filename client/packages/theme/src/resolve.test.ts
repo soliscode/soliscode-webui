@@ -41,6 +41,16 @@ describe('flattenTokens', () => {
     );
   });
 
+  it('resolves a diamond (one token referenced by two others) without a false cycle', () => {
+    const out = flattenTokens({
+      '--sc-base': '#ffffff',
+      '--sc-a': 'var(--sc-base)',
+      '--sc-b': 'var(--sc-base)',
+    });
+    expect(out['--sc-a']).toBe('#ffffff');
+    expect(out['--sc-b']).toBe('#ffffff');
+  });
+
   it('resolves a dangling reference to empty string', () => {
     expect(flattenTokens({ '--sc-x': 'var(--sc-missing)' })['--sc-x']).toBe('');
   });

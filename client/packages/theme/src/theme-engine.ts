@@ -60,12 +60,12 @@ export class ThemeEngine {
   private concrete: TokenMap = {};
 
   constructor(opts: ThemeEngineOptions = {}) {
-    this.registerThemes(BUILTIN_THEMES);
+    // Set the active ids first so the single recompute inside registerThemes resolves real state.
     this.lightId = opts.defaultColor ?? DEFAULT_COLOR_LIGHT;
     this.darkId = opts.defaultDark ?? DEFAULT_COLOR_DARK;
     this.colorId = this.lightId;
     this.densityId = opts.defaultDensity ?? DEFAULT_DENSITY;
-    this.recompute();
+    this.registerThemes(BUILTIN_THEMES);
   }
 
   /** Register built-in + Application Definition themes (idempotent; later wins by id). */
@@ -147,6 +147,9 @@ export class ThemeEngine {
     this.concrete = flattenTokens(this.merged);
   }
 
+  // NOTE: writes the current keys but does not remove keys absent from the new theme. Harmless while
+  // all built-ins share one key set; revisit when M6.31 app/user themes add bespoke `--sc-*` keys
+  // (track the applied key set per target and clear the difference on switch).
   private write(target: StyleTarget): void {
     for (const [name, value] of Object.entries(this.merged)) {
       target.setProperty(name, value);

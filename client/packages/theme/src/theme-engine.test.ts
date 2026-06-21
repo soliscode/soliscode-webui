@@ -27,6 +27,7 @@ describe('ThemeEngine', () => {
     engine.applyTo(target);
     expect(target.props['--sc-ref-neutral-50']).toBe('#f7f9fb'); // concrete ramp
     expect(target.props['--sc-color-bg']).toBe('var(--sc-ref-neutral-50)'); // var chain, not flattened
+    expect(target.props).toEqual({ ...engine.cssVariables() }); // applyTo writes exactly cssVariables()
   });
 
   it('switches color theme: re-applies to all sinks, re-resolves, and emits onChange', () => {
