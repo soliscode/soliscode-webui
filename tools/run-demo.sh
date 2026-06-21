@@ -8,12 +8,11 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 
-JAR="$(ls server/webui-monolith-app/target/webui-monolith-app-*.jar 2>/dev/null | grep -v sources | head -1 || true)"
-if [ -z "$JAR" ]; then
-  echo "› building the monolith jar (clean, to avoid IDE-clobbered classes)…"
-  mvn -q -pl server/webui-monolith-app -am clean package -DskipTests
-  JAR="$(ls server/webui-monolith-app/target/webui-monolith-app-*.jar | grep -v sources | head -1)"
-fi
+# Always rebuild (clean, to avoid IDE-clobbered classes) so the run can't launch a stale jar that
+# predates the demo profile / active-app server fixes.
+echo "› building the monolith jar…"
+mvn -q -pl server/webui-monolith-app -am clean package -DskipTests
+JAR="$(ls server/webui-monolith-app/target/webui-monolith-app-*.jar | grep -v sources | head -1)"
 
 echo "› starting the monolith (profiles: dev,demo) on :8080…"
 java -jar "$JAR" --spring.profiles.active=dev,demo &
