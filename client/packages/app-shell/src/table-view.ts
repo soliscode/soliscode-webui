@@ -322,7 +322,9 @@ export function mountTableView(
     // persisted overlay (order, visibility, widths, alignment, groups) — re-run on a column-layout op.
     const schemaIds = info.schema.map((column) => column.id);
     const schemaTypeById = new Map(info.schema.map((column) => [column.id, column.type]));
-    const userFilterEnabled = tableConfig.userFilter;
+    // The server rejects a filter on a hierarchical (tree) subscription (tree+filter is unsupported), so
+    // don't render filter/search controls for a tree view — they could only ever fail.
+    const userFilterEnabled = tableConfig.userFilter && tableConfig.hierarchy === undefined;
     const resolve = (): ColumnModel => resolveColumnModel(tableConfig, schemaIds, viewState);
     const view3 = (model: ColumnModel): { columns: GridColumn[]; headerRows: HeaderRow[]; menu: ColumnDescriptor[] } => ({
       columns: model.leaves.map((leaf) => {
@@ -346,7 +348,8 @@ export function mountTableView(
     const searchableColumns = tableConfig.columns
       .filter((c) => c.searchable && filterKindFor(schemaTypeById.get(c.ref)) === 'text')
       .map((c) => c.ref);
-    const searchEnabled = tableConfig.search && searchableColumns.length > 0;
+    const searchEnabled =
+      tableConfig.search && searchableColumns.length > 0 && tableConfig.hierarchy === undefined;
 
     // Combine the per-column filter (AND) + the search query (OR over searchable columns) into one
     // server filter; persist both UI parts. committedFilter/pendingRevert give single-pending rollback.
@@ -379,6 +382,10 @@ export function mountTableView(
       host?.setViewState(viewState);
       const next = view3(resolve());
       grid?.setColumns(next.columns, next.headerRows, next.menu);
+      // Re-assert the authoritative per-column filter onto the rebuilt row: hiding/showing columns can
+      // drop or re-add their inputs, so the committed filter (which the server still holds) is restored
+      // here rather than left to the grid's best-effort preservation across the column swap.
+      grid?.setFilter(columnFilter);
     };
     const initial = view3(resolve());
 
@@ -430,8 +437,11 @@ export function mountTableView(
     // Restore a persisted filter + search into the inputs and apply them as a post-SUBSCRIBED update (so
     // an initial bad/stale filter reverts rather than wedging the panel).
     if (userFilterEnabled || searchEnabled) {
-      columnFilter = viewState.filter ?? { clauses: [] };
-      searchQuery = viewState.search ?? '';
+      // Restore ONLY the part whose control is actually rendered: otherwise a persisted column filter
+      // would apply invisibly when only search is enabled (no filter row to show/clear it), and a
+      // persisted search would apply with no search box to surface it.
+      columnFilter = userFilterEnabled ? (viewState.filter ?? { clauses: [] }) : { clauses: [] };
+      searchQuery = searchEnabled ? (viewState.search ?? '') : '';
       grid.setFilter(columnFilter);
       grid.setSearch(searchQuery);
       if (columnFilter.clauses.length > 0 || searchQuery !== '') {
@@ -444,7 +454,18 @@ export function mountTableView(
     // invalid filter/search. Revert to the last good state and keep the grid, rather than replacing the
     // panel. Re-derive the two UI inputs from the committed combined filter so later edits build on it.
     if (!rejection.terminal) {
-      committedFilter = pendingRevert;
+      // Revert to the last-good filter. pendingRevert is the value before the rejected edit; but edits are
+      // only debounced, not strictly serialized, so with overlapping in-flight updates pendingRevert can
+      // itself be a filter the server rejects. Guard against re-sending the very filter that was just
+      // rejected (which would loop: resend → reject → resend …) by falling back to the always-valid empty
+      // filter, and drop the revert floor to empty so any further reject in a storm settles, never loops.
+      const rejected = serializeFilter(committedFilter);
+      let revertTarget = pendingRevert;
+      if (serializeFilter(revertTarget) === rejected) {
+        revertTarget = { clauses: [] };
+      }
+      committedFilter = revertTarget;
+      pendingRevert = { clauses: [] };
       columnFilter = { clauses: committedFilter.clauses };
       searchQuery = committedFilter.anyOf?.[0]?.values[0] ?? '';
       viewState = {
@@ -455,6 +476,10 @@ export function mountTableView(
       host?.setViewState(viewState);
       grid?.setFilter(columnFilter);
       grid?.setSearch(searchQuery);
+      // The worker optimistically cached the REJECTED filter as this stream's remembered spec, so a later
+      // sort/expand update (full-state) or a reconnect re-subscribe would otherwise resend the bad filter.
+      // Re-send the reverted (now known-safe) filter to overwrite that cache.
+      channel.updateFilter(serializeFilter(committedFilter));
       setStatus(`Filter rejected: ${rejection.message}`);
       return;
     }

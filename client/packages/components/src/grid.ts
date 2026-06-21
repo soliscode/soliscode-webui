@@ -593,6 +593,12 @@ export class SolisGrid {
 
   /** Set the search box text (restore/revert) without emitting a change. */
   setSearch(query: string): void {
+    // Cancel a pending debounced emit: otherwise a revert here could be overwritten when the stale timer
+    // fires the old query, desyncing the box from the committed/persisted state.
+    if (this.searchDebounce !== undefined) {
+      clearTimeout(this.searchDebounce);
+      this.searchDebounce = undefined;
+    }
     if (this.searchInputEl) {
       this.searchInputEl.value = query;
     }
@@ -616,6 +622,11 @@ export class SolisGrid {
    * filter) WITHOUT emitting a change — the caller owns the committed state.
    */
   setFilter(filter: GridFilter): void {
+    // Cancel a pending debounced emit so a stale per-column timer can't overwrite this restored value.
+    if (this.filterDebounce !== undefined) {
+      clearTimeout(this.filterDebounce);
+      this.filterDebounce = undefined;
+    }
     const byColumn = new Map<string, GridFilterClause[]>();
     for (const clause of filter.clauses) {
       const list = byColumn.get(clause.column) ?? [];
@@ -1064,6 +1075,21 @@ export class SolisGrid {
     };
     this.bound.forEach(apply);
     this.pool.forEach(apply);
+    this.relayoutFilterRow(); // keep the filter inputs aligned to the resized column
+  }
+
+  /** Re-apply the current column widths/pin offsets to the filter-row cells (after a resize/relayout). */
+  private relayoutFilterRow(): void {
+    if (!this.filterRowEl) {
+      return;
+    }
+    const cells = this.filterRowEl.children;
+    this.columns.forEach((column, i) => {
+      const cell = cells[i];
+      if (cell instanceof HTMLElement) {
+        this.layoutCell(cell, column);
+      }
+    });
   }
 
   /** Recompute pinned offsets/content width and re-apply layout to every header + body cell. */
@@ -1088,6 +1114,7 @@ export class SolisGrid {
     };
     this.bound.forEach(apply);
     this.pool.forEach(apply);
+    this.relayoutFilterRow(); // pinned offsets/widths shifted — realign the filter inputs too
     this.applyContentWidth();
   }
 
@@ -1119,6 +1146,9 @@ export class SolisGrid {
     this.endReorderDrag();
     this.closeColumnMenu();
     this.cancelEdit(); // the columns/cells are about to be rebuilt — drop any open editor
+    // Capture the active filter BEFORE the column swap: collectFilter reads this.columns, so once the new
+    // (possibly fewer) columns are in place the values for columns being hidden are no longer reachable.
+    const activeFilter = this.filterRowEl ? this.collectFilter() : undefined;
     if (columnMenu) {
       this.columnMenu = columnMenu;
     }
@@ -1135,18 +1165,27 @@ export class SolisGrid {
       this.renderSortIndicators();
     }
 
-    // Rebuild the per-column filter row to match the new columns, preserving the active filter.
-    if (this.filterRowEl) {
-      const active = this.collectFilter();
+    // Rebuild the per-column filter row to match the new columns, preserving the active filter. Also
+    // handle the case where the row was previously absent (every filterable column had been hidden) but a
+    // filterable column is now visible again — buildFilterRow returns a row, so re-insert it.
+    {
       const nextFilterRow = this.buildFilterRow();
-      if (nextFilterRow) {
-        this.filterRowEl.replaceWith(nextFilterRow);
+      if (this.filterRowEl) {
+        if (nextFilterRow) {
+          this.filterRowEl.replaceWith(nextFilterRow);
+          this.filterRowEl = nextFilterRow;
+        } else {
+          this.filterRowEl.remove();
+          this.filterRowEl = undefined;
+          this.filterInputs.clear();
+        }
+      } else if (nextFilterRow) {
+        // Re-insert after the (new) header so the stack order stays search / header / filter / body.
+        this.headerEl.after(nextFilterRow);
         this.filterRowEl = nextFilterRow;
-        this.setFilter(active);
-      } else {
-        this.filterRowEl.remove();
-        this.filterRowEl = undefined;
-        this.filterInputs.clear();
+      }
+      if (activeFilter && this.filterRowEl) {
+        this.setFilter(activeFilter);
       }
     }
 

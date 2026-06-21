@@ -1157,4 +1157,36 @@ describe('worker user filter (transport)', () => {
     );
     expect(rejectsFor(d.posted, 8).at(-1)?.terminal).toBe(false);
   });
+
+  it('a STRUCTURAL reject (unauthorized) after SUBSCRIBED is terminal — the stream is gone', () => {
+    const d = connectDev();
+    d.send({ type: 'subscribe', subId: 9, spec: { tableRef: 'prices' } });
+    socket().emit(serverFrame(5, MsgType.SUBSCRIBED, 9, create(SubscribedSchema, { totalRows: 1n })));
+    // code 1 = UNAUTHORIZED: entitlement narrowed under us — a teardown even though it was confirmed
+    // (unlike a code-4 INVALID_FILTER update-reject, which keeps the live stream).
+    socket().emit(
+      serverFrame(6, MsgType.SUBSCRIBE_REJECT, 9, create(SubscribeRejectSchema, { code: 1, message: 'no' }))
+    );
+    expect(rejectsFor(d.posted, 9).at(-1)?.terminal).toBe(true);
+  });
+
+  it('a non-structural reject of a GAP re-subscribe (before the new SUBSCRIBED) is terminal', async () => {
+    const d = connectDev();
+    d.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } });
+    socket().emit(serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 1n })));
+    socket().close();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    // RESUMED with GAP → re-SUBSCRIBE; the stale confirmation is cleared, so the stream is unconfirmed
+    // in the new session until a new SUBSCRIBED arrives.
+    socket(1).emit(
+      serverFrame(7, MsgType.RESUMED, 0, create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.GAP }] }))
+    );
+    // The re-SUBSCRIBE is rejected with code 4 (a NON-structural code, so terminality turns purely on
+    // confirmation) before any new SUBSCRIBED → terminal, not mistaken for an update-reject.
+    socket(1).emit(
+      serverFrame(8, MsgType.SUBSCRIBE_REJECT, 7, create(SubscribeRejectSchema, { code: 4, message: 'no' }))
+    );
+    expect(rejectsFor(d.posted, 7).at(-1)?.terminal).toBe(true);
+  });
 });

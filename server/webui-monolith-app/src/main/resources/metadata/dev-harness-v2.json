@@ -41,12 +41,14 @@
       "table": "prices",
       "config": {
         "columns": [
-          { "ref": "symbol" },
+          { "ref": "symbol", "searchable": true },
           { "ref": "price", "flashOnChange": true },
           { "ref": "bidSize" },
           { "ref": "askSize" }
         ],
-        "defaultSort": [{ "column": "symbol", "dir": "asc" }]
+        "defaultSort": [{ "column": "symbol", "dir": "asc" }],
+        "userFilter": true,
+        "search": true
       }
     },
     {

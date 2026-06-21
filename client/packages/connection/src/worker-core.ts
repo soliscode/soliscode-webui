@@ -242,6 +242,10 @@ export function runConnectionWorker(
   const lastSeqBySub = new Map<number, bigint>(); // subId → highest seq seen (0 = control)
   const subscriptions = new Map<number, SubscribeSpec>(); // remembered for re-subscribe
   const confirmedSubs = new Set<number>(); // subIds that have received SUBSCRIBED (drives reject terminality)
+  // SubscribeRejectCode values (subscription.proto) that tear a stream down even after it was confirmed,
+  // because the stream no longer exists server-side: UNAUTHORIZED(1), UNKNOWN_TABLE(2), LIMIT_EXCEEDED(3).
+  // INVALID_FILTER(4)/INVALID_HIERARCHY(5) reject only the attempted update — the live stream survives.
+  const STRUCTURAL_REJECT_CODES = new Set<number>([1, 2, 3]);
   // Bumped on logout / expiry so an in-flight exchange or refresh that resolves afterwards is
   // discarded instead of repopulating tokens for a session the user already ended.
   let authEpoch = 0;
@@ -491,6 +495,10 @@ export function runConnectionWorker(
         ready = true;
         for (const sub of resumed?.subs ?? []) {
           if (sub.subId !== 0 && sub.verdict === ResumeVerdict.GAP) {
+            // The server dropped this stream's window; we re-SUBSCRIBE (re-snapshot). It is NOT confirmed
+            // in the resumed session until the new SUBSCRIBED arrives — so a reject in the meantime is a
+            // teardown, not an update-reject. Clear the stale confirmation (set before the disconnect).
+            confirmedSubs.delete(sub.subId);
             resubscribe(sub.subId);
           }
         }
@@ -519,10 +527,13 @@ export function runConnectionWorker(
         break;
       case MsgType.SUBSCRIBE_REJECT: {
         const reject = frame.payload as SubscribeReject;
-        // A reject AFTER the stream was confirmed is a SUBSCRIBE_UPDATE reject (e.g. a bad filter): the
-        // live subscription stays — the panel reverts the change. Only a reject before SUBSCRIBED tears
-        // the stream down (unknown table, bad initial filter), so a reconnect doesn't re-subscribe it.
-        const terminal = !confirmedSubs.has(frame.subId);
+        // A reject AFTER the stream was confirmed is normally a SUBSCRIBE_UPDATE reject (e.g. a bad
+        // filter): the live subscription stays — the panel reverts the change. Only a reject before
+        // SUBSCRIBED tears the stream down (unknown table, bad initial filter), so a reconnect doesn't
+        // re-subscribe it. Exception: a STRUCTURAL reject (unauthorized / unknown-table / limit) is a
+        // teardown even post-confirmation (e.g. entitlement narrowed under us) — the stream is gone
+        // regardless of when it arrives.
+        const terminal = !confirmedSubs.has(frame.subId) || STRUCTURAL_REJECT_CODES.has(reject.code);
         routeInbound(frame.subId, {
           kind: 'reject',
           subId: frame.subId,

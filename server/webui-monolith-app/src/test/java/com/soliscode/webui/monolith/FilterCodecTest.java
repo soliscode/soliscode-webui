@@ -67,6 +67,14 @@ class FilterCodecTest {
     }
 
     @Test
+    void rejectsExplicitNullGroups() {
+        // An explicit JSON null is a present-but-malformed value, distinct from an absent field: it must
+        // be an INVALID_FILTER, not silently treated as "no group" (so a typo can't disable a group).
+        rejects("{\"all\":null}");
+        rejects("{\"all\":[],\"any\":null}");
+    }
+
+    @Test
     void rejectsMalformedOrTrailingJson() {
         rejects("not json{");
         rejects("{\"all\":[]} trailing"); // FAIL_ON_TRAILING_TOKENS

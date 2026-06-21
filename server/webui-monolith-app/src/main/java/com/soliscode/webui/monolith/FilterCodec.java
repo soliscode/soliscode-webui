@@ -67,12 +67,14 @@ final class FilterCodec {
     /** Parses a clause array; {@code required} ⇒ it must be present (the AND group), else absent ⇒ empty. */
     private static List<Clause> clauses(final JsonNode root, final String field, final boolean required) {
         final JsonNode array = root.get(field);
-        if (array == null || array.isNull()) {
+        if (array == null) {
+            // Field absent: the AND group is mandatory; the OR group simply defaults to empty.
             if (required) {
                 throw new FilterCompileException("filter requires an '" + field + "' array");
             }
             return List.of();
         }
+        // Present but not an array — including an explicit JSON null — is malformed input, not "absent".
         if (!array.isArray()) {
             throw new FilterCompileException("filter '" + field + "' must be an array");
         }

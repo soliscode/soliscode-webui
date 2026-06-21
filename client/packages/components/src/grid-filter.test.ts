@@ -86,4 +86,19 @@ describe('parseGridFilter', () => {
       ],
     });
   });
+
+  it('enforces clause arity: a multi-value scalar op is dropped, multi-value `in` is kept', () => {
+    // The server codec rejects a scalar op with >1 value; drop it on parse rather than serialize it back.
+    expect(
+      parseGridFilter({ clauses: [{ column: 'a', op: 'eq', values: ['1', '2'] }] })
+    ).toBeUndefined();
+    expect(
+      parseGridFilter({
+        clauses: [
+          { column: 'a', op: 'eq', values: ['1', '2'] }, // dropped (scalar, 2 values)
+          { column: 'b', op: 'in', values: ['x', 'y'] }, // kept (`in` is multi-valued)
+        ],
+      })
+    ).toEqual({ clauses: [{ column: 'b', op: 'in', values: ['x', 'y'] }] });
+  });
 });

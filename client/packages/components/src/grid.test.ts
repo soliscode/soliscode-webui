@@ -1203,6 +1203,36 @@ describe('SolisGrid filter row', () => {
     grid.destroy();
     container.remove();
   });
+
+  it('setFilter cancels a pending debounced emit (a revert wins over a stale timer)', () => {
+    const emitted: GridFilter[] = [];
+    const { container, grid } = mount({ onFilterChange: (f) => emitted.push(f) });
+    const symbol = input(container, 'symbol');
+    if (symbol) {
+      symbol.value = 'AAP';
+      symbol.dispatchEvent(new Event('input')); // schedules a debounced emit
+    }
+    grid.setFilter({ clauses: [] }); // revert (e.g. on a reject) before the timer fires
+    vi.advanceTimersByTime(50);
+    expect(emitted).toHaveLength(0); // the pending emit was cancelled, not fired with the stale value
+    expect(input(container, 'symbol')?.value).toBe('');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('setColumns drops the filter row when no filterable column remains, and recreates it when one returns', () => {
+    const { container, grid } = mount({ onFilterChange: () => undefined });
+    expect(container.querySelector('.sc-filter-row')).not.toBeNull();
+    // Every filterable column hidden ⇒ the row is removed.
+    grid.setColumns([{ id: 'note', title: 'Note' }]);
+    expect(container.querySelector('.sc-filter-row')).toBeNull();
+    // A filterable column returns ⇒ the row is re-inserted (previously it stayed gone for the session).
+    grid.setColumns([{ id: 'symbol', title: 'Symbol', filterKind: 'text' }]);
+    expect(container.querySelector('.sc-filter-row')).not.toBeNull();
+    expect(input(container, 'symbol')).not.toBeNull();
+    grid.destroy();
+    container.remove();
+  });
 });
 
 describe('SolisGrid search box', () => {
@@ -1250,6 +1280,29 @@ describe('SolisGrid search box', () => {
     expect(box?.value).toBe('MSFT');
     vi.advanceTimersByTime(20);
     expect(queries).toEqual(['AAP']); // setSearch does not emit
+    grid.destroy();
+    container.remove();
+  });
+
+  it('setSearch cancels a pending debounced emit (a revert wins over a stale timer)', () => {
+    const queries: string[] = [];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      searchable: true,
+      filterDebounceMs: 10,
+      onSearchChange: (q) => queries.push(q),
+    });
+    const box = container.querySelector<HTMLInputElement>('.sc-search-input');
+    if (box) {
+      box.value = 'AAP';
+      box.dispatchEvent(new Event('input')); // schedules a debounced emit
+    }
+    grid.setSearch(''); // revert before the timer fires
+    vi.advanceTimersByTime(50);
+    expect(queries).toEqual([]); // the pending emit was cancelled
+    expect(box?.value).toBe('');
     grid.destroy();
     container.remove();
   });

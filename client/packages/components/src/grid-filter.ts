@@ -82,6 +82,11 @@ export function parseGridFilter(value: unknown): GridFilter | undefined {
     if (values.length === 0) {
       continue;
     }
+    // Arity: every scalar op takes exactly one value; only `in` is multi-valued. A multi-value scalar
+    // clause would be rejected by the server codec, so drop it here rather than serialize it back out.
+    if (op !== 'in' && values.length !== 1) {
+      continue;
+    }
     clauses.push({ column, op: op as GridFilterOp, values });
   }
   return clauses.length > 0 ? { clauses } : undefined;
