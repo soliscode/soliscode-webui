@@ -26,6 +26,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0015](adr-0015-versioning-and-compatibility.md) | Versioning and compatibility rules | Accepted |
 | [ADR-0016](adr-0016-panel-linking-fdc3-channels.md) | Panel linking via FDC3-aligned context channels | Accepted |
 | [ADR-0017](adr-0017-hierarchical-design-tokens-user-themes.md) | Hierarchical color design tokens and user-owned themes | Accepted |
+| [ADR-0018](adr-0018-panels-as-view-layouts.md) | Panels as app-arranged layouts of typed views | Accepted |
 
 ## Format
 

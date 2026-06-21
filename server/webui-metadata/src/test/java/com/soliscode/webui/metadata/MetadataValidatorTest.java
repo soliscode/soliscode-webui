@@ -130,6 +130,30 @@ class MetadataValidatorTest {
     }
 
     @Test
+    void aPanelDeclaringBothViewAndLayoutIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T",
+                    "view": { "type": "custom" },
+                    "layout": { "children": [ { "view": { "type": "custom" } } ] } } ] }
+                """,
+                "exactly one of 'view' or 'layout'");
+    }
+
+    @Test
+    void duplicateViewIdsWithinAPanelAreRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "layout": { "children": [
+                    { "view": { "id": "dup", "type": "custom" } },
+                    { "view": { "id": "dup", "type": "custom" } } ] } } ] }
+                """,
+                "duplicate view id within panel: dup");
+    }
+
+    @Test
     void aSourceTableWithAnUnknownDataSourceIsRejected() {
         assertRejected(
                 """

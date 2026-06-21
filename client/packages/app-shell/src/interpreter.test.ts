@@ -152,6 +152,40 @@ describe('interpret', () => {
     expect(views.map((v) => v.type)).toEqual(['table', 'form']);
   });
 
+  it('assigns unique, document-ordered default view ids across nested splits', () => {
+    const model = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        panels: [
+          {
+            id: 'panel.multi',
+            title: 'Multi',
+            layout: {
+              direction: 'column',
+              children: [
+                { size: 1, view: { type: 'table', table: 't' } },
+                {
+                  size: 1,
+                  direction: 'row',
+                  children: [
+                    { size: 1, view: { type: 'table', table: 't' } },
+                    { size: 1, view: { type: 'form', config: { command: 'c' } } },
+                  ],
+                },
+              ],
+            },
+          },
+        ],
+      })
+    );
+    const panel = model.panels.get('panel.multi');
+    const ids = panel ? panelViews(panel).map((v) => v.id) : [];
+    // Depth-first document order; one counter across the whole panel, NOT split-local — so the
+    // nested split's first leaf is `view1`, not a second `view0`. Per-view state keys never collide.
+    expect(ids).toEqual(['view0', 'view1', 'view2']);
+    expect(new Set(ids).size).toBe(3);
+  });
+
   it('is lenient — unknown fields are ignored, missing sections default empty', () => {
     const minimal = interpret(JSON.stringify({ app: { id: 'a' } }));
     expect(minimal.app.id).toBe('a');

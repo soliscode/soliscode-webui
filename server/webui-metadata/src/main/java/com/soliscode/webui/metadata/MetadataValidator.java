@@ -185,12 +185,18 @@ public final class MetadataValidator {
                 requireId(base + "/id", node.path("id"));
                 requireString(base + "/title", node.path("title"));
                 requireRoles(base, node);
-                // A panel declares either a `layout` (split tree of views) or, as a shorthand for the
-                // common single-view case, a bare `view`.
-                if (node.has("layout")) {
-                    validateLayout(node.path("layout"), base + "/layout");
+                // A panel declares EXACTLY ONE of `layout` (a split tree of views) or, as a shorthand
+                // for the common single-view case, a bare `view`. View ids are unique within a panel
+                // (defaulted to view0, view1, … in document order), mirroring the client interpreter,
+                // so per-view workspace state keyed `<panelId>/<viewId>` never collides (doc 07).
+                final Set<String> viewIds = new HashSet<>();
+                final int[] nextLeaf = {0};
+                if (node.has("layout") && node.has("view")) {
+                    err(base, "a panel declares exactly one of 'view' or 'layout', not both");
+                } else if (node.has("layout")) {
+                    validateLayout(node.path("layout"), base + "/layout", viewIds, nextLeaf);
                 } else if (node.has("view")) {
-                    validateView(node.path("view"), base + "/view");
+                    validateView(node.path("view"), base + "/view", viewIds, nextLeaf);
                 } else {
                     err(base, "a panel requires a 'view' or a 'layout'");
                 }
@@ -198,24 +204,36 @@ public final class MetadataValidator {
         }
 
         /** A layout node is a split (has a `children` array) or a leaf (has a `view`). Recurses. */
-        private void validateLayout(final JsonNode node, final String base) {
+        private void validateLayout(final JsonNode node, final String base, final Set<String> viewIds,
+                final int[] nextLeaf) {
             if (node.path("children").isArray()) {
                 final JsonNode children = node.path("children");
                 if (children.isEmpty()) {
                     err(base + "/children", "a split requires at least one child");
                 }
                 for (int j = 0; j < children.size(); j++) {
-                    validateLayout(children.get(j), base + "/children/" + j);
+                    validateLayout(children.get(j), base + "/children/" + j, viewIds, nextLeaf);
                 }
             } else if (node.has("view")) {
-                validateView(node.path("view"), base + "/view");
+                validateView(node.path("view"), base + "/view", viewIds, nextLeaf);
             } else {
                 err(base, "a layout node requires 'children' (a split) or a 'view' (a leaf)");
             }
         }
 
         /** A view (a content widget): a known type, a valid table (table views) + command (form views). */
-        private void validateView(final JsonNode view, final String base) {
+        private void validateView(final JsonNode view, final String base, final Set<String> viewIds,
+                final int[] nextLeaf) {
+            final String explicitId = view.path("id").asText("");
+            final String viewId = explicitId.isEmpty() ? "view" + nextLeaf[0]++ : explicitId;
+            if (!viewIds.add(viewId)) {
+                err(base, "duplicate view id within panel: " + viewId);
+            }
+            validateViewContent(view, base);
+        }
+
+        /** The content checks shared by every view, independent of its id within the panel. */
+        private void validateViewContent(final JsonNode view, final String base) {
             final String type = view.path("type").asText("");
             if (!VIEW_TYPES.contains(type)) {
                 err(base + "/type", "unknown view type: " + type);

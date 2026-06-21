@@ -51,7 +51,7 @@ flowchart TB
 | Component | Responsibility |
 |-----------|----------------|
 | **SharedWorker connection layer** | Owns the single WebSocket per browser profile; encodes/decodes SWP; reconnect + resume; routes messages to windows by subscription id; tracks freshness/staleness; falls back to leader election where SharedWorker is unavailable (ADR-0005). |
-| **App shell** | Loads Application Definition metadata; renders top-level chrome (menus, settings, notifications); instantiates views into panels; owns workspace save/restore. |
+| **App shell** | Loads Application Definition metadata; renders top-level chrome (menus, settings, notifications); instantiates panels (each laying out one or more views); owns workspace save/restore. |
 | **Data layer** | Per-panel row stores living outside React; applies deltas off the render path; exposes viewport-windowed bindings to renderers; flushes on `requestAnimationFrame`. |
 | **Component library** | Grid, charts, forms, editors, notification center, theming — designed for delta-driven updates (doc 05). |
 
@@ -93,8 +93,8 @@ command request/response, and demand signaling (which tables need to flow). Impl
 
 ### Subscribe + stream (hot path)
 
-1. Panel opens → window sends `SUBSCRIBE {viewId, tableRef, filter, sort, viewport}` via
-   SharedWorker.
+1. Panel opens → for each table/chart view it lays out, the window sends
+   `SUBSCRIBE {tableRef, filter, sort, viewport}` via SharedWorker.
 2. Subscription Manager authorizes (role vs table/view resource), registers demand. If the table
    is not yet materialized on this UI server, it requests a snapshot via the transport and begins
    consuming the record stream (snapshot-then-deltas with sequence reconciliation).
@@ -129,7 +129,7 @@ the data lane but are windowed and never conflated.
 
 Admin publishes Application Definition vN+1 → Metadata Service validates → persists → pushes
 `METADATA_UPDATE` to connected clients entitled to the app → client adopts additive changes live
-(new views appear in menus); breaking changes mark affected open panels for reload-on-demand.
+(new panels appear in menus); breaking changes mark affected open panels for reload-on-demand.
 
 ## Scaling model
 

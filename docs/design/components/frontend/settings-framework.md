@@ -16,7 +16,7 @@ type Scope = 'global' | 'app' | 'view-type' | 'panel';
 
 interface SettingsRegistry {
   register(decl: SettingDeclaration): void;     // code registration
-  registerFromMetadata(view: ViewDefinition): void; // view "settings" blocks (doc 07)
+  registerFromMetadata(view: ViewModel): void;  // per-view "settings" blocks (doc 07)
   declarations(scope?: Scope): SettingDeclaration[];
 }
 interface SettingDeclaration {                  // subset of JSON Schema + UI hints
@@ -50,19 +50,24 @@ identical declarations (idempotent re-registration) or are rejected with a logge
 **Scope cascade resolution.** Stored values live in per-scope maps:
 
 ```
-panel[panelId][id] → view-type[viewId][id] → app[appId][id] → global[id] → declaration.default
+panel[panelId][id] → view[panelId/viewId][id] → app[appId][id] → global[id] → declaration.default
 ```
 
-`get` walks the cascade for the caller's context (a `SettingsAccessor` is bound to
-`{panelId, viewId, appId}` by the panel host; the global dialog uses partial contexts). A scope
+The `panel` scope spans the whole panel (all its views); the narrower `view` scope is keyed by the
+per-view path `panelId/viewId` (the same key as that view's `viewState`), so two views in one panel
+hold independent `view`-scope values. `get` walks the cascade for the caller's context (a
+`SettingsAccessor` is bound to `{panelId, viewId, appId}` by the panel host; the global dialog uses
+partial contexts). A scope
 only participates if the declaration lists it in `scopes`. Effective values are cached per
 context and invalidated by the event bus, so hot-path `get` is a map hit.
 
 **Persistence.** Values persist through the Workspace/Settings service via `WS_GET`/`WS_PUT`
 request/response frames (correlation-based, see doc 08), keyed by user + scope path —
-**except** `panel`-scope values, which are part of the panel's `viewState` and travel with the
-Workspace document (so panel settings clone with cross-window moves and named workspaces).
-Writes are optimistic: apply locally, persist async, roll back + notify on rejection.
+**except** `panel`- and `view`-scope values, which travel inside the Workspace document (so they
+clone with cross-window moves and named workspaces, layout-manager.md): a `view`-scope value lives
+in that view's `viewState` (keyed `panelId/viewId`), and a `panel`-scope value in the panel's
+framework state alongside it (`panels[panelId].framework`). Writes are optimistic: apply locally,
+persist async, roll back + notify on rejection.
 
 **Schema-driven rendering.** A widget resolver maps declaration `type` (+ optional
 `ui.widget` override) to AntD controls: `boolean→Switch`, `enum→Select/Segmented`,

@@ -80,6 +80,14 @@ that uses an unsigned number agree on every value.
 Row indices in `DELTA` are positions in the server-sorted view, so the client performs no
 sorting; `moves` relocate rows whose sort key changed within the viewport.
 
+**View reference.** A subscription targets a `table_ref` (a source/virtual table id) or a
+`view_ref` (a server-resolved named view). A panel's leaf **view** (doc 07) has no top-level id
+under the panels model, so the client subscribes by the `table_ref` of the view's bound table;
+`<panelId>/<viewId>` is purely client-side workspace state and never appears on the wire. Note
+"view" is overloaded across the system: the protocol `view_ref` / **View Engine** view (a
+server-side projection, doc 04/06) is a different referent from a metadata **leaf view** inside a
+panel, though the two coincide for a simple single-table view.
+
 ### Queries (on-demand)
 
 `QUERY {sub_id, query_ref|table_ref, params, page_size}` → `QUERY_RESULT {chunk_seq, rows, done,
@@ -116,7 +124,7 @@ canonical, pinned forms; the snippets below are illustrative.
 { "seq": 1, "type": "HELLO", "payload": { "proto": { "major": 1, "minor": 1 }, "token": "eyJ...",
   "client": { "app": "market-app", "ver": "1.4.0" } } }
 { "seq": 2, "type": "SUBSCRIBE", "subId": 7, "payload": {
-  "viewRef": "view.watchlist",
+  "tableRef": "table.quotes",
   "sort": [{ "column": "symbol", "dir": "SORT_DIR_ASC" }],
   "viewport": { "first": 0, "last": 49, "overscan": 10 }, "cadenceMs": 100 } }
 

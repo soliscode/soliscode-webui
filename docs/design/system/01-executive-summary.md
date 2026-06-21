@@ -101,3 +101,4 @@ Numbered for reference from other documents (A1, A2, …).
 | Versioning | Semantic versioning; protocol and metadata schema versioned independently | ADR-0015 |
 | Panel linking | Colored context channels, FDC3-aligned; client-only worker bus; metadata emit/consume | ADR-0016 |
 | Theming | Three-tier color design tokens (seeds→semantic→component); user-owned editable themes | ADR-0017 |
+| UI composition | Panels as app-arranged layouts of typed views (table/chart/form/editor/custom); the user docks panels, not the views within them | ADR-0018 |
