@@ -4,6 +4,9 @@ import { expect, test } from '@playwright/test';
 // grid renders a per-column filter row. Typing into a column's input builds a structured filter that the
 // server evaluates (SUBSCRIBE_UPDATE) and the membership narrows. Exercised through the shell.
 test('filters the grid server-side via a per-column filter input', async ({ page }) => {
+  // The steps below each allow a generous max wait (initial 10k-row snapshot + two filter round-trips);
+  // give the test headroom past the 30s suite default so a slow machine can't trip the wall-clock.
+  test.setTimeout(45_000);
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
@@ -24,6 +27,13 @@ test('filters the grid server-side via a per-column filter input', async ({ page
   await expect(page.locator('.sc-row[data-key="SIM00001"]')).toHaveCount(1);
 
   // Clear the filter → the other rows return (server re-admits the full membership).
+  const shell = page.locator('.sc-app-shell');
+  const savedBefore = await shell.getAttribute('data-workspace-saved-revision');
   await symbolFilter.fill('');
   await expect(page.locator('.sc-row[data-key="SIM00002"]')).toHaveCount(1, { timeout: 10_000 });
+  // Don't leave the cleared filter unsaved: wait for the autosave revision to advance so a reused server
+  // doesn't restore this run's filter into other specs (the workspace is owner-scoped, shared per run).
+  await expect(shell).not.toHaveAttribute('data-workspace-saved-revision', savedBefore ?? '', {
+    timeout: 5_000,
+  });
 });
