@@ -6,11 +6,16 @@
  * leniently (unknown fields ignored, sensible defaults) — forward-compatible with additive changes.
  */
 import type {
+  ChartSeries,
+  ChartType,
+  ChartViewConfig,
+  ChartXAxis,
   ColumnGroup,
   CommandDefinition,
   EditBinding,
   FieldDeclaration,
   GridSortSpec,
+  OhlcBinding,
   ParamType,
   SoundDeclaration,
   TableColumnConfig,
@@ -69,6 +74,11 @@ export interface ViewModel {
    * filter/search), parsed from the view's `config` block. Undefined for non-table views.
    */
   tableConfig?: TableViewConfig;
+  /**
+   * The normalized chart configuration for `chart` views (chart type, series bindings, x-axis,
+   * history/cadence), parsed from the view's `config` block. Undefined for non-chart views.
+   */
+  chartConfig?: ChartViewConfig;
   /** Display title (used as the view's region label when a panel shows more than one view). */
   title: string;
 }
@@ -334,6 +344,59 @@ function interpretView(id: string, v: Json): ViewModel {
     columns,
     defaultSort,
     tableConfig: type === 'table' ? interpretTableConfig(config) : undefined,
+    chartConfig: type === 'chart' ? interpretChartConfig(config) : undefined,
+  };
+}
+
+/** The MVP chart types; anything else falls back to `line` (the server validates the real set). */
+const CHART_TYPES = new Set(['line', 'area', 'bar', 'candlestick']);
+
+/** Parse a chart view's `config` block into the normalized {@link ChartViewConfig} (doc 07). */
+function interpretChartConfig(config: Json): ChartViewConfig {
+  const ct = str(config['chartType']);
+  const chartType = (CHART_TYPES.has(ct) ? ct : 'line') as ChartType;
+
+  const series: ChartSeries[] = arr(config['series'])
+    .map(obj)
+    .filter((s) => str(s['id']) !== '')
+    .map((s) => {
+      const o = obj(s['ohlc']);
+      const ohlc: OhlcBinding | undefined =
+        str(o['open']) && str(o['high']) && str(o['low']) && str(o['close'])
+          ? {
+              open: str(o['open']),
+              high: str(o['high']),
+              low: str(o['low']),
+              close: str(o['close']),
+            }
+          : undefined;
+      return {
+        id: str(s['id']),
+        name: str(s['name']) || undefined,
+        column: str(s['column']) || undefined,
+        ohlc,
+        volume: str(s['volume']) || undefined,
+        format: str(s['format']) || undefined,
+        color: str(s['color']) || undefined,
+      };
+    });
+
+  const ax = obj(config['xAxis']);
+  const xAxis: ChartXAxis = {
+    column: str(ax['column']),
+    type: ax['type'] === 'category' ? 'category' : 'time',
+    format: str(ax['format']) || undefined,
+  };
+
+  return {
+    chartType,
+    series,
+    xAxis,
+    seriesKey: str(config['seriesKey']) || undefined,
+    seriesCap: num(config['seriesCap']),
+    historyDepth: num(config['historyDepth']) ?? 1000,
+    maxPoints: num(config['maxPoints']),
+    updateCadenceMs: num(config['updateCadenceMs']),
   };
 }
 
