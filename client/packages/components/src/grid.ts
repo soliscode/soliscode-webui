@@ -316,17 +316,18 @@ const STYLES = `
 .sc-filter-input.sc-filter-active{border-color:#4a90d9;background:#eef5fc}
 /* Quick search (tables.md T9): a fixed-height "find in loaded rows" toolbar; collapsed = a trigger
    button, open = input + counter + prev/next + close. Same height in both states (no geometry churn). */
-.sc-quick{flex:none;display:flex;align-items:center;justify-content:flex-end;gap:6px;min-height:1.6em;padding:2px 6px;border-bottom:1px solid #ddd;background:#eef2f7;font-size:12px}
+.sc-quick{flex:none;box-sizing:border-box;display:flex;align-items:center;justify-content:flex-end;gap:6px;height:27px;padding:2px 6px;border-bottom:1px solid #ddd;background:#eef2f7;font-size:12px;overflow:hidden}
 .sc-quick-trigger{cursor:pointer;border:1px solid #ccc;border-radius:3px;background:#fff;font:inherit;font-size:12px;padding:0 8px}
 .sc-quick-label{color:#555;white-space:nowrap;font-weight:600}
 .sc-quick-input{flex:1;box-sizing:border-box;border:1px solid #ccc;border-radius:3px;font:inherit;font-size:12px;padding:1px 6px}
 .sc-quick-count{color:#555;white-space:nowrap;min-width:11em;text-align:right}
 .sc-quick-btn{cursor:pointer;border:1px solid #ccc;border-radius:3px;background:#fff;font:inherit;font-size:12px;line-height:1.4;padding:0 7px}
 .sc-quick-btn:disabled{opacity:0.4;cursor:default}
-/* Whole-cell highlight via inset outline so it composes with flash/pending/rejected backgrounds rather
-   than replacing them (cells write textContent only — no substring spans). */
-.sc-cell.sc-qs-match{box-shadow:inset 0 0 0 2px rgba(245,158,11,0.55)}
-.sc-cell.sc-qs-current{box-shadow:inset 0 0 0 2px #f59e0b;background:rgba(245,158,11,0.20)}
+/* Whole-cell highlight via the outline property (distinct from box-shadow/background) so it COMPOSES
+   with the flash/pending/rejected states rather than overriding their shadow/background; cells write
+   textContent only, so no substring spans. The current match is a thicker, opaque outline. */
+.sc-cell.sc-qs-match{outline:2px solid rgba(245,158,11,0.65);outline-offset:-2px}
+.sc-cell.sc-qs-current{outline:3px solid #f59e0b;outline-offset:-3px}
 `;
 
 function injectStyles(): void {
@@ -758,11 +759,13 @@ export class SolisGrid {
     if (!this.quickSearchEnabled) {
       return;
     }
+    // Moving focus to the find input must not let an open editor blur-commit — cancel FIRST, including
+    // when quick search is already open (Cmd/Ctrl+F pressed while editing with the bar already showing).
+    this.cancelEdit();
     if (this.quickSearchOpen) {
       this.quickSearchInputEl?.focus();
       return;
     }
-    this.cancelEdit(); // opening moves focus to the find input; cancel any editor so its blur can't commit
     this.quickSearchOpen = true;
     this.renderQuickSearchBar();
     this.quickSearchInputEl?.focus();
@@ -1591,6 +1594,10 @@ export class SolisGrid {
         // Clear the key so a pooled (hidden) row no longer matches a `[data-key=…]` lookup — otherwise a
         // departed/collapsed row keeps matching by key (it's just display:none) until the slot is reused.
         delete entry.el.dataset['key'];
+        // Drop any quick-search marks so a pooled row carries no stale highlight (derived-state invariant).
+        for (const cell of entry.cells) {
+          cell.classList.remove('sc-qs-match', 'sc-qs-current');
+        }
         this.pool.push(entry);
         this.bound.delete(key);
       }
@@ -1606,8 +1613,9 @@ export class SolisGrid {
     }
     this.scheduleFlashClear();
     // Re-derive quick-search highlights from the (now-bound) loaded rows. A passive DELTA can change
-    // which rows/values match, but it must never auto-scroll — only explicit navigation does that.
-    if (this.quickSearchOpen) {
+    // which rows/values match, but it must never auto-scroll — only explicit navigation does that. Skip
+    // the per-render scan entirely when the bar is open but empty (the idle case) — nothing to highlight.
+    if (this.quickSearchOpen && this.quickSearchQuery.trim() !== '') {
       this.reconcileQuickMatches({ scroll: false });
     }
     // The row count may have grown/shrunk (seed, expand/collapse); re-emit the viewport so the server
