@@ -458,7 +458,9 @@ describe('SolisGrid column chooser (hide/show)', () => {
     const itemB = [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item')].find(
       (i) => i.dataset['col'] === 'b'
     );
-    itemB?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    itemB?.querySelector<HTMLElement>('.sc-col-menu-label')?.dispatchEvent(
+      new MouseEvent('click', { bubbles: true })
+    );
     expect(changes).toEqual([{ id: 'b', visible: false }]); // visible column → hide
     expect(document.querySelector('.sc-col-menu')).toBeNull(); // menu closes on select
     grid.destroy();
@@ -480,7 +482,9 @@ describe('SolisGrid column chooser (hide/show)', () => {
     const itemB = [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item')].find(
       (i) => i.dataset['col'] === 'b'
     );
-    itemB?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    itemB?.querySelector<HTMLElement>('.sc-col-menu-label')?.dispatchEvent(
+      new MouseEvent('click', { bubbles: true })
+    );
     expect(changes).toEqual([{ id: 'b', visible: true }]); // hidden column → show
     grid.destroy();
     container.remove();
@@ -516,12 +520,13 @@ describe('SolisGrid column chooser (hide/show)', () => {
       onColumnVisibilityChange: (id, visible) => changes.push({ id, visible }),
     });
     openMenu(container);
-    const itemA = [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item')].find(
-      (i) => i.dataset['col'] === 'a'
-    );
-    expect(itemA?.classList.contains('sc-col-menu-item-disabled')).toBe(true);
-    itemA?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    const labelA = [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item')]
+      .find((i) => i.dataset['col'] === 'a')
+      ?.querySelector<HTMLElement>('.sc-col-menu-label');
+    expect(labelA?.classList.contains('sc-col-menu-item-disabled')).toBe(true);
+    labelA?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(changes).toEqual([]); // clicking the last visible column does nothing
+    document.querySelector('.sc-col-menu')?.remove(); // a disabled label doesn't close the menu — clean up
     grid.destroy();
     container.remove();
   });
@@ -531,6 +536,64 @@ describe('SolisGrid column chooser (hide/show)', () => {
     const grid = new SolisGrid(container, emptySource(), { columns: [{ id: 'a', title: 'A' }] });
     openMenu(container);
     expect(document.querySelector('.sc-col-menu')).toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  function pinGrid(container: HTMLElement, onPin: (id: string, pin: 'left' | 'right' | null) => void) {
+    return new SolisGrid(container, emptySource(), {
+      columns: [
+        { id: 'a', title: 'A', pinned: 'left' },
+        { id: 'b', title: 'B' },
+      ],
+      columnMenu: [
+        { id: 'a', title: 'A', hidden: false, pinned: 'left' },
+        { id: 'b', title: 'B', hidden: false },
+      ],
+      onColumnPinChange: onPin,
+    });
+  }
+  const pinBtn = (col: string, side: 'left' | 'right'): HTMLButtonElement | null =>
+    [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item')]
+      .find((i) => i.dataset['col'] === col)
+      ?.querySelector<HTMLButtonElement>(`.sc-col-pin[data-pin="${side}"]`) ?? null;
+
+  it('shows pin toggles with the active side pressed, opens the chooser on the pin callback alone', () => {
+    const container = attached();
+    const grid = pinGrid(container, () => undefined);
+    openMenu(container); // opens with onColumnPinChange even though onColumnVisibilityChange is absent
+    expect(document.querySelector('.sc-col-menu')).not.toBeNull();
+    expect(pinBtn('a', 'left')?.getAttribute('aria-pressed')).toBe('true'); // A is pinned left
+    expect(pinBtn('a', 'right')?.getAttribute('aria-pressed')).toBe('false');
+    expect(pinBtn('b', 'left')?.getAttribute('aria-pressed')).toBe('false'); // B unpinned
+    document.querySelector('.sc-col-menu')?.remove();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('pins an unpinned column, and re-clicking the active side unpins', () => {
+    const container = attached();
+    const pins: Array<{ id: string; pin: 'left' | 'right' | null }> = [];
+    const grid = pinGrid(container, (id, pin) => pins.push({ id, pin }));
+    openMenu(container);
+    pinBtn('b', 'right')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(pins).toEqual([{ id: 'b', pin: 'right' }]); // unpinned → pin right
+    expect(document.querySelector('.sc-col-menu')).toBeNull(); // closes after a pin action
+
+    openMenu(container);
+    pinBtn('a', 'left')?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    expect(pins.at(-1)).toEqual({ id: 'a', pin: null }); // re-clicking the pinned side unpins
+    grid.destroy();
+    container.remove();
+  });
+
+  it('switches the pin side (left → right) in one click', () => {
+    const container = attached();
+    const pins: Array<{ id: string; pin: 'left' | 'right' | null }> = [];
+    const grid = pinGrid(container, (id, pin) => pins.push({ id, pin }));
+    openMenu(container);
+    pinBtn('a', 'right')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); // A is pinned left
+    expect(pins).toEqual([{ id: 'a', pin: 'right' }]);
     grid.destroy();
     container.remove();
   });

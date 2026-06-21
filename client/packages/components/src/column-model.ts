@@ -43,6 +43,8 @@ export interface ColumnDescriptor {
   id: string;
   title: string;
   hidden: boolean;
+  /** The column's resolved pin side (overlay override or metadata default); absent ⇒ unpinned. */
+  pinned?: 'left' | 'right';
 }
 
 export interface ColumnModel {
@@ -134,7 +136,12 @@ export function resolveColumnModel(
   for (const id of ordered) {
     const cfg = configByRef.get(id);
     const title = cfg?.title ?? humanizeColumnTitle(id);
-    allColumns.push({ id, title, hidden: hidden.has(id) });
+    const pin = effectivePin(id, cfg?.pinned, pins);
+    const descriptor: ColumnDescriptor = { id, title, hidden: hidden.has(id) };
+    if (pin !== undefined) {
+      descriptor.pinned = pin; // surfaced to the column chooser so its pin toggle shows the current side
+    }
+    allColumns.push(descriptor);
     if (hidden.has(id)) {
       continue;
     }
@@ -153,7 +160,6 @@ export function resolveColumnModel(
     if (width !== undefined) {
       leaf.width = width;
     }
-    const pin = effectivePin(id, cfg?.pinned, pins);
     if (pin !== undefined) {
       leaf.pinned = pin;
     }

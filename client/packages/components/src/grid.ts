@@ -82,6 +82,12 @@ export interface SolisGridOptions {
   /** Invoked with a column id + its new visibility when the user toggles it in the column chooser. */
   onColumnVisibilityChange?: (id: string, visible: boolean) => void;
   /**
+   * Invoked with a column id + its new pin side (`'left'`/`'right'`, or `null` to unpin) when the user
+   * toggles pinning in the column chooser (tables.md T11/T12). Providing it renders the chooser's pin
+   * toggles. A client-only layout op — persisted in view state, no subscription round-trip.
+   */
+  onColumnPinChange?: (id: string, pin: 'left' | 'right' | null) => void;
+  /**
    * Invoked when the user commits an inline edit (double-click an editable cell → text overlay →
    * Enter/blur). The grid does NOT mutate the cell (no optimistic update): the table view validates +
    * submits a command, marks the cell pending via {@link SolisGrid.setCellState}, and the authoritative
@@ -304,10 +310,16 @@ const STYLES = `
 .sc-resize-handle:hover{background:rgba(0,0,0,0.12)}
 .sc-grid-header .sc-reorderable{cursor:grab}
 .sc-col-menu{position:fixed;background:#fff;border:1px solid #ccc;box-shadow:0 2px 8px rgba(0,0,0,0.2);z-index:10;padding:4px 0;font:13px/1.5 system-ui,sans-serif}
-.sc-col-menu-item{padding:4px 14px;cursor:pointer;white-space:nowrap;user-select:none}
-.sc-col-menu-item:hover{background:#eee}
+.sc-col-menu-item{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:4px 14px;white-space:nowrap;user-select:none}
+.sc-col-menu-item:hover{background:#f4f4f4}
+.sc-col-menu-label{cursor:default}
+.sc-col-menu-clickable{cursor:pointer}
+.sc-col-menu-clickable:hover{text-decoration:underline}
 .sc-col-menu-item-disabled{color:#aaa;cursor:default}
-.sc-col-menu-item-disabled:hover{background:none}
+/* Pin toggles (tables.md T11): per-column left/right pin buttons; the active side is filled. */
+.sc-col-menu-pins{display:flex;gap:2px}
+.sc-col-pin{cursor:pointer;border:1px solid #ccc;border-radius:3px;background:#fff;font:inherit;font-size:12px;line-height:1.3;padding:0 5px}
+.sc-col-pin-active{background:#2563eb;color:#fff;border-color:#2563eb}
 .sc-grid-body{flex:1;overflow:auto;position:relative}
 .sc-grid-spacer{position:relative;width:100%}
 .sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
@@ -396,6 +408,7 @@ export class SolisGrid {
     position: 'before' | 'after'
   ) => void;
   private readonly onColumnVisibilityChange?: (id: string, visible: boolean) => void;
+  private readonly onColumnPinChange?: (id: string, pin: 'left' | 'right' | null) => void;
   private readonly onCellEdit?: (rowKey: string, columnId: string, value: string) => void;
   private readonly onRowActivate?: (key: string) => void;
   private readonly sortable: boolean;
@@ -494,6 +507,7 @@ export class SolisGrid {
     this.onColumnResize = options.onColumnResize;
     this.onColumnReorder = options.onColumnReorder;
     this.onColumnVisibilityChange = options.onColumnVisibilityChange;
+    this.onColumnPinChange = options.onColumnPinChange;
     this.columnMenu = options.columnMenu ?? [];
     this.onCellEdit = options.onCellEdit;
     this.onRowActivate = options.onRowActivate;
@@ -694,7 +708,7 @@ export class SolisGrid {
     } else {
       this.buildFlatHeader(header);
     }
-    if (this.columnMenu.length > 0 && this.onColumnVisibilityChange) {
+    if (this.columnMenu.length > 0 && (this.onColumnVisibilityChange || this.onColumnPinChange)) {
       header.addEventListener('contextmenu', (event) => {
         event.preventDefault();
         this.openColumnMenu(event.clientX, event.clientY);
@@ -1439,7 +1453,31 @@ export class SolisGrid {
     }
   }
 
-  /** Open the header column chooser at (x, y): a checklist of all columns toggling hide/show. */
+  /** A pin toggle button for one side; pressed when the column is pinned there (click toggles it off). */
+  private buildPinToggle(
+    descriptor: ColumnDescriptor,
+    side: 'left' | 'right',
+    glyph: string
+  ): HTMLButtonElement {
+    const button = document.createElement('button');
+    button.type = 'button';
+    button.className = 'sc-col-pin';
+    button.dataset['pin'] = side;
+    button.textContent = glyph;
+    const active = descriptor.pinned === side;
+    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    button.setAttribute('aria-label', `Pin ${descriptor.title} ${side}`);
+    if (active) {
+      button.classList.add('sc-col-pin-active');
+    }
+    button.addEventListener('click', () => {
+      this.onColumnPinChange?.(descriptor.id, active ? null : side); // toggle: re-clicking the side unpins
+      this.closeColumnMenu();
+    });
+    return button;
+  }
+
+  /** Open the header column chooser at (x, y): a checklist of all columns toggling hide/show + pinning. */
   private openColumnMenu(x: number, y: number): void {
     this.closeColumnMenu();
     if (this.columnMenu.length === 0) {
@@ -1454,18 +1492,33 @@ export class SolisGrid {
       const item = document.createElement('div');
       item.className = 'sc-col-menu-item';
       item.dataset['col'] = descriptor.id;
-      item.textContent = `${descriptor.hidden ? '☐' : '☑'} ${descriptor.title}`;
-      // At least one column must stay visible: the last visible column can't be hidden (otherwise the
-      // header collapses and the chooser becomes unreachable). Such an item is shown disabled.
-      if (!descriptor.hidden && visibleCount <= 1) {
-        item.classList.add('sc-col-menu-item-disabled');
-        item.setAttribute('title', 'At least one column must remain visible');
-      } else {
-        item.addEventListener('click', () => {
-          // Toggle: a hidden column becomes visible (true), a visible one becomes hidden (false).
-          this.onColumnVisibilityChange?.(descriptor.id, descriptor.hidden);
-          this.closeColumnMenu();
-        });
+
+      // Visibility toggle (checkbox + title). Disabled for the last visible column (hiding it would
+      // collapse the header + make the chooser unreachable); a non-clickable label when not wired.
+      const label = document.createElement('span');
+      label.className = 'sc-col-menu-label';
+      label.textContent = `${descriptor.hidden ? '☐' : '☑'} ${descriptor.title}`;
+      if (this.onColumnVisibilityChange) {
+        if (!descriptor.hidden && visibleCount <= 1) {
+          label.classList.add('sc-col-menu-item-disabled');
+          label.setAttribute('title', 'At least one column must remain visible');
+        } else {
+          label.classList.add('sc-col-menu-clickable');
+          label.addEventListener('click', () => {
+            this.onColumnVisibilityChange?.(descriptor.id, descriptor.hidden);
+            this.closeColumnMenu();
+          });
+        }
+      }
+      item.appendChild(label);
+
+      // Pin toggles (left / right): clicking the already-pinned side unpins; the other side re-pins.
+      if (this.onColumnPinChange) {
+        const pins = document.createElement('span');
+        pins.className = 'sc-col-menu-pins';
+        pins.appendChild(this.buildPinToggle(descriptor, 'left', '⇤'));
+        pins.appendChild(this.buildPinToggle(descriptor, 'right', '⇥'));
+        item.appendChild(pins);
       }
       menu.appendChild(item);
     }

@@ -78,6 +78,25 @@ export function showColumn(state: GridViewState, id: string): GridViewState {
 }
 
 /**
+ * Pin a column left/right, or unpin it (a client-only column-layout op — no server round-trip). `null`
+ * explicitly unpins (overriding a metadata-pinned column); `'left'`/`'right'` pin to that side. Returns a
+ * new state; the override map is null-prototype so an id like `__proto__` is stored as data (cf.
+ * {@link parseGridViewState}). Render order (left → centre → right) is re-derived by resolveColumnModel.
+ */
+export function setColumnPin(
+  state: GridViewState,
+  id: string,
+  pin: 'left' | 'right' | null
+): GridViewState {
+  const pinned = Object.assign(
+    Object.create(null) as Record<string, 'left' | 'right' | null>,
+    state.pinned
+  );
+  pinned[id] = pin;
+  return { ...state, pinned };
+}
+
+/**
  * Move a column within the LOGICAL order (a client-only layout op). The grid emits a semantic move
  * (dragged id, target id, before/after) and the caller supplies the current full logical order (from
  * {@code resolveColumnModel(...).allColumns} — all columns incl. hidden); we relocate the dragged id

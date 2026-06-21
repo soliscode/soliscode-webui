@@ -18,6 +18,7 @@ import {
   resizeColumn,
   resolveColumnModel,
   serializeFilter,
+  setColumnPin,
   showColumn,
   type ClientNotification,
   type ColumnDescriptor,
@@ -438,6 +439,12 @@ export function mountTableView(
         viewState = visible
           ? showColumn(viewState, column)
           : hideColumn(viewState, column, resolve().allColumns.map((descriptor) => descriptor.id));
+        applyLayoutChange();
+      },
+      onColumnPinChange: (column, pin) => {
+        // Client-only pin/unpin (tables.md T11/T12): persist the override; resolveColumnModel re-derives
+        // render order (left → centre → right). No subscription round-trip.
+        viewState = setColumnPin(viewState, column, pin);
         applyLayoutChange();
       },
     });
