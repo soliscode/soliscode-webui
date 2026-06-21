@@ -8,6 +8,7 @@ export default defineConfig({
     coverage: {
       provider: 'v8',
       include: ['src/**'],
+      exclude: ['src/**/*.bench.ts'], // benchmarks run via `pnpm bench`, not the coverage gate
     },
   },
 });

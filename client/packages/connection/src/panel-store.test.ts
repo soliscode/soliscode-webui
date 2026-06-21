@@ -98,3 +98,51 @@ describe('PanelStore', () => {
     expect(store.size()).toBe(1);
   });
 });
+
+// Volume regression guard for the hot path (grid.md Performance notes). Not a timing assertion (those
+// flake on shared CI — perf is *measured* via `pnpm bench`, see panel-store.bench.ts); these exercise
+// apply() at scale and assert correctness, so an accidental O(n²) / wrong-key regression surfaces.
+describe('PanelStore at scale (hot-path correctness)', () => {
+  const COLS = 6;
+  function bulk(count: number, generation: number): DecodedRow[] {
+    const rows: DecodedRow[] = [];
+    for (let i = 0; i < count; i += 1) {
+      const fields: Record<string, number> = {};
+      for (let c = 0; c < COLS; c += 1) {
+        fields[`c${String(c)}`] = generation + i + c;
+      }
+      rows.push({ index: i, key: `k${String(i)}`, fields });
+    }
+    return rows;
+  }
+
+  it('applies a 10k-row snapshot then a full 10k×6 patch (60k changed cells) correctly', () => {
+    const store = new PanelStore((cb) => {
+      cb();
+    });
+    store.applySnapshot(bulk(10_000, 0), 10_000);
+    expect(store.size()).toBe(10_000);
+    store.applyDelta(delta({ patches: bulk(10_000, 1000), totalRows: 10_000 }));
+    const rows = store.rows();
+    expect(rows).toHaveLength(10_000);
+    expect(rows[0]?.index).toBe(0); // rows() stays index-ordered
+    expect(rows.at(-1)?.index).toBe(9_999);
+    expect(rows.find((r) => r.key === 'k4242')?.fields['c3']).toBe(1000 + 4242 + 3); // patched by key
+  });
+
+  it('deletes + re-adds across a large set without leaking keys', () => {
+    const store = new PanelStore((cb) => {
+      cb();
+    });
+    store.applySnapshot(bulk(5_000, 0), 5_000);
+    store.applyDelta(
+      delta({
+        deletes: Array.from({ length: 5_000 }, (_, i) => ({ index: i, key: `k${String(i)}` })),
+        totalRows: 0,
+      })
+    );
+    expect(store.size()).toBe(0);
+    store.applySnapshot(bulk(3_000, 0), 3_000);
+    expect(store.size()).toBe(3_000);
+  });
+});
