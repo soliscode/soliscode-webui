@@ -1,7 +1,11 @@
 /**
- * PanelStore hot-path benchmarks (grid.md Performance notes; doc 14 R2). The grid's steady-state cost is
- * applying DELTA batches into the keyed row model and reading the index-ordered rows each frame. These
- * benchmarks report throughput so the "25k changed cells/s sustained" budget keeps comfortable headroom.
+ * PanelStore APPLY-STAGE benchmarks (grid.md Performance notes; doc 14 R2). These isolate the client's
+ * data-side hot path — applying DELTA batches into the keyed row model and reading the index-ordered
+ * rows each frame — and report its throughput. NOTE the scope: this measures apply()/rows() ONLY, not
+ * the end-to-end render path (rows() → grid DOM writes → flash/recycle); the apply stage is one
+ * component of the freshness budget, and the end-to-end main-thread responsiveness is covered by the
+ * opt-in Playwright long-frame smoke (dev-harness e2e/perf.spec.ts). A large apply-stage margin over
+ * the 25k changed-cells/s budget shows the data side leaves that budget almost entirely to rendering.
  *
  * Not part of the gate (`vitest run` ignores *.bench.ts); run on demand with `pnpm bench`.
  */
@@ -35,13 +39,17 @@ const syncStore = (): PanelStore =>
   });
 
 describe('PanelStore.apply throughput', () => {
+  // Pre-build the rows + store outside the timed fn so we measure apply(), not array construction.
+  // Re-applying the same snapshot each iteration re-upserts the same keys (idempotent overwrite).
+  const snapStore = syncStore();
+  const snapRows = makeRows(10_000);
   bench('snapshot 10k rows × 6 cols (60k cell upserts)', () => {
-    const store = syncStore();
-    store.applySnapshot(makeRows(10_000), 10_000);
+    snapStore.applySnapshot(snapRows, 10_000);
   });
 
-  // Steady state: re-patch every loaded row each frame (30k changed cells). ops/sec × 30k ≈ cells/sec,
-  // which should sit well above the 25k cells/s budget (grid.md), i.e. with broad R2 headroom.
+  // Steady state: re-patch every loaded row each frame (30k changed cells). ops/sec × 30k ≈ apply-stage
+  // cells/sec, which should sit far above the 25k cells/s budget (grid.md) — i.e. the apply stage leaves
+  // that budget almost entirely to the render path.
   const patchStore = syncStore();
   patchStore.applySnapshot(makeRows(5_000), 5_000);
   const patch = patchDelta(5_000, 1);

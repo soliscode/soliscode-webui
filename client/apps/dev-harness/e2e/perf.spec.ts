@@ -5,7 +5,7 @@ import { expect, test } from '@playwright/test';
 // long frames). Opt-in like the server's @Tag("spike") load tests — excluded from the default gate
 // because frame timing is environment-sensitive; run with `PERF=1 pnpm exec playwright test e2e/perf`.
 test('grid stays responsive (few long frames) under a scroll storm while streaming', async ({ page }) => {
-  test.skip(!process.env.PERF, 'perf smoke — run with PERF=1');
+  test.skip(process.env.PERF !== '1', 'perf smoke — run with PERF=1');
   test.setTimeout(60_000);
 
   await page.goto('/shell.html');
@@ -15,6 +15,12 @@ test('grid stays responsive (few long frames) under a scroll storm while streami
   await page.locator('.sc-search-input').fill('');
   await page.locator('.sc-filter-row [data-col="symbol"]').fill('');
   await expect(page.locator('.sc-row[data-key="SIM00000"]')).toHaveCount(1, { timeout: 15_000 });
+
+  // Liveness: confirm the grid is actually streaming before sampling, else the frame numbers are
+  // meaningless (an idle grid trivially has no long frames). The price cell must change.
+  const priceCell = page.locator('.sc-row[data-key="SIM00000"] [data-col="price"]');
+  const beforePrice = await priceCell.textContent();
+  await expect(priceCell).not.toHaveText(beforePrice ?? '', { timeout: 5_000 });
 
   // Sample rAF frame durations for ~3s while continuously scrolling the body (forces re-render +
   // viewport churn) as the simulator streams deltas underneath.
@@ -50,8 +56,10 @@ test('grid stays responsive (few long frames) under a scroll storm while streami
   console.log(
     `[perf] frames=${String(result.frames)} long(>50ms)=${String(result.long)} max=${result.maxMs.toFixed(1)}ms`
   );
-  // Generous budget (the imperative data plane should keep the main thread well clear of this): under a
-  // scroll storm + live stream, fewer than 15% of frames exceed 50 ms.
-  expect(result.frames).toBeGreaterThan(30); // sanity: the sampler actually ran
+  // COARSE responsiveness smoke (not L3 p95 / 60 fps proof — frame timing is environment-sensitive, so
+  // this is opt-in): catches gross main-thread stalls. Under a scroll storm + live stream, fewer than
+  // 15% of frames exceed 50 ms. Precise freshness/input-latency percentiles are a fleet-metrics concern
+  // (client.freshness, doc 10), not an assertion here.
+  expect(result.frames).toBeGreaterThan(30); // sanity: the sampler actually ran (>~10 fps over 3s)
   expect(result.long / result.frames).toBeLessThan(0.15);
 });

@@ -15,7 +15,7 @@
     },
     "bench": {
       "dependsOn": ["codegen"],
-      "outputs": []
+      "cache": false
     },
     "typecheck": {
       "dependsOn": ["^build", "codegen"]
