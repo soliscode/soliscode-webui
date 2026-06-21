@@ -23,7 +23,8 @@
   "dependencies": {
     "@soliscode/components": "workspace:*",
     "@soliscode/connection": "workspace:*",
-    "@soliscode/layout": "workspace:*"
+    "@soliscode/layout": "workspace:*",
+    "@soliscode/theme": "workspace:*"
   },
   "peerDependencies": {
     "react": "^19.0.0",

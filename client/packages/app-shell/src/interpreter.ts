@@ -21,6 +21,7 @@ import type {
   TableColumnConfig,
   TableViewConfig,
 } from '@soliscode/components';
+import type { ThemeDefinition } from '@soliscode/theme';
 
 export interface AppInfo {
   id: string;
@@ -130,6 +131,10 @@ export interface AppModel {
   /** Per-event-class sound declarations (defaults + customizability) for the sound engine. */
   sounds: SoundDeclaration[];
   menus: MenuModel[];
+  /** App-defined color/density themes (overlay the built-in base sets); registered with the engine. */
+  themes: ThemeDefinition[];
+  /** App-designated default theme ids per axis (doc 07 `defaultThemes`); fall back to built-ins. */
+  defaultThemes: { light?: string; dark?: string; density?: string };
 }
 
 interface Json {
@@ -257,7 +262,47 @@ export function interpret(json: string): AppModel {
         })),
     }));
 
-  return { app, tables, panels, commands, sounds, menus };
+  const themes = interpretThemes(root);
+  const dt = obj(root['defaultThemes']);
+  const defaultThemes = {
+    light: str(dt['light']) || undefined,
+    dark: str(dt['dark']) || undefined,
+    density: str(dt['density']) || undefined,
+  };
+
+  return { app, tables, panels, commands, sounds, menus, themes, defaultThemes };
+}
+
+/** Parse `themes[]` into typed theme definitions (provenance 'app'); the server validated them. */
+function interpretThemes(root: Json): ThemeDefinition[] {
+  return arr(root['themes'])
+    .map(obj)
+    .filter((t) => str(t['id']) !== '')
+    .map((t): ThemeDefinition => {
+      const id = str(t['id']);
+      if (str(t['kind']) === 'density') {
+        return { id, kind: 'density', provenance: 'app', tokens: strRecord(t['tokens']) ?? {} };
+      }
+      const tokens = obj(t['tokens']);
+      const ref = obj(tokens['ref']);
+      return {
+        id,
+        kind: 'color',
+        provenance: 'app',
+        mode: t['mode'] === 'dark' ? 'dark' : 'light',
+        tokens: {
+          ref: {
+            seeds: strRecord(ref['seeds']) ?? {},
+            ramps: strRecord(ref['ramps']) ?? {},
+            series: arr(ref['series'])
+              .map((s) => str(s))
+              .filter((s) => s !== ''),
+          },
+          semantic: strRecord(tokens['semantic']) ?? {},
+          component: strRecord(tokens['component']) ?? {},
+        },
+      };
+    });
 }
 
 function bound(value: unknown): number | string | undefined {

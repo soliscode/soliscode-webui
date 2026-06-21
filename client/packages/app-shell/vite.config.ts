@@ -15,6 +15,7 @@ export default defineConfig({
         '@soliscode/components',
         '@soliscode/connection',
         '@soliscode/layout',
+        '@soliscode/theme',
       ],
     },
   },
