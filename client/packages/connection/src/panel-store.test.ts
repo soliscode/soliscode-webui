@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import { PanelStore } from './panel-store.js';
 import type { DecodedDelta, DecodedRow } from './status.js';
@@ -199,5 +199,105 @@ describe('PanelStore.series', () => {
     store.applyDelta(delta({ patches: [row(0, 'a', { ts: 2, px: 200 })], totalRows: 1 }));
     run();
     expect(buf.renderData()).toEqual([{ x: 1, y: 100 }]); // no point added after dispose
+  });
+});
+
+describe('PanelStore.setKeepAlive', () => {
+  it('coalesces deltas at ~1 Hz keep-alive while hidden', () => {
+    vi.useFakeTimers();
+    try {
+      const { raf } = fakeRaf();
+      const store = new PanelStore(raf);
+      let notifications = 0;
+      store.onChange(() => {
+        notifications += 1;
+      });
+      store.setKeepAlive(true);
+
+      store.applyDelta(delta({ upserts: [row(0, 'a', { p: '1' })], totalRows: 1 }));
+      store.applyDelta(delta({ patches: [row(0, 'a', { p: '2' })], totalRows: 1 }));
+      expect(store.rows()).toEqual([]); // nothing applied within the 1 s window
+      expect(notifications).toBe(0);
+
+      vi.advanceTimersByTime(1000);
+      expect(notifications).toBe(1); // one coalesced flush
+      expect(store.rows()[0]?.fields.p).toBe('2');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('flushes immediately and reverts to the rAF cadence when becoming visible', () => {
+    vi.useFakeTimers();
+    try {
+      const { raf, run } = fakeRaf();
+      const store = new PanelStore(raf);
+      let notifications = 0;
+      store.onChange(() => {
+        notifications += 1;
+      });
+      store.setKeepAlive(true);
+      store.applyDelta(delta({ upserts: [row(0, 'a', { p: '1' })], totalRows: 1 }));
+
+      store.setKeepAlive(false); // becoming visible → flush the pending batch now
+      expect(notifications).toBe(1);
+      expect(store.rows()[0]?.fields.p).toBe('1');
+      vi.advanceTimersByTime(1000); // the dropped keep-alive timer does not double-flush
+      expect(notifications).toBe(1);
+
+      // Subsequent deltas ride the per-frame rAF again.
+      store.applyDelta(delta({ patches: [row(0, 'a', { p: '2' })], totalRows: 1 }));
+      expect(notifications).toBe(1);
+      run();
+      expect(notifications).toBe(2);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('cancels a pending keep-alive flush on dispose', () => {
+    vi.useFakeTimers();
+    try {
+      const { raf } = fakeRaf();
+      const store = new PanelStore(raf);
+      let notifications = 0;
+      store.onChange(() => {
+        notifications += 1;
+      });
+      store.setKeepAlive(true);
+      store.applyDelta(delta({ upserts: [row(0, 'a')], totalRows: 1 }));
+
+      store.dispose();
+      vi.advanceTimersByTime(1000);
+      expect(notifications).toBe(0); // timer cancelled
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('coarsens an append series to one point per keep-alive flush while hidden', () => {
+    vi.useFakeTimers();
+    try {
+      const { raf } = fakeRaf();
+      const store = new PanelStore(raf);
+      const buf = store.series({
+        xColumn: 'ts',
+        yColumn: 'px',
+        keyFilter: 'a',
+        mode: 'append',
+        depth: 100,
+      });
+      store.setKeepAlive(true);
+
+      // Several advancing ticks within one window collapse to the latest row state at the flush.
+      store.applyDelta(delta({ upserts: [row(0, 'a', { ts: 1, px: 10 })], totalRows: 1 }));
+      store.applyDelta(delta({ patches: [row(0, 'a', { ts: 2, px: 20 })], totalRows: 1 }));
+      store.applyDelta(delta({ patches: [row(0, 'a', { ts: 3, px: 30 })], totalRows: 1 }));
+
+      vi.advanceTimersByTime(1000);
+      expect(buf.renderData()).toEqual([{ x: 3, y: 30 }]); // one point (latest), not three
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

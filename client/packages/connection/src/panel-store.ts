@@ -53,6 +53,9 @@ const defaultRaf: Raf = (cb) => {
   }
 };
 
+/** Keep-alive flush cadence for a hidden panel (data-layer.md: "1 Hz keep-alive only"). */
+const KEEP_ALIVE_MS = 1000;
+
 export class PanelStore {
   private readonly byKey = new Map<string, PanelRow>();
   private readonly pending: DecodedDelta[] = [];
@@ -60,6 +63,9 @@ export class PanelStore {
   private readonly raf: Raf;
   private rowTotal = 0;
   private scheduled = false;
+  /** When true, coalesce flushes at ~1 Hz instead of per-frame (a hidden keep-alive panel). */
+  private keepAlive = false;
+  private keepAliveTimer: ReturnType<typeof setTimeout> | undefined;
 
   constructor(raf: Raf = defaultRaf) {
     this.raf = raf;
@@ -71,7 +77,10 @@ export class PanelStore {
     this.schedule();
   }
 
-  /** Enqueue a snapshot chunk (rows are full upserts at their indices). */
+  /**
+   * Enqueue a snapshot chunk (rows are full upserts at their indices). Like any batch it rides the
+   * scheduler, so under keep-alive a snapshot enqueued while hidden applies on the next ~1 Hz tick.
+   */
   applySnapshot(rows: DecodedRow[], totalRows: number): void {
     this.applyDelta({ upserts: rows, patches: [], deletes: [], moves: [], totalRows });
   }
@@ -147,8 +156,35 @@ export class PanelStore {
     return buffer;
   }
 
+  /**
+   * Throttle to keep-alive cadence when the panel is hidden (data-layer.md): while enabled, pending
+   * deltas coalesce at ~1 Hz instead of per animation frame, so a hidden keep-alive panel (e.g. a chart
+   * that pauses painting, charts.md) does far less work. Switching back to visible flushes any pending
+   * batch immediately so listeners see the latest at once, then resumes the per-frame cadence.
+   *
+   * (This is the per-store realization of the spec's 1 Hz keep-alive; the shared per-window
+   * `FrameScheduler` with cohort skipping remains a separate follow-up — issue #22.)
+   */
+  setKeepAlive(enabled: boolean): void {
+    if (enabled === this.keepAlive) {
+      return;
+    }
+    this.keepAlive = enabled;
+    if (!enabled && this.keepAliveTimer !== undefined) {
+      // Becoming visible with a slow flush in flight: drop it and flush now (clear timer before flush,
+      // so flush's `scheduled = false` isn't re-set by a racing timer callback).
+      clearTimeout(this.keepAliveTimer);
+      this.keepAliveTimer = undefined;
+      this.flush();
+    }
+  }
+
   /** Stop all listeners/feeds (charts/grids call this on unmount). */
   dispose(): void {
+    if (this.keepAliveTimer !== undefined) {
+      clearTimeout(this.keepAliveTimer);
+      this.keepAliveTimer = undefined;
+    }
     this.listeners.clear();
   }
 
@@ -157,9 +193,16 @@ export class PanelStore {
       return;
     }
     this.scheduled = true;
-    this.raf(() => {
-      this.flush();
-    });
+    if (this.keepAlive) {
+      this.keepAliveTimer = setTimeout(() => {
+        this.keepAliveTimer = undefined;
+        this.flush();
+      }, KEEP_ALIVE_MS);
+    } else {
+      this.raf(() => {
+        this.flush();
+      });
+    }
   }
 
   private apply(delta: DecodedDelta): void {
