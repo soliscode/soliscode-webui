@@ -7,7 +7,10 @@
  */
 import type { PanelStore, SeriesBuffer } from '@soliscode/connection';
 
-import type { ChartViewConfig } from './chart-config.js';
+import type { ChartSeries, ChartViewConfig } from './chart-config.js';
+
+/** Default per-key series cap when a `seriesKey` view doesn't set one (matches the subscription window). */
+const DEFAULT_SERIES_CAP = 64;
 
 /** One ECharts data item: `[x, y]` (line/area/bar) or `[x, open, close, low, high]` (candlestick). */
 export type ChartDatum = number[];
@@ -95,49 +98,181 @@ class OhlcFeed implements SeriesFeed {
   }
 }
 
+/** Per-series feed parameters shared by the static and `seriesKey` paths. */
+interface FeedSpec {
+  /** x-value column (the shared axis). */
+  x: string;
+  /** Raw retention ring bound (`historyDepth`). */
+  depth: number;
+  /** Render budget for append-mode LTTB (`maxPoints`); ignored by `update` mode. */
+  maxPoints?: number;
+  /** Restrict the feed to one row by key (the `seriesKey` fan-out scopes each series to its row). */
+  keyFilter?: string;
+}
+
 /**
- * Build a {@link SeriesFeed} per `config.series` from the store. 4b binds in `update` mode keyed by the
- * x column — correct for both a single advancing row and a row-per-point table, with no inter-row
- * corruption. Trade-offs (all addressed by the T10 follow-up on issue #22): no LTTB downsampling, and
- * points render in x-value (Map insertion) order, which assumes rows arrive x-ordered — the intended
- * path for high-rate / out-of-order time-axis lines is append mode + LTTB via a `seriesKey`/keyFilter.
+ * Build one feed for a template, gated by chart type to mirror {@link buildSeries} (candlestick needs
+ * `ohlc`, the others need `column`) so a feed is created iff its ECharts series skeleton is. Candlestick
+ * stays `update`-mode (keyed by bar time) so its four buffers stay index-aligned for the zip; x/y series
+ * use the caller's `mode` (`append` ⇒ LTTB). Returns `null` when the template lacks the needed binding.
+ */
+function makeFeed(
+  store: PanelStore,
+  chartType: string,
+  template: ChartSeries,
+  id: string,
+  mode: 'append' | 'update',
+  spec: FeedSpec
+): SeriesFeed | null {
+  if (chartType === 'candlestick') {
+    const ohlc = template.ohlc;
+    if (ohlc === undefined) {
+      return null;
+    }
+    const bind = (column: string): SeriesBuffer =>
+      store.series({
+        xColumn: spec.x,
+        yColumn: column,
+        mode: 'update',
+        depth: spec.depth,
+        keyFilter: spec.keyFilter,
+      });
+    return new OhlcFeed(id, bind(ohlc.open), bind(ohlc.high), bind(ohlc.low), bind(ohlc.close));
+  }
+  if (template.column === undefined) {
+    return null;
+  }
+  return new XyFeed(
+    id,
+    store.series({
+      xColumn: spec.x,
+      yColumn: template.column,
+      mode,
+      depth: spec.depth,
+      maxPoints: spec.maxPoints,
+      keyFilter: spec.keyFilter,
+    })
+  );
+}
+
+/**
+ * Build a {@link SeriesFeed} per declared `config.series` (the non-`seriesKey` path). Binds in `update`
+ * mode keyed by the x column — correct for both a single advancing row and a row-per-point table, with
+ * no inter-row corruption. (Per-key fan-out + append-mode LTTB is the `seriesKey` path below.)
  */
 export function createSeriesFeeds(store: PanelStore, config: ChartViewConfig): SeriesFeed[] {
-  const x = config.xAxis.column;
-  const depth = config.historyDepth;
+  const spec: FeedSpec = {
+    x: config.xAxis.column,
+    depth: config.historyDepth,
+    maxPoints: config.maxPoints,
+  };
   const feeds: SeriesFeed[] = [];
-  if (config.chartType === 'candlestick') {
-    for (const s of config.series) {
-      const ohlc = s.ohlc;
-      if (ohlc === undefined) {
-        continue;
-      }
-      const bind = (column: string): SeriesBuffer =>
-        store.series({ xColumn: x, yColumn: column, mode: 'update', depth });
-      feeds.push(
-        new OhlcFeed(s.id, bind(ohlc.open), bind(ohlc.high), bind(ohlc.low), bind(ohlc.close))
-      );
-    }
-  } else {
-    for (const s of config.series) {
-      if (s.column === undefined) {
-        continue;
-      }
-      feeds.push(
-        new XyFeed(
-          s.id,
-          store.series({
-            xColumn: x,
-            yColumn: s.column,
-            mode: 'update',
-            depth,
-            maxPoints: config.maxPoints,
-          })
-        )
-      );
+  for (const template of config.series) {
+    const feed = makeFeed(store, config.chartType, template, template.id, 'update', spec);
+    if (feed !== null) {
+      feeds.push(feed);
     }
   }
   return feeds;
+}
+
+/** One dynamically-instantiated series: its ECharts id/name and the template it was built from. */
+export interface SeriesInstance {
+  id: string;
+  name: string;
+  template: ChartSeries;
+}
+
+/**
+ * The `seriesKey` fan-out (charts.md T10): instantiate one series per distinct value of the `seriesKey`
+ * column across the windowed rows, capped at `seriesCap`. Each x/y series binds in **append** mode with
+ * `keyFilter` = the representative row's key, so it accumulates a per-key time series that the buffer
+ * LTTB-downsamples (candlestick templates stay `update`-mode). The feed array grows as new values
+ * appear and is consumed live by the flush scheduler.
+ *
+ * Constraints (v1): `seriesKey` should be the table's key column (then value == row key, one series per
+ * key — the documented case). For a non-key column, the FIRST row carrying each value is the
+ * representative (its track is plotted; true group-by aggregation is a follow-up). The cap bounds
+ * lifetime-distinct values with **no eviction**: safe for a stable bounded-cardinality key column;
+ * a churning non-key column would need a per-feed unsubscribe on `PanelStore.series` (data-layer
+ * follow-up, issue #22).
+ */
+export interface SeriesKeyController {
+  /** Feeds for the flush scheduler — a stable array reference that grows as keys appear. */
+  readonly feeds: SeriesFeed[];
+  /** Instantiate feeds for any new windowed key values (≤ cap); returns the new instances to register. */
+  reconcile(): SeriesInstance[];
+  /** Every instance so far — to re-register ECharts series on a fresh chart after a theme re-init. */
+  instances(): readonly SeriesInstance[];
+  /** Feed the panel width to all feeds (and to feeds created by later reconciles). */
+  setWindow(widthPx: number): void;
+}
+
+export function createSeriesKeyController(
+  store: PanelStore,
+  config: ChartViewConfig
+): SeriesKeyController {
+  const keyColumn = config.seriesKey ?? '';
+  const cap = Math.max(1, Math.floor(config.seriesCap ?? DEFAULT_SERIES_CAP));
+  const baseSpec = {
+    x: config.xAxis.column,
+    depth: config.historyDepth,
+    maxPoints: config.maxPoints,
+  };
+  const multiTemplate = config.series.length > 1;
+  const feeds: SeriesFeed[] = [];
+  const instanceList: SeriesInstance[] = [];
+  const seen = new Set<string>();
+  let width = 0;
+
+  const reconcile = (): SeriesInstance[] => {
+    const fresh: SeriesInstance[] = [];
+    for (const row of store.rows()) {
+      if (seen.size >= cap) {
+        break;
+      }
+      const raw = row.fields[keyColumn];
+      const value = raw === undefined ? row.key : String(raw);
+      if (seen.has(value)) {
+        continue;
+      }
+      seen.add(value);
+      for (const template of config.series) {
+        // One ECharts series per (template, value). With a single template the id/name are the bare
+        // value; with several, the template disambiguates them.
+        const id = multiTemplate ? `${template.id}:${value}` : value;
+        const name = multiTemplate ? `${value} ${template.name ?? template.id}` : value;
+        // x/y series use append mode (LTTB) scoped to this value's representative row.
+        const feed = makeFeed(store, config.chartType, template, id, 'append', {
+          ...baseSpec,
+          keyFilter: row.key,
+        });
+        if (feed === null) {
+          continue;
+        }
+        if (width > 0) {
+          feed.setWindow(width);
+        }
+        feeds.push(feed);
+        const instance: SeriesInstance = { id, name, template };
+        instanceList.push(instance);
+        fresh.push(instance);
+      }
+    }
+    return fresh;
+  };
+
+  return {
+    feeds,
+    reconcile,
+    instances: () => instanceList,
+    setWindow(widthPx: number): void {
+      width = widthPx;
+      for (const feed of feeds) {
+        feed.setWindow(widthPx);
+      }
+    },
+  };
 }
 
 /** The minimal ECharts surface the flush needs (an `echarts.init` instance satisfies it). */

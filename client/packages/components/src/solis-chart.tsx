@@ -24,12 +24,15 @@ import type { ReactElement } from 'react';
 import { useEffect, useRef } from 'react';
 
 import type { ChartViewConfig } from './chart-config.js';
-import { buildChartOption } from './chart-options.js';
+import { buildChartOption, buildSeries, type ChartSeriesOption } from './chart-options.js';
 import {
   createFlushScheduler,
   createSeriesFeeds,
+  createSeriesKeyController,
   type FlushScheduler,
   type Raf,
+  type SeriesInstance,
+  type SeriesKeyController,
 } from './chart-stream.js';
 
 echarts.use([
@@ -172,7 +175,14 @@ export function SolisChart({
       return undefined;
     }
     const schedule = raf ?? defaultRaf;
-    const feeds = createSeriesFeeds(store, config);
+    // A `seriesKey` view fans series out dynamically (one per distinct key value, append-mode LTTB);
+    // otherwise the declared series are static. The controller's feed array IS the scheduler's feed
+    // array — it grows as keys appear and the scheduler iterates it live.
+    const controller: SeriesKeyController | null =
+      config.seriesKey !== undefined && config.seriesKey !== ''
+        ? createSeriesKeyController(store, config)
+        : null;
+    const feeds = controller !== null ? controller.feeds : createSeriesFeeds(store, config);
     const baseOption = buildChartOption(config);
 
     let chart: EChartsType | null = null;
@@ -203,12 +213,54 @@ export function SolisChart({
       persist();
     };
 
+    // Register the ECharts series for newly-instantiated fan-out instances (skeleton with `type` — the
+    // data flush only carries `{id,data}`, so the skeleton MUST precede it). Re-applies any persisted
+    // visible-series selection to the new names so a hidden key stays hidden when it (re)appears.
+    const registerSeries = (c: EChartsType, instances: readonly SeriesInstance[]): void => {
+      const newSeries: ChartSeriesOption[] = [];
+      for (const instance of instances) {
+        const series = buildSeries(config.chartType, instance.template, {
+          id: instance.id,
+          name: instance.name,
+        });
+        if (series !== null) {
+          newSeries.push(series);
+        }
+      }
+      if (newSeries.length === 0) {
+        return;
+      }
+      c.setOption({ series: newSeries }, { lazyUpdate: true });
+      if (viewState.visibleSeries !== undefined) {
+        const visible = viewState.visibleSeries;
+        const selected: Record<string, boolean> = {};
+        for (const instance of instances) {
+          selected[instance.name] = visible.includes(instance.name);
+        }
+        c.setOption({ legend: [{ selected }] });
+      }
+    };
+
     const build = (): void => {
       if (theme !== undefined) {
         echarts.registerTheme(ACTIVE_THEME, deriveEChartsTheme(theme.tokens()));
       }
       const c = echarts.init(el, theme !== undefined ? ACTIVE_THEME : null, { renderer: 'canvas' });
       c.setOption(baseOption);
+      const width = el.clientWidth;
+      if (controller !== null) {
+        // Width first so feeds created by reconcile size correctly. Re-register the already-known
+        // instances (a no-op on first build; restores series on a theme re-init), then instantiate +
+        // register any new keys from the rows present.
+        controller.setWindow(width);
+        registerSeries(c, controller.instances());
+        registerSeries(c, controller.reconcile());
+      } else {
+        // Seed the first paint from rows already buffered when the static feeds were created.
+        for (const feed of feeds) {
+          feed.setWindow(width);
+        }
+      }
       if (viewState.visibleSeries !== undefined) {
         const visible = viewState.visibleSeries;
         const selected: Record<string, boolean> = {};
@@ -228,10 +280,6 @@ export function SolisChart({
       c.on('legendselectchanged', onLegend);
       chart = c;
       scheduler = createFlushScheduler(c, feeds, schedule);
-      // Seed the first paint from rows already buffered when the feeds were created.
-      for (const feed of feeds) {
-        feed.setWindow(el.clientWidth);
-      }
       scheduler.request();
     };
 
@@ -255,8 +303,12 @@ export function SolisChart({
       build();
     });
 
-    // Each post-flush store notify (already rAF-coalesced) requests one chart flush.
+    // Each post-flush store notify (already rAF-coalesced) requests one chart flush. For a seriesKey
+    // view, first instantiate + register any newly-arrived key values (skeletons before the flush).
     const offData = store.onChange(() => {
+      if (controller !== null && chart !== null) {
+        registerSeries(chart, controller.reconcile());
+      }
       scheduler?.request();
     });
 
@@ -274,8 +326,12 @@ export function SolisChart({
         }
         chart.resize();
         const width = el.clientWidth;
-        for (const feed of feeds) {
-          feed.setWindow(width);
+        if (controller !== null) {
+          controller.setWindow(width);
+        } else {
+          for (const feed of feeds) {
+            feed.setWindow(width);
+          }
         }
         scheduler?.request();
       });
