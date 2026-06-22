@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import type { ChartViewConfig } from './chart-config.js';
-import { buildChartOption, registerChartType, type ChartOptionBuilder } from './chart-options.js';
+import {
+  buildChartOption,
+  buildSeries,
+  registerChartType,
+  type ChartSeriesBuilder,
+} from './chart-options.js';
 
 function config(
   partial: Partial<ChartViewConfig> & Pick<ChartViewConfig, 'chartType'>
@@ -108,16 +113,68 @@ describe('buildChartOption', () => {
     expect(option.xAxis).toEqual({ type: 'category' });
   });
 
-  it('supports registered chart types and throws for unknown ones', () => {
-    const builder: ChartOptionBuilder = (defs) =>
-      defs.map((d) => ({ id: d.id, type: 'line', data: [] }));
+  it('supports registered per-series chart types and throws for unknown ones', () => {
+    const builder: ChartSeriesBuilder = (_template, instance) => ({
+      id: instance.id,
+      name: instance.name,
+      type: 'line',
+      data: [],
+    });
     registerChartType('spark', builder);
     const opt = buildChartOption({
       ...config({ chartType: 'spark' as never }),
       series: [{ id: 'z', column: 'v' }],
     });
-    expect(series(opt)[0]).toMatchObject({ id: 'z' });
+    expect(series(opt)[0]).toMatchObject({ id: 'z', name: 'z' });
 
-    expect(() => buildChartOption(config({ chartType: 'mystery' as never }))).toThrow(/mystery/);
+    expect(() =>
+      buildChartOption(
+        config({ chartType: 'mystery' as never, series: [{ id: 's', column: 'v' }] })
+      )
+    ).toThrow(/mystery/);
+  });
+
+  it('carries no series and no fixed legend data for a seriesKey (fan-out) view', () => {
+    const option = buildChartOption(
+      config({
+        chartType: 'line',
+        seriesKey: 'symbol',
+        series: [{ id: 'px', column: 'price' }],
+      })
+    );
+    expect(option.series).toEqual([]);
+    expect(option.legend).toEqual({ type: 'scroll' }); // no `data` → ECharts auto-derives it
+  });
+});
+
+describe('buildSeries', () => {
+  it('builds one series from a template + instance, applying the instance color only', () => {
+    const s = buildSeries(
+      'line',
+      { id: 'tmpl', column: 'price', color: '#templ' },
+      {
+        id: 'px:AAPL',
+        name: 'AAPL',
+        color: undefined, // dynamic fan-out lets the palette cycle; the template color is NOT applied
+      }
+    );
+    expect(s).toMatchObject({ id: 'px:AAPL', name: 'AAPL', type: 'line', data: [] });
+    expect(s).not.toHaveProperty('itemStyle');
+
+    const colored = buildSeries(
+      'line',
+      { id: 'tmpl', column: 'price' },
+      {
+        id: 'a',
+        name: 'A',
+        color: '#123',
+      }
+    );
+    expect(colored).toMatchObject({ itemStyle: { color: '#123' }, lineStyle: { color: '#123' } });
+  });
+
+  it('returns null when the template lacks the binding the type needs', () => {
+    expect(buildSeries('line', { id: 'x' }, { id: 'x', name: 'x' })).toBeNull();
+    expect(buildSeries('candlestick', { id: 'x', column: 'v' }, { id: 'x', name: 'x' })).toBeNull();
   });
 });
