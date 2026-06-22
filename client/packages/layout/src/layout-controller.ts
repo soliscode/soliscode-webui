@@ -42,6 +42,13 @@ export interface OpenPanelSpec {
    * already be open.
    */
   position?: { referencePanelId: string; direction: 'left' | 'right' | 'above' | 'below' };
+  /**
+   * Keep the panel's content mounted when its tab/group is hidden (Dockview `renderer: 'always'`),
+   * rather than the default unmount-on-hide. Used for keep-alive content (a streaming chart that pauses
+   * painting while hidden and catches up on re-show — charts.md) so it isn't torn down + re-subscribed
+   * on every tab switch. Omit for content that's fine to unmount when hidden (grids, forms).
+   */
+  keepMounted?: boolean;
 }
 
 export interface LayoutController {
@@ -168,6 +175,9 @@ export function createLayoutController(
         component: MOUNTED_COMPONENT,
         title: spec.title,
         params,
+        // Keep-alive content stays mounted (display:none) when hidden instead of unmounting; otherwise
+        // Dockview's default (onlyWhenVisible) tears it down on tab switch.
+        ...(spec.keepMounted ? { renderer: 'always' as const } : {}),
         // Tile relative to an existing panel when asked; otherwise Dockview tabs it into the active group.
         ...(spec.position
           ? {

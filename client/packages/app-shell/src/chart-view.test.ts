@@ -99,6 +99,7 @@ function chartView(overrides: Partial<ViewModel> = {}): ViewModel {
 
 const theme = { tokens: () => ({}), onChange: () => () => undefined };
 const host = { initialViewState: undefined, setViewState: vi.fn() };
+const visibility = { visible: true, onChange: () => () => undefined };
 
 function delta(partial: Partial<DecodedDelta>): DecodedDelta {
   return { upserts: [], patches: [], deletes: [], moves: [], totalRows: 0, ...partial };
@@ -149,7 +150,14 @@ describe('mountChartView', () => {
     const container = document.createElement('div');
     const config = chartConfig();
 
-    mountChartView(container, chartView({ chartConfig: config }), h.connection, theme, host);
+    mountChartView(
+      container,
+      chartView({ chartConfig: config }),
+      h.connection,
+      theme,
+      host,
+      visibility
+    );
 
     expect(h.subscribeSpecs).toEqual([buildChartSubscribeSpec('prices', config)]);
     expect(createRoot).toHaveBeenCalledWith(container);
@@ -160,10 +168,12 @@ describe('mountChartView', () => {
       config: ChartViewConfig;
       theme: unknown;
       host: unknown;
+      visibility: unknown;
     };
     expect(props.config).toBe(config);
     expect(props.theme).toBe(theme);
     expect(props.host).toBe(host);
+    expect(props.visibility).toBe(visibility); // panel visibility threaded through to the chart
 
     // Deltas flow into the rendered chart's store.
     h.emitDelta(

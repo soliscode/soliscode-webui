@@ -5,5 +5,10 @@ export {
   type WorkspaceLayout,
   type MountForContent,
 } from './layout-controller.js';
-export { type PanelMount } from './mounted-panel.js';
+export {
+  createPanelVisibility,
+  type PanelMount,
+  type PanelVisibility,
+  type VisibilitySource,
+} from './mounted-panel.js';
 export { PanelRegistry, type PanelSpec } from './panel-registry.js';

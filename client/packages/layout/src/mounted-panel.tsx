@@ -13,8 +13,63 @@
 import type { IDockviewPanelProps } from 'dockview';
 import { createContext, useContext, useEffect, useRef, type ReactElement } from 'react';
 
+/**
+ * A panel's live visibility (layout-manager.md `PanelHostProps.visibility`): `visible` reflects whether
+ * the panel's tab/group is currently shown, and `onChange` fires on each transition. High-rate content
+ * (e.g. a chart) uses it to pause painting while hidden (charts.md).
+ */
+export interface PanelVisibility {
+  readonly visible: boolean;
+  onChange(listener: (visible: boolean) => void): () => void;
+}
+
 /** Paints a panel's imperative (vanilla-DOM) content into its container; returns a disposer. */
-export type PanelMount = (container: HTMLElement) => () => void;
+export type PanelMount = (container: HTMLElement, visibility?: PanelVisibility) => () => void;
+
+/** The slice of Dockview's panel API {@link createPanelVisibility} needs (so it's testable in isolation). */
+export interface VisibilitySource {
+  readonly isVisible: boolean;
+  onDidVisibilityChange(listener: (event: { readonly isVisible: boolean }) => void): {
+    dispose(): void;
+  };
+}
+
+/**
+ * Adapt a Dockview panel API into a {@link PanelVisibility}: seed `visible` from `isVisible`, then track
+ * `onDidVisibilityChange` and fan transitions out to listeners. Returns the visibility handle plus a
+ * `dispose` that detaches the Dockview subscription.
+ */
+export function createPanelVisibility(source: VisibilitySource): {
+  visibility: PanelVisibility;
+  dispose: () => void;
+} {
+  let current = source.isVisible;
+  const listeners = new Set<(visible: boolean) => void>();
+  const sub = source.onDidVisibilityChange((event) => {
+    if (event.isVisible === current) {
+      return;
+    }
+    current = event.isVisible;
+    for (const listener of listeners) {
+      listener(current);
+    }
+  });
+  const visibility: PanelVisibility = {
+    get visible(): boolean {
+      return current;
+    },
+    onChange(listener): () => void {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
+  };
+  return {
+    visibility,
+    dispose: () => {
+      sub.dispose();
+    },
+  };
+}
 
 /** Resolves the live {@link PanelMount} for a panel id, or undefined if none is registered. */
 export type MountResolver = (panelId: string) => PanelMount | undefined;
@@ -30,7 +85,8 @@ export interface MountedPanelParams {
 
 export function MountedPanel(props: IDockviewPanelProps<MountedPanelParams>): ReactElement {
   const resolveMount = useContext(MountResolverContext);
-  const panelId = props.api.id;
+  const api = props.api;
+  const panelId = api.id;
   const ref = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -44,8 +100,15 @@ export function MountedPanel(props: IDockviewPanelProps<MountedPanelParams>): Re
     if (!mount) {
       return undefined;
     }
-    return mount(el);
-  }, [resolveMount, panelId]);
+    // Bridge Dockview's per-panel visibility into the layout-manager `visibility` contract so high-rate
+    // content can pause while its tab/group is hidden (charts.md). All views in this panel share it.
+    const { visibility, dispose } = createPanelVisibility(api);
+    const disposer = mount(el, visibility);
+    return () => {
+      disposer();
+      dispose();
+    };
+  }, [resolveMount, panelId, api]);
 
   return (
     <div ref={ref} className="sc-panel-content" style={{ height: '100%', overflow: 'hidden' }} />

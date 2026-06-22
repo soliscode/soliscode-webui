@@ -7,7 +7,12 @@
  * The chart accumulates per-point history client-side in its SeriesBuffers, so the subscription windows
  * the table's *keys* (rows), not the point history — a bounded viewport regardless of `historyDepth`.
  */
-import { SolisChart, type ChartThemeSource, type ChartViewConfig } from '@soliscode/components';
+import {
+  SolisChart,
+  type ChartThemeSource,
+  type ChartViewConfig,
+  type ChartVisibility,
+} from '@soliscode/components';
 import { PanelStore, type ConnectionClient, type SubscribeSpec } from '@soliscode/connection';
 import { createRoot } from 'react-dom/client';
 
@@ -46,7 +51,8 @@ export function mountChartView(
   view: ViewModel,
   connection: ConnectionClient,
   theme: ChartThemeSource,
-  host?: PanelHost
+  host?: PanelHost,
+  visibility?: ChartVisibility
 ): () => void {
   const config = view.chartConfig;
   if (config === undefined || view.table === undefined) {
@@ -71,7 +77,9 @@ export function mountChartView(
       );
     }
   });
-  root.render(<SolisChart store={store} config={config} theme={theme} host={host} />);
+  root.render(
+    <SolisChart store={store} config={config} theme={theme} host={host} visibility={visibility} />
+  );
   return () => {
     offDelta();
     offReject();
