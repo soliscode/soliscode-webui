@@ -261,7 +261,9 @@ export function SolisChart({
           feed.setWindow(width);
         }
       }
-      if (viewState.visibleSeries !== undefined) {
+      // The controller path applies visibleSeries per instance in registerSeries; restore it here only
+      // for the static path (its series exist now after setOption(baseOption)).
+      if (controller === null && viewState.visibleSeries !== undefined) {
         const visible = viewState.visibleSeries;
         const selected: Record<string, boolean> = {};
         for (const name of legendNames(c)) {
