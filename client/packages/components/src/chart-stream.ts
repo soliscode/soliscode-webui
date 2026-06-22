@@ -8,6 +8,7 @@
 import type { PanelStore, SeriesBuffer } from '@soliscode/connection';
 
 import type { ChartSeries, ChartViewConfig } from './chart-config.js';
+import { volumeSeriesId } from './chart-options.js';
 
 /** Default per-key series cap when a `seriesKey` view doesn't set one (matches the subscription window). */
 const DEFAULT_SERIES_CAP = 64;
@@ -115,6 +116,8 @@ interface FeedSpec {
  * `ohlc`, the others need `column`) so a feed is created iff its ECharts series skeleton is. Candlestick
  * stays `update`-mode (keyed by bar time) so its four buffers stay index-aligned for the zip; x/y series
  * use the caller's `mode` (`append` ⇒ LTTB). Returns `null` when the template lacks the needed binding.
+ * (The candlestick volume bar is paired in `createSeriesFeeds`, not here — keep volume out of the
+ * shared `makeFeed` so the seriesKey fan-out never creates an orphan volume feed.)
  */
 function makeFeed(
   store: PanelStore,
@@ -159,6 +162,10 @@ function makeFeed(
  * Build a {@link SeriesFeed} per declared `config.series` (the non-`seriesKey` path). Binds in `update`
  * mode keyed by the x column — correct for both a single advancing row and a row-per-point table, with
  * no inter-row corruption. (Per-key fan-out + append-mode LTTB is the `seriesKey` path below.)
+ *
+ * A candlestick template with a `volume` column also gets a paired volume bar feed (id from
+ * {@link volumeSeriesId}, matching {@link buildVolumeSeries}). Volume is a static-path concern only —
+ * the `seriesKey` fan-out deliberately omits it (no orphan feed to an unregistered series, issue #22).
  */
 export function createSeriesFeeds(store: PanelStore, config: ChartViewConfig): SeriesFeed[] {
   const spec: FeedSpec = {
@@ -171,6 +178,19 @@ export function createSeriesFeeds(store: PanelStore, config: ChartViewConfig): S
     const feed = makeFeed(store, config.chartType, template, template.id, 'update', spec);
     if (feed !== null) {
       feeds.push(feed);
+    }
+    if (config.chartType === 'candlestick' && template.volume !== undefined) {
+      feeds.push(
+        new XyFeed(
+          volumeSeriesId(template.id),
+          store.series({
+            xColumn: spec.x,
+            yColumn: template.volume,
+            mode: 'update',
+            depth: spec.depth,
+          })
+        )
+      );
     }
   }
   return feeds;

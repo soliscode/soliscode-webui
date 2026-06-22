@@ -33,6 +33,8 @@ export {
 export {
   buildChartOption,
   buildSeries,
+  buildVolumeSeries,
+  volumeSeriesId,
   registerChartType,
   type ChartSeriesBuilder,
   type ChartSeriesOption,

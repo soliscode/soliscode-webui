@@ -36,7 +36,11 @@ export interface ChartSeries {
   column?: string;
   /** OHLC column refs (candlestick). Mutually exclusive with `column`. */
   ohlc?: OhlcBinding;
-  /** Optional volume column rendered as a paired sub-series (candlestick). */
+  /**
+   * Optional volume column rendered as a paired bar in a volume **sub-chart** below the candlestick
+   * (features/charts.md T9). The derived volume series uses this series' id with a reserved `::vol`
+   * suffix. Supported on the static candlestick path; the `seriesKey` fan-out omits volume (issue #22).
+   */
   volume?: string;
   /** Value format id (doc 07 formats: price, compactInt, …) for the tooltip/crosshair readout. */
   format?: string;

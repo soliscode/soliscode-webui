@@ -119,6 +119,27 @@
           "maxPoints": 400
         }
       }
+    },
+    {
+      "id": "panel.candle-chart",
+      "title": "Candle + Volume (demo)",
+      "view": {
+        "type": "chart",
+        "table": "prices",
+        "config": {
+          "chartType": "candlestick",
+          "xAxis": { "column": "lastUpdate", "type": "time" },
+          "series": [
+            {
+              "id": "s.ohlc",
+              "name": "Price",
+              "ohlc": { "open": "price", "high": "price", "low": "price", "close": "price" },
+              "volume": "bidSize"
+            }
+          ],
+          "historyDepth": 500
+        }
+      }
     }
   ],
   "menus": [
@@ -130,7 +151,8 @@
         { "type": "open-panel", "panel": "panel.order" },
         { "type": "open-panel", "panel": "panel.tree" },
         { "type": "open-panel", "panel": "panel.price-chart" },
-        { "type": "open-panel", "panel": "panel.symbols-chart" }
+        { "type": "open-panel", "panel": "panel.symbols-chart" },
+        { "type": "open-panel", "panel": "panel.candle-chart" }
       ]
     }
   ]

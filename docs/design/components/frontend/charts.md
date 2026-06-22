@@ -43,6 +43,15 @@ series from the PanelStore (`store.series({column, keyFilter, depth: historyDept
 the base option via the chart-type builder: axes, series skeletons, `animation:false` on all
 streaming series, tooltips/dataZoom per config.
 
+**Volume sub-chart (candlestick).** A candlestick series with a `volume` column renders a paired
+volume bar in a second grid below the candles (features/charts.md T9). `buildChartOption` switches to a
+dual-grid layout (candles on grid 0, volume on grid 1) with a shared `dataZoom` and a linked
+`axisPointer`; the volume bar is a `bar` series on `xAxisIndex/yAxisIndex 1` whose id is the series id
+with a reserved `::vol` suffix, fed by an `update`-mode buffer on the volume column. Scope (v1): the
+**static** candlestick path only — the `seriesKey` fan-out omits volume (no orphan feed), as do
+multiple-candlestick-with-volume (bars would overlap one grid) and per-bar up/down volume tinting;
+these are tracked follow-ups (issue #22).
+
 **Streaming update path.** The wrapper registers a flush callback with the store (riding the
 same per-window rAF scheduler — see [data-layer](data-layer.md)); per frame, for each dirty
 buffer it calls `setOption({series:[{id, data: buf.renderData()}]}, {lazyUpdate:true,
