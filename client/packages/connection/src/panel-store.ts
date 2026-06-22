@@ -123,10 +123,11 @@ export class PanelStore {
   /**
    * A per-series buffer fed from this store's row deltas (charts.md). On each post-flush notify, the
    * bound row's x/y columns are pushed: `append` accumulates a time series (the SeriesBuffer dedups
-   * a same/earlier x), `update` replaces the value per x (one point per key). The feed stops on
-   * {@link dispose}.
+   * a same/earlier x), `update` replaces the value per x (one point per key). Returns the buffer plus a
+   * `dispose` that stops just this feed (so a fan-out can evict a single series — issue #22); the whole
+   * store's feeds also stop on {@link PanelStore.dispose}.
    */
-  series(binding: SeriesBinding): SeriesBuffer {
+  series(binding: SeriesBinding): { buffer: SeriesBuffer; dispose: () => void } {
     const buffer = new SeriesBuffer({
       historyDepth: binding.depth,
       mode: binding.mode,
@@ -152,8 +153,8 @@ export class PanelStore {
       }
     };
     feed(); // seed from the rows already present
-    this.onChange(feed);
-    return buffer;
+    const off = this.onChange(feed);
+    return { buffer, dispose: off };
   }
 
   /**

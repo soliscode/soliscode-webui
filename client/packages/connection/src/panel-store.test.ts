@@ -151,7 +151,12 @@ describe('PanelStore.series', () => {
   it('feeds a SeriesBuffer from row deltas (append time series, scoped by keyFilter)', () => {
     const { raf, run } = fakeRaf();
     const store = new PanelStore(raf);
-    const buf = store.series({ xColumn: 'ts', yColumn: 'px', keyFilter: 'AAPL', depth: 100 });
+    const { buffer: buf } = store.series({
+      xColumn: 'ts',
+      yColumn: 'px',
+      keyFilter: 'AAPL',
+      depth: 100,
+    });
 
     store.applyDelta(
       delta({
@@ -174,7 +179,12 @@ describe('PanelStore.series', () => {
   it('feeds one point per key in update mode (no keyFilter)', () => {
     const { raf, run } = fakeRaf();
     const store = new PanelStore(raf);
-    const buf = store.series({ xColumn: 'x', yColumn: 'y', mode: 'update', depth: 100 });
+    const { buffer: buf } = store.series({
+      xColumn: 'x',
+      yColumn: 'y',
+      mode: 'update',
+      depth: 100,
+    });
 
     store.applyDelta(
       delta({ upserts: [row(0, 'a', { x: 1, y: 10 }), row(1, 'b', { x: 2, y: 20 })], totalRows: 2 })
@@ -192,13 +202,47 @@ describe('PanelStore.series', () => {
   it('dispose() stops the feed', () => {
     const { raf, run } = fakeRaf();
     const store = new PanelStore(raf);
-    const buf = store.series({ xColumn: 'ts', yColumn: 'px', keyFilter: 'a', depth: 100 });
+    const { buffer: buf } = store.series({
+      xColumn: 'ts',
+      yColumn: 'px',
+      keyFilter: 'a',
+      depth: 100,
+    });
     store.applyDelta(delta({ upserts: [row(0, 'a', { ts: 1, px: 100 })], totalRows: 1 }));
     run();
     store.dispose();
     store.applyDelta(delta({ patches: [row(0, 'a', { ts: 2, px: 200 })], totalRows: 1 }));
     run();
     expect(buf.renderData()).toEqual([{ x: 1, y: 100 }]); // no point added after dispose
+  });
+
+  it('the per-feed dispose stops only that feed, leaving the others live', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    const a = store.series({ xColumn: 'ts', yColumn: 'px', keyFilter: 'a', depth: 100 });
+    const b = store.series({ xColumn: 'ts', yColumn: 'px', keyFilter: 'b', depth: 100 });
+    store.applyDelta(
+      delta({
+        upserts: [row(0, 'a', { ts: 1, px: 10 }), row(1, 'b', { ts: 1, px: 20 })],
+        totalRows: 2,
+      })
+    );
+    run();
+
+    a.dispose(); // evict just feed 'a'
+    store.applyDelta(
+      delta({
+        patches: [row(0, 'a', { ts: 2, px: 11 }), row(1, 'b', { ts: 2, px: 21 })],
+        totalRows: 2,
+      })
+    );
+    run();
+
+    expect(a.buffer.renderData()).toEqual([{ x: 1, y: 10 }]); // 'a' frozen after its dispose
+    expect(b.buffer.renderData()).toEqual([
+      { x: 1, y: 20 },
+      { x: 2, y: 21 },
+    ]); // 'b' still pumping
   });
 });
 
@@ -280,7 +324,7 @@ describe('PanelStore.setKeepAlive', () => {
     try {
       const { raf } = fakeRaf();
       const store = new PanelStore(raf);
-      const buf = store.series({
+      const { buffer: buf } = store.series({
         xColumn: 'ts',
         yColumn: 'px',
         keyFilter: 'a',

@@ -103,10 +103,10 @@ export function parseChartViewState(raw: unknown): ChartViewState {
 
 export interface SolisChartProps {
   /**
-   * The per-panel row model this chart binds its series to. SolisChart takes ownership of the store's
-   * listener lifecycle: it disposes the store on unmount (the only teardown `PanelStore.series()`
-   * offers — there is no per-feed unsubscribe). Pass a **dedicated** store and do not register your
-   * own `onChange` on it (it would be cleared on unmount); the caller still owns the connection
+   * The per-panel row model this chart binds its series to. SolisChart manages the store's feed
+   * lifecycle: the seriesKey fan-out evicts individual feeds via the per-feed handle, and the chart
+   * disposes the whole store on unmount. Pass a **dedicated** store and do not register your own
+   * `onChange` on it (it would be cleared on unmount); the caller still owns the connection
    * subscription that feeds the store its deltas.
    */
   store: PanelStore;
@@ -275,12 +275,12 @@ export function SolisChart({
       c.setOption(baseOption);
       const width = el.clientWidth;
       if (controller !== null) {
-        // Width first so feeds created by reconcile size correctly. Re-register the already-known
-        // instances (a no-op on first build; restores series on a theme re-init), then instantiate +
-        // register any new keys from the rows present.
+        // Width first so feeds created by reconcile size correctly. Reconcile the live set (add new
+        // keys / evict departed ones in the data plane) THEN register the resulting live instances on
+        // this fresh chart — so a theme re-init also drops any series evicted while it ran.
         controller.setWindow(width);
+        controller.reconcile();
         registerSeries(c, controller.instances());
-        registerSeries(c, controller.reconcile());
       } else {
         // Seed the first paint from rows already buffered when the static feeds were created.
         for (const feed of feeds) {
@@ -336,14 +336,17 @@ export function SolisChart({
     });
 
     // Each post-flush store notify (already rAF-coalesced) requests one chart flush. For a seriesKey
-    // view, reconcile runs even while hidden (it creates the per-key feeds so late keys keep
-    // accumulating); only series registration + the paint are gated on visibility.
+    // view, reconcile runs even while hidden — it creates the per-key feeds (so late keys keep
+    // accumulating) AND evicts/disposes the feeds of keys whose row left the window (the data-plane
+    // leak fix); only registering the freshly-added series + the paint are gated on visibility. The
+    // ECharts series of an evicted key lingers (frozen, off the flush) until the next theme re-init
+    // re-registers only the live set — full per-eviction ECharts removal is a follow-up (issue #22).
     const offData = store.onChange(() => {
       const visible = isVisible();
       if (controller !== null && chart !== null) {
-        const fresh = controller.reconcile();
+        const { added } = controller.reconcile();
         if (visible) {
-          registerSeries(chart, fresh);
+          registerSeries(chart, added);
         }
       }
       if (visible) {
