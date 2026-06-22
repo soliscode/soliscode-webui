@@ -14,20 +14,20 @@ import { createRoot } from 'react-dom/client';
 import type { ViewModel } from './interpreter.js';
 import type { PanelHost } from './panel-host.js';
 
-/** Rows (keys) a chart subscribes to when it can't bound them from `seriesCap`. */
-const DEFAULT_CHART_ROW_WINDOW = 64;
+/** Per-key series cap when a `seriesKey` view doesn't set one (the T10 fan-out bound). */
+const DEFAULT_SERIES_CAP = 64;
 /** Default conflation cadence for a chart subscription (charts.md T7). */
 const DEFAULT_CHART_CADENCE_MS = 100;
 
 /**
- * The SUBSCRIBE spec for a chart view (pure). The viewport bounds the number of source rows (keys), not
- * the rendered point history; `seriesCap` sizes it when the view splits one table into per-key series.
+ * The SUBSCRIBE spec for a chart view (pure). The viewport bounds source rows, not the point history —
+ * the chart accumulates that client-side in its SeriesBuffers. A chart with no `seriesKey` plots a
+ * single source row's column(s) over time, so it windows ONE row: `update`-mode points then render in
+ * chronological (x-monotonic) order, a clean line. A `seriesKey` view fans one row per key into its own
+ * series (T10, issue #22), so it windows `seriesCap` rows.
  */
 export function buildChartSubscribeSpec(tableRef: string, config: ChartViewConfig): SubscribeSpec {
-  const rows =
-    config.seriesKey !== undefined
-      ? (config.seriesCap ?? DEFAULT_CHART_ROW_WINDOW)
-      : DEFAULT_CHART_ROW_WINDOW;
+  const rows = config.seriesKey !== undefined ? (config.seriesCap ?? DEFAULT_SERIES_CAP) : 1;
   return {
     tableRef,
     first: 0,

@@ -88,6 +88,20 @@
           "hierarchy": { "parentKey": "parent" }
         }
       }
+    },
+    {
+      "id": "panel.price-chart",
+      "title": "Price Chart",
+      "view": {
+        "type": "chart",
+        "table": "prices",
+        "config": {
+          "chartType": "line",
+          "xAxis": { "column": "lastUpdate", "type": "time" },
+          "series": [{ "id": "s.price", "name": "Price", "column": "price" }],
+          "historyDepth": 500
+        }
+      }
     }
   ],
   "menus": [
@@ -97,7 +111,8 @@
       "items": [
         { "type": "open-panel", "panel": "panel.prices" },
         { "type": "open-panel", "panel": "panel.order" },
-        { "type": "open-panel", "panel": "panel.tree" }
+        { "type": "open-panel", "panel": "panel.tree" },
+        { "type": "open-panel", "panel": "panel.price-chart" }
       ]
     }
   ]
