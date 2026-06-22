@@ -81,6 +81,11 @@
       <artifactId>webui-workspace</artifactId>
       <version>0.1.0-SNAPSHOT</version>
     </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-observability</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
 
     <!-- Embedded server + Jakarta WebSocket (assembly rule: only *-app modules use starters). -->
     <dependency>
@@ -90,6 +95,16 @@
     <dependency>
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-websocket</artifactId>
+    </dependency>
+    <!-- Observability surface (doc 10): actuator health probes + a Prometheus scrape registry on
+         the internal-network management port. Assembly-only (the *-app rule). -->
+    <dependency>
+      <groupId>org.springframework.boot</groupId>
+      <artifactId>spring-boot-starter-actuator</artifactId>
+    </dependency>
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-registry-prometheus</artifactId>
     </dependency>
     <!-- OIDC access-token validation (M2 task 9): JWT signature (JWKS) + iss/exp/claims. Nimbus
          directly, not the resource-server starter — auth rides the SWP HELLO frame, not an HTTP

@@ -60,14 +60,16 @@ public final class SessionManager {
     private final long bufferBytes;
     private final ResourceAuthorizer authorizer;
     private final SessionLimits limits;
+    private final SwpFrameMetrics frameMetrics;
 
     public SessionManager(final Environment env, final ResourceAuthorizer resourceAuthorizer,
-            final SessionLimits sessionLimits) {
+            final SessionLimits sessionLimits, final SwpFrameMetrics swpFrameMetrics) {
         this.retentionMs = env.getProperty("webui.session.retention-ms", Long.class, 30_000L);
         this.bufferFrames = env.getProperty("webui.session.resume-buffer-frames", Integer.class, 2048);
         this.bufferBytes = env.getProperty("webui.session.resume-buffer-bytes", Long.class, 8L << 20);
         this.authorizer = resourceAuthorizer;
         this.limits = sessionLimits;
+        this.frameMetrics = swpFrameMetrics;
     }
 
     @PostConstruct
@@ -95,7 +97,7 @@ public final class SessionManager {
         // Unguessable resume token (a guessable one would let any client claim the session).
         final String token = "r-" + UUID.randomUUID();
         final ResumableSession session = new ResumableSession(sessionId, token, principal, authorizer,
-                limits, backend, bufferFrames, bufferBytes);
+                limits, backend, bufferFrames, bufferBytes, frameMetrics);
         byToken.put(token, session);
         session.bind(socket);
         log.info("SWP session created: session={}", sessionId);
@@ -161,6 +163,31 @@ public final class SessionManager {
     /** The currently-registered sessions (the notification fan-out resolves audiences over these). */
     Collection<ResumableSession> liveSessions() {
         return byToken.values();
+    }
+
+    // ── Observability gauges (doc 10 §UI server; sampled read-only by SwpServerMetrics on scrape) ──
+
+    /** Active sessions, including detached-but-retained ones inside the resume window (SLO C1). */
+    int activeSessionCount() {
+        return byToken.size();
+    }
+
+    /** Active subscriptions summed across all sessions (SLO C3). */
+    long activeSubscriptionCount() {
+        long total = 0;
+        for (final ResumableSession session : byToken.values()) {
+            total += session.subscriptionCount();
+        }
+        return total;
+    }
+
+    /** Total windowed rows across all subscriptions (SLO C3). */
+    long windowedRowCount() {
+        long total = 0;
+        for (final ResumableSession session : byToken.values()) {
+            total += session.windowedRowCount();
+        }
+        return total;
     }
 
     /** Register a listener invoked with a session id when that session is unregistered. */
