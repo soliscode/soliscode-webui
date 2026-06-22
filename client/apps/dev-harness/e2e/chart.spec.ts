@@ -101,13 +101,17 @@ test('pauses painting while its panel is hidden and catches up on re-show', asyn
 
   // Open the prices grid as a second tab in the same group → the chart's panel hides (stays mounted).
   await page.locator('[data-panel="panel.prices"]').first().click();
-  await expect(page.locator('.sc-grid').first()).toBeVisible({ timeout: 10_000 });
+  const gridBody = page.locator('.sc-grid-body').first();
+  await expect(gridBody).toBeVisible({ timeout: 10_000 });
   await expect.poll(() => chart.isVisible()).toBe(false);
 
-  // While hidden the paint counter freezes, even as deltas keep streaming into the buffers.
+  // While hidden the chart's paint counter freezes — even though deltas keep flowing (the now-visible
+  // grid keeps updating over the same window), proving the freeze is the gate, not a stalled feed.
   const whileHidden = await paints();
+  const gridBefore = await gridBody.textContent();
   await page.waitForTimeout(3000);
   expect(await paints()).toBe(whileHidden);
+  await expect.poll(() => gridBody.textContent()).not.toBe(gridBefore);
 
   // Re-activate the chart panel → it catches up and resumes painting (no remount: same element).
   await page.locator('[data-panel="panel.price-chart"]').first().click();
