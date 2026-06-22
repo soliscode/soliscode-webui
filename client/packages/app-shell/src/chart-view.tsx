@@ -1,0 +1,87 @@
+/**
+ * Mounts a `chart` panel: opens a subscription through the {@link ConnectionClient}, feeds its decoded
+ * deltas into a {@link PanelStore}, and renders the React {@link SolisChart} over that store (ECharts
+ * lives on the data plane, off React's render path — doc 05). Mirrors {@link mountFormView}'s React-root
+ * ownership; returns a disposer the layout runs when the panel closes.
+ *
+ * The chart accumulates per-point history client-side in its SeriesBuffers, so the subscription windows
+ * the table's *keys* (rows), not the point history — a bounded viewport regardless of `historyDepth`.
+ */
+import { SolisChart, type ChartThemeSource, type ChartViewConfig } from '@soliscode/components';
+import { PanelStore, type ConnectionClient, type SubscribeSpec } from '@soliscode/connection';
+import { createRoot } from 'react-dom/client';
+
+import type { ViewModel } from './interpreter.js';
+import type { PanelHost } from './panel-host.js';
+
+/** Rows (keys) a chart subscribes to when it can't bound them from `seriesCap`. */
+const DEFAULT_CHART_ROW_WINDOW = 64;
+/** Default conflation cadence for a chart subscription (charts.md T7). */
+const DEFAULT_CHART_CADENCE_MS = 100;
+
+/**
+ * The SUBSCRIBE spec for a chart view (pure). The viewport bounds the number of source rows (keys), not
+ * the rendered point history; `seriesCap` sizes it when the view splits one table into per-key series.
+ */
+export function buildChartSubscribeSpec(tableRef: string, config: ChartViewConfig): SubscribeSpec {
+  const rows =
+    config.seriesKey !== undefined
+      ? (config.seriesCap ?? DEFAULT_CHART_ROW_WINDOW)
+      : DEFAULT_CHART_ROW_WINDOW;
+  return {
+    tableRef,
+    first: 0,
+    last: Math.max(0, rows - 1),
+    cadenceMs: config.updateCadenceMs ?? DEFAULT_CHART_CADENCE_MS,
+  };
+}
+
+/**
+ * Mounts a chart view into `container` and returns a disposer. A view missing its chart config or bound
+ * table renders a placeholder (never throws into the dock tree). A terminal subscription reject replaces
+ * the chart with its reason, mirroring the table view.
+ */
+export function mountChartView(
+  container: HTMLElement,
+  view: ViewModel,
+  connection: ConnectionClient,
+  theme: ChartThemeSource,
+  host?: PanelHost
+): () => void {
+  const config = view.chartConfig;
+  if (config === undefined || view.table === undefined) {
+    container.textContent = `Chart view "${view.title}" is missing its chart configuration or a bound table.`;
+    return () => {};
+  }
+  const tableRef = view.table;
+  const store = new PanelStore();
+  const channel = connection.subscribe(buildChartSubscribeSpec(tableRef, config));
+  const offDelta = channel.onDelta((delta) => {
+    store.applyDelta(delta);
+  });
+  const root = createRoot(container);
+  const offReject = channel.onReject((rejection) => {
+    // A chart has no SUBSCRIBE_UPDATE inputs (no user filter/sort), so any reject is terminal here.
+    // Re-render through the same React root rather than overwriting React-owned DOM with textContent.
+    if (rejection.terminal) {
+      root.render(
+        <div className="sc-chart-error" role="alert">
+          {`Subscription to "${tableRef}" rejected: ${rejection.message} (code ${String(rejection.code)}).`}
+        </div>
+      );
+    }
+  });
+  root.render(<SolisChart store={store} config={config} theme={theme} host={host} />);
+  return () => {
+    offDelta();
+    offReject();
+    channel.unsubscribe();
+    // The store's teardown rides on SolisChart's unmount (it owns the store's feed lifecycle and calls
+    // store.dispose()); defer the unmount so we never tear down synchronously inside a React
+    // render/commit (Dockview may dispose a panel mid-cycle). A terminal reject already replaced the
+    // chart with an error element, so its unmount disposed the store earlier — dispose() is idempotent.
+    queueMicrotask(() => {
+      root.unmount();
+    });
+  };
+}

@@ -17,3 +17,4 @@ export {
 } from './interpreter.js';
 export { AppShell, type AppShellProps } from './app-shell.js';
 export { mountTableView } from './table-view.js';
+export { mountChartView, buildChartSubscribeSpec } from './chart-view.js';
