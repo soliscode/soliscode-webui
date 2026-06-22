@@ -38,10 +38,14 @@ held in a ref; React renders only the container div and chart chrome (legend tog
 strip). Tree-shaken ECharts imports (`echarts/core` + used charts/components only) keep bundle
 size bounded.
 
-**Series binding.** On mount the wrapper reads `config.series`, requests a `SeriesBuffer` per
-series from the PanelStore (`store.series({column, keyFilter, depth: historyDepth})`), and builds
+**Series binding.** On mount the wrapper reads `config.series`, requests a buffer + per-feed `dispose`
+per series from the PanelStore (`store.series({column, keyFilter, depth: historyDepth})`), and builds
 the base option via the chart-type builder: axes, series skeletons, `animation:false` on all
-streaming series, tooltips/dataZoom per config.
+streaming series, tooltips/dataZoom per config. For a `seriesKey` fan-out the wrapper's controller
+**evicts** a value's feeds (via that `dispose`) when its representative row leaves the window — bounding
+the live series for a churning key set; the value re-binds to the next carrier if one remains (history
+resets). The evicted value's ECharts series lingers (frozen, off the flush) until the next theme
+re-init re-registers only the live set — full per-eviction ECharts series removal is a follow-up (#22).
 
 **Volume sub-chart (candlestick).** A candlestick series with a `volume` column renders a paired
 volume bar in a second grid below the candles (features/charts.md T9). `buildChartOption` switches to a

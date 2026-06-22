@@ -48,6 +48,7 @@ export {
   type SeriesFeed,
   type SeriesInstance,
   type SeriesKeyController,
+  type SeriesReconcileResult,
   type ChartTarget,
   type ChartDatum,
   type FlushScheduler,

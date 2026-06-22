@@ -16,7 +16,7 @@ const DEFAULT_SERIES_CAP = 64;
 /** One ECharts data item: `[x, y]` (line/area/bar) or `[x, open, close, low, high]` (candlestick). */
 export type ChartDatum = number[];
 
-/** A chart series' data source: dirty tracking, the render array, and width-driven re-windowing. */
+/** A chart series' data source: dirty tracking, the render array, width-driven re-windowing, teardown. */
 export interface SeriesFeed {
   readonly id: string;
   /** True since the last {@link renderData} if the underlying buffer(s) changed or the window moved. */
@@ -25,13 +25,16 @@ export interface SeriesFeed {
   renderData(): ChartDatum[];
   /** Feed the panel pixel width to the buffer's downsample budget (charts.md resize handling). */
   setWindow(widthPx: number): void;
+  /** Stop this feed's store subscription(s) so it (and its buffer) can be evicted — issue #22. */
+  dispose(): void;
 }
 
 /** A single-column (x, y) series backed by one {@link SeriesBuffer}. */
 class XyFeed implements SeriesFeed {
   constructor(
     readonly id: string,
-    private readonly buffer: SeriesBuffer
+    private readonly buffer: SeriesBuffer,
+    private readonly off: () => void
   ) {}
 
   get dirty(): boolean {
@@ -44,6 +47,10 @@ class XyFeed implements SeriesFeed {
 
   setWindow(widthPx: number): void {
     this.buffer.setWindow(widthPx);
+  }
+
+  dispose(): void {
+    this.off();
   }
 }
 
@@ -70,11 +77,16 @@ class OhlcFeed implements SeriesFeed {
     private readonly open: SeriesBuffer,
     private readonly high: SeriesBuffer,
     private readonly low: SeriesBuffer,
-    private readonly close: SeriesBuffer
+    private readonly close: SeriesBuffer,
+    private readonly off: () => void
   ) {}
 
   get dirty(): boolean {
     return this.open.dirty || this.high.dirty || this.low.dirty || this.close.dirty;
+  }
+
+  dispose(): void {
+    this.off();
   }
 
   renderData(): ChartDatum[] {
@@ -132,7 +144,7 @@ function makeFeed(
     if (ohlc === undefined) {
       return null;
     }
-    const bind = (column: string): SeriesBuffer =>
+    const bind = (column: string): { buffer: SeriesBuffer; dispose: () => void } =>
       store.series({
         xColumn: spec.x,
         yColumn: column,
@@ -140,22 +152,29 @@ function makeFeed(
         depth: spec.depth,
         keyFilter: spec.keyFilter,
       });
-    return new OhlcFeed(id, bind(ohlc.open), bind(ohlc.high), bind(ohlc.low), bind(ohlc.close));
+    const open = bind(ohlc.open);
+    const high = bind(ohlc.high);
+    const low = bind(ohlc.low);
+    const close = bind(ohlc.close);
+    return new OhlcFeed(id, open.buffer, high.buffer, low.buffer, close.buffer, () => {
+      open.dispose();
+      high.dispose();
+      low.dispose();
+      close.dispose();
+    });
   }
   if (template.column === undefined) {
     return null;
   }
-  return new XyFeed(
-    id,
-    store.series({
-      xColumn: spec.x,
-      yColumn: template.column,
-      mode,
-      depth: spec.depth,
-      maxPoints: spec.maxPoints,
-      keyFilter: spec.keyFilter,
-    })
-  );
+  const xy = store.series({
+    xColumn: spec.x,
+    yColumn: template.column,
+    mode,
+    depth: spec.depth,
+    maxPoints: spec.maxPoints,
+    keyFilter: spec.keyFilter,
+  });
+  return new XyFeed(id, xy.buffer, xy.dispose);
 }
 
 /**
@@ -180,17 +199,13 @@ export function createSeriesFeeds(store: PanelStore, config: ChartViewConfig): S
       feeds.push(feed);
     }
     if (config.chartType === 'candlestick' && template.volume !== undefined) {
-      feeds.push(
-        new XyFeed(
-          volumeSeriesId(template.id),
-          store.series({
-            xColumn: spec.x,
-            yColumn: template.volume,
-            mode: 'update',
-            depth: spec.depth,
-          })
-        )
-      );
+      const vol = store.series({
+        xColumn: spec.x,
+        yColumn: template.volume,
+        mode: 'update',
+        depth: spec.depth,
+      });
+      feeds.push(new XyFeed(volumeSeriesId(template.id), vol.buffer, vol.dispose));
     }
   }
   return feeds;
@@ -203,26 +218,40 @@ export interface SeriesInstance {
   template: ChartSeries;
 }
 
+/** What a {@link SeriesKeyController.reconcile} changed: new instances to register + evicted series ids. */
+export interface SeriesReconcileResult {
+  added: SeriesInstance[];
+  evicted: string[];
+}
+
+/** The live series for one distinct key value: the row it's bound to + its instance ids and feeds. */
+interface LiveValue {
+  repKey: string;
+  ids: string[];
+  feeds: SeriesFeed[];
+}
+
 /**
- * The `seriesKey` fan-out (charts.md T10): instantiate one series per distinct value of the `seriesKey`
- * column across the windowed rows, capped at `seriesCap`. Each x/y series binds in **append** mode with
- * `keyFilter` = the representative row's key, so it accumulates a per-key time series that the buffer
- * LTTB-downsamples (candlestick templates stay `update`-mode). The feed array grows as new values
- * appear and is consumed live by the flush scheduler.
+ * The `seriesKey` fan-out (charts.md T10): one series per distinct value of the `seriesKey` column
+ * across the windowed rows, capped at `seriesCap`. Each x/y series binds in **append** mode with
+ * `keyFilter` = the value's **representative row** key, so it accumulates a per-key time series the
+ * buffer LTTB-downsamples (candlestick templates stay `update`-mode). The feed array is consumed live
+ * by the flush scheduler.
  *
- * Constraints (v1): `seriesKey` should be the table's key column (then value == row key, one series per
- * key — the documented case). For a non-key column, the FIRST row carrying each value is the
- * representative (its track is plotted; true group-by aggregation is a follow-up). The cap bounds
- * lifetime-distinct values with **no eviction**: safe for a stable bounded-cardinality key column;
- * a churning non-key column would need a per-feed unsubscribe on `PanelStore.series` (data-layer
- * follow-up, issue #22).
+ * `reconcile()` syncs the live set to the current windowed rows: new values are added (up to the live
+ * cap), and a value is **evicted** — its feeds `dispose()`d (per-feed unsubscribe) and dropped from the
+ * feed/instance arrays — when its representative row leaves the window (a delete). This bounds the live
+ * series for a churning key set (issue #22). For a key column (the documented case) value == row key,
+ * so eviction is exact: a key's deletion drops exactly its series. For a non-key column the FIRST row
+ * carrying each value is the representative; if it leaves while other rows still carry the value, the
+ * series is dropped (a known v1 limitation — true group-by is a follow-up).
  */
 export interface SeriesKeyController {
-  /** Feeds for the flush scheduler — a stable array reference that grows as keys appear. */
+  /** Feeds for the flush scheduler — a stable array reference that grows/shrinks as keys come and go. */
   readonly feeds: SeriesFeed[];
-  /** Instantiate feeds for any new windowed key values (≤ cap); returns the new instances to register. */
-  reconcile(): SeriesInstance[];
-  /** Every instance so far — to re-register ECharts series on a fresh chart after a theme re-init. */
+  /** Sync the live series to the current windowed rows; returns the added instances + evicted ids. */
+  reconcile(): SeriesReconcileResult;
+  /** The current live instances — to (re-)register ECharts series on a fresh chart after a theme re-init. */
   instances(): readonly SeriesInstance[];
   /** Feed the panel width to all feeds (and to feeds created by later reconciles). */
   setWindow(widthPx: number): void;
@@ -242,21 +271,57 @@ export function createSeriesKeyController(
   const multiTemplate = config.series.length > 1;
   const feeds: SeriesFeed[] = [];
   const instanceList: SeriesInstance[] = [];
-  const seen = new Set<string>();
+  const live = new Map<string, LiveValue>();
   let width = 0;
 
-  const reconcile = (): SeriesInstance[] => {
-    const fresh: SeriesInstance[] = [];
-    for (const row of store.rows()) {
-      if (seen.size >= cap) {
+  const evict = (value: string, entry: LiveValue): void => {
+    for (const feed of entry.feeds) {
+      feed.dispose();
+      const fi = feeds.indexOf(feed);
+      if (fi >= 0) {
+        feeds.splice(fi, 1);
+      }
+    }
+    for (const id of entry.ids) {
+      const ii = instanceList.findIndex((instance) => instance.id === id);
+      if (ii >= 0) {
+        instanceList.splice(ii, 1);
+      }
+    }
+    live.delete(value);
+  };
+
+  const reconcile = (): SeriesReconcileResult => {
+    const rows = store.rows();
+    const rowKeys = new Set(rows.map((r) => r.key));
+
+    // Evict values whose representative row left the window (collect first, then delete — don't mutate
+    // the map mid-iteration).
+    const evicted: string[] = [];
+    const stale: [string, LiveValue][] = [];
+    for (const [value, entry] of live) {
+      if (!rowKeys.has(entry.repKey)) {
+        stale.push([value, entry]);
+      }
+    }
+    for (const [value, entry] of stale) {
+      evicted.push(...entry.ids);
+      evict(value, entry);
+    }
+
+    // Add new distinct values up to the LIVE cap (so eviction above frees capacity for new ones).
+    const added: SeriesInstance[] = [];
+    for (const row of rows) {
+      if (live.size >= cap) {
         break;
       }
       const raw = row.fields[keyColumn];
       const value = raw === undefined ? row.key : String(raw);
-      if (seen.has(value)) {
+      if (live.has(value)) {
         continue;
       }
-      seen.add(value);
+      const ids: string[] = [];
+      const valueFeeds: SeriesFeed[] = [];
       for (const template of config.series) {
         // One ECharts series per (template, value). With a single template the id/name are the bare
         // value; with several, the template disambiguates them.
@@ -276,10 +341,15 @@ export function createSeriesKeyController(
         feeds.push(feed);
         const instance: SeriesInstance = { id, name, template };
         instanceList.push(instance);
-        fresh.push(instance);
+        added.push(instance);
+        ids.push(id);
+        valueFeeds.push(feed);
+      }
+      if (valueFeeds.length > 0) {
+        live.set(value, { repKey: row.key, ids, feeds: valueFeeds });
       }
     }
-    return fresh;
+    return { added, evicted };
   };
 
   return {

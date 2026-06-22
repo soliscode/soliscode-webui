@@ -19,7 +19,7 @@ class PanelStore {
   rowAt(viewIndex: number): Row | undefined;          // server-sorted position
   subscribe(listener: (change: ChangeSet) => void): Unsubscribe;  // post-flush, per frame
   bindViewport(binding: ViewportBinding): Unsubscribe; // imperative renderers (grid)
-  series(binding: SeriesBinding): SeriesBuffer;        // charts
+  series(binding: SeriesBinding): { buffer: SeriesBuffer; dispose: Unsubscribe }; // charts; per-feed teardown
   status(): SubStatus;                                 // LIVE | STALE{ageMs} | GAP_RECOVERING | ERROR
   dispose(): void;
 }
@@ -100,7 +100,8 @@ and feed the notification store on reject/timeout.
 queries, capped by history depth from view config. When `length > panelWidthBudget` (≈ 2× pixel
 width), LTTB downsampling produces a render array; raw retention is separate from render output
 so zoom can re-downsample from raw. The chart wrapper consumes `SeriesBuffer.renderData()` at
-flush time (see [charts](charts.md)).
+flush time (see [charts](charts.md)). `series()` returns the buffer plus a per-feed `dispose` so a
+`seriesKey` fan-out can evict one series' feed without tearing down the whole store (issue #22).
 
 ## Interactions
 

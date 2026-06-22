@@ -130,7 +130,7 @@ describe('createSeriesKeyController', () => {
         totalRows: 2,
       })
     );
-    const fresh = controller.reconcile();
+    const fresh = controller.reconcile().added;
     // One instance per distinct value; id/name are the bare value for a single template.
     expect(fresh.map((i) => i.id)).toEqual(['AAA', 'BBB']);
     expect(fresh.map((i) => i.name)).toEqual(['AAA', 'BBB']);
@@ -175,13 +175,13 @@ describe('createSeriesKeyController', () => {
     store.applyDelta(
       delta({ upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 1, price: 10 })], totalRows: 1 })
     );
-    expect(controller.reconcile().map((i) => i.id)).toEqual(['AAA']);
-    expect(controller.reconcile()).toEqual([]); // nothing new
+    expect(controller.reconcile().added.map((i) => i.id)).toEqual(['AAA']);
+    expect(controller.reconcile().added).toEqual([]); // nothing new
 
     store.applyDelta(
       delta({ upserts: [row(1, 'BBB', { symbol: 'BBB', ts: 1, price: 20 })], totalRows: 2 })
     );
-    expect(controller.reconcile().map((i) => i.id)).toEqual(['BBB']); // only the new value
+    expect(controller.reconcile().added.map((i) => i.id)).toEqual(['BBB']); // only the new value
     expect(controller.instances().map((i) => i.id)).toEqual(['AAA', 'BBB']);
   });
 
@@ -198,7 +198,7 @@ describe('createSeriesKeyController', () => {
         totalRows: 3,
       })
     );
-    expect(controller.reconcile().map((i) => i.id)).toEqual(['A', 'B']); // C dropped (over cap)
+    expect(controller.reconcile().added.map((i) => i.id)).toEqual(['A', 'B']); // C dropped (over cap)
     expect(controller.instances()).toHaveLength(2);
   });
 
@@ -216,7 +216,7 @@ describe('createSeriesKeyController', () => {
     store.applyDelta(
       delta({ upserts: [row(0, 'AAA', { symbol: 'AAA', bid: 1, ask: 2, ts: 1 })], totalRows: 1 })
     );
-    const fresh = controller.reconcile();
+    const fresh = controller.reconcile().added;
     expect(fresh.map((i) => i.id)).toEqual(['bid:AAA', 'ask:AAA']);
     expect(fresh.map((i) => i.name)).toEqual(['AAA bid', 'AAA Ask']);
   });
@@ -225,7 +225,7 @@ describe('createSeriesKeyController', () => {
     const store = new PanelStore(immediateRaf);
     const controller = createSeriesKeyController(store, lineConfig({ seriesKey: 'missing' }));
     store.applyDelta(delta({ upserts: [row(0, 'ROWKEY', { ts: 1, price: 10 })], totalRows: 1 }));
-    expect(controller.reconcile().map((i) => i.id)).toEqual(['ROWKEY']);
+    expect(controller.reconcile().added.map((i) => i.id)).toEqual(['ROWKEY']);
   });
 
   it('fans out candlestick series per key in update mode', () => {
@@ -269,6 +269,80 @@ describe('createSeriesKeyController', () => {
     controller.reconcile();
     expect(controller.feeds.map((f) => f.id)).toEqual(['AAA']); // no 'AAA::vol' — no orphan feed
   });
+
+  it('evicts (disposes) a value feed when its row leaves the window', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, lineConfig());
+    store.applyDelta(
+      delta({ upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 1, price: 10 })], totalRows: 1 })
+    );
+    controller.reconcile();
+    const aaaFeed = controller.feeds.find((f) => f.id === 'AAA');
+    expect(aaaFeed?.renderData()).toEqual([[1, 10]]);
+
+    // Delete AAA's row → reconcile evicts its value (representative key gone).
+    store.applyDelta(delta({ deletes: [{ index: 0, key: 'AAA' }], totalRows: 0 }));
+    const { added, evicted } = controller.reconcile();
+    expect(added).toEqual([]);
+    expect(evicted).toEqual(['AAA']);
+    expect(controller.feeds).toEqual([]);
+    expect(controller.instances()).toEqual([]);
+
+    // The evicted feed is unsubscribed: re-adding AAA + ticking it leaves the OLD feed frozen.
+    store.applyDelta(
+      delta({ upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 2, price: 99 })], totalRows: 1 })
+    );
+    controller.reconcile(); // creates a fresh AAA feed
+    store.applyDelta(
+      delta({ patches: [row(0, 'AAA', { symbol: 'AAA', ts: 3, price: 100 })], totalRows: 1 })
+    );
+    expect(aaaFeed?.renderData()).toEqual([[1, 10]]); // old feed stayed frozen (disposed)
+  });
+
+  it('frees a cap slot on eviction so a new value is admitted', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, lineConfig({ seriesCap: 1 }));
+    store.applyDelta(
+      delta({ upserts: [row(0, 'A', { symbol: 'A', ts: 1, price: 1 })], totalRows: 1 })
+    );
+    expect(controller.reconcile().added.map((i) => i.id)).toEqual(['A']);
+
+    // B can't be admitted while A holds the only slot.
+    store.applyDelta(
+      delta({ upserts: [row(1, 'B', { symbol: 'B', ts: 1, price: 2 })], totalRows: 2 })
+    );
+    expect(controller.reconcile().added).toEqual([]);
+
+    // Delete A → its slot frees → B is admitted on the next reconcile (lifetime cap, with eviction).
+    store.applyDelta(delta({ deletes: [{ index: 0, key: 'A' }], totalRows: 1 }));
+    const { added, evicted } = controller.reconcile();
+    expect(evicted).toEqual(['A']);
+    expect(added.map((i) => i.id)).toEqual(['B']);
+  });
+
+  it('re-binds a non-key value to the next carrier when its representative row leaves', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, lineConfig({ seriesKey: 'grp' }));
+    // Two rows share grp 'X'; the first (ord1) is the representative the series binds to.
+    store.applyDelta(
+      delta({
+        upserts: [
+          row(0, 'ord1', { grp: 'X', ts: 1, price: 1 }),
+          row(1, 'ord2', { grp: 'X', ts: 1, price: 2 }),
+        ],
+        totalRows: 2,
+      })
+    );
+    expect(controller.reconcile().added.map((i) => i.id)).toEqual(['X']); // one series for value X
+
+    // Delete the representative ord1 (ord2 still carries X): the old feed is evicted and the value
+    // re-binds to ord2 in the same reconcile (same series id; append history resets — v1 limitation).
+    store.applyDelta(delta({ deletes: [{ index: 0, key: 'ord1' }], totalRows: 1 }));
+    const { added, evicted } = controller.reconcile();
+    expect(evicted).toEqual(['X']);
+    expect(added.map((i) => i.id)).toEqual(['X']);
+    expect(controller.feeds.map((f) => f.id)).toEqual(['X']);
+  });
 });
 
 /** A SeriesFeed stub whose dirtiness and data are driven by the test. */
@@ -289,6 +363,9 @@ class StubFeed implements SeriesFeed {
   }
   setWindow(): void {
     this.dirtyFlag = true;
+  }
+  dispose(): void {
+    /* no-op stub */
   }
 }
 
