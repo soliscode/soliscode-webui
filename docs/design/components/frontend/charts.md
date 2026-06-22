@@ -25,7 +25,9 @@ interface ChartViewConfig {
   historyDepth: number;      // points retained per series
 }
 // View-state schema (Workspace): { zoom?: Range; visibleSeries: string[] }
-registerChartType(name: string, builder: ChartOptionBuilder): void;  // extension point
+// Extension point: a per-series builder (template + resolved instance id/name/colour → one series),
+// shared by the static path and the seriesKey fan-out.
+registerChartType(name: string, builder: ChartSeriesBuilder): void;
 ```
 
 ## Internal design

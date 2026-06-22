@@ -30,7 +30,14 @@ export {
   type ChartPanelHost,
   type ChartViewState,
 } from './solis-chart.js';
-export { buildChartOption, registerChartType, type ChartOptionBuilder } from './chart-options.js';
+export {
+  buildChartOption,
+  buildSeries,
+  registerChartType,
+  type ChartSeriesBuilder,
+  type ChartSeriesOption,
+  type SeriesInstanceRef,
+} from './chart-options.js';
 export {
   createSeriesFeeds,
   createFlushScheduler,
