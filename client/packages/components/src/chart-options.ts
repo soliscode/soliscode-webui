@@ -228,7 +228,8 @@ export function buildChartOption(config: ChartViewConfig): EChartsOption {
       ],
       dataZoom: [
         { type: 'inside', xAxisIndex: [0, 1] },
-        { type: 'slider', xAxisIndex: [0, 1] },
+        // Pin the slider to the very bottom so it clears the volume grid (ends ~88%) on short panels.
+        { type: 'slider', xAxisIndex: [0, 1], bottom: 8 },
       ],
       xAxis: [
         { type: xType, gridIndex: 0, axisLabel: { show: false }, axisTick: { show: false } },

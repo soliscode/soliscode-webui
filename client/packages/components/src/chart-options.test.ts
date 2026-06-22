@@ -180,7 +180,7 @@ describe('buildChartOption', () => {
     // Zoom + crosshair span both panes.
     expect(option.dataZoom).toEqual([
       { type: 'inside', xAxisIndex: [0, 1] },
-      { type: 'slider', xAxisIndex: [0, 1] },
+      { type: 'slider', xAxisIndex: [0, 1], bottom: 8 },
     ]);
     expect(option.axisPointer).toEqual({ link: [{ xAxisIndex: 'all' }] });
 
