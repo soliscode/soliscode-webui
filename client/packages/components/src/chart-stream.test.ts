@@ -3,6 +3,7 @@ import type { DecodedDelta, DecodedRow } from '@soliscode/connection';
 import { describe, expect, it } from 'vitest';
 
 import type { ChartViewConfig } from './chart-config.js';
+import { buildChartOption } from './chart-options.js';
 import {
   createFlushScheduler,
   createSeriesFeeds,
@@ -79,6 +80,28 @@ describe('createSeriesFeeds', () => {
       delta({ upserts: [row(0, 'k', { ts: 1, o: 10, h: 15, l: 8, c: 12 })], totalRows: 1 })
     );
     expect(feed?.renderData()).toEqual([[1, 10, 12, 8, 15]]);
+  });
+
+  it('pairs a volume bar feed for a candlestick template with a volume column', () => {
+    const store = new PanelStore(immediateRaf);
+    const config: ChartViewConfig = {
+      chartType: 'candlestick',
+      series: [{ id: 'bar', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' }],
+      xAxis: { column: 'ts', type: 'time' },
+      historyDepth: 100,
+    };
+    const feeds = createSeriesFeeds(store, config);
+    expect(feeds.map((f) => f.id)).toEqual(['bar', 'bar::vol']);
+
+    // The feed ids cover exactly the registered series ids (no orphan flush to an unknown id).
+    const seriesIds = (buildChartOption(config).series as { id: string }[]).map((s) => s.id);
+    expect(new Set(feeds.map((f) => f.id))).toEqual(new Set(seriesIds));
+
+    store.applyDelta(
+      delta({ upserts: [row(0, 'k', { ts: 1, o: 10, h: 15, l: 8, c: 12, vol: 99 })], totalRows: 1 })
+    );
+    const volumeFeed = feeds.find((f) => f.id === 'bar::vol');
+    expect(volumeFeed?.renderData()).toEqual([[1, 99]]);
   });
 });
 
@@ -224,6 +247,27 @@ describe('createSeriesKeyController', () => {
     const [feed] = controller.feeds;
     expect(feed?.id).toBe('AAA');
     expect(feed?.renderData()).toEqual([[1, 10, 12, 8, 15]]);
+  });
+
+  it('does not create volume feeds in the fan-out path (volume is static-only)', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(
+      store,
+      lineConfig({
+        chartType: 'candlestick',
+        series: [
+          { id: 'bar', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' },
+        ],
+      })
+    );
+    store.applyDelta(
+      delta({
+        upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 1, o: 1, h: 2, l: 0, c: 1, vol: 9 })],
+        totalRows: 1,
+      })
+    );
+    controller.reconcile();
+    expect(controller.feeds.map((f) => f.id)).toEqual(['AAA']); // no 'AAA::vol' — no orphan feed
   });
 });
 

@@ -122,6 +122,39 @@ export function buildSeries(
   return builder(template, instance);
 }
 
+/**
+ * The ECharts series id of a candlestick template's paired volume bar — the base series id with a
+ * reserved `::vol` suffix. Shared by the option builder and the data feed so the flush (merge-by-id)
+ * lands the volume data on the right series.
+ */
+export function volumeSeriesId(baseId: string): string {
+  return `${baseId}::vol`;
+}
+
+/**
+ * The paired volume bar for a candlestick template (T9 "volume sub-chart"), bound to the volume grid
+ * (xAxisIndex/yAxisIndex 1). Returns `null` when the template declares no `volume`. Axis indices live
+ * here (not in the per-type builder) so the candlestick series stays grid-agnostic for the single-grid
+ * and seriesKey paths.
+ */
+export function buildVolumeSeries(
+  template: ChartSeries,
+  instance: SeriesInstanceRef
+): ChartSeriesOption | null {
+  if (template.volume === undefined) {
+    return null;
+  }
+  return {
+    id: volumeSeriesId(instance.id),
+    name: `${instance.name} Vol`,
+    type: 'bar',
+    xAxisIndex: 1,
+    yAxisIndex: 1,
+    animation: false,
+    data: [],
+  };
+}
+
 /** The static series skeletons for a config: one per declared series (the non-`seriesKey` path). */
 function staticSeries(config: ChartViewConfig): ChartSeriesOption[] {
   const out: ChartSeriesOption[] = [];
@@ -130,6 +163,24 @@ function staticSeries(config: ChartViewConfig): ChartSeriesOption[] {
       id: template.id,
       name: template.name ?? template.id,
       color: template.color,
+    });
+    if (series !== null) {
+      out.push(series);
+    }
+  }
+  return out;
+}
+
+/** The paired volume bars for a candlestick config (one per template that declares `volume`). */
+function staticVolumeSeries(config: ChartViewConfig): ChartSeriesOption[] {
+  if (config.chartType !== 'candlestick') {
+    return [];
+  }
+  const out: ChartSeriesOption[] = [];
+  for (const template of config.series) {
+    const series = buildVolumeSeries(template, {
+      id: template.id,
+      name: template.name ?? template.id,
     });
     if (series !== null) {
       out.push(series);
@@ -152,18 +203,52 @@ function isSeriesKeyed(config: ChartViewConfig): boolean {
  */
 export function buildChartOption(config: ChartViewConfig): EChartsOption {
   const dynamic = isSeriesKeyed(config);
-  const series = dynamic ? [] : staticSeries(config);
+  // A time axis auto-scales to its data extent; a category axis derives its categories from the x
+  // values (`scale` is a value/log-axis option only, so it lives on the y axis).
+  const xType = config.xAxis.type === 'time' ? 'time' : 'category';
+  const primary = dynamic ? [] : staticSeries(config);
+  // Volume sub-chart (static candlestick only); the seriesKey path doesn't fan out volume (issue #22).
+  const volume = dynamic ? [] : staticVolumeSeries(config);
+  const series = [...primary, ...volume];
+  const legend: EChartsOption['legend'] = dynamic
+    ? { type: 'scroll' }
+    : { type: 'scroll', data: series.map((s) => String(s.name ?? s.id)) };
+
+  if (volume.length > 0) {
+    // Dual grid: candlestick on grid 0 (default axis indices), the volume bars on grid 1. A shared
+    // dataZoom and a linked axisPointer keep the two panes in lockstep (charts.md T9 sub-chart).
+    return {
+      animation: false,
+      legend,
+      tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
+      axisPointer: { link: [{ xAxisIndex: 'all' }] },
+      grid: [
+        { left: 50, right: 16, top: 30, height: '54%' },
+        { left: 50, right: 16, top: '72%', height: '16%' },
+      ],
+      dataZoom: [
+        { type: 'inside', xAxisIndex: [0, 1] },
+        { type: 'slider', xAxisIndex: [0, 1] },
+      ],
+      xAxis: [
+        { type: xType, gridIndex: 0, axisLabel: { show: false }, axisTick: { show: false } },
+        { type: xType, gridIndex: 1 },
+      ],
+      yAxis: [
+        { type: 'value', scale: true, gridIndex: 0 },
+        { type: 'value', gridIndex: 1, splitNumber: 2 },
+      ],
+      series,
+    };
+  }
+
   return {
     animation: false,
     grid: { left: 8, right: 8, top: 28, bottom: 28, containLabel: true },
-    legend: dynamic
-      ? { type: 'scroll' }
-      : { type: 'scroll', data: series.map((s) => String(s.name ?? s.id)) },
+    legend,
     tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
     dataZoom: [{ type: 'inside' }, { type: 'slider' }],
-    // A time axis auto-scales to its data extent; a category axis derives its categories from the x
-    // values (`scale` is a value/log-axis option only, so it lives on the y axis).
-    xAxis: { type: config.xAxis.type === 'time' ? 'time' : 'category' },
+    xAxis: { type: xType },
     yAxis: { type: 'value', scale: true },
     series,
   };

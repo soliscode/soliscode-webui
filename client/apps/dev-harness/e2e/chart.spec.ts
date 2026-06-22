@@ -53,3 +53,25 @@ test('opens a seriesKey fan-out chart that streams multiple series', async ({ pa
   const before = await snapshot();
   await expect.poll(snapshot, { timeout: 20_000 }).not.toBe(before);
 });
+
+// M6.22 candlestick volume: a candlestick view with a `volume` column renders a dual-pane chart
+// (candles on top, volume bars below). The harness uses synthetic OHLC (all = price) over the prices
+// table — enough to prove the dual-grid pipeline streams end to end (real OHLC source is a follow-up).
+test('opens a candlestick chart with a volume sub-pane that streams', async ({ page }) => {
+  test.setTimeout(45_000);
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+
+  await page.locator('[data-panel="panel.candle-chart"]').first().click();
+
+  const chart = page.locator('.sc-chart').first();
+  await expect(chart).toBeVisible({ timeout: 15_000 });
+  const canvas = chart.locator('canvas').first();
+  await expect(canvas).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.sc-chart-error')).toHaveCount(0);
+
+  const snapshot = (): Promise<string> =>
+    canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
+  const before = await snapshot();
+  await expect.poll(snapshot, { timeout: 20_000 }).not.toBe(before);
+});

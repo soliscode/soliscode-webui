@@ -4,7 +4,9 @@ import type { ChartViewConfig } from './chart-config.js';
 import {
   buildChartOption,
   buildSeries,
+  buildVolumeSeries,
   registerChartType,
+  volumeSeriesId,
   type ChartSeriesBuilder,
 } from './chart-options.js';
 
@@ -145,6 +147,56 @@ describe('buildChartOption', () => {
     expect(option.series).toEqual([]);
     expect(option.legend).toEqual({ type: 'scroll' }); // no `data` → ECharts auto-derives it
   });
+
+  it('keeps a single grid for a candlestick with no volume', () => {
+    const option = buildChartOption(
+      config({
+        chartType: 'candlestick',
+        series: [{ id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' } }],
+      })
+    );
+    expect(Array.isArray(option.grid)).toBe(false);
+    expect(option.xAxis).toEqual({ type: 'time' });
+    expect(option.series).toHaveLength(1);
+    expect(option).not.toHaveProperty('axisPointer');
+  });
+
+  it('builds a dual-grid layout with a paired volume bar for a candlestick with volume', () => {
+    const option = buildChartOption(
+      config({
+        chartType: 'candlestick',
+        series: [{ id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' }],
+      })
+    );
+
+    // Two grids / x-axes / y-axes; the volume pane is grid 1.
+    expect(option.grid).toHaveLength(2);
+    expect(option.xAxis).toHaveLength(2);
+    expect(option.yAxis).toHaveLength(2);
+    expect((option.xAxis as Record<string, unknown>[])[0]).toMatchObject({
+      gridIndex: 0,
+      axisLabel: { show: false },
+    });
+    // Zoom + crosshair span both panes.
+    expect(option.dataZoom).toEqual([
+      { type: 'inside', xAxisIndex: [0, 1] },
+      { type: 'slider', xAxisIndex: [0, 1] },
+    ]);
+    expect(option.axisPointer).toEqual({ link: [{ xAxisIndex: 'all' }] });
+
+    const s = series(option);
+    expect(s).toHaveLength(2);
+    expect(s[0]).toMatchObject({ id: 'c', type: 'candlestick' });
+    expect(s[0]).not.toHaveProperty('xAxisIndex'); // candlestick stays on the default (grid 0)
+    expect(s[1]).toMatchObject({
+      id: 'c::vol',
+      name: 'c Vol',
+      type: 'bar',
+      xAxisIndex: 1,
+      yAxisIndex: 1,
+    });
+    expect(option.legend).toMatchObject({ data: ['c', 'c Vol'] });
+  });
 });
 
 describe('buildSeries', () => {
@@ -177,5 +229,32 @@ describe('buildSeries', () => {
     expect(buildSeries('line', { id: 'x' }, { id: 'x', name: 'x' })).toBeNull();
     expect(buildSeries('bar', { id: 'x' }, { id: 'x', name: 'x' })).toBeNull();
     expect(buildSeries('candlestick', { id: 'x', column: 'v' }, { id: 'x', name: 'x' })).toBeNull();
+  });
+});
+
+describe('buildVolumeSeries', () => {
+  it('builds a volume bar on the volume pane with the ::vol id', () => {
+    expect(volumeSeriesId('c')).toBe('c::vol');
+    const s = buildVolumeSeries(
+      { id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' },
+      { id: 'c', name: 'Candle' }
+    );
+    expect(s).toMatchObject({
+      id: 'c::vol',
+      name: 'Candle Vol',
+      type: 'bar',
+      xAxisIndex: 1,
+      yAxisIndex: 1,
+      animation: false,
+    });
+  });
+
+  it('returns null when the template declares no volume', () => {
+    expect(
+      buildVolumeSeries(
+        { id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' } },
+        { id: 'c', name: 'c' }
+      )
+    ).toBeNull();
   });
 });
