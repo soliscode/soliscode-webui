@@ -67,9 +67,12 @@ hidden, instead of the default unmount-on-hide). The wrapper takes the panel hos
 while hidden**: it stops requesting flushes, so no `setOption` runs. The buffers keep accumulating in
 the meantime — the data-layer feeds pump on every store notify independently of the chart's paint (and
 for a `seriesKey` view, per-key feeds are still instantiated while hidden so late keys aren't missed).
-On re-show the chart re-measures, re-registers series, and flushes once to catch up. This is the
-**chart-side** paint gate; throttling the store/scheduler itself to a keep-alive cadence
-(data-layer.md's 1 Hz) is a separate data-layer concern not yet implemented in `PanelStore`.
+On re-show the chart re-measures, re-registers series, and flushes once to catch up. The wrapper also
+throttles the **store** to the 1 Hz keep-alive cadence while hidden (`PanelStore.setKeepAlive`,
+data-layer.md), so a hidden chart's deltas coalesce at ~1 Hz (an append series coarsens to ≈1 point/sec
+for the hidden span) instead of every frame; becoming visible flushes the store's pending batch at once
+so the catch-up paints current data. (The shared per-window `FrameScheduler` with cohort skipping
+remains a later step — issue #22.)
 
 **Downsampling handoff.** LTTB downsampling lives in the data layer's `SeriesBuffer`, not here:
 the buffer downsamples raw points to ≈ 2× the panel's pixel width and `renderData()` returns the

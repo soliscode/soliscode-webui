@@ -351,9 +351,15 @@ export function SolisChart({
       }
     });
 
-    // On re-show, catch up: re-measure (the panel may have resized while hidden), re-register all
-    // instances (including any created while hidden), mark feeds dirty, and paint once.
+    // Throttle the store to 1 Hz keep-alive while hidden, full rate while visible (data-layer.md).
+    store.setKeepAlive(!isVisible());
+
+    // On visibility change: (1) retune the store cadence — becoming visible flushes the store's pending
+    // batch synchronously, which re-enters the data handler above (now visible) so the buffers are
+    // current; then (2) on re-show catch up — re-measure (the panel may have resized while hidden),
+    // re-register all instances (including any created while hidden), and paint once.
     const offVisibility = visibility?.onChange((nowVisible) => {
+      store.setKeepAlive(!nowVisible);
       if (!nowVisible || chart === null) {
         return;
       }

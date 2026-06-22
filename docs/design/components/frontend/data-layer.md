@@ -77,7 +77,11 @@ animation frame it drains every visible panel's pending queue, applies deltas, t
 listeners/bindings. Degradation: it watches Long Animation Frames (and its own flush duration);
 over budget for N consecutive frames ⇒ it partitions panels into cohorts and flushes alternate
 cohorts per frame (cadence halves per D2, input latency preserved per L3), restoring when frames
-recover. Hidden panels (background tab, collapsed group) flush at 1 Hz keep-alive only.
+recover. Hidden panels (background tab, collapsed group) flush at 1 Hz keep-alive only — realized
+today per-store by `PanelStore.setKeepAlive` (the shared `FrameScheduler` + cohort skipping is a
+later step); the chart wrapper toggles it from its panel `visibility`. While keep-alive is on, deltas
+coalesce over the ~1 s window and the feed pumps the latest row state per flush, so an append-mode
+time series coarsens to ≈1 point/sec for the hidden span (latest-wins, consistent with conflation).
 
 **Subscription handle API.** `subscribe()` is the coarse path: one callback per flushed frame
 with the coalesced `ChangeSet`. `bindViewport()` is the grid's fine-grained path —

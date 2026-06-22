@@ -5,6 +5,29 @@ import { expect, test } from '@playwright/test';
 // one (the panel just activated) rather than `.first()`.
 const visibleChart = '.sc-chart:visible';
 
+// Keep-alive chart panels persist in the shared owner-scoped workspace. Close every open panel after
+// each test (and wait for the cleared layout to autosave) so these charts don't restore into — and
+// destabilize the autosave timing of — later specs in the suite.
+test.afterEach(async ({ page }) => {
+  const shell = page.locator('.sc-app-shell');
+  if ((await shell.count()) === 0) {
+    return;
+  }
+  const before = (await shell.getAttribute('data-workspace-saved-revision')) ?? '';
+  const closers = page.locator('.dv-default-tab-action');
+  let closedAny = false;
+  for (let open = await closers.count(); open > 0; open = await closers.count()) {
+    await closers.first().click();
+    closedAny = true;
+    await expect(closers).toHaveCount(open - 1);
+  }
+  if (closedAny) {
+    await expect(shell).not.toHaveAttribute('data-workspace-saved-revision', before, {
+      timeout: 5_000,
+    });
+  }
+});
+
 // M6.22 slice 5 acceptance: a `chart` view mounts SolisChart end to end (metadata → interpreter →
 // mountChartView → SolisChart → ECharts) and streams live from the conflated price feed. The chart
 // windows a single source row, so its update-mode points render as one clean x-monotonic line.
