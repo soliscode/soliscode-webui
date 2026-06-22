@@ -58,7 +58,18 @@ buffer it calls `setOption({series:[{id, data: buf.renderData()}]}, {lazyUpdate:
 notMerge:false})`. For long append-only series (historical backfill, dense scatter) it uses
 `appendData` instead, avoiding re-supplying the whole array. Animations stay disabled on
 streaming series; one `setOption` per frame per chart maximum — updates between frames coalesce
-in the buffer. Hidden panels stop flushing entirely (scheduler keep-alive only).
+in the buffer.
+
+**Visibility gating.** Chart panels open **keep-alive** (the layout opens them with Dockview
+`renderer: 'always'`, so they stay mounted — and subscribed, preserving zoom — when their tab/group is
+hidden, instead of the default unmount-on-hide). The wrapper takes the panel host's `visibility` handle
+(layout-manager.md; sourced from Dockview's per-panel `onDidVisibilityChange`) and **pauses painting
+while hidden**: it stops requesting flushes, so no `setOption` runs. The buffers keep accumulating in
+the meantime — the data-layer feeds pump on every store notify independently of the chart's paint (and
+for a `seriesKey` view, per-key feeds are still instantiated while hidden so late keys aren't missed).
+On re-show the chart re-measures, re-registers series, and flushes once to catch up. This is the
+**chart-side** paint gate; throttling the store/scheduler itself to a keep-alive cadence
+(data-layer.md's 1 Hz) is a separate data-layer concern not yet implemented in `PanelStore`.
 
 **Downsampling handoff.** LTTB downsampling lives in the data layer's `SeriesBuffer`, not here:
 the buffer downsamples raw points to ≈ 2× the panel's pixel width and `renderData()` returns the
@@ -77,8 +88,8 @@ zoom from view state — accepted cost, themes switch rarely.
 
 **Resize handling in Dockview.** A `ResizeObserver` on the container (Dockview panel resize,
 splitter drags, floating-group changes) calls `chart.resize()` coalesced to the next rAF; width
-changes also update the buffer's downsample budget. Panel visibility events from the panel host
-contract gate flushing.
+changes also update the buffer's downsample budget. Resize is skipped while the panel is hidden (a
+0-size pane), and the panel host's `visibility` gates flushing (see Visibility gating above).
 
 ## Interactions
 

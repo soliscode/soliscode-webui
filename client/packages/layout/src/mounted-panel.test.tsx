@@ -3,17 +3,29 @@ import type { IDockviewPanelProps } from 'dockview';
 import { describe, expect, it, vi } from 'vitest';
 
 import {
+  createPanelVisibility,
   MountedPanel,
   MountResolverContext,
   type MountedPanelParams,
   type MountResolver,
+  type PanelVisibility,
+  type VisibilitySource,
 } from './mounted-panel.js';
 
-// Minimal Dockview panel props — MountedPanel only reads `props.api.id`; its content identity rides in
-// serializable params while the live mount closure is resolved separately through context.
-function props(id: string, contentId: string): IDockviewPanelProps<MountedPanelParams> {
+// Minimal Dockview panel props — MountedPanel reads `props.api.id` plus the visibility slice. Content
+// identity rides in serializable params while the live mount closure is resolved separately via context.
+function props(
+  id: string,
+  contentId: string,
+  api: Partial<VisibilitySource> = {}
+): IDockviewPanelProps<MountedPanelParams> {
   return {
-    api: { id },
+    api: {
+      id,
+      isVisible: true,
+      onDidVisibilityChange: () => ({ dispose: () => undefined }),
+      ...api,
+    },
     params: { contentId },
   } as unknown as IDockviewPanelProps<MountedPanelParams>;
 }
@@ -57,5 +69,61 @@ describe('MountedPanel', () => {
     const content = container.querySelector('.sc-panel-content');
     expect(content).not.toBeNull();
     expect(content?.textContent).toBe('');
+  });
+
+  it('passes a live panel visibility to the mount that tracks the dockview api', () => {
+    let emit: ((event: { isVisible: boolean }) => void) | undefined;
+    let received: PanelVisibility | undefined;
+    const mount = vi.fn((_el: HTMLElement, visibility?: PanelVisibility) => {
+      received = visibility;
+      return () => undefined;
+    });
+    const resolver: MountResolver = () => mount;
+    withResolver(
+      resolver,
+      props('p1', 'view.x', {
+        isVisible: true,
+        onDidVisibilityChange: (cb) => {
+          emit = cb;
+          return { dispose: () => undefined };
+        },
+      })
+    );
+
+    expect(received?.visible).toBe(true);
+    emit?.({ isVisible: false });
+    expect(received?.visible).toBe(false);
+  });
+});
+
+describe('createPanelVisibility', () => {
+  it('tracks the dockview api visibility, fans out transitions, and unsubscribes', () => {
+    let emit: ((event: { isVisible: boolean }) => void) | undefined;
+    const subDispose = vi.fn();
+    const source: VisibilitySource = {
+      isVisible: true,
+      onDidVisibilityChange: (cb) => {
+        emit = cb;
+        return { dispose: subDispose };
+      },
+    };
+    const { visibility, dispose } = createPanelVisibility(source);
+    expect(visibility.visible).toBe(true);
+
+    const seen: boolean[] = [];
+    const off = visibility.onChange((v) => seen.push(v));
+    emit?.({ isVisible: false });
+    emit?.({ isVisible: false }); // no transition → no extra notify
+    emit?.({ isVisible: true });
+    expect(visibility.visible).toBe(true);
+    expect(seen).toEqual([false, true]);
+
+    off();
+    emit?.({ isVisible: false });
+    expect(seen).toEqual([false, true]); // unsubscribed listener no longer called
+    expect(visibility.visible).toBe(false); // flag still tracks
+
+    dispose();
+    expect(subDispose).toHaveBeenCalledTimes(1);
   });
 });

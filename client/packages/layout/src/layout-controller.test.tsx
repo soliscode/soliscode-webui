@@ -60,6 +60,18 @@ describe('LayoutController', () => {
     expect(controller.activePanelId()).toBe('a');
   });
 
+  it('opens a keep-alive panel (Dockview renderer: always) and mounts its content', async () => {
+    const controller = await mountHost();
+    const a = panelSpec('a');
+    a.spec.keepMounted = true; // stays mounted when hidden — chart keep-alive (charts.md)
+
+    expect(controller.openPanel(a.spec)).toBe(true);
+    await waitFor(() => {
+      expect(a.mount).toHaveBeenCalledTimes(1);
+    });
+    expect(controller.panelCount()).toBe(1);
+  });
+
   it('focuses (does not duplicate or remount) when re-opening an existing id', async () => {
     const controller = await mountHost();
     const a = panelSpec('a');

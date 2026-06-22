@@ -28,6 +28,7 @@ export {
   type SolisChartProps,
   type ChartThemeSource,
   type ChartPanelHost,
+  type ChartVisibility,
   type ChartViewState,
 } from './solis-chart.js';
 export {

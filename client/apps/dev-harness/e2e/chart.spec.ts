@@ -1,5 +1,10 @@
 import { expect, test } from '@playwright/test';
 
+// Chart panels open keep-alive (they stay mounted when hidden — charts.md visibility gating), so across
+// this shared-workspace suite several `.sc-chart` panels can be mounted at once. Target the *visible*
+// one (the panel just activated) rather than `.first()`.
+const visibleChart = '.sc-chart:visible';
+
 // M6.22 slice 5 acceptance: a `chart` view mounts SolisChart end to end (metadata → interpreter →
 // mountChartView → SolisChart → ECharts) and streams live from the conflated price feed. The chart
 // windows a single source row, so its update-mode points render as one clean x-monotonic line.
@@ -14,7 +19,7 @@ test('opens a streaming line chart from the menu', async ({ page }) => {
   await page.locator('[data-panel="panel.price-chart"]').first().click();
 
   // SolisChart mounts: its container + an ECharts canvas appear, with no error placeholder.
-  const chart = page.locator('.sc-chart').first();
+  const chart = page.locator(visibleChart);
   await expect(chart).toBeVisible({ timeout: 15_000 });
   const canvas = chart.locator('canvas').first();
   await expect(canvas).toBeVisible({ timeout: 15_000 });
@@ -41,13 +46,12 @@ test('opens a seriesKey fan-out chart that streams multiple series', async ({ pa
 
   await page.locator('[data-panel="panel.symbols-chart"]').first().click();
 
-  const chart = page.locator('.sc-chart').first();
+  const chart = page.locator(visibleChart);
   await expect(chart).toBeVisible({ timeout: 15_000 });
   const canvas = chart.locator('canvas').first();
   await expect(canvas).toBeVisible({ timeout: 15_000 });
   await expect(page.locator('.sc-chart-error')).toHaveCount(0);
 
-  // It streams: per-key series register and repaint as the windowed symbols tick.
   const snapshot = (): Promise<string> =>
     canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
   const before = await snapshot();
@@ -64,7 +68,7 @@ test('opens a candlestick chart with a volume sub-pane that streams', async ({ p
 
   await page.locator('[data-panel="panel.candle-chart"]').first().click();
 
-  const chart = page.locator('.sc-chart').first();
+  const chart = page.locator(visibleChart);
   await expect(chart).toBeVisible({ timeout: 15_000 });
   const canvas = chart.locator('canvas').first();
   await expect(canvas).toBeVisible({ timeout: 15_000 });
@@ -74,4 +78,39 @@ test('opens a candlestick chart with a volume sub-pane that streams', async ({ p
     canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
   const before = await snapshot();
   await expect.poll(snapshot, { timeout: 20_000 }).not.toBe(before);
+});
+
+// M6.22 panel-visibility gating: a keep-alive chart stays mounted but stops painting while its panel is
+// hidden (its `data-sc-paints` flush counter freezes), then catches up on re-show.
+test('pauses painting while its panel is hidden and catches up on re-show', async ({ page }) => {
+  test.setTimeout(45_000);
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+
+  await page.locator('[data-panel="panel.price-chart"]').first().click();
+  await expect(page.locator(visibleChart)).toBeVisible({ timeout: 15_000 });
+  // A stable handle to THIS chart element — keep-alive keeps it mounted across hide/show, so the handle
+  // stays valid (and readable) even while the panel is hidden.
+  const chart = await page.locator(visibleChart).elementHandle();
+  if (chart === null) {
+    throw new Error('expected a visible chart');
+  }
+  const paints = async (): Promise<number> =>
+    Number((await chart.getAttribute('data-sc-paints')) ?? '0');
+  await expect.poll(paints, { timeout: 20_000 }).toBeGreaterThan(1);
+
+  // Open the prices grid as a second tab in the same group → the chart's panel hides (stays mounted).
+  await page.locator('[data-panel="panel.prices"]').first().click();
+  await expect(page.locator('.sc-grid').first()).toBeVisible({ timeout: 10_000 });
+  await expect.poll(() => chart.isVisible()).toBe(false);
+
+  // While hidden the paint counter freezes, even as deltas keep streaming into the buffers.
+  const whileHidden = await paints();
+  await page.waitForTimeout(3000);
+  expect(await paints()).toBe(whileHidden);
+
+  // Re-activate the chart panel → it catches up and resumes painting (no remount: same element).
+  await page.locator('[data-panel="panel.price-chart"]').first().click();
+  await expect.poll(() => chart.isVisible()).toBe(true);
+  await expect.poll(paints, { timeout: 20_000 }).toBeGreaterThan(whileHidden);
 });

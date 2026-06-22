@@ -10,6 +10,7 @@ import {
   type LayoutController,
   type MountForContent,
   type OpenPanelSpec,
+  type PanelVisibility,
 } from '@soliscode/layout';
 import {
   createAntdToastNotifier,
@@ -70,6 +71,19 @@ export interface AppShellProps {
 }
 
 /**
+ * True when a panel's layout tree contains a `chart` view. Such panels open keep-alive (stay mounted
+ * while hidden) so the chart pauses painting instead of being torn down + re-subscribed on every tab
+ * switch (charts.md visibility gating); grid/form panels keep the default unmount-on-hide.
+ */
+function panelHasChart(panel: PanelModel): boolean {
+  const has = (node: LayoutNode): boolean =>
+    node.kind === 'view'
+      ? node.view.type === 'chart'
+      : node.children.some((child) => has(child.node));
+  return has(panel.layout);
+}
+
+/**
  * Mount a panel into its (Dockview) container: render its app-fixed layout tree as a non-interactive
  * nested flex split, mounting each leaf VIEW's content (the user docks panels but can't rearrange views
  * within one). Returns a disposer over every mounted view.
@@ -82,7 +96,8 @@ function mountPanel(
   commands: Map<string, CommandDefinition>,
   makeHost: (viewKey: string) => PanelHost,
   editing: TableEditingServices,
-  theme: ThemeEngine
+  theme: ThemeEngine,
+  visibility?: PanelVisibility
 ): () => void {
   const disposers: Array<() => void> = [];
   const render = (node: LayoutNode, parent: HTMLElement): void => {
@@ -114,7 +129,8 @@ function mountPanel(
         commands,
         makeHost,
         editing,
-        theme
+        theme,
+        visibility
       )
     );
   };
@@ -138,7 +154,8 @@ function mountViewContent(
   commands: Map<string, CommandDefinition>,
   makeHost: (viewKey: string) => PanelHost,
   editing: TableEditingServices,
-  theme: ThemeEngine
+  theme: ThemeEngine,
+  visibility?: PanelVisibility
 ): () => void {
   if (view.type === 'table') {
     return mountTableView(container, view, connection, makeHost(viewKey), editing);
@@ -152,7 +169,7 @@ function mountViewContent(
     return () => {};
   }
   if (view.type === 'chart') {
-    return mountChartView(container, view, connection, theme, makeHost(viewKey));
+    return mountChartView(container, view, connection, theme, makeHost(viewKey), visibility);
   }
   // editor/custom ship in later phases (doc 02/05); a clear placeholder beats a blank region.
   container.textContent = `View "${view.title}" uses type "${view.type}", which is not yet supported.`;
@@ -401,7 +418,8 @@ export function AppShell({
         title: panel.title,
         contentId: panelId,
         position,
-        mount: (container) =>
+        keepMounted: panelHasChart(panel),
+        mount: (container, visibility) =>
           mountPanel(
             container,
             panel,
@@ -410,7 +428,8 @@ export function AppShell({
             model.commands,
             (viewKey) => createPanelHost(viewKey, viewStateRef.current, scheduleSave),
             editingServices,
-            engine
+            engine,
+            visibility
           ),
       });
     },
@@ -427,7 +446,7 @@ export function AppShell({
       }
       const panel = model.panels.get(contentId);
       return panel
-        ? (container) =>
+        ? (container, visibility) =>
             mountPanel(
               container,
               panel,
@@ -436,7 +455,8 @@ export function AppShell({
               model.commands,
               (viewKey) => createPanelHost(viewKey, viewStateRef.current, scheduleSave),
               editingServices,
-              engine
+              engine,
+              visibility
             )
         : undefined;
     },

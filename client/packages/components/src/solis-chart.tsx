@@ -64,6 +64,16 @@ export interface ChartPanelHost {
   setViewState(state: unknown): void;
 }
 
+/**
+ * Live panel visibility (layout-manager.md `PanelHostProps.visibility`). When provided, the chart pauses
+ * painting while its panel is hidden and catches up on re-show (charts.md). The layout's `PanelVisibility`
+ * satisfies it structurally; omit it to always paint (standalone use / tests).
+ */
+export interface ChartVisibility {
+  readonly visible: boolean;
+  onChange(listener: (visible: boolean) => void): () => void;
+}
+
 /** Persisted chart view state (charts.md): the dataZoom window and which series are visible. */
 export interface ChartViewState {
   zoom?: { start: number; end: number };
@@ -106,6 +116,8 @@ export interface SolisChartProps {
   theme?: ChartThemeSource;
   /** Persists zoom / visible-series view state across sessions (the shell's panel host). */
   host?: ChartPanelHost;
+  /** Live panel visibility; when hidden the chart pauses painting (keep-alive). Omit to always paint. */
+  visibility?: ChartVisibility;
   /** Extra class on the container (always carries `sc-chart`). */
   className?: string;
   /** Injected in tests; defaults to `requestAnimationFrame`. */
@@ -164,6 +176,7 @@ export function SolisChart({
   config,
   theme,
   host,
+  visibility,
   className,
   raf,
 }: SolisChartProps): ReactElement {
@@ -175,6 +188,10 @@ export function SolisChart({
       return undefined;
     }
     const schedule = raf ?? defaultRaf;
+    // Live visibility: when the panel is hidden the chart pauses painting (keep-alive) — buffers keep
+    // accumulating via the store.series feeds, and for a seriesKey view reconcile still runs so late
+    // keys are captured; only the flush (paint) is gated. Absent ⇒ always visible.
+    const isVisible = (): boolean => visibility === undefined || visibility.visible;
     // A `seriesKey` view fans series out dynamically (one per distinct key value, append-mode LTTB);
     // otherwise the declared series are static. The controller's feed array IS the scheduler's feed
     // array — it grows as keys appear and the scheduler iterates it live.
@@ -192,6 +209,15 @@ export function SolisChart({
 
     const persist = (): void => {
       host?.setViewState(viewState);
+    };
+
+    // Request one coalesced flush and surface a paint count on the container (a cheap observability hook
+    // — it stays frozen while the panel is hidden, which the e2e asserts). Only called when visible.
+    let paints = 0;
+    const requestPaint = (): void => {
+      paints += 1;
+      el.dataset.scPaints = String(paints);
+      scheduler?.request();
     };
 
     const onZoom = (): void => {
@@ -282,7 +308,11 @@ export function SolisChart({
       c.on('legendselectchanged', onLegend);
       chart = c;
       scheduler = createFlushScheduler(c, feeds, schedule);
-      scheduler.request();
+      // Skip the initial paint when mounted/re-init while hidden (e.g. opened in a background tab);
+      // onShow catches it up. The structural setup above (init + skeletons) still runs.
+      if (isVisible()) {
+        requestPaint();
+      }
     };
 
     build();
@@ -306,12 +336,38 @@ export function SolisChart({
     });
 
     // Each post-flush store notify (already rAF-coalesced) requests one chart flush. For a seriesKey
-    // view, first instantiate + register any newly-arrived key values (skeletons before the flush).
+    // view, reconcile runs even while hidden (it creates the per-key feeds so late keys keep
+    // accumulating); only series registration + the paint are gated on visibility.
     const offData = store.onChange(() => {
+      const visible = isVisible();
       if (controller !== null && chart !== null) {
-        registerSeries(chart, controller.reconcile());
+        const fresh = controller.reconcile();
+        if (visible) {
+          registerSeries(chart, fresh);
+        }
       }
-      scheduler?.request();
+      if (visible) {
+        requestPaint();
+      }
+    });
+
+    // On re-show, catch up: re-measure (the panel may have resized while hidden), re-register all
+    // instances (including any created while hidden), mark feeds dirty, and paint once.
+    const offVisibility = visibility?.onChange((nowVisible) => {
+      if (!nowVisible || chart === null) {
+        return;
+      }
+      chart.resize();
+      const width = el.clientWidth;
+      if (controller !== null) {
+        controller.setWindow(width);
+        registerSeries(chart, controller.instances());
+      } else {
+        for (const feed of feeds) {
+          feed.setWindow(width);
+        }
+      }
+      requestPaint();
     });
 
     // Panel/splitter resize: coalesce to a frame, resize the canvas, and re-window the buffers.
@@ -323,7 +379,8 @@ export function SolisChart({
       resizePending = true;
       schedule(() => {
         resizePending = false;
-        if (chart === null) {
+        // Skip resizing a hidden (0-size) panel — also guards a frame queued before the panel hid.
+        if (chart === null || !isVisible()) {
           return;
         }
         chart.resize();
@@ -335,7 +392,7 @@ export function SolisChart({
             feed.setWindow(width);
           }
         }
-        scheduler?.request();
+        requestPaint();
       });
     });
     observer.observe(el);
@@ -343,6 +400,9 @@ export function SolisChart({
     return () => {
       observer.disconnect();
       offData();
+      if (offVisibility !== undefined) {
+        offVisibility();
+      }
       if (offTheme !== undefined) {
         offTheme();
       }
@@ -358,7 +418,7 @@ export function SolisChart({
       // onChange). The caller must give the chart a dedicated store and owns the subscription itself.
       store.dispose();
     };
-  }, [store, config, theme, host, raf]);
+  }, [store, config, theme, host, visibility, raf]);
 
   return (
     <div
