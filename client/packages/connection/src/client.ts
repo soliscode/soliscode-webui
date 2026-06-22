@@ -72,6 +72,12 @@ export interface SubscriptionChannel {
   onDelta(cb: (delta: DecodedDelta) => void): () => void;
   onReject(cb: (rejection: SubscribeRejection) => void): () => void;
   onStatus(cb: (status: SubStatus) => void): () => void;
+  /**
+   * The worker is re-snapshotting this stream after a gap / non-resumed reconnect (NOT a user resort).
+   * Fires before the fresh `onSubscribed` echo — the consumer arms its store for an atomic epoch swap;
+   * the swap commits on that following `onSubscribed`.
+   */
+  onResnapshot(cb: () => void): () => void;
   setViewport(first: number, last: number): void;
   /** Change the server sort (full-state SUBSCRIBE_UPDATE; the worker preserves the current expand). */
   updateSort(sort: SortSpec[]): void;
@@ -408,6 +414,7 @@ export function createConnectionClient(
     const deltaCbs = new Set<(delta: DecodedDelta) => void>();
     const rejectCbs = new Set<(rejection: SubscribeRejection) => void>();
     const statusCbs = new Set<(status: SubStatus) => void>();
+    const resnapshotCbs = new Set<() => void>();
 
     const channel: SubscriptionChannel = {
       subId,
@@ -426,6 +433,10 @@ export function createConnectionClient(
       onStatus(cb) {
         statusCbs.add(cb);
         return () => statusCbs.delete(cb);
+      },
+      onResnapshot(cb) {
+        resnapshotCbs.add(cb);
+        return () => resnapshotCbs.delete(cb);
       },
       setViewport(first, last) {
         send({ type: 'viewport', subId, first, last });
@@ -450,6 +461,11 @@ export function createConnectionClient(
         case 'subscribed':
           for (const cb of subscribedCbs) {
             cb({ schema: message.schema, totalRows: message.totalRows });
+          }
+          break;
+        case 'resnapshot':
+          for (const cb of resnapshotCbs) {
+            cb();
           }
           break;
         case 'delta':

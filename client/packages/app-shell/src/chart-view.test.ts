@@ -4,6 +4,7 @@ import { PanelStore, createFrameScheduler } from '@soliscode/connection';
 import type {
   ConnectionClient,
   DecodedDelta,
+  SubscribedInfo,
   SubscribeRejection,
   SubscribeSpec,
   SubscriptionChannel,
@@ -30,17 +31,24 @@ interface Harness {
   unsubscribe: ReturnType<typeof vi.fn>;
   emitDelta: (delta: DecodedDelta) => void;
   emitReject: (rejection: SubscribeRejection) => void;
+  emitSubscribed: (info: SubscribedInfo) => void;
+  emitResnapshot: () => void;
   root: RootStub;
 }
 
 function makeHarness(): Harness {
   let deltaCb: ((delta: DecodedDelta) => void) | undefined;
   let rejectCb: ((rejection: SubscribeRejection) => void) | undefined;
+  let subscribedCb: ((info: SubscribedInfo) => void) | undefined;
+  let resnapshotCb: (() => void) | undefined;
   const subscribeSpecs: SubscribeSpec[] = [];
   const unsubscribe = vi.fn();
   const channel: SubscriptionChannel = {
     subId: 1,
-    onSubscribed: () => () => undefined,
+    onSubscribed: (cb) => {
+      subscribedCb = cb;
+      return () => undefined;
+    },
     onDelta: (cb) => {
       deltaCb = cb;
       return () => undefined;
@@ -50,6 +58,10 @@ function makeHarness(): Harness {
       return () => undefined;
     },
     onStatus: () => () => undefined,
+    onResnapshot: (cb) => {
+      resnapshotCb = cb;
+      return () => undefined;
+    },
     setViewport: vi.fn(),
     updateSort: vi.fn(),
     updateExpanded: vi.fn(),
@@ -70,6 +82,8 @@ function makeHarness(): Harness {
     unsubscribe,
     emitDelta: (delta) => deltaCb?.(delta),
     emitReject: (rejection) => rejectCb?.(rejection),
+    emitSubscribed: (info) => subscribedCb?.(info),
+    emitResnapshot: () => resnapshotCb?.(),
     root,
   };
 }
@@ -185,6 +199,31 @@ describe('mountChartView', () => {
     );
     props.store.flush();
     expect(props.store.size()).toBe(1);
+  });
+
+  it('wires gap re-snapshot: arms on resnapshot, swaps the store epoch on the SUBSCRIBED echo', () => {
+    const h = makeHarness();
+    const container = document.createElement('div');
+    mountChartView(container, chartView(), h.connection, theme, createFrameScheduler(), host);
+    const store = (renderedElement(h.root).props as { store: PanelStore }).store;
+
+    h.emitDelta(
+      delta({ upserts: [{ index: 0, key: 'OLD', fields: { price: 1, lastUpdate: 1 } }] })
+    );
+    store.flush();
+    expect(store.size()).toBe(1);
+
+    h.emitResnapshot(); // worker re-SUBSCRIBES after a gap → store armed, old row kept
+    expect(store.status()).toBe('gap_recovering');
+    expect(store.size()).toBe(1);
+
+    h.emitSubscribed({ schema: [], totalRows: 1 }); // echo commits the swap
+    h.emitDelta(
+      delta({ upserts: [{ index: 0, key: 'NEW', fields: { price: 2, lastUpdate: 2 } }] })
+    );
+    store.flush();
+    expect(store.rows().map((r) => r.key)).toEqual(['NEW']); // old epoch dropped
+    expect(store.status()).toBe('live');
   });
 
   it('replaces the chart with an error on a terminal reject (via the React root, not textContent)', () => {

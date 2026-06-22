@@ -17,12 +17,14 @@ interface Harness {
   connection: ConnectionClient;
   emitSubscribed: (info: SubscribedInfo) => void;
   emitReject: (rejection: SubscribeRejection) => void;
+  emitResnapshot: () => void;
   updateFilterCalls: string[];
 }
 
 function makeHarness(): Harness {
   let subscribedCb: ((info: SubscribedInfo) => void) | undefined;
   let rejectCb: ((rejection: SubscribeRejection) => void) | undefined;
+  let resnapshotCb: (() => void) | undefined;
   const updateFilterCalls: string[] = [];
   const channel: SubscriptionChannel = {
     subId: 1,
@@ -36,6 +38,10 @@ function makeHarness(): Harness {
       return () => undefined;
     },
     onStatus: () => () => undefined,
+    onResnapshot: (cb) => {
+      resnapshotCb = cb;
+      return () => undefined;
+    },
     setViewport: vi.fn(),
     updateSort: vi.fn(),
     updateExpanded: vi.fn(),
@@ -49,6 +55,7 @@ function makeHarness(): Harness {
     connection,
     emitSubscribed: (info) => subscribedCb?.(info),
     emitReject: (rejection) => rejectCb?.(rejection),
+    emitResnapshot: () => resnapshotCb?.(),
     updateFilterCalls,
   };
 }
@@ -153,6 +160,28 @@ describe('mountTableView filter/search', () => {
     h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
     expect(container.querySelector('.sc-filter-row')).toBeNull();
     expect(container.querySelector('.sc-search-input')).toBeNull();
+    dispose();
+  });
+
+  it('shows a "Recovering…" indicator on a gap re-snapshot and clears it on the re-SUBSCRIBED swap', () => {
+    const h = makeHarness();
+    const dispose = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    const strip = container.querySelector<HTMLElement>('.sc-table-status');
+    expect(strip?.style.display).toBe('none'); // healthy: hidden
+
+    h.emitResnapshot(); // worker re-SUBSCRIBES after a gap → store armed, stale rows kept
+    expect(strip?.textContent).toBe('Recovering…');
+    expect(strip?.style.display).toBe('block');
+
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 0 }); // echo commits the swap
+    vi.advanceTimersByTime(20); // let the store's rAF/keep-alive flush run the swap
+    expect(strip?.style.display).toBe('none'); // recovered → indicator cleared
     dispose();
   });
 });

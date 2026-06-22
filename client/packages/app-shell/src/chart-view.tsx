@@ -77,6 +77,16 @@ export function mountChartView(
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
   });
+  // GAP / re-snapshot (data-layer.md): the worker is re-SUBSCRIBING after a gap → arm the store for an
+  // atomic epoch swap; the swap commits on the following SUBSCRIBED echo. This drops the chart's old
+  // series points (no mixed-epoch series, charts.md) — the seriesKey fan-out then reconciles on the next
+  // notify (departed keys evicted, new keys added).
+  const offResnapshot = channel.onResnapshot(() => {
+    store.beginResnapshot();
+  });
+  const offSubscribed = channel.onSubscribed(() => {
+    store.commitResnapshot();
+  });
   const root = createRoot(container);
   const offReject = channel.onReject((rejection) => {
     // A chart has no SUBSCRIBE_UPDATE inputs (no user filter/sort), so any reject is terminal here.
@@ -101,6 +111,8 @@ export function mountChartView(
   );
   return () => {
     offDelta();
+    offResnapshot();
+    offSubscribed();
     offReject();
     channel.unsubscribe();
     // Unregister both scheduler members so the cohort split stays balanced and no disposed callback

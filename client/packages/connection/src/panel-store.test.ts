@@ -345,3 +345,137 @@ describe('PanelStore.setKeepAlive', () => {
     }
   });
 });
+
+describe('PanelStore re-snapshot (GAP recovery)', () => {
+  it('keeps the stale rows rendered while recovering, then swaps atomically on commit + new data', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    let notifications = 0;
+    store.onChange(() => {
+      notifications += 1;
+    });
+    store.applySnapshot([row(0, 'a', { p: '1' }), row(1, 'b', { p: '2' })], 2);
+    run();
+    expect(store.rows().map((r) => r.key)).toEqual(['a', 'b']);
+    expect(store.status()).toBe('live');
+
+    // Arm: the worker is re-SUBSCRIBING. Status flips, but the OLD rows stay rendered (no flush).
+    store.beginResnapshot();
+    expect(store.status()).toBe('gap_recovering');
+    expect(store.rows().map((r) => r.key)).toEqual(['a', 'b']); // stale kept
+    notifications = 0;
+    run(); // a frame with nothing committed must NOT swap/blank
+    expect(store.rows().map((r) => r.key)).toEqual(['a', 'b']);
+    expect(store.status()).toBe('gap_recovering');
+    expect(notifications).toBe(0);
+
+    // Commit (SUBSCRIBED echo) + the new-epoch snapshot, then one frame: atomic swap to the new rows.
+    store.commitResnapshot();
+    store.applyDelta(delta({ upserts: [row(0, 'c', { p: '3' })], totalRows: 1 }));
+    run();
+    expect(store.rows().map((r) => r.key)).toEqual(['c']); // 'a'/'b' gone — no mixed epoch
+    expect(store.total()).toBe(1);
+    expect(store.status()).toBe('live');
+    expect(notifications).toBe(1); // listeners saw exactly one transition, never an empty frame
+  });
+
+  it('swaps to an empty epoch on commit even when no new delta arrives (no silent staleness)', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    store.applySnapshot([row(0, 'a'), row(1, 'b')], 2);
+    run();
+    store.beginResnapshot();
+    store.commitResnapshot(); // the re-SUBSCRIBED echo for a now-empty table; no deltas follow
+    run();
+    expect(store.rows()).toEqual([]); // stale rows dropped, not stranded
+    expect(store.total()).toBe(0);
+    expect(store.status()).toBe('live');
+  });
+
+  it('discards unflushed pre-gap deltas so they cannot leak into the new epoch', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    store.applySnapshot([row(0, 'a')], 1);
+    run();
+    store.applyDelta(delta({ upserts: [row(1, 'stale', { p: '9' })], totalRows: 2 })); // queued, not flushed
+    store.beginResnapshot(); // drops the queued pre-gap delta
+    store.commitResnapshot();
+    store.applyDelta(delta({ upserts: [row(0, 'fresh', { p: '1' })], totalRows: 1 }));
+    run();
+    expect(store.rows().map((r) => r.key)).toEqual(['fresh']); // 'stale' never applied
+  });
+
+  it('does not swap on a flush already scheduled before the re-snapshot is committed', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    store.applySnapshot([row(0, 'a')], 1);
+    run();
+    store.applyDelta(delta({ upserts: [row(1, 'b')], totalRows: 2 })); // schedules a flush
+    store.beginResnapshot(); // armed but NOT committed; the scheduled flush must not blank the panel
+    run();
+    expect(store.rows().map((r) => r.key)).toEqual(['a']); // unchanged — no premature swap
+    expect(store.status()).toBe('gap_recovering');
+  });
+
+  it('clears series buffers on the swap so no points cross the epoch boundary', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    const { buffer } = store.series({ xColumn: 't', yColumn: 'v', mode: 'append', depth: 100 });
+    store.applyDelta(delta({ upserts: [row(0, 'a', { t: 1, v: 10 })], totalRows: 1 }));
+    run();
+    expect(buffer.renderData()).toEqual([{ x: 1, y: 10 }]);
+
+    store.beginResnapshot();
+    store.commitResnapshot();
+    store.applyDelta(delta({ upserts: [row(0, 'a', { t: 5, v: 50 })], totalRows: 1 }));
+    run();
+    expect(buffer.renderData()).toEqual([{ x: 5, y: 50 }]); // only the new epoch's point, x=1 dropped
+  });
+
+  it('emits status changes entering and leaving gap_recovering', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    const seen: string[] = [];
+    store.onStatusChange(() => {
+      seen.push(store.status());
+    });
+    store.applySnapshot([row(0, 'a')], 1);
+    run();
+    store.beginResnapshot();
+    store.commitResnapshot();
+    store.applyDelta(delta({ upserts: [row(0, 'b')], totalRows: 1 }));
+    run();
+    expect(seen).toEqual(['gap_recovering', 'live']);
+  });
+
+  it('a second gap before the first swap cancels it and swaps only the latest epoch', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    store.applySnapshot([row(0, 'a')], 1);
+    run();
+
+    store.beginResnapshot(); // gap #1
+    store.commitResnapshot(); // gap #1's echo arms the swap
+    store.beginResnapshot(); // gap #2 arrives before #1's swap ran ⇒ cancels it
+    run(); // the cancelled swap must NOT fire (would have shown epoch #1)
+    expect(store.rows().map((r) => r.key)).toEqual(['a']); // still the original, still recovering
+    expect(store.status()).toBe('gap_recovering');
+
+    store.commitResnapshot(); // gap #2's echo
+    store.applyDelta(delta({ upserts: [row(0, 'epoch2')], totalRows: 1 }));
+    run();
+    expect(store.rows().map((r) => r.key)).toEqual(['epoch2']);
+    expect(store.status()).toBe('live');
+  });
+
+  it('ignores commitResnapshot when no re-snapshot is armed (an ordinary resort echo)', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    store.applySnapshot([row(0, 'a')], 1);
+    run();
+    store.commitResnapshot(); // not recovering ⇒ no-op
+    run();
+    expect(store.rows().map((r) => r.key)).toEqual(['a']);
+    expect(store.status()).toBe('live');
+  });
+});

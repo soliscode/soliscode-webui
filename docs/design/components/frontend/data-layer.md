@@ -20,9 +20,14 @@ class PanelStore {
   subscribe(listener: (change: ChangeSet) => void): Unsubscribe;  // post-flush, per frame
   bindViewport(binding: ViewportBinding): Unsubscribe; // imperative renderers (grid)
   series(binding: SeriesBinding): { buffer: SeriesBuffer; dispose: Unsubscribe }; // charts; per-feed teardown
-  status(): SubStatus;                                 // LIVE | STALE{ageMs} | GAP_RECOVERING | ERROR
+  status(): 'live' | 'gap_recovering';                 // the store's data-epoch health (see below)
+  onStatusChange(cb: () => void): Unsubscribe;         // enter/leave gap_recovering
+  beginResnapshot(): void; commitResnapshot(): void;   // arm on the worker re-SUBSCRIBE, swap on its echo
   dispose(): void;
 }
+// Two status axes: the store's `status()` is the data-epoch health (`live` | `gap_recovering`); the
+// server SOURCE health (LIVE | STALE{ageMs} | ERROR) is a separate stream on
+// `SubscriptionChannel.onStatus`. A consumer overlays them (recovery takes precedence).
 
 interface ViewportBinding {
   onRangeChange(first: number, last: number, total: number): void; // structure changed
@@ -70,7 +75,20 @@ server-sorted view, doc 08) so the client never sorts:
 Deltas are not applied on arrival: they append to a **pending queue**, and application happens
 inside the flush so listeners observe one coalesced `ChangeSet` per frame. Queued patches for the
 same key coalesce (union of changed fields, last value wins) — application is O(delta) and
-allocation-light. `SNAPSHOT` chunks reset the store (`GAP_RECOVERING` → swap on `done`).
+allocation-light.
+
+**Re-snapshot epoch swap (GAP recovery).** When the worker re-SUBSCRIBES a stream after a gap
+(`RESUMED{GAP}`) or a non-resumed reconnect — and ONLY then (never on first connect or a user resort,
+which keep their epoch) — it posts the window an internal `resnapshot` signal (not an SWP wire frame).
+The store `beginResnapshot()`s: it discards any unflushed pre-gap deltas and enters `gap_recovering`,
+but keeps the current rows rendered (no clear yet). The fresh `SUBSCRIBED` echo then drives
+`commitResnapshot()`, which schedules the swap so it runs even if the new snapshot is empty (otherwise
+an emptied table would strand stale rows — the L9 silent-staleness defect). The swap happens inside one
+flush: clear the row map + reset `totalRows` + `clear()` every live `SeriesBuffer` (no points cross the
+epoch boundary — charts.md), THEN apply the new-epoch deltas, THEN notify — so listeners transition
+old-epoch → new-epoch atomically, never seeing an empty or mixed-epoch frame. (A multi-frame chunked
+snapshot swaps on its first chunk and fills progressively; a true per-chunk "swap on done" would need a
+SNAPSHOT_DONE wire frame — a follow-up.)
 
 **rAF flush scheduler.** One `FrameScheduler` per window (`createFrameScheduler`, shipped in
 `@soliscode/connection` — the package this doc calls "`@soliscode/data`"). Every visible participant
@@ -132,8 +150,9 @@ flush time (see [charts](charts.md)). `series()` returns the buffer plus a per-f
 
 ## Failure modes
 
-- `RESUMED{GAP}` / `D4` overflow: store enters `GAP_RECOVERING`, keeps stale rows rendered,
-  swaps atomically on snapshot completion — silent staleness is a defect (L9 note).
+- `RESUMED{GAP}` / `D4` overflow: store enters `gap_recovering`, keeps stale rows rendered, and swaps
+  atomically when the re-`SUBSCRIBED` echo commits the new epoch (even an emptied table swaps, so stale
+  rows are never stranded — silent staleness is a defect, L9 note). See the re-snapshot epoch swap above.
 - Patch for unknown key: reconcile-via-snapshot flag, never a throw on the hot path.
 - Scheduler starvation (pathological panel count): cohort skipping bounds per-frame work; cadence
   floor ≥ 5/s per L6 peak, panels never freeze.

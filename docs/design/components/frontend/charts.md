@@ -115,8 +115,11 @@ changes also update the buffer's downsample budget. Resize is skipped while the 
 
 ## Failure modes
 
-- Source stale/gap: chart keeps last-rendered series with the standard stale overlay + age badge;
-  on re-snapshot, buffers reset and the chart redraws (no partial mixed-epoch series).
+- Source stale/gap: chart keeps last-rendered series with the standard stale overlay + age badge; on a
+  gap re-snapshot the wrapper arms the store (`beginResnapshot`) and commits on the re-`SUBSCRIBED` echo
+  (`commitResnapshot`) — the store's atomic swap `clear()`s every live `SeriesBuffer` before applying the
+  new epoch, so the chart redraws with no partial mixed-epoch series (data-layer.md §Re-snapshot epoch
+  swap). A `seriesKey` fan-out then reconciles on the next notify (departed keys evicted, new keys added).
 - Buffer overflow vs `historyDepth`: ring buffer drops oldest raw points (by design); zoom
   beyond retention shows a truncation hint.
 - WebGL/canvas context loss: ECharts re-init on `contextlost`-equivalent error, restore from
