@@ -55,13 +55,27 @@ const defaultRaf: Raf = (cb) => {
 /** Keep-alive flush cadence for a hidden panel (data-layer.md: "1 Hz keep-alive only"). */
 const KEEP_ALIVE_MS = 1000;
 
+/**
+ * The store's data-epoch health (data-layer.md §rAF flush scheduler / failure modes): `live` normally,
+ * `gap_recovering` between a gap re-snapshot being armed and the atomic swap to the new epoch. (Server
+ * source health — STALE/ERROR — is a separate axis carried by `SubscriptionChannel.onStatus`.)
+ */
+export type PanelStoreStatus = 'live' | 'gap_recovering';
+
 export class PanelStore {
   private readonly byKey = new Map<string, PanelRow>();
   private readonly pending: DecodedDelta[] = [];
   private readonly listeners = new Set<() => void>();
+  private readonly statusListeners = new Set<() => void>();
+  /** Live series buffers (charts) — cleared on a re-snapshot swap so no points cross the epoch boundary. */
+  private readonly buffers = new Set<SeriesBuffer>();
   private readonly raf: Raf;
   private rowTotal = 0;
   private scheduled = false;
+  /** True from a gap re-snapshot being armed until the swap completes (status `gap_recovering`). */
+  private recovering = false;
+  /** True once the re-snapshot is confirmed (SUBSCRIBED echo): the next flush clears + swaps the epoch. */
+  private resetPending = false;
   /** When true, coalesce flushes at ~1 Hz instead of per-frame (a hidden keep-alive panel). */
   private keepAlive = false;
   private keepAliveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -87,8 +101,24 @@ export class PanelStore {
   /** Apply all pending batches now and notify (also the rAF callback). */
   flush(): void {
     this.scheduled = false;
-    if (this.pending.length === 0) {
+    // Nothing to do unless there are pending deltas OR a committed re-snapshot swap to perform (the
+    // latter must run even with no new rows — an empty re-snapshot still has to drop the stale epoch).
+    if (this.pending.length === 0 && !this.resetPending) {
       return;
+    }
+    // Atomic epoch swap: clear the old rows + series points FIRST, then apply the new-epoch deltas, all
+    // before notifying — so listeners (grid render, chart feeds) never observe an empty or mixed-epoch
+    // state, only old-epoch (last frame) → new-epoch (this frame). Buffer clear is store-driven (not a
+    // consumer's job) so it precedes the feed listeners that re-push from the rebuilt rows.
+    const swapped = this.resetPending;
+    if (swapped) {
+      this.byKey.clear();
+      this.rowTotal = 0; // the new epoch starts empty; pending deltas (if any) set the new total below
+      for (const buffer of this.buffers) {
+        buffer.clear();
+      }
+      this.resetPending = false;
+      this.recovering = false;
     }
     for (const delta of this.pending) {
       this.apply(delta);
@@ -97,6 +127,54 @@ export class PanelStore {
     for (const cb of this.listeners) {
       cb();
     }
+    if (swapped) {
+      this.notifyStatus();
+    }
+  }
+
+  /** The store's data-epoch status (data-layer.md): `gap_recovering` while a re-snapshot is in flight. */
+  status(): PanelStoreStatus {
+    return this.recovering ? 'gap_recovering' : 'live';
+  }
+
+  /** Observe data-epoch status changes (enter/leave `gap_recovering`). */
+  onStatusChange(cb: () => void): () => void {
+    this.statusListeners.add(cb);
+    return () => {
+      this.statusListeners.delete(cb);
+    };
+  }
+
+  /**
+   * ARM a gap re-snapshot (data-layer.md failure modes): the worker is re-SUBSCRIBING this stream after
+   * a gap / non-resumed reconnect. Drop any unflushed pre-gap deltas (they're stale-epoch) and enter
+   * `gap_recovering` — but keep the current rows rendered (no flush scheduled here). The swap is deferred
+   * to {@link commitResnapshot} so a stale already-scheduled flush can't blank the panel early.
+   */
+  beginResnapshot(): void {
+    this.pending.length = 0;
+    // Cancel any armed-but-unflushed swap: if a SECOND gap arrives before the first's swap runs, the
+    // first epoch is stale too, so don't let its committed swap fire — wait for THIS gap's commit echo.
+    // (Without this, two re-snapshots inside one frame would swap the first epoch then ignore the second.)
+    this.resetPending = false;
+    if (!this.recovering) {
+      this.recovering = true;
+      this.notifyStatus();
+    }
+  }
+
+  /**
+   * COMMIT the armed re-snapshot (call on the re-SUBSCRIBED echo): schedule the atomic swap so it runs on
+   * the next flush even if the new snapshot is empty (no deltas) — otherwise an empty re-snapshot would
+   * strand the panel in `gap_recovering` showing stale rows forever (a silent-staleness defect, L9). A
+   * no-op unless a re-snapshot is armed (so an ordinary SUBSCRIBED echo — e.g. after a resort — is ignored).
+   */
+  commitResnapshot(): void {
+    if (!this.recovering || this.resetPending) {
+      return;
+    }
+    this.resetPending = true;
+    this.schedule();
   }
 
   /** Visible rows ordered by their server-assigned index. */
@@ -153,7 +231,14 @@ export class PanelStore {
     };
     feed(); // seed from the rows already present
     const off = this.onChange(feed);
-    return { buffer, dispose: off };
+    this.buffers.add(buffer); // tracked so a re-snapshot swap clears it (no mixed-epoch series)
+    return {
+      buffer,
+      dispose: () => {
+        off();
+        this.buffers.delete(buffer);
+      },
+    };
   }
 
   /**
@@ -162,8 +247,9 @@ export class PanelStore {
    * that pauses painting, charts.md) does far less work. Switching back to visible flushes any pending
    * batch immediately so listeners see the latest at once, then resumes the per-frame cadence.
    *
-   * (This is the per-store realization of the spec's 1 Hz keep-alive; the shared per-window
-   * `FrameScheduler` with cohort skipping remains a separate follow-up — issue #22.)
+   * (This is the per-store realization of the spec's 1 Hz keep-alive: while hidden the store schedules
+   * its own ~1 Hz timer and never enqueues to the shared per-window `FrameScheduler`, so that scheduler
+   * only ever drives — and cohort-degrades — visible panels.)
    */
   setKeepAlive(enabled: boolean): void {
     if (enabled === this.keepAlive) {
@@ -186,6 +272,14 @@ export class PanelStore {
       this.keepAliveTimer = undefined;
     }
     this.listeners.clear();
+    this.statusListeners.clear();
+    this.buffers.clear();
+  }
+
+  private notifyStatus(): void {
+    for (const cb of this.statusListeners) {
+      cb();
+    }
   }
 
   private schedule(): void {

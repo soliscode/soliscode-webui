@@ -384,9 +384,13 @@ export function runConnectionWorker(
   };
 
   // Re-issue a SUBSCRIBE from the remembered spec (a gapped stream's re-snapshot, or a fresh session).
+  // Signal the owning window FIRST so its store arms an atomic epoch swap (keep stale rows rendered) —
+  // this fires only here (gap / non-resumed reconnect), never on first connect or a user resort, so it
+  // can't false-reset; the swap commits when the re-SUBSCRIBED echo arrives.
   const resubscribe = (subId: number): void => {
     const spec = subscriptions.get(subId);
     if (spec) {
+      routeInbound(subId, { kind: 'resnapshot', subId });
       sendFrame(MsgType.SUBSCRIBE, subId, subscribePayload(spec));
     }
   };
@@ -533,7 +537,8 @@ export function runConnectionWorker(
         // re-subscribe it. Exception: a STRUCTURAL reject (unauthorized / unknown-table / limit) is a
         // teardown even post-confirmation (e.g. entitlement narrowed under us) — the stream is gone
         // regardless of when it arrives.
-        const terminal = !confirmedSubs.has(frame.subId) || STRUCTURAL_REJECT_CODES.has(reject.code);
+        const terminal =
+          !confirmedSubs.has(frame.subId) || STRUCTURAL_REJECT_CODES.has(reject.code);
         routeInbound(frame.subId, {
           kind: 'reject',
           subId: frame.subId,
@@ -656,7 +661,10 @@ export function runConnectionWorker(
           correlation: entry.correlation,
           code: reject?.code ?? '',
           message: reject?.message ?? '',
-          fieldErrors: (reject?.fieldErrors ?? []).map((e) => ({ field: e.field, message: e.message })),
+          fieldErrors: (reject?.fieldErrors ?? []).map((e) => ({
+            field: e.field,
+            message: e.message,
+          })),
         });
         break;
       }

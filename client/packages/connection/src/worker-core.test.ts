@@ -391,7 +391,13 @@ describe('worker tree (hierarchy) subscriptions', () => {
     drivers.send({
       type: 'subscribe',
       subId: 7,
-      spec: { tableRef: 'tree', first: 0, last: 9, hierarchyParentKey: 'parent', hierarchyExpand: ['a'] },
+      spec: {
+        tableRef: 'tree',
+        first: 0,
+        last: 9,
+        hierarchyParentKey: 'parent',
+        hierarchyExpand: ['a'],
+      },
     });
     const sub = lastFrame(socket().sent).payload as Subscribe;
     expect(sub.hierarchy?.parentKey).toBe('parent');
@@ -416,7 +422,11 @@ describe('worker tree (hierarchy) subscriptions', () => {
     drivers.send({
       type: 'subscribe',
       subId: 7,
-      spec: { tableRef: 'tree', sort: [{ column: 'id', dir: 'asc' }], hierarchyParentKey: 'parent' },
+      spec: {
+        tableRef: 'tree',
+        sort: [{ column: 'id', dir: 'asc' }],
+        hierarchyParentKey: 'parent',
+      },
     });
     drivers.send({ type: 'subscribeUpdate', subId: 7, expandedKeys: ['a', 'a-1'] });
     const update = lastFrame(socket().sent).payload as SubscribeUpdate;
@@ -431,15 +441,24 @@ describe('worker tree (hierarchy) subscriptions', () => {
       subId: 7,
       spec: { tableRef: 'tree', hierarchyParentKey: 'parent', hierarchyExpand: ['a'] },
     });
-    socket().emit(serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 2n })));
+    socket().emit(
+      serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 2n }))
+    );
     drivers.send({ type: 'subscribeUpdate', subId: 7, expandedKeys: ['a', 'a-1'] }); // expand deeper
     socket().close(); // drop
     await vi.advanceTimersByTimeAsync(250);
     socket(1).open();
     socket(1).emit(
-      serverFrame(7, MsgType.RESUMED, 0, create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.GAP }] }))
+      serverFrame(
+        7,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.GAP }] })
+      )
     );
-    const resub = socket(1).sent.map((b) => decodeProto(b)).find((f) => f.type === MsgType.SUBSCRIBE);
+    const resub = socket(1)
+      .sent.map((b) => decodeProto(b))
+      .find((f) => f.type === MsgType.SUBSCRIBE);
     expect(resub).toBeDefined();
     const sub = resub?.payload as Subscribe | undefined;
     expect(sub?.hierarchy?.parentKey).toBe('parent');
@@ -453,14 +472,25 @@ describe('worker tree (hierarchy) subscriptions', () => {
       subId: 7,
       spec: { tableRef: 'tree', hierarchyParentKey: 'parent', hierarchyExpand: ['a'] },
     });
-    socket().emit(serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 2n })));
+    socket().emit(
+      serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 2n }))
+    );
     drivers.send({ type: 'subscribeUpdate', subId: 7, expandedKeys: ['a', 'a-1'] });
     socket().close();
     await vi.advanceTimersByTimeAsync(250);
     socket(1).open();
     // Reconnect yields a FRESH session (WELCOME, not RESUMED) ⇒ re-subscribe everything from the spec.
-    socket(1).emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-2', resumeToken: 'r-2' })));
-    const resub = socket(1).sent.map((b) => decodeProto(b)).find((f) => f.type === MsgType.SUBSCRIBE);
+    socket(1).emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-2', resumeToken: 'r-2' })
+      )
+    );
+    const resub = socket(1)
+      .sent.map((b) => decodeProto(b))
+      .find((f) => f.type === MsgType.SUBSCRIBE);
     const sub = resub?.payload as Subscribe | undefined;
     expect(sub?.hierarchy?.parentKey).toBe('parent');
     expect(sub?.hierarchyExpand).toEqual(['a', 'a-1']);
@@ -473,14 +503,21 @@ describe('worker tree (hierarchy) subscriptions', () => {
       subId: 7,
       spec: { tableRef: 'tree', hierarchyParentKey: 'parent', hierarchyExpand: ['a'] },
     });
-    socket().emit(serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 2n })));
+    socket().emit(
+      serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 2n }))
+    );
     socket().close(); // drop FIRST — the socket is gone when the update arrives
     drivers.send({ type: 'subscribeUpdate', subId: 7, expandedKeys: ['a', 'a-1'] }); // mid-outage
     await vi.advanceTimersByTimeAsync(250);
     socket(1).open();
     // CONTINUOUS resume keeps the (stale) server sub; the buffered update flushes to correct it.
     socket(1).emit(
-      serverFrame(7, MsgType.RESUMED, 0, create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.CONTINUOUS }] }))
+      serverFrame(
+        7,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.CONTINUOUS }] })
+      )
     );
     const update = socket(1)
       .sent.map((b) => decodeProto(b))
@@ -494,7 +531,12 @@ describe('worker tree (hierarchy) subscriptions', () => {
     drivers.send({
       type: 'subscribe',
       subId: 7,
-      spec: { tableRef: 'tree', sort: [{ column: 'id', dir: 'asc' }], hierarchyParentKey: 'parent', hierarchyExpand: ['a'] },
+      spec: {
+        tableRef: 'tree',
+        sort: [{ column: 'id', dir: 'asc' }],
+        hierarchyParentKey: 'parent',
+        hierarchyExpand: ['a'],
+      },
     });
     drivers.send({ type: 'subscribeUpdate', subId: 7, expandedKeys: [] }); // collapse all
     const update = lastFrame(socket().sent).payload as SubscribeUpdate;
@@ -593,6 +635,36 @@ describe('worker reconnect + resume', () => {
     expect(sentTypes(socket(1)).filter((t) => t === MsgType.SUBSCRIBE)).toHaveLength(1);
   });
 
+  it('signals the window to re-snapshot (resnapshot message) when a stream GAPs on resume', async () => {
+    const drivers = connectSubscribeAndDrop();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(
+        7,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.GAP }] })
+      )
+    );
+    expect(drivers.posted).toContainEqual({ kind: 'resnapshot', subId: 7 });
+  });
+
+  it('does NOT signal a re-snapshot for a CONTINUOUS (non-gapped) stream', async () => {
+    const drivers = connectSubscribeAndDrop();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(
+        7,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.CONTINUOUS }] })
+      )
+    );
+    expect(drivers.posted).not.toContainEqual({ kind: 'resnapshot', subId: 7 });
+  });
+
   it('does NOT re-subscribe a stream the server reports as CONTINUOUS', async () => {
     connectSubscribeAndDrop();
     await vi.advanceTimersByTimeAsync(250);
@@ -622,6 +694,21 @@ describe('worker reconnect + resume', () => {
       )
     );
     expect(sentTypes(socket(1)).filter((t) => t === MsgType.SUBSCRIBE)).toHaveLength(1);
+  });
+
+  it('signals a re-snapshot per stream on a fresh-session reconnect (WELCOME, not RESUMED)', async () => {
+    const drivers = connectSubscribeAndDrop();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-2', resumeToken: 'r-2' })
+      )
+    );
+    expect(drivers.posted).toContainEqual({ kind: 'resnapshot', subId: 7 });
   });
 
   it('marks subscriptions stale on drop and live again on resume', async () => {
@@ -881,7 +968,12 @@ describe('worker command transport', () => {
     drivers.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
     socket().open();
     socket().emit(
-      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-1', heartbeatMs: 5000 }))
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-1', heartbeatMs: 5000 })
+      )
     );
     return drivers;
   }
@@ -904,14 +996,18 @@ describe('worker command transport', () => {
     expect(payload.params.px?.value.case).toBe('decimalValue');
     const wire = cmd.correlation;
 
-    socket().emit(frameCorr(2, MsgType.COMMAND_ACK, wire, create(CommandAckSchema, { serverTsMicros: 99n })));
+    socket().emit(
+      frameCorr(2, MsgType.COMMAND_ACK, wire, create(CommandAckSchema, { serverTsMicros: 99n }))
+    );
     socket().emit(
       frameCorr(
         3,
         MsgType.COMMAND_RESULT,
         wire,
         create(CommandResultSchema, {
-          payload: { status: create(FieldValueSchema, { value: { case: 'stringValue', value: 'ok' } }) },
+          payload: {
+            status: create(FieldValueSchema, { value: { case: 'stringValue', value: 'ok' } }),
+          },
         })
       )
     );
@@ -920,7 +1016,10 @@ describe('worker command transport', () => {
     expect(events.map((e) => e.kind)).toEqual(['commandAck', 'commandResult']);
     expect(events[0]?.correlation).toBe(42);
     const result = events[1];
-    expect(result?.kind === 'commandResult' && result.payload.status).toEqual({ t: 'string', v: 'ok' });
+    expect(result?.kind === 'commandResult' && result.payload.status).toEqual({
+      t: 'string',
+      v: 'ok',
+    });
 
     // Route freed on the terminal: a second terminal for the same wire is ignored.
     socket().emit(frameCorr(4, MsgType.COMMAND_RESULT, wire, create(CommandResultSchema, {})));
@@ -953,7 +1052,14 @@ describe('worker command transport', () => {
     const { posted, send } = connectReady();
     send({ type: 'command', correlation: 8, commandId: 'cmd.ping', params: {} });
     const wire = lastFrame(socket().sent).correlation;
-    socket().emit(frameCorr(2, MsgType.COMMAND_TIMEOUT, wire, create(CommandTimeoutSchema, { timeoutMs: 2000n })));
+    socket().emit(
+      frameCorr(
+        2,
+        MsgType.COMMAND_TIMEOUT,
+        wire,
+        create(CommandTimeoutSchema, { timeoutMs: 2000n })
+      )
+    );
     expect(commandEvents(posted)[0]?.kind).toBe('commandTimeout');
   });
 
@@ -980,7 +1086,9 @@ describe('worker command transport', () => {
     drivers.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
     // not opened / no WELCOME ⇒ not ready
     drivers.send({ type: 'command', correlation: 3, commandId: 'cmd.ping', params: {} });
-    expect(commandEvents(drivers.posted)).toEqual([{ kind: 'commandDisconnected', correlation: 3 }]);
+    expect(commandEvents(drivers.posted)).toEqual([
+      { kind: 'commandDisconnected', correlation: 3 },
+    ]);
     expect(
       FakeWebSocket.instances[0]?.sent.some((b) => decodeProto(b).type === MsgType.COMMAND)
     ).toBeFalsy();
@@ -1015,7 +1123,12 @@ describe('worker notification routing', () => {
     a.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
     socket().open();
     socket().emit(
-      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-1', heartbeatMs: 5000 }))
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-1', heartbeatMs: 5000 })
+      )
     );
 
     socket().emit(
@@ -1046,7 +1159,11 @@ describe('worker notification routing', () => {
         eventClass: 'notification.fill',
         ts: 1_718_000_000_000,
       });
-      expect(got[0]?.actions[0]).toEqual({ type: 'open-view', label: 'Blotter', target: 'view.blotter' });
+      expect(got[0]?.actions[0]).toEqual({
+        type: 'open-view',
+        label: 'Blotter',
+        target: 'view.blotter',
+      });
     }
   });
 
@@ -1058,9 +1175,16 @@ describe('worker notification routing', () => {
     a.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
     socket().open();
     socket().emit(
-      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's', heartbeatMs: 5000 }))
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's', heartbeatMs: 5000 })
+      )
     );
-    socket().emit(serverFrame(2, MsgType.NOTIFICATION, 0, create(NotificationSchema, { id: 'n-2', title: 'x' })));
+    socket().emit(
+      serverFrame(2, MsgType.NOTIFICATION, 0, create(NotificationSchema, { id: 'n-2', title: 'x' }))
+    );
     expect(notifications(a.posted)[0]?.severity).toBe('info');
   });
 });
@@ -1095,7 +1219,12 @@ describe('worker user filter (transport)', () => {
     drivers.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
     socket().open();
     socket().emit(
-      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-1', resumeToken: 'r-1', heartbeatMs: 5000 }))
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-1', resumeToken: 'r-1', heartbeatMs: 5000 })
+      )
     );
     return drivers;
   }
@@ -1127,15 +1256,24 @@ describe('worker user filter (transport)', () => {
   it('a GAP re-subscribe restores the latest filter', async () => {
     const d = connectDev();
     d.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices', filter: FILTER } });
-    socket().emit(serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 1n })));
+    socket().emit(
+      serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 1n }))
+    );
     d.send({ type: 'subscribeUpdate', subId: 7, filter: FILTER2 }); // change the filter, then drop
     socket().close();
     await vi.advanceTimersByTimeAsync(250);
     socket(1).open();
     socket(1).emit(
-      serverFrame(7, MsgType.RESUMED, 0, create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.GAP }] }))
+      serverFrame(
+        7,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.GAP }] })
+      )
     );
-    const resub = socket(1).sent.map((b) => decodeProto(b)).find((f) => f.type === MsgType.SUBSCRIBE);
+    const resub = socket(1)
+      .sent.map((b) => decodeProto(b))
+      .find((f) => f.type === MsgType.SUBSCRIBE);
     expect((resub?.payload as Subscribe | undefined)?.filter).toBe(FILTER2);
   });
 
@@ -1144,16 +1282,28 @@ describe('worker user filter (transport)', () => {
     // sub 7: rejected before it was ever confirmed → terminal.
     d.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices', filter: 'bad' } });
     socket().emit(
-      serverFrame(5, MsgType.SUBSCRIBE_REJECT, 7, create(SubscribeRejectSchema, { code: 4, message: 'invalid filter' }))
+      serverFrame(
+        5,
+        MsgType.SUBSCRIBE_REJECT,
+        7,
+        create(SubscribeRejectSchema, { code: 4, message: 'invalid filter' })
+      )
     );
     expect(rejectsFor(d.posted, 7).at(-1)?.terminal).toBe(true);
 
     // sub 8: confirmed, then a bad filter UPDATE is rejected → non-terminal (the stream stays live).
     d.send({ type: 'subscribe', subId: 8, spec: { tableRef: 'prices' } });
-    socket().emit(serverFrame(6, MsgType.SUBSCRIBED, 8, create(SubscribedSchema, { totalRows: 1n })));
+    socket().emit(
+      serverFrame(6, MsgType.SUBSCRIBED, 8, create(SubscribedSchema, { totalRows: 1n }))
+    );
     d.send({ type: 'subscribeUpdate', subId: 8, filter: 'bad' });
     socket().emit(
-      serverFrame(7, MsgType.SUBSCRIBE_REJECT, 8, create(SubscribeRejectSchema, { code: 4, message: 'invalid filter' }))
+      serverFrame(
+        7,
+        MsgType.SUBSCRIBE_REJECT,
+        8,
+        create(SubscribeRejectSchema, { code: 4, message: 'invalid filter' })
+      )
     );
     expect(rejectsFor(d.posted, 8).at(-1)?.terminal).toBe(false);
   });
@@ -1161,11 +1311,18 @@ describe('worker user filter (transport)', () => {
   it('a STRUCTURAL reject (unauthorized) after SUBSCRIBED is terminal — the stream is gone', () => {
     const d = connectDev();
     d.send({ type: 'subscribe', subId: 9, spec: { tableRef: 'prices' } });
-    socket().emit(serverFrame(5, MsgType.SUBSCRIBED, 9, create(SubscribedSchema, { totalRows: 1n })));
+    socket().emit(
+      serverFrame(5, MsgType.SUBSCRIBED, 9, create(SubscribedSchema, { totalRows: 1n }))
+    );
     // code 1 = UNAUTHORIZED: entitlement narrowed under us — a teardown even though it was confirmed
     // (unlike a code-4 INVALID_FILTER update-reject, which keeps the live stream).
     socket().emit(
-      serverFrame(6, MsgType.SUBSCRIBE_REJECT, 9, create(SubscribeRejectSchema, { code: 1, message: 'no' }))
+      serverFrame(
+        6,
+        MsgType.SUBSCRIBE_REJECT,
+        9,
+        create(SubscribeRejectSchema, { code: 1, message: 'no' })
+      )
     );
     expect(rejectsFor(d.posted, 9).at(-1)?.terminal).toBe(true);
   });
@@ -1173,19 +1330,31 @@ describe('worker user filter (transport)', () => {
   it('a non-structural reject of a GAP re-subscribe (before the new SUBSCRIBED) is terminal', async () => {
     const d = connectDev();
     d.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } });
-    socket().emit(serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 1n })));
+    socket().emit(
+      serverFrame(5, MsgType.SUBSCRIBED, 7, create(SubscribedSchema, { totalRows: 1n }))
+    );
     socket().close();
     await vi.advanceTimersByTimeAsync(250);
     socket(1).open();
     // RESUMED with GAP → re-SUBSCRIBE; the stale confirmation is cleared, so the stream is unconfirmed
     // in the new session until a new SUBSCRIBED arrives.
     socket(1).emit(
-      serverFrame(7, MsgType.RESUMED, 0, create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.GAP }] }))
+      serverFrame(
+        7,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.GAP }] })
+      )
     );
     // The re-SUBSCRIBE is rejected with code 4 (a NON-structural code, so terminality turns purely on
     // confirmation) before any new SUBSCRIBED → terminal, not mistaken for an update-reject.
     socket(1).emit(
-      serverFrame(8, MsgType.SUBSCRIBE_REJECT, 7, create(SubscribeRejectSchema, { code: 4, message: 'no' }))
+      serverFrame(
+        8,
+        MsgType.SUBSCRIBE_REJECT,
+        7,
+        create(SubscribeRejectSchema, { code: 4, message: 'no' })
+      )
     );
     expect(rejectsFor(d.posted, 7).at(-1)?.terminal).toBe(true);
   });

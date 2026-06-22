@@ -64,7 +64,11 @@ const METADATA_V2 = JSON.stringify({
   ],
   panels: [
     { id: 'panel.prices', title: 'Prices', view: { type: 'table', table: 'prices', config: {} } },
-    { id: 'panel.top-movers', title: 'Top Movers', view: { type: 'table', table: 'prices', config: {} } },
+    {
+      id: 'panel.top-movers',
+      title: 'Top Movers',
+      view: { type: 'table', table: 'prices', config: {} },
+    },
   ],
   menus: [
     {
@@ -167,6 +171,7 @@ function makeConnection(
         onDelta: () => () => {},
         onReject: () => () => {},
         onStatus: () => () => {},
+        onResnapshot: () => () => {},
         setViewport: vi.fn(),
         updateSort: vi.fn(),
         updateExpanded: vi.fn(),
@@ -319,7 +324,9 @@ describe('AppShell', () => {
   });
 
   it('does NOT open defaultViews when a saved workspace exists (restore path wins)', async () => {
-    const { client, loadCount, subscribeSpecs } = makeConnection('{"version":1,"layout":{},"viewState":{}}');
+    const { client, loadCount, subscribeSpecs } = makeConnection(
+      '{"version":1,"layout":{},"viewState":{}}'
+    );
     render(
       <AppShell model={interpret(METADATA)} connection={client} defaultPanels={['panel.prices']} />
     );
@@ -411,7 +418,7 @@ describe('AppShell', () => {
     );
   });
 
-  it('restores a panel\'s persisted sort before subscribing (restore-before-subscribe)', async () => {
+  it("restores a panel's persisted sort before subscribing (restore-before-subscribe)", async () => {
     // Phase 1: open the view and capture the autosaved envelope (it carries the dock tree).
     const first = makeConnection();
     const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
@@ -507,7 +514,10 @@ describe('AppShell', () => {
     const conn = makeConnection();
     const played: string[] = [];
     const model = interpret(
-      JSON.stringify({ app: { id: 'a' }, sounds: [{ event: 'notification.fill', default: 'fill.ogg' }] })
+      JSON.stringify({
+        app: { id: 'a' },
+        sounds: [{ event: 'notification.fill', default: 'fill.ogg' }],
+      })
     );
     const notifier: ToastNotifier = {
       show: () => undefined,

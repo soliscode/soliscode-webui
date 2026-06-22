@@ -162,6 +162,11 @@ export function mountTableView(
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
   });
+  // GAP / re-snapshot (data-layer.md): arm the store on the worker's re-SUBSCRIBE signal (keep stale rows
+  // rendered, status → gap_recovering); the swap commits on the re-SUBSCRIBED echo handled below.
+  const offResnapshot = channel.onResnapshot(() => {
+    store.beginResnapshot();
+  });
 
   // ── Editing (server-authoritative) ──────────────────────────────────────────────────────────────
   // Preflight each binding against the command catalog: only a valid binding makes its column editable;
@@ -198,10 +203,32 @@ export function mountTableView(
     zIndex: '5',
   });
   container.appendChild(statusEl);
-  const setStatus = (message: string): void => {
-    statusEl.textContent = message;
-    statusEl.style.display = message === '' ? 'none' : 'block';
+  // The strip shows transient messages (edit/filter errors, red) but a gap re-snapshot takes precedence
+  // with a neutral "Recovering…" indicator (data-layer.md: the store keeps stale rows rendered until the
+  // atomic swap). Tracking both separately means recovery doesn't clobber a pending error and vice-versa.
+  let recovering = false;
+  let statusMessage = '';
+  const renderStatus = (): void => {
+    if (recovering) {
+      statusEl.textContent = 'Recovering…';
+      statusEl.style.background = '#e8f0fe';
+      statusEl.style.color = '#1a4d8f';
+      statusEl.style.display = 'block';
+      return;
+    }
+    statusEl.textContent = statusMessage;
+    statusEl.style.background = '#fde8e8';
+    statusEl.style.color = '#900';
+    statusEl.style.display = statusMessage === '' ? 'none' : 'block';
   };
+  const setStatus = (message: string): void => {
+    statusMessage = message;
+    renderStatus();
+  };
+  const offStatus = store.onStatusChange(() => {
+    recovering = store.status() === 'gap_recovering';
+    renderStatus();
+  });
 
   // Marked cells tracked by rowKey → column → kind. A `pending` mark is the in-flight + double-submit
   // guard (edit-1 won't reopen a pending cell), so it is NEVER pruned — it's cleared only when its
@@ -328,6 +355,10 @@ export function mountTableView(
   };
 
   const offSubscribed = channel.onSubscribed((info) => {
+    // Commit any armed gap re-snapshot (this echo confirms the new epoch — drives the atomic swap even
+    // when the new snapshot is empty). A no-op unless recovering, so an ordinary resort echo is ignored.
+    // Must run BEFORE the grid guard: the echo arrives with the grid already built.
+    store.commitResnapshot();
     // Build the grid once, when the schema is known; later SUBSCRIBED echoes (e.g. after a resort)
     // must not rebuild it.
     if (grid) {
@@ -531,6 +562,8 @@ export function mountTableView(
     offReject();
     offPrune();
     channel.unsubscribe();
+    offResnapshot();
+    offStatus();
     grid?.destroy();
     storeFrame.dispose();
     statusEl.remove();

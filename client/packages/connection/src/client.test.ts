@@ -151,6 +151,25 @@ describe('createConnectionClient', () => {
     expect(deltas).toHaveLength(1);
   });
 
+  it('dispatches a resnapshot message to the owning channel only', () => {
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const a = client.subscribe({ tableRef: 'prices' });
+    const b = client.subscribe({ tableRef: 'orders' });
+    let aCount = 0;
+    let bCount = 0;
+    a.onResnapshot(() => {
+      aCount += 1;
+    });
+    b.onResnapshot(() => {
+      bCount += 1;
+    });
+
+    emit({ kind: 'resnapshot', subId: a.subId } satisfies SubMessage);
+    expect(aCount).toBe(1);
+    expect(bCount).toBe(0); // routed by subId, not broadcast
+  });
+
   it('never sends OIDC endpoints to the worker in the start request', () => {
     const { worker, sent } = fakeWorker();
     createConnectionClient(worker, {

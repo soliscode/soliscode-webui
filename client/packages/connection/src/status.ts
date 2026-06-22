@@ -96,7 +96,13 @@ export type PortRequest =
   // A full-state SUBSCRIBE_UPDATE (doc 08 T19). Any dimension may be omitted; the worker fills the
   // missing ones from the remembered spec so the wire frame always carries the complete sort + filter +
   // expand.
-  | { type: 'subscribeUpdate'; subId: number; sort?: SortSpec[]; expandedKeys?: string[]; filter?: string }
+  | {
+      type: 'subscribeUpdate';
+      subId: number;
+      sort?: SortSpec[];
+      expandedKeys?: string[];
+      filter?: string;
+    }
   | { type: 'viewport'; subId: number; first: number; last: number }
   | { type: 'unsubscribe'; subId: number }
   // Diagnostic: drop the current socket to exercise reconnect + resume (a connection self-test; the
@@ -237,6 +243,10 @@ export interface NotificationMessage {
  */
 export type SubMessage =
   | { kind: 'subscribed'; subId: number; schema: DecodedColumn[]; totalRows: number }
+  // The worker is re-SUBSCRIBING this stream after a gap (RESUMED{GAP}) or a non-resumed reconnect — a
+  // re-snapshot is incoming. The window arms its store for an atomic epoch swap (keep stale rows shown);
+  // the swap commits on the following `subscribed` echo. Purely internal (not an SWP wire frame).
+  | { kind: 'resnapshot'; subId: number }
   | { kind: 'delta'; subId: number; delta: DecodedDelta }
   // `terminal` is false for a reject that arrives AFTER the stream was confirmed (a SUBSCRIBE_UPDATE
   // reject, e.g. INVALID_FILTER): the subscription stays live and the panel reverts the change, rather
