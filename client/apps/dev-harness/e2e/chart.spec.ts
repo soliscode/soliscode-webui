@@ -1,0 +1,30 @@
+import { expect, test } from '@playwright/test';
+
+// M6.22 slice 5 acceptance: a `chart` view mounts SolisChart end to end (metadata → interpreter →
+// mountChartView → SolisChart → ECharts) and streams live from the conflated price feed. The chart
+// windows a single source row, so its update-mode points render as one clean x-monotonic line.
+test('opens a streaming line chart from the menu', async ({ page }) => {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+
+  // The chart panel is published in the baseline metadata; open it from the menu/catalog.
+  await page.locator('[data-panel="panel.price-chart"]').first().click();
+
+  // SolisChart mounts: its container + an ECharts canvas appear, with no error placeholder.
+  const chart = page.locator('.sc-chart').first();
+  await expect(chart).toBeVisible({ timeout: 15_000 });
+  const canvas = chart.locator('canvas').first();
+  await expect(canvas).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.sc-chart-error')).toHaveCount(0);
+
+  // The canvas has real dimensions (ECharts sized to the panel, not a 0×0 stub).
+  const box = await canvas.boundingBox();
+  expect(box?.width ?? 0).toBeGreaterThan(0);
+  expect(box?.height ?? 0).toBeGreaterThan(0);
+
+  // It streams: as conflated DELTAs arrive the chart repaints, so the canvas pixels change over time.
+  const snapshot = (): Promise<string> =>
+    canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
+  const before = await snapshot();
+  await expect.poll(snapshot, { timeout: 20_000 }).not.toBe(before);
+});

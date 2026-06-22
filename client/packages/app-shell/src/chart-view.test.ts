@@ -110,11 +110,11 @@ function renderedElement(root: RootStub, call = 0): ReactElement {
 }
 
 describe('buildChartSubscribeSpec', () => {
-  it('windows a default key count with the default cadence', () => {
+  it('windows a single source row (no seriesKey) with the default cadence', () => {
     expect(buildChartSubscribeSpec('prices', chartConfig())).toEqual({
       tableRef: 'prices',
       first: 0,
-      last: 63,
+      last: 0,
       cadenceMs: 100,
     });
   });
