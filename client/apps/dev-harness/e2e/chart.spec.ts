@@ -4,6 +4,9 @@ import { expect, test } from '@playwright/test';
 // mountChartView → SolisChart → ECharts) and streams live from the conflated price feed. The chart
 // windows a single source row, so its update-mode points render as one clean x-monotonic line.
 test('opens a streaming line chart from the menu', async ({ page }) => {
+  // Headroom over the 20s streaming poll + mount waits: the windowed row-0 symbol updates only
+  // ~0.5×/sec from the conflated feed, so the first repaint after the baseline snapshot can lag.
+  test.setTimeout(45_000);
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
