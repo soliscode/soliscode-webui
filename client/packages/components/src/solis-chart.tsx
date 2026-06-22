@@ -280,7 +280,9 @@ export function SolisChart({
 
     // Sync the ECharts series to the live fan-out set, REMOVING evicted ones (`replaceMerge` drops any
     // series id absent from the supplied list). `replaceMerge` resets the kept series' data, so
-    // immediately re-window every live feed (marks them dirty) and flush synchronously — no blank frame.
+    // `controller.setWindow` re-windows every live feed — which marks them all dirty — and we flush
+    // synchronously to re-supply in the same tick (no blank frame). It's a real paint, so it bumps the
+    // `scPaints` counter like {@link requestPaint} (but flushes now rather than on the next frame).
     const syncLiveSeries = (c: EChartsType): void => {
       if (controller === null) {
         return;
@@ -289,6 +291,8 @@ export function SolisChart({
       c.setOption({ series: seriesSkeletons(liveInstances) }, { replaceMerge: ['series'] });
       applyVisibleSeries(c, liveInstances);
       controller.setWindow(el.clientWidth);
+      paints += 1;
+      el.dataset.scPaints = String(paints);
       scheduler?.flush();
     };
 
