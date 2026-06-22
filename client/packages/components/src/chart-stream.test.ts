@@ -6,6 +6,7 @@ import type { ChartViewConfig } from './chart-config.js';
 import {
   createFlushScheduler,
   createSeriesFeeds,
+  createSeriesKeyController,
   type ChartDatum,
   type ChartTarget,
   type SeriesFeed,
@@ -77,6 +78,151 @@ describe('createSeriesFeeds', () => {
     store.applyDelta(
       delta({ upserts: [row(0, 'k', { ts: 1, o: 10, h: 15, l: 8, c: 12 })], totalRows: 1 })
     );
+    expect(feed?.renderData()).toEqual([[1, 10, 12, 8, 15]]);
+  });
+});
+
+describe('createSeriesKeyController', () => {
+  function lineConfig(overrides: Partial<ChartViewConfig> = {}): ChartViewConfig {
+    return {
+      chartType: 'line',
+      series: [{ id: 'px', column: 'price' }],
+      xAxis: { column: 'ts', type: 'time' },
+      seriesKey: 'symbol',
+      historyDepth: 100,
+      ...overrides,
+    };
+  }
+
+  it('instantiates one series per distinct key value, each an append-mode time series per key', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, lineConfig());
+
+    store.applyDelta(
+      delta({
+        upserts: [
+          row(0, 'AAA', { symbol: 'AAA', ts: 1, price: 10 }),
+          row(1, 'BBB', { symbol: 'BBB', ts: 1, price: 20 }),
+        ],
+        totalRows: 2,
+      })
+    );
+    const fresh = controller.reconcile();
+    // One instance per distinct value; id/name are the bare value for a single template.
+    expect(fresh.map((i) => i.id)).toEqual(['AAA', 'BBB']);
+    expect(fresh.map((i) => i.name)).toEqual(['AAA', 'BBB']);
+    expect(controller.feeds.map((f) => f.id)).toEqual(['AAA', 'BBB']);
+
+    // Each feed is scoped to its key (keyFilter) and ACCUMULATES across ticks (append, not replace).
+    store.applyDelta(
+      delta({ patches: [row(0, 'AAA', { symbol: 'AAA', ts: 2, price: 11 })], totalRows: 2 })
+    );
+    const [aaa, bbb] = controller.feeds;
+    expect(aaa?.renderData()).toEqual([
+      [1, 10],
+      [2, 11],
+    ]);
+    expect(bbb?.renderData()).toEqual([[1, 20]]); // BBB untouched, only its own point
+  });
+
+  it('downsamples each per-key append series with LTTB to the render budget', () => {
+    const store = new PanelStore(immediateRaf);
+    // maxPoints 3 is the render budget (no setWindow called → it governs); push 5 advancing ticks.
+    const controller = createSeriesKeyController(store, lineConfig({ maxPoints: 3 }));
+    store.applyDelta(
+      delta({ upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 1, price: 10 })], totalRows: 1 })
+    );
+    controller.reconcile();
+    for (let ts = 2; ts <= 5; ts++) {
+      store.applyDelta(
+        delta({ patches: [row(0, 'AAA', { symbol: 'AAA', ts, price: 10 + ts })], totalRows: 1 })
+      );
+    }
+    const [feed] = controller.feeds;
+    const data = feed?.renderData() ?? [];
+    expect(data).toHaveLength(3); // 5 raw points → LTTB to the 3-point budget
+    expect(data[0]?.[0]).toBe(1); // first kept
+    expect(data[data.length - 1]?.[0]).toBe(5); // last kept
+  });
+
+  it('reconcile is incremental: returns only newly-seen values, accumulating instances()', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, lineConfig());
+
+    store.applyDelta(
+      delta({ upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 1, price: 10 })], totalRows: 1 })
+    );
+    expect(controller.reconcile().map((i) => i.id)).toEqual(['AAA']);
+    expect(controller.reconcile()).toEqual([]); // nothing new
+
+    store.applyDelta(
+      delta({ upserts: [row(1, 'BBB', { symbol: 'BBB', ts: 1, price: 20 })], totalRows: 2 })
+    );
+    expect(controller.reconcile().map((i) => i.id)).toEqual(['BBB']); // only the new value
+    expect(controller.instances().map((i) => i.id)).toEqual(['AAA', 'BBB']);
+  });
+
+  it('caps distinct values at seriesCap, dropping overflow in server-index order', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, lineConfig({ seriesCap: 2 }));
+    store.applyDelta(
+      delta({
+        upserts: [
+          row(0, 'A', { symbol: 'A', ts: 1, price: 1 }),
+          row(1, 'B', { symbol: 'B', ts: 1, price: 2 }),
+          row(2, 'C', { symbol: 'C', ts: 1, price: 3 }),
+        ],
+        totalRows: 3,
+      })
+    );
+    expect(controller.reconcile().map((i) => i.id)).toEqual(['A', 'B']); // C dropped (over cap)
+    expect(controller.instances()).toHaveLength(2);
+  });
+
+  it('namespaces id and labels name per template when there are several templates', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(
+      store,
+      lineConfig({
+        series: [
+          { id: 'bid', column: 'bid' },
+          { id: 'ask', name: 'Ask', column: 'ask' },
+        ],
+      })
+    );
+    store.applyDelta(
+      delta({ upserts: [row(0, 'AAA', { symbol: 'AAA', bid: 1, ask: 2, ts: 1 })], totalRows: 1 })
+    );
+    const fresh = controller.reconcile();
+    expect(fresh.map((i) => i.id)).toEqual(['bid:AAA', 'ask:AAA']);
+    expect(fresh.map((i) => i.name)).toEqual(['AAA bid', 'AAA Ask']);
+  });
+
+  it('falls back to the row key when the seriesKey column is absent', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, lineConfig({ seriesKey: 'missing' }));
+    store.applyDelta(delta({ upserts: [row(0, 'ROWKEY', { ts: 1, price: 10 })], totalRows: 1 }));
+    expect(controller.reconcile().map((i) => i.id)).toEqual(['ROWKEY']);
+  });
+
+  it('fans out candlestick series per key in update mode', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(
+      store,
+      lineConfig({
+        chartType: 'candlestick',
+        series: [{ id: 'bar', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' } }],
+      })
+    );
+    store.applyDelta(
+      delta({
+        upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 1, o: 10, h: 15, l: 8, c: 12 })],
+        totalRows: 1,
+      })
+    );
+    controller.reconcile();
+    const [feed] = controller.feeds;
+    expect(feed?.id).toBe('AAA');
     expect(feed?.renderData()).toEqual([[1, 10, 12, 8, 15]]);
   });
 });

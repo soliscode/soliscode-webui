@@ -40,8 +40,11 @@ export {
 } from './chart-options.js';
 export {
   createSeriesFeeds,
+  createSeriesKeyController,
   createFlushScheduler,
   type SeriesFeed,
+  type SeriesInstance,
+  type SeriesKeyController,
   type ChartTarget,
   type ChartDatum,
   type FlushScheduler,

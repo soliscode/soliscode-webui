@@ -31,3 +31,25 @@ test('opens a streaming line chart from the menu', async ({ page }) => {
   const before = await snapshot();
   await expect.poll(snapshot, { timeout: 20_000 }).not.toBe(before);
 });
+
+// M6.22 T10: a seriesKey view fans the table into one append-mode (LTTB) series per distinct key
+// value. Exercises the dynamic controller end to end (5 symbols, registered at runtime as they arrive).
+test('opens a seriesKey fan-out chart that streams multiple series', async ({ page }) => {
+  test.setTimeout(45_000);
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+
+  await page.locator('[data-panel="panel.symbols-chart"]').first().click();
+
+  const chart = page.locator('.sc-chart').first();
+  await expect(chart).toBeVisible({ timeout: 15_000 });
+  const canvas = chart.locator('canvas').first();
+  await expect(canvas).toBeVisible({ timeout: 15_000 });
+  await expect(page.locator('.sc-chart-error')).toHaveCount(0);
+
+  // It streams: per-key series register and repaint as the windowed symbols tick.
+  const snapshot = (): Promise<string> =>
+    canvas.evaluate((el: HTMLCanvasElement) => el.toDataURL());
+  const before = await snapshot();
+  await expect.poll(snapshot, { timeout: 20_000 }).not.toBe(before);
+});

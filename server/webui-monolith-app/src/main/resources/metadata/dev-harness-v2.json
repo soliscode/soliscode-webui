@@ -83,6 +83,23 @@
           "historyDepth": 500
         }
       }
+    },
+    {
+      "id": "panel.symbols-chart",
+      "title": "Symbols Chart",
+      "view": {
+        "type": "chart",
+        "table": "prices",
+        "config": {
+          "chartType": "line",
+          "xAxis": { "column": "lastUpdate", "type": "time" },
+          "seriesKey": "symbol",
+          "seriesCap": 5,
+          "series": [{ "id": "s.price", "column": "price" }],
+          "historyDepth": 500,
+          "maxPoints": 400
+        }
+      }
     }
   ],
   "menus": [
@@ -93,7 +110,8 @@
         { "type": "open-panel", "panel": "panel.prices" },
         { "type": "open-panel", "panel": "panel.top-movers" },
         { "type": "open-panel", "panel": "panel.order" },
-        { "type": "open-panel", "panel": "panel.price-chart" }
+        { "type": "open-panel", "panel": "panel.price-chart" },
+        { "type": "open-panel", "panel": "panel.symbols-chart" }
       ]
     }
   ]

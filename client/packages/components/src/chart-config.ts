@@ -62,7 +62,10 @@ export interface ChartViewConfig {
   xAxis: ChartXAxis;
   /**
    * Optional column that splits one table into N series by distinct value — one series per key
-   * (features/charts.md T10), capped by {@link seriesCap}.
+   * (features/charts.md T10), capped by {@link seriesCap}. Best set to the table's **key column**
+   * (then each value is one row → a true per-key series). For a non-key column the first row carrying
+   * each value is the representative (its track is plotted; group-by aggregation is a follow-up). The
+   * cap bounds lifetime-distinct values with no eviction — intended for stable, bounded-cardinality keys.
    */
   seriesKey?: string;
   /** Max distinct series instantiated when `seriesKey` is set (the series cap, T10). */
