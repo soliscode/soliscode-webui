@@ -239,32 +239,61 @@ export function SolisChart({
       persist();
     };
 
-    // Register the ECharts series for newly-instantiated fan-out instances (skeleton with `type` — the
-    // data flush only carries `{id,data}`, so the skeleton MUST precede it). Re-applies any persisted
-    // visible-series selection to the new names so a hidden key stays hidden when it (re)appears.
-    const registerSeries = (c: EChartsType, instances: readonly SeriesInstance[]): void => {
-      const newSeries: ChartSeriesOption[] = [];
+    const seriesSkeletons = (instances: readonly SeriesInstance[]): ChartSeriesOption[] => {
+      const out: ChartSeriesOption[] = [];
       for (const instance of instances) {
         const series = buildSeries(config.chartType, instance.template, {
           id: instance.id,
           name: instance.name,
         });
         if (series !== null) {
-          newSeries.push(series);
+          out.push(series);
         }
       }
+      return out;
+    };
+
+    // Re-apply any persisted visible-series selection to the given instances, so a hidden key stays
+    // hidden when it (re)appears. (The legend auto-derives names for the seriesKey path.)
+    const applyVisibleSeries = (c: EChartsType, instances: readonly SeriesInstance[]): void => {
+      if (viewState.visibleSeries === undefined) {
+        return;
+      }
+      const visible = viewState.visibleSeries;
+      const selected: Record<string, boolean> = {};
+      for (const instance of instances) {
+        selected[instance.name] = visible.includes(instance.name);
+      }
+      c.setOption({ legend: [{ selected }] });
+    };
+
+    // Register the ECharts series for newly-instantiated fan-out instances (skeleton with `type` — the
+    // data flush only carries `{id,data}`, so the skeleton MUST precede it).
+    const registerSeries = (c: EChartsType, instances: readonly SeriesInstance[]): void => {
+      const newSeries = seriesSkeletons(instances);
       if (newSeries.length === 0) {
         return;
       }
       c.setOption({ series: newSeries }, { lazyUpdate: true });
-      if (viewState.visibleSeries !== undefined) {
-        const visible = viewState.visibleSeries;
-        const selected: Record<string, boolean> = {};
-        for (const instance of instances) {
-          selected[instance.name] = visible.includes(instance.name);
-        }
-        c.setOption({ legend: [{ selected }] });
+      applyVisibleSeries(c, instances);
+    };
+
+    // Sync the ECharts series to the live fan-out set, REMOVING evicted ones (`replaceMerge` drops any
+    // series id absent from the supplied list). `replaceMerge` resets the kept series' data, so
+    // `controller.setWindow` re-windows every live feed — which marks them all dirty — and we flush
+    // synchronously to re-supply in the same tick (no blank frame). It's a real paint, so it bumps the
+    // `scPaints` counter like {@link requestPaint} (but flushes now rather than on the next frame).
+    const syncLiveSeries = (c: EChartsType): void => {
+      if (controller === null) {
+        return;
       }
+      const liveInstances = controller.instances();
+      c.setOption({ series: seriesSkeletons(liveInstances) }, { replaceMerge: ['series'] });
+      applyVisibleSeries(c, liveInstances);
+      controller.setWindow(el.clientWidth);
+      paints += 1;
+      el.dataset.scPaints = String(paints);
+      scheduler?.flush();
     };
 
     const build = (): void => {
@@ -338,15 +367,18 @@ export function SolisChart({
     // Each post-flush store notify (already rAF-coalesced) requests one chart flush. For a seriesKey
     // view, reconcile runs even while hidden — it creates the per-key feeds (so late keys keep
     // accumulating) AND evicts/disposes the feeds of keys whose row left the window (the data-plane
-    // leak fix); only registering the freshly-added series + the paint are gated on visibility. The
-    // ECharts series of an evicted key lingers (frozen, off the flush) until the next theme re-init
-    // re-registers only the live set — full per-eviction ECharts removal is a follow-up (issue #22).
+    // leak); registering/removing the ECharts series + the paint are gated on visibility (on re-show
+    // `onShow` does a full live-set sync, so evictions while hidden are reconciled then).
     const offData = store.onChange(() => {
       const visible = isVisible();
       if (controller !== null && chart !== null) {
-        const { added } = controller.reconcile();
+        const { added, evicted } = controller.reconcile();
         if (visible) {
-          registerSeries(chart, added);
+          if (evicted.length > 0) {
+            syncLiveSeries(chart); // remove the evicted series (and re-supply the survivors)
+          } else {
+            registerSeries(chart, added); // incremental add (the common growth path)
+          }
         }
       }
       if (visible) {
@@ -359,24 +391,24 @@ export function SolisChart({
 
     // On visibility change: (1) retune the store cadence — becoming visible flushes the store's pending
     // batch synchronously, which re-enters the data handler above (now visible) so the buffers are
-    // current; then (2) on re-show catch up — re-measure (the panel may have resized while hidden),
-    // re-register all instances (including any created while hidden), and paint once.
+    // current; then (2) on re-show catch up — re-measure (the panel may have resized while hidden) and
+    // sync the ECharts series to the live set (adds keys + removes any series evicted while hidden),
+    // which re-supplies data and paints.
     const offVisibility = visibility?.onChange((nowVisible) => {
       store.setKeepAlive(!nowVisible);
       if (!nowVisible || chart === null) {
         return;
       }
       chart.resize();
-      const width = el.clientWidth;
       if (controller !== null) {
-        controller.setWindow(width);
-        registerSeries(chart, controller.instances());
+        syncLiveSeries(chart);
       } else {
+        const width = el.clientWidth;
         for (const feed of feeds) {
           feed.setWindow(width);
         }
+        requestPaint();
       }
-      requestPaint();
     });
 
     // Panel/splitter resize: coalesce to a frame, resize the canvas, and re-window the buffers.
