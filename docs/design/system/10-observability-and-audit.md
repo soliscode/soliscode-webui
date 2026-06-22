@@ -98,6 +98,12 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
 
 ## Health and readiness
 
-Each service exposes `/health/live` (process up) and `/health/ready` (bus connected, repository
-reachable, plugins started, **not draining**). Readiness gates LB membership and rolling-upgrade
-orchestration (doc 11).
+Each service exposes liveness (process up) and readiness (bus connected, repository reachable,
+plugins started, **not draining**) via Spring Boot Actuator health probes —
+`/actuator/health/liveness` and `/actuator/health/readiness` — with a `readiness` health group that
+includes the service's own contributor (the adapter's `adapterReadiness`, the monolith's
+`monolithReadiness`) plus the framework readiness state. Readiness gates LB membership and
+rolling-upgrade orchestration (doc 11); a drain (graceful shutdown) flips the monolith's readiness
+DOWN ahead of the actual stop via a shared `DrainState` flag so new sessions route elsewhere while
+existing ones finish. Scrape metrics at `/actuator/prometheus`; the management surface is limited to
+`health,prometheus,info` on the internal network (doc 09).

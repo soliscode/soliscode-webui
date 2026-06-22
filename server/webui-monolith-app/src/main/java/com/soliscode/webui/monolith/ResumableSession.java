@@ -93,6 +93,7 @@ final class ResumableSession {
     private final Object sendLock = new Object();
     private final ResumeBuffer resumeBuffer;
     private final ConflationScheduler conflation;
+    private final SwpFrameMetrics frameMetrics;
 
     // Guards the socket/bound/closed lifecycle transitions (bind/rebind/detach/teardown/end) so a
     // retention teardown can't race a reconnect. Distinct from sendLock (the per-frame write path).
@@ -105,7 +106,8 @@ final class ResumableSession {
 
     ResumableSession(final String id, final String token, final AuthPrincipal principal,
             final ResourceAuthorizer resourceAuthorizer, final SessionLimits sessionLimits,
-            final MarketDataBackend dataBackend, final int bufferFrames, final long bufferBytes) {
+            final MarketDataBackend dataBackend, final int bufferFrames, final long bufferBytes,
+            final SwpFrameMetrics swpFrameMetrics) {
         this.sessionId = id;
         this.resumeToken = token;
         this.subject = principal.subject();
@@ -118,6 +120,21 @@ final class ResumableSession {
         this.resumeBuffer = new ResumeBuffer(bufferFrames, bufferBytes);
         this.conflation = new ConflationScheduler(this::onConflatedFlush);
         this.conflation.start(DEFAULT_CADENCE_MS);
+        this.frameMetrics = swpFrameMetrics;
+    }
+
+    /** Active subscriptions on this session (observability gauge, doc 10 §UI server / C3). */
+    int subscriptionCount() {
+        return views.size();
+    }
+
+    /** Total windowed rows across this session's subscriptions (observability gauge, C3). */
+    long windowedRowCount() {
+        long total = 0;
+        for (final long rows : lastTotal.values()) {
+            total += rows;
+        }
+        return total;
     }
 
     /** Updates the cached role set (doc 09: re-evaluated on every TOKEN_REFRESH / resume). */
@@ -282,6 +299,9 @@ final class ResumableSession {
             resumeBuffer.append(new SentFrame(s, subId, bytes));
             writeBytes(bytes);
         }
+        // Count the frame on its writer lane (swp.frames.out, SLO D1). Resume-replay (writeBytes of an
+        // already-buffered frame) is not re-counted — only the original production here.
+        frameMetrics.recordOut(type);
     }
 
     /** Writes already-encoded bytes to the bound socket; a no-op while detached (buffer only). */

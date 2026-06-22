@@ -4,6 +4,10 @@ spring:
 
 server:
   port: 8080
+  # Graceful shutdown (doc 11 rolling upgrade): on SIGTERM, stop accepting new work and let in-flight
+  # requests finish within the lifecycle timeout. Spring flips readiness to REFUSING_TRAFFIC at this
+  # point, and the DrainState ContextClosedEvent hook flips the monolith's own readiness contributor.
+  shutdown: graceful
 
 # Authentication (doc 09). The shipped default is FAIL-CLOSED: with no issuer configured every
 # session is denied. A real deployment sets webui.oidc.issuer (+ audience + jwks-uri) to validate
@@ -20,3 +24,24 @@ webui:
 logging:
   level:
     com.soliscode.webui: INFO
+
+# Observability surface (doc 10), limited to liveness/readiness/metrics on the internal network
+# (doc 09). Liveness/readiness ride Actuator's health probes at /actuator/health/{liveness,readiness};
+# the readiness group includes the monolith's own contributor + the built-in readiness state, so a
+# drain flips readiness DOWN ahead of shutdown (doc 11 rolling upgrade). Prometheus scrapes
+# /actuator/prometheus. All meters carry an application tag so the fleet dashboards can split by app.
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,prometheus,info
+  endpoint:
+    health:
+      probes:
+        enabled: true
+      group:
+        readiness:
+          include: monolithReadiness,readinessState
+  metrics:
+    tags:
+      application: ${spring.application.name}

@@ -7,6 +7,7 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
+import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -30,6 +31,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("dev")
+// This test's one-frame resume buffer is a unique context; isolate it (like the sibling SWP integration
+// tests) so the static SessionManager.instance() the SwpEndpoint resolves is THIS context's buffer-1
+// manager at test time — otherwise another integration test's default-buffer context can win the static.
+@DirtiesContext(classMode = DirtiesContext.ClassMode.BEFORE_CLASS)
 class SwpResumeGapTest {
 
     private static final int SUB = 7;
