@@ -13,7 +13,12 @@ import {
   type ChartViewConfig,
   type ChartVisibility,
 } from '@soliscode/components';
-import { PanelStore, type ConnectionClient, type SubscribeSpec } from '@soliscode/connection';
+import {
+  PanelStore,
+  type ConnectionClient,
+  type FrameScheduler,
+  type SubscribeSpec,
+} from '@soliscode/connection';
 import { createRoot } from 'react-dom/client';
 
 import type { ViewModel } from './interpreter.js';
@@ -51,6 +56,7 @@ export function mountChartView(
   view: ViewModel,
   connection: ConnectionClient,
   theme: ChartThemeSource,
+  frames: FrameScheduler,
   host?: PanelHost,
   visibility?: ChartVisibility
 ): () => void {
@@ -60,7 +66,13 @@ export function mountChartView(
     return () => {};
   }
   const tableRef = view.table;
-  const store = new PanelStore();
+  // A chart has TWO per-frame tasks on the shared window FrameScheduler: the store flush and the chart
+  // paint. They register as two stable members regardless of seriesKey fan-out (feeds churn inside the
+  // one store, never as scheduler members). Under load they may land in different cohorts, so the paint
+  // can trail the store flush by ≤1 frame — invisible, the data is already buffered.
+  const storeFrame = frames.member();
+  const paintFrame = frames.member();
+  const store = new PanelStore(storeFrame.raf);
   const channel = connection.subscribe(buildChartSubscribeSpec(tableRef, config));
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
@@ -78,12 +90,23 @@ export function mountChartView(
     }
   });
   root.render(
-    <SolisChart store={store} config={config} theme={theme} host={host} visibility={visibility} />
+    <SolisChart
+      store={store}
+      config={config}
+      theme={theme}
+      host={host}
+      visibility={visibility}
+      raf={paintFrame.raf}
+    />
   );
   return () => {
     offDelta();
     offReject();
     channel.unsubscribe();
+    // Unregister both scheduler members so the cohort split stays balanced and no disposed callback
+    // lingers in the loop (the store's own teardown rides SolisChart's unmount below).
+    storeFrame.dispose();
+    paintFrame.dispose();
     // The store's teardown rides on SolisChart's unmount (it owns the store's feed lifecycle and calls
     // store.dispose()); defer the unmount so we never tear down synchronously inside a React
     // render/commit (Dockview may dispose a panel mid-cycle). A terminal reject already replaced the

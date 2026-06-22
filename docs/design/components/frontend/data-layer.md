@@ -72,16 +72,30 @@ inside the flush so listeners observe one coalesced `ChangeSet` per frame. Queue
 same key coalesce (union of changed fields, last value wins) — application is O(delta) and
 allocation-light. `SNAPSHOT` chunks reset the store (`GAP_RECOVERING` → swap on `done`).
 
-**rAF flush scheduler.** One `FrameScheduler` per window; PanelStores register on creation. Each
-animation frame it drains every visible panel's pending queue, applies deltas, then notifies
-listeners/bindings. Degradation: it watches Long Animation Frames (and its own flush duration);
-over budget for N consecutive frames ⇒ it partitions panels into cohorts and flushes alternate
-cohorts per frame (cadence halves per D2, input latency preserved per L3), restoring when frames
-recover. Hidden panels (background tab, collapsed group) flush at 1 Hz keep-alive only — realized
-today per-store by `PanelStore.setKeepAlive` (the shared `FrameScheduler` + cohort skipping is a
-later step); the chart wrapper toggles it from its panel `visibility`. While keep-alive is on, deltas
-coalesce over the ~1 s window and the feed pumps the latest row state per flush, so an append-mode
-time series coarsens to ≈1 point/sec for the hidden span (latest-wins, consistent with conflation).
+**rAF flush scheduler.** One `FrameScheduler` per window (`createFrameScheduler`, shipped in
+`@soliscode/connection` — the package this doc calls "`@soliscode/data`"). Every visible participant
+registers a **member** via `scheduler.member()`, which returns a `requestAnimationFrame`-shaped adapter
+passed where a store/chart expects its `raf`: a grid registers one member (its `PanelStore` flush — the
+grid reacts to the post-flush notify, it has no rAF of its own); a chart registers two (its store flush
++ its paint). All members run off the scheduler's single rAF instead of each self-scheduling an
+independent one. Each frame the scheduler runs every dirty member — applying that store's queued deltas
+and notifying its listeners/bindings — then times its own work. **Degradation (D2/L6):** over `budgetMs`
+for `enterFrames` consecutive frames ⇒ it splits members into two balanced cohorts (a new member joins
+the smaller one, so the split stays ±1 under open/close churn) and runs alternate cohorts per frame —
+each member's cadence halves (input latency preserved per L3) but per-frame work is bounded, so a
+pathological panel count never freezes the window (each cohort still runs ~30/s at 60 fps, far above the
+L6 ≥5/s floor). It restores via a full-work **probe** frame (every `exitFrames`-th degraded frame runs
+all members, timed against real full cost) that comes in under budget — not by mistaking a half-work
+frame for recovery. The drain is **snapshot-then-run**: each frame's callbacks are taken and cleared
+*before* any runs, so a callback that re-enqueues mid-frame (a store flush whose notify synchronously
+drives the chart's `requestPaint`) lands in the *next* frame and never double-runs. Long-Animation-Frame
+observation is a follow-up; v1 times only its own flush duration (the deterministic, testable signal).
+**Hidden panels** (background tab, collapsed group) still flush at 1 Hz keep-alive only, realized
+per-store by `PanelStore.setKeepAlive` (a hidden store uses its own ~1 s timer and never enqueues to the
+shared rAF, so the scheduler only ever degrades *visible* panels); the chart wrapper toggles it from its
+panel `visibility`. While keep-alive is on, deltas coalesce over the ~1 s window and the feed pumps the
+latest row state per flush, so an append-mode time series coarsens to ≈1 point/sec for the hidden span
+(latest-wins, consistent with conflation).
 
 **Subscription handle API.** `subscribe()` is the coarse path: one callback per flushed frame
 with the coalesced `ChangeSet`. `bindViewport()` is the grid's fine-grained path —

@@ -1,8 +1,9 @@
-import type {
-  ConnectionClient,
-  SubscribeRejection,
-  SubscribedInfo,
-  SubscriptionChannel,
+import {
+  createFrameScheduler,
+  type ConnectionClient,
+  type SubscribeRejection,
+  type SubscribedInfo,
+  type SubscriptionChannel,
 } from '@soliscode/connection';
 import type { TableViewConfig } from '@soliscode/components';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
@@ -90,7 +91,12 @@ describe('mountTableView filter/search', () => {
 
   it('re-sends the last-good filter on a non-terminal reject (corrects the worker spec, not just the UI)', () => {
     const h = makeHarness();
-    const dispose = mountTableView(container, view(tableConfig()), h.connection);
+    const dispose = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler()
+    );
     h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
 
     // Type a filter → after the debounce it goes to the wire as a non-empty structured filter.
@@ -112,7 +118,12 @@ describe('mountTableView filter/search', () => {
 
   it('does not loop re-sending a rejected filter when updates overlap (settles to the empty filter)', () => {
     const h = makeHarness();
-    const dispose = mountTableView(container, view(tableConfig()), h.connection);
+    const dispose = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler()
+    );
     h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
     const inputEl = container.querySelector<HTMLInputElement>('.sc-filter-row [data-col="symbol"]');
     // Two overlapping edits (both rejected here): pendingRevert ends up holding a to-be-rejected filter.
@@ -138,7 +149,7 @@ describe('mountTableView filter/search', () => {
   it('does not render filter/search controls for a hierarchical view (server rejects tree+filter)', () => {
     const h = makeHarness();
     const config = tableConfig({ search: true, hierarchy: { parentKey: 'parent' } });
-    const dispose = mountTableView(container, view(config), h.connection);
+    const dispose = mountTableView(container, view(config), h.connection, createFrameScheduler());
     h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
     expect(container.querySelector('.sc-filter-row')).toBeNull();
     expect(container.querySelector('.sc-search-input')).toBeNull();

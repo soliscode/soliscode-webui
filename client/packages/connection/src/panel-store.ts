@@ -4,6 +4,7 @@
  * index — the client never sorts) and coalesces updates onto a single animation frame so a burst of
  * deltas yields one render (L3 main-thread budget). Pure and host-agnostic; the rAF is injectable.
  */
+import type { Raf } from './frame-scheduler.js';
 import { SeriesBuffer } from './series-buffer.js';
 import type { DecodedDelta, DecodedRow, FieldVal } from './status.js';
 
@@ -40,8 +41,6 @@ function toNum(value: FieldVal | undefined): number | undefined {
   }
   return undefined;
 }
-
-type Raf = (cb: () => void) => void;
 
 const defaultRaf: Raf = (cb) => {
   if (typeof requestAnimationFrame === 'function') {
