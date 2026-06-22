@@ -320,6 +320,46 @@ describe('createSeriesKeyController', () => {
     expect(added.map((i) => i.id)).toEqual(['B']);
   });
 
+  it('evicts a candlestick value, disposing all four OHLC buffer feeds', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(
+      store,
+      lineConfig({
+        chartType: 'candlestick',
+        series: [{ id: 'bar', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' } }],
+      })
+    );
+    store.applyDelta(
+      delta({
+        upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 1, o: 1, h: 2, l: 0, c: 1 })],
+        totalRows: 1,
+      })
+    );
+    controller.reconcile();
+    const feed = controller.feeds.find((f) => f.id === 'AAA');
+    expect(feed?.renderData()).toEqual([[1, 1, 1, 0, 2]]);
+
+    store.applyDelta(delta({ deletes: [{ index: 0, key: 'AAA' }], totalRows: 0 }));
+    expect(controller.reconcile().evicted).toEqual(['AAA']);
+    expect(controller.feeds).toEqual([]);
+
+    // Re-add AAA + tick all four OHLC columns: the evicted feed stays frozen (its 4 feeds disposed).
+    store.applyDelta(
+      delta({
+        upserts: [row(0, 'AAA', { symbol: 'AAA', ts: 2, o: 9, h: 9, l: 9, c: 9 })],
+        totalRows: 1,
+      })
+    );
+    controller.reconcile();
+    store.applyDelta(
+      delta({
+        patches: [row(0, 'AAA', { symbol: 'AAA', ts: 3, o: 5, h: 6, l: 4, c: 5 })],
+        totalRows: 1,
+      })
+    );
+    expect(feed?.renderData()).toEqual([[1, 1, 1, 0, 2]]); // old quad frozen (all four unsubscribed)
+  });
+
   it('re-binds a non-key value to the next carrier when its representative row leaves', () => {
     const store = new PanelStore(immediateRaf);
     const controller = createSeriesKeyController(store, lineConfig({ seriesKey: 'grp' }));

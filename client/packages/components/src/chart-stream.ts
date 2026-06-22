@@ -348,6 +348,8 @@ export function createSeriesKeyController(
       if (valueFeeds.length > 0) {
         live.set(value, { repKey: row.key, ids, feeds: valueFeeds });
       }
+      // A value whose templates all yielded null (a misconfigured chart) isn't recorded, so it's
+      // retried each reconcile — cheap (makeFeed short-circuits before binding) and it holds no cap slot.
     }
     return { added, evicted };
   };
