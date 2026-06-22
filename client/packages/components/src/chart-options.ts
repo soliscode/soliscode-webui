@@ -8,7 +8,7 @@
  *
  * The builder primitive is **per-series** ({@link buildSeries}): one declared template + one resolved
  * instance (id/name/colour) → one ECharts series. Both the static path here and the `seriesKey`
- * fan-out (chart-stream.ts, registered at runtime) share it, so series shaping never forks.
+ * fan-out (registered at runtime; T10b) share it, so series shaping never forks.
  * `registerChartType` is the Phase-2 extension point; the MVP types (`line | area | bar |
  * candlestick`, doc 02) are registered as built-ins.
  */

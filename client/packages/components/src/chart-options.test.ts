@@ -175,6 +175,7 @@ describe('buildSeries', () => {
 
   it('returns null when the template lacks the binding the type needs', () => {
     expect(buildSeries('line', { id: 'x' }, { id: 'x', name: 'x' })).toBeNull();
+    expect(buildSeries('bar', { id: 'x' }, { id: 'x', name: 'x' })).toBeNull();
     expect(buildSeries('candlestick', { id: 'x', column: 'v' }, { id: 'x', name: 'x' })).toBeNull();
   });
 });
