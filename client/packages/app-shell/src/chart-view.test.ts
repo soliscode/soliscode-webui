@@ -1,6 +1,6 @@
 import type { ChartViewConfig } from '@soliscode/components';
 import { SolisChart } from '@soliscode/components';
-import { PanelStore } from '@soliscode/connection';
+import { PanelStore, createFrameScheduler } from '@soliscode/connection';
 import type {
   ConnectionClient,
   DecodedDelta,
@@ -155,6 +155,7 @@ describe('mountChartView', () => {
       chartView({ chartConfig: config }),
       h.connection,
       theme,
+      createFrameScheduler(),
       host,
       visibility
     );
@@ -189,7 +190,7 @@ describe('mountChartView', () => {
   it('replaces the chart with an error on a terminal reject (via the React root, not textContent)', () => {
     const h = makeHarness();
     const container = document.createElement('div');
-    mountChartView(container, chartView(), h.connection, theme, host);
+    mountChartView(container, chartView(), h.connection, theme, createFrameScheduler(), host);
 
     h.emitReject({ terminal: true, code: 7, message: 'no such table' });
 
@@ -203,7 +204,14 @@ describe('mountChartView', () => {
 
   it('ignores a non-terminal reject', () => {
     const h = makeHarness();
-    mountChartView(document.createElement('div'), chartView(), h.connection, theme, host);
+    mountChartView(
+      document.createElement('div'),
+      chartView(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host
+    );
     h.emitReject({ terminal: false, code: 3, message: 'transient' });
     expect(h.root.render).toHaveBeenCalledTimes(1); // only the initial SolisChart render
   });
@@ -216,6 +224,7 @@ describe('mountChartView', () => {
       chartView({ chartConfig: undefined }),
       h.connection,
       theme,
+      createFrameScheduler(),
       host
     );
 
@@ -230,7 +239,14 @@ describe('mountChartView', () => {
   it('renders a placeholder when the bound table is missing', () => {
     const h = makeHarness();
     const container = document.createElement('div');
-    mountChartView(container, chartView({ table: undefined }), h.connection, theme, host);
+    mountChartView(
+      container,
+      chartView({ table: undefined }),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host
+    );
     expect(container.textContent).toContain('missing its chart configuration or a bound table');
     expect(h.subscribeSpecs).toEqual([]);
   });
@@ -242,6 +258,7 @@ describe('mountChartView', () => {
       chartView(),
       h.connection,
       theme,
+      createFrameScheduler(),
       host
     );
 

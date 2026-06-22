@@ -46,6 +46,14 @@ export {
 } from './auth.js';
 export { PanelStore, type PanelRow, type SeriesBinding } from './panel-store.js';
 export {
+  createFrameScheduler,
+  type FrameScheduler,
+  type FrameMember,
+  type FrameSchedulerOptions,
+  type Raf,
+  type Clock,
+} from './frame-scheduler.js';
+export {
   SeriesBuffer,
   lttb,
   type SeriesPoint,

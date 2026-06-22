@@ -21,7 +21,12 @@ import {
   type SoundPlayer,
   type ToastNotifier,
 } from '@soliscode/components';
-import { CommandTracker, type ConnectionClient } from '@soliscode/connection';
+import {
+  CommandTracker,
+  createFrameScheduler,
+  type ConnectionClient,
+  type FrameScheduler,
+} from '@soliscode/connection';
 import { ThemeEngine } from '@soliscode/theme';
 import { ConfigProvider } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
@@ -52,7 +57,10 @@ const NOTIFICATIONS_PANEL_ID = 'panel.sc-notifications';
 const NOTIFICATIONS_PANEL: PanelModel = {
   id: NOTIFICATIONS_PANEL_ID,
   title: 'Notifications',
-  layout: { kind: 'view', view: { id: 'view0', type: 'table', title: 'Notifications', columns: [], defaultSort: [] } },
+  layout: {
+    kind: 'view',
+    view: { id: 'view0', type: 'table', title: 'Notifications', columns: [], defaultSort: [] },
+  },
   requiredRoles: [],
 };
 
@@ -97,6 +105,7 @@ function mountPanel(
   makeHost: (viewKey: string) => PanelHost,
   editing: TableEditingServices,
   theme: ThemeEngine,
+  frames: FrameScheduler,
   visibility?: PanelVisibility
 ): () => void {
   const disposers: Array<() => void> = [];
@@ -130,6 +139,7 @@ function mountPanel(
         makeHost,
         editing,
         theme,
+        frames,
         visibility
       )
     );
@@ -155,10 +165,11 @@ function mountViewContent(
   makeHost: (viewKey: string) => PanelHost,
   editing: TableEditingServices,
   theme: ThemeEngine,
+  frames: FrameScheduler,
   visibility?: PanelVisibility
 ): () => void {
   if (view.type === 'table') {
-    return mountTableView(container, view, connection, makeHost(viewKey), editing);
+    return mountTableView(container, view, connection, frames, makeHost(viewKey), editing);
   }
   if (view.type === 'form') {
     const command = commands.get(view.command ?? '');
@@ -169,7 +180,15 @@ function mountViewContent(
     return () => {};
   }
   if (view.type === 'chart') {
-    return mountChartView(container, view, connection, theme, makeHost(viewKey), visibility);
+    return mountChartView(
+      container,
+      view,
+      connection,
+      theme,
+      frames,
+      makeHost(viewKey),
+      visibility
+    );
   }
   // editor/custom ship in later phases (doc 02/05); a clear placeholder beats a blank region.
   container.textContent = `View "${view.title}" uses type "${view.type}", which is not yet supported.`;
@@ -240,6 +259,16 @@ export function AppShell({
         defaultDensity: initialModel.defaultThemes.density,
       })
   );
+  // The single shared per-window frame loop (data-layer.md §"rAF flush scheduler", issue #22): every
+  // panel's PanelStore flush and every chart paint registers as a cohort member and runs off this one
+  // rAF, which sheds load by cohort-skipping under a sustained over-budget streak. Pure (no connection
+  // subscription), so it's constructed once like the ThemeEngine — and, like it, takes NO disposal
+  // effect: a disposal effect over a `useState`-held singleton would, under StrictMode's mount→unmount→
+  // remount, permanently `dispose()` the one instance React keeps (irreversible), freezing the data
+  // plane. None is needed: the scheduler self-quiesces (no pending member ⇒ no rAF), each view's
+  // teardown calls `member.dispose()`, and a frame already queued at unmount finds no live members, so
+  // it no-ops and does not reschedule — no leak.
+  const [frames] = useState(() => createFrameScheduler());
   // Only the setter is needed: bumping it re-renders so the inline AntD/dockview derivation re-reads
   // the engine's freshly-resolved tokens on a theme switch.
   const [, setThemeTick] = useState(0);
@@ -394,11 +423,7 @@ export function AppShell({
   );
 
   const openWith = useCallback(
-    (
-      controller: LayoutController,
-      panelId: string,
-      position?: OpenPanelSpec['position']
-    ): void => {
+    (controller: LayoutController, panelId: string, position?: OpenPanelSpec['position']): void => {
       if (panelId === NOTIFICATIONS_PANEL_ID) {
         controller.openPanel({
           id: panelId,
@@ -429,11 +454,12 @@ export function AppShell({
             (viewKey) => createPanelHost(viewKey, viewStateRef.current, scheduleSave),
             editingServices,
             engine,
+            frames,
             visibility
           ),
       });
     },
-    [model, connection, mountNotifications, scheduleSave, editingServices, engine]
+    [model, connection, mountNotifications, scheduleSave, editingServices, engine, frames]
   );
 
   // Rebuilds a restored panel's content from its persisted content id (= a panel id), reusing the same
@@ -456,11 +482,12 @@ export function AppShell({
               (viewKey) => createPanelHost(viewKey, viewStateRef.current, scheduleSave),
               editingServices,
               engine,
+              frames,
               visibility
             )
         : undefined;
     },
-    [model, connection, mountNotifications, scheduleSave, editingServices, engine]
+    [model, connection, mountNotifications, scheduleSave, editingServices, engine, frames]
   );
 
   const handleLayoutReady = useCallback(

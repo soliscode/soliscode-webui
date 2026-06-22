@@ -76,8 +76,11 @@ On re-show the chart re-measures, re-registers series, and flushes once to catch
 throttles the **store** to the 1 Hz keep-alive cadence while hidden (`PanelStore.setKeepAlive`,
 data-layer.md), so a hidden chart's deltas coalesce at ~1 Hz (an append series coarsens to ≈1 point/sec
 for the hidden span) instead of every frame; becoming visible flushes the store's pending batch at once
-so the catch-up paints current data. (The shared per-window `FrameScheduler` with cohort skipping
-remains a later step — issue #22.)
+so the catch-up paints current data. The chart's own `FlushScheduler` (one coalesced `setOption`/frame)
+and its store both ride the shared per-window `FrameScheduler` (data-layer.md) — the chart contributes
+two cohort members (store flush + paint), so under sustained over-budget load its paint cohort-skips
+with every other panel (D2), the paint trailing its store flush by at most a frame (invisible — the data
+is already buffered).
 
 **Downsampling handoff.** LTTB downsampling lives in the data layer's `SeriesBuffer`, not here:
 the buffer downsamples raw points to ≈ 2× the panel's pixel width and `renderData()` returns the

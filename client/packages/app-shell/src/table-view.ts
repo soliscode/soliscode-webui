@@ -35,6 +35,7 @@ import {
   PanelStore,
   type CommandTracker,
   type ConnectionClient,
+  type FrameScheduler,
   type SortSpec,
   type SubscribeSpec,
 } from '@soliscode/connection';
@@ -112,6 +113,7 @@ export function mountTableView(
   container: HTMLElement,
   view: ViewModel,
   connection: ConnectionClient,
+  frames: FrameScheduler,
   host?: PanelHost,
   editing?: TableEditingServices
 ): () => void {
@@ -120,7 +122,10 @@ export function mountTableView(
     return () => {};
   }
 
-  const store = new PanelStore();
+  // The grid's per-frame work is the store flush (the grid reacts to the post-flush notify; it has no
+  // rAF of its own), so it registers ONE member on the shared window FrameScheduler.
+  const storeFrame = frames.member();
+  const store = new PanelStore(storeFrame.raf);
   // This panel owns the complete GridViewState (the host's setViewState replaces, not merges): seed it
   // from the persisted overlay so a sort write preserves column-layout state that later slices add.
   let viewState: GridViewState = parseGridViewState(host?.initialViewState);
@@ -267,12 +272,21 @@ export function mountTableView(
         const message = fieldError?.message ?? state.message;
         settleCell('rejected', message);
         setStatus(message);
-        editing.raiseNotification({ severity: 'error', title: `Edit rejected: ${columnId}`, body: message });
+        editing.raiseNotification({
+          severity: 'error',
+          title: `Edit rejected: ${columnId}`,
+          body: message,
+        });
       } else if (state.phase === 'timeout') {
-        const message = command.unknownOutcomeGuidance ?? 'The edit timed out — its outcome is unknown.';
+        const message =
+          command.unknownOutcomeGuidance ?? 'The edit timed out — its outcome is unknown.';
         settleCell('rejected', message);
         setStatus(message);
-        editing.raiseNotification({ severity: 'warning', title: `Edit timed out: ${columnId}`, body: message });
+        editing.raiseNotification({
+          severity: 'warning',
+          title: `Edit timed out: ${columnId}`,
+          body: message,
+        });
       }
     });
   };
@@ -327,7 +341,9 @@ export function mountTableView(
     // don't render filter/search controls for a tree view — they could only ever fail.
     const userFilterEnabled = tableConfig.userFilter && tableConfig.hierarchy === undefined;
     const resolve = (): ColumnModel => resolveColumnModel(tableConfig, schemaIds, viewState);
-    const view3 = (model: ColumnModel): { columns: GridColumn[]; headerRows: HeaderRow[]; menu: ColumnDescriptor[] } => ({
+    const view3 = (
+      model: ColumnModel
+    ): { columns: GridColumn[]; headerRows: HeaderRow[]; menu: ColumnDescriptor[] } => ({
       columns: model.leaves.map((leaf) => {
         const column = toGridColumn(leaf);
         if (editableIds.has(leaf.id)) {
@@ -355,9 +371,14 @@ export function mountTableView(
     // Combine the per-column filter (AND) + the search query (OR over searchable columns) into one
     // server filter; persist both UI parts. committedFilter/pendingRevert give single-pending rollback.
     const rebuildAndApply = (): void => {
-      const anyOf = searchQuery !== '' && searchableColumns.length > 0
-        ? searchableColumns.map((col) => ({ column: col, op: 'contains' as const, values: [searchQuery] }))
-        : [];
+      const anyOf =
+        searchQuery !== '' && searchableColumns.length > 0
+          ? searchableColumns.map((col) => ({
+              column: col,
+              op: 'contains' as const,
+              values: [searchQuery],
+            }))
+          : [];
       const combined: GridFilter = { clauses: columnFilter.clauses, anyOf };
       pendingRevert = committedFilter;
       committedFilter = combined;
@@ -438,7 +459,11 @@ export function mountTableView(
         // column keeps its place; showing restores it from that order.
         viewState = visible
           ? showColumn(viewState, column)
-          : hideColumn(viewState, column, resolve().allColumns.map((descriptor) => descriptor.id));
+          : hideColumn(
+              viewState,
+              column,
+              resolve().allColumns.map((descriptor) => descriptor.id)
+            );
         applyLayoutChange();
       },
       onColumnPinChange: (column, pin) => {
@@ -507,6 +532,7 @@ export function mountTableView(
     offPrune();
     channel.unsubscribe();
     grid?.destroy();
+    storeFrame.dispose();
     statusEl.remove();
     container.style.position = previousContainerPosition;
   };
