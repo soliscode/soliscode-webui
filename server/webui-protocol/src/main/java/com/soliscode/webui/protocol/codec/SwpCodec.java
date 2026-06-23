@@ -10,7 +10,9 @@ import com.google.protobuf.ByteString;
 import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.Message;
 import com.google.protobuf.util.JsonFormat;
+import com.soliscode.webui.protocol.v1.ActionLog;
 import com.soliscode.webui.protocol.v1.Bye;
+import com.soliscode.webui.protocol.v1.ClientMetrics;
 import com.soliscode.webui.protocol.v1.Command;
 import com.soliscode.webui.protocol.v1.CommandAck;
 import com.soliscode.webui.protocol.v1.CommandReject;
@@ -91,6 +93,8 @@ public final class SwpCodec {
         PROTOTYPES.put(MsgType.MSG_TYPE_WS_RESULT, WsResult.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_METADATA_UPDATE, MetadataUpdate.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_NOTIFICATION, Notification.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_ACTION_LOG, ActionLog.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_CLIENT_METRICS, ClientMetrics.getDefaultInstance());
     }
 
     /** JSON envelope numbers must be exact: bound to the JS safe-integer range (2^53 - 1). */

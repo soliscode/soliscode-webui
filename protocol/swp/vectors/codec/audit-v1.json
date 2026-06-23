@@ -1,0 +1,63 @@
+{
+  "description": "M6.24 ACTION_LOG codec vectors (doc 10 §User-action audit). C→S batched user actions; detail is an opaque JSON object string. bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Append-only within a minor version.",
+  "vectors": [
+    {
+      "name": "action-log.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 30,
+        "type": "ACTION_LOG",
+        "subId": 0,
+        "correlation": 0,
+        "payload": {
+          "events": [
+            {
+              "tsMicros": "1718000000000000",
+              "windowId": "w-1",
+              "panelId": "panel.prices",
+              "action": "panel.open",
+              "detail": "{\"panelId\":\"panel.prices\"}"
+            },
+            {
+              "tsMicros": "1718000000500000",
+              "windowId": "w-1",
+              "panelId": "panel.blotter",
+              "action": "command.submit",
+              "detail": "{\"commandId\":\"order.submit\"}"
+            }
+          ]
+        }
+      },
+      "bytesB64": "CB4QRSqTAQpECIDA5d2w0IYDEgN3LTEaDHBhbmVsLnByaWNlcyIKcGFuZWwub3BlbioaeyJwYW5lbElkIjoicGFuZWwucHJpY2VzIn0KSwiggoTesNCGAxIDdy0xGg1wYW5lbC5ibG90dGVyIg5jb21tYW5kLnN1Ym1pdCoceyJjb21tYW5kSWQiOiJvcmRlci5zdWJtaXQifQ=="
+    },
+    {
+      "name": "action-log.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 30,
+        "type": "ACTION_LOG",
+        "subId": 0,
+        "correlation": 0,
+        "payload": {
+          "events": [
+            {
+              "tsMicros": "1718000000000000",
+              "windowId": "w-1",
+              "panelId": "panel.prices",
+              "action": "panel.open",
+              "detail": "{\"panelId\":\"panel.prices\"}"
+            },
+            {
+              "tsMicros": "1718000000500000",
+              "windowId": "w-1",
+              "panelId": "panel.blotter",
+              "action": "command.submit",
+              "detail": "{\"commandId\":\"order.submit\"}"
+            }
+          ]
+        }
+      },
+      "json": "{\"seq\":30,\"type\":\"ACTION_LOG\",\"payload\":{\"events\":[{\"tsMicros\":\"1718000000000000\",\"windowId\":\"w-1\",\"panelId\":\"panel.prices\",\"action\":\"panel.open\",\"detail\":\"{\\\"panelId\\\":\\\"panel.prices\\\"}\"},{\"tsMicros\":\"1718000000500000\",\"windowId\":\"w-1\",\"panelId\":\"panel.blotter\",\"action\":\"command.submit\",\"detail\":\"{\\\"commandId\\\":\\\"order.submit\\\"}\"}]}}"
+    }
+  ]
+}
