@@ -152,7 +152,44 @@ export type PortRequest =
       id: string;
       name: string;
       document: string;
-    };
+    }
+  // Panel linking (ADR-0016, client-only — no SWP frame): join/leave a colored context channel and
+  // broadcast FDC3-style Context Data. The worker hosts the channel registry + per-type retention and
+  // fans out over the existing cross-window port set (panel-linking.md). No correlation: linkJoin
+  // replays retained context as `linkContext` pushes; broadcasts fan out as `linkContext` pushes.
+  | { type: 'linkJoin'; panelId: string; channel: ChannelId }
+  | { type: 'linkLeave'; panelId: string }
+  | { type: 'linkBroadcast'; panelId: string; context: Context; cause: string };
+
+/** A panel-linking channel id: the unlinked sentinel `'none'` or a framework palette colour. */
+export type ChannelId = string;
+
+/**
+ * FDC3 Context Data: a typed object with a `type` discriminator (`fdc3.instrument` | `fdc3.timeRange`
+ * | `org.soliscode.*`) and type-specific fields. Structured-clone-safe (it crosses the worker boundary
+ * via `postMessage`).
+ */
+export interface Context {
+  type: string;
+  id?: Record<string, string>;
+  name?: string;
+  [field: string]: unknown;
+}
+
+/**
+ * Worker→window push: a context delivered on a link channel. A **broadcast** carries `origin` (the
+ * emitting panel — the window proxy excludes it) and no `target`; a **replay-on-join** carries
+ * `target` (the joining panel, the only recipient) with an empty `origin`.
+ */
+export interface LinkContextMessage {
+  kind: 'linkContext';
+  channel: ChannelId;
+  contextType: string;
+  context: Context;
+  cause: string;
+  origin: string;
+  target?: string;
+}
 
 /**
  * A typed command parameter / result value (forms.md). Unlike the lossy {@link FieldVal} used for grid
