@@ -1,0 +1,232 @@
+package com.soliscode.webui.datasource.simulator;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.function.BiConsumer;
+
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.datasource.spi.CommandCallback;
+import com.soliscode.webui.datasource.spi.CommandRequest;
+import com.soliscode.webui.datasource.spi.FieldError;
+import com.soliscode.webui.datasource.spi.NotificationSeverity;
+import com.soliscode.webui.datasource.spi.NotificationSpec;
+import com.soliscode.webui.datasource.spi.ScheduledHandle;
+import com.soliscode.webui.datasource.spi.Scheduler;
+import com.soliscode.webui.datasource.spi.Subscription;
+import com.soliscode.webui.datasource.spi.SubscriptionListener;
+import com.soliscode.webui.datasource.spi.TableSpec;
+import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The command-fed blotter (M7.25): an accepted {@code cmd.order} appends an order root and streams its
+ * fills (execution children + order-row patches), notifying on full fill; a late subscriber replays the
+ * book roots-before-children. An inline scheduler runs each scheduled fill synchronously, so the whole
+ * sequence is asserted deterministically without any real-time waiting.
+ */
+class MarketSimulatorBlotterTest {
+
+    private static final ScheduledHandle NOOP_HANDLE = new ScheduledHandle() {
+        @Override
+        public void cancel() {
+            // no-op
+        }
+
+        @Override
+        public boolean isCancelled() {
+            return false;
+        }
+    };
+
+    /** Runs one-shot scheduled work inline so fills complete within {@code execute}. */
+    private static final Scheduler INLINE = new Scheduler() {
+        @Override
+        public void execute(final Runnable task) {
+            task.run();
+        }
+
+        @Override
+        public ScheduledHandle schedule(final Runnable task, final Duration delay) {
+            task.run();
+            return NOOP_HANDLE;
+        }
+
+        @Override
+        public ScheduledHandle scheduleAtFixedRate(final Runnable task, final Duration initialDelay,
+                final Duration period) {
+            return NOOP_HANDLE;
+        }
+    };
+
+    private record Event(String type, RecordKey key, FieldMap fields) {
+    }
+
+    private static final class CapturingListener implements SubscriptionListener {
+        private final List<Event> events = new ArrayList<>();
+
+        @Override
+        public void onRecord(final RecordKey key, final FieldMap fields) {
+            events.add(new Event("record", key, fields));
+        }
+
+        @Override
+        public void onPatch(final RecordKey key, final FieldMap changed) {
+            events.add(new Event("patch", key, changed));
+        }
+
+        @Override
+        public void onDelete(final RecordKey key) {
+            events.add(new Event("delete", key, null));
+        }
+
+        @Override
+        public void onClear() {
+            events.add(new Event("clear", null, null));
+        }
+    }
+
+    private static final class NoopCallback implements CommandCallback {
+        @Override
+        public void ack() {
+            // not asserted
+        }
+
+        @Override
+        public void result(final FieldMap payload) {
+            // not asserted
+        }
+
+        @Override
+        public void reject(final String code, final String message, final List<FieldError> fieldErrors) {
+            // not asserted
+        }
+    }
+
+    private static MarketSimulatorPlugin started(final BiConsumer<String, NotificationSpec> raiser,
+            final Map<String, String> config) {
+        final MarketSimulatorPlugin plugin = new MarketSimulatorPlugin();
+        plugin.init(new SimplePluginContext("prices-sim", config, INLINE, raiser));
+        plugin.start();
+        return plugin;
+    }
+
+    private static CommandRequest order(final long qty) {
+        return new CommandRequest("cmd.order", UUID.randomUUID(),
+                FieldMap.builder().string("symbol", "AAPL").int64("qty", qty).build(),
+                Map.of(), Duration.ofSeconds(2));
+    }
+
+    private static TableSpec blotterSpec() {
+        return TableSpec.of(MarketSimulatorPlugin.BLOTTER_TABLE, List.of(MarketSimulatorPlugin.COL_ID));
+    }
+
+    private static List<Event> records(final CapturingListener listener) {
+        return listener.events.stream().filter(e -> e.type().equals("record")).toList();
+    }
+
+    @Test
+    void acceptedOrderStreamsFillsAndNotifiesOnFull() {
+        final List<NotificationSpec> raised = new ArrayList<>();
+        final CapturingListener listener = new CapturingListener();
+        final MarketSimulatorPlugin plugin =
+                started((source, spec) -> raised.add(spec), Map.of("fillsPerOrder", "3", "fillDelayMs", "1"));
+        plugin.subscribe(blotterSpec(), listener);
+
+        plugin.execute(order(30L), new NoopCallback());
+
+        // The order root arrives first, with parent="" (a hierarchy root) and the ordered qty.
+        final Event root = listener.events.get(0);
+        assertEquals("record", root.type());
+        assertEquals("", root.fields().getString(MarketSimulatorPlugin.COL_PARENT));
+        assertEquals("order", root.fields().getString(MarketSimulatorPlugin.COL_KIND));
+        assertEquals("AAPL", root.fields().getString(MarketSimulatorPlugin.COL_SYMBOL));
+        assertEquals(30L, root.fields().getLong(MarketSimulatorPlugin.COL_QTY).longValue());
+        final String orderId = root.fields().getString(MarketSimulatorPlugin.COL_ID);
+
+        // Three execution children, each parented to the order id.
+        final List<Event> execs = records(listener).stream()
+                .filter(e -> "exec".equals(e.fields().getString(MarketSimulatorPlugin.COL_KIND))).toList();
+        assertEquals(3, execs.size());
+        execs.forEach(e -> assertEquals(orderId, e.fields().getString(MarketSimulatorPlugin.COL_PARENT)));
+        assertEquals(30L, execs.stream()
+                .mapToLong(e -> e.fields().getLong(MarketSimulatorPlugin.COL_QTY)).sum());
+
+        // The order row is patched to FILLED with the full filled qty.
+        final Event lastPatch = listener.events.stream()
+                .filter(e -> e.type().equals("patch") && e.key().value().equals(orderId))
+                .reduce((first, second) -> second).orElseThrow();
+        assertEquals("FILLED", lastPatch.fields().getString(MarketSimulatorPlugin.COL_STATUS));
+        assertEquals(30L, lastPatch.fields().getLong(MarketSimulatorPlugin.COL_FILLED).longValue());
+
+        // Exactly one fill notification (SUCCESS / notification.fill), on completion.
+        assertEquals(1, raised.size());
+        assertEquals(NotificationSeverity.SUCCESS, raised.get(0).severity());
+        assertEquals("notification.fill", raised.get(0).eventClass());
+    }
+
+    @Test
+    void lateSubscriberReplaysBookRootsBeforeChildren() {
+        final MarketSimulatorPlugin plugin =
+                started((source, spec) -> { }, Map.of("fillsPerOrder", "2", "fillDelayMs", "1"));
+        plugin.execute(order(20L), new NoopCallback()); // two orders accumulate in the book with no listener
+        plugin.execute(order(20L), new NoopCallback());
+
+        final CapturingListener listener = new CapturingListener();
+        plugin.subscribe(blotterSpec(), listener);
+
+        // Replay is records-only and groups each order root immediately before ITS executions (a valid
+        // hierarchy pre-order across multiple orders), reflecting the completed state.
+        final List<Event> replay = listener.events;
+        assertTrue(replay.stream().allMatch(e -> e.type().equals("record")), "replay is records-only");
+        assertEquals(6, replay.size(), "2 orders x (1 root + 2 execs)");
+        String currentOrder = null;
+        int roots = 0;
+        for (final Event event : replay) {
+            final String kind = event.fields().getString(MarketSimulatorPlugin.COL_KIND);
+            if ("order".equals(kind)) {
+                currentOrder = event.fields().getString(MarketSimulatorPlugin.COL_ID);
+                roots++;
+                assertEquals("FILLED", event.fields().getString(MarketSimulatorPlugin.COL_STATUS));
+            } else {
+                assertEquals("exec", kind);
+                assertEquals(currentOrder, event.fields().getString(MarketSimulatorPlugin.COL_PARENT),
+                        "an execution replays under the order root that precedes it");
+            }
+        }
+        assertEquals(2, roots, "both order roots replayed");
+    }
+
+    @Test
+    void closingABlotterSubscriptionStopsDelivery() {
+        final MarketSimulatorPlugin plugin =
+                started((source, spec) -> { }, Map.of("fillsPerOrder", "1", "fillDelayMs", "1"));
+        final CapturingListener listener = new CapturingListener();
+        final Subscription sub = plugin.subscribe(blotterSpec(), listener);
+
+        sub.close();
+        plugin.execute(order(10L), new NoopCallback());
+
+        assertTrue(listener.events.isEmpty(), "a closed blotter subscription receives nothing");
+    }
+
+    @Test
+    void stopClearsTheBookSoLaterSubscribersSeeAnEmptyBlotter() {
+        final MarketSimulatorPlugin plugin =
+                started((source, spec) -> { }, Map.of("fillsPerOrder", "2", "fillDelayMs", "1"));
+        plugin.execute(order(20L), new NoopCallback());
+
+        plugin.stop();
+
+        final CapturingListener listener = new CapturingListener();
+        plugin.subscribe(blotterSpec(), listener);
+        assertTrue(listener.events.isEmpty(), "stop() drops the book");
+    }
+}
