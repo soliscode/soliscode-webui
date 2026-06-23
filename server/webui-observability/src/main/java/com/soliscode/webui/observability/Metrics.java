@@ -33,6 +33,21 @@ public final class Metrics {
     public static final String LANE_SNAPSHOT = "snapshot";
     public static final String LANE_DATA = "data";
 
+    // ── Audit pipeline (doc 10 §User-action audit / repository-and-audit.md) ─────────────────────
+    /** Audit events lost rather than written, tagged by {@link #TAG_REASON} (counter; Q4 — bounded + observable). */
+    public static final String AUDIT_DROPPED = "audit.dropped";
+    /** Current depth of the async audit buffer (gauge). */
+    public static final String AUDIT_BUFFER_DEPTH = "audit.buffer.depth";
+    /** Synchronous (security-critical) audit insert latency (timer; L4 budget < 10 ms p99). */
+    public static final String AUDIT_SYNC_WRITE_LATENCY = "audit.sync_write_latency";
+    /** Async audit batch flush latency (timer). */
+    public static final String AUDIT_BATCH_WRITE_LATENCY = "audit.batch_write_latency";
+
+    /** Why an audit event was dropped (tag on {@link #AUDIT_DROPPED}). */
+    public static final String TAG_REASON = "reason";
+    public static final String REASON_OVERFLOW = "overflow";
+    public static final String REASON_SINK_ERROR = "sink_error";
+
     private Metrics() {
     }
 

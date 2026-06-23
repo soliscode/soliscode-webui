@@ -41,6 +41,9 @@
     <module>server/webui-metadata</module>
     <module>server/webui-command</module>
     <module>server/webui-workspace</module>
+    <module>server/webui-repository-spi</module>
+    <module>server/webui-repository-sql</module>
+    <module>server/webui-audit</module>
     <module>server/webui-monolith-app</module>
     <module>server/webui-adapter-app</module>
   </modules>
