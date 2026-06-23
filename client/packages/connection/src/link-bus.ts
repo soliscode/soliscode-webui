@@ -58,6 +58,13 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
   private readonly panelChannel = new Map<string, ChannelId>();
 
   /**
+   * @param onMembers Optional sink notified whenever a channel's member count changes (join/leave/
+   * removePort), with the channel id + its new count — the worker feeds it the `client.link.members`
+   * gauge (doc 10). Pure logic otherwise; tests omit it.
+   */
+  constructor(private readonly onMembers?: (channel: ChannelId, count: number) => void) {}
+
+  /**
    * Join a panel to a channel (leaving any prior one), then replay each retained type to it so it
    * syncs at once. Joining {@link CHANNEL_NONE} just leaves (unlinked panels share no context).
    */
@@ -69,6 +76,7 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
     const state = this.ensure(channel);
     state.members.set(panelId, port);
     this.panelChannel.set(panelId, channel);
+    this.onMembers?.(channel, state.members.size);
     // Replay-on-join: deliver each retained type to *this* panel only (targeted), so a fresh member
     // (or one restored into its channel) immediately reflects the channel's current context.
     for (const [contextType, context] of state.contextByType) {
@@ -96,6 +104,7 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
       return;
     }
     state.members.delete(panelId);
+    this.onMembers?.(channel, state.members.size);
     // Drop a fully-idle channel so retention doesn't leak; the next join recreates it empty.
     if (state.members.size === 0 && state.contextByType.size === 0) {
       this.channels.delete(channel);
