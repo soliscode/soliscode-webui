@@ -163,12 +163,32 @@ function makeConnection(
       list: () => Promise.resolve([]),
       remove: () => Promise.resolve(),
     },
-    resources: () => ({
-      save: () => Promise.resolve(undefined),
-      load: () => Promise.resolve(undefined),
-      list: () => Promise.resolve([]),
-      remove: () => Promise.resolve(),
-    }),
+    resources: () => {
+      // A shared in-memory store per resource kind so save → list round-trips (the theme editor uses it).
+      const store = new Map<
+        string,
+        { id: string; name: string; document: string; revision: number; modifiedMs: number }
+      >();
+      return {
+        save: (id, name, document) => {
+          const entry = {
+            id,
+            name,
+            document,
+            revision: (store.get(id)?.revision ?? 0) + 1,
+            modifiedMs: 1,
+          };
+          store.set(id, entry);
+          return Promise.resolve(entry);
+        },
+        load: (id) => Promise.resolve(store.get(id)),
+        list: () => Promise.resolve([...store.values()]),
+        remove: (id) => {
+          store.delete(id);
+          return Promise.resolve();
+        },
+      };
+    },
     subscribe: (spec: SubscribeSpec): SubscriptionChannel => {
       subscribeSpecs.push(spec);
       return {
@@ -642,5 +662,26 @@ describe('AppShell', () => {
       panelId: undefined,
       detail: { axis: 'color', value: 'theme.dark' },
     });
+  });
+
+  it('opens the theme editor from the Themes button', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    fireEvent.click(screen.getByText('Themes…'));
+    // The editor (rendered in the modal portal) shows its New theme action.
+    expect(await screen.findByText('New theme')).toBeInTheDocument();
+  });
+
+  it('records theme.* audit actions when a theme is created + saved in the editor', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    fireEvent.click(screen.getByText('Themes…'));
+    fireEvent.click(await screen.findByText('New theme'));
+    fireEvent.click(screen.getByText('Save'));
+
+    await waitFor(() => {
+      expect(conn.recordedActions.some((a) => a.action === 'theme.save')).toBe(true);
+    });
+    expect(conn.recordedActions.some((a) => a.action === 'theme.create')).toBe(true);
   });
 });

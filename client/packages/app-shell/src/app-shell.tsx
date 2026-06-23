@@ -28,8 +28,9 @@ import {
   type ConnectionClient,
   type FrameScheduler,
 } from '@soliscode/connection';
+import { createConnectionThemeStore, ThemeEditor } from '@soliscode/settings';
 import { ThemeEngine } from '@soliscode/theme';
-import { ConfigProvider } from 'antd';
+import { Button, ConfigProvider, Modal } from 'antd';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
 
 import { deriveAntdTheme } from './antd-theme.js';
@@ -258,8 +259,15 @@ export function AppShell({
         defaultColor: initialModel.defaultThemes.light,
         defaultDark: initialModel.defaultThemes.dark,
         defaultDensity: initialModel.defaultThemes.density,
+        // User themes persist over the connection's WS_* resource CRUD (ADR-0017); the engine itself
+        // stays connection-free — the store impl lives in @soliscode/settings. The store binds
+        // `connection` once here, which is sound because `connection` is per-window stable (a session
+        // swap re-creates the whole React root); the engine outlives any connection identity change.
+        store: createConnectionThemeStore(connection),
       })
   );
+  // Whether the theme editor modal is open.
+  const [themesOpen, setThemesOpen] = useState(false);
   // The single shared per-window frame loop (data-layer.md §"rAF flush scheduler", issue #22): every
   // panel's PanelStore flush and every chart paint registers as a cohort member and runs off this one
   // rAF, which sheds load by cohort-skipping under a sustained over-budget streak. Pure (no connection
@@ -283,6 +291,29 @@ export function AppShell({
       offChange();
     };
   }, [engine, model.themes]);
+  // Pull the user's saved themes once a session is up so the picker + editor list them (theme-engine.md
+  // loadUserThemes). Runs on (re)connect — a load before the socket is up would just time out; retrying
+  // on the next 'connected' covers a first-load failure without leaving the picker permanently bare.
+  useEffect(() => {
+    let loaded = false;
+    const load = (): void => {
+      if (loaded) {
+        return;
+      }
+      loaded = true;
+      void engine.loadUserThemes().catch(() => {
+        loaded = false; // allow a retry on the next connect
+      });
+    };
+    if (connection.status().state === 'connected') {
+      load();
+    }
+    return connection.onStatus((s) => {
+      if (s.state === 'connected') {
+        load();
+      }
+    });
+  }, [engine, connection]);
   // One command tracker per window (forms-engine.md): every form panel submits through it. Created in an
   // effect (not useMemo) so its connection subscription is owned by the same lifecycle that closes it —
   // a StrictMode double-invoke or a connection change can't leak a subscribed-but-never-closed tracker.
@@ -687,6 +718,33 @@ export function AppShell({
               connection.recordAction('theme.select', { detail: { axis, value } });
             }}
           />
+          <Button
+            size="small"
+            data-themes-open=""
+            onClick={() => {
+              setThemesOpen(true);
+            }}
+          >
+            Themes…
+          </Button>
+          <Modal
+            open={themesOpen}
+            title="Themes"
+            footer={null}
+            // destroyOnHidden unmounts the editor on close, so its unmount effect reverts any open
+            // live preview (a closed dialog never leaves a previewed-but-unsaved theme applied).
+            destroyOnHidden
+            onCancel={() => {
+              setThemesOpen(false);
+            }}
+          >
+            <ThemeEditor
+              engine={engine}
+              onAction={(action, detail) => {
+                connection.recordAction(action, { detail });
+              }}
+            />
+          </Modal>
         </div>
         <div className="sc-app-body" style={BODY_STYLE}>
           <PanelCatalog

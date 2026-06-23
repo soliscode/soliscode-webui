@@ -24,6 +24,7 @@
     "@soliscode/components": "workspace:*",
     "@soliscode/connection": "workspace:*",
     "@soliscode/layout": "workspace:*",
+    "@soliscode/settings": "workspace:*",
     "@soliscode/theme": "workspace:*"
   },
   "peerDependencies": {

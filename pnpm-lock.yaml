@@ -121,6 +121,9 @@ importers:
       '@soliscode/layout':
         specifier: workspace:*
         version: link:../layout
+      '@soliscode/settings':
+        specifier: workspace:*
+        version: link:../settings
       '@soliscode/theme':
         specifier: workspace:*
         version: link:../theme
