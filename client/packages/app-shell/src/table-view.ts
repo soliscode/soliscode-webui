@@ -151,6 +151,13 @@ export function mountTableView(
   const channel = connection.subscribe(subscribeSpec);
 
   let grid: SolisGrid | undefined;
+  // Panel linking (ADR-0016): a link-origin selection from a consume reaction selects + scrolls the row
+  // without re-broadcasting. Registered once; the grid is created lazily on SUBSCRIBED (null-checked).
+  const offApply = host?.selection.onApply((sel) => {
+    if (sel.rowKey !== undefined) {
+      grid?.applyLinkSelection(sel.rowKey);
+    }
+  });
   // Re-read the grid's density row height on a density switch (theme-engine.md). The grid is created
   // lazily on SUBSCRIBED, so this null-checks it; font/padding update via CSS vars without JS.
   const offTheme = theme?.onChange((axis) => {
@@ -475,6 +482,13 @@ export function mountTableView(
       keyboardNavigation: true,
       selectionMode: 'multiple',
       onCellEdit: editing ? handleEdit : undefined,
+      // Panel linking (ADR-0016): a user row selection is reported to the host so the emit wiring can
+      // broadcast it; a link-origin selection is applied via grid.applyLinkSelection (no re-report).
+      onSelectionChange: host
+        ? (rowKey, row) => {
+            host.selection.report({ rowKey, row });
+          }
+        : undefined,
       onViewport: (first, last) => {
         channel.setViewport(first, last);
       },
@@ -576,6 +590,7 @@ export function mountTableView(
     offResnapshot();
     offStatus();
     offTheme?.();
+    offApply?.();
     grid?.destroy();
     storeFrame.dispose();
     statusEl.remove();

@@ -189,6 +189,12 @@ function makeConnection(
         },
       };
     },
+    linkBus: {
+      join: vi.fn(),
+      leave: vi.fn(),
+      broadcast: vi.fn(),
+      onContext: () => () => {},
+    },
     subscribe: (spec: SubscribeSpec): SubscriptionChannel => {
       subscribeSpecs.push(spec);
       return {
