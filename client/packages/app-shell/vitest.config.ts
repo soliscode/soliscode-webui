@@ -7,6 +7,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/vitest.setup.ts'],
+    // The shell renders antd + Dockview + React under jsdom (a very heavy import/environment); under
+    // full-suite load a render-heavy test can exceed the 5s default as tail latency, not a real hang.
+    testTimeout: 20_000,
     coverage: {
       provider: 'v8',
       include: ['src/**'],

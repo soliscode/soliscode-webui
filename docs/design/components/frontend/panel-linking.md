@@ -88,9 +88,13 @@ Leaving the channel or switching channels **clears the overlay** and restores th
 Link overlays are not persisted; only channel membership is (below).
 
 **Channel membership persistence (framework-owned, not viewState).** A panel's channel is
-**framework-owned panel state**, stored as `panels[panelId].framework.linkChannel` in the Workspace
-document (workspaces.md) — *not* inside the view-owned, schema-declared `viewState` (which the view
-may reset or reject). The host calls `join`/`leave` on mount, restore, cross-window move, and link-
+**framework-owned panel state**, conceptually `panels[panelId].framework.linkChannel` — *not* inside
+the view-owned, schema-declared `viewState` (which the view may reset or reject). The current
+Workspace envelope has no `panels[]` array (its per-panel `viewState` is a flat top-level map keyed by
+panel id), so the implementation realizes framework state the same way: a **sibling top-level
+`panelFramework` map** (`{ [panelId]: { linkChannel } }`) in the Workspace document, pruned to live
+panels on save, parsed back keeping only well-formed `{ linkChannel: string }` entries (a missing or
+legacy map ⇒ empty). The host calls `join`/`leave` on mount, restore, cross-window move, and link-
 control changes; it survives moves and named-workspace save/restore. Retained context is not
 persisted.
 

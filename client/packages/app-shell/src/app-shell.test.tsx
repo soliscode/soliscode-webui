@@ -95,6 +95,8 @@ function makeConnection(
 ): {
   client: ConnectionClient;
   subscribeSpecs: SubscribeSpec[];
+  linkJoins: [string, string][];
+  linkLeaves: string[];
   emitSubscribed: (info: SubscribedInfo) => void;
   saves: SavedWorkspace[];
   recordedActions: { action: string; panelId?: string; detail?: Record<string, unknown> }[];
@@ -110,6 +112,8 @@ function makeConnection(
   pendingMetadata: () => number;
 } {
   const subscribeSpecs: SubscribeSpec[] = [];
+  const linkJoins: [string, string][] = [];
+  const linkLeaves: string[] = [];
   const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
   const metadataUpdateCbs = new Set<(update: MetadataUpdateMessage) => void>();
   const notificationCbs = new Set<(notification: NotificationMessage) => void>();
@@ -190,8 +194,8 @@ function makeConnection(
       };
     },
     linkBus: {
-      join: vi.fn(),
-      leave: vi.fn(),
+      join: (panelId: string, channel: string) => linkJoins.push([panelId, channel]),
+      leave: (panelId: string) => linkLeaves.push(panelId),
       broadcast: vi.fn(),
       onContext: () => () => {},
     },
@@ -230,6 +234,8 @@ function makeConnection(
   return {
     client,
     subscribeSpecs,
+    linkJoins,
+    linkLeaves,
     emitSubscribed: (info) => {
       for (const cb of subscribedCbs) {
         cb(info);
@@ -453,6 +459,40 @@ describe('AppShell', () => {
     await waitFor(
       () => {
         expect(second.subscribeSpecs.map((s) => s.tableRef)).toContain('prices');
+      },
+      { timeout: 3000 }
+    );
+  });
+
+  it('restores a panel link channel: re-joins the bus and round-trips panelFramework (ADR-0016)', async () => {
+    // Phase 1: open a panel and capture its autosaved workspace (carries the real dock tree).
+    const first = makeConnection();
+    const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
+    await waitFor(() => {
+      expect(first.loadCount()).toBe(1);
+    });
+    await flushMicrotasks();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await waitFor(
+      () => {
+        expect(first.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+    // Inject a link channel into the saved doc's framework map (the picker UI is covered by the
+    // layout panel-tab tests; here we exercise the shell's restore → re-join glue).
+    const doc = JSON.parse(first.saves.at(-1)?.document ?? '{}') as {
+      panelFramework?: Record<string, { linkChannel: string }>;
+    };
+    doc.panelFramework = { 'panel.prices': { linkChannel: 'red' } };
+    view.unmount();
+
+    // Phase 2: a fresh shell restores → re-joins the bus on the restored channel.
+    const second = makeConnection(JSON.stringify(doc));
+    render(<AppShell model={interpret(METADATA)} connection={second.client} />);
+    await waitFor(
+      () => {
+        expect(second.linkJoins).toContainEqual(['panel.prices', 'red']);
       },
       { timeout: 3000 }
     );

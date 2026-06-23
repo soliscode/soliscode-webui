@@ -6,6 +6,7 @@
  * never flows through React (doc 05). Opening a view that is already open focuses its panel.
  */
 import {
+  CHANNEL_NONE,
   LayoutHost,
   type LayoutController,
   type MountForContent,
@@ -49,7 +50,8 @@ import { mountNotificationPanel } from './notification-view.js';
 import { createPanelHost, type PanelHost } from './panel-host.js';
 import { mountTableView, type TableEditingServices } from './table-view.js';
 import { ThemeSwitcher } from './theme-switcher.js';
-import { parseWorkspace, serializeWorkspace } from './workspace-document.js';
+import { createLinkMembership } from './link-membership.js';
+import { parseWorkspace, serializeWorkspace, type PanelFramework } from './workspace-document.js';
 
 /** The builtin notification panel id (notification-center.md); not part of metadata. */
 const NOTIFICATIONS_PANEL_ID = 'panel.sc-notifications';
@@ -388,6 +390,13 @@ export function AppShell({
   // Per-panel view state (sort now; column layout/expansion in later grid-v2 slices), keyed by panel
   // id. Serialized into the workspace envelope and handed back to each panel at mount via its PanelHost.
   const viewStateRef = useRef<Map<string, unknown>>(new Map());
+  // Framework-owned per-panel state (ADR-0016): the link channel, keyed by panelId (NOT viewKey — a
+  // panel's channel is one regardless of how many views it hosts). Serialized alongside viewState in
+  // the workspace envelope; never inside a view's own viewState.
+  // A stable (never-reassigned) map held via useState so it's readable during render without a ref —
+  // it's not reactive UI state (tabs observe it through the membership's own subscribers), just a
+  // mutable container the membership + serialize/restore share. Keyed by panelId.
+  const [panelFramework] = useState<Map<string, string>>(() => new Map());
   // Defined ahead of the panel-mount builders so a panel's PanelHost.setViewState calls the real
   // scheduleSave directly (no ref indirection, no mount-time no-op window).
   const saveWorkspace = useCallback((): void => {
@@ -401,7 +410,13 @@ export function AppShell({
     const viewState = Object.fromEntries(
       [...viewStateRef.current].filter(([key]) => live.has(key.split('/')[0] ?? key))
     );
-    const document = serializeWorkspace(controller.serialize(), viewState);
+    // Framework state is keyed by panelId directly; prune to live panels so closed panels don't linger.
+    const frameworkDoc: Record<string, PanelFramework> = Object.fromEntries(
+      [...panelFramework]
+        .filter(([panelId]) => live.has(panelId))
+        .map(([panelId, linkChannel]) => [panelId, { linkChannel }])
+    );
+    const document = serializeWorkspace(controller.serialize(), viewState, frameworkDoc);
     void connection.workspaces
       .save(DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, document)
       .then((stored) => {
@@ -416,7 +431,7 @@ export function AppShell({
           });
         }
       });
-  }, [connection]);
+  }, [connection, panelFramework]);
 
   const scheduleSave = useCallback((): void => {
     // Don't autosave while restoring (saving the layout back over itself) or before the initial load
@@ -429,6 +444,23 @@ export function AppShell({
     }
     saveTimerRef.current = setTimeout(saveWorkspace, AUTOSAVE_DEBOUNCE_MS);
   }, [saveWorkspace]);
+
+  // Panel-linking membership (ADR-0016): the bridge the layout tabs drive — joins/leaves the worker
+  // bus, persists the framework-owned panel state, audits, and notifies tabs. Stable across renders;
+  // mutates panelFramework in place (the same map the serialize/restore paths read).
+  const linkMembership = useMemo(
+    () => createLinkMembership(connection, panelFramework),
+    [connection, panelFramework]
+  );
+  // Persist on every link change: the picker's set() / a reconcile leaves no layout change to trigger
+  // the autosave, so subscribe here (deferred — not during render) and schedule the workspace save.
+  useEffect(
+    () =>
+      linkMembership.subscribe(() => {
+        scheduleSave();
+      }),
+    [linkMembership, scheduleSave]
+  );
 
   // Mounts the builtin notification panel over this window's store; a row's open-view action opens that
   // view. Stable (reads refs only), so it can be a dependency without churning openWith/resolveMount.
@@ -533,7 +565,10 @@ export function AppShell({
       // Wire autosave FIRST so no layout change is missed — including the pending views flushed just
       // below and any view the user opens while the saved workspace is still loading. The restore
       // itself is excluded via restoringRef so it isn't immediately saved back over itself.
-      offChangeRef.current = controller.onChange(scheduleSave);
+      offChangeRef.current = controller.onChange(() => {
+        linkMembership.reconcile(new Set(controller.panels().map((panel) => panel.id)));
+        scheduleSave();
+      });
 
       const queued = pendingViewsRef.current;
       pendingViewsRef.current = [];
@@ -584,16 +619,37 @@ export function AppShell({
           }
           connection.recordAction('workspace.load', { detail: { id: DEFAULT_WORKSPACE_ID } });
           const previousViewState = viewStateRef.current;
+          // Snapshot the framework map's entries for rollback; it's mutated IN PLACE (the membership
+          // shares the same map instance), so we restore entries rather than reassign the ref.
+          const previousFramework = new Map(panelFramework);
           restoringRef.current = true;
           try {
-            // Seed the view-state map BEFORE restore so each panel's mount sees its persisted state
-            // synchronously (restore-before-subscribe), then rebuild the dock tree.
+            // Seed the view-state + framework maps BEFORE restore so each panel's mount sees its
+            // persisted state synchronously (restore-before-subscribe) and its tab shows the right
+            // channel, then rebuild the dock tree.
             viewStateRef.current = new Map(Object.entries(parsed.viewState));
+            panelFramework.clear();
+            for (const [panelId, framework] of Object.entries(parsed.panelFramework)) {
+              if (
+                typeof framework.linkChannel === 'string' &&
+                framework.linkChannel !== CHANNEL_NONE
+              ) {
+                panelFramework.set(panelId, framework.linkChannel);
+              }
+            }
             controller.restore(parsed.layout, resolveMount);
+            // Rejoin each restored panel's channel on the worker bus so it re-syncs from retained context.
+            for (const [panelId, channel] of panelFramework) {
+              connection.linkBus.join(panelId, channel);
+            }
           } catch {
             // Structurally-valid-but-bad layout — restore rolls the dock tree back; roll the view-state
-            // map back too so it can't outlive a layout that was never installed.
+            // + framework maps back too so they can't outlive a layout that was never installed.
             viewStateRef.current = previousViewState;
+            panelFramework.clear();
+            for (const [panelId, channel] of previousFramework) {
+              panelFramework.set(panelId, channel);
+            }
           } finally {
             restoringRef.current = false;
           }
@@ -604,7 +660,15 @@ export function AppShell({
         }
       );
     },
-    [openWith, connection, resolveMount, scheduleSave, defaultPanels]
+    [
+      openWith,
+      connection,
+      resolveMount,
+      scheduleSave,
+      defaultPanels,
+      linkMembership,
+      panelFramework,
+    ]
   );
 
   // Tear down on unmount (e.g. logout): mark disposed (so a late load() bails), clear the autosave
@@ -756,7 +820,11 @@ export function AppShell({
             onOpenPanel={openView}
           />
           <main className="sc-app-main" style={MAIN_STYLE}>
-            <LayoutHost className={dockviewClass} onReady={handleLayoutReady} />
+            <LayoutHost
+              className={dockviewClass}
+              onReady={handleLayoutReady}
+              linkMembership={linkMembership}
+            />
           </main>
         </div>
       </div>
