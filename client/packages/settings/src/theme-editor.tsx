@@ -1,16 +1,62 @@
 import type { ThemeDraft, ThemeEngine, ThemeValidation } from '@soliscode/theme';
-import { Alert, Button, ColorPicker, Input, List, Space, Tag, Typography } from 'antd';
+import {
+  Alert,
+  Button,
+  Collapse,
+  ColorPicker,
+  Input,
+  List,
+  Space,
+  Tag,
+  Typography,
+  type ColorPickerProps,
+} from 'antd';
 import { useEffect, useRef, useState, type ReactElement } from 'react';
 
 /**
- * The user theme editor (ADR-0017; theme-engine.md). Lists the color themes with provenance, lets the
- * user create or copy one into an owned draft, edit its **seed** colours with live `:root` preview, and
- * save/delete (owned only — built-in/app themes are read-only, edited only by copy). Semantic/component
- * fine-tuning is a later slice; seed editing is the ADR's primary "quick reskin" path.
+ * The user theme editor (ADR-0020, refining ADR-0017; theme-engine.md). Lists the color themes with
+ * provenance, lets the user create or copy one into an owned draft, edit its **semantic anchors** (the
+ * ~15 `--sc-color-*` tokens — the editable layer per ADR-0020) with live `:root` preview, and
+ * save/delete (owned only — built-in/app themes are read-only, edited only by copy). Optional Tier-0
+ * seed ramps (legacy seed-based themes) are tucked behind an "Advanced" panel; component tokens default
+ * to their anchors and aren't edited here.
  *
  * Persistence is the {@link ThemeEngine}'s injected store (createConnectionThemeStore). {@code onAction}
  * lets the host record audit events (doc 10 §User-action audit) — the app shell maps them to ACTION_LOG.
  */
+
+/** Friendly labels for the semantic anchors (ADR-0020 Tier-1); unknown tokens fall back to a prettified name. */
+const ANCHOR_LABELS: Record<string, string> = {
+  '--sc-color-primary': 'Primary',
+  '--sc-color-bg-base': 'Background',
+  '--sc-color-bg-surface': 'Surface',
+  '--sc-color-bg-elevated': 'Elevated surface',
+  '--sc-color-border': 'Border',
+  '--sc-color-border-subtle': 'Subtle border',
+  '--sc-color-text': 'Text',
+  '--sc-color-text-secondary': 'Secondary text',
+  '--sc-color-text-disabled': 'Disabled text',
+  '--sc-color-success': 'Success',
+  '--sc-color-warning': 'Warning',
+  '--sc-color-error': 'Error',
+  '--sc-color-info': 'Info',
+  '--sc-color-selected': 'Selected',
+  '--sc-color-overlay': 'Overlay',
+};
+
+const labelFor = (token: string): string =>
+  ANCHOR_LABELS[token] ?? token.replace(/^--sc-color-/, '').replace(/-/g, ' ');
+
+/** The colour object AntD's ColorPicker hands to `onChange` (derived to avoid a deep antd import). */
+type PickedColor = Parameters<NonNullable<ColorPickerProps['onChange']>>[0];
+
+/**
+ * Serialise a picked colour: keep opaque values as clean hex; preserve alpha (text/overlay anchors are
+ * `rgba(...)`) as an `rgba()` string. Both forms are CSS-valid and round-trip through the contrast lint
+ * (the oklch parser rejects 8-digit hex, which is exactly what the alpha branch avoids). Exported for test.
+ */
+export const colorToToken = (color: PickedColor): string =>
+  color.toRgb().a < 1 ? color.toRgbString() : color.toHexString();
 export function ThemeEditor({
   engine,
   onAction,
@@ -156,7 +202,11 @@ export function ThemeEditor({
   );
 }
 
-/** The draft pane: editable name + seed colour pickers + a non-blocking contrast warning + actions. */
+/**
+ * The draft pane: editable name + a colour picker per **semantic anchor** (the editable layer,
+ * ADR-0020) + an optional "Advanced" panel for legacy seed ramps + a non-blocking contrast warning +
+ * actions. Editing an anchor cascades to every component token that aliases it via `var()`.
+ */
 function DraftEditor({
   draft,
   validation,
@@ -170,6 +220,7 @@ function DraftEditor({
   onSave: () => void;
   onCancel: () => void;
 }): ReactElement {
+  const seedEntries = Object.entries(draft.seeds);
   return (
     <div
       data-theme-draft=""
@@ -184,18 +235,52 @@ function DraftEditor({
             onChange({ ...draft, name: e.target.value });
           }}
         />
-        {Object.entries(draft.seeds).map(([seed, hex]) => (
-          <Space key={seed} style={{ justifyContent: 'space-between', width: '100%' }}>
-            <span>{seed}</span>
+        {Object.entries(draft.semantic).map(([token, value]) => (
+          <Space key={token} style={{ justifyContent: 'space-between', width: '100%' }}>
+            <span>{labelFor(token)}</span>
             <ColorPicker
-              aria-label={`${seed} seed`}
-              value={hex}
+              aria-label={token}
+              value={value}
               onChange={(color) => {
-                onChange({ ...draft, seeds: { ...draft.seeds, [seed]: color.toHexString() } });
+                onChange({
+                  ...draft,
+                  semantic: { ...draft.semantic, [token]: colorToToken(color) },
+                });
               }}
             />
           </Space>
         ))}
+        {seedEntries.length > 0 ? (
+          <Collapse
+            ghost
+            size="small"
+            items={[
+              {
+                key: 'seeds',
+                label: 'Advanced: seed ramps',
+                children: (
+                  <Space orientation="vertical" style={{ width: '100%' }} size="small">
+                    {seedEntries.map(([seed, hex]) => (
+                      <Space key={seed} style={{ justifyContent: 'space-between', width: '100%' }}>
+                        <span>{seed}</span>
+                        <ColorPicker
+                          aria-label={`${seed} seed`}
+                          value={hex}
+                          onChange={(color) => {
+                            onChange({
+                              ...draft,
+                              seeds: { ...draft.seeds, [seed]: color.toHexString() },
+                            });
+                          }}
+                        />
+                      </Space>
+                    ))}
+                  </Space>
+                ),
+              },
+            ]}
+          />
+        ) : null}
         {validation.warnings.length > 0 ? (
           <Alert type="warning" showIcon title={validation.warnings.join('; ')} />
         ) : null}

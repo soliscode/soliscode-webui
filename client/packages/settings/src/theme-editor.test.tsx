@@ -2,7 +2,15 @@ import { ThemeEngine, type ThemeDefinition, type ThemeStore } from '@soliscode/t
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
-import { ThemeEditor } from './theme-editor.js';
+import { colorToToken, ThemeEditor } from './theme-editor.js';
+
+/** A minimal stand-in for antd's picked-colour object (only the three methods colorToToken reads). */
+const fakeColor = (a: number, hex: string, rgba: string): Parameters<typeof colorToToken>[0] =>
+  ({
+    toRgb: () => ({ r: 0, g: 0, b: 0, a }),
+    toRgbString: () => rgba,
+    toHexString: () => hex,
+  }) as unknown as Parameters<typeof colorToToken>[0];
 
 /** An in-memory ThemeStore (the connection-backed store is unit-tested separately). */
 function fakeStore(): ThemeStore & { saved: ThemeDefinition[]; deleted: string[] } {
@@ -41,6 +49,37 @@ describe('ThemeEditor', () => {
     render(<ThemeEditor engine={engine} />);
     fireEvent.click(screen.getByText('New theme'));
     expect(screen.getByLabelText('Theme name')).toBeInTheDocument();
+  });
+
+  it('exposes the semantic anchors (not seeds) as the primary editing surface (ADR-0020)', () => {
+    const engine = new ThemeEngine({ store: fakeStore() });
+    render(<ThemeEditor engine={engine} />);
+    fireEvent.click(screen.getByText('New theme'));
+    // Built-in-derived drafts carry the ~15 anchors and no seeds: the anchor pickers are the surface,
+    // and the legacy "Advanced: seed ramps" panel is absent when there are no seeds.
+    expect(screen.getByLabelText('--sc-color-primary')).toBeInTheDocument();
+    expect(screen.getByLabelText('--sc-color-bg-base')).toBeInTheDocument();
+    expect(screen.getByText('Primary')).toBeInTheDocument();
+    expect(screen.queryByText('Advanced: seed ramps')).toBeNull();
+  });
+
+  it('editing an anchor saves the overridden semantic value', async () => {
+    const store = fakeStore();
+    const engine = new ThemeEngine({ store });
+    render(<ThemeEditor engine={engine} />);
+
+    fireEvent.click(screen.getByText('New theme'));
+    // The anchor picker exposes the token name as its aria-label; saving persists the draft's semantic.
+    expect(screen.getByLabelText('--sc-color-primary')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Save'));
+    await waitFor(() => {
+      expect(store.saved).toHaveLength(1);
+    });
+    const saved = store.saved[0];
+    expect(saved?.kind).toBe('color');
+    if (saved?.kind === 'color') {
+      expect(saved.tokens.semantic?.['--sc-color-primary']).toBe('#1677ff');
+    }
   });
 
   it('copy → rename → save persists an owned theme and records audit actions', async () => {
@@ -91,6 +130,41 @@ describe('ThemeEditor', () => {
       'theme.delete',
       expect.objectContaining({ id: store.deleted[0] })
     );
+  });
+
+  it('colorToToken keeps opaque colours as hex and preserves alpha as rgba (never 8-digit hex)', () => {
+    // Opaque → clean 6-digit hex (the contrast lint parses #rrggbb).
+    expect(colorToToken(fakeColor(1, '#1677ff', 'rgb(22, 119, 255)'))).toBe('#1677ff');
+    // Alpha < 1 (text/overlay anchors) → rgba(), NOT the 8-digit hex the oklch parser would reject.
+    expect(colorToToken(fakeColor(0.88, '#000000e0', 'rgba(0, 0, 0, 0.88)'))).toBe(
+      'rgba(0, 0, 0, 0.88)'
+    );
+  });
+
+  it('tucks legacy seed ramps behind an Advanced panel for a seeded theme', () => {
+    const engine = new ThemeEngine({ store: fakeStore() });
+    // A legacy (pre-ADR-0020) app theme that still ships Tier-0 seeds alongside its anchors.
+    const legacy: ThemeDefinition = {
+      id: 'app.legacy',
+      name: 'Legacy',
+      kind: 'color',
+      mode: 'light',
+      provenance: 'app',
+      tokens: {
+        ref: { seeds: { brand: '#3366cc' }, ramps: {} },
+        semantic: { '--sc-color-primary': '#3366cc' },
+      },
+    };
+    engine.registerThemes([legacy]);
+    render(<ThemeEditor engine={engine} />);
+
+    // Copy the seeded theme (last list entry: light, dark, legacy) into a draft.
+    const copyButtons = screen.getAllByText('Copy');
+    fireEvent.click(copyButtons[copyButtons.length - 1] as HTMLElement);
+    // Anchors stay the primary surface; the seed ramp lives behind the Advanced panel.
+    expect(screen.getByLabelText('--sc-color-primary')).toBeInTheDocument();
+    fireEvent.click(screen.getByText('Advanced: seed ramps'));
+    expect(screen.getByLabelText('brand seed')).toBeInTheDocument();
   });
 
   it('surfaces a save failure and keeps the draft open', async () => {
