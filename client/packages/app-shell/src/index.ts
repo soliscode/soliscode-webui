@@ -14,6 +14,10 @@ export {
   type SortSpec,
   type MenuModel,
   type MenuItem,
+  type LinkBinding,
+  type EmitRule,
+  type ConsumeRule,
+  type ContextTypeDecl,
 } from './interpreter.js';
 export { AppShell, type AppShellProps } from './app-shell.js';
 export { mountTableView } from './table-view.js';

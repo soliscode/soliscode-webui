@@ -56,6 +56,37 @@ export interface SortSpec {
   dir: 'asc' | 'desc';
 }
 
+/** A panel-linking emit rule (ADR-0016): on `trigger`, broadcast `type` built from `fields` (ctxPath ← column). */
+export interface EmitRule {
+  /** MVP: `'selection'` (user row/point selection). */
+  trigger: string;
+  /** The FDC3 / app-declared context type to broadcast (`fdc3.*` | `org.soliscode.*`). */
+  type: string;
+  /** Context-path ← table-column map (e.g. `{ 'id.ticker': 'symbol' }`). */
+  fields: Record<string, string>;
+}
+
+/** A panel-linking consume rule (ADR-0016): on an incoming `type`, apply `reaction` over `fields`. */
+export interface ConsumeRule {
+  type: string;
+  /** How the view reacts to the context (non-persistent overlay). */
+  reaction: 'filter' | 'resubscribe' | 'highlight';
+  /** Table-column ← context-path map (e.g. `{ 'symbol': 'id.ticker' }`). */
+  fields: Record<string, string>;
+}
+
+/** A view's panel-linking bindings (ADR-0016): what it emits and how it consumes context. */
+export interface LinkBinding {
+  emits: EmitRule[];
+  consumes: ConsumeRule[];
+}
+
+/** A top-level app-declared custom context type (`org.soliscode.*`) and its field types (doc 07). */
+export interface ContextTypeDecl {
+  type: string;
+  fields: Record<string, string>;
+}
+
 /**
  * A VIEW: one typed content widget (table/form/chart/…) bound to a table/command, living inside a
  * panel's layout. `id` is unique WITHIN its panel (it keys the view's persisted state + linking).
@@ -82,6 +113,8 @@ export interface ViewModel {
   chartConfig?: ChartViewConfig;
   /** Display title (used as the view's region label when a panel shows more than one view). */
   title: string;
+  /** Panel-linking bindings (ADR-0016): emit/consume context. Undefined when the view declares none. */
+  linking?: LinkBinding;
 }
 
 /**
@@ -135,6 +168,8 @@ export interface AppModel {
   themes: ThemeDefinition[];
   /** App-designated default theme ids per axis (doc 07 `defaultThemes`); fall back to built-ins. */
   defaultThemes: { light?: string; dark?: string; density?: string };
+  /** App-declared custom context types for panel linking (`org.soliscode.*`; ADR-0016, doc 07). */
+  contextTypes: ContextTypeDecl[];
 }
 
 interface Json {
@@ -232,7 +267,10 @@ export function interpret(json: string): AppModel {
       // Keep every declared param, even an unrecognised type: the field contract validates it as
       // "unsupported type", so a required newer-than-client param fails the form closed (forms-engine.md
       // failure modes) rather than being silently dropped and submitted incomplete.
-      params: arr(c['params']).map(obj).map(interpretParam).filter((p) => p.id !== ''),
+      params: arr(c['params'])
+        .map(obj)
+        .map(interpretParam)
+        .filter((p) => p.id !== ''),
     });
   }
 
@@ -270,7 +308,13 @@ export function interpret(json: string): AppModel {
     density: str(dt['density']) || undefined,
   };
 
-  return { app, tables, panels, commands, sounds, menus, themes, defaultThemes };
+  // Top-level app-declared custom context types (panel linking, ADR-0016 / doc 07).
+  const contextTypes: ContextTypeDecl[] = arr(root['contextTypes'])
+    .map(obj)
+    .filter((t) => str(t['type']) !== '')
+    .map((t) => ({ type: str(t['type']), fields: strRecord(t['fields']) ?? {} }));
+
+  return { app, tables, panels, commands, sounds, menus, themes, defaultThemes, contextTypes };
 }
 
 /** Parse `themes[]` into typed theme definitions (provenance 'app'); the server validated them. */
@@ -358,6 +402,43 @@ function interpretPanel(id: string, p: Json): PanelModel {
   return { id, title: str(p['title'], id), layout, requiredRoles: roles(p['requiredRoles']) };
 }
 
+/** The MVP consume reactions; the server validates the authoritative set at publish time. */
+const LINK_REACTIONS = new Set(['filter', 'resubscribe', 'highlight']);
+
+/**
+ * Parse a view's `linking` block (ADR-0016) into emit/consume rules; undefined when absent or empty.
+ * Lenient (the server validated at publish time): drops a rule missing a `type`/`fields`, and a consume
+ * with an unknown `reaction`.
+ */
+function interpretLinking(value: unknown): LinkBinding | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const block = obj(value);
+  const emits: EmitRule[] = arr(block['emits'])
+    .map(obj)
+    .filter((e) => str(e['type']) !== '' && strRecord(e['fields']) !== undefined)
+    .map((e) => ({
+      trigger: str(e['trigger'], 'selection'),
+      type: str(e['type']),
+      fields: strRecord(e['fields']) ?? {},
+    }));
+  const consumes: ConsumeRule[] = arr(block['consumes'])
+    .map(obj)
+    .filter(
+      (c) =>
+        str(c['type']) !== '' &&
+        LINK_REACTIONS.has(str(c['reaction'])) &&
+        strRecord(c['fields']) !== undefined
+    )
+    .map((c) => ({
+      type: str(c['type']),
+      reaction: str(c['reaction']) as ConsumeRule['reaction'],
+      fields: strRecord(c['fields']) ?? {},
+    }));
+  return emits.length > 0 || consumes.length > 0 ? { emits, consumes } : undefined;
+}
+
 function interpretView(id: string, v: Json): ViewModel {
   const config = obj(v['config']);
   const table = str(v['table']) || undefined;
@@ -390,6 +471,7 @@ function interpretView(id: string, v: Json): ViewModel {
     defaultSort,
     tableConfig: type === 'table' ? interpretTableConfig(config) : undefined,
     chartConfig: type === 'chart' ? interpretChartConfig(config) : undefined,
+    linking: interpretLinking(v['linking']),
   };
 }
 
@@ -466,12 +548,16 @@ function interpretTableConfig(config: Json): TableViewConfig {
     .filter((g) => str(g['title']) !== '')
     .map((g) => ({
       title: str(g['title']),
-      children: arr(g['children']).map((c) => str(c)).filter((c) => c !== ''),
+      children: arr(g['children'])
+        .map((c) => str(c))
+        .filter((c) => c !== ''),
     }));
 
   const editable: EditBinding[] = arr(config['editable'])
     .map(obj)
-    .filter((e) => str(e['column']) !== '' && str(e['command']) !== '' && str(e['valueParam']) !== '')
+    .filter(
+      (e) => str(e['column']) !== '' && str(e['command']) !== '' && str(e['valueParam']) !== ''
+    )
     .map((e) => ({
       column: str(e['column']),
       command: str(e['command']),

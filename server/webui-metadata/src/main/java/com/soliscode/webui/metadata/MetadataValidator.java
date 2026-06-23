@@ -1,6 +1,7 @@
 package com.soliscode.webui.metadata;
 
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -34,6 +35,8 @@ public final class MetadataValidator {
     private static final Set<String> CHART_TYPES = Set.of("line", "area", "bar", "candlestick");
     private static final Set<String> PIPELINE_OPS =
             Set.of("filter", "project", "derive", "join", "aggregate");
+    // Panel-linking consume reactions (ADR-0016); the picker joins are client-only (no SWP change).
+    private static final Set<String> LINK_REACTIONS = Set.of("filter", "resubscribe", "highlight");
 
     public List<MetadataError> validate(final String json) {
         final JsonNode root;
@@ -59,6 +62,10 @@ public final class MetadataValidator {
         private final Set<String> commandIds = new HashSet<>();
         private final Set<String> allIds = new HashSet<>();
         private final Map<String, JsonNode> virtualTables = new LinkedHashMap<>();
+        // Source-table column ids (tableId → columns) for validating panel-linking field maps; and the
+        // app-declared custom context types (FDC3 standard `fdc3.*` are always known). ADR-0016.
+        private final Map<String, Set<String>> tableColumns = new HashMap<>();
+        private final Set<String> declaredContextTypes = new HashSet<>();
 
         private Context(final JsonNode document) {
             this.root = document;
@@ -70,6 +77,7 @@ public final class MetadataValidator {
             collectIds();
             validateDataSources();
             validateTables();
+            validateContextTypes();
             validatePanels();
             validateCommands();
             validateMenus();
@@ -149,12 +157,36 @@ public final class MetadataValidator {
                 err(base + "/columns", "source table requires a non-empty 'columns'");
                 return;
             }
+            final Set<String> colIds = new HashSet<>();
             for (int j = 0; j < columns.size(); j++) {
                 final JsonNode col = columns.get(j);
                 requireId(base + "/columns/" + j + "/id", col.path("id"));
                 final String ctype = col.path("type").asText("");
                 if (!COLUMN_TYPES.contains(ctype)) {
                     err(base + "/columns/" + j + "/type", "unknown column type: " + ctype);
+                }
+                colIds.add(col.path("id").asText(""));
+            }
+            // Index the columns so panel-linking field maps can be validated against the bound table.
+            tableColumns.put(node.path("id").asText(""), colIds);
+        }
+
+        /** Collect the app-declared custom context types (panel linking); each requires a `type`. */
+        private void validateContextTypes() {
+            final JsonNode array = root.path("contextTypes");
+            if (array.isMissingNode() || array.isNull()) {
+                return;
+            }
+            if (!array.isArray()) {
+                err("/contextTypes", "contextTypes must be an array");
+                return;
+            }
+            for (int i = 0; i < array.size(); i++) {
+                final String type = array.get(i).path("type").asText("");
+                if (type.isEmpty()) {
+                    err("/contextTypes/" + i + "/type", "a context type requires a 'type'");
+                } else {
+                    declaredContextTypes.add(type);
                 }
             }
         }
@@ -255,6 +287,86 @@ public final class MetadataValidator {
             final String command = configCommand.isEmpty() ? view.path("command").asText("") : configCommand;
             if (!command.isEmpty() && !commandIds.contains(command)) {
                 err(base + "/command", "unknown command: " + command);
+            }
+            validateLinking(view, base);
+        }
+
+        /**
+         * Validate a view's panel-linking block (ADR-0016): each emit/consume rule needs a known context
+         * type (FDC3 `fdc3.*` or declared in `contextTypes[]`); consumes need a known `reaction`; and the
+         * mapped column (emit: the field VALUE; consume: the field KEY) must exist on the bound source
+         * table (virtual/unknown tables have no static schema — column checks are skipped, as elsewhere).
+         */
+        private void validateLinking(final JsonNode view, final String base) {
+            final JsonNode linking = view.path("linking");
+            if (linking.isMissingNode() || linking.isNull()) {
+                return;
+            }
+            if (!linking.isObject()) {
+                err(base + "/linking", "linking must be an object");
+                return;
+            }
+            final String table = view.path("table").asText("");
+            // table/chart views already report an unknown table; flag it here for any OTHER view type
+            // that declares linking against a missing table (its field maps would otherwise go unchecked).
+            final String type = view.path("type").asText("");
+            if (!table.isEmpty() && !tableIds.contains(table)
+                    && !"table".equals(type) && !"chart".equals(type)) {
+                err(base + "/linking", "linking references unknown table: " + table);
+            }
+            validateLinkRules(linking.path("emits"), table, base + "/linking/emits", true);
+            validateLinkRules(linking.path("consumes"), table, base + "/linking/consumes", false);
+        }
+
+        private void validateLinkRules(final JsonNode rules, final String table, final String base,
+                final boolean isEmit) {
+            if (rules.isMissingNode() || rules.isNull()) {
+                return;
+            }
+            if (!rules.isArray()) {
+                err(base, "must be an array");
+                return;
+            }
+            // null ⇒ the table is virtual or unknown (no static columns) — skip the column-existence check.
+            final Set<String> columns = tableColumns.get(table);
+            for (int i = 0; i < rules.size(); i++) {
+                final JsonNode rule = rules.get(i);
+                final String rbase = base + "/" + i;
+                final String type = rule.path("type").asText("");
+                if (type.isEmpty()) {
+                    err(rbase + "/type", "a linking rule requires a 'type'");
+                } else if (!type.startsWith("fdc3.") && !declaredContextTypes.contains(type)) {
+                    err(rbase + "/type", "unknown context type: " + type);
+                }
+                if (!isEmit) {
+                    final String reaction = rule.path("reaction").asText("");
+                    if (!LINK_REACTIONS.contains(reaction)) {
+                        err(rbase + "/reaction", "reaction must be one of " + LINK_REACTIONS);
+                    }
+                }
+                final JsonNode fields = rule.path("fields");
+                if (!fields.isObject() || fields.isEmpty()) {
+                    err(rbase + "/fields", "a linking rule requires a non-empty 'fields' map");
+                    continue;
+                }
+                // emit maps context-path ← column (value is the column); consume maps column ←
+                // context-path (key is the column).
+                for (final Map.Entry<String, JsonNode> entry : fields.properties()) {
+                    final String value = entry.getValue().asText("");
+                    // Reject an empty mapping value — the client's lenient parse drops such an entry, so
+                    // accepting it here would let a server-valid doc be silently altered at runtime.
+                    if (value.isEmpty()) {
+                        err(rbase + "/fields",
+                                "the mapping for '" + entry.getKey() + "' must be a non-empty string");
+                        continue;
+                    }
+                    // null columns ⇒ the table is virtual or unknown (no static schema) — skip existence.
+                    final String column = isEmit ? value : entry.getKey();
+                    if (columns != null && !columns.contains(column)) {
+                        err(rbase + "/fields",
+                                "column '" + column + "' not found on table '" + table + "'");
+                    }
+                }
             }
         }
 
