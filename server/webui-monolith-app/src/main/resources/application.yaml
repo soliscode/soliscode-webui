@@ -1,6 +1,15 @@
 spring:
   application:
     name: webui-monolith
+  # Audit persistence (repository-and-audit.md). Dev/default is embedded H2; production overrides the
+  # datasource to PostgreSQL via env. Flyway applies the audit_event schema (classpath:db/migration,
+  # from webui-audit) at startup.
+  datasource:
+    url: ${WEBUI_DB_URL:jdbc:h2:mem:webui;DB_CLOSE_DELAY=-1}
+    username: ${WEBUI_DB_USER:sa}
+    password: ${WEBUI_DB_PASSWORD:}
+  flyway:
+    enabled: true
 
 server:
   port: 8080

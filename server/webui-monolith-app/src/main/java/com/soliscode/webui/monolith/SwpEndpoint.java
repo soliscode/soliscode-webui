@@ -26,6 +26,8 @@ import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.ActionLog;
+import com.soliscode.webui.protocol.v1.ClientMetrics;
 import com.soliscode.webui.protocol.v1.Command;
 import com.soliscode.webui.protocol.v1.CommandAck;
 import com.soliscode.webui.protocol.v1.CommandFieldError;
@@ -157,6 +159,8 @@ public final class SwpEndpoint {
             // they need no lifecycle lock — the onMessage isCurrent gate above already fenced a stale socket,
             // and holding the lock across the router's synchronous reject/audit path would block the session.
             case MSG_TYPE_COMMAND -> onCommand(frame);
+            case MSG_TYPE_ACTION_LOG -> onActionLog(frame);
+            case MSG_TYPE_CLIENT_METRICS -> onClientMetrics(frame);
             case MSG_TYPE_METADATA_GET -> onMetadataGet(frame);
             // WS_* read and mutate owner-scoped state and reply on this socket; guard atomically (like
             // the subscription ops) so a stale socket that loses the session to a reconnect mid-flight
@@ -196,6 +200,29 @@ public final class SwpEndpoint {
         final CommandContext context = new CommandContext(session.sessionId(), principal.subject(), clientApp,
                 principal.roles(), Map.of(), event -> emitCommand(subId, event));
         commands.submit(context, parsed);
+    }
+
+    /**
+     * Client user-action batch (ACTION_LOG, doc 10): hand to the audit gateway, which enriches each
+     * event with this session's identity + server receive time and writes it async. Fire-and-forget —
+     * the lowest-priority lane, no reply. Detail is already redacted at capture (doc 09).
+     */
+    private void onActionLog(final SwpFrame frame) {
+        final AuditGateway gateway = AuditGateway.instance();
+        if (gateway != null && frame.payload() instanceof final ActionLog actionLog) {
+            gateway.recordActions(session.sessionId(), principal.subject(), clientApp, actionLog.getEventsList());
+        }
+    }
+
+    /**
+     * Client telemetry batch (CLIENT_METRICS, doc 10): record the samples into Micrometer (origin=client)
+     * for the client-fleet dashboard. Fire-and-forget, no reply.
+     */
+    private void onClientMetrics(final SwpFrame frame) {
+        final AuditGateway gateway = AuditGateway.instance();
+        if (gateway != null && frame.payload() instanceof final ClientMetrics metrics) {
+            gateway.recordClientMetrics(metrics.getSamplesList());
+        }
     }
 
     private void emitCommand(final int subId, final CommandEvent event) {
