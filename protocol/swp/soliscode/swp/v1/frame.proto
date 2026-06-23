@@ -52,6 +52,10 @@ enum MsgType {
   MSG_TYPE_METADATA_UPDATE = 67;
   // S→C server-originated notification (doc 08; notification-service.md, M5 task 20).
   MSG_TYPE_NOTIFICATION = 68;
+  // C→S batched user-action audit events (doc 10 §User-action audit; M6.24). Lowest-priority lane.
+  MSG_TYPE_ACTION_LOG = 69;
+  // C→S batched client telemetry samples, aggregated server-side into Micrometer (doc 10 §Client; M6.24).
+  MSG_TYPE_CLIENT_METRICS = 70;
 }
 
 // Negotiated protocol version (`major.minor`, ADR-0015). Carried in HELLO/WELCOME;

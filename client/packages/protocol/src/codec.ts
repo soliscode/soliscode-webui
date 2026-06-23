@@ -60,6 +60,8 @@ import {
   WsPutSchema,
   WsResultSchema,
 } from './gen/soliscode/swp/v1/workspace_pb.js';
+import { ActionLogSchema } from './gen/soliscode/swp/v1/audit_pb.js';
+import { ClientMetricsSchema } from './gen/soliscode/swp/v1/telemetry_pb.js';
 
 /** Decoded frame: envelope fields + the typed payload message. */
 export interface SwpFrame {
@@ -102,6 +104,8 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.WS_RESULT, WsResultSchema],
   [MsgType.METADATA_UPDATE, MetadataUpdateSchema],
   [MsgType.NOTIFICATION, NotificationSchema],
+  [MsgType.ACTION_LOG, ActionLogSchema],
+  [MsgType.CLIENT_METRICS, ClientMetricsSchema],
 ]);
 
 const TYPE_NAMES = new Map<MsgType, string>([
@@ -136,6 +140,8 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.WS_RESULT, 'WS_RESULT'],
   [MsgType.METADATA_UPDATE, 'METADATA_UPDATE'],
   [MsgType.NOTIFICATION, 'NOTIFICATION'],
+  [MsgType.ACTION_LOG, 'ACTION_LOG'],
+  [MsgType.CLIENT_METRICS, 'CLIENT_METRICS'],
 ]);
 
 const TYPES_BY_NAME = new Map<string, MsgType>([...TYPE_NAMES].map(([t, n]) => [n, t]));

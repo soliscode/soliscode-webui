@@ -1,0 +1,32 @@
+syntax = "proto3";
+
+package soliscode.swp.v1;
+
+option java_package = "com.soliscode.webui.protocol.v1";
+option java_multiple_files = true;
+
+// Client telemetry (doc 10 §Client; M6.24). The client samples its own SLO-relevant signals
+// (freshness, input latency, long animation frames, apply latency, memory/panel/row estimates, ws
+// reconnects/resume duration, workspace restore timings, panel-link broadcasts) and ships them batched
+// in a MSG_TYPE_CLIENT_METRICS frame (C→S, lowest-priority lane, ≤ 1 batch/s). The server aggregates
+// them into Micrometer under their catalog names so the client-fleet dashboard reads one source.
+message ClientMetrics {
+  repeated ClientMetricSample samples = 1;
+}
+
+// One generic sample — a catalog metric name + value — so any client metric ships without a proto
+// change per metric. The server maps name → Micrometer meter (counter/gauge/distribution per the
+// catalog) and applies tags.
+message ClientMetricSample {
+  // Canonical catalog name, e.g. "client.freshness", "client.long_frames", "client.ws.reconnects".
+  string name = 1;
+  // The sampled value (ms for timers, count for counters/gauges). NB: the proto wire encoding is
+  // byte-identical cross-language, but on the JSON subprotocol a WHOLE-number double renders
+  // divergently (Java JsonFormat "3.0" vs protobuf-ES "3") — a library nuance; each side still decodes
+  // the other. The primary C→S path is proto, so this does not affect aggregation.
+  double value = 2;
+  // Client sample time, epoch microseconds.
+  int64 ts_micros = 3;
+  // Optional dimensions, e.g. {"channel": "red"} for client.link.members.
+  map<string, string> tags = 4;
+}

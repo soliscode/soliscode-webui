@@ -7,7 +7,6 @@ import java.util.concurrent.locks.LockSupport;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
-import org.springframework.test.annotation.DirtiesContext;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.DynamicPropertyRegistry;
 import org.springframework.test.context.DynamicPropertySource;
@@ -31,10 +30,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("dev")
-// This test's one-frame resume buffer is a unique context; isolate it (like the sibling SWP integration
-// tests) so the static SessionManager.instance() the SwpEndpoint resolves is THIS context's buffer-1
-// manager at test time — otherwise another integration test's default-buffer context can win the static.
-@DirtiesContext(classMode = DirtiesContext.ClassMode.BEFORE_CLASS)
 class SwpResumeGapTest {
 
     private static final int SUB = 7;
@@ -65,8 +60,10 @@ class SwpResumeGapTest {
         assertTrue(c1.closed.await(5, TimeUnit.SECONDS), "socket did not close");
 
         // While detached the simulator keeps ticking and the session keeps flushing into a 1-frame
-        // buffer, so every frame after the client's ack is evicted. parkNanos, per the test policy.
-        LockSupport.parkNanos(800_000_000L);
+        // buffer, so every frame after the client's ack is evicted. parkNanos, per the test policy; a
+        // generous window so the eviction lands even when the suite loads the JVM (the simulator/flush
+        // cadence is what drives the overflow, and it starves under contention).
+        LockSupport.parkNanos(2_000_000_000L);
 
         final ResumeTestClient c2 = ResumeTestClient.connect(port);
         c2.hello(Resume.newBuilder()

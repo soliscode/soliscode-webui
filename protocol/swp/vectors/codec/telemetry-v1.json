@@ -1,0 +1,61 @@
+{
+  "description": "M6.24 CLIENT_METRICS codec vectors (doc 10 §Client). C→S batched telemetry samples (name+value+tsMicros+tags), aggregated server-side into Micrometer. Values are doubles; the samples use fractional values because protobuf JSON renders a WHOLE-number double divergently across the two runtimes (Java JsonFormat \"3.0\" vs protobuf-ES \"3\") — a library nuance on the JSON subprotocol only (each side still decodes the other; the proto wire bytes are identical). bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Append-only within a minor version.",
+  "vectors": [
+    {
+      "name": "client-metrics.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 31,
+        "type": "CLIENT_METRICS",
+        "subId": 0,
+        "correlation": 0,
+        "payload": {
+          "samples": [
+            {
+              "name": "client.freshness",
+              "value": 42.5,
+              "tsMicros": "1718000000000000"
+            },
+            {
+              "name": "client.input_latency",
+              "value": 12.25,
+              "tsMicros": "1718000000500000",
+              "tags": {
+                "channel": "red"
+              }
+            }
+          ]
+        }
+      },
+      "bytesB64": "CB8QRipgCiQKEGNsaWVudC5mcmVzaG5lc3MRAAAAAABARUAYgMDl3bDQhgMKOAoUY2xpZW50LmlucHV0X2xhdGVuY3kRAAAAAACAKEAYoIKE3rDQhgMiDgoHY2hhbm5lbBIDcmVk"
+    },
+    {
+      "name": "client-metrics.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 31,
+        "type": "CLIENT_METRICS",
+        "subId": 0,
+        "correlation": 0,
+        "payload": {
+          "samples": [
+            {
+              "name": "client.freshness",
+              "value": 42.5,
+              "tsMicros": "1718000000000000"
+            },
+            {
+              "name": "client.input_latency",
+              "value": 12.25,
+              "tsMicros": "1718000000500000",
+              "tags": {
+                "channel": "red"
+              }
+            }
+          ]
+        }
+      },
+      "json": "{\"seq\":31,\"type\":\"CLIENT_METRICS\",\"payload\":{\"samples\":[{\"name\":\"client.freshness\",\"value\":42.5,\"tsMicros\":\"1718000000000000\"},{\"name\":\"client.input_latency\",\"value\":12.25,\"tsMicros\":\"1718000000500000\",\"tags\":{\"channel\":\"red\"}}]}}"
+    }
+  ]
+}
