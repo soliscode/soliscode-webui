@@ -10,17 +10,18 @@ test('color theme switch repaints :root tokens + the dockview theme class', asyn
   await expect(switcher).toBeVisible();
 
   const bg = (): Promise<string> =>
-    page.evaluate(() => document.documentElement.style.getPropertyValue('--sc-color-bg'));
+    page.evaluate(() => document.documentElement.style.getPropertyValue('--sc-color-bg-base'));
 
-  // Default = built-in light theme: --sc-color-bg → neutral-50; dockview light.
-  await expect.poll(bg).toBe('var(--sc-ref-neutral-50)');
+  // Default = built-in light theme: --sc-color-bg-base is the literal light anchor (ADR-0020);
+  // dockview light.
+  await expect.poll(bg).toBe('#f5f5f5');
   await expect(page.locator('.dockview-theme-light')).toHaveCount(1);
 
   // Switch to the built-in dark theme via the segmented control (a visible label, no portal).
   await switcher.getByText('dark', { exact: true }).click();
 
-  // :root re-painted to the dark semantic remap; dockview switched to the dark class (no resubscribe).
-  await expect.poll(bg).toBe('var(--sc-ref-neutral-950)');
+  // :root re-painted to the dark anchor value; dockview switched to the dark class (no resubscribe).
+  await expect.poll(bg).toBe('#141414');
   await expect(page.locator('.dockview-theme-dark')).toHaveCount(1);
   await expect(page.locator('.dockview-theme-light')).toHaveCount(0);
 });
@@ -48,6 +49,54 @@ test('density switch resizes grid rows live', async ({ page }) => {
   // …and spacious rows are taller — proving the grid tracks the density token live (no resubscribe).
   await density.getByText('spacious', { exact: true }).click();
   await expect.poll(rowH).toBeGreaterThan(normal);
+});
+
+// #57 acceptance: the dark theme must restyle the grid *internals* (not just the AntD/dockview chrome).
+// Slice 2 made the grid consume --sc-* tokens, so a dark switch repaints the grid surface AND the
+// right-click column menu (a fixed-position popup that previously hardcoded a white background).
+test('dark theme restyles the streaming grid surface and the column menu', async ({ page }) => {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await page.locator('[data-panel="panel.prices"]').first().click();
+  const grid = page.locator('.sc-grid').first();
+  await expect(grid).toBeVisible();
+  await expect
+    .poll(() => page.locator('.sc-grid-body .sc-row').count(), { timeout: 15_000 })
+    .toBeGreaterThan(0);
+
+  const gridBg = (): Promise<string> => grid.evaluate((el) => getComputedStyle(el).backgroundColor);
+  // Switch to dark: the grid surface resolves --sc-grid-bg → --sc-color-bg-surface → #1f1f1f.
+  await page.locator('[data-theme-switcher]').getByText('dark', { exact: true }).click();
+  await expect.poll(gridBg).toBe('rgb(31, 31, 31)');
+
+  // The column menu (right-click a header cell) is a fixed popup; it must also paint dark
+  // (--sc-color-bg-elevated → #262626), not the old hardcoded white.
+  await page.locator('.sc-grid-header .sc-cell').first().click({ button: 'right' });
+  const menu = page.locator('.sc-col-menu');
+  await expect(menu).toBeVisible();
+  await expect
+    .poll(() => menu.evaluate((el) => getComputedStyle(el).backgroundColor))
+    .toBe('rgb(38, 38, 38)');
+});
+
+// #57 acceptance: ECharts can't read CSS vars, so the chart wrapper re-derives its theme and re-inits
+// on a theme switch (charts.md; solis-chart re-init). Proven by the paint counter advancing after the
+// switch — the chart disposed + rebuilt with the dark-derived theme (not a stale light canvas).
+test('chart re-themes (re-inits) on a theme switch', async ({ page }) => {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await page.locator('[data-panel="panel.price-chart"]').first().click();
+  const chart = page.locator('.sc-chart').first();
+  await expect(chart).toBeVisible();
+
+  const paints = (): Promise<number> =>
+    chart.evaluate((el) => Number((el as HTMLElement).dataset.scPaints ?? '0'));
+  await expect.poll(paints, { timeout: 15_000 }).toBeGreaterThan(0);
+  const before = await paints();
+
+  // Switch to dark → the wrapper disposes and rebuilds the chart with the dark-derived ECharts theme.
+  await page.locator('[data-theme-switcher]').getByText('dark', { exact: true }).click();
+  await expect.poll(paints).toBeGreaterThan(before);
 });
 
 // M6.31 acceptance: copy a built-in → edit → save an owned user theme (persisted over WS_* → the server
