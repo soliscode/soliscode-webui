@@ -11,6 +11,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { mountTableView } from './table-view.js';
 import type { ViewModel } from './interpreter.js';
 import type { PanelHost } from './panel-host.js';
+import { createPanelLinkOverlay } from './panel-link-overlay.js';
 import { createPanelSelection } from './panel-selection.js';
 
 // A controllable subscription channel: captures the onSubscribed/onReject callbacks so a test can drive
@@ -205,7 +206,12 @@ describe('mountTableView panel linking (ADR-0016)', () => {
     const selection = createPanelSelection();
     const unsub = vi.fn();
     const onApply = vi.spyOn(selection, 'onApply').mockReturnValue(unsub);
-    const host: PanelHost = { initialViewState: undefined, setViewState: vi.fn(), selection };
+    const host: PanelHost = {
+      initialViewState: undefined,
+      setViewState: vi.fn(),
+      selection,
+      link: createPanelLinkOverlay(),
+    };
 
     const dispose = mountTableView(
       container,

@@ -3,51 +3,81 @@
  * {@link LinkBus} per a view's metadata `linking` block.
  *
  * - **Emit**: a user selection a view `report`s is turned into an FDC3 {@link Context} from the emit
- *   field map (context-path ← column) and broadcast on the panel's channel. An unlinked panel's
- *   broadcast is a no-op (the bus drops it), so emit can fire unconditionally.
+ *   field map (context-path ← column) and broadcast on the panel's channel. Gated on membership: an
+ *   unlinked panel broadcasts nothing (and records no metric).
  * - **Consume**: a context arriving on the panel's channel is matched against the view's consume rules
- *   by `type`; the **highlight** reaction maps it back to a row key (consume field map: column ←
- *   context-path) and pushes it to the view via {@link PanelSelection.applyLink} (scroll-to + select,
- *   never re-broadcast). `filter`/`resubscribe` reactions land in a later slice.
+ *   by `type`. The **highlight** reaction maps it to a row key and pushes it to the view via
+ *   {@link PanelSelection.applyLink} (scroll-to + select, never re-broadcast). The **filter** reaction
+ *   maps it to link filter clauses pushed via {@link PanelLinkOverlay.applyFilter} (ANDed onto the
+ *   user filter; cleared on unlink/switch). `resubscribe` lands in a later slice. Field maps are
+ *   column ← context-path for consume.
  *
  * One {@link LinkCoordinator} per panel owns the single `linkBus.onContext(panelId)` registration and
- * fans each context to the panel's per-view consumers (origin exclusion is handled by the bus).
+ * fans each context (and clear-on-unlink) to the panel's per-view consumers (origin exclusion is
+ * handled by the bus).
  */
+import type { GridFilterClause } from '@soliscode/components';
 import type { ConnectionClient, Context, PanelRow } from '@soliscode/connection';
+import { CHANNEL_NONE, type LinkMembership } from '@soliscode/layout';
 
 import type { ConsumeRule, EmitRule, LinkBinding } from './interpreter.js';
+import type { PanelLinkOverlay } from './panel-link-overlay.js';
 import type { PanelSelection, SelectionEvent } from './panel-selection.js';
 
+/** A per-view consume handler: react to incoming context, and clear standing overlays on unlink/switch. */
+interface LinkConsumer {
+  onContext(context: Context): void;
+  onClear(): void;
+}
+
 export interface LinkCoordinator {
-  /** Broadcast a context on the panel's channel (no-op when the panel is unlinked). */
+  /** Broadcast a context on the panel's channel; no-op (no wire traffic) when the panel is unlinked. */
   emit(context: Context): void;
-  /** Register a per-view consume handler; the coordinator fans each incoming context to all of them. */
-  registerConsumer(handler: (context: Context) => void): () => void;
-  /** Drop the bus subscription + all consumers (panel close). */
+  /** Register a per-view consumer; the coordinator fans each incoming context (and clears) to all. */
+  registerConsumer(consumer: LinkConsumer): () => void;
+  /** Drop the bus subscription + membership subscription + all consumers (panel close). */
   dispose(): void;
 }
 
-/** Build a per-panel coordinator over the worker link bus. */
+/**
+ * Build a per-panel coordinator over the worker link bus. `membership` gates emit (an unlinked panel
+ * broadcasts nothing — no chatter) and drives clear-on-unlink: when the panel leaves its channel (to
+ * none or another), every consumer's standing overlay is cleared (the new channel's retained context
+ * then re-applies on join).
+ */
 export function createLinkCoordinator(
   connection: ConnectionClient,
-  panelId: string
+  panelId: string,
+  membership: LinkMembership
 ): LinkCoordinator {
-  const consumers = new Set<(context: Context) => void>();
-  const off = connection.linkBus.onContext(panelId, (context) => {
-    for (const handler of consumers) {
-      handler(context);
+  const consumers = new Set<LinkConsumer>();
+  const offContext = connection.linkBus.onContext(panelId, (context) => {
+    for (const consumer of consumers) {
+      consumer.onContext(context);
+    }
+  });
+  const offMembership = membership.subscribe((changedPanelId) => {
+    if (changedPanelId === panelId) {
+      for (const consumer of consumers) {
+        consumer.onClear();
+      }
     }
   });
   return {
     emit: (context) => {
+      if (membership.get(panelId) === CHANNEL_NONE) {
+        return; // unlinked: don't broadcast (the bus would drop it anyway — this avoids the wire chatter)
+      }
       connection.linkBus.broadcast(panelId, context);
+      connection.recordMetric('client.link.broadcasts', 1);
     },
-    registerConsumer: (handler) => {
-      consumers.add(handler);
-      return () => consumers.delete(handler);
+    registerConsumer: (consumer) => {
+      consumers.add(consumer);
+      return () => consumers.delete(consumer);
     },
     dispose: () => {
-      off();
+      offContext();
+      offMembership();
       consumers.clear();
     },
   };
@@ -61,6 +91,7 @@ export function createLinkCoordinator(
 export function wireViewLinking(
   binding: LinkBinding | undefined,
   selection: PanelSelection,
+  overlay: PanelLinkOverlay,
   coordinator: LinkCoordinator
 ): () => void {
   if (!binding) {
@@ -79,18 +110,37 @@ export function wireViewLinking(
       })
     );
   }
-  if (binding.consumes.some((rule) => rule.reaction === 'highlight')) {
+  const hasReaction = binding.consumes.some(
+    (rule) => rule.reaction === 'highlight' || rule.reaction === 'filter'
+  );
+  if (hasReaction) {
+    const clearsFilter = binding.consumes.some((rule) => rule.reaction === 'filter');
     offs.push(
-      coordinator.registerConsumer((context) => {
-        for (const consume of binding.consumes) {
-          if (consume.reaction !== 'highlight' || consume.type !== context.type) {
-            continue;
+      coordinator.registerConsumer({
+        onContext: (context) => {
+          for (const consume of binding.consumes) {
+            if (consume.type !== context.type) {
+              continue;
+            }
+            if (consume.reaction === 'highlight') {
+              const sel = contextToHighlight(consume, context);
+              if (sel) {
+                selection.applyLink(sel);
+              }
+            } else if (consume.reaction === 'filter') {
+              // MVP: the overlay holds one filter clause set, so each filter context REPLACES the prior
+              // (the instrument-follow case). A view consuming two filter *types* would keep only the
+              // last to arrive — fine for now; compose-by-type is a later refinement if needed.
+              overlay.applyFilter(contextToFilter(consume, context));
+            }
           }
-          const sel = contextToHighlight(consume, context);
-          if (sel) {
-            selection.applyLink(sel);
+        },
+        // On unlink/switch, clear the standing filter overlay (highlight has no standing state).
+        onClear: () => {
+          if (clearsFilter) {
+            overlay.applyFilter(null);
           }
-        }
+        },
       })
     );
   }
@@ -137,6 +187,22 @@ function contextToHighlight(consume: ConsumeRule, context: Context): SelectionEv
     }
   }
   return undefined;
+}
+
+/**
+ * Build the link filter clauses from a consume rule + context (consume field map: column ← context-path).
+ * Each mapped column becomes an equality clause `column = <context value>`; the table view ANDs these
+ * onto the user's own filter. A field whose context value is missing/non-string is skipped.
+ */
+function contextToFilter(consume: ConsumeRule, context: Context): GridFilterClause[] {
+  const clauses: GridFilterClause[] = [];
+  for (const [column, contextPath] of Object.entries(consume.fields)) {
+    const value = getPath(context, contextPath);
+    if (typeof value === 'string') {
+      clauses.push({ column, op: 'eq', values: [value] });
+    }
+  }
+  return clauses;
 }
 
 /** Set a dotted path on a plain object, creating intermediate objects (e.g. `id.ticker`). */

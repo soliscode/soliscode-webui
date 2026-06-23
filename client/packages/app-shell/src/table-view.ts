@@ -26,6 +26,7 @@ import {
   type CommandDefinition,
   type GridColumn,
   type GridFilter,
+  type GridFilterClause,
   type GridViewState,
   type HeaderRow,
   type ResolvedLeafColumn,
@@ -158,6 +159,8 @@ export function mountTableView(
       grid?.applyLinkSelection(sel.rowKey);
     }
   });
+  // The link filter overlay subscription (registered below, once rebuildAndApply is in scope).
+  let offLinkFilter: (() => void) | undefined;
   // Re-read the grid's density row height on a density switch (theme-engine.md). The grid is created
   // lazily on SUBSCRIBED, so this null-checks it; font/padding update via CSS vars without JS.
   const offTheme = theme?.onChange((axis) => {
@@ -174,6 +177,9 @@ export function mountTableView(
   let pendingRevert: GridFilter = { clauses: [] };
   let columnFilter: GridFilter = { clauses: [] };
   let searchQuery = '';
+  // Panel-linking filter overlay (ADR-0016 consume `filter`): link clauses ANDed onto the user filter
+  // in the effective SUBSCRIBE_UPDATE; never persisted into viewState. Cleared on unlink.
+  let linkFilter: GridFilterClause[] = [];
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
   });
@@ -427,7 +433,9 @@ export function mountTableView(
               values: [searchQuery],
             }))
           : [];
-      const combined: GridFilter = { clauses: columnFilter.clauses, anyOf };
+      // Link filter clauses AND with the user's per-column clauses (overlay); they ride the wire filter
+      // but are NOT written into viewState below, so leaving the channel restores the user's own filter.
+      const combined: GridFilter = { clauses: [...columnFilter.clauses, ...linkFilter], anyOf };
       pendingRevert = committedFilter;
       committedFilter = combined;
       viewState = {
@@ -447,6 +455,12 @@ export function mountTableView(
       searchQuery = query;
       rebuildAndApply();
     };
+    // Panel linking (ADR-0016): apply a link filter overlay (AND with the user filter) or clear it on
+    // unlink. Re-applies through the same path as a user filter edit, so it composes + reverts cleanly.
+    offLinkFilter = host?.link.onApplyFilter((clauses) => {
+      linkFilter = clauses ?? [];
+      rebuildAndApply();
+    });
     // Persist viewState, re-resolve, and rebuild the grid — the shared tail of every column-layout op.
     const applyLayoutChange = (): void => {
       host?.setViewState(viewState);
@@ -591,6 +605,7 @@ export function mountTableView(
     offStatus();
     offTheme?.();
     offApply?.();
+    offLinkFilter?.();
     grid?.destroy();
     storeFrame.dispose();
     statusEl.remove();

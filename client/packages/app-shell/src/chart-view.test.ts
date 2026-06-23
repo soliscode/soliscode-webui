@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildChartSubscribeSpec, mountChartView } from './chart-view.js';
 import type { ViewModel } from './interpreter.js';
+import { createPanelLinkOverlay } from './panel-link-overlay.js';
 import { createPanelSelection } from './panel-selection.js';
 
 // ECharts can't paint under jsdom (no canvas context), so stub the React root: SolisChart is never
@@ -117,6 +118,7 @@ const host = {
   initialViewState: undefined,
   setViewState: vi.fn(),
   selection: createPanelSelection(),
+  link: createPanelLinkOverlay(),
 };
 const visibility = { visible: true, onChange: () => () => undefined };
 

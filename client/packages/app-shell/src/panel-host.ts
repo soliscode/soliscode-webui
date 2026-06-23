@@ -6,9 +6,10 @@
  * panel-linking contract (ADR-0016) a view uses to report user selection and receive link-origin
  * selection.
  */
+import { createPanelLinkOverlay, type PanelLinkOverlay } from './panel-link-overlay.js';
 import { createPanelSelection, type PanelSelection } from './panel-selection.js';
 
-/** A view-mounter's handle to its panel's persisted state + selection. */
+/** A view-mounter's handle to its panel's persisted state + selection + link overlay. */
 export interface PanelHost {
   /** This panel's persisted view state, available synchronously at mount (undefined when none). */
   readonly initialViewState: unknown;
@@ -16,6 +17,8 @@ export interface PanelHost {
   setViewState(state: unknown): void;
   /** The panel's selection hub (panel linking, ADR-0016): report user selection / receive link selection. */
   readonly selection: PanelSelection;
+  /** The panel's link-overlay sink (ADR-0016): receive non-persistent link filter overlays. */
+  readonly link: PanelLinkOverlay;
 }
 
 /**
@@ -35,5 +38,6 @@ export function createPanelHost(
       onChange();
     },
     selection: createPanelSelection(),
+    link: createPanelLinkOverlay(),
   };
 }
