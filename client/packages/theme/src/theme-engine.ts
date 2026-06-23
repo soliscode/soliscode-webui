@@ -58,19 +58,21 @@ export interface ThemeStore {
 }
 
 /**
- * A user-owned color theme under edit (theme-engine.md). The editor mutates the seeds (which regenerate
- * ramps at save/preview) plus optional fine overrides at the semantic + component tiers; `mode` is
- * fixed at create/copy time (a light theme and a dark theme are separate entries, ADR-0017).
+ * A user-owned color theme under edit (theme-engine.md). Per ADR-0020 the editor mutates the **semantic
+ * anchors** (the ~15 `--sc-color-*` Tier-1 tokens — the editable layer); component tokens default to
+ * their anchors via `var()` and aren't edited directly. Optional Tier-0 `seeds` (legacy seed-based
+ * themes) regenerate `--sc-ref-*` ramps at save/preview. `mode` is fixed at create/copy time (a light
+ * theme and a dark theme are separate entries, ADR-0017).
  */
 export interface ThemeDraft {
   id: string;
   name: string;
   mode: 'light' | 'dark';
-  /** Editable seed colors (e.g. `neutral`, `brand`); each regenerates a `--sc-ref-<seed>-<step>` ramp. */
+  /** Optional Tier-0 seed colors (legacy); each regenerates a `--sc-ref-<seed>-<step>` ramp. */
   seeds: Record<string, string>;
-  /** Optional tier-2 overrides (`--sc-color-*`, severity, flash). */
+  /** The editable layer (ADR-0020 Tier-1): the ~15 semantic anchors (`--sc-color-*`). */
   semantic: SemanticTokens;
-  /** Optional tier-3 overrides (`--sc-grid-*`, `--sc-chart-*`). */
+  /** Optional Tier-2 overrides (`--sc-table-*`/`--sc-dock-*`/`--sc-grid-*`/`--sc-chart-*`). */
   component: ComponentTokens;
 }
 
