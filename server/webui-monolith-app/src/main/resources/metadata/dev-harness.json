@@ -148,6 +148,11 @@
           "series": [{ "id": "s.price", "column": "price" }],
           "historyDepth": 500,
           "maxPoints": 400
+        },
+        "linking": {
+          "consumes": [
+            { "type": "fdc3.instrument", "reaction": "resubscribe", "fields": { "symbol": "id.ticker" } }
+          ]
         }
       }
     },

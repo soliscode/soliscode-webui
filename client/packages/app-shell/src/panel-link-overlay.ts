@@ -1,11 +1,12 @@
 /**
  * A view's **link-overlay** sink (ADR-0016 consume reactions beyond `highlight`): the host pushes a
- * non-persistent **filter** overlay — link filter clauses the view ANDs onto its own user filter for a
- * `SUBSCRIBE_UPDATE` — or null to clear it (on unlink / channel switch). The link filter is never
- * written into the panel's persisted view state. Mirrors {@link PanelSelection}: the view subscribes
- * via {@link onApplyFilter}; the link coordinator pushes via {@link applyFilter}.
+ * non-persistent link filter overlay — or null to clear it (on unlink / channel switch). The link
+ * filter is never written into the panel's persisted view state. Mirrors {@link PanelSelection}: the
+ * view subscribes via {@link onApplyFilter}; the link coordinator pushes via {@link applyFilter}.
  *
- * `resubscribe` (a link-scoped subscription key) is a later slice; this MVP overlay covers `filter`.
+ * Both consume reactions that scope a subscription ride this one overlay; the **view** interprets it: a
+ * table ANDs the clauses onto its user filter (`filter` reaction), a chart re-subscribes scoped to them
+ * (`resubscribe` reaction, realized as a membership-scoping `SUBSCRIBE_UPDATE`).
  */
 import type { GridFilterClause } from '@soliscode/components';
 

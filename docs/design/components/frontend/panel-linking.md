@@ -82,7 +82,10 @@ view state, via `@soliscode/data`:
 - `filter` → effective subscription filter = `userFilter AND linkFilter` (`SUBSCRIBE_UPDATE`); the
   link filter is **never written into the panel's persisted `userFilter`/viewState**.
 - `resubscribe` → a link-scoped subscription key (e.g. the chart's instrument) replacing the
-  link-driven key only; the panel's own configured key is restored on unlink.
+  link-driven key only; the panel's own configured key is restored on unlink. (Realized as a
+  membership-scoping `SUBSCRIBE_UPDATE` filter on the view's own subscription — `updateFilter(symbol=…)`,
+  reverted to the unscoped subscription on unlink — not a literal tableRef/key swap; observationally
+  equivalent and reuses the existing wire op.)
 - `highlight` → `PanelStore` scroll-to + flash, no server change.
 Leaving the channel or switching channels **clears the overlay** and restores the panel's own state.
 Link overlays are not persisted; only channel membership is (below).

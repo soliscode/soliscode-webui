@@ -1,5 +1,5 @@
 import type { ChartViewConfig } from '@soliscode/components';
-import { SolisChart } from '@soliscode/components';
+import { SolisChart, serializeFilter } from '@soliscode/components';
 import { PanelStore, createFrameScheduler } from '@soliscode/connection';
 import type {
   ConnectionClient,
@@ -31,6 +31,7 @@ interface Harness {
   connection: ConnectionClient;
   subscribeSpecs: SubscribeSpec[];
   unsubscribe: ReturnType<typeof vi.fn>;
+  updateFilter: ReturnType<typeof vi.fn>;
   emitDelta: (delta: DecodedDelta) => void;
   emitReject: (rejection: SubscribeRejection) => void;
   emitSubscribed: (info: SubscribedInfo) => void;
@@ -45,6 +46,7 @@ function makeHarness(): Harness {
   let resnapshotCb: (() => void) | undefined;
   const subscribeSpecs: SubscribeSpec[] = [];
   const unsubscribe = vi.fn();
+  const updateFilter = vi.fn();
   const channel: SubscriptionChannel = {
     subId: 1,
     onSubscribed: (cb) => {
@@ -67,7 +69,7 @@ function makeHarness(): Harness {
     setViewport: vi.fn(),
     updateSort: vi.fn(),
     updateExpanded: vi.fn(),
-    updateFilter: vi.fn(),
+    updateFilter,
     unsubscribe,
   };
   const connection = {
@@ -82,6 +84,7 @@ function makeHarness(): Harness {
     connection,
     subscribeSpecs,
     unsubscribe,
+    updateFilter,
     emitDelta: (delta) => deltaCb?.(delta),
     emitReject: (rejection) => rejectCb?.(rejection),
     emitSubscribed: (info) => subscribedCb?.(info),
@@ -206,6 +209,39 @@ describe('mountChartView', () => {
     );
     props.store.flush();
     expect(props.store.size()).toBe(1);
+  });
+
+  it('resubscribe consume: a link filter overlay re-scopes the subscription, cleared on unlink', () => {
+    const h = makeHarness();
+    const container = document.createElement('div');
+    // An isolated host so the overlay listener doesn't leak across tests.
+    const localHost = {
+      initialViewState: undefined,
+      setViewState: vi.fn(),
+      selection: createPanelSelection(),
+      link: createPanelLinkOverlay(),
+    };
+    const dispose = mountChartView(
+      container,
+      chartView(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      localHost,
+      visibility
+    );
+
+    // A link instrument context → the chart re-subscribes filtered to that symbol.
+    localHost.link.applyFilter([{ column: 'symbol', op: 'eq', values: ['AAPL'] }]);
+    expect(h.updateFilter).toHaveBeenLastCalledWith(
+      serializeFilter({ clauses: [{ column: 'symbol', op: 'eq', values: ['AAPL'] }] })
+    );
+
+    // Unlink → the overlay clears → the chart restores its unscoped subscription (empty filter).
+    localHost.link.applyFilter(null);
+    expect(h.updateFilter).toHaveBeenLastCalledWith('');
+
+    dispose();
   });
 
   it('wires gap re-snapshot: arms on resnapshot, swaps the store epoch on the SUBSCRIBED echo', () => {

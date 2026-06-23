@@ -7,9 +7,10 @@
  *   unlinked panel broadcasts nothing (and records no metric).
  * - **Consume**: a context arriving on the panel's channel is matched against the view's consume rules
  *   by `type`. The **highlight** reaction maps it to a row key and pushes it to the view via
- *   {@link PanelSelection.applyLink} (scroll-to + select, never re-broadcast). The **filter** reaction
- *   maps it to link filter clauses pushed via {@link PanelLinkOverlay.applyFilter} (ANDed onto the
- *   user filter; cleared on unlink/switch). `resubscribe` lands in a later slice. Field maps are
+ *   {@link PanelSelection.applyLink} (scroll-to + select, never re-broadcast). The **filter** and
+ *   **resubscribe** reactions both map it to link filter clauses pushed via
+ *   {@link PanelLinkOverlay.applyFilter}, cleared on unlink/switch; the view interprets the overlay (a
+ *   table ANDs it onto the user filter, a chart re-subscribes scoped to it). Field maps are
  *   column ← context-path for consume.
  *
  * One {@link LinkCoordinator} per panel owns the single `linkBus.onContext(panelId)` registration and
@@ -84,9 +85,10 @@ export function createLinkCoordinator(
 }
 
 /**
- * Wire one view's emit/consume bindings to the panel coordinator via its selection hub. Returns a
- * disposer. No-op when the view declares no linking. (MVP: the `highlight` consume reaction only;
- * `filter`/`resubscribe` are added with the data-layer overlay in a later slice.)
+ * Wire one view's emit/consume bindings to the panel coordinator via its selection hub + link overlay.
+ * Returns a disposer; no-op when the view declares no linking. Handles all MVP consume reactions:
+ * `highlight` (→ {@link PanelSelection.applyLink}) and `filter`/`resubscribe` (→
+ * {@link PanelLinkOverlay.applyFilter}, the view interpreting the overlay).
  */
 export function wireViewLinking(
   binding: LinkBinding | undefined,
@@ -110,11 +112,15 @@ export function wireViewLinking(
       })
     );
   }
+  // `filter` and `resubscribe` both push a link filter overlay; the *view* interprets it — a table ANDs
+  // it onto the user filter (filter), a chart re-subscribes scoped to it (resubscribe).
+  const isOverlay = (reaction: string): boolean =>
+    reaction === 'filter' || reaction === 'resubscribe';
   const hasReaction = binding.consumes.some(
-    (rule) => rule.reaction === 'highlight' || rule.reaction === 'filter'
+    (rule) => rule.reaction === 'highlight' || isOverlay(rule.reaction)
   );
   if (hasReaction) {
-    const clearsFilter = binding.consumes.some((rule) => rule.reaction === 'filter');
+    const clearsOverlay = binding.consumes.some((rule) => isOverlay(rule.reaction));
     offs.push(
       coordinator.registerConsumer({
         onContext: (context) => {
@@ -127,17 +133,17 @@ export function wireViewLinking(
               if (sel) {
                 selection.applyLink(sel);
               }
-            } else if (consume.reaction === 'filter') {
-              // MVP: the overlay holds one filter clause set, so each filter context REPLACES the prior
-              // (the instrument-follow case). A view consuming two filter *types* would keep only the
-              // last to arrive — fine for now; compose-by-type is a later refinement if needed.
+            } else if (isOverlay(consume.reaction)) {
+              // MVP: the overlay holds one filter clause set, so each context REPLACES the prior (the
+              // instrument-follow case). A view consuming two overlay *types* keeps only the last to
+              // arrive — fine for now; compose-by-type is a later refinement if needed.
               overlay.applyFilter(contextToFilter(consume, context));
             }
           }
         },
-        // On unlink/switch, clear the standing filter overlay (highlight has no standing state).
+        // On unlink/switch, clear the standing overlay (highlight has no standing state).
         onClear: () => {
-          if (clearsFilter) {
+          if (clearsOverlay) {
             overlay.applyFilter(null);
           }
         },

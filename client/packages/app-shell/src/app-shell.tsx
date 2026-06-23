@@ -222,15 +222,23 @@ function mountViewContent(
     return () => {};
   }
   if (view.type === 'chart') {
-    return mountChartView(
+    const host = makeHost(viewKey);
+    const disposeView = mountChartView(
       container,
       view,
       connection,
       theme,
       frames,
-      makeHost(viewKey),
+      host,
       visibility
     );
+    // Panel linking (ADR-0016): a chart consumes context via `resubscribe` — re-scoping its
+    // subscription to the linked instrument through the host's link overlay.
+    const disposeLink = wireViewLinking(view.linking, host.selection, host.link, coordinator);
+    return () => {
+      disposeLink();
+      disposeView();
+    };
   }
   // editor/custom ship in later phases (doc 02/05); a clear placeholder beats a blank region.
   container.textContent = `View "${view.title}" uses type "${view.type}", which is not yet supported.`;
