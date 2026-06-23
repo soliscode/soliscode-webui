@@ -14,25 +14,42 @@ import type { WorkspaceLayout } from '@soliscode/layout';
 /** The envelope schema version. Bump when the envelope (not a panel's own state) changes shape. */
 export const WORKSPACE_DOCUMENT_VERSION = 1;
 
-/** A persisted workspace: the dock tree plus each panel's view state, keyed by panel id. */
+/** Framework-owned per-panel state (ADR-0016): the panel's link channel, separate from view state. */
+export interface PanelFramework {
+  linkChannel?: string;
+}
+
+/**
+ * A persisted workspace: the dock tree, each panel's view state, and framework-owned per-panel state
+ * (the link channel), all keyed by panel id. `panelFramework` is additive — older v1 saves without it
+ * still parse (the field is optional).
+ */
 interface WorkspaceDocument {
   version: number;
   layout: WorkspaceLayout;
   viewState: Record<string, unknown>;
+  panelFramework?: Record<string, PanelFramework>;
 }
 
-/** The pieces {@link parseWorkspace} hands back: the dock tree to restore + the per-panel state map. */
+/** The pieces {@link parseWorkspace} hands back: the dock tree + the per-panel view + framework maps. */
 export interface ParsedWorkspace {
   layout: WorkspaceLayout;
   viewState: Record<string, unknown>;
+  panelFramework: Record<string, PanelFramework>;
 }
 
-/** Serialize the current dock tree + per-panel view state into a persistable JSON document. */
+/** Serialize the current dock tree + per-panel view + framework state into a persistable JSON document. */
 export function serializeWorkspace(
   layout: WorkspaceLayout,
-  viewState: Record<string, unknown>
+  viewState: Record<string, unknown>,
+  panelFramework: Record<string, PanelFramework> = {}
 ): string {
-  const document: WorkspaceDocument = { version: WORKSPACE_DOCUMENT_VERSION, layout, viewState };
+  const document: WorkspaceDocument = {
+    version: WORKSPACE_DOCUMENT_VERSION,
+    layout,
+    viewState,
+    panelFramework,
+  };
   return JSON.stringify(document);
 }
 
@@ -63,14 +80,30 @@ export function parseWorkspace(json: string): ParsedWorkspace | null {
     if (typeof layout !== 'object' || layout === null) {
       return null;
     }
-    return { layout: layout as WorkspaceLayout, viewState: asRecord(record['viewState']) };
+    return {
+      layout: layout as WorkspaceLayout,
+      viewState: asRecord(record['viewState']),
+      panelFramework: asPanelFramework(record['panelFramework']),
+    };
   }
 
-  // Legacy bare-layout document (pre-0b): the whole object is the dock tree; no view state. Its
-  // structural validity is the layout controller's restore to check.
-  return { layout: record, viewState: {} };
+  // Legacy bare-layout document (pre-0b): the whole object is the dock tree; no view/framework state.
+  // Its structural validity is the layout controller's restore to check.
+  return { layout: record, viewState: {}, panelFramework: {} };
 }
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
+}
+
+/** Read the per-panel framework map, keeping only well-formed `{ linkChannel }` string entries. */
+function asPanelFramework(value: unknown): Record<string, PanelFramework> {
+  const out: Record<string, PanelFramework> = {};
+  for (const [panelId, entry] of Object.entries(asRecord(value))) {
+    const channel = (entry as { linkChannel?: unknown } | null)?.linkChannel;
+    if (typeof channel === 'string') {
+      out[panelId] = { linkChannel: channel };
+    }
+  }
+  return out;
 }

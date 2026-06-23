@@ -7,6 +7,9 @@ export default defineConfig({
   test: {
     environment: 'jsdom',
     setupFiles: ['./src/vitest.setup.ts'],
+    // jsdom + the real Dockview React tree is heavy; under full-suite parallelism a render can exceed
+    // the 5s default purely from CPU contention (each test runs ~0.7s in isolation). Give headroom.
+    testTimeout: 20_000,
     coverage: {
       provider: 'v8',
       include: ['src/**'],
