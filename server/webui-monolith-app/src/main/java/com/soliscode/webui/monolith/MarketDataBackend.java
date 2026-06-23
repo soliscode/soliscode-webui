@@ -59,6 +59,15 @@ public final class MarketDataBackend {
     /** The {@code tree} table's parent-reference column (a self-reference into the row-key space). */
     public static final String TREE_PARENT_COLUMN = "parent";
 
+    /**
+     * The command-fed order blotter (M7.25 example app): a single self-referential hierarchy table the
+     * market simulator serves — order roots ({@code parent=""}) with their executions as children. Unlike
+     * {@code tree} it is NOT static: an accepted {@code cmd.order} appends an order + streams fills.
+     */
+    public static final String BLOTTER_TABLE_REF = "blotter";
+    /** The blotter's parent-reference column (a self-reference into the order-key space). */
+    public static final String BLOTTER_PARENT_COLUMN = MarketSimulatorPlugin.COL_PARENT;
+
     private static final String SOURCE_ID = TABLE_REF + "-sim";
     private static final String UI_SERVER_ID = "monolith-ui";
 
@@ -77,11 +86,25 @@ public final class MarketDataBackend {
             column(TREE_PARENT_COLUMN, ColumnType.COLUMN_TYPE_STRING),
             column("label", ColumnType.COLUMN_TYPE_STRING));
 
+    /** The blotter's unified order+execution columns ({@code parent} self-references the order-key space). */
+    private static final List<ColumnSchema> BLOTTER_SCHEMA = List.of(
+            column(MarketSimulatorPlugin.COL_ID, ColumnType.COLUMN_TYPE_STRING),
+            column(MarketSimulatorPlugin.COL_PARENT, ColumnType.COLUMN_TYPE_STRING),
+            column(MarketSimulatorPlugin.COL_KIND, ColumnType.COLUMN_TYPE_STRING),
+            column(MarketSimulatorPlugin.COL_SYMBOL, ColumnType.COLUMN_TYPE_STRING),
+            column(MarketSimulatorPlugin.COL_SIDE, ColumnType.COLUMN_TYPE_STRING),
+            column(MarketSimulatorPlugin.COL_QTY, ColumnType.COLUMN_TYPE_INT64),
+            column(MarketSimulatorPlugin.COL_PRICE, ColumnType.COLUMN_TYPE_DECIMAL),
+            column(MarketSimulatorPlugin.COL_FILLED, ColumnType.COLUMN_TYPE_INT64),
+            column(MarketSimulatorPlugin.COL_STATUS, ColumnType.COLUMN_TYPE_STRING),
+            column(MarketSimulatorPlugin.COL_TIME, ColumnType.COLUMN_TYPE_TIMESTAMP));
+
     /** Container-instantiated endpoints (not Spring beans) reach the shared backend through this. */
     private static volatile MarketDataBackend instance;
 
     private final MaterializedTable table = new MaterializedTable(TABLE_REF);
     private final MaterializedTable treeTable = new MaterializedTable(TREE_TABLE_REF);
+    private final MaterializedTable blotterTable = new MaterializedTable(BLOTTER_TABLE_REF);
     // Subscribable tables by ref → the table + the schema announced in SUBSCRIBED.
     private final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
     private final NotificationGateway notifications;
@@ -91,6 +114,7 @@ public final class MarketDataBackend {
     private CommandService commandService;
     private DemandPublisher demandPublisher;
     private RecordSubscription recordSubscription;
+    private RecordSubscription blotterSubscription;
     private final CommandAudit commandAudit;
 
     public MarketDataBackend(final NotificationGateway notificationGateway, final CommandAudit audit) {
@@ -101,35 +125,15 @@ public final class MarketDataBackend {
     @PostConstruct
     public void start() {
         transport = new InProcTransport();
-        // UI-server side: drain the bus into the materialized table.
-        recordSubscription = transport.subscribeRecords(TABLE_REF, new RecordHandler() {
-            @Override
-            public void onDelta(final int partition, final long seq, final long srcTimestampMicros,
-                    final RecordDelta delta) {
-                table.apply(delta);
-            }
+        // UI-server side: drain each source table's bus into its materialized table.
+        recordSubscription = transport.subscribeRecords(TABLE_REF, recordHandler(table, TABLE_REF));
+        blotterSubscription =
+                transport.subscribeRecords(BLOTTER_TABLE_REF, recordHandler(blotterTable, BLOTTER_TABLE_REF));
 
-            @Override
-            public void onClear() {
-                table.apply(new RecordDelta.Clear());
-            }
-
-            @Override
-            public void onGap(final int partition, final long expectedSeq, final long gotSeq) {
-                log.warn("bus gap on {} partition {}: expected {} got {}", TABLE_REF, partition,
-                        expectedSeq, gotSeq);
-            }
-
-            @Override
-            public void onStatus(final TableStatus status) {
-                log.info("source status for {}: {}", TABLE_REF, status.state());
-            }
-        });
-
-        // UI-server side: declare demand for the table before starting the source, so the host opens the
-        // simulator subscription at start (catch-up) rather than waiting a demand-poll cycle.
+        // UI-server side: declare demand for the tables before starting the source, so the host opens the
+        // simulator subscriptions at start (catch-up) rather than waiting a demand-poll cycle.
         demandPublisher = transport.demandPublisher(UI_SERVER_ID);
-        demandPublisher.demand(Set.of(TABLE_REF));
+        demandPublisher.demand(Set.of(TABLE_REF, BLOTTER_TABLE_REF));
 
         // Adapter side: run the simulator under the plugin host (supervision + demand-driven ingest +
         // snapshot serving). The simulator is bundled on the classpath, so the host runs over a preloaded
@@ -139,10 +143,13 @@ public final class MarketDataBackend {
                 List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
         // Plugin intake: plugin-raised notifications (rate-capped by the host) fan out to entitled sessions.
         host.setNotificationSink(notifications::raiseFromSource);
-        // 10k instruments at ~5k updates/sec (50 ticks × 100) — the grid v1 load target (doc 14).
+        // 10k instruments at ~5k updates/sec (50 ticks × 100) — the grid v1 load target (doc 14). The
+        // simulator also serves the command-fed blotter; fills stream at fillDelayMs spacing per order.
         host.startSource(new SourceDefinition(SOURCE_ID, descriptor.pluginId(),
-                Map.of("instrumentCount", "10000", "ticksPerSecond", "50", "updatesPerTick", "100"),
-                List.of(TableSpec.of(TABLE_REF, List.of("symbol")))));
+                Map.of("instrumentCount", "10000", "ticksPerSecond", "50", "updatesPerTick", "100",
+                        "fillsPerOrder", "3", "fillDelayMs", "250"),
+                List.of(TableSpec.of(TABLE_REF, List.of("symbol")),
+                        TableSpec.of(BLOTTER_TABLE_REF, List.of(MarketSimulatorPlugin.COL_ID)))));
 
         // Command path: the router (UI-server side) + the plugin-host command bridge (adapter side) over the
         // same in-proc bus. The catalog is compiled from the active metadata (the bundled dev-harness defines
@@ -150,13 +157,40 @@ public final class MarketDataBackend {
         // receive binding are the tracked follow-up.
         commandService = new CommandService(transport, host::activePlugin, commandCatalog(), commandAudit);
 
-        // Register the subscribable tables. The simulator-fed prices table and the static tree fixture.
+        // Register the subscribable tables: the simulator-fed prices + blotter, and the static tree fixture.
         tables.put(TABLE_REF, new TableHandle(table, SCHEMA));
         tables.put(TREE_TABLE_REF, new TableHandle(treeTable, TREE_SCHEMA));
+        tables.put(BLOTTER_TABLE_REF, new TableHandle(blotterTable, BLOTTER_SCHEMA));
         seedTree();
 
         instance = this;
         log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
+    }
+
+    /** A bus→{@link MaterializedTable} drain for one source table; gaps/status are logged per ref. */
+    private RecordHandler recordHandler(final MaterializedTable target, final String ref) {
+        return new RecordHandler() {
+            @Override
+            public void onDelta(final int partition, final long seq, final long srcTimestampMicros,
+                    final RecordDelta delta) {
+                target.apply(delta);
+            }
+
+            @Override
+            public void onClear() {
+                target.apply(new RecordDelta.Clear());
+            }
+
+            @Override
+            public void onGap(final int partition, final long expectedSeq, final long gotSeq) {
+                log.warn("bus gap on {} partition {}: expected {} got {}", ref, partition, expectedSeq, gotSeq);
+            }
+
+            @Override
+            public void onStatus(final TableStatus status) {
+                log.info("source status for {}: {}", ref, status.state());
+            }
+        };
     }
 
     /**
@@ -218,6 +252,7 @@ public final class MarketDataBackend {
             host.close();   // stops the source: the simulator and its subscription are torn down
         }
         closeQuietly(recordSubscription);
+        closeQuietly(blotterSubscription);
         if (transport != null) {
             transport.close();
         }

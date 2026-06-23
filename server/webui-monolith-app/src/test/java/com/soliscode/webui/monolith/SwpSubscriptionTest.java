@@ -24,6 +24,7 @@ import org.springframework.test.context.ActiveProfiles;
 
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.Hierarchy;
@@ -280,6 +281,51 @@ class SwpSubscriptionTest {
             assertEquals(2, collapse.getTotalRows(), "collapse restores the root-only total");
 
             send(session, new SwpFrame(8, MsgType.MSG_TYPE_UNSUBSCRIBE, treeSub, 0,
+                    Unsubscribe.getDefaultInstance()));
+        } finally {
+            session.close();
+        }
+    }
+
+    @Test
+    void blotterIsSubscribableAsAnOrderExecutionHierarchy() throws Exception {
+        final int badSub = 20;
+        final int blotterSub = 21;
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO,
+                    Hello.newBuilder().setToken("dev")
+                            .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000), "no WELCOME");
+
+            // The command-fed blotter is a registered subscribable table (not metadata-declared): a bad
+            // parent_key is rejected as INVALID_HIERARCHY, proving parent_key validates against its schema.
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, badSub, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.BLOTTER_TABLE_REF)
+                    .setHierarchy(Hierarchy.newBuilder().setParentKey("not-a-column"))
+                    .build()));
+            final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, badSub, 5_000);
+            assertNotNull(reject, "no reject for bad blotter parent_key");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_INVALID_HIERARCHY,
+                    ((SubscribeReject) reject.payload()).getCode());
+
+            // It subscribes as an order→execution hierarchy over its self-referential parent, announcing
+            // the unified 10-column order+execution schema.
+            send(session, new SwpFrame(3, MsgType.MSG_TYPE_SUBSCRIBE, blotterSub, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.BLOTTER_TABLE_REF)
+                    .addSort(SortKey.newBuilder().setColumn("id").setDir(SortDir.SORT_DIR_ASC))
+                    .setViewport(Viewport.newBuilder().setFirst(0).setLast(49))
+                    .setHierarchy(Hierarchy.newBuilder().setParentKey(MarketDataBackend.BLOTTER_PARENT_COLUMN))
+                    .build()));
+            final SwpFrame subscribed = await(client, MsgType.MSG_TYPE_SUBSCRIBED, blotterSub, 5_000);
+            assertNotNull(subscribed, "no SUBSCRIBED for blotter");
+            final Set<String> cols = Set.copyOf(((Subscribed) subscribed.payload()).getSchemaList().stream()
+                    .map(ColumnSchema::getId).toList());
+            assertEquals(Set.of("id", "parent", "kind", "symbol", "side", "qty", "price", "filledQty",
+                    "status", "time"), cols, "blotter announces the unified order+execution columns");
+
+            send(session, new SwpFrame(4, MsgType.MSG_TYPE_UNSUBSCRIBE, blotterSub, 0,
                     Unsubscribe.getDefaultInstance()));
         } finally {
             session.close();

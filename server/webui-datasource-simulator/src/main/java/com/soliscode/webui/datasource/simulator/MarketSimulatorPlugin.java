@@ -3,12 +3,16 @@ package com.soliscode.webui.datasource.simulator;
 import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Map;
 import java.util.Random;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.atomic.AtomicReference;
 
 import com.soliscode.webui.common.field.FieldMap;
@@ -39,36 +43,87 @@ import com.soliscode.webui.datasource.spi.Version;
  * {@link Random} driven by serialized, non-overlapping ticks); the {@code lastUpdate} field is
  * wall-clock ingest time — intentionally not reproducible, as it feeds L1 freshness measurement.
  *
+ * <p>It also serves a second, command-fed {@code blotter} table (M7.25 example app): an in-process
+ * book of orders and their executions. An accepted {@code cmd.order} appends an order root row and
+ * schedules a deterministic sequence of fills (execution child rows + order-row patches), raising a
+ * {@code notification.fill} when an order completes. The blotter is a single self-referential table
+ * (orders are roots with {@code parent=""}; executions are children keyed under their order), so it
+ * reuses the existing {@code hierarchy.parentKey} grid mechanism.
+ *
+ * <p><b>Monolith-only affordance.</b> The blotter book is node-local in-process state shared between
+ * the command path ({@code execute}) and the {@code blotter} subscription. That holds in the monolith
+ * (one plugin instance) but does NOT carry to a two-tier/distributed deployment, where the command
+ * bridge and the subscription may live on different nodes — an order accepted on one node's book would
+ * not appear in a blotter served from another. It is therefore an example-app affordance only and out
+ * of scope for the two-tier SLO run (#26); a real blotter belongs behind a shared store.
+ *
  * <p>Config keys: {@code instrumentCount} (default 100), {@code ticksPerSecond} (default 50),
- * {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42).
+ * {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42), {@code fillsPerOrder}
+ * (default 3), {@code fillDelayMs} (default 250).
  */
 public final class MarketSimulatorPlugin implements DataSourcePlugin {
 
-    /** Column ids of the simulated table. */
+    /** Column ids of the simulated prices table. */
     public static final String COL_SYMBOL = "symbol";
     public static final String COL_PRICE = "price";
     public static final String COL_BID_SIZE = "bidSize";
     public static final String COL_ASK_SIZE = "askSize";
     public static final String COL_LAST_UPDATE = "lastUpdate";
 
+    /** The command-fed blotter table id, and its column ids (orders + executions share one schema). */
+    public static final String BLOTTER_TABLE = "blotter";
+    public static final String COL_ID = "id";
+    public static final String COL_PARENT = "parent";
+    public static final String COL_KIND = "kind";
+    public static final String COL_SIDE = "side";
+    public static final String COL_QTY = "qty";
+    public static final String COL_FILLED = "filledQty";
+    public static final String COL_STATUS = "status";
+    public static final String COL_TIME = "time";
+
     /** The order command this demo plugin applies its position-limit rule to. */
     private static final String ORDER_COMMAND_ID = "cmd.order";
     /** Orders with a {@code qty} above this are rejected — a server-only rule the client can't know. */
     private static final long QTY_LIMIT = 1_000_000L;
 
+    private static final String KIND_ORDER = "order";
+    private static final String KIND_EXEC = "exec";
+    private static final String STATUS_NEW = "NEW";
+    private static final String STATUS_PARTIAL = "PARTIAL";
+    private static final String STATUS_FILLED = "FILLED";
+    private static final String STATUS_EXEC = "EXEC";
+    private static final String ORDER_SIDE = "BUY";
+    private static final int DEFAULT_FILLS = 3;
+    private static final int DEFAULT_FILL_DELAY_MS = 250;
+
     private static final int PRICE_SCALE = 2;
     private static final BigDecimal MIN_PRICE = new BigDecimal("0.01");
     private static final double MAX_STEP = 0.02; // +/-1% per tick
+    private static final int PRICE_BASE = 50;
+    private static final int PRICE_SPREAD = 450;
 
     private final AtomicReference<HealthStatus> health =
             new AtomicReference<>(HealthStatus.down("not started"));
     private final Set<SimSubscription> active = ConcurrentHashMap.newKeySet();
+
+    // Blotter book: orders (insertion-ordered) + the live blotter listeners, both guarded by the lock so
+    // a subscribe-time replay can never interleave with a live order/fill emission (roots before children).
+    // Emissions run UNDER the lock (unlike the lock-free prices path) — fine for a low-volume blotter and
+    // it is what guarantees the replay/live ordering. Orders + their executions are retained for replay and
+    // never evicted: intentional for the demo, but unbounded under sustained order traffic — a production
+    // blotter belongs behind a shared store (#26), not this node-local in-process book.
+    private final Object blotterLock = new Object();
+    private final Map<String, OrderState> orders = new LinkedHashMap<>();
+    private final Set<SubscriptionListener> blotterListeners = ConcurrentHashMap.newKeySet();
+    private final AtomicLong orderSeq = new AtomicLong();
 
     private PluginContext ctx;
     private int instrumentCount;
     private int ticksPerSecond;
     private int updatesPerTick;
     private long seed;
+    private int fillsPerOrder;
+    private int fillDelayMs;
 
     @Override
     public PluginDescriptor descriptor() {
@@ -84,6 +139,8 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
         this.updatesPerTick = Math.max(1, Math.min(instrumentCount,
                 context.config().getInt("updatesPerTick", Math.min(instrumentCount, 50))));
         this.seed = context.config().getLong("seed", 42L);
+        this.fillsPerOrder = Math.max(1, context.config().getInt("fillsPerOrder", DEFAULT_FILLS));
+        this.fillDelayMs = Math.max(1, context.config().getInt("fillDelayMs", DEFAULT_FILL_DELAY_MS));
     }
 
     @Override
@@ -97,6 +154,10 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
             subscription.close();
         }
         active.clear();
+        synchronized (blotterLock) {
+            blotterListeners.clear();
+            orders.clear();
+        }
         health.set(HealthStatus.down("stopped"));
     }
 
@@ -106,16 +167,13 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     }
 
     /**
-     * Execute a command (COMMAND capability). The simulator has no external system to mutate, so it
-     * acknowledges and returns a deterministic success echoing the command id — enough to exercise the
-     * full COMMAND lifecycle end-to-end (ack → result).
+     * Execute a command (COMMAND capability). A schema-valid {@code cmd.order} whose qty exceeds the
+     * position limit is rejected with a field error (forms.md T5) the form maps back onto the qty input;
+     * an accepted order is recorded in the blotter book and begins filling. Other commands just succeed.
      */
     @Override
     public void execute(final CommandRequest request, final CommandCallback callback) {
         callback.ack();
-        // Demo affordance scoped to the order command: a server-authoritative business rule the client
-        // cannot mirror (forms.md T5) — a schema-valid order whose qty exceeds the position limit is still
-        // rejected, with a field error the form maps back onto the qty input. Other commands just succeed.
         if (ORDER_COMMAND_ID.equals(request.commandId())) {
             final Long qty = request.params().getLong("qty");
             if (qty != null && qty > QTY_LIMIT) {
@@ -133,15 +191,37 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
                 }
                 return;
             }
+            callback.result(orderResult(request));
+            // Record the order + schedule its fills AFTER the terminal result, contained, so a blotter
+            // failure can never turn an accepted order into a command error.
+            if (qty != null) {
+                try {
+                    placeOrder(request, qty);
+                } catch (final RuntimeException e) {
+                    ctx.logger().log(System.Logger.Level.WARNING, "failed to record blotter order", e);
+                }
+            }
+            return;
         }
-        callback.result(FieldMap.builder()
+        callback.result(orderResult(request));
+    }
+
+    private static FieldMap orderResult(final CommandRequest request) {
+        return FieldMap.builder()
                 .string("status", "ok")
                 .string("commandId", request.commandId())
-                .build());
+                .build();
     }
 
     @Override
     public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
+        if (BLOTTER_TABLE.equals(table.tableId())) {
+            return subscribeBlotter(listener);
+        }
+        return subscribePrices(listener);
+    }
+
+    private Subscription subscribePrices(final SubscriptionListener listener) {
         final Random rnd = new Random(seed);
         final RecordKey[] keys = new RecordKey[instrumentCount];
         final BigDecimal[] prices = new BigDecimal[instrumentCount];
@@ -149,7 +229,8 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
         final long[] askSizes = new long[instrumentCount];
         for (int i = 0; i < instrumentCount; i++) {
             keys[i] = RecordKey.of(symbol(i));
-            prices[i] = BigDecimal.valueOf(50 + rnd.nextInt(450)).setScale(PRICE_SCALE, RoundingMode.HALF_UP);
+            prices[i] = BigDecimal.valueOf(PRICE_BASE + rnd.nextInt(PRICE_SPREAD))
+                    .setScale(PRICE_SCALE, RoundingMode.HALF_UP);
             bidSizes[i] = 100L * (1 + rnd.nextInt(50));
             askSizes[i] = 100L * (1 + rnd.nextInt(50));
         }
@@ -193,6 +274,146 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
         return subscription;
     }
 
+    /**
+     * Subscribe to the command-fed blotter: register the listener and replay the current book to it —
+     * each order root before its executions — so a late subscriber syncs to a valid hierarchy. The lock
+     * spans registration + replay so a concurrent order/fill can't deliver a child ahead of its root.
+     */
+    private Subscription subscribeBlotter(final SubscriptionListener listener) {
+        final BlotterSubscription subscription = new BlotterSubscription(listener);
+        synchronized (blotterLock) {
+            blotterListeners.add(listener);
+            for (final OrderState state : orders.values()) {
+                listener.onRecord(RecordKey.of(state.id), orderRow(state));
+                for (final RecordedExec exec : state.execs) {
+                    listener.onRecord(RecordKey.of(exec.id), exec.row);
+                }
+            }
+        }
+        return subscription;
+    }
+
+    private void placeOrder(final CommandRequest request, final long qty) {
+        final String symbol = request.params().getString(COL_SYMBOL);
+        final String orderSymbol = symbol == null ? "?" : symbol;
+        final long id = orderSeq.incrementAndGet();
+        final String orderId = "ORD-" + id;
+        final BigDecimal base = basePrice(orderSymbol);
+        final long[] fillQtys = splitQty(qty, fillsPerOrder);
+        final BigDecimal[] fillPrices = new BigDecimal[fillsPerOrder];
+        final Random rnd = new Random(seed * 31L + id);
+        BigDecimal price = base;
+        for (int k = 0; k < fillsPerOrder; k++) {
+            price = nextPrice(price, rnd);
+            fillPrices[k] = price;
+        }
+        final OrderState state = new OrderState(orderId, orderSymbol, qty, base, nowMicros(),
+                fillQtys, fillPrices);
+        synchronized (blotterLock) {
+            orders.put(orderId, state);
+            final FieldMap row = orderRow(state);
+            for (final SubscriptionListener listener : blotterListeners) {
+                listener.onRecord(RecordKey.of(orderId), row);
+            }
+        }
+        for (int k = 1; k <= fillsPerOrder; k++) {
+            final int index = k;
+            ctx.scheduler().schedule(() -> emitFill(state, index),
+                    Duration.ofMillis((long) fillDelayMs * k));
+        }
+    }
+
+    /** Emit one fill: an execution child row + the order-row patch (filledQty/status); notify on full. */
+    private void emitFill(final OrderState state, final int index) {
+        final boolean full;
+        synchronized (blotterLock) {
+            if (!orders.containsKey(state.id)) {
+                return; // order gone (stop) — drop the scheduled fill
+            }
+            final long fillQty = state.fillQtys[index - 1];
+            if (fillQty <= 0) {
+                return; // a zero-sized split (qty < fills) — nothing to fill on this tick
+            }
+            final BigDecimal fillPrice = state.fillPrices[index - 1];
+            final String execId = state.id + "-E" + index;
+            state.filledQty += fillQty;
+            full = state.filledQty >= state.qty;
+            state.status = full ? STATUS_FILLED : STATUS_PARTIAL;
+            final FieldMap execRow = execRow(execId, state, fillQty, fillPrice);
+            state.execs.add(new RecordedExec(execId, execRow));
+            final FieldMap patch = FieldMap.builder()
+                    .int64(COL_FILLED, state.filledQty)
+                    .string(COL_STATUS, state.status)
+                    .build();
+            for (final SubscriptionListener listener : blotterListeners) {
+                listener.onRecord(RecordKey.of(execId), execRow);
+                listener.onPatch(RecordKey.of(state.id), patch);
+            }
+        }
+        if (full) {
+            raiseFillNotification(state);
+        }
+    }
+
+    private void raiseFillNotification(final OrderState state) {
+        try {
+            ctx.raiseNotification(NotificationSpec.of(NotificationSeverity.SUCCESS,
+                    state.symbol + " order " + state.id + " filled (" + state.qty + ")",
+                    "notification.fill"));
+        } catch (final RuntimeException e) {
+            ctx.logger().log(System.Logger.Level.WARNING, "failed to raise fill notification", e);
+        }
+    }
+
+    private static FieldMap orderRow(final OrderState state) {
+        return FieldMap.builder()
+                .string(COL_ID, state.id)
+                .string(COL_PARENT, "")
+                .string(COL_KIND, KIND_ORDER)
+                .string(COL_SYMBOL, state.symbol)
+                .string(COL_SIDE, ORDER_SIDE)
+                .int64(COL_QTY, state.qty)
+                .decimal(COL_PRICE, state.price)
+                .int64(COL_FILLED, state.filledQty)
+                .string(COL_STATUS, state.status)
+                .int64(COL_TIME, state.createdMicros)
+                .build();
+    }
+
+    private static FieldMap execRow(final String execId, final OrderState state, final long fillQty,
+            final BigDecimal fillPrice) {
+        return FieldMap.builder()
+                .string(COL_ID, execId)
+                .string(COL_PARENT, state.id)
+                .string(COL_KIND, KIND_EXEC)
+                .string(COL_SYMBOL, state.symbol)
+                .string(COL_SIDE, ORDER_SIDE)
+                .int64(COL_QTY, fillQty)
+                .decimal(COL_PRICE, fillPrice)
+                .int64(COL_FILLED, fillQty)
+                .string(COL_STATUS, STATUS_EXEC)
+                .int64(COL_TIME, nowMicros())
+                .build();
+    }
+
+    /** Split {@code qty} into {@code fills} parts; the last carries the remainder so the sum is exact. */
+    private static long[] splitQty(final long qty, final int fills) {
+        final long[] out = new long[fills];
+        final long per = qty / fills;
+        long allocated = 0;
+        for (int i = 0; i < fills - 1; i++) {
+            out[i] = per;
+            allocated += per;
+        }
+        out[fills - 1] = qty - allocated;
+        return out;
+    }
+
+    private static BigDecimal basePrice(final String symbol) {
+        final int base = PRICE_BASE + Math.floorMod(symbol.hashCode(), PRICE_SPREAD);
+        return BigDecimal.valueOf(base).setScale(PRICE_SCALE, RoundingMode.HALF_UP);
+    }
+
     private static BigDecimal nextPrice(final BigDecimal current, final Random rnd) {
         final double factor = 1.0 + (rnd.nextDouble() - 0.5) * MAX_STEP;
         final BigDecimal next = current.multiply(BigDecimal.valueOf(factor))
@@ -206,6 +427,57 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
 
     private static long nowMicros() {
         return System.currentTimeMillis() * 1_000L;
+    }
+
+    /** Mutable per-order book entry; all fields are read/written only under {@link #blotterLock}. */
+    private static final class OrderState {
+
+        private final String id;
+        private final String symbol;
+        private final long qty;
+        private final BigDecimal price;
+        private final long createdMicros;
+        private final long[] fillQtys;
+        private final BigDecimal[] fillPrices;
+        private final List<RecordedExec> execs = new ArrayList<>();
+        private long filledQty;
+        private String status = STATUS_NEW;
+
+        OrderState(final String orderId, final String orderSymbol, final long orderQty,
+                final BigDecimal basePrice, final long created, final long[] qtys,
+                final BigDecimal[] prices) {
+            this.id = orderId;
+            this.symbol = orderSymbol;
+            this.qty = orderQty;
+            this.price = basePrice;
+            this.createdMicros = created;
+            this.fillQtys = qtys;
+            this.fillPrices = prices;
+        }
+    }
+
+    /** An emitted execution, retained so a late blotter subscriber can replay it under its order. */
+    private record RecordedExec(String id, FieldMap row) {
+    }
+
+    /** A blotter subscription: unregisters its listener on close (idempotent). */
+    private final class BlotterSubscription implements Subscription {
+
+        private final SubscriptionListener listener;
+        private final AtomicBoolean closed = new AtomicBoolean();
+
+        BlotterSubscription(final SubscriptionListener subscriptionListener) {
+            this.listener = subscriptionListener;
+        }
+
+        @Override
+        public void close() {
+            if (closed.compareAndSet(false, true)) {
+                synchronized (blotterLock) {
+                    blotterListeners.remove(listener);
+                }
+            }
+        }
     }
 
     /**
