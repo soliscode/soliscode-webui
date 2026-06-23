@@ -9,6 +9,7 @@
  */
 import {
   SolisChart,
+  serializeFilter,
   type ChartThemeSource,
   type ChartViewConfig,
   type ChartVisibility,
@@ -87,6 +88,12 @@ export function mountChartView(
   const offSubscribed = channel.onSubscribed(() => {
     store.commitResnapshot();
   });
+  // Panel linking `resubscribe` (ADR-0016): a link filter overlay re-scopes the chart's subscription to
+  // the linked instrument (e.g. symbol = AAPL); an empty/null overlay (unlink) restores the unscoped
+  // subscription. The store + series reconcile to the new rows like any subscription change.
+  const offLinkFilter = host?.link.onApplyFilter((clauses) => {
+    channel.updateFilter(serializeFilter(clauses && clauses.length > 0 ? { clauses } : undefined));
+  });
   const root = createRoot(container);
   const offReject = channel.onReject((rejection) => {
     // A chart has no SUBSCRIBE_UPDATE inputs (no user filter/sort), so any reject is terminal here.
@@ -114,6 +121,7 @@ export function mountChartView(
     offResnapshot();
     offSubscribed();
     offReject();
+    offLinkFilter?.();
     channel.unsubscribe();
     // Unregister both scheduler members so the cohort split stays balanced and no disposed callback
     // lingers in the loop (the store's own teardown rides SolisChart's unmount below).

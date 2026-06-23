@@ -169,6 +169,29 @@ describe('link coordinator + wireViewLinking', () => {
     expect(applied).toEqual([[{ column: 'symbol', op: 'eq', values: ['AAPL'] }]]);
   });
 
+  it('consume resubscribe: routes through the overlay too (the chart re-scopes its subscription)', () => {
+    const { connection, deliver } = fakeConnection();
+    const coordinator = createLinkCoordinator(connection, 'panel.chart', fakeMembership('red'));
+    const overlay = createPanelLinkOverlay();
+    const applied: (GridFilterClause[] | null)[] = [];
+    overlay.onApplyFilter((clauses) => applied.push(clauses));
+    wireViewLinking(
+      {
+        emits: [],
+        consumes: [
+          { type: 'fdc3.instrument', reaction: 'resubscribe', fields: { symbol: 'id.ticker' } },
+        ],
+      },
+      createPanelSelection(),
+      overlay,
+      coordinator
+    );
+
+    deliver({ type: 'fdc3.instrument', id: { ticker: 'AAPL' } });
+
+    expect(applied).toEqual([[{ column: 'symbol', op: 'eq', values: ['AAPL'] }]]);
+  });
+
   it('clear-on-unlink: leaving the channel clears a standing filter overlay', () => {
     const { connection, deliver } = fakeConnection();
     const membership = fakeMembership('red');
