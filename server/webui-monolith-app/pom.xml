@@ -91,6 +91,18 @@
       <artifactId>webui-audit</artifactId>
       <version>0.1.0-SNAPSHOT</version>
     </dependency>
+    <!-- User-owned themes (M6.31): the ThemeRepository SPI + its SQL impl. Used directly by
+         ThemeConfiguration/ThemeService (transitive via webui-audit is not relied on for a direct API). -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-repository-spi</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-repository-sql</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
 
     <!-- Embedded server + Jakarta WebSocket (assembly rule: only *-app modules use starters). -->
     <dependency>

@@ -135,4 +135,12 @@ abstract class AbstractThemeRepositoryContract {
         assertTrue(repo.put(USER_A, APP_X, doc("big", "big", huge)).isEmpty());
         assertFalse(repo.get(USER_A, APP_X, "big").isPresent());
     }
+
+    @Test
+    void rejectsAnOversizeIdGracefullyRatherThanThrowing() {
+        // The id column is VARCHAR(64); an over-length id must be rejected (empty), never reach the DB.
+        final String longId = "i".repeat(65);
+        assertTrue(repo.put(USER_A, APP_X, doc(longId, "n", "{}")).isEmpty());
+        assertTrue(repo.list(USER_A, APP_X).isEmpty());
+    }
 }
