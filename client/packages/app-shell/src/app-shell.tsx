@@ -50,6 +50,11 @@ import { mountNotificationPanel } from './notification-view.js';
 import { createPanelHost, type PanelHost } from './panel-host.js';
 import { mountTableView, type TableEditingServices } from './table-view.js';
 import { ThemeSwitcher } from './theme-switcher.js';
+import {
+  createLinkCoordinator,
+  wireViewLinking,
+  type LinkCoordinator,
+} from './link-coordinator.js';
 import { createLinkMembership } from './link-membership.js';
 import { parseWorkspace, serializeWorkspace, type PanelFramework } from './workspace-document.js';
 
@@ -113,6 +118,9 @@ function mountPanel(
   visibility?: PanelVisibility
 ): () => void {
   const disposers: Array<() => void> = [];
+  // One link coordinator per panel (ADR-0016): owns the panel's single linkBus.onContext registration
+  // and fans context to each view's consume reaction; its broadcast no-ops while the panel is unlinked.
+  const coordinator = createLinkCoordinator(connection, panel.id);
   const render = (node: LayoutNode, parent: HTMLElement): void => {
     if (node.kind === 'split') {
       const split = document.createElement('div');
@@ -144,6 +152,7 @@ function mountPanel(
         editing,
         theme,
         frames,
+        coordinator,
         visibility
       )
     );
@@ -154,6 +163,7 @@ function mountPanel(
     for (const dispose of disposers) {
       dispose();
     }
+    coordinator.dispose();
     container.replaceChildren();
   };
 }
@@ -170,10 +180,18 @@ function mountViewContent(
   editing: TableEditingServices,
   theme: ThemeEngine,
   frames: FrameScheduler,
+  coordinator: LinkCoordinator,
   visibility?: PanelVisibility
 ): () => void {
   if (view.type === 'table') {
-    return mountTableView(container, view, connection, frames, makeHost(viewKey), editing, theme);
+    const host = makeHost(viewKey);
+    const disposeView = mountTableView(container, view, connection, frames, host, editing, theme);
+    // Panel linking (ADR-0016): bridge this view's user selection ↔ the bus per its metadata `linking`.
+    const disposeLink = wireViewLinking(view.linking, host.selection, coordinator);
+    return () => {
+      disposeLink();
+      disposeView();
+    };
   }
   if (view.type === 'form') {
     const command = commands.get(view.command ?? '');
