@@ -171,7 +171,7 @@ function mountViewContent(
   visibility?: PanelVisibility
 ): () => void {
   if (view.type === 'table') {
-    return mountTableView(container, view, connection, frames, makeHost(viewKey), editing);
+    return mountTableView(container, view, connection, frames, makeHost(viewKey), editing, theme);
   }
   if (view.type === 'form') {
     const command = commands.get(view.command ?? '');

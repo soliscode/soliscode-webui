@@ -39,6 +39,7 @@ import {
   type SortSpec,
   type SubscribeSpec,
 } from '@soliscode/connection';
+import type { ThemeEngine } from '@soliscode/theme';
 
 import type { ViewModel } from './interpreter.js';
 import type { PanelHost } from './panel-host.js';
@@ -56,7 +57,6 @@ export interface TableEditingServices {
 
 const INITIAL_VIEWPORT_ROWS = 50;
 const STREAM_CADENCE_MS = 100;
-const ROW_HEIGHT_PX = 24;
 const OVERSCAN_ROWS = 10;
 
 /** A table view with no parsed config (shouldn't occur for a table panel) renders the full schema. */
@@ -115,7 +115,8 @@ export function mountTableView(
   connection: ConnectionClient,
   frames: FrameScheduler,
   host?: PanelHost,
-  editing?: TableEditingServices
+  editing?: TableEditingServices,
+  theme?: ThemeEngine
 ): () => void {
   if (!view.table) {
     container.textContent = `View "${view.id}" is a table view with no bound table.`;
@@ -150,6 +151,13 @@ export function mountTableView(
   const channel = connection.subscribe(subscribeSpec);
 
   let grid: SolisGrid | undefined;
+  // Re-read the grid's density row height on a density switch (theme-engine.md). The grid is created
+  // lazily on SUBSCRIBED, so this null-checks it; font/padding update via CSS vars without JS.
+  const offTheme = theme?.onChange((axis) => {
+    if (axis === 'density') {
+      grid?.refreshDensity();
+    }
+  });
   // Filter + search state (tables.md T8/T9). The initial SUBSCRIBE is filter-less; a persisted filter is
   // applied as a post-SUBSCRIBED update so a stale one can't wedge the panel — it just reverts.
   // committedFilter is the combined (per-column AND + search OR) filter the server is believed to hold;
@@ -447,7 +455,8 @@ export function mountTableView(
       columns: initial.columns,
       headerRows: initial.headerRows,
       columnMenu: initial.menu,
-      rowHeight: ROW_HEIGHT_PX,
+      // No fixed rowHeight: the grid derives it from the density token (--sc-row-height) and re-reads on
+      // a density switch (wired below) — so changing density visibly resizes the rows.
       overscan: OVERSCAN_ROWS,
       initialSort: firstSort ? { column: firstSort.column, dir: firstSort.dir } : undefined,
       hierarchical: tableConfig.hierarchy !== undefined,
@@ -564,6 +573,7 @@ export function mountTableView(
     channel.unsubscribe();
     offResnapshot();
     offStatus();
+    offTheme?.();
     grid?.destroy();
     storeFrame.dispose();
     statusEl.remove();
