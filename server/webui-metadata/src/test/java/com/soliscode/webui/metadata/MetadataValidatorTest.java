@@ -331,6 +331,116 @@ class MetadataValidatorTest {
                 "id must be a string");
     }
 
+    @Test
+    void aWellFormedLinkingBlockPasses() {
+        final String json =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
+                    "columns": [ { "id": "sym", "type": "string" } ] } ],
+                  "contextTypes": [ { "type": "org.soliscode.account", "fields": { "id": "string" } } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
+                    "linking": {
+                      "emits": [ { "trigger": "selection", "type": "fdc3.instrument",
+                        "fields": { "id.ticker": "sym" } } ],
+                      "consumes": [ { "type": "org.soliscode.account", "reaction": "filter",
+                        "fields": { "sym": "id" } } ]
+                    } } } ] }
+                """;
+        assertTrue(validator.validate(json).isEmpty(),
+                () -> "expected no errors but got " + validator.validate(json));
+    }
+
+    @Test
+    void aLinkingEmitReferencingAnUnknownColumnIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
+                    "columns": [ { "id": "sym", "type": "string" } ] } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
+                    "linking": { "emits": [ { "type": "fdc3.instrument",
+                      "fields": { "id.ticker": "nope" } } ] } } } ] }
+                """,
+                "column 'nope' not found on table 't'");
+    }
+
+    @Test
+    void aLinkingConsumeWithAnUnknownReactionIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
+                    "columns": [ { "id": "sym", "type": "string" } ] } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
+                    "linking": { "consumes": [ { "type": "fdc3.instrument", "reaction": "bogus",
+                      "fields": { "sym": "id.ticker" } } ] } } } ] }
+                """,
+                "reaction must be one of");
+    }
+
+    @Test
+    void aLinkingEmitWithAnEmptyColumnMappingIsRejected() {
+        // The client's lenient parse drops an empty-value field entry; the server must reject it so a
+        // server-valid document is never silently altered at runtime.
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
+                    "columns": [ { "id": "sym", "type": "string" } ] } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
+                    "linking": { "emits": [ { "type": "fdc3.instrument",
+                      "fields": { "id.ticker": "" } } ] } } } ] }
+                """,
+                "must be a non-empty string");
+    }
+
+    @Test
+    void aLinkingConsumeWithAnEmptyContextPathMappingIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
+                    "columns": [ { "id": "sym", "type": "string" } ] } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
+                    "linking": { "consumes": [ { "type": "fdc3.instrument", "reaction": "filter",
+                      "fields": { "sym": "" } } ] } } } ] }
+                """,
+                "must be a non-empty string");
+    }
+
+    @Test
+    void aNonTableViewWithLinkingAgainstAnUnknownTableIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "custom", "table": "nope",
+                    "linking": { "emits": [ { "type": "fdc3.instrument",
+                      "fields": { "id.ticker": "sym" } } ] } } } ] }
+                """,
+                "linking references unknown table: nope");
+    }
+
+    @Test
+    void aLinkingRuleWithAnUndeclaredContextTypeIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
+                    "columns": [ { "id": "sym", "type": "string" } ] } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
+                    "linking": { "emits": [ { "type": "org.soliscode.unknown",
+                      "fields": { "id.ticker": "sym" } } ] } } } ] }
+                """,
+                "unknown context type: org.soliscode.unknown");
+    }
+
     private void assertRejected(final String json, final String expected) {
         final List<MetadataError> errors = validator.validate(json);
         assertFalse(errors.isEmpty(), "expected validation errors");

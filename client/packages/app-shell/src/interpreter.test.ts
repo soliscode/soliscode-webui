@@ -1,6 +1,15 @@
 import { describe, expect, it } from 'vitest';
 
-import { interpret, panelCatalog, panelViews, type AppModel } from './interpreter.js';
+import {
+  interpret,
+  panelCatalog,
+  panelViews,
+  type AppModel,
+  type ConsumeRule,
+  type ContextTypeDecl,
+  type EmitRule,
+  type LinkBinding,
+} from './interpreter.js';
 
 /** The (single) view of a single-view panel, for the common assertions. */
 function firstView(model: AppModel, panelId: string) {
@@ -42,10 +51,23 @@ const DEFINITION = JSON.stringify({
           defaultSort: [{ column: 'symbol', dir: 'asc' }],
           unknownConfigField: 1,
         },
+        linking: {
+          emits: [
+            { trigger: 'selection', type: 'fdc3.instrument', fields: { 'id.ticker': 'symbol' } },
+          ],
+          consumes: [
+            { type: 'fdc3.instrument', reaction: 'resubscribe', fields: { symbol: 'id.ticker' } },
+            { type: 'fdc3.timeRange', reaction: 'bogus', fields: { t: 'x' } },
+          ],
+        },
       },
     },
     { id: 'panel.all', title: 'All', view: { type: 'table', table: 'table.quotes' } },
-    { id: 'panel.order', title: 'Order', view: { type: 'form', config: { command: 'cmd.submit' } } },
+    {
+      id: 'panel.order',
+      title: 'Order',
+      view: { type: 'form', config: { command: 'cmd.submit' } },
+    },
   ],
   menus: [
     {
@@ -58,6 +80,7 @@ const DEFINITION = JSON.stringify({
       ],
     },
   ],
+  contextTypes: [{ type: 'org.soliscode.account', fields: { id: 'string' } }],
 });
 
 describe('interpret', () => {
@@ -101,6 +124,30 @@ describe('interpret', () => {
 
   it('reads a form view command from config', () => {
     expect(firstView(model, 'panel.order')?.command).toBe('cmd.submit');
+  });
+
+  it('parses a view linking block into emit/consume rules (dropping a bad reaction)', () => {
+    const linking: LinkBinding | undefined = firstView(model, 'panel.watchlist')?.linking;
+    const expectedEmits: EmitRule[] = [
+      { trigger: 'selection', type: 'fdc3.instrument', fields: { 'id.ticker': 'symbol' } },
+    ];
+    // The fdc3.timeRange consume has reaction 'bogus' → dropped; only the valid resubscribe survives.
+    const expectedConsumes: ConsumeRule[] = [
+      { type: 'fdc3.instrument', reaction: 'resubscribe', fields: { symbol: 'id.ticker' } },
+    ];
+    expect(linking?.emits).toEqual(expectedEmits);
+    expect(linking?.consumes).toEqual(expectedConsumes);
+  });
+
+  it('leaves linking undefined when a view declares none', () => {
+    expect(firstView(model, 'panel.all')?.linking).toBeUndefined();
+  });
+
+  it('parses top-level contextTypes[]', () => {
+    const expected: ContextTypeDecl[] = [
+      { type: 'org.soliscode.account', fields: { id: 'string' } },
+    ];
+    expect(model.contextTypes).toEqual(expected);
   });
 
   it('reads menus with their items', () => {
@@ -241,7 +288,12 @@ describe('interpret', () => {
     expect(command?.timeoutMs).toBe(5000);
     expect(command?.unknownOutcomeGuidance).toBe('check the blotter');
     expect(command?.params).toHaveLength(3);
-    expect(command?.params[0]).toMatchObject({ id: 'symbol', type: 'string', required: true, title: 'Symbol' });
+    expect(command?.params[0]).toMatchObject({
+      id: 'symbol',
+      type: 'string',
+      required: true,
+      title: 'Symbol',
+    });
     expect(command?.params[1]).toMatchObject({ id: 'qty', type: 'int64', minimum: 1 });
     expect(command?.params[2]?.values).toEqual(['BUY', 'SELL']);
   });
@@ -261,14 +313,25 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
             config: {
               columns: [
                 { ref: 'symbol', pinned: 'left', title: 'Ticker', searchable: true },
-                { ref: 'qty', format: 'compactInt', align: 'right', width: 90, flashOnChange: true },
+                {
+                  ref: 'qty',
+                  format: 'compactInt',
+                  align: 'right',
+                  width: 90,
+                  flashOnChange: true,
+                },
                 { ref: 'note' },
               ],
               columnGroups: [{ title: 'Order', children: ['symbol', 'qty'] }],
               defaultSort: [{ column: 'symbol', dir: 'desc' }],
               hierarchy: { parentKey: 'parentOrderId' },
               editable: [
-                { column: 'qty', command: 'cmd.amend', valueParam: 'newQty', params: { orderId: 'id' } },
+                {
+                  column: 'qty',
+                  command: 'cmd.amend',
+                  valueParam: 'newQty',
+                  params: { orderId: 'id' },
+                },
                 { column: '', command: 'cmd.x', valueParam: 'v' }, // dropped: no column
                 { column: 'note', command: 'cmd.z' }, // dropped: no valueParam
               ],
@@ -278,7 +341,11 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
             },
           },
         },
-        { id: 'panel.order', title: 'Order', view: { type: 'form', config: { command: 'cmd.submit' } } },
+        {
+          id: 'panel.order',
+          title: 'Order',
+          view: { type: 'form', config: { command: 'cmd.submit' } },
+        },
       ],
     })
   );
@@ -287,9 +354,36 @@ describe('interpret — table v2 config (grid v2 / M6.21)', () => {
 
   it('parses rich columns (header, format, align, width, pinned, flash)', () => {
     expect(config?.columns).toEqual([
-      { ref: 'symbol', title: 'Ticker', format: undefined, width: undefined, align: undefined, flashOnChange: false, pinned: 'left', searchable: true },
-      { ref: 'qty', title: undefined, format: 'compactInt', width: 90, align: 'right', flashOnChange: true, pinned: undefined, searchable: false },
-      { ref: 'note', title: undefined, format: undefined, width: undefined, align: undefined, flashOnChange: false, pinned: undefined, searchable: false },
+      {
+        ref: 'symbol',
+        title: 'Ticker',
+        format: undefined,
+        width: undefined,
+        align: undefined,
+        flashOnChange: false,
+        pinned: 'left',
+        searchable: true,
+      },
+      {
+        ref: 'qty',
+        title: undefined,
+        format: 'compactInt',
+        width: 90,
+        align: 'right',
+        flashOnChange: true,
+        pinned: undefined,
+        searchable: false,
+      },
+      {
+        ref: 'note',
+        title: undefined,
+        format: undefined,
+        width: undefined,
+        align: undefined,
+        flashOnChange: false,
+        pinned: undefined,
+        searchable: false,
+      },
     ]);
   });
 
