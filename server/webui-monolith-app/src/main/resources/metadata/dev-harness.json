@@ -64,6 +64,37 @@
           "editable": [
             { "column": "symbol", "command": "cmd.order", "valueParam": "qty", "params": { "symbol": "symbol" } }
           ]
+        },
+        "linking": {
+          "emits": [
+            { "trigger": "selection", "type": "fdc3.instrument", "fields": { "id.ticker": "symbol" } }
+          ],
+          "consumes": [
+            { "type": "fdc3.instrument", "reaction": "highlight", "fields": { "symbol": "id.ticker" } }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.watchlist",
+      "title": "Watchlist",
+      "view": {
+        "type": "table",
+        "table": "prices",
+        "config": {
+          "columns": [
+            { "ref": "symbol", "pinned": "left", "width": 200 },
+            { "ref": "price", "flashOnChange": true, "width": 200 }
+          ],
+          "defaultSort": [{ "column": "symbol", "dir": "asc" }]
+        },
+        "linking": {
+          "emits": [
+            { "trigger": "selection", "type": "fdc3.instrument", "fields": { "id.ticker": "symbol" } }
+          ],
+          "consumes": [
+            { "type": "fdc3.instrument", "reaction": "highlight", "fields": { "symbol": "id.ticker" } }
+          ]
         }
       }
     },
