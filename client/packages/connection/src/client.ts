@@ -20,11 +20,14 @@ import {
 import type {
   AuthMessage,
   AuthState,
+  ChannelId,
   CommandMessage,
   CommandValue,
   ConnStatus,
+  Context,
   DecodedColumn,
   DecodedDelta,
+  LinkContextMessage,
   MetadataMessage,
   MetadataUpdateMessage,
   NotificationMessage,
@@ -37,6 +40,7 @@ import type {
   WsOp,
   WsResultMessage,
 } from './status.js';
+import { CHANNEL_NONE } from './link-bus.js';
 
 /** The Application Definition fetched via {@link ConnectionClient.getMetadata} (doc 07/08). */
 export interface MetadataResult {
@@ -125,6 +129,23 @@ export interface ResourceClient {
 /** Owner-scoped workspace persistence — a {@link ResourceClient} bound to the {@code workspace} kind. */
 export type WorkspaceClient = ResourceClient;
 
+/**
+ * The window-side proxy to the worker-hosted panel-linking bus (ADR-0016; panel-linking.md). A panel
+ * {@link join}s one colored channel at a time; {@link broadcast} fans an FDC3 Context out to the other
+ * members across all windows; {@link onContext} receives the channel's contexts (each retained type is
+ * replayed on join) — **never the panel's own broadcast** (origin exclusion). Client-only: no SWP frame.
+ */
+export interface LinkBus {
+  /** Join a channel (leaving any prior); {@link CHANNEL_NONE} (`'none'`) unlinks. Replays retained context. */
+  join(panelId: string, channel: ChannelId): void;
+  /** Leave the current channel (clears membership; the panel stops receiving context). */
+  leave(panelId: string): void;
+  /** Broadcast a context to co-channel panels. No-op for an unlinked panel. `cause` defaults to a fresh id. */
+  broadcast(panelId: string, context: Context, cause?: string): void;
+  /** Receive contexts for the panel's channel (excludes the panel's own broadcasts). Returns an unsubscribe. */
+  onContext(panelId: string, cb: (context: Context, cause: string) => void): () => void;
+}
+
 export interface ConnectionClient {
   onStatus(cb: (s: ConnStatus) => void): () => void;
   status(): ConnStatus;
@@ -148,6 +169,8 @@ export interface ConnectionClient {
    * subject (and, per kind, the app). Used by {@code @soliscode/settings} to back the theme store.
    */
   resources(kind: string): ResourceClient;
+  /** Client-only panel-linking context bus (colored channels, FDC3 Context Data; ADR-0016). */
+  readonly linkBus: LinkBus;
   subscribe(spec: SubscribeSpec): SubscriptionChannel;
   /**
    * Raw command transport (the CommandTracker builds the lifecycle state machine on top). Submit a
@@ -233,6 +256,12 @@ export function createConnectionClient(
   const metadataUpdateListeners = new Set<(update: MetadataUpdateMessage) => void>();
   const notificationListeners = new Set<(notification: NotificationMessage) => void>();
   const commandListeners = new Set<(event: CommandMessage) => void>();
+  // Panel linking: per-panel context listener + the channel each local panel currently sits on, so an
+  // incoming `linkContext` is routed to the right local panels with origin exclusion (a panel never
+  // gets its own broadcast). The worker holds the authoritative registry; this is just window routing.
+  const linkListeners = new Map<string, (context: Context, cause: string) => void>();
+  const linkChannelOf = new Map<string, ChannelId>();
+  let linkCauseCounter = 0;
 
   // v1: allocate sub ids + metadata correlations client-side from a random base + counter,
   // unique-enough across the few windows sharing one worker.
@@ -252,8 +281,23 @@ export function createConnectionClient(
       | MetadataUpdateMessage
       | WsResultMessage
       | CommandMessage
-      | NotificationMessage;
+      | NotificationMessage
+      | LinkContextMessage;
     if ('kind' in data) {
+      if (data.kind === 'linkContext') {
+        // A targeted message (replay-on-join) goes only to its `target` panel; an untargeted broadcast
+        // goes to every local panel on that channel except the origin panel (origin exclusion).
+        for (const [panelId, cb] of linkListeners) {
+          if (data.target !== undefined) {
+            if (panelId === data.target) {
+              cb(data.context, data.cause);
+            }
+          } else if (linkChannelOf.get(panelId) === data.channel && panelId !== data.origin) {
+            cb(data.context, data.cause);
+          }
+        }
+        return;
+      }
       if (data.kind === 'auth') {
         currentAuth = data.state;
         for (const cb of authListeners) {
@@ -561,6 +605,40 @@ export function createConnectionClient(
     },
     workspaces,
     resources: resourceClient,
+    linkBus: {
+      join(panelId, channel) {
+        // Mirror the worker, which treats join-to-none as a leave: an unlinked panel has no channel,
+        // so an untargeted broadcast never matches it in the dispatch above.
+        if (channel === CHANNEL_NONE) {
+          linkChannelOf.delete(panelId);
+        } else {
+          linkChannelOf.set(panelId, channel);
+        }
+        send({ type: 'linkJoin', panelId, channel });
+      },
+      leave(panelId) {
+        linkChannelOf.delete(panelId);
+        send({ type: 'linkLeave', panelId });
+      },
+      broadcast(panelId, context, cause) {
+        send({
+          type: 'linkBroadcast',
+          panelId,
+          context,
+          cause: cause ?? `${panelId}:${String(++linkCauseCounter)}`,
+        });
+      },
+      onContext(panelId, cb) {
+        // One listener per panel (one host owns a panel). Unsubscribe only removes our own cb, so a
+        // re-registration by the same panel id isn't torn down by a stale unsubscribe.
+        linkListeners.set(panelId, cb);
+        return () => {
+          if (linkListeners.get(panelId) === cb) {
+            linkListeners.delete(panelId);
+          }
+        };
+      },
+    },
     subscribe,
     submitCommand(correlation, commandId, params, timeoutMs) {
       send({ type: 'command', correlation, commandId, params, timeoutMs });

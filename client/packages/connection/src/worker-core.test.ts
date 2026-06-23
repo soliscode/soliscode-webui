@@ -35,6 +35,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type {
   AuthMessage,
   CommandMessage,
+  LinkContextMessage,
   NotificationMessage,
   OidcConfig,
   PortRequest,
@@ -1489,5 +1490,51 @@ describe('worker telemetry egress', () => {
     vi.advanceTimersByTime(3000);
     expect(framesOfType(socket(), MsgType.ACTION_LOG)).toHaveLength(0);
     expect(framesOfType(socket(), MsgType.CLIENT_METRICS)).toHaveLength(0);
+  });
+});
+
+describe('panel linking (worker bus wiring, ADR-0016)', () => {
+  /** Boot the worker and attach two independent window ports to the one shared link bus. */
+  function bootTwoWindows() {
+    FakeWebSocket.instances.length = 0; // isolate the "no socket opened" assertion from prior tests
+    const scope: { onconnect: ((e: MessageEvent) => void) | null } = { onconnect: null };
+    runConnectionWorker(scope, { oidc: OIDC, allowedWsOrigins: ['ws://x'] });
+    const w1 = fakePort();
+    const w2 = fakePort();
+    scope.onconnect?.({ ports: [w1.port] } as unknown as MessageEvent);
+    scope.onconnect?.({ ports: [w2.port] } as unknown as MessageEvent);
+    return { w1, w2 };
+  }
+  const linkMsgs = (posted: unknown[]): LinkContextMessage[] =>
+    posted.filter(
+      (m): m is LinkContextMessage =>
+        typeof m === 'object' && m !== null && (m as { kind?: string }).kind === 'linkContext'
+    );
+  const aapl = { type: 'fdc3.instrument', id: { ticker: 'AAPL' } } as const;
+
+  it('fans a broadcast out to a co-channel panel in another window — with no socket opened', () => {
+    const { w1, w2 } = bootTwoWindows();
+    w1.send({ type: 'linkJoin', panelId: 'A', channel: 'red' });
+    w2.send({ type: 'linkJoin', panelId: 'B', channel: 'red' });
+    w1.send({ type: 'linkBroadcast', panelId: 'A', context: { ...aapl }, cause: 'user' });
+
+    const m2 = linkMsgs(w2.posted);
+    expect(m2).toHaveLength(1);
+    expect(m2[0]?.origin).toBe('A');
+    expect(m2[0]?.context).toEqual(aapl);
+    // Linking is client-only: handled before the connection gate, no 'start' sent, no WebSocket opened.
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
+  it('replays retained context to a window that joins after the broadcast', () => {
+    const { w1, w2 } = bootTwoWindows();
+    w1.send({ type: 'linkJoin', panelId: 'A', channel: 'red' });
+    w1.send({ type: 'linkBroadcast', panelId: 'A', context: { ...aapl }, cause: 'user' });
+    w2.send({ type: 'linkJoin', panelId: 'B', channel: 'red' });
+
+    const m2 = linkMsgs(w2.posted);
+    expect(m2).toHaveLength(1);
+    expect(m2[0]?.target).toBe('B'); // targeted replay to the joiner
+    expect(m2[0]?.context).toEqual(aapl);
   });
 });

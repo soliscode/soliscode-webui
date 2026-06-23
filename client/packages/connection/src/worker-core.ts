@@ -63,6 +63,7 @@ import {
 } from '@soliscode/protocol';
 
 import { exchangeCode, refreshTokens, type OidcConfig, type TokenSet } from './auth.js';
+import { LinkBusCore } from './link-bus.js';
 import {
   DEFAULT_HEARTBEAT_MS,
   type ActionLogEntry,
@@ -207,6 +208,9 @@ export function runConnectionWorker(
   const oidc = options.oidc;
   const allowedWsOrigins = options.allowedWsOrigins ?? [];
   const ports = new Set<MessagePort>();
+  // Panel-linking context bus (ADR-0016): client-only, independent of the WebSocket — it fans out over
+  // the same `ports` set and adds no SWP frame. Handled before the connection gate in handleRequest.
+  const linkBus = new LinkBusCore<MessagePort>();
   const subPorts = new Map<number, MessagePort>();
   // Worker-assigned wire correlation → the requesting window + its own correlation. A worker-side
   // id avoids cross-window collisions (two windows could generate the same client correlation).
@@ -1074,6 +1078,17 @@ export function runConnectionWorker(
         // across the pre-login window and reconnect backoff, drain on the next OPEN socket. Never
         // routed through the pending queue (it must not be lost on logout/expiry, nor block on auth).
         processRequest(port, request);
+        return;
+      case 'linkJoin':
+        // Panel linking is client-only (ADR-0016): handled regardless of connection state — it touches
+        // no socket and must work whether or not a session is up (e.g. while reconnecting).
+        linkBus.join(request.panelId, request.channel, port);
+        return;
+      case 'linkLeave':
+        linkBus.leave(request.panelId);
+        return;
+      case 'linkBroadcast':
+        linkBus.broadcast(request.panelId, request.context, request.cause);
         return;
       default:
         break;

@@ -10,6 +10,7 @@ export {
   type ResourceEntry,
   type WorkspaceClient,
   type WorkspaceEntry,
+  type LinkBus,
 } from './client.js';
 export {
   type ConnStatus,
@@ -32,8 +33,12 @@ export {
   type NotificationMessage,
   type NotificationActionData,
   type NotificationSeverity,
+  type ChannelId,
+  type Context,
+  type LinkContextMessage,
   DEFAULT_HEARTBEAT_MS,
 } from './status.js';
+export { LinkBusCore, CHANNEL_NONE, type LinkPort } from './link-bus.js';
 export {
   buildAuthorizeUrl,
   buildLogoutUrl,
