@@ -205,8 +205,10 @@ export function mountTableView(
     bottom: '0',
     display: 'none',
     padding: '2px 8px',
-    background: '#fde8e8',
-    color: '#900',
+    // Themed status strip: an elevated surface carries a semantic text colour (error/info) so the
+    // overlay re-themes in dark mode. Light-mode tints kept as the var() fallbacks (ADR-0020).
+    background: 'var(--sc-color-bg-elevated, #fde8e8)',
+    color: 'var(--sc-color-error, #900)',
     font: '12px system-ui, sans-serif',
     zIndex: '5',
   });
@@ -219,14 +221,14 @@ export function mountTableView(
   const renderStatus = (): void => {
     if (recovering) {
       statusEl.textContent = 'Recovering…';
-      statusEl.style.background = '#e8f0fe';
-      statusEl.style.color = '#1a4d8f';
+      statusEl.style.background = 'var(--sc-color-bg-elevated, #e8f0fe)';
+      statusEl.style.color = 'var(--sc-color-info, #1a4d8f)';
       statusEl.style.display = 'block';
       return;
     }
     statusEl.textContent = statusMessage;
-    statusEl.style.background = '#fde8e8';
-    statusEl.style.color = '#900';
+    statusEl.style.background = 'var(--sc-color-bg-elevated, #fde8e8)';
+    statusEl.style.color = 'var(--sc-color-error, #900)';
     statusEl.style.display = statusMessage === '' ? 'none' : 'block';
   };
   const setStatus = (message: string): void => {

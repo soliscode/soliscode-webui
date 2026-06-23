@@ -209,7 +209,7 @@ const SHELL_STYLE = {
   height: '100%',
   minHeight: 0,
   // Themed chrome: these cascade from the ThemeEngine's `:root` variables (light/dark per theme).
-  background: 'var(--sc-color-bg)',
+  background: 'var(--sc-color-bg-base)',
   color: 'var(--sc-color-text)',
 } as const;
 

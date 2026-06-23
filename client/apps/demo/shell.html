@@ -13,21 +13,25 @@
       body {
         display: flex;
         flex-direction: column;
+        /* Themed via the ThemeEngine's :root vars (set once the shell boots); literals are the
+           light-mode fallback for the pre-boot paint. */
+        background: var(--sc-color-bg-base, #f5f5f5);
+        color: var(--sc-color-text, rgba(0, 0, 0, 0.88));
       }
       .sc-statusbar {
         flex: none;
         padding: 4px 12px;
-        border-bottom: 1px solid #ccc;
+        border-bottom: 1px solid var(--sc-color-border, #ccc);
         font:
           12px/1.5 system-ui,
           sans-serif;
-        color: #555;
+        color: var(--sc-color-text-secondary, #555);
         display: flex;
         align-items: center;
         gap: 12px;
       }
       .sc-statusbar a {
-        color: #2563eb;
+        color: var(--sc-color-primary, #2563eb);
         text-decoration: none;
       }
       #root {
