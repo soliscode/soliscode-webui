@@ -51,3 +51,60 @@ test('linked panels follow selection: select a symbol in one → the other highl
     )
     .toBe(symbol);
 });
+
+// #43 acceptance (the full AC): linking spans top-level windows. Two pages in one browser context share
+// the SharedWorker (and thus the link bus); a user selection in one window's watchlist re-points a
+// prices panel in the OTHER window. Different panel ids per window (watchlist vs prices) so the bus
+// members don't collide on a shared id.
+test('cross-window: join red in two windows, select in one → the other re-points', async ({
+  context,
+}) => {
+  const win1 = await context.newPage();
+  const win2 = await context.newPage();
+  for (const win of [win1, win2]) {
+    await win.goto('/shell.html');
+    await expect(win.getByTestId('state')).toHaveText('connected');
+  }
+
+  // Window 1 hosts the Watchlist (emits); window 2 hosts the Prices panel (consumes → highlight).
+  await win1.locator('[data-panel="panel.watchlist"]').first().click();
+  await win2.locator('[data-panel="panel.prices"]').first().click();
+
+  // Join both to the red channel (one per window) via their tab link pickers.
+  await win1
+    .locator('.sc-panel-tab', { hasText: 'Watchlist' })
+    .locator('.sc-link-select')
+    .selectOption('red');
+  await win2
+    .locator('.sc-panel-tab', { hasText: 'Prices' })
+    .locator('.sc-link-select')
+    .selectOption('red');
+
+  // Select a symbol in window 1's Watchlist.
+  const watchlist = win1.locator('[data-sc-panel="panel.watchlist"]');
+  await expect
+    .poll(() => watchlist.locator('.sc-grid-body .sc-row').count(), { timeout: 15_000 })
+    .toBeGreaterThan(0);
+  const cell = watchlist.locator('.sc-grid-body .sc-row').first().locator('[data-col="symbol"]');
+  const symbol = (await cell.textContent())?.trim() ?? '';
+  expect(symbol).not.toBe('');
+  await cell.click();
+
+  // Window 2's Prices panel — a different top-level window — highlights the same symbol, proving the
+  // broadcast fanned out across the SharedWorker bus to the other window.
+  const prices = win2.locator('[data-sc-panel="panel.prices"]');
+  await expect
+    .poll(
+      async () => {
+        const selected = prices.locator('.sc-row.sc-selected [data-col="symbol"]');
+        return (await selected.count()) > 0
+          ? ((await selected.first().textContent())?.trim() ?? undefined)
+          : undefined;
+      },
+      { timeout: 10_000 }
+    )
+    .toBe(symbol);
+
+  await win1.close();
+  await win2.close();
+});
