@@ -1,0 +1,178 @@
+# SolisCode SWP — Prometheus alerting rules (docs/design/system/10-observability-and-audit.md
+# §Reference dashboards; doc 03 SLOs). Thresholds reference the doc-03 SLO IDs (Lx/Cx/Dx/Qx).
+#
+# Metric names are the Micrometer→Prometheus rendering of the doc-10 catalog: dots→underscores,
+# counters gain `_total`, timers are base-seconds (`_seconds_count`/`_sum`/`_max`, and
+# `_seconds_bucket` ONLY when the timer publishes a percentile histogram).
+#
+# Two tiers, marked per group:
+#   [LIVE]    — the metric is emitted today (M6.24 slices 1/3/4); the alert is active.
+#   [PENDING] — the metric arrives with later-milestone instrumentation; the rule is shipped now
+#               (reference set, exercised by the M7 SLO pipeline #26) and is vacuous — Prometheus
+#               evaluates an absent series to an empty vector, so it simply never fires until then.
+#
+# `job`/`instance` labels come from the scrape config (see ../prometheus/prometheus.example.yml).
+
+groups:
+  # ── Availability ──────────────────────────────────────────────────────────────────────── [LIVE]
+  - name: swp-availability
+    rules:
+      - alert: SwpInstanceDown
+        expr: up{job=~"swp-.*"} == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "SWP instance {{ $labels.instance }} is down"
+          description: "Prometheus cannot scrape {{ $labels.job }} / {{ $labels.instance }} for >1m. Readiness (LB membership) is probed separately via /actuator/health/readiness."
+
+  # ── Capacity (doc 03 C1/C3) ───────────────────────────────────────────────────────────── [LIVE]
+  - name: swp-capacity
+    rules:
+      - alert: SwpSessionsNearCapacity
+        expr: swp_sessions_active > 2000
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Active sessions approaching the C1 cap"
+          description: "swp_sessions_active = {{ $value | printf \"%.0f\" }} on {{ $labels.instance }} (C1 target: 2500/deployment). Consider scaling out (O2)."
+      - alert: SwpSessionsAtCapacity
+        expr: swp_sessions_active >= 2500
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Active sessions at/over the C1 cap"
+          description: "swp_sessions_active = {{ $value | printf \"%.0f\" }} on {{ $labels.instance }} ≥ 2500 (C1)."
+      # Aggregate guard only — true C3 is per-heavy-user (25k–100k rows). Per-session breakdown needs
+      # swp.session.row_updates / a session label (PENDING); this catches a deployment-wide anomaly.
+      - alert: SwpSubscriptionRowsHigh
+        expr: swp_subscriptions_rows > 100000 * swp_sessions_active and swp_sessions_active > 0
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Subscribed-row total exceeds the C3 per-user envelope on average"
+          description: "swp_subscriptions_rows ({{ $value | printf \"%.0f\" }}) exceeds 100k × active sessions on {{ $labels.instance }} — investigate a runaway subscription."
+
+  # ── Audit pipeline (doc 03 Q4 — loss bounded AND observable) ──────────────────────────── [LIVE]
+  - name: swp-audit
+    rules:
+      - alert: SwpAuditEventsDropped
+        expr: increase(audit_dropped_total[5m]) > 0
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "Audit events are being dropped (Q4 violation)"
+          description: "audit_dropped_total{reason={{ $labels.reason }}} rose by {{ $value | printf \"%.0f\" }} in 5m on {{ $labels.instance }}. Q4: audit loss must be bounded AND observable — the sink is overflowing or erroring."
+      - alert: SwpAuditBufferFilling
+        expr: audit_buffer_depth > 48000
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Async audit buffer is filling (overflow risk)"
+          description: "audit_buffer_depth = {{ $value | printf \"%.0f\" }} on {{ $labels.instance }} (bounded queue is 64k). Sustained depth precedes dropped events — check the SQL sink throughput."
+      - alert: SwpAuditCommandDegraded
+        expr: increase(audit_command_fallback_total{disposition="degraded"}[5m]) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: "Command audit fell back from the durable (sync) path"
+          description: "audit_command_fallback_total{disposition=\"degraded\"} on {{ $labels.instance }} — security-critical command audit could not write synchronously and was queued async."
+      - alert: SwpAuditCommandDropped
+        expr: increase(audit_command_fallback_total{disposition="dropped"}[5m]) > 0
+        for: 0m
+        labels: { severity: critical }
+        annotations:
+          summary: "Command audit was dropped"
+          description: "audit_command_fallback_total{disposition=\"dropped\"} on {{ $labels.instance }} — a command submission was NOT audited. Investigate immediately (regulated-trail gap)."
+      - alert: SwpClientMetricsDropped
+        expr: increase(client_metrics_dropped_total[15m]) > 100
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Client metric samples are being dropped"
+          description: "client_metrics_dropped_total{reason={{ $labels.reason }}} on {{ $labels.instance }} — clients are shipping names outside the server catalog (a client/server version skew, or an abuse attempt the cardinality guard is rejecting)."
+
+  # ── Client fleet (doc 03 L3/L9) ───────────────────────────────────────────────────────── [LIVE]
+  - name: swp-client-fleet
+    rules:
+      - alert: SwpResumeDurationHigh
+        expr: max(client_resume_duration_seconds_max) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Reconnect/resume exceeding the L9 budget"
+          description: "client_resume_duration_seconds_max = {{ $value | printf \"%.2f\" }}s (L9: < 1s for a ≤30s outage). Clients are seeing slow resumes."
+      - alert: SwpLongFramesHigh
+        expr: sum(rate(client_long_frames_total[5m])) > 5
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Elevated Long Animation Frames across the fleet (L3 jank)"
+          description: "Fleet long-frame rate = {{ $value | printf \"%.1f\" }}/s — the data plane may be blocking the main thread (L3: input response p95 < 50ms)."
+      - alert: SwpReconnectStorm
+        expr: sum(rate(client_ws_reconnects_total[5m])) > 1
+        for: 10m
+        labels: { severity: warning }
+        annotations:
+          summary: "Fleet-wide reconnect storm"
+          description: "client_ws_reconnects rate = {{ $value | printf \"%.2f\" }}/s sustained — a server instance may be flapping (see SwpInstanceDown / O3 recovery)."
+
+  # ── Latency SLOs (doc 03 L1/L2/L4/L5) ─────── [PENDING: needs timer histogram buckets, M7 #26] ──
+  - name: swp-latency-slo
+    rules:
+      - alert: SwpCommandRoutingOverheadHigh
+        expr: histogram_quantile(0.99, sum by (le) (rate(swp_command_routing_overhead_seconds_bucket[5m]))) > 0.025
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Command routing overhead p99 over the L4 budget"
+          description: "p99 = {{ $value | printf \"%.3f\" }}s (L4: < 25ms, excl. downstream) on {{ $labels.instance }}."
+      - alert: SwpCommandAckLatencyHigh
+        expr: histogram_quantile(0.99, sum by (le) (rate(swp_command_ack_latency_seconds_bucket[5m]))) > 0.3
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Command ack latency p99 over the L5 budget"
+          description: "p99 = {{ $value | printf \"%.3f\" }}s (L5: p95 < 150ms, p99 < 300ms, excl. downstream)."
+      - alert: SwpMarketDataFreshnessHigh
+        expr: histogram_quantile(0.95, sum by (le) (rate(client_freshness_seconds_bucket[5m]))) > 0.15
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Visible market-data freshness p95 over the L1 budget"
+          description: "p95 = {{ $value | printf \"%.3f\" }}s (L1: p95 < 150ms normal, < 300ms peak)."
+
+  # ── Data path / backpressure (doc 03 D3/L1/L2/L6) ───────────────── [PENDING: M6/M7 instrumentation] ──
+  - name: swp-data-path
+    rules:
+      - alert: SwpWriterQueueSaturation
+        expr: max by (instance, lane) (swp_writer_queue_depth) > 10000
+        for: 2m
+        labels: { severity: warning }
+        annotations:
+          summary: "Writer queue depth saturating (D3 backpressure)"
+          description: "swp_writer_queue_depth{lane={{ $labels.lane }}} = {{ $value | printf \"%.0f\" }} on {{ $labels.instance }} — a slow client/lane is backing up (D3: queues bounded, shed per policy)."
+      - alert: SwpBusConsumeLagHigh
+        expr: max by (topic) (bus_consume_lag_seconds) > 1
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Bus consume lag high (freshness risk)"
+          description: "bus_consume_lag_seconds{topic={{ $labels.topic }}} = {{ $value | printf \"%.2f\" }}s — eats the L1/L2 freshness budget."
+      - alert: SwpConflationCadenceFrozen
+        expr: histogram_quantile(0.5, sum by (le) (rate(swp_conflation_cadence_achieved_bucket[5m]))) < 5
+        for: 5m
+        labels: { severity: warning }
+        annotations:
+          summary: "Conflation cadence below the L6 floor"
+          description: "p50 achieved cadence = {{ $value | printf \"%.1f\" }}/s (L6: 10–30/s, never < 5/s, never frozen)."
+
+  # ── Adapter / plugins ──────────────────────────────────── [PENDING: adapter instrumentation] ──
+  - name: swp-adapter
+    rules:
+      - alert: SwpPluginUnhealthy
+        expr: plugin_health == 0
+        for: 1m
+        labels: { severity: critical }
+        annotations:
+          summary: "Source plugin unhealthy"
+          description: "plugin_health{plugin={{ $labels.plugin }},source={{ $labels.source }}} = 0 on {{ $labels.instance }} — the source feed is down."

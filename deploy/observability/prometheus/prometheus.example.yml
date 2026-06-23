@@ -1,0 +1,33 @@
+# Example Prometheus config for scraping the SolisCode SWP servers and loading the SWP alert rules.
+# Reference only (A3: Grafana+Prometheus is the reference stack, not a requirement) — adapt the
+# targets/labels to your deployment (static here; use service discovery in K8s, doc 11 / O5).
+#
+# The management surface is limited to health,prometheus,info on the internal network (doc 09), so
+# scrape from inside the cluster. Micrometer renders the doc-10 catalog at /actuator/prometheus.
+
+global:
+  scrape_interval: 15s
+  evaluation_interval: 15s
+
+rule_files:
+  - ../alerts/swp.rules.yml
+
+# alerting:
+#   alertmanagers:
+#     - static_configs:
+#         - targets: ["alertmanager:9093"]
+
+scrape_configs:
+  - job_name: swp-monolith
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["monolith:8080"]
+        labels:
+          service: ui-server
+
+  - job_name: swp-adapter
+    metrics_path: /actuator/prometheus
+    static_configs:
+      - targets: ["adapter:8081"]
+        labels:
+          service: adapter
