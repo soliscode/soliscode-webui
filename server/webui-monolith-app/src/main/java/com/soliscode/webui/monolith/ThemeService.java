@@ -1,0 +1,63 @@
+package com.soliscode.webui.monolith;
+
+import java.util.List;
+import java.util.Optional;
+
+import jakarta.annotation.PostConstruct;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import com.soliscode.webui.repository.ThemeDoc;
+import com.soliscode.webui.repository.ThemeRepository;
+
+/**
+ * Hosts the owner-scoped user-theme store (ADR-0017; doc 09 §Tenancy) for the monolith and serves the
+ * {@code theme} kind of the WS_* family (doc 08). Container-instantiated endpoints reach it via
+ * {@link #instance()}; every call passes the authenticated session's subject AND the connected app id,
+ * so a user only ever touches their own themes within the app they made them in — the
+ * {@code (subject, appId)} tenancy is enforced structurally by the repository.
+ *
+ * <p>Unlike {@link WorkspaceService} (in-memory MVP), this is backed by the SQL {@link ThemeRepository}
+ * injected by {@link ThemeConfiguration}, so user themes persist and follow the user across devices.
+ */
+@Component
+public final class ThemeService {
+
+    private static final Logger log = LoggerFactory.getLogger(ThemeService.class);
+    private static volatile ThemeService instance;
+
+    private final ThemeRepository repository;
+
+    ThemeService(final ThemeRepository repo) {
+        this.repository = repo;
+    }
+
+    @PostConstruct
+    void register() {
+        instance = this;
+        log.info("theme service ready (SQL-backed, owner+app-scoped)");
+    }
+
+    /** The running service, or null before startup (container-instantiated endpoints use this). */
+    public static ThemeService instance() {
+        return instance;
+    }
+
+    public List<ThemeDoc> list(final String subject, final String appId) {
+        return repository.list(subject, appId);
+    }
+
+    public Optional<ThemeDoc> get(final String subject, final String appId, final String id) {
+        return repository.get(subject, appId, id);
+    }
+
+    public Optional<ThemeDoc> put(final String subject, final String appId, final ThemeDoc theme) {
+        return repository.put(subject, appId, theme);
+    }
+
+    public void delete(final String subject, final String appId, final String id) {
+        repository.delete(subject, appId, id);
+    }
+}

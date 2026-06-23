@@ -30,6 +30,8 @@ public final class SqlThemeRepository implements ThemeRepository {
 
     /** Per-(user, app) theme cap — bounds storage abuse; a new theme past the cap is rejected. */
     private static final int MAX_THEMES_PER_TENANT = 50;
+    /** Max theme id length (bytes, UTF-8); matches the {@code user_theme.id VARCHAR(64)} column. */
+    private static final int MAX_ID_BYTES = 64;
     /** Max theme name length (bytes, UTF-8). */
     private static final int MAX_NAME_BYTES = 256;
     /** Max serialized theme-document length (bytes, UTF-8); the column is sized to match. */
@@ -81,7 +83,11 @@ public final class SqlThemeRepository implements ThemeRepository {
 
     @Override
     public Optional<ThemeDoc> put(final String userId, final String appId, final ThemeDoc theme) {
-        if (tooLong(theme.name(), MAX_NAME_BYTES) || tooLong(theme.documentJson(), MAX_DOCUMENT_BYTES)) {
+        // Reject over-length values gracefully (empty = "not saved") rather than letting an over-size id
+        // hit the VARCHAR(64) column and throw — the caller relies on the empty result, not an exception.
+        if (tooLong(theme.id(), MAX_ID_BYTES)
+                || tooLong(theme.name(), MAX_NAME_BYTES)
+                || tooLong(theme.documentJson(), MAX_DOCUMENT_BYTES)) {
             return Optional.empty();
         }
         // Update-first: the common case (re-saving an owned theme) is one statement and bumps revision.

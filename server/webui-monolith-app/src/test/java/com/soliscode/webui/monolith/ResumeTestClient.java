@@ -109,23 +109,41 @@ final class ResumeTestClient extends Endpoint {
     /** Owner-scoped resource CRUD (WS_*). Replies arrive as WS_RESULT, matched by correlation. */
     void wsPut(final String id, final String name, final String document, final long correlation)
             throws Exception {
-        send(new SwpFrame(10, MsgType.MSG_TYPE_WS_PUT, 0, correlation, WsPut.newBuilder()
-                .setResource("workspace").setId(id).setName(name).setDocument(document).build()));
+        wsPut("workspace", id, name, document, correlation);
     }
 
     void wsGet(final String id, final long correlation) throws Exception {
-        send(new SwpFrame(11, MsgType.MSG_TYPE_WS_GET, 0, correlation,
-                WsGet.newBuilder().setResource("workspace").setId(id).build()));
+        wsGet("workspace", id, correlation);
     }
 
     void wsList(final long correlation) throws Exception {
-        send(new SwpFrame(12, MsgType.MSG_TYPE_WS_LIST, 0, correlation,
-                WsList.newBuilder().setResource("workspace").build()));
+        wsList("workspace", correlation);
     }
 
     void wsDelete(final String id, final long correlation) throws Exception {
+        wsDelete("workspace", id, correlation);
+    }
+
+    /** Resource-parameterized WS_* (e.g. {@code "theme"}); the no-resource overloads default to workspace. */
+    void wsPut(final String resource, final String id, final String name, final String document,
+            final long correlation) throws Exception {
+        send(new SwpFrame(10, MsgType.MSG_TYPE_WS_PUT, 0, correlation, WsPut.newBuilder()
+                .setResource(resource).setId(id).setName(name).setDocument(document).build()));
+    }
+
+    void wsGet(final String resource, final String id, final long correlation) throws Exception {
+        send(new SwpFrame(11, MsgType.MSG_TYPE_WS_GET, 0, correlation,
+                WsGet.newBuilder().setResource(resource).setId(id).build()));
+    }
+
+    void wsList(final String resource, final long correlation) throws Exception {
+        send(new SwpFrame(12, MsgType.MSG_TYPE_WS_LIST, 0, correlation,
+                WsList.newBuilder().setResource(resource).build()));
+    }
+
+    void wsDelete(final String resource, final String id, final long correlation) throws Exception {
         send(new SwpFrame(13, MsgType.MSG_TYPE_WS_DELETE, 0, correlation,
-                WsDelete.newBuilder().setResource("workspace").setId(id).build()));
+                WsDelete.newBuilder().setResource(resource).setId(id).build()));
     }
 
     void subscribe(final int subId) throws Exception {

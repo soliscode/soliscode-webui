@@ -53,6 +53,7 @@ import com.soliscode.webui.protocol.v1.WsGet;
 import com.soliscode.webui.protocol.v1.WsList;
 import com.soliscode.webui.protocol.v1.WsPut;
 import com.soliscode.webui.protocol.v1.WsResult;
+import com.soliscode.webui.repository.ThemeDoc;
 import com.soliscode.webui.workspace.Workspace;
 
 /**
@@ -76,8 +77,10 @@ public final class SwpEndpoint {
     private static final int CLOSE_NORMAL = 1000;
     private static final int CLOSE_PROTOCOL = 4400;
     private static final int CLOSE_UNAUTHORIZED = 4401;
-    // The only WS_* resource kind today; an unknown kind degrades to an empty result (forward-compat).
+    // WS_* resource kinds (the frame's `resource` discriminator); an unknown kind degrades to an empty
+    // result (forward-compat). Workspaces are subject-scoped; themes are (subject, app)-scoped.
     private static final String WORKSPACE_RESOURCE = "workspace";
+    private static final String THEME_RESOURCE = "theme";
 
     private final SwpCodec codec = new SwpCodec();
     // Seq for the handful of frames sent before a session exists (pre-handshake ERRORs).
@@ -90,6 +93,7 @@ public final class SwpEndpoint {
     private SessionLimits limits;
     private MetadataService metadata;
     private WorkspaceService workspaces;
+    private ThemeService themes;
     private AuthPrincipal principal;
     private ResumableSession session;
     private String clientApp = "";
@@ -104,6 +108,7 @@ public final class SwpEndpoint {
         this.limits = SessionLimits.instance();
         this.metadata = MetadataService.instance(); // may be null briefly at startup — handled lazily
         this.workspaces = WorkspaceService.instance(); // likewise — guarded per handler
+        this.themes = ThemeService.instance(); // likewise — guarded per handler
         if (backend == null || auth == null || sessions == null || limits == null) {
             // Startup/shutdown window: a required service is not available yet.
             close(newSocket, CLOSE_PROTOCOL, "service unavailable");
@@ -342,6 +347,9 @@ public final class SwpEndpoint {
         if (workspaces != null && WORKSPACE_RESOURCE.equals(get.getResource())) {
             workspaces.get(session.subject(), get.getId())
                     .ifPresent(workspace -> reply.addEntries(entry(workspace, true)));
+        } else if (themes != null && THEME_RESOURCE.equals(get.getResource())) {
+            themes.get(session.subject(), clientApp, get.getId())
+                    .ifPresent(theme -> reply.addEntries(entry(theme, true)));
         }
         session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
     }
@@ -349,13 +357,20 @@ public final class SwpEndpoint {
     private void onWsPut(final SwpFrame frame) {
         final WsPut put = frame.payload() instanceof final WsPut p ? p : WsPut.getDefaultInstance();
         final WsResult.Builder reply = WsResult.newBuilder().setResource(put.getResource());
+        // Empty result ⇒ rejected (oversized or at the per-user cap, doc 09); the client treats a
+        // PUT that returns no entry as "not saved".
         if (workspaces != null && WORKSPACE_RESOURCE.equals(put.getResource())
                 && !put.getId().isBlank()) {
-            // Empty result ⇒ rejected (oversized or at the per-user cap, doc 09); the client treats a
-            // PUT that returns no entry as "not saved".
             workspaces.put(session.subject(), put.getId(), put.getName(), put.getDocument())
                     .ifPresentOrElse(stored -> reply.addEntries(entry(stored, true)),
                             () -> log.debug("WS_PUT rejected (resource limit) for id {}", put.getId()));
+        } else if (themes != null && THEME_RESOURCE.equals(put.getResource()) && !put.getId().isBlank()) {
+            // owner = session.subject(), provenance = user are the tenancy invariants (server-derived);
+            // the client document is stored verbatim and is never trusted for owner/provenance.
+            themes.put(session.subject(), clientApp,
+                            new ThemeDoc(put.getId(), put.getName(), put.getDocument(), 0L, 0L))
+                    .ifPresentOrElse(stored -> reply.addEntries(entry(stored, true)),
+                            () -> log.debug("WS_PUT theme rejected (resource limit) for id {}", put.getId()));
         }
         session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
     }
@@ -364,9 +379,15 @@ public final class SwpEndpoint {
         final WsList list = frame.payload() instanceof final WsList l ? l : WsList.getDefaultInstance();
         final WsResult.Builder reply = WsResult.newBuilder().setResource(list.getResource());
         if (workspaces != null && WORKSPACE_RESOURCE.equals(list.getResource())) {
-            // Listings carry metadata only; the document body is fetched per-resource via WS_GET.
+            // Workspace listings carry metadata only; the document body is fetched per-resource via WS_GET.
             for (final Workspace workspace : workspaces.list(session.subject())) {
                 reply.addEntries(entry(workspace, false));
+            }
+        } else if (themes != null && THEME_RESOURCE.equals(list.getResource())) {
+            // Themes are few + small, so the listing carries the full document — the client theme store
+            // needs the complete definitions to populate the picker (theme-engine.md).
+            for (final ThemeDoc theme : themes.list(session.subject(), clientApp)) {
+                reply.addEntries(entry(theme, true));
             }
         }
         session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
@@ -378,6 +399,8 @@ public final class SwpEndpoint {
         final WsResult.Builder reply = WsResult.newBuilder().setResource(del.getResource());
         if (workspaces != null && WORKSPACE_RESOURCE.equals(del.getResource())) {
             workspaces.delete(session.subject(), del.getId()); // idempotent; empty result either way
+        } else if (themes != null && THEME_RESOURCE.equals(del.getResource())) {
+            themes.delete(session.subject(), clientApp, del.getId()); // idempotent
         }
         session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
     }
@@ -390,6 +413,18 @@ public final class SwpEndpoint {
                 .setModifiedMs(workspace.modifiedMs());
         if (includeDocument) {
             entry.setDocument(workspace.document());
+        }
+        return entry.build();
+    }
+
+    private static WsEntry entry(final ThemeDoc theme, final boolean includeDocument) {
+        final WsEntry.Builder entry = WsEntry.newBuilder()
+                .setId(theme.id())
+                .setName(theme.name())
+                .setRevision(theme.revision())
+                .setModifiedMs(theme.modifiedMs());
+        if (includeDocument) {
+            entry.setDocument(theme.documentJson());
         }
         return entry.build();
     }
