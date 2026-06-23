@@ -6,9 +6,13 @@
  * no data-plane or React involvement (R2/L3).
  *
  * Dependency-free and host-agnostic: `applyTo` takes a {@link StyleTarget} (the app shell passes
- * `window.document.documentElement.style`). User-theme authoring (`createTheme`/`saveTheme`/…) is
- * M6.31 and not implemented here.
+ * `window.document.documentElement.style`). User-theme authoring (`createTheme`/`copyTheme`/`preview`/
+ * `saveTheme`/`deleteTheme`/`loadUserThemes`) persists through an injected {@link ThemeStore} port so
+ * the engine itself imports no `@soliscode/connection` (the store impl + editor UI live in
+ * `@soliscode/settings`).
  */
+import { contrastRatio, generateRamp } from './oklch.js';
+import { flattenTokens, mergeTokens } from './resolve.js';
 import {
   BUILTIN_THEMES,
   DEFAULT_COLOR_DARK,
@@ -17,10 +21,12 @@ import {
   DENSITY_NORMAL,
   THEME_LIGHT,
 } from './built-in-themes.js';
-import { flattenTokens, mergeTokens } from './resolve.js';
 import type {
   ColorThemeDefinition,
+  ComponentTokens,
   DensityThemeDefinition,
+  ScVar,
+  SemanticTokens,
   ThemeDefinition,
   TokenMap,
 } from './tokens.js';
@@ -32,9 +38,48 @@ export interface StyleTarget {
 
 export interface ThemeSummary {
   id: string;
+  /** Display name (user themes); absent for built-in/app themes (the picker derives a label from id). */
+  name?: string;
   kind: 'color' | 'density';
   mode?: 'light' | 'dark';
   provenance: 'builtin' | 'app' | 'user';
+}
+
+/**
+ * Persistence port for owner-owned color themes (theme-engine.md). Implemented in `@soliscode/settings`
+ * over the connection's WS_* resource CRUD → the server `ThemeRepository`; the engine never imports the
+ * connection. `put` returns the stored id; the (owner, appId) tenancy is enforced server-side.
+ */
+export interface ThemeStore {
+  list(): Promise<ThemeDefinition[]>;
+  put(theme: ThemeDefinition): Promise<string>;
+  delete(id: string): Promise<void>;
+}
+
+/**
+ * A user-owned color theme under edit (theme-engine.md). The editor mutates the seeds (which regenerate
+ * ramps at save/preview) plus optional fine overrides at the semantic + component tiers; `mode` is
+ * fixed at create/copy time (a light theme and a dark theme are separate entries, ADR-0017).
+ */
+export interface ThemeDraft {
+  id: string;
+  name: string;
+  mode: 'light' | 'dark';
+  /** Editable seed colors (e.g. `neutral`, `brand`); each regenerates a `--sc-ref-<seed>-<step>` ramp. */
+  seeds: Record<string, string>;
+  /** Optional tier-2 overrides (`--sc-color-*`, severity, flash). */
+  semantic: SemanticTokens;
+  /** Optional tier-3 overrides (`--sc-grid-*`, `--sc-chart-*`). */
+  component: ComponentTokens;
+}
+
+/** The outcome of validating a draft at save time (theme-engine.md): hard errors block; warnings don't. */
+export interface ThemeValidation {
+  ok: boolean;
+  /** Non-blocking advisories (e.g. a semantic text/background pair below WCAG AA, doc 07 / Q5). */
+  warnings: string[];
+  /** Blocking problems (e.g. a reference cycle) — `saveTheme` rejects when present. */
+  errors: string[];
 }
 
 export interface ThemeEngineOptions {
@@ -42,6 +87,8 @@ export interface ThemeEngineOptions {
   defaultColor?: string;
   defaultDark?: string;
   defaultDensity?: string;
+  /** Persistence for user themes; absent ⇒ authoring methods that persist throw / no-op (e.g. tests). */
+  store?: ThemeStore;
 }
 
 type Axis = 'color' | 'density';
@@ -58,6 +105,10 @@ export class ThemeEngine {
   private densityId: string;
   private merged: TokenMap = {};
   private concrete: TokenMap = {};
+  private readonly store?: ThemeStore;
+  // A live preview overrides the active color theme in recompute/mode until cleared (a switch clears it).
+  private previewColor: ColorThemeDefinition | null = null;
+  private draftCounter = 0;
 
   constructor(opts: ThemeEngineOptions = {}) {
     // Set the active ids first so the single recompute inside registerThemes resolves real state.
@@ -65,6 +116,7 @@ export class ThemeEngine {
     this.darkId = opts.defaultDark ?? DEFAULT_COLOR_DARK;
     this.colorId = this.lightId;
     this.densityId = opts.defaultDensity ?? DEFAULT_DENSITY;
+    this.store = opts.store;
     this.registerThemes(BUILTIN_THEMES);
   }
 
@@ -90,6 +142,7 @@ export class ThemeEngine {
       kind === 'color' ? [...this.colorThemes.values()] : [...this.densityThemes.values()];
     return themes.map((t) => ({
       id: t.id,
+      name: t.name,
       kind: t.kind,
       mode: t.kind === 'color' ? t.mode : undefined,
       provenance: t.provenance ?? 'app',
@@ -97,6 +150,7 @@ export class ThemeEngine {
   }
 
   setColorTheme(id: string): void {
+    this.previewColor = null; // a real selection ends any live preview
     this.colorId = id;
     this.recompute();
     this.applyAll();
@@ -116,7 +170,7 @@ export class ThemeEngine {
 
   /** The active color theme's mode (light/dark) — drives the AntD algorithm + dockview theme class. */
   mode(): 'light' | 'dark' {
-    return this.colorThemes.get(this.colorId)?.mode ?? 'light';
+    return (this.previewColor ?? this.colorThemes.get(this.colorId))?.mode ?? 'light';
   }
 
   /** App-designated default light/dark ids, for OS `prefers-color-scheme` sync (T14). */
@@ -148,7 +202,10 @@ export class ThemeEngine {
 
   private recompute(): void {
     const color =
-      this.colorThemes.get(this.colorId) ?? this.colorThemes.get(this.lightId) ?? THEME_LIGHT;
+      this.previewColor ??
+      this.colorThemes.get(this.colorId) ??
+      this.colorThemes.get(this.lightId) ??
+      THEME_LIGHT;
     const density =
       this.densityThemes.get(this.densityId) ??
       this.densityThemes.get(DEFAULT_DENSITY) ??
@@ -176,5 +233,156 @@ export class ThemeEngine {
     for (const cb of this.listeners) {
       cb(axis);
     }
+  }
+
+  // ── User-theme authoring (color axis; owner-only). Editor UI lives in @soliscode/settings. ────────
+
+  /** Pull the owner's saved themes via the store and register them as `provenance: 'user'`. */
+  async loadUserThemes(): Promise<void> {
+    if (!this.store) {
+      return;
+    }
+    const stored = await this.store.list();
+    // The engine is the client authority on provenance — never trust a stored provenance/owner; every
+    // theme from the user store is, by definition, an owned user theme.
+    const userThemes = stored
+      .filter((t): t is ColorThemeDefinition => t.kind === 'color')
+      .map((t): ColorThemeDefinition => ({ ...t, provenance: 'user' }));
+    this.registerThemes(userThemes);
+  }
+
+  /** Start a new owned draft, optionally seeded from a visible theme; defaults from the active theme. */
+  createTheme(seed?: ThemeDefinition): ThemeDraft {
+    const base =
+      seed?.kind === 'color' ? seed : (this.colorThemes.get(this.colorId) ?? THEME_LIGHT);
+    return this.draftFrom(base, 'My theme');
+  }
+
+  /** Copy any visible theme (built-in/app/user) into a fresh owned, editable draft (preserves mode). */
+  copyTheme(id: string): ThemeDraft {
+    const src = this.colorThemes.get(id) ?? THEME_LIGHT;
+    return this.draftFrom(src, src.name ? `${src.name} copy` : 'My theme');
+  }
+
+  /** Live-preview a draft on `:root` without saving; a {@link setColorTheme} (or save) reverts it. */
+  preview(draft: ThemeDraft): void {
+    this.previewColor = this.draftToDefinition(draft);
+    this.recompute();
+    this.applyAll();
+    this.emit('color');
+  }
+
+  /**
+   * Persist a draft as an owned theme: validate (a reference cycle rejects), register it live, switch
+   * to it, and write it through the store. Returns the stored theme id. Throws without a configured
+   * store. Contrast advisories are surfaced separately by {@link validateDraft} (non-blocking).
+   */
+  async saveTheme(draft: ThemeDraft): Promise<string> {
+    if (!this.store) {
+      throw new Error('no theme store configured');
+    }
+    const validation = this.validateDraft(draft);
+    if (!validation.ok) {
+      throw new Error(`invalid theme: ${validation.errors.join('; ')}`);
+    }
+    const definition = this.draftToDefinition(draft);
+    // Optimistic apply with rollback (the settings pattern): register + switch live, then persist; if
+    // the store rejects, undo so a failed save never leaves an un-persisted theme live + selected.
+    const priorColorId = this.colorId;
+    const wasRegistered = this.colorThemes.has(definition.id);
+    this.previewColor = null;
+    this.registerThemes([definition]);
+    this.setColorTheme(definition.id);
+    try {
+      await this.store.put(definition);
+    } catch (e) {
+      if (!wasRegistered) {
+        this.colorThemes.delete(definition.id);
+      }
+      this.setColorTheme(priorColorId);
+      throw e;
+    }
+    return definition.id;
+  }
+
+  /** Delete an owned theme (built-in/app are read-only); falls back to the default if it was active. */
+  async deleteTheme(id: string): Promise<void> {
+    if (!this.store) {
+      throw new Error('no theme store configured');
+    }
+    if (this.colorThemes.get(id)?.provenance !== 'user') {
+      throw new Error(`not an owned theme: ${id}`);
+    }
+    this.colorThemes.delete(id);
+    if (this.colorId === id || this.previewColor?.id === id) {
+      this.previewColor = null;
+      this.setColorTheme(this.lightId);
+    }
+    await this.store.delete(id);
+  }
+
+  /**
+   * Validate a draft (theme-engine.md / doc 07): a reference cycle is a hard error; semantic
+   * text/background pairs below WCAG 2.1 AA (4.5:1) are warnings (Q5) the editor surfaces but that do
+   * not block a save (built-in themes are AA-verified; user themes are best-effort).
+   */
+  validateDraft(draft: ThemeDraft): ThemeValidation {
+    let concrete: TokenMap;
+    try {
+      concrete = flattenTokens(mergeTokens(this.draftToDefinition(draft), DENSITY_NORMAL));
+    } catch (e) {
+      return { ok: false, warnings: [], errors: [(e as Error).message] };
+    }
+    const warnings: string[] = [];
+    const pairs: ReadonlyArray<readonly [ScVar, ScVar, string]> = [
+      ['--sc-color-text', '--sc-color-bg', 'body text on background'],
+      ['--sc-color-text-muted', '--sc-color-bg', 'muted text on background'],
+      ['--sc-color-text', '--sc-color-surface', 'text on surface'],
+    ];
+    for (const [fg, bg, label] of pairs) {
+      const ratio = contrastRatio(concrete[fg] ?? '#000000', concrete[bg] ?? '#ffffff');
+      if (ratio < 4.5) {
+        warnings.push(`${label}: contrast ${ratio.toFixed(2)}:1 is below WCAG AA (4.5:1)`);
+      }
+    }
+    return { ok: true, warnings, errors: [] };
+  }
+
+  private draftFrom(src: ColorThemeDefinition, fallbackName: string): ThemeDraft {
+    return {
+      id: `user.${String(++this.draftCounter)}.${Math.random().toString(36).slice(2, 8)}`,
+      name: src.name ?? fallbackName,
+      mode: src.mode,
+      seeds: { ...(src.tokens.ref?.seeds ?? {}) },
+      semantic: { ...(src.tokens.semantic ?? {}) },
+      component: { ...(src.tokens.component ?? {}) },
+    };
+  }
+
+  /**
+   * Build a concrete {@link ColorThemeDefinition} from a draft — seeds regenerate full `--sc-ref-*`
+   * ramps (all 11 steps each, so semantic refs like `var(--sc-ref-brand-600)` resolve). The curated
+   * `series` palette is not draft-editable yet (a later slice); the built-in base's series survives the
+   * merge, so `--sc-ref-series-*` still resolve.
+   */
+  private draftToDefinition(draft: ThemeDraft): ColorThemeDefinition {
+    const ramps: Record<ScVar, string> = {};
+    for (const [seedName, hex] of Object.entries(draft.seeds)) {
+      for (const [step, value] of Object.entries(generateRamp(hex))) {
+        ramps[`--sc-ref-${seedName}-${step}` as ScVar] = value;
+      }
+    }
+    return {
+      id: draft.id,
+      name: draft.name,
+      kind: 'color',
+      mode: draft.mode,
+      provenance: 'user',
+      tokens: {
+        ref: { seeds: { ...draft.seeds }, ramps },
+        semantic: { ...draft.semantic },
+        component: { ...draft.component },
+      },
+    };
   }
 }

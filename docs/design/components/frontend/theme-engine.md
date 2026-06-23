@@ -104,11 +104,14 @@ semantic mappings (light: `--sc-color-bg: var(--sc-ref-neutral-50)`; dark:
 who wants both makes (or copies) a theme of each mode.
 
 **Seed → ramp generation.** `generateRamp` expands a seed into a tonal ramp in a perceptual color
-space (**OKLCH**, or HCT via Material Color Utilities) with contrast-aware step spacing
-(libraries: `culori`/`chroma.js`, all OSI). Generation runs at **author/save time** in the editor
-and at build time for built-ins, emitting concrete values — so there is **no runtime `oklch()`
-dependency** and built-in themes may hand-tune any generated step. The categorical data-viz palette
-(`--sc-ref-series-*`) is curated, not generated.
+space (**OKLCH**) with contrast-aware step spacing. **Implemented in-house** (`oklch.ts`: a small
+OKLCH↔sRGB converter with chroma-reduction gamut mapping) rather than via `culori`/`chroma.js` —
+those were named only as example libraries (M6.31): the decision is "generate concrete values at
+author/save time", which the in-house converter satisfies while avoiding a new npm dependency (the
+pnpm `minimumReleaseAge` supply-chain gate + a license-check entry). Generation runs at **author/save
+time** in the editor and at build time for built-ins, emitting concrete values — so there is **no
+runtime `oklch()` dependency** and built-in themes may hand-tune any generated step. The categorical
+data-viz palette (`--sc-ref-series-*`) is curated, not generated.
 
 **Two axes, independently switchable.** The engine holds `(colorId, densityId)` in the
 application-state Zustand store; the resolved color map is
