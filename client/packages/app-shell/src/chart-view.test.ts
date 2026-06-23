@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildChartSubscribeSpec, mountChartView } from './chart-view.js';
 import type { ViewModel } from './interpreter.js';
+import { createPanelSelection } from './panel-selection.js';
 
 // ECharts can't paint under jsdom (no canvas context), so stub the React root: SolisChart is never
 // committed, its mount effect never runs echarts.init, and we assert the wiring around it instead.
@@ -112,7 +113,11 @@ function chartView(overrides: Partial<ViewModel> = {}): ViewModel {
 }
 
 const theme = { tokens: () => ({}), onChange: () => () => undefined };
-const host = { initialViewState: undefined, setViewState: vi.fn() };
+const host = {
+  initialViewState: undefined,
+  setViewState: vi.fn(),
+  selection: createPanelSelection(),
+};
 const visibility = { visible: true, onChange: () => () => undefined };
 
 function delta(partial: Partial<DecodedDelta>): DecodedDelta {

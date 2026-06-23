@@ -96,6 +96,13 @@ export interface SolisGridOptions {
   onCellEdit?: (rowKey: string, columnId: string, value: string) => void;
   /** Invoked with a row's key when its row is clicked (e.g. the notification panel's row actions). */
   onRowActivate?: (key: string) => void;
+  /**
+   * Invoked when the **user** changes the row selection (click or Space), with the row acted on and its
+   * loaded row. The panel-linking emit path (ADR-0016) reports this as user-initiated context. A
+   * link-origin selection applied via {@link SolisGrid.applyLinkSelection} deliberately does NOT fire
+   * this — a reaction-applied selection must never re-broadcast (loop safety).
+   */
+  onSelectionChange?: (rowKey: string, row: PanelRow | undefined) => void;
   /** Whether header clicks sort. Default true; false for a source with a fixed order (no indicators). */
   sortable?: boolean;
   /**
@@ -450,6 +457,7 @@ export class SolisGrid {
   private readonly onColumnPinChange?: (id: string, pin: 'left' | 'right' | null) => void;
   private readonly onCellEdit?: (rowKey: string, columnId: string, value: string) => void;
   private readonly onRowActivate?: (key: string) => void;
+  private readonly onSelectionChange?: (rowKey: string, row: PanelRow | undefined) => void;
   private readonly sortable: boolean;
   private readonly hierarchical: boolean;
   private readonly onToggleExpand?: (rowKey: string, expand: boolean) => void;
@@ -558,6 +566,7 @@ export class SolisGrid {
     this.columnMenu = options.columnMenu ?? [];
     this.onCellEdit = options.onCellEdit;
     this.onRowActivate = options.onRowActivate;
+    this.onSelectionChange = options.onSelectionChange;
     this.sortable = options.sortable ?? true;
     this.hierarchical = options.hierarchical ?? false;
     this.onToggleExpand = options.onToggleExpand;
@@ -647,6 +656,7 @@ export class SolisGrid {
           } else {
             this.selectSingle(rowKey);
           }
+          this.emitUserSelection(rowKey);
         }
         root.focus();
       });
@@ -1187,7 +1197,38 @@ export class SolisGrid {
     } else {
       this.selectSingle(rowKey); // Space selects just this row
     }
+    this.emitUserSelection(rowKey);
     return true;
+  }
+
+  /** Report a user-initiated selection to the host (panel-linking emit path, ADR-0016). */
+  private emitUserSelection(rowKey: string): void {
+    if (!this.onSelectionChange) {
+      return;
+    }
+    this.onSelectionChange(
+      rowKey,
+      this.store.rows().find((r) => r.key === rowKey)
+    );
+  }
+
+  /**
+   * Apply a **link-origin** selection (ADR-0016 consume): select the row and scroll it into view,
+   * WITHOUT firing {@link SolisGridOptions.onSelectionChange} — a reaction-applied selection must
+   * never re-broadcast (loop safety, panel-linking.md T11). Scrolls to the row when it is in the
+   * loaded window (selection is viewport-scoped, tables.md T20).
+   */
+  applyLinkSelection(rowKey: string): void {
+    if (this.selectionMode !== 'none') {
+      this.selected.clear();
+      this.selected.add(rowKey);
+      this.selectionAnchor = rowKey;
+      this.applySelection();
+    }
+    const row = this.store.rows().find((r) => r.key === rowKey);
+    if (row) {
+      this.scrollRowIndexIntoView(row.index);
+    }
   }
 
   private selectSingle(rowKey: string): void {

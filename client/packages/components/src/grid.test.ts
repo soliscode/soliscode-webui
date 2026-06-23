@@ -68,7 +68,9 @@ describe('SolisGrid density', () => {
     onChange: () => () => undefined,
   });
   const rowHeights = (container: HTMLElement): string[] =>
-    [...container.querySelectorAll<HTMLElement>('.sc-grid-body .sc-row')].map((el) => el.style.height);
+    [...container.querySelectorAll<HTMLElement>('.sc-grid-body .sc-row')].map(
+      (el) => el.style.height
+    );
 
   it('sizes the spacer AND the row elements from --sc-row-height, re-reading on refreshDensity', () => {
     document.documentElement.style.setProperty('--sc-row-height', '40px');
@@ -119,6 +121,66 @@ describe('SolisGrid density', () => {
   });
 });
 
+describe('SolisGrid selection (panel linking, ADR-0016)', () => {
+  const ROWS: PanelRow[] = [
+    { index: 0, key: 'r0', fields: { a: 'AAPL' } },
+    { index: 1, key: 'r1', fields: { a: 'MSFT' } },
+  ];
+  const rowSource = (): GridRowSource => ({
+    rows: () => ROWS,
+    total: () => ROWS.length,
+    onChange: () => () => undefined,
+  });
+  const isSelected = (container: HTMLElement, key: string): boolean =>
+    container.querySelector(`.sc-row[data-key="${key}"]`)?.classList.contains('sc-selected') ??
+    false;
+
+  it('reports a user row selection via onSelectionChange and marks the row selected', () => {
+    const onSelectionChange = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, rowSource(), {
+      columns: [{ id: 'a', title: 'A' }],
+      selectionMode: 'multiple',
+      keyboardNavigation: true,
+      onSelectionChange,
+    });
+
+    const cell = container.querySelector<HTMLElement>(
+      '.sc-row[data-key="r0"] .sc-cell[data-col="a"]'
+    );
+    cell?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+
+    expect(onSelectionChange).toHaveBeenCalledTimes(1);
+    expect(onSelectionChange).toHaveBeenCalledWith('r0', expect.objectContaining({ key: 'r0' }));
+    expect(isSelected(container, 'r0')).toBe(true);
+
+    grid.destroy();
+    container.remove();
+  });
+
+  it('applyLinkSelection selects the row WITHOUT firing onSelectionChange (loop safety)', () => {
+    const onSelectionChange = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, rowSource(), {
+      columns: [{ id: 'a', title: 'A' }],
+      selectionMode: 'multiple',
+      keyboardNavigation: true,
+      onSelectionChange,
+    });
+
+    grid.applyLinkSelection('r1');
+
+    expect(isSelected(container, 'r1')).toBe(true);
+    // A reaction-applied (link-origin) selection must never re-broadcast.
+    expect(onSelectionChange).not.toHaveBeenCalled();
+
+    grid.destroy();
+    container.remove();
+  });
+});
+
 describe('SolisGrid header', () => {
   it('renders a flat single-row header when no groups are given', () => {
     const container = document.createElement('div');
@@ -130,7 +192,9 @@ describe('SolisGrid header', () => {
     });
     const header = container.querySelector('.sc-grid-header');
     expect(header?.classList.contains('sc-grid-header-grouped')).toBe(false);
-    expect([...container.querySelectorAll('.sc-grid-header .sc-cell')].map((c) => c.textContent)).toEqual(['A', 'B']);
+    expect(
+      [...container.querySelectorAll('.sc-grid-header .sc-cell')].map((c) => c.textContent)
+    ).toEqual(['A', 'B']);
     grid.destroy();
   });
 
@@ -195,7 +259,9 @@ describe('SolisGrid header', () => {
     expect(leaf).not.toBeNull();
     expect(leaf?.classList.contains('sc-group-cell')).toBe(false);
     // Only the real group is rendered as a group label.
-    expect([...container.querySelectorAll('.sc-group-cell')].map((c) => c.textContent)).toEqual(['Quote']);
+    expect([...container.querySelectorAll('.sc-group-cell')].map((c) => c.textContent)).toEqual([
+      'Quote',
+    ]);
     grid.destroy();
   });
 });
@@ -203,7 +269,9 @@ describe('SolisGrid header', () => {
 describe('SolisGrid column resize', () => {
   it('adds resize handles only when onColumnResize is provided', () => {
     const container = document.createElement('div');
-    const noResize = new SolisGrid(container, emptySource(), { columns: [{ id: 'a', title: 'A' }] });
+    const noResize = new SolisGrid(container, emptySource(), {
+      columns: [{ id: 'a', title: 'A' }],
+    });
     expect(container.querySelector('.sc-resize-handle')).toBeNull();
     noResize.destroy();
 
@@ -328,7 +396,8 @@ describe('SolisGrid column reorder', () => {
   }
 
   function drag(container: HTMLElement, fromId: string, toCell: HTMLElement | null): void {
-    container.querySelector<HTMLElement>(`[data-col="${fromId}"]`)
+    container
+      .querySelector<HTMLElement>(`[data-col="${fromId}"]`)
       ?.dispatchEvent(new MouseEvent('mousedown', { clientX: 10, bubbles: true }));
     document.dispatchEvent(new MouseEvent('mousemove', { clientX: 40 })); // real drag (>4px)
     toCell?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
@@ -417,10 +486,12 @@ describe('SolisGrid column reorder', () => {
       onColumnReorder: (dragged, target, position) => moves.push({ dragged, target, position }),
     });
     // Start a header drag on 'a', release over a BODY cell of column 'c'.
-    container.querySelector<HTMLElement>('.sc-grid-header [data-col="a"]')
+    container
+      .querySelector<HTMLElement>('.sc-grid-header [data-col="a"]')
       ?.dispatchEvent(new MouseEvent('mousedown', { clientX: 10, bubbles: true }));
     document.dispatchEvent(new MouseEvent('mousemove', { clientX: 40 }));
-    container.querySelector<HTMLElement>('.sc-row [data-col="c"]')
+    container
+      .querySelector<HTMLElement>('.sc-row [data-col="c"]')
       ?.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
     expect(moves).toEqual([]); // a body cell is not a reorder drop target
     grid.destroy();
@@ -468,7 +539,8 @@ describe('SolisGrid column reorder', () => {
         { id: 'c', title: 'C', hidden: false },
       ]
     );
-    container.querySelector<HTMLElement>('.sc-grid-header')
+    container
+      .querySelector<HTMLElement>('.sc-grid-header')
       ?.dispatchEvent(new MouseEvent('contextmenu', { clientX: 5, clientY: 5, bubbles: true }));
     const items = [...document.querySelectorAll('.sc-col-menu-item')].map((i) => i.textContent);
     expect(items).toEqual(['☑ A', '☐ B', '☑ C']); // B now shows as hidden in the chooser
@@ -485,11 +557,9 @@ describe('SolisGrid column reorder', () => {
       { id: 'a', title: 'A' },
       { id: 'b', title: 'B' },
     ]);
-    expect([...container.querySelectorAll('.sc-grid-header .sc-cell')].map((c) => c.textContent)).toEqual([
-      'C',
-      'A',
-      'B',
-    ]);
+    expect(
+      [...container.querySelectorAll('.sc-grid-header .sc-cell')].map((c) => c.textContent)
+    ).toEqual(['C', 'A', 'B']);
     grid.destroy();
   });
 });
@@ -502,7 +572,8 @@ describe('SolisGrid column chooser (hide/show)', () => {
   }
 
   function openMenu(container: HTMLElement): void {
-    container.querySelector<HTMLElement>('.sc-grid-header')
+    container
+      .querySelector<HTMLElement>('.sc-grid-header')
       ?.dispatchEvent(new MouseEvent('contextmenu', { clientX: 5, clientY: 5, bubbles: true }));
   }
 
@@ -524,9 +595,9 @@ describe('SolisGrid column chooser (hide/show)', () => {
     const itemB = [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item')].find(
       (i) => i.dataset['col'] === 'b'
     );
-    itemB?.querySelector<HTMLElement>('.sc-col-menu-label')?.dispatchEvent(
-      new MouseEvent('click', { bubbles: true })
-    );
+    itemB
+      ?.querySelector<HTMLElement>('.sc-col-menu-label')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(changes).toEqual([{ id: 'b', visible: false }]); // visible column → hide
     expect(document.querySelector('.sc-col-menu')).toBeNull(); // menu closes on select
     grid.destroy();
@@ -548,9 +619,9 @@ describe('SolisGrid column chooser (hide/show)', () => {
     const itemB = [...document.querySelectorAll<HTMLElement>('.sc-col-menu-item')].find(
       (i) => i.dataset['col'] === 'b'
     );
-    itemB?.querySelector<HTMLElement>('.sc-col-menu-label')?.dispatchEvent(
-      new MouseEvent('click', { bubbles: true })
-    );
+    itemB
+      ?.querySelector<HTMLElement>('.sc-col-menu-label')
+      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
     expect(changes).toEqual([{ id: 'b', visible: true }]); // hidden column → show
     grid.destroy();
     container.remove();
@@ -606,7 +677,10 @@ describe('SolisGrid column chooser (hide/show)', () => {
     container.remove();
   });
 
-  function pinGrid(container: HTMLElement, onPin: (id: string, pin: 'left' | 'right' | null) => void) {
+  function pinGrid(
+    container: HTMLElement,
+    onPin: (id: string, pin: 'left' | 'right' | null) => void
+  ) {
     return new SolisGrid(container, emptySource(), {
       columns: [
         { id: 'a', title: 'A', pinned: 'left' },
@@ -823,7 +897,9 @@ describe('SolisGrid inline editing', () => {
   it('commits on Enter (once); the trailing blur does not double-fire', () => {
     const container = attached();
     const edits: Array<[string, string, string]> = [];
-    const grid = editableGrid(container, controllable(row()).source, (k, c, v) => edits.push([k, c, v]));
+    const grid = editableGrid(container, controllable(row()).source, (k, c, v) =>
+      edits.push([k, c, v])
+    );
     dblclick(container, 'A', 'qty');
     const input = editor(container);
     if (input) {
@@ -849,7 +925,9 @@ describe('SolisGrid inline editing', () => {
     }
     expect(edits).toEqual([]);
     expect(editor(container)).toBeNull();
-    expect(container.querySelector('.sc-row[data-key="A"] [data-col="qty"]')?.textContent).toBe('10');
+    expect(container.querySelector('.sc-row[data-key="A"] [data-col="qty"]')?.textContent).toBe(
+      '10'
+    );
     grid.destroy();
     container.remove();
   });
@@ -857,7 +935,9 @@ describe('SolisGrid inline editing', () => {
   it('commits on blur', () => {
     const container = attached();
     const edits: Array<[string, string, string]> = [];
-    const grid = editableGrid(container, controllable(row()).source, (k, c, v) => edits.push([k, c, v]));
+    const grid = editableGrid(container, controllable(row()).source, (k, c, v) =>
+      edits.push([k, c, v])
+    );
     dblclick(container, 'A', 'qty');
     const input = editor(container);
     if (input) {
@@ -951,7 +1031,9 @@ describe('SolisGrid inline editing', () => {
     ctl.setRows([{ key: 'A', index: 0, fields: { symbol: 'A', qty: '11' } }]); // DELTA: qty changes
     expect(editor(container)).toBeNull(); // editor cancelled
     expect(edits).toEqual([]); // the input's removal blur must NOT have committed
-    expect(container.querySelector('.sc-row[data-key="A"] [data-col="qty"]')?.textContent).toBe('11');
+    expect(container.querySelector('.sc-row[data-key="A"] [data-col="qty"]')?.textContent).toBe(
+      '11'
+    );
     grid.destroy();
     container.remove();
   });
@@ -1102,8 +1184,9 @@ describe('SolisGrid tree (hierarchy)', () => {
       hierarchical: true,
       onRowActivate: (key) => activated.push(key),
     });
-    c2.querySelector<HTMLElement>('.sc-row[data-key="a"] .sc-caret-toggle')
-      ?.dispatchEvent(new MouseEvent('click', { bubbles: true }));
+    c2.querySelector<HTMLElement>('.sc-row[data-key="a"] .sc-caret-toggle')?.dispatchEvent(
+      new MouseEvent('click', { bubbles: true })
+    );
     expect(activated).toEqual([]); // the caret is consumed; the row is not activated
     g2.destroy();
     c2.remove();
@@ -1247,7 +1330,10 @@ describe('SolisGrid filter row', () => {
     new SolisGrid(a, emptySrc(), { columns: [{ id: 'x', title: 'X', filterKind: 'text' }] }); // no handler
     expect(a.querySelector('.sc-filter-row')).toBeNull();
     const b = document.createElement('div');
-    new SolisGrid(b, emptySrc(), { columns: [{ id: 'x', title: 'X' }], onFilterChange: () => undefined });
+    new SolisGrid(b, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      onFilterChange: () => undefined,
+    });
     expect(b.querySelector('.sc-filter-row')).toBeNull();
   });
 
@@ -1377,10 +1463,17 @@ describe('SolisGrid search box', () => {
 
   it('renders a search box only when searchable + a handler are set', () => {
     const a = document.createElement('div');
-    new SolisGrid(a, emptySrc(), { columns: [{ id: 'x', title: 'X' }], searchable: true, onSearchChange: () => undefined });
+    new SolisGrid(a, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      searchable: true,
+      onSearchChange: () => undefined,
+    });
     expect(a.querySelector('.sc-search-input')).not.toBeNull();
     const b = document.createElement('div');
-    new SolisGrid(b, emptySrc(), { columns: [{ id: 'x', title: 'X' }], onSearchChange: () => undefined }); // not searchable
+    new SolisGrid(b, emptySrc(), {
+      columns: [{ id: 'x', title: 'X' }],
+      onSearchChange: () => undefined,
+    }); // not searchable
     expect(b.querySelector('.sc-search-input')).toBeNull();
     const c = document.createElement('div');
     new SolisGrid(c, emptySrc(), { columns: [{ id: 'x', title: 'X' }], searchable: true }); // no handler
@@ -1545,7 +1638,9 @@ describe('SolisGrid quick search (loaded rows)', () => {
     type(container, 'zzz');
     expect(container.querySelectorAll('.sc-qs-match')).toHaveLength(0);
     expect(count(container)).toBe('No matches in loaded rows');
-    const next = container.querySelector<HTMLButtonElement>('.sc-quick-btn[aria-label="Next match"]');
+    const next = container.querySelector<HTMLButtonElement>(
+      '.sc-quick-btn[aria-label="Next match"]'
+    );
     expect(next?.disabled).toBe(true);
     grid.destroy();
     container.remove();
@@ -1648,7 +1743,9 @@ describe('SolisGrid keyboard navigation (T23)', () => {
     expect(r?.getAttribute('tabindex')).toBe('0');
     expect(r?.getAttribute('aria-rowcount')).toBe('3');
     expect(r?.getAttribute('aria-colcount')).toBe('2');
-    expect(container.querySelector('.sc-row[data-key="A"]')?.getAttribute('aria-rowindex')).toBe('1');
+    expect(container.querySelector('.sc-row[data-key="A"]')?.getAttribute('aria-rowindex')).toBe(
+      '1'
+    );
     const cellA = container.querySelector<HTMLElement>('.sc-row[data-key="A"] [data-col="symbol"]');
     expect(cellA?.getAttribute('aria-colindex')).toBe('1');
     expect(cellA?.id).toBeTruthy();
@@ -1659,12 +1756,18 @@ describe('SolisGrid keyboard navigation (T23)', () => {
   it('Arrow keys initialize then move the focused cell (one at a time) + aria-activedescendant tracks it', () => {
     const { container, grid } = mount();
     key(container, 'ArrowDown'); // initialize → row A / symbol
-    expect(container.querySelector('.sc-row[data-key="A"] [data-col="symbol"].sc-focus')).not.toBeNull();
+    expect(
+      container.querySelector('.sc-row[data-key="A"] [data-col="symbol"].sc-focus')
+    ).not.toBeNull();
     expect(root(container)?.getAttribute('aria-activedescendant')).toBe(focused(container));
     key(container, 'ArrowDown'); // → row B
-    expect(container.querySelector('.sc-row[data-key="B"] [data-col="symbol"].sc-focus')).not.toBeNull();
+    expect(
+      container.querySelector('.sc-row[data-key="B"] [data-col="symbol"].sc-focus')
+    ).not.toBeNull();
     key(container, 'ArrowRight'); // → column name
-    expect(container.querySelector('.sc-row[data-key="B"] [data-col="name"].sc-focus')).not.toBeNull();
+    expect(
+      container.querySelector('.sc-row[data-key="B"] [data-col="name"].sc-focus')
+    ).not.toBeNull();
     expect(container.querySelectorAll('.sc-cell.sc-focus')).toHaveLength(1);
     grid.destroy();
     container.remove();
@@ -1702,7 +1805,9 @@ describe('SolisGrid keyboard navigation (T23)', () => {
     container
       .querySelector('.sc-row[data-key="C"] [data-col="name"]')
       ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
-    expect(container.querySelector('.sc-row[data-key="C"] [data-col="name"].sc-focus')).not.toBeNull();
+    expect(
+      container.querySelector('.sc-row[data-key="C"] [data-col="name"].sc-focus')
+    ).not.toBeNull();
     grid.destroy();
     container.remove();
   });
@@ -1792,7 +1897,9 @@ describe('SolisGrid selection + clipboard (T20)', () => {
     const { container, grid } = mount();
     md(container, 'A');
     expect(selected(container)).toEqual(['A']);
-    expect(container.querySelector('.sc-row[data-key="A"]')?.getAttribute('aria-selected')).toBe('true');
+    expect(container.querySelector('.sc-row[data-key="A"]')?.getAttribute('aria-selected')).toBe(
+      'true'
+    );
     md(container, 'C');
     expect(selected(container)).toEqual(['C']);
     grid.destroy();

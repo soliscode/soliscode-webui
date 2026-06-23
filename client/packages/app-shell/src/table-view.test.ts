@@ -10,6 +10,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { mountTableView } from './table-view.js';
 import type { ViewModel } from './interpreter.js';
+import type { PanelHost } from './panel-host.js';
+import { createPanelSelection } from './panel-selection.js';
 
 // A controllable subscription channel: captures the onSubscribed/onReject callbacks so a test can drive
 // the stream, and records every updateFilter payload so we can assert the wire effect of a reject revert.
@@ -183,5 +185,40 @@ describe('mountTableView filter/search', () => {
     vi.advanceTimersByTime(20); // let the store's rAF/keep-alive flush run the swap
     expect(strip?.style.display).toBe('none'); // recovered → indicator cleared
     dispose();
+  });
+});
+
+describe('mountTableView panel linking (ADR-0016)', () => {
+  let container: HTMLElement;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    container.remove();
+  });
+
+  it('registers the host selection consume listener at mount and unsubscribes on dispose', () => {
+    const h = makeHarness();
+    const selection = createPanelSelection();
+    const unsub = vi.fn();
+    const onApply = vi.spyOn(selection, 'onApply').mockReturnValue(unsub);
+    const host: PanelHost = { initialViewState: undefined, setViewState: vi.fn(), selection };
+
+    const dispose = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler(),
+      host
+    );
+
+    // The consume direction (link selection → grid.applyLinkSelection) is wired once at mount…
+    expect(onApply).toHaveBeenCalledTimes(1);
+    dispose();
+    // …and torn down on dispose so a late link selection can't reach a destroyed grid.
+    expect(unsub).toHaveBeenCalledTimes(1);
   });
 });
