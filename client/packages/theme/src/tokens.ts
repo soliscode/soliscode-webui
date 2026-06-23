@@ -16,6 +16,9 @@ export type ScVar = `--sc-${string}`;
 /** Provenance + identity shared by color and density theme definitions (doc 07 "themes"). */
 export interface ThemeBase {
   id: string;
+  /** Human-readable display name; user themes carry the author's name (the picker shows it, falling
+   * back to an id-derived label when absent, as built-in/app themes do). */
+  name?: string;
   /** Where the theme came from; built-in/app are read-only, user themes are owner-editable (M6.31). */
   provenance?: 'builtin' | 'app' | 'user';
   /** User themes are keyed by (owner, appId) so one app's themes don't leak into another (M6.31). */

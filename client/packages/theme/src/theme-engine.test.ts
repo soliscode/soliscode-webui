@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 
-import { ThemeEngine, type StyleTarget } from './theme-engine.js';
+import type { ThemeDefinition } from './tokens.js';
+import { ThemeEngine, type StyleTarget, type ThemeStore } from './theme-engine.js';
 
 /** A :root sink that records the last value written for each property. */
 function recordingTarget(): StyleTarget & { props: Record<string, string> } {
@@ -101,5 +102,135 @@ describe('ThemeEngine', () => {
     expect(engine.mode()).toBe('light');
     engine.setColorTheme('theme.dark');
     expect(engine.mode()).toBe('dark');
+  });
+});
+
+/** An in-memory ThemeStore capturing put/delete and replaying list (the @soliscode/settings port). */
+function fakeStore(): ThemeStore & { saved: ThemeDefinition[]; deleted: string[] } {
+  const saved: ThemeDefinition[] = [];
+  const deleted: string[] = [];
+  return {
+    saved,
+    deleted,
+    list: () => Promise.resolve([...saved]),
+    put: (theme) => {
+      saved.push(theme);
+      return Promise.resolve(theme.id);
+    },
+    delete: (id) => {
+      deleted.push(id);
+      return Promise.resolve();
+    },
+  };
+}
+
+describe('ThemeEngine user-theme authoring', () => {
+  it('createTheme returns a draft seeded from the active theme (mode preserved)', () => {
+    const engine = new ThemeEngine();
+    engine.setColorTheme('theme.dark');
+    const draft = engine.createTheme();
+    expect(draft.mode).toBe('dark');
+    expect(Object.keys(draft.seeds)).toContain('brand');
+    expect(draft.id).toMatch(/^user\./);
+  });
+
+  it('copyTheme produces a fresh owned draft preserving the source mode', () => {
+    const engine = new ThemeEngine();
+    const draft = engine.copyTheme('theme.dark');
+    expect(draft.mode).toBe('dark');
+    expect(draft.id).not.toBe('theme.dark');
+  });
+
+  it('preview swaps :root live (mode + tokens) without registering or persisting', () => {
+    const engine = new ThemeEngine();
+    const target = recordingTarget();
+    engine.applyTo(target);
+    const draft = engine.copyTheme('theme.dark');
+    draft.seeds['brand'] = '#ff0000';
+    engine.preview(draft);
+
+    expect(engine.mode()).toBe('dark'); // preview overrides the active mode
+    expect(target.props['--sc-ref-brand-500']).toMatch(/^#[0-9a-f]{6}$/); // regenerated ramp written
+    expect(engine.list('color').some((t) => t.id === draft.id)).toBe(false); // not registered
+    // A real selection reverts the preview.
+    engine.setColorTheme('theme.light');
+    expect(engine.mode()).toBe('light');
+  });
+
+  it('saveTheme persists via the store, registers it as a user theme, and switches to it', async () => {
+    const store = fakeStore();
+    const engine = new ThemeEngine({ store });
+    const draft = engine.createTheme();
+    draft.name = 'Sunset';
+
+    const id = await engine.saveTheme(draft);
+    expect(store.saved.map((t) => t.id)).toEqual([id]);
+    expect(engine.current().color).toBe(id);
+    const summary = engine.list('color').find((t) => t.id === id);
+    expect(summary?.provenance).toBe('user');
+    expect(summary?.name).toBe('Sunset');
+  });
+
+  it('saveTheme throws without a configured store', async () => {
+    const engine = new ThemeEngine();
+    await expect(engine.saveTheme(engine.createTheme())).rejects.toThrow(/no theme store/);
+  });
+
+  it('saveTheme rolls back (unregisters + restores the prior selection) when the store rejects', async () => {
+    const store = fakeStore();
+    store.put = () => Promise.reject(new Error('network down'));
+    const engine = new ThemeEngine({ store });
+    const draft = engine.createTheme();
+
+    await expect(engine.saveTheme(draft)).rejects.toThrow('network down');
+    // The optimistic apply was undone: not registered, and the prior selection restored.
+    expect(engine.list('color').some((t) => t.id === draft.id)).toBe(false);
+    expect(engine.current().color).toBe('theme.light');
+  });
+
+  it('deleteTheme removes an owned theme via the store but refuses built-in/app themes', async () => {
+    const store = fakeStore();
+    const engine = new ThemeEngine({ store });
+    const id = await engine.saveTheme(engine.createTheme());
+
+    await expect(engine.deleteTheme('theme.dark')).rejects.toThrow(/not an owned theme/);
+
+    await engine.deleteTheme(id);
+    expect(store.deleted).toEqual([id]);
+    expect(engine.list('color').some((t) => t.id === id)).toBe(false);
+    expect(engine.current().color).toBe('theme.light'); // fell back to the default
+  });
+
+  it('loadUserThemes registers stored themes as provenance user (never trusting the document)', async () => {
+    const store = fakeStore();
+    store.saved.push({
+      id: 'mine',
+      name: 'Mine',
+      kind: 'color',
+      mode: 'light',
+      // A forged provenance in the document must be ignored — the store is the user tenancy.
+      provenance: 'builtin',
+      tokens: { ref: { seeds: { brand: '#3b82f6' } } },
+    });
+    const engine = new ThemeEngine({ store });
+    await engine.loadUserThemes();
+    expect(engine.list('color').find((t) => t.id === 'mine')?.provenance).toBe('user');
+  });
+
+  it('validateDraft flags a low-contrast pair as a non-blocking warning', () => {
+    const engine = new ThemeEngine();
+    const draft = engine.copyTheme('theme.light');
+    // Force near-white text on the (light) background — well below AA.
+    draft.semantic['--sc-color-text'] = '#f2f2f2';
+    const result = engine.validateDraft(draft);
+    expect(result.ok).toBe(true); // contrast is a warning, not an error
+    expect(result.errors).toEqual([]);
+    expect(result.warnings.some((w) => w.includes('body text'))).toBe(true);
+  });
+
+  it('validateDraft passes a normal copied theme with no warnings or errors', () => {
+    const engine = new ThemeEngine();
+    const result = engine.validateDraft(engine.copyTheme('theme.dark'));
+    expect(result).toEqual({ ok: true, warnings: [], errors: [] });
   });
 });
