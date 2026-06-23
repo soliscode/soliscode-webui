@@ -169,6 +169,26 @@ describe('LinkBusCore', () => {
     expect(win.messages).toHaveLength(0); // both P1 and P2 are gone
   });
 
+  it('reports each channel member count on join + leave (the client.link.members gauge)', () => {
+    const members: [string, number][] = [];
+    const bus = new LinkBusCore<FakePort>((channel, count) => members.push([channel, count]));
+    const a = new FakePort();
+    const b = new FakePort();
+
+    bus.join('A', 'red', a);
+    bus.join('B', 'red', b);
+    bus.join('B', 'blue', b); // switch: leaves red (→1) then joins blue (→1)
+    bus.leave('A'); // red → 0
+
+    expect(members).toEqual([
+      ['red', 1],
+      ['red', 2],
+      ['red', 1],
+      ['blue', 1],
+      ['red', 0],
+    ]);
+  });
+
   // Loop-suppression backstop: even if a reaction *did* re-emit (it never does in the real system —
   // reactions are link-origin and don't broadcast), the bus must converge via de-dupe + origin
   // exclusion. We model the worst case: each panel re-broadcasts (optionally normalizing) every

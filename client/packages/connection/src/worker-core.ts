@@ -208,9 +208,6 @@ export function runConnectionWorker(
   const oidc = options.oidc;
   const allowedWsOrigins = options.allowedWsOrigins ?? [];
   const ports = new Set<MessagePort>();
-  // Panel-linking context bus (ADR-0016): client-only, independent of the WebSocket — it fans out over
-  // the same `ports` set and adds no SWP frame. Handled before the connection gate in handleRequest.
-  const linkBus = new LinkBusCore<MessagePort>();
   const subPorts = new Map<number, MessagePort>();
   // Worker-assigned wire correlation → the requesting window + its own correlation. A worker-side
   // id avoids cross-window collisions (two windows could generate the same client correlation).
@@ -310,6 +307,15 @@ export function runConnectionWorker(
       ring.push(item);
     }
   };
+
+  // Panel-linking context bus (ADR-0016): client-only, independent of the WebSocket — it fans out over
+  // the same `ports` set and adds no SWP frame (handled before the connection gate in handleRequest). It
+  // reports each channel's member count as the `client.link.members` gauge through the metric ring.
+  const linkBus = new LinkBusCore<MessagePort>((channel, count) => {
+    pushBounded(metricRing, [
+      { name: 'client.link.members', value: count, tsMicros: Date.now() * 1000, tags: { channel } },
+    ]);
+  });
 
   const flushTelemetry = (): void => {
     if (!ready || !socket || socket.readyState !== WebSocket.OPEN) {
