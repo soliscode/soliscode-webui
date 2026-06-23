@@ -23,7 +23,7 @@ const MENU_BAR_STYLE = {
   gap: '16px',
   alignItems: 'center',
   padding: '4px 12px',
-  borderBottom: '1px solid #ccc',
+  borderBottom: '1px solid var(--sc-color-border)',
   font: '13px/1.5 system-ui, sans-serif',
 } as const;
 
@@ -70,7 +70,7 @@ export interface PanelCatalogProps extends ChromeProps {
 
 const CATALOG_STYLE = {
   flex: '0 0 200px',
-  borderRight: '1px solid #ccc',
+  borderRight: '1px solid var(--sc-color-border)',
   overflow: 'auto',
   padding: '8px',
   font: '13px/1.6 system-ui, sans-serif',
@@ -80,7 +80,12 @@ export function PanelCatalog({ panels, onOpenPanel }: PanelCatalogProps): ReactE
   return (
     <aside className="sc-catalog" aria-label="Panel catalog" style={CATALOG_STYLE}>
       <h2
-        style={{ fontSize: '12px', textTransform: 'uppercase', color: '#666', margin: '0 0 8px' }}
+        style={{
+          fontSize: '12px',
+          textTransform: 'uppercase',
+          color: 'var(--sc-color-text-secondary)',
+          margin: '0 0 8px',
+        }}
       >
         Panels
       </h2>

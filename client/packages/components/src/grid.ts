@@ -215,7 +215,11 @@ function isFiniteNumber(text: string): boolean {
  * `>`/`>=`/`<`/`<=` prefixes, an `a..b` range (two clauses), or a bare value (`eq`); a non-numeric value
  * yields no clause (so an in-progress number doesn't round-trip a reject).
  */
-function parseFilterInput(column: string, kind: 'text' | 'number', text: string): GridFilterClause[] {
+function parseFilterInput(
+  column: string,
+  kind: 'text' | 'number',
+  text: string
+): GridFilterClause[] {
   if (kind === 'text') {
     return [{ column, op: 'contains', values: [text] }];
   }
@@ -239,7 +243,15 @@ function parseFilterInput(column: string, kind: 'text' | 'number', text: string)
     return [];
   }
   const op: GridFilterClause['op'] =
-    prefix === '>' ? 'gt' : prefix === '>=' ? 'gte' : prefix === '<' ? 'lt' : prefix === '<=' ? 'lte' : 'eq';
+    prefix === '>'
+      ? 'gt'
+      : prefix === '>='
+        ? 'gte'
+        : prefix === '<'
+          ? 'lt'
+          : prefix === '<='
+            ? 'lte'
+            : 'eq';
   return [{ column, op, values: [value] }];
 }
 
@@ -299,75 +311,81 @@ const STYLE_ID = 'sc-grid-styles';
 
 /** Per-instance id seed so each grid's cell ids (for aria-activedescendant) are unique on the page. */
 let gridInstanceSeq = 0;
+/* All colours are themed via the `--sc-*` tokens the ThemeEngine writes to `:root` (light/dark per
+   theme; ADR-0020). Each `var()` carries the original light-mode literal as a fallback so the grid
+   still renders standalone (no theme registered, e.g. the dev-harness grid page). Genuine drop-shadows
+   stay literal black — shadows read the same in both modes; translucent state overlays (row selection)
+   stay rgba because they must let the cell's own background show through. */
 const STYLES = `
-.sc-grid{display:flex;flex-direction:column;height:100%;font:var(--sc-font-size, 13px)/1.5 system-ui,sans-serif}
-.sc-grid-header{display:flex;flex:none;min-height:1.5em;border-bottom:1px solid #ccc;font-weight:600;user-select:none}
+.sc-grid{display:flex;flex-direction:column;height:100%;font:var(--sc-font-size, 13px)/1.5 system-ui,sans-serif;background:var(--sc-grid-bg, transparent);color:var(--sc-color-text, inherit)}
+.sc-grid-header{display:flex;flex:none;min-height:1.5em;border-bottom:1px solid var(--sc-color-border, #ccc);font-weight:600;user-select:none}
 .sc-grid-header .sc-cell{cursor:pointer}
-.sc-grid-header-grouped .sc-cell{display:flex;align-items:center;border-right:1px solid #eee}
-.sc-grid-header-grouped .sc-group-cell{justify-content:center;border-bottom:1px solid #ddd}
+.sc-grid-header-grouped .sc-cell{display:flex;align-items:center;border-right:1px solid var(--sc-color-border-subtle, #eee)}
+.sc-grid-header-grouped .sc-group-cell{justify-content:center;border-bottom:1px solid var(--sc-color-border, #ddd)}
 .sc-grid-header .sc-resizable{position:relative}
 .sc-resize-handle{position:absolute;top:0;right:0;width:6px;height:100%;cursor:col-resize;z-index:1}
-.sc-resize-handle:hover{background:rgba(0,0,0,0.12)}
+.sc-resize-handle:hover{background:var(--sc-color-border, rgba(0,0,0,0.12))}
 .sc-grid-header .sc-reorderable{cursor:grab}
-.sc-col-menu{position:fixed;background:#fff;border:1px solid #ccc;box-shadow:0 2px 8px rgba(0,0,0,0.2);z-index:10;padding:4px 0;font:13px/1.5 system-ui,sans-serif}
+.sc-col-menu{position:fixed;background:var(--sc-color-bg-elevated, #fff);color:var(--sc-color-text, inherit);border:1px solid var(--sc-color-border, #ccc);box-shadow:0 2px 8px rgba(0,0,0,0.2);z-index:10;padding:4px 0;font:13px/1.5 system-ui,sans-serif}
 .sc-col-menu-item{display:flex;align-items:center;justify-content:space-between;gap:14px;padding:4px 14px;white-space:nowrap;user-select:none}
-.sc-col-menu-item:hover{background:#f4f4f4}
+.sc-col-menu-item:hover{background:var(--sc-color-selected, #f4f4f4)}
 .sc-col-menu-label{cursor:default}
 .sc-col-menu-clickable{cursor:pointer}
 .sc-col-menu-clickable:hover{text-decoration:underline}
-.sc-col-menu-item-disabled{color:#aaa;cursor:default}
+.sc-col-menu-item-disabled{color:var(--sc-color-text-disabled, #aaa);cursor:default}
 /* Pin toggles (tables.md T11): per-column left/right pin buttons; the active side is filled. */
 .sc-col-menu-pins{display:flex;gap:2px}
-.sc-col-pin{cursor:pointer;border:1px solid #ccc;border-radius:3px;background:#fff;font:inherit;font-size:12px;line-height:1.3;padding:0 5px}
-.sc-col-pin-active{background:#2563eb;color:#fff;border-color:#2563eb}
+.sc-col-pin{cursor:pointer;border:1px solid var(--sc-color-border, #ccc);border-radius:3px;background:var(--sc-color-bg-surface, #fff);color:inherit;font:inherit;font-size:12px;line-height:1.3;padding:0 5px}
+.sc-col-pin-active{background:var(--sc-color-primary, #2563eb);color:#fff;border-color:var(--sc-color-primary, #2563eb)}
 .sc-grid-body{flex:1;overflow:auto;position:relative}
 .sc-grid-spacer{position:relative;width:100%}
 .sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
 .sc-cell{position:relative;flex:1 1 0;box-sizing:border-box;padding:0 var(--sc-pad, 8px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
-.sc-cell.sc-pinned{position:sticky;z-index:2;background:#fff}
-.sc-grid-header .sc-cell.sc-pinned{z-index:3;background:#fff}
+.sc-cell.sc-pinned{position:sticky;z-index:2;background:var(--sc-grid-bg, #fff)}
+.sc-grid-header .sc-cell.sc-pinned{z-index:3;background:var(--sc-grid-bg, #fff)}
 /* Flash rules come AFTER (and match the specificity of) .sc-cell.sc-pinned so a pinned cell still
    flashes — its opaque background must not win over the change flash. */
-.sc-cell.sc-flash-up{background:rgba(0,160,0,0.30)}
-.sc-cell.sc-flash-down{background:rgba(200,0,0,0.30)}
+.sc-cell.sc-flash-up{background:var(--sc-flash-up, rgba(0,160,0,0.30))}
+.sc-cell.sc-flash-down{background:var(--sc-flash-down, rgba(200,0,0,0.30))}
 .sc-cell.sc-pending{opacity:0.6}
-.sc-cell.sc-rejected{box-shadow:inset 0 0 0 1px #c00}
-.sc-cell-editor{position:absolute;inset:0;width:100%;box-sizing:border-box;border:1px solid #4a90d9;font:inherit;padding:0 var(--sc-pad, 8px)}
+.sc-cell.sc-rejected{box-shadow:inset 0 0 0 1px var(--sc-color-error, #c00)}
+.sc-cell-editor{position:absolute;inset:0;width:100%;box-sizing:border-box;border:1px solid var(--sc-color-primary, #4a90d9);background:var(--sc-form-input-bg, #fff);color:var(--sc-form-input-text, inherit);font:inherit;padding:0 var(--sc-pad, 8px)}
 /* Tree expander: a fixed-width caret keeps leaf labels aligned under their parents' labels. */
-.sc-caret{display:inline-block;width:1.1em;text-align:center;user-select:none;color:#555}
+.sc-caret{display:inline-block;width:1.1em;text-align:center;user-select:none;color:var(--sc-color-text-secondary, #555)}
 .sc-caret-toggle{cursor:pointer}
 .sc-tree-label{overflow:hidden;text-overflow:ellipsis}
 /* Full-text search box (tables.md T9): a single input above the header. */
-.sc-search{flex:none;display:flex;align-items:center;gap:6px;padding:3px 6px;border-bottom:1px solid #ddd;background:#f4f4f4}
-.sc-search-input{flex:1;box-sizing:border-box;border:1px solid #ccc;border-radius:3px;font:inherit;font-size:12px;padding:1px 6px}
+.sc-search{flex:none;display:flex;align-items:center;gap:6px;padding:3px 6px;border-bottom:1px solid var(--sc-color-border, #ddd);background:var(--sc-color-bg-base, #f4f4f4)}
+.sc-search-input{flex:1;box-sizing:border-box;border:1px solid var(--sc-color-border, #ccc);border-radius:3px;background:var(--sc-form-input-bg, #fff);color:var(--sc-form-input-text, inherit);font:inherit;font-size:12px;padding:1px 6px}
 /* Per-column filter row (tables.md T8): one input per column, aligned to the header tracks. */
-.sc-filter-row{display:flex;flex:none;border-bottom:1px solid #ddd;background:#fafafa}
+.sc-filter-row{display:flex;flex:none;border-bottom:1px solid var(--sc-color-border, #ddd);background:var(--sc-color-bg-base, #fafafa)}
 .sc-filter-row .sc-cell{padding:1px 4px}
-.sc-filter-input{width:100%;box-sizing:border-box;border:1px solid #ccc;border-radius:2px;font:inherit;font-size:12px;padding:0 4px}
-.sc-filter-input.sc-filter-active{border-color:#4a90d9;background:#eef5fc}
+.sc-filter-input{width:100%;box-sizing:border-box;border:1px solid var(--sc-color-border, #ccc);border-radius:2px;background:var(--sc-form-input-bg, #fff);color:var(--sc-form-input-text, inherit);font:inherit;font-size:12px;padding:0 4px}
+.sc-filter-input.sc-filter-active{border-color:var(--sc-color-primary, #4a90d9);background:var(--sc-color-selected, #eef5fc)}
 /* Quick search (tables.md T9): a fixed-height "find in loaded rows" toolbar; collapsed = a trigger
    button, open = input + counter + prev/next + close. Same height in both states (no geometry churn). */
-.sc-quick{flex:none;box-sizing:border-box;display:flex;align-items:center;justify-content:flex-end;gap:6px;height:27px;padding:2px 6px;border-bottom:1px solid #ddd;background:#eef2f7;font-size:12px;overflow:hidden}
-.sc-quick-trigger{cursor:pointer;border:1px solid #ccc;border-radius:3px;background:#fff;font:inherit;font-size:12px;padding:0 8px}
-.sc-quick-label{color:#555;white-space:nowrap;font-weight:600}
-.sc-quick-input{flex:1;box-sizing:border-box;border:1px solid #ccc;border-radius:3px;font:inherit;font-size:12px;padding:1px 6px}
-.sc-quick-count{color:#555;white-space:nowrap;min-width:11em;text-align:right}
-.sc-quick-btn{cursor:pointer;border:1px solid #ccc;border-radius:3px;background:#fff;font:inherit;font-size:12px;line-height:1.4;padding:0 7px}
+.sc-quick{flex:none;box-sizing:border-box;display:flex;align-items:center;justify-content:flex-end;gap:6px;height:27px;padding:2px 6px;border-bottom:1px solid var(--sc-color-border, #ddd);background:var(--sc-color-bg-base, #eef2f7);font-size:12px;overflow:hidden}
+.sc-quick-trigger{cursor:pointer;border:1px solid var(--sc-color-border, #ccc);border-radius:3px;background:var(--sc-color-bg-surface, #fff);color:inherit;font:inherit;font-size:12px;padding:0 8px}
+.sc-quick-label{color:var(--sc-color-text-secondary, #555);white-space:nowrap;font-weight:600}
+.sc-quick-input{flex:1;box-sizing:border-box;border:1px solid var(--sc-color-border, #ccc);border-radius:3px;background:var(--sc-form-input-bg, #fff);color:var(--sc-form-input-text, inherit);font:inherit;font-size:12px;padding:1px 6px}
+.sc-quick-count{color:var(--sc-color-text-secondary, #555);white-space:nowrap;min-width:11em;text-align:right}
+.sc-quick-btn{cursor:pointer;border:1px solid var(--sc-color-border, #ccc);border-radius:3px;background:var(--sc-color-bg-surface, #fff);color:inherit;font:inherit;font-size:12px;line-height:1.4;padding:0 7px}
 .sc-quick-btn:disabled{opacity:0.4;cursor:default}
 /* Whole-cell highlight via the outline property (distinct from box-shadow/background) so it COMPOSES
    with the flash/pending/rejected states rather than overriding their shadow/background; cells write
    textContent only, so no substring spans. The current match is a thicker, opaque outline. */
-.sc-cell.sc-qs-match{outline:2px solid rgba(245,158,11,0.65);outline-offset:-2px}
-.sc-cell.sc-qs-current{outline:3px solid #f59e0b;outline-offset:-3px}
+.sc-cell.sc-qs-match{outline:2px solid var(--sc-color-warning, rgba(245,158,11,0.65));outline-offset:-2px}
+.sc-cell.sc-qs-current{outline:3px solid var(--sc-color-warning, #f59e0b);outline-offset:-3px}
 /* Keyboard focus ring (tables.md T23): a pseudo-element inset border so it composes with the cell's own
    background / flash / pinned / quick-search outline rather than replacing any of them. */
 .sc-grid:focus{outline:none}
 /* Only the ring pseudo-element is raised (z-index 4) — NOT the whole cell, which would lift its text
    over pinned columns (z-index 2) during horizontal scroll. The pseudo still paints above the selection
    overlay (3) via the shared row stacking context. */
-.sc-cell.sc-focus::after{content:'';position:absolute;inset:0;box-shadow:inset 0 0 0 2px #2563eb;pointer-events:none;z-index:4}
+.sc-cell.sc-focus::after{content:'';position:absolute;inset:0;box-shadow:inset 0 0 0 2px var(--sc-color-primary, #2563eb);pointer-events:none;z-index:4}
 /* Row selection (tables.md T20): a row-level overlay (pseudo-element) so it composes with the cells'
-   own / pinned / flash backgrounds instead of replacing them; the focused cell (z-index 4) stays above it. */
+   own / pinned / flash backgrounds instead of replacing them; the focused cell (z-index 4) stays above it.
+   Stays a translucent literal: an opaque token here would hide the cell content it overlays. */
 .sc-row.sc-selected::after{content:'';position:absolute;inset:0;background:rgba(37,99,235,0.14);pointer-events:none;z-index:3}
 /* Visually-hidden live region: announces value changes to the focused cell while streaming (Q5). */
 .sc-grid-live{position:absolute;width:1px;height:1px;margin:-1px;padding:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap;border:0}
@@ -506,7 +524,10 @@ export class SolisGrid {
   // destroy() (a drag interrupted by teardown must not leak listeners or fire late).
   private activeResize?: { onMove: (event: MouseEvent) => void; onUp: () => void };
   // The in-flight header-reorder drag (same teardown discipline as activeResize).
-  private activeReorder?: { onMove: (event: MouseEvent) => void; onUp: (event: MouseEvent) => void };
+  private activeReorder?: {
+    onMove: (event: MouseEvent) => void;
+    onUp: (event: MouseEvent) => void;
+  };
   // Set when a resize drag moves, so the synthetic click the browser fires after the drag (whose
   // target is the header cell, not the handle) is swallowed instead of toggling the sort.
   private suppressSortClick = false;
@@ -514,7 +535,10 @@ export class SolisGrid {
   private activeEditor?: { rowKey: string; columnId: string; close: (commit: boolean) => void };
   // Per-(rowKey, columnId) presentation state (pending/rejected), keyed by data (NOT the pooled cell
   // element), so it survives row recycling and is re-applied on every bind.
-  private readonly cellStates = new Map<string, Map<string, { kind: 'pending' | 'rejected'; message?: string }>>();
+  private readonly cellStates = new Map<
+    string,
+    Map<string, { kind: 'pending' | 'rejected'; message?: string }>
+  >();
 
   constructor(container: HTMLElement, store: GridRowSource, options: SolisGridOptions) {
     injectStyles();
@@ -1037,8 +1061,7 @@ export class SolisGrid {
     }
     const current = this.quickCurrent ? this.matchIndex(this.quickCurrent) : -1;
     const n = this.quickMatches.length;
-    const nextIndex =
-      current === -1 ? (dir === 1 ? 0 : n - 1) : (current + dir + n) % n;
+    const nextIndex = current === -1 ? (dir === 1 ? 0 : n - 1) : (current + dir + n) % n;
     this.quickCurrent = this.quickMatches[nextIndex];
     // Repaint the current marker without a full reconcile (the match set is unchanged).
     for (const entry of this.bound.values()) {
@@ -1188,7 +1211,9 @@ export class SolisGrid {
   private selectRange(rowKey: string): void {
     const rows = this.store.rows();
     const anchorRow =
-      this.selectionAnchor !== undefined ? rows.find((r) => r.key === this.selectionAnchor) : undefined;
+      this.selectionAnchor !== undefined
+        ? rows.find((r) => r.key === this.selectionAnchor)
+        : undefined;
     const toRow = rows.find((r) => r.key === rowKey);
     if (!anchorRow || !toRow) {
       // The anchor scrolled out of the loaded window (selection is viewport-scoped): reset to a single.
@@ -1275,7 +1300,8 @@ export class SolisGrid {
       return;
     }
     const from = this.columnIndexById.get(this.currentColumnId()) ?? 0;
-    const targetCol = this.columns[Math.max(0, Math.min(from + delta, this.columns.length - 1))]?.id;
+    const targetCol =
+      this.columns[Math.max(0, Math.min(from + delta, this.columns.length - 1))]?.id;
     if (targetCol === undefined) {
       return;
     }
@@ -1315,7 +1341,10 @@ export class SolisGrid {
     this.scrollColumnIntoView(columnId);
   }
 
-  private setFocusCell(cell: { rowKey: string; columnId: string }, opts: { scroll: boolean }): void {
+  private setFocusCell(
+    cell: { rowKey: string; columnId: string },
+    opts: { scroll: boolean }
+  ): void {
     this.pendingFocus = undefined;
     this.focusCell = cell;
     this.applyFocusRing();
@@ -1914,7 +1943,10 @@ export class SolisGrid {
 
     const onMove = (event: MouseEvent): void => {
       this.suppressSortClick = true; // a real drag → swallow the trailing synthetic sort click
-      this.applyColumnWidth(index, Math.max(MIN_COLUMN_WIDTH, startWidth + (event.clientX - startX)));
+      this.applyColumnWidth(
+        index,
+        Math.max(MIN_COLUMN_WIDTH, startWidth + (event.clientX - startX))
+      );
     };
     const onUp = (): void => {
       this.endResizeDrag();
@@ -2035,7 +2067,11 @@ export class SolisGrid {
    * visibility change re-resolves the column model. Rebuilds the header and re-pools the body rows in
    * the new order; the sort/viewport state and the store subscription persist.
    */
-  setColumns(columns: GridColumn[], headerRows?: HeaderRow[], columnMenu?: ColumnDescriptor[]): void {
+  setColumns(
+    columns: GridColumn[],
+    headerRows?: HeaderRow[],
+    columnMenu?: ColumnDescriptor[]
+  ): void {
     this.endResizeDrag();
     this.endReorderDrag();
     this.closeColumnMenu();
@@ -2286,7 +2322,13 @@ export class SolisGrid {
         // A pooled cell may carry a stale flash/edit/quick-match/focus state from its previous key —
         // clear on rebind, then re-apply this row's keyed pending/rejected state (it follows the data,
         // not the element). Quick-match + focus classes are re-derived by the post-render reconcile.
-        cell.classList.remove('sc-flash-up', 'sc-flash-down', 'sc-qs-match', 'sc-qs-current', 'sc-focus');
+        cell.classList.remove(
+          'sc-flash-up',
+          'sc-flash-down',
+          'sc-qs-match',
+          'sc-qs-current',
+          'sc-focus'
+        );
         if (this.keyboardNav) {
           cell.id = this.cellDomId(row.key, column.id); // safe, injective id for aria-activedescendant
           cell.setAttribute('aria-colindex', String(i + 1));
@@ -2387,7 +2429,11 @@ export class SolisGrid {
   }
 
   /** Flash a cell up/down for a numeric change (shared by the tree expander + plain cell paths). */
-  private flashCell(cell: HTMLElement, prev: FieldVal | undefined, next: FieldVal | undefined): void {
+  private flashCell(
+    cell: HTMLElement,
+    prev: FieldVal | undefined,
+    next: FieldVal | undefined
+  ): void {
     const dir = flashDirection(prev, next);
     if (dir) {
       cell.classList.remove('sc-flash-up', 'sc-flash-down');
