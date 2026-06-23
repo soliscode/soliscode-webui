@@ -7,16 +7,27 @@ import { resolveTokens } from './resolve.js';
 describe('deriveEChartsTheme', () => {
   const theme = deriveEChartsTheme(resolveTokens(THEME_LIGHT, DENSITY_NORMAL));
 
-  it('maps background, text, and the series palette from resolved tokens', () => {
-    expect(theme.backgroundColor).toBe('#f7f9fb'); // --sc-color-bg → neutral-50
-    expect(theme.textStyle.color).toBe('#171b21'); // --sc-color-text → neutral-900
-    expect(theme.color).toEqual(['#3b82f6', '#26c281', '#e8a33d', '#a855f7', '#ec4899', '#14b8a6']);
+  it('maps background, text, and the 10-colour series palette from resolved tokens', () => {
+    expect(theme.backgroundColor).toBe('transparent'); // panel bg shows through (ADR-0020)
+    expect(theme.textStyle.color).toBe('rgba(0, 0, 0, 0.88)'); // --sc-color-text (light)
+    expect(theme.color).toEqual([
+      '#1677ff',
+      '#52c41a',
+      '#faad14',
+      '#ff4d4f',
+      '#722ed1',
+      '#13c2c2',
+      '#eb2f96',
+      '#fa8c16',
+      '#2f54eb',
+      '#a0d911',
+    ]);
   });
 
   it('derives axis/grid colours and candlestick up/down', () => {
-    expect(theme.categoryAxis.splitLine.lineStyle.color).toBe('#dde3ea'); // --sc-chart-grid → border
-    expect(theme.candlestick.itemStyle.color).toBe('#1ea672'); // up (light positive-600)
-    expect(theme.candlestick.itemStyle.color0).toBe('#dc2626'); // down (light negative-600)
+    expect(theme.categoryAxis.splitLine.lineStyle.color).toBe('#f0f0f0'); // --sc-chart-gridline → border-subtle
+    expect(theme.candlestick.itemStyle.color).toBe('#52c41a'); // up → --sc-color-success (light)
+    expect(theme.candlestick.itemStyle.color0).toBe('#ff4d4f'); // down → --sc-color-error (light)
   });
 
   it('falls back to safe defaults for an empty token map (chart still renders)', () => {

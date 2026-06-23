@@ -282,9 +282,9 @@ describe('AppShell', () => {
     document.documentElement.removeAttribute('style'); // clean slate
     render(<AppShell model={interpret(METADATA)} connection={client} />);
     const root = document.documentElement.style;
-    // Default built-in light theme: the raw var() chain on the semantic token + the concrete ramp.
-    expect(root.getPropertyValue('--sc-color-bg')).toBe('var(--sc-ref-neutral-50)');
-    expect(root.getPropertyValue('--sc-ref-neutral-50')).toBe('#f7f9fb');
+    // Default built-in light theme (ADR-0020): literal semantic anchor + a component alias var() chain.
+    expect(root.getPropertyValue('--sc-color-bg-base')).toBe('#f5f5f5');
+    expect(root.getPropertyValue('--sc-table-header-bg')).toBe('var(--sc-color-bg-base)');
     expect(root.getPropertyValue('--sc-row-height')).toBe('28px'); // normal density
   });
 

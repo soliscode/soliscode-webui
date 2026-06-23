@@ -11,6 +11,7 @@
  * the engine itself imports no `@soliscode/connection` (the store impl + editor UI live in
  * `@soliscode/settings`).
  */
+import { aliasColorTheme } from './alias.js';
 import { contrastRatio, generateRamp } from './oklch.js';
 import { flattenTokens, mergeTokens } from './resolve.js';
 import {
@@ -128,7 +129,9 @@ export class ThemeEngine {
   registerThemes(themes: readonly ThemeDefinition[]): void {
     for (const theme of themes) {
       if (theme.kind === 'color') {
-        this.colorThemes.set(theme.id, theme);
+        // Migrate any pre-ADR-0020 token names to the new anchors so old app/user themes still resolve
+        // (a no-op for built-ins, which are already on the new vocabulary).
+        this.colorThemes.set(theme.id, aliasColorTheme(theme));
       } else {
         this.densityThemes.set(theme.id, theme);
       }
@@ -335,9 +338,9 @@ export class ThemeEngine {
     }
     const warnings: string[] = [];
     const pairs: ReadonlyArray<readonly [ScVar, ScVar, string]> = [
-      ['--sc-color-text', '--sc-color-bg', 'body text on background'],
-      ['--sc-color-text-muted', '--sc-color-bg', 'muted text on background'],
-      ['--sc-color-text', '--sc-color-surface', 'text on surface'],
+      ['--sc-color-text', '--sc-color-bg-base', 'body text on background'],
+      ['--sc-color-text-secondary', '--sc-color-bg-base', 'muted text on background'],
+      ['--sc-color-text', '--sc-color-bg-surface', 'text on surface'],
     ];
     for (const [fg, bg, label] of pairs) {
       const ratio = contrastRatio(concrete[fg] ?? '#000000', concrete[bg] ?? '#ffffff');

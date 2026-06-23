@@ -7,10 +7,10 @@ import type { TokenMap } from './tokens.js';
 describe('mergeTokens', () => {
   it('expands the series palette and merges all tiers + density (var() chains preserved)', () => {
     const merged = mergeTokens(THEME_LIGHT, DENSITY_COMPACT);
-    expect(merged['--sc-ref-series-1']).toBe('#3b82f6');
-    expect(merged['--sc-ref-series-6']).toBe('#14b8a6');
-    expect(merged['--sc-ref-neutral-50']).toBe('#f7f9fb'); // concrete ramp
-    expect(merged['--sc-color-bg']).toBe('var(--sc-ref-neutral-50)'); // var chain, not yet flattened
+    expect(merged['--sc-ref-series-1']).toBe('#1677ff');
+    expect(merged['--sc-ref-series-10']).toBe('#a0d911');
+    expect(merged['--sc-color-bg-base']).toBe('#f5f5f5'); // anchor: literal value
+    expect(merged['--sc-table-header-bg']).toBe('var(--sc-color-bg-base)'); // component alias, not flattened
     expect(merged['--sc-row-height']).toBe('22px'); // density merged in
   });
 });
@@ -57,19 +57,21 @@ describe('flattenTokens', () => {
 });
 
 describe('resolveTokens (built-in themes)', () => {
-  it('flattens the dark theme: bg → neutral-950, up → positive hex', () => {
+  it('flattens the dark theme: anchors literal, components alias through to a hex', () => {
     const dark = resolveTokens(THEME_DARK, DENSITY_COMPACT);
-    expect(dark['--sc-color-bg']).toBe('#0f1318'); // neutral-950
-    expect(dark['--sc-color-text']).toBe('#f7f9fb'); // neutral-50
-    expect(dark['--sc-up']).toBe('#26c281'); // positive-500 (dark mapping)
-    expect(dark['--sc-grid-up']).toBe('#26c281'); // component → --sc-up
+    expect(dark['--sc-color-bg-base']).toBe('#141414');
+    expect(dark['--sc-color-text']).toBe('rgba(255, 255, 255, 0.85)');
+    expect(dark['--sc-up']).toBe('#49aa19'); // --sc-up → --sc-color-success (dark)
+    expect(dark['--sc-grid-up']).toBe('#49aa19'); // --sc-grid-up → --sc-up → success
+    expect(dark['--sc-table-header-bg']).toBe('#141414'); // → --sc-color-bg-base
   });
 
-  it('light vs dark differ only by the semantic remap (same ramps)', () => {
+  it('light and dark differ by anchor values + series (single-mode entries)', () => {
     const light = resolveTokens(THEME_LIGHT, DENSITY_COMPACT);
     const dark = resolveTokens(THEME_DARK, DENSITY_COMPACT);
-    expect(light['--sc-color-bg']).toBe('#f7f9fb'); // neutral-50
-    expect(dark['--sc-color-bg']).toBe('#0f1318'); // neutral-950
-    expect(light['--sc-ref-neutral-500']).toBe(dark['--sc-ref-neutral-500']); // shared ramp
+    expect(light['--sc-color-bg-base']).toBe('#f5f5f5');
+    expect(dark['--sc-color-bg-base']).toBe('#141414');
+    expect(light['--sc-ref-series-1']).toBe('#1677ff');
+    expect(dark['--sc-ref-series-1']).toBe('#4096ff'); // brightened for dark
   });
 });
