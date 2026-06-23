@@ -1,13 +1,14 @@
 /**
- * The three-tier color token model + density tokens (ADR-0017;
- * docs/design/components/frontend/theme-engine.md). A color theme overlays only the tokens it
- * changes onto a built-in base of its mode; tiers default downward via `var()` references
- * (`--sc-color-positive: var(--sc-ref-green-600)`, `--sc-grid-up: var(--sc-color-positive)`), so the
- * browser resolves DOM styling with no JS recompute. The engine additionally flattens the reference
- * graph to a concrete map for JS consumers (AntD/ECharts) — see {@link ./resolve} (slice 2).
+ * The two-tier-editable color token model + density tokens (ADR-0020, refining ADR-0017;
+ * docs/design/components/frontend/theme-engine.md). A color theme overlays only the tokens it changes
+ * onto a built-in base of its mode. The editable layer is **Tier 1** (semantic anchors,
+ * `--sc-color-*`); **Tier 2** component tokens default to a Tier-1 anchor via `var()`
+ * (`--sc-grid-up: var(--sc-up)`, `--sc-up: var(--sc-color-success)`), so the browser resolves DOM
+ * styling with no JS recompute. The engine additionally flattens the reference graph to a concrete
+ * map for JS consumers (AntD/ECharts) — see {@link ./resolve}.
  *
- * Built-in themes ship **concrete** ref ramps (no runtime ramp generation — `generateRamp` and the
- * theme editor are M6.31). Authoring/editing user themes regenerates ramps from seeds at save time.
+ * Built-in themes set anchors as **literal** values (no seeds). The optional Tier-0 seed→ramp path
+ * (`generateRamp`, oklch.ts) is for user themes; the categorical chart series lives in `tokens.series`.
  */
 
 /** A CSS custom property name in the framework namespace. */
@@ -45,14 +46,19 @@ export type SemanticTokens = Record<ScVar, string>;
 /** Tier-3 component tokens (`--sc-grid-*`, `--sc-chart-*`), defaulting from semantic tokens. */
 export type ComponentTokens = Record<ScVar, string>;
 
-/** A single-mode color theme (ADR-0017: a light theme and a dark theme are two entries). */
+/** A single-mode color theme (ADR-0020/ADR-0017: a light theme and a dark theme are two entries). */
 export interface ColorThemeDefinition extends ThemeBase {
   kind: 'color';
   mode: 'light' | 'dark';
   tokens: {
+    /** Tier 0 — optional seeds for generated tonal ramps (the advanced path); usually absent. */
     ref?: RefTokens;
+    /** Tier 1 — the editable semantic anchors, carrying the mode's values. */
     semantic?: SemanticTokens;
+    /** Tier 2 — component tokens, each aliasing a Tier-1 anchor by default. */
     component?: ComponentTokens;
+    /** Categorical chart series palette → `--sc-ref-series-1..N` (its own ramp; ADR-0020). */
+    series?: string[];
   };
 }
 

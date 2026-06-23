@@ -1,12 +1,16 @@
 /**
- * The built-in theme base sets that ship with the package (theme-engine.md §Three-tier tokens):
- * a light and a dark color theme that share mode-agnostic tier-1 ramps and differ only in their
- * tier-2 **semantic remap** ("semantic remap over shared ramps"), plus three density themes. App
- * and user themes overlay only the tokens they change onto the base of their mode/axis.
+ * The built-in theme base sets that ship with the package (ADR-0020, refining ADR-0017; theme-engine.md):
+ * a light and a dark color theme + three density themes. The color model is **two-tier-editable**:
  *
- * Ramps are concrete (ADR-0017: built-ins ship hand-authored steps — no runtime ramp generation).
- * Semantic and component tokens are expressed as `var()` references so overriding any tier cascades
- * to lower tiers natively; the engine flattens them to concrete values for the AntD/ECharts bridges.
+ * - **Tier 1 — semantic anchors** (`--sc-color-*`): ~15 AntD-v5-aligned tokens carrying the mode's
+ *   literal light/dark values. This is the editable layer.
+ * - **Tier 2 — component tokens** (`--sc-table-*`/`--sc-dock-*`/`--sc-form-*`/`--sc-chart-*` + the
+ *   retained finance domain tokens `--sc-up`/`--sc-down`/`--sc-flash-*`/`--sc-grid-*`): each defaults
+ *   to (aliases) a Tier-1 anchor via `var()`, so overriding an anchor cascades natively.
+ * - **Categorical series** (`tokens.series`): the chart palette, its own ramp (not an alias).
+ *
+ * Built-ins set anchors as literal values (no seeds): Tier-0 seed→ramp generation is the optional
+ * advanced path for user themes (oklch.ts), not used here. App/user themes overlay only what they change.
  */
 import type {
   ColorThemeDefinition,
@@ -15,102 +19,139 @@ import type {
   ThemeDefinition,
 } from './tokens.js';
 
-/** Shared tier-1 ramps (mode-agnostic): a cool-neutral greyscale + brand/positive/negative steps. */
-const REF_RAMPS: Record<ScVar, string> = {
-  '--sc-ref-neutral-50': '#f7f9fb',
-  '--sc-ref-neutral-100': '#eef1f5',
-  '--sc-ref-neutral-200': '#dde3ea',
-  '--sc-ref-neutral-300': '#c3ccd6',
-  '--sc-ref-neutral-400': '#9aa6b2',
-  '--sc-ref-neutral-500': '#6b7785',
-  '--sc-ref-neutral-600': '#4d5763',
-  '--sc-ref-neutral-700': '#3a424c',
-  '--sc-ref-neutral-800': '#272d35',
-  '--sc-ref-neutral-900': '#171b21',
-  '--sc-ref-neutral-950': '#0f1318',
-  '--sc-ref-brand-400': '#60a5fa',
-  '--sc-ref-brand-500': '#3b82f6',
-  '--sc-ref-brand-600': '#2563eb',
-  '--sc-ref-brand-700': '#1d4ed8',
-  '--sc-ref-positive-400': '#34d399',
-  '--sc-ref-positive-500': '#26c281',
-  '--sc-ref-positive-600': '#1ea672',
-  '--sc-ref-negative-400': '#f87171',
-  '--sc-ref-negative-500': '#e8504f',
-  '--sc-ref-negative-600': '#dc2626',
-  '--sc-ref-amber-500': '#e8a33d',
+/** Tier 1 — the ~15 semantic anchors, light values (AntD v5 defaults). */
+const LIGHT_ANCHORS: Record<ScVar, string> = {
+  '--sc-color-primary': '#1677ff',
+  '--sc-color-bg-base': '#f5f5f5',
+  '--sc-color-bg-surface': '#ffffff',
+  '--sc-color-bg-elevated': '#ffffff',
+  '--sc-color-border': '#d9d9d9',
+  '--sc-color-border-subtle': '#f0f0f0',
+  '--sc-color-text': 'rgba(0, 0, 0, 0.88)',
+  '--sc-color-text-secondary': 'rgba(0, 0, 0, 0.65)',
+  '--sc-color-text-disabled': 'rgba(0, 0, 0, 0.25)',
+  '--sc-color-success': '#52c41a',
+  '--sc-color-warning': '#faad14',
+  '--sc-color-error': '#ff4d4f',
+  '--sc-color-info': '#1677ff',
+  '--sc-color-selected': '#e6f4ff',
+  '--sc-color-overlay': 'rgba(0, 0, 0, 0.45)',
 };
 
-/** Curated categorical data-viz palette → `--sc-ref-series-1..N` (charts T15). */
-const SERIES = ['#3b82f6', '#26c281', '#e8a33d', '#a855f7', '#ec4899', '#14b8a6'];
+/** Tier 1 — the ~15 semantic anchors, dark values (AntD v5 defaults). */
+const DARK_ANCHORS: Record<ScVar, string> = {
+  '--sc-color-primary': '#1668dc',
+  '--sc-color-bg-base': '#141414',
+  '--sc-color-bg-surface': '#1f1f1f',
+  '--sc-color-bg-elevated': '#262626',
+  '--sc-color-border': '#424242',
+  '--sc-color-border-subtle': '#303030',
+  '--sc-color-text': 'rgba(255, 255, 255, 0.85)',
+  '--sc-color-text-secondary': 'rgba(255, 255, 255, 0.65)',
+  '--sc-color-text-disabled': 'rgba(255, 255, 255, 0.30)',
+  '--sc-color-success': '#49aa19',
+  '--sc-color-warning': '#d89614',
+  '--sc-color-error': '#dc4446',
+  '--sc-color-info': '#1668dc',
+  '--sc-color-selected': '#111a2c',
+  '--sc-color-overlay': 'rgba(0, 0, 0, 0.65)',
+};
 
-const SEEDS = { neutral: '#6b7785', brand: '#3b82f6', positive: '#26c281', negative: '#e8504f' };
-
-/** Tier-3 component tokens — identical across modes (they reference the remapped semantic tier). */
+/** Tier 2 — component tokens (mode-agnostic; each aliases a Tier-1 anchor via var()). */
 const COMPONENT: Record<ScVar, string> = {
-  '--sc-grid-bg': 'var(--sc-color-bg)',
-  '--sc-grid-border': 'var(--sc-color-border)',
+  // Tables
+  '--sc-table-header-bg': 'var(--sc-color-bg-base)',
+  '--sc-table-header-text': 'var(--sc-color-text-secondary)',
+  '--sc-table-row-bg': 'var(--sc-color-bg-surface)',
+  '--sc-table-row-stripe-bg': 'var(--sc-color-border-subtle)',
+  '--sc-table-row-hover-bg': 'var(--sc-color-selected)',
+  '--sc-table-row-selected-bg': 'var(--sc-color-selected)',
+  '--sc-table-cell-border': 'var(--sc-color-border-subtle)',
+  '--sc-table-sticky-shadow': 'var(--sc-color-overlay)',
+  // Dockview (the panel/tab chrome binds its --dv-* to these)
+  '--sc-dock-group-bg': 'var(--sc-color-bg-surface)',
+  '--sc-dock-tabbar-bg': 'var(--sc-color-bg-base)',
+  '--sc-dock-tab-active-bg': 'var(--sc-color-bg-surface)',
+  '--sc-dock-tab-inactive-bg': 'var(--sc-color-bg-base)',
+  '--sc-dock-tab-text': 'var(--sc-color-text-secondary)',
+  '--sc-dock-tab-text-active': 'var(--sc-color-text)',
+  '--sc-dock-sash': 'var(--sc-color-border)',
+  '--sc-dock-active-outline': 'var(--sc-color-primary)',
+  '--sc-dock-dragover-bg': 'var(--sc-color-selected)',
+  // Forms
+  '--sc-form-label-text': 'var(--sc-color-text-secondary)',
+  '--sc-form-input-bg': 'var(--sc-color-bg-surface)',
+  '--sc-form-input-text': 'var(--sc-color-text)',
+  '--sc-form-placeholder': 'var(--sc-color-text-disabled)',
+  '--sc-form-input-border': 'var(--sc-color-border)',
+  '--sc-form-input-border-hover': 'var(--sc-color-primary)',
+  '--sc-form-input-border-focus': 'var(--sc-color-primary)',
+  '--sc-form-disabled-bg': 'var(--sc-color-bg-base)',
+  '--sc-form-error-border': 'var(--sc-color-error)',
+  '--sc-form-error-text': 'var(--sc-color-error)',
+  '--sc-form-warning-border': 'var(--sc-color-warning)',
+  '--sc-form-success-border': 'var(--sc-color-success)',
+  // Charts (structure; series come from tokens.series)
+  '--sc-chart-axis-line': 'var(--sc-color-border)',
+  '--sc-chart-axis-label': 'var(--sc-color-text-secondary)',
+  '--sc-chart-gridline': 'var(--sc-color-border-subtle)',
+  '--sc-chart-tooltip-bg': 'var(--sc-color-bg-elevated)',
+  '--sc-chart-tooltip-text': 'var(--sc-color-text)',
+  '--sc-chart-crosshair': 'var(--sc-color-text-disabled)',
+  '--sc-chart-positive': 'var(--sc-color-success)',
+  '--sc-chart-negative': 'var(--sc-color-error)',
+  // Finance domain (retained, ADR-0020): price direction + tick flash + grid + legacy chart up/down.
+  '--sc-up': 'var(--sc-color-success)',
+  '--sc-down': 'var(--sc-color-error)',
+  '--sc-flash-up': 'var(--sc-color-success)',
+  '--sc-flash-down': 'var(--sc-color-error)',
+  '--sc-grid-bg': 'var(--sc-color-bg-surface)',
+  '--sc-grid-border': 'var(--sc-color-border-subtle)',
+  '--sc-grid-header-bg': 'var(--sc-table-header-bg)',
   '--sc-grid-up': 'var(--sc-up)',
   '--sc-grid-down': 'var(--sc-down)',
-  '--sc-chart-axis': 'var(--sc-color-text-muted)',
-  '--sc-chart-grid': 'var(--sc-color-border)',
   '--sc-chart-up': 'var(--sc-up)',
   '--sc-chart-down': 'var(--sc-down)',
 };
 
-const LIGHT_SEMANTIC: Record<ScVar, string> = {
-  '--sc-color-bg': 'var(--sc-ref-neutral-50)',
-  '--sc-color-surface': 'var(--sc-ref-neutral-100)',
-  '--sc-color-text': 'var(--sc-ref-neutral-900)',
-  '--sc-color-text-muted': 'var(--sc-ref-neutral-600)',
-  '--sc-color-border': 'var(--sc-ref-neutral-200)',
-  '--sc-color-primary': 'var(--sc-ref-brand-600)',
-  '--sc-color-positive': 'var(--sc-ref-positive-600)',
-  '--sc-color-negative': 'var(--sc-ref-negative-600)',
-  '--sc-up': 'var(--sc-color-positive)',
-  '--sc-down': 'var(--sc-color-negative)',
-  '--sc-sev-info': 'var(--sc-ref-brand-500)',
-  '--sc-sev-success': 'var(--sc-ref-positive-500)',
-  '--sc-sev-warning': 'var(--sc-ref-amber-500)',
-  '--sc-sev-error': 'var(--sc-ref-negative-500)',
-  '--sc-flash-up': 'var(--sc-ref-positive-400)',
-  '--sc-flash-down': 'var(--sc-ref-negative-400)',
-};
-
-const DARK_SEMANTIC: Record<ScVar, string> = {
-  '--sc-color-bg': 'var(--sc-ref-neutral-950)',
-  '--sc-color-surface': 'var(--sc-ref-neutral-900)',
-  '--sc-color-text': 'var(--sc-ref-neutral-50)',
-  '--sc-color-text-muted': 'var(--sc-ref-neutral-400)',
-  '--sc-color-border': 'var(--sc-ref-neutral-800)',
-  '--sc-color-primary': 'var(--sc-ref-brand-500)',
-  '--sc-color-positive': 'var(--sc-ref-positive-500)',
-  '--sc-color-negative': 'var(--sc-ref-negative-500)',
-  '--sc-up': 'var(--sc-color-positive)',
-  '--sc-down': 'var(--sc-color-negative)',
-  '--sc-sev-info': 'var(--sc-ref-brand-400)',
-  '--sc-sev-success': 'var(--sc-ref-positive-400)',
-  '--sc-sev-warning': 'var(--sc-ref-amber-500)',
-  '--sc-sev-error': 'var(--sc-ref-negative-400)',
-  '--sc-flash-up': 'var(--sc-ref-positive-500)',
-  '--sc-flash-down': 'var(--sc-ref-negative-500)',
-};
+/** Categorical chart series — its own ramp (not an alias of the neutrals); brightened for dark. */
+const SERIES_LIGHT = [
+  '#1677ff',
+  '#52c41a',
+  '#faad14',
+  '#ff4d4f',
+  '#722ed1',
+  '#13c2c2',
+  '#eb2f96',
+  '#fa8c16',
+  '#2f54eb',
+  '#a0d911',
+];
+const SERIES_DARK = [
+  '#4096ff',
+  '#73d13d',
+  '#ffc53d',
+  '#ff7875',
+  '#9254de',
+  '#36cfc9',
+  '#f759ab',
+  '#ffa940',
+  '#597ef7',
+  '#bae637',
+];
 
 function colorTheme(
   id: string,
   mode: 'light' | 'dark',
-  semantic: Record<ScVar, string>
+  anchors: Record<ScVar, string>,
+  series: string[]
 ): ColorThemeDefinition {
   return {
     id,
     kind: 'color',
     mode,
     provenance: 'builtin',
-    tokens: {
-      ref: { seeds: SEEDS, ramps: REF_RAMPS, series: SERIES },
-      semantic,
-      component: COMPONENT,
-    },
+    tokens: { semantic: anchors, component: COMPONENT, series },
   };
 }
 
@@ -134,8 +175,8 @@ function densityTheme(
   };
 }
 
-export const THEME_LIGHT = colorTheme('theme.light', 'light', LIGHT_SEMANTIC);
-export const THEME_DARK = colorTheme('theme.dark', 'dark', DARK_SEMANTIC);
+export const THEME_LIGHT = colorTheme('theme.light', 'light', LIGHT_ANCHORS, SERIES_LIGHT);
+export const THEME_DARK = colorTheme('theme.dark', 'dark', DARK_ANCHORS, SERIES_DARK);
 export const DENSITY_COMPACT = densityTheme('density.compact', '22px', '4px', '12px', '24px');
 export const DENSITY_NORMAL = densityTheme('density.normal', '28px', '8px', '13px', '32px');
 export const DENSITY_SPACIOUS = densityTheme('density.spacious', '34px', '12px', '14px', '40px');

@@ -29,17 +29,17 @@ describe('built-in themes', () => {
     expect(THEME_DARK.mode).toBe('dark');
   });
 
-  it('color themes carry concrete ref ramps, a 6-colour series palette, semantic + component tiers', () => {
+  it('set semantic anchors (literal) + component aliases + a 10-colour series, no seed ramps', () => {
     for (const t of [THEME_LIGHT, THEME_DARK]) {
-      expect(Object.keys(t.tokens.ref?.ramps ?? {}).length).toBeGreaterThan(10);
-      expect(t.tokens.ref?.series).toHaveLength(6);
-      expect(t.tokens.semantic?.['--sc-color-bg']).toBeDefined();
-      expect(t.tokens.semantic?.['--sc-up']).toBeDefined();
+      expect(t.tokens.ref).toBeUndefined(); // anchors are literal; seeds are the optional Tier-0 path
+      expect(t.tokens.series).toHaveLength(10);
+      // Tier-1 anchors carry literal values (hex / rgba), not var() refs.
+      expect(t.tokens.semantic?.['--sc-color-bg-base']).toMatch(/^(#|rgba)/);
+      expect(t.tokens.semantic?.['--sc-color-text']).toMatch(/^(#|rgba)/);
+      // Tier-2 components alias an anchor; finance domain tokens retained.
+      expect(t.tokens.component?.['--sc-table-header-bg']).toMatch(/^var\(/);
+      expect(t.tokens.component?.['--sc-up']).toBe('var(--sc-color-success)');
       expect(t.tokens.component?.['--sc-grid-up']).toBeDefined();
-      // Concrete ramps (hex), not var() references.
-      for (const v of Object.values(t.tokens.ref?.ramps ?? {})) {
-        expect(v).toMatch(/^#[0-9a-f]{6}$/i);
-      }
     }
   });
 
@@ -70,7 +70,7 @@ describe('built-in themes', () => {
 
   it('every var() reference resolves to a token defined in the same theme (no dangling refs)', () => {
     const check = (theme: ColorThemeDefinition): void => {
-      const series = theme.tokens.ref?.series ?? [];
+      const series = theme.tokens.series ?? [];
       const defined = new Set<string>([
         ...Object.keys(theme.tokens.ref?.ramps ?? {}),
         ...Object.keys(theme.tokens.semantic ?? {}),

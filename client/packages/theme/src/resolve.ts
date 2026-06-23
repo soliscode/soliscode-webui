@@ -12,13 +12,14 @@
 import { DENSITY_NORMAL, THEME_DARK, THEME_LIGHT } from './built-in-themes.js';
 import type { ColorThemeDefinition, DensityThemeDefinition, TokenMap } from './tokens.js';
 
-/** Overlay a color theme's tier tokens onto an accumulator (ramps → series → semantic → component). */
+/** Overlay a color theme's tiers onto an accumulator (optional ramps → series → semantic → component). */
 function applyColorTiers(out: TokenMap, theme: ColorThemeDefinition): void {
   const ref = theme.tokens.ref;
   if (ref?.ramps) {
     Object.assign(out, ref.ramps);
   }
-  (ref?.series ?? []).forEach((value, i) => {
+  // Series is a top-level `tokens.series` (ADR-0020); `ref.series` is the legacy fallback.
+  (theme.tokens.series ?? ref?.series ?? []).forEach((value, i) => {
     out[`--sc-ref-series-${String(i + 1)}`] = value;
   });
   if (theme.tokens.semantic) {

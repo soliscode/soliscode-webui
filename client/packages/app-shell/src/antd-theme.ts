@@ -21,13 +21,37 @@ export function deriveAntdTheme(tokens: Readonly<TokenMap>, mode: 'light' | 'dar
   return {
     algorithm: mode === 'dark' ? antdTheme.darkAlgorithm : antdTheme.defaultAlgorithm,
     token: {
-      colorBgBase: pick('--sc-color-bg', mode === 'dark' ? '#0f1318' : '#f7f9fb'),
-      colorTextBase: pick('--sc-color-text', mode === 'dark' ? '#f7f9fb' : '#171b21'),
-      colorPrimary: pick('--sc-color-primary', '#2563eb'),
-      colorError: pick('--sc-color-negative', '#dc2626'),
-      colorSuccess: pick('--sc-color-positive', '#1ea672'),
-      colorBorder: pick('--sc-color-border', mode === 'dark' ? '#272d35' : '#dde3ea'),
-      // Density tier → AntD control sizing (theme-engine.md:122-124).
+      // Semantic anchors → AntD v5 seed tokens, near-1:1 (ADR-0020).
+      colorBgBase: pick('--sc-color-bg-base', mode === 'dark' ? '#141414' : '#f5f5f5'),
+      colorBgLayout: pick('--sc-color-bg-base', mode === 'dark' ? '#141414' : '#f5f5f5'),
+      colorBgContainer: pick('--sc-color-bg-surface', mode === 'dark' ? '#1f1f1f' : '#ffffff'),
+      colorBgElevated: pick('--sc-color-bg-elevated', mode === 'dark' ? '#262626' : '#ffffff'),
+      // Text → AntD *map* tokens (colorText/…), NOT colorTextBase: the anchors already carry the
+      // final alpha'd values, so feeding colorTextBase (the seed AntD re-derives the ramp from) would
+      // wash component text out. Map the resolved values straight through (ADR-0020 Tier-1 table).
+      colorText: pick(
+        '--sc-color-text',
+        mode === 'dark' ? 'rgba(255, 255, 255, 0.85)' : 'rgba(0, 0, 0, 0.88)'
+      ),
+      colorTextSecondary: pick(
+        '--sc-color-text-secondary',
+        mode === 'dark' ? 'rgba(255, 255, 255, 0.65)' : 'rgba(0, 0, 0, 0.65)'
+      ),
+      colorTextDisabled: pick(
+        '--sc-color-text-disabled',
+        mode === 'dark' ? 'rgba(255, 255, 255, 0.30)' : 'rgba(0, 0, 0, 0.25)'
+      ),
+      colorPrimary: pick('--sc-color-primary', mode === 'dark' ? '#1668dc' : '#1677ff'),
+      colorSuccess: pick('--sc-color-success', mode === 'dark' ? '#49aa19' : '#52c41a'),
+      colorWarning: pick('--sc-color-warning', mode === 'dark' ? '#d89614' : '#faad14'),
+      colorError: pick('--sc-color-error', mode === 'dark' ? '#dc4446' : '#ff4d4f'),
+      colorInfo: pick('--sc-color-info', mode === 'dark' ? '#1668dc' : '#1677ff'),
+      colorBorder: pick('--sc-color-border', mode === 'dark' ? '#424242' : '#d9d9d9'),
+      colorBorderSecondary: pick(
+        '--sc-color-border-subtle',
+        mode === 'dark' ? '#303030' : '#f0f0f0'
+      ),
+      // Density tier → AntD control sizing (theme-engine.md).
       controlHeight: pickPx('--sc-control-height', 32),
       fontSize: pickPx('--sc-font-size', 13),
       padding: pickPx('--sc-pad', 8),

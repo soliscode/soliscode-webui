@@ -18,7 +18,7 @@ describe('ThemeEngine', () => {
   it('defaults to built-in light + normal density and resolves concrete tokens', () => {
     const engine = new ThemeEngine();
     expect(engine.current()).toEqual({ color: 'theme.light', density: 'density.normal' });
-    expect(engine.tokens()['--sc-color-bg']).toBe('#f7f9fb');
+    expect(engine.tokens()['--sc-color-bg-base']).toBe('#f5f5f5');
     expect(engine.tokens()['--sc-row-height']).toBe('28px');
   });
 
@@ -26,8 +26,8 @@ describe('ThemeEngine', () => {
     const engine = new ThemeEngine();
     const target = recordingTarget();
     engine.applyTo(target);
-    expect(target.props['--sc-ref-neutral-50']).toBe('#f7f9fb'); // concrete ramp
-    expect(target.props['--sc-color-bg']).toBe('var(--sc-ref-neutral-50)'); // var chain, not flattened
+    expect(target.props['--sc-color-bg-base']).toBe('#f5f5f5'); // anchor: literal value
+    expect(target.props['--sc-table-header-bg']).toBe('var(--sc-color-bg-base)'); // component alias, var chain
     expect(target.props).toEqual({ ...engine.cssVariables() }); // applyTo writes exactly cssVariables()
   });
 
@@ -41,8 +41,8 @@ describe('ThemeEngine', () => {
     engine.setColorTheme('theme.dark');
 
     expect(engine.current().color).toBe('theme.dark');
-    expect(engine.tokens()['--sc-color-bg']).toBe('#0f1318'); // dark neutral-950
-    expect(target.props['--sc-color-bg']).toBe('var(--sc-ref-neutral-950)'); // re-applied raw
+    expect(engine.tokens()['--sc-color-bg-base']).toBe('#141414'); // dark anchor
+    expect(target.props['--sc-color-bg-base']).toBe('#141414'); // re-applied raw (literal anchor)
     expect(onChange).toHaveBeenCalledWith('color');
   });
 
@@ -63,14 +63,14 @@ describe('ThemeEngine', () => {
     const summary = engine.list('color').find((t) => t.id === 'theme.brand');
     expect(summary).toEqual({ id: 'theme.brand', kind: 'color', mode: 'light', provenance: 'app' });
     engine.setColorTheme('theme.brand'); // empty overlay → falls back to base light tokens, no throw
-    expect(engine.tokens()['--sc-color-bg']).toBe('#f7f9fb');
+    expect(engine.tokens()['--sc-color-bg-base']).toBe('#f5f5f5');
   });
 
   it('falls back to a built-in default when the selected theme is unknown (keeps the preference)', () => {
     const engine = new ThemeEngine();
     engine.setColorTheme('theme.does-not-exist');
     expect(engine.current().color).toBe('theme.does-not-exist'); // preference preserved
-    expect(engine.tokens()['--sc-color-bg']).toBe('#f7f9fb'); // renders the fallback
+    expect(engine.tokens()['--sc-color-bg-base']).toBe('#f5f5f5'); // renders the fallback
   });
 
   it('osSyncPair returns the app-designated default light/dark ids', () => {
@@ -82,8 +82,9 @@ describe('ThemeEngine', () => {
     const engine = new ThemeEngine();
     const target = recordingTarget();
     engine.applyTo(target);
-    expect(target.props['--sc-color-bg']).toBe('var(--sc-ref-neutral-50)');
-    // A METADATA_UPDATE replaces the active light theme with an app theme overriding the bg.
+    expect(target.props['--sc-color-bg-base']).toBe('#f5f5f5');
+    // A METADATA_UPDATE replaces the active light theme with an app theme overriding the bg — and it
+    // uses the PRE-ADR-0020 token name, exercising the read-time alias map (→ --sc-color-bg-base).
     engine.registerThemes([
       {
         id: 'theme.light',
@@ -93,8 +94,8 @@ describe('ThemeEngine', () => {
         tokens: { semantic: { '--sc-color-bg': '#abcdef' } },
       },
     ]);
-    expect(target.props['--sc-color-bg']).toBe('#abcdef'); // re-applied without an explicit switch
-    expect(engine.tokens()['--sc-color-bg']).toBe('#abcdef');
+    expect(target.props['--sc-color-bg-base']).toBe('#abcdef'); // aliased + re-applied without a switch
+    expect(engine.tokens()['--sc-color-bg-base']).toBe('#abcdef');
   });
 
   it('mode() reflects the active color theme mode', () => {
@@ -130,7 +131,8 @@ describe('ThemeEngine user-theme authoring', () => {
     engine.setColorTheme('theme.dark');
     const draft = engine.createTheme();
     expect(draft.mode).toBe('dark');
-    expect(Object.keys(draft.seeds)).toContain('brand');
+    // The editable layer is the semantic anchors (built-ins carry no seeds — Tier-0 is optional now).
+    expect(draft.semantic['--sc-color-bg-base']).toBe('#141414');
     expect(draft.id).toMatch(/^user\./);
   });
 

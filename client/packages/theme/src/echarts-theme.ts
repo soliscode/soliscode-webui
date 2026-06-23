@@ -53,10 +53,24 @@ function seriesPalette(resolved: Readonly<TokenMap>): string[] {
 }
 
 export function deriveEChartsTheme(resolved: Readonly<TokenMap>): EChartsTheme {
+  // Read the new ADR-0020 structural anchors first; old names kept as fallbacks during the transition.
   const text = pick(resolved, '#1f2937', '--sc-color-text');
-  const muted = pick(resolved, '#6b7785', '--sc-color-text-muted');
-  const axis = pick(resolved, muted, '--sc-chart-axis', '--sc-color-border');
-  const grid = pick(resolved, '#e5e7eb', '--sc-chart-grid', '--sc-color-border');
+  const muted = pick(resolved, '#6b7785', '--sc-color-text-secondary', '--sc-color-text-muted');
+  const axis = pick(
+    resolved,
+    muted,
+    '--sc-chart-axis-line',
+    '--sc-chart-axis',
+    '--sc-color-border'
+  );
+  const grid = pick(
+    resolved,
+    '#e5e7eb',
+    '--sc-chart-gridline',
+    '--sc-chart-grid',
+    '--sc-color-border-subtle',
+    '--sc-color-border'
+  );
   const palette = seriesPalette(resolved);
   const axisStyle: AxisStyle = {
     axisLine: { lineStyle: { color: axis } },
@@ -65,16 +79,22 @@ export function deriveEChartsTheme(resolved: Readonly<TokenMap>): EChartsTheme {
     splitLine: { lineStyle: { color: grid } },
   };
   return {
-    backgroundColor: pick(resolved, 'transparent', '--sc-chart-bg', '--sc-color-bg'),
+    backgroundColor: pick(resolved, 'transparent', '--sc-chart-bg'),
     textStyle: { color: text },
     color: palette.length > 0 ? palette : ['#3b82f6', '#26c281', '#e8a33d', '#a855f7'],
     categoryAxis: axisStyle,
     valueAxis: axisStyle,
-    legend: { textStyle: { color: text } },
+    legend: { textStyle: { color: muted } },
     tooltip: {
-      backgroundColor: pick(resolved, '#ffffff', '--sc-color-surface', '--sc-color-bg'),
+      backgroundColor: pick(
+        resolved,
+        '#ffffff',
+        '--sc-chart-tooltip-bg',
+        '--sc-color-bg-elevated',
+        '--sc-color-bg-surface'
+      ),
       borderColor: pick(resolved, grid, '--sc-color-border'),
-      textStyle: { color: text },
+      textStyle: { color: pick(resolved, text, '--sc-chart-tooltip-text', '--sc-color-text') },
     },
     candlestick: {
       itemStyle: {

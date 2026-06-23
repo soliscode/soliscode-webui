@@ -29,9 +29,25 @@ function linearToSrgb(c: number): number {
   return c <= 0.0031308 ? 12.92 * c : 1.055 * Math.pow(c, 1 / 2.4) - 0.055;
 }
 
-/** Parse `#rgb` / `#rrggbb` to linear-light RGB (0..1 each); throws on a malformed hex. */
-function hexToLinearRgb(hex: string): [number, number, number] {
-  let h = hex.trim().replace(/^#/, '');
+/**
+ * Parse a CSS colour to linear-light RGB (0..1 each): `#rgb`/`#rrggbb` or `rgb()`/`rgba()`. Alpha is
+ * ignored (the contrast lint treats colours as opaque — semantic anchors like `rgba(0,0,0,.88)` text
+ * read as their solid colour, which is the right call for a non-blocking AA advisory). A malformed
+ * hex throws; a malformed `rgb()/rgba()` reads its unparsable channels as 0 (best-effort, since this
+ * only feeds the non-blocking contrast advisory).
+ */
+function parseColorToLinearRgb(input: string): [number, number, number] {
+  const s = input.trim();
+  if (s.startsWith('rgb')) {
+    const parts = s
+      .replace(/^rgba?\(/, '')
+      .replace(/\)$/, '')
+      .split(/[,/\s]+/)
+      .filter((p) => p !== '');
+    const channel = (i: number): number => srgbToLinear(clamp01((Number(parts[i]) || 0) / 255));
+    return [channel(0), channel(1), channel(2)];
+  }
+  let h = s.replace(/^#/, '');
   if (h.length === 3) {
     h = h
       .split('')
@@ -39,7 +55,7 @@ function hexToLinearRgb(hex: string): [number, number, number] {
       .join('');
   }
   if (!/^[0-9a-fA-F]{6}$/.test(h)) {
-    throw new Error(`invalid hex colour: ${hex}`);
+    throw new Error(`invalid colour: ${input}`);
   }
   const r = parseInt(h.slice(0, 2), 16) / 255;
   const g = parseInt(h.slice(2, 4), 16) / 255;
@@ -49,7 +65,7 @@ function hexToLinearRgb(hex: string): [number, number, number] {
 
 /** Convert a hex colour to OKLCH. */
 export function hexToOklch(hex: string): Oklch {
-  const [r, g, b] = hexToLinearRgb(hex);
+  const [r, g, b] = parseColorToLinearRgb(hex);
   const l = 0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b;
   const m = 0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b;
   const s = 0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b;
@@ -146,13 +162,13 @@ export function generateRamp(seedHex: string): Record<string, string> {
   return out;
 }
 
-/** WCAG relative luminance of a `#rrggbb` colour (0 = black, 1 = white). */
-export function relativeLuminance(hex: string): number {
-  const [r, g, b] = hexToLinearRgb(hex);
+/** WCAG relative luminance of a CSS colour (`#hex`/`rgb()`/`rgba()`; 0 = black, 1 = white). */
+export function relativeLuminance(color: string): number {
+  const [r, g, b] = parseColorToLinearRgb(color);
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
 
-/** WCAG 2.1 contrast ratio between two hex colours (1..21). */
+/** WCAG 2.1 contrast ratio between two CSS colours (`#hex`/`rgb()`/`rgba()`; 1..21). */
 export function contrastRatio(a: string, b: string): number {
   const la = relativeLuminance(a);
   const lb = relativeLuminance(b);

@@ -4,22 +4,28 @@ import { describe, expect, it } from 'vitest';
 import { deriveAntdTheme } from './antd-theme.js';
 
 describe('deriveAntdTheme', () => {
-  it('maps resolved tokens + the light mode (default algorithm)', () => {
+  it('maps the semantic anchors + the light mode (default algorithm)', () => {
     const cfg = deriveAntdTheme(
-      { '--sc-color-bg': '#f7f9fb', '--sc-color-text': '#171b21', '--sc-color-primary': '#2563eb' },
+      {
+        '--sc-color-bg-base': '#f5f5f5',
+        '--sc-color-bg-surface': '#ffffff',
+        '--sc-color-text': 'rgba(0, 0, 0, 0.88)',
+        '--sc-color-primary': '#1677ff',
+      },
       'light'
     );
     expect(cfg.algorithm).toBe(antdTheme.defaultAlgorithm);
-    expect(cfg.token?.colorBgBase).toBe('#f7f9fb');
-    expect(cfg.token?.colorTextBase).toBe('#171b21');
-    expect(cfg.token?.colorPrimary).toBe('#2563eb');
+    expect(cfg.token?.colorBgBase).toBe('#f5f5f5');
+    expect(cfg.token?.colorBgContainer).toBe('#ffffff');
+    expect(cfg.token?.colorText).toBe('rgba(0, 0, 0, 0.88)'); // map token, not colorTextBase seed
+    expect(cfg.token?.colorPrimary).toBe('#1677ff');
   });
 
   it('uses the dark algorithm and safe fallbacks for an empty token map', () => {
     const cfg = deriveAntdTheme({}, 'dark');
     expect(cfg.algorithm).toBe(antdTheme.darkAlgorithm);
-    expect(cfg.token?.colorBgBase).toBe('#0f1318'); // dark fallback
-    expect(cfg.token?.colorTextBase).toBe('#f7f9fb');
+    expect(cfg.token?.colorBgBase).toBe('#141414'); // dark fallback
+    expect(cfg.token?.colorText).toBe('rgba(255, 255, 255, 0.85)'); // dark text map token fallback
   });
 
   it('maps the density tier to AntD control sizing (px → number)', () => {
