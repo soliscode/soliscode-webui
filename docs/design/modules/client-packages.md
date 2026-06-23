@@ -82,7 +82,7 @@ peerDependencies wherever used. Architecture context:
 
 ### @soliscode/theme
 
-- **Purpose**: the theme engine — color (three-tier token hierarchy via `var()` chains) and density
+- **Purpose**: the theme engine — color (two-tier-editable semantic palette via `var()` chains) and density
   axes, seed→ramp generation, concrete-value resolution for JS consumers, and the AntD/ECharts
   bridges (doc 05 §Theming; ADR-0017). Dependency-free (graph: theme = —): persistence is an
   injected `ThemeStore` port and the editor UI lives in `@soliscode/settings`.

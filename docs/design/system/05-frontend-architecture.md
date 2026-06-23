@@ -116,11 +116,13 @@ diffs the catalog live; breaking changes badge affected panels with "reload pane
 ## Theming
 
 Two independent axes (requirement): **color theme** and **density theme**
-(compact/normal/spacious). The **color** axis is a **three-tier token hierarchy** (ADR-0017):
-primitive seeds → semantic → component, resolved through CSS `var()` reference chains on `:root`
-so overriding any tier cascades for free; light/dark is a semantic remap over shared ramps. All
-framework components consume only `--sc-*` variables. AntD is bridged at the **semantic tier** into
-its ConfigProvider token set; density maps to AntD size + spacing tokens. Themes come from three
+(compact/normal/spacious). The **color** axis is a **two-tier-editable semantic palette** (ADR-0020,
+refining ADR-0017): ~15 AntD-v5-aligned **semantic anchors** (the editable layer, carrying the
+light/dark values) which **component tokens** (table/dock/form/chart + the finance up/down/flash
+domain tokens) alias by default; an optional Tier-0 seed→ramp (OKLCH) path remains for generated
+brand ramps. Resolved through CSS `var()` reference chains on `:root` so overriding an anchor cascades
+to components for free. All framework components consume only `--sc-*` variables. AntD is bridged at
+the **semantic tier** into its ConfigProvider token set; density maps to AntD size + spacing tokens. Themes come from three
 sources in one schema — built-in, app metadata, and **user-owned** (create/copy/edit/save, owner
 only, persisted via the Theme service) — selectable and editable in settings; OS dark-mode sync
 optional. Switching/editing is a `:root` variable swap (L3, R2). See

@@ -15,7 +15,7 @@ meets its [SLOs](../../system/03-nfr-and-slos.md).
 | [grid](grid.md) | Custom high-rate grid: TanStack headless model + virtualizer, imperative cell updates, editing, hierarchy |
 | [charts](charts.md) | ECharts wrapper: streaming series updates, metadata-driven bindings, token-derived theming |
 | [layout-manager](layout-manager.md) | Dockview integration: dock trees, panel host contract, multi-window moves, workspace serialization |
-| [theme-engine](theme-engine.md) | Three-tier color tokens (seeds→semantic→component) via CSS `var()` chains, density axis, seed→ramp generation, user-theme editor + store, AntD/ECharts bridge |
+| [theme-engine](theme-engine.md) | Two-tier-editable semantic palette (anchors → component aliases; optional seed→ramp) via CSS `var()` chains, density axis, user-theme editor + store, AntD/ECharts bridge |
 | [panel-linking](panel-linking.md) | Client-only context channels (FDC3-aligned): colored link groups, cross-window worker bus, retention + echo-suppression, metadata emit/consume |
 | [settings-framework](settings-framework.md) | Settings registry, scope cascade, schema-driven rendering, live propagation |
 | [actions-framework](actions-framework.md) | Scoped user-invocable actions (global/panel/view/row) over commands/built-ins/navigation/intents: registry, context binding, placement, enablement, lifecycle — **draft, ADR-0019** |
