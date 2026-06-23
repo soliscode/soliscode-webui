@@ -53,6 +53,72 @@ describe('flashDirection', () => {
   });
 });
 
+describe('SolisGrid density', () => {
+  afterEach(() => {
+    document.documentElement.style.removeProperty('--sc-row-height');
+  });
+
+  const ROWS: PanelRow[] = [
+    { index: 0, key: 'r0', fields: { a: '0' } },
+    { index: 1, key: 'r1', fields: { a: '1' } },
+  ];
+  const rowSource = (): GridRowSource => ({
+    rows: () => ROWS,
+    total: () => ROWS.length,
+    onChange: () => () => undefined,
+  });
+  const rowHeights = (container: HTMLElement): string[] =>
+    [...container.querySelectorAll<HTMLElement>('.sc-grid-body .sc-row')].map((el) => el.style.height);
+
+  it('sizes the spacer AND the row elements from --sc-row-height, re-reading on refreshDensity', () => {
+    document.documentElement.style.setProperty('--sc-row-height', '40px');
+    const container = document.createElement('div');
+    document.body.appendChild(container); // attached so ownerDocument/defaultView resolve
+    const grid = new SolisGrid(container, rowSource(), { columns: [{ id: 'a', title: 'A' }] });
+
+    const spacer = container.querySelector<HTMLElement>('.sc-grid-spacer');
+    expect(spacer?.style.height).toBe('80px'); // 2 rows x 40px (density token)
+    expect(rowHeights(container)).toEqual(['40px', '40px']); // the row boxes too, not just the spacer
+
+    // A density switch updates the token; refreshDensity re-reads + re-lays-out (spacer + rows).
+    document.documentElement.style.setProperty('--sc-row-height', '22px');
+    grid.refreshDensity();
+    expect(spacer?.style.height).toBe('44px'); // 2 x 22
+    expect(rowHeights(container)).toEqual(['22px', '22px']);
+
+    grid.destroy();
+    container.remove();
+  });
+
+  it('an explicit rowHeight option pins the height (density does not override it)', () => {
+    document.documentElement.style.setProperty('--sc-row-height', '40px');
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, rowSource(), {
+      columns: [{ id: 'a', title: 'A' }],
+      rowHeight: 24,
+    });
+
+    expect(rowHeights(container)).toEqual(['24px', '24px']); // fixed 24, ignores the 40px density token
+
+    document.documentElement.style.setProperty('--sc-row-height', '60px');
+    grid.refreshDensity();
+    expect(rowHeights(container)).toEqual(['24px', '24px']); // no-op when pinned
+
+    grid.destroy();
+    container.remove();
+  });
+
+  it('falls back to a default row height when no density token is set', () => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, rowSource(), { columns: [{ id: 'a', title: 'A' }] });
+    expect(rowHeights(container)).toEqual(['24px', '24px']); // default fallback
+    grid.destroy();
+    container.remove();
+  });
+});
+
 describe('SolisGrid header', () => {
   it('renders a flat single-row header when no groups are given', () => {
     const container = document.createElement('div');

@@ -300,7 +300,7 @@ const STYLE_ID = 'sc-grid-styles';
 /** Per-instance id seed so each grid's cell ids (for aria-activedescendant) are unique on the page. */
 let gridInstanceSeq = 0;
 const STYLES = `
-.sc-grid{display:flex;flex-direction:column;height:100%;font:13px/1.5 system-ui,sans-serif}
+.sc-grid{display:flex;flex-direction:column;height:100%;font:var(--sc-font-size, 13px)/1.5 system-ui,sans-serif}
 .sc-grid-header{display:flex;flex:none;min-height:1.5em;border-bottom:1px solid #ccc;font-weight:600;user-select:none}
 .sc-grid-header .sc-cell{cursor:pointer}
 .sc-grid-header-grouped .sc-cell{display:flex;align-items:center;border-right:1px solid #eee}
@@ -323,7 +323,7 @@ const STYLES = `
 .sc-grid-body{flex:1;overflow:auto;position:relative}
 .sc-grid-spacer{position:relative;width:100%}
 .sc-row{position:absolute;left:0;right:0;display:flex;align-items:center;will-change:transform}
-.sc-cell{position:relative;flex:1 1 0;box-sizing:border-box;padding:0 8px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.sc-cell{position:relative;flex:1 1 0;box-sizing:border-box;padding:0 var(--sc-pad, 8px);overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
 .sc-cell.sc-pinned{position:sticky;z-index:2;background:#fff}
 .sc-grid-header .sc-cell.sc-pinned{z-index:3;background:#fff}
 /* Flash rules come AFTER (and match the specificity of) .sc-cell.sc-pinned so a pinned cell still
@@ -332,7 +332,7 @@ const STYLES = `
 .sc-cell.sc-flash-down{background:rgba(200,0,0,0.30)}
 .sc-cell.sc-pending{opacity:0.6}
 .sc-cell.sc-rejected{box-shadow:inset 0 0 0 1px #c00}
-.sc-cell-editor{position:absolute;inset:0;width:100%;box-sizing:border-box;border:1px solid #4a90d9;font:inherit;padding:0 8px}
+.sc-cell-editor{position:absolute;inset:0;width:100%;box-sizing:border-box;border:1px solid #4a90d9;font:inherit;padding:0 var(--sc-pad, 8px)}
 /* Tree expander: a fixed-width caret keeps leaf labels aligned under their parents' labels. */
 .sc-caret{display:inline-block;width:1.1em;text-align:center;user-select:none;color:#555}
 .sc-caret-toggle{cursor:pointer}
@@ -383,6 +383,23 @@ function injectStyles(): void {
   document.head.appendChild(style);
 }
 
+/**
+ * Read the density row height (`--sc-row-height`, px) from the element's document root, where the theme
+ * engine writes the density tokens. The virtualizer positions rows by absolute math, so it needs a
+ * concrete number (cell font/padding are CSS vars and update without JS). Returns undefined when
+ * unset/unparseable (e.g. an unthemed mount) so the caller falls back to a default.
+ */
+function readDensityRowHeight(el: HTMLElement): number | undefined {
+  const root = el.ownerDocument.documentElement;
+  const view = el.ownerDocument.defaultView;
+  // Prefer the resolved cascade; fall back to the inline value the engine writes on the document root
+  // (engine.applyTo(documentElement.style)) — that fallback also makes this reliable under jsdom.
+  const computed = view ? view.getComputedStyle(root).getPropertyValue('--sc-row-height') : '';
+  const raw = (computed || root.style.getPropertyValue('--sc-row-height')).trim();
+  const px = Number.parseInt(raw, 10);
+  return Number.isFinite(px) && px > 0 ? px : undefined;
+}
+
 interface BoundRow {
   el: HTMLElement;
   cells: HTMLElement[];
@@ -396,7 +413,11 @@ export class SolisGrid {
   private readonly store: GridRowSource;
   // Mutable so setColumns can swap the column set (reorder/visibility); the elements are the grid's own.
   private columns: GridColumn[];
-  private readonly rowHeight: number;
+  // Mutable: density (--sc-row-height) changes re-read it via refreshDensity(). The virtualizer math
+  // (row.index * rowHeight) needs a concrete px number, so it can't be a pure CSS var like font/padding.
+  private rowHeight: number;
+  // True when the caller passed an explicit rowHeight (a test/chart override); then density doesn't apply.
+  private readonly fixedRowHeight: boolean;
   private readonly overscan: number;
   private readonly flashDurationMs: number;
   private readonly onViewport?: (first: number, last: number) => void;
@@ -499,7 +520,9 @@ export class SolisGrid {
     injectStyles();
     this.store = store;
     this.columns = options.columns;
-    this.rowHeight = options.rowHeight ?? 24;
+    // Density-driven by default (--sc-row-height); an explicit option pins it (overrides density).
+    this.fixedRowHeight = options.rowHeight !== undefined;
+    this.rowHeight = options.rowHeight ?? readDensityRowHeight(container) ?? 24;
     this.overscan = options.overscan ?? 8;
     this.flashDurationMs = options.flashDurationMs ?? 400;
     this.onViewport = options.onViewport;
@@ -800,6 +823,23 @@ export class SolisGrid {
     }
     if (this.searchInputEl) {
       this.searchInputEl.value = query;
+    }
+  }
+
+  /**
+   * Re-read the density row height (`--sc-row-height`) and re-lay-out if it changed (theme-engine.md:
+   * "the grid re-reads row height and re-binds the virtualizer"). The app shell calls this on a density
+   * switch. Cell font + padding are CSS vars and update on their own — only the virtualizer's row math
+   * needs a re-read. No-op when the row height was pinned via an explicit option.
+   */
+  refreshDensity(): void {
+    if (this.fixedRowHeight) {
+      return;
+    }
+    const next = readDensityRowHeight(this.root);
+    if (next !== undefined && next !== this.rowHeight) {
+      this.rowHeight = next;
+      this.render();
     }
   }
 
@@ -2224,6 +2264,9 @@ export class SolisGrid {
     const entry = this.pool.pop() ?? this.createRow();
     entry.el.style.display = 'flex';
     entry.el.style.transform = `translateY(${String(row.index * this.rowHeight)}px)`;
+    // Re-apply height here (not only at element creation): a pooled row reused after a density change
+    // would otherwise keep its stale height (refreshDensity changes rowHeight + re-renders).
+    entry.el.style.height = `${String(this.rowHeight)}px`;
     entry.el.dataset['key'] = row.key;
     if (this.keyboardNav) {
       entry.el.setAttribute('aria-rowindex', String(row.index + 1)); // 1-based virtual position (a11y)
@@ -2262,6 +2305,8 @@ export class SolisGrid {
 
   private updateRow(entry: BoundRow, row: PanelRow): void {
     entry.el.style.transform = `translateY(${String(row.index * this.rowHeight)}px)`;
+    // Keep the height current so a live density change (refreshDensity → render) resizes bound rows too.
+    entry.el.style.height = `${String(this.rowHeight)}px`;
     if (this.keyboardNav) {
       entry.el.setAttribute('aria-rowindex', String(row.index + 1)); // a re-sort changes the row's index
     }

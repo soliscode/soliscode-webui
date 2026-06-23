@@ -25,6 +25,31 @@ test('color theme switch repaints :root tokens + the dockview theme class', asyn
   await expect(page.locator('.dockview-theme-light')).toHaveCount(0);
 });
 
+// #56: the density switch must visibly resize the streaming grid rows live (the grid derives its row
+// height from the --sc-row-height density token and re-reads it on a density change — no resubscribe).
+test('density switch resizes grid rows live', async ({ page }) => {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await page.locator('[data-panel="panel.prices"]').first().click();
+  await expect(page.locator('.sc-grid')).toBeVisible();
+  await expect
+    .poll(() => page.locator('.sc-grid-body .sc-row').count(), { timeout: 15_000 })
+    .toBeGreaterThan(0);
+
+  const firstRow = page.locator('.sc-grid-body .sc-row').first();
+  const rowH = (): Promise<number> => firstRow.evaluate((el) => el.getBoundingClientRect().height);
+  const normal = await rowH();
+  expect(normal).toBeGreaterThan(0);
+
+  const density = page.locator('[data-theme-switcher]');
+  // Compact rows are shorter than normal…
+  await density.getByText('compact', { exact: true }).click();
+  await expect.poll(rowH).toBeLessThan(normal);
+  // …and spacious rows are taller — proving the grid tracks the density token live (no resubscribe).
+  await density.getByText('spacious', { exact: true }).click();
+  await expect.poll(rowH).toBeGreaterThan(normal);
+});
+
 // M6.31 acceptance: copy a built-in → edit → save an owned user theme (persisted over WS_* → the server
 // ThemeRepository) → it live-switches; built-in/app themes are read-only (copy-only, no delete).
 test('theme editor: copy a built-in, save a user theme (live-switch), built-ins read-only', async ({

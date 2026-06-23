@@ -53,6 +53,9 @@ export function NotificationPanel({ center, onAction }: NotificationPanelProps):
     sourceRef.current = source;
     const grid = new SolisGrid(host, source, {
       columns: NOTIFICATION_COLUMNS.map((id) => ({ id, title: COLUMN_TITLES[id] ?? id })),
+      // Pinned row height — keeps this secondary panel's prior fixed height (the data grid derives its
+      // height from the density token + live-refreshes; making this panel density-aware is a follow-up).
+      rowHeight: 24,
       // Fixed newest-first order — no header sorting (avoids indicators that wouldn't reorder anything).
       sortable: false,
       // A row click runs the notification's primary action (e.g. open-view); acking is explicit (Ack all).
