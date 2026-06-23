@@ -431,4 +431,67 @@ describe('createConnectionClient', () => {
     expect(target.origin + target.pathname).toBe(OIDC.endSessionEndpoint);
     expect(target.searchParams.get('post_logout_redirect_uri')).toBe('https://app.test/');
   });
+
+  it('recordAction posts an actionLog request with a JSON detail + epoch-micros timestamp', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_700);
+    try {
+      const { worker, sent } = fakeWorker();
+      const client = createConnectionClient(worker, 'ws://x/swp');
+      client.recordAction('panel.open', {
+        windowId: 'w1',
+        panelId: 'p1',
+        detail: { tableRef: 'prices' },
+      });
+      const req = sent.find(
+        (m): m is Extract<PortRequest, { type: 'actionLog' }> =>
+          (m as { type?: string }).type === 'actionLog'
+      );
+      expect(req?.events).toEqual([
+        {
+          tsMicros: 1_700_000, // 1_700 ms × 1000
+          windowId: 'w1',
+          panelId: 'p1',
+          action: 'panel.open',
+          detail: '{"tableRef":"prices"}',
+        },
+      ]);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('recordAction defaults the scope to empty and omits detail when none given', () => {
+    const { worker, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    client.recordAction('login.start');
+    const req = sent.find(
+      (m): m is Extract<PortRequest, { type: 'actionLog' }> =>
+        (m as { type?: string }).type === 'actionLog'
+    );
+    expect(req?.events[0]).toMatchObject({
+      windowId: '',
+      panelId: '',
+      action: 'login.start',
+      detail: '',
+    });
+  });
+
+  it('recordMetric posts a clientMetrics request, including tags when supplied', () => {
+    const { worker, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    client.recordMetric('client.long_frames', 3);
+    client.recordMetric('client.panel_count', 4, { origin: 'client' });
+    const reqs = sent.filter(
+      (m): m is Extract<PortRequest, { type: 'clientMetrics' }> =>
+        (m as { type?: string }).type === 'clientMetrics'
+    );
+    expect(reqs[0]?.samples[0]).toMatchObject({ name: 'client.long_frames', value: 3 });
+    expect(reqs[0]?.samples[0]?.tags).toBeUndefined();
+    expect(reqs[1]?.samples[0]).toMatchObject({
+      name: 'client.panel_count',
+      value: 4,
+      tags: { origin: 'client' },
+    });
+  });
 });

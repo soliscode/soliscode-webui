@@ -1,6 +1,8 @@
 import { create } from '@bufbuild/protobuf';
 import {
+  type ActionLog,
   ByeSchema,
+  type ClientMetrics,
   type Command,
   CommandAckSchema,
   CommandRejectSchema,
@@ -1357,5 +1359,135 @@ describe('worker user filter (transport)', () => {
       )
     );
     expect(rejectsFor(d.posted, 7).at(-1)?.terminal).toBe(true);
+  });
+});
+
+describe('worker telemetry egress', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function connectDev() {
+    const drivers = bootWorker({});
+    drivers.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-1', resumeToken: 'r-1', heartbeatMs: 5000 })
+      )
+    );
+    return drivers;
+  }
+
+  const framesOfType = (ws: FakeWebSocket, type: MsgType) =>
+    ws.sent.map((b) => decodeProto(b)).filter((f) => f.type === type);
+
+  it('batches actions accumulated within a flush window into ONE ACTION_LOG frame at ≤1 Hz', () => {
+    const drivers = connectDev();
+    drivers.send({
+      type: 'actionLog',
+      events: [
+        { tsMicros: 1000, windowId: 'w1', panelId: 'p1', action: 'panel.open', detail: '{}' },
+        { tsMicros: 2000, windowId: 'w1', panelId: 'p2', action: 'panel.close', detail: '' },
+      ],
+    });
+    drivers.send({
+      type: 'actionLog',
+      events: [{ tsMicros: 3000, windowId: 'w1', panelId: '', action: 'theme.select', detail: '' }],
+    });
+    // Nothing sent before the timer fires.
+    expect(framesOfType(socket(), MsgType.ACTION_LOG)).toHaveLength(0);
+
+    vi.advanceTimersByTime(1000);
+    const frames = framesOfType(socket(), MsgType.ACTION_LOG);
+    expect(frames).toHaveLength(1);
+    const log = frames[0]?.payload as ActionLog;
+    expect(log.events.map((e) => e.action)).toEqual(['panel.open', 'panel.close', 'theme.select']);
+    expect(log.events[0]?.tsMicros).toBe(1000n);
+    expect(log.events[0]?.windowId).toBe('w1');
+
+    // A second window's worth of activity flushes on the NEXT tick (a fresh frame, not re-sent).
+    vi.advanceTimersByTime(1000);
+    expect(framesOfType(socket(), MsgType.ACTION_LOG)).toHaveLength(1);
+  });
+
+  it('batches metric samples into ONE CLIENT_METRICS frame per flush', () => {
+    const drivers = connectDev();
+    drivers.send({
+      type: 'clientMetrics',
+      samples: [{ name: 'client.long_frames', value: 3, tsMicros: 1000 }],
+    });
+    drivers.send({
+      type: 'clientMetrics',
+      samples: [{ name: 'client.panel_count', value: 4, tsMicros: 2000, tags: { origin: 'x' } }],
+    });
+    vi.advanceTimersByTime(1000);
+    const frames = framesOfType(socket(), MsgType.CLIENT_METRICS);
+    expect(frames).toHaveLength(1);
+    const metrics = frames[0]?.payload as ClientMetrics;
+    expect(metrics.samples.map((s) => s.name)).toEqual([
+      'client.long_frames',
+      'client.panel_count',
+    ]);
+    expect(metrics.samples[1]?.value).toBe(4);
+    expect(metrics.samples[1]?.tags.origin).toBe('x');
+  });
+
+  it('buffers telemetry while disconnected and drains it on reconnect', () => {
+    // Record BEFORE any connection exists (pre-login window): must not be dropped.
+    const drivers = bootWorker({});
+    drivers.send({
+      type: 'actionLog',
+      events: [{ tsMicros: 1, windowId: '', panelId: '', action: 'login.start', detail: '' }],
+    });
+    drivers.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    // Socket open but no WELCOME yet ⇒ not OPEN-for-send until open(); flush holds.
+    vi.advanceTimersByTime(2000);
+    socket().open();
+    socket().emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-1', resumeToken: 'r-1', heartbeatMs: 5000 })
+      )
+    );
+    vi.advanceTimersByTime(1000);
+    const frames = framesOfType(socket(), MsgType.ACTION_LOG);
+    expect(frames).toHaveLength(1);
+    expect((frames[0]?.payload as ActionLog).events.map((e) => e.action)).toEqual(['login.start']);
+  });
+
+  it('drops the oldest entries past the ring cap (bounded, never unbounded)', () => {
+    const drivers = connectDev();
+    // Cap is 1000; push 1001 single-event batches so the very first is evicted.
+    for (let i = 0; i < 1001; i += 1) {
+      drivers.send({
+        type: 'actionLog',
+        events: [{ tsMicros: i, windowId: '', panelId: '', action: `a${String(i)}`, detail: '' }],
+      });
+    }
+    vi.advanceTimersByTime(1000);
+    const log = framesOfType(socket(), MsgType.ACTION_LOG)[0]?.payload as ActionLog;
+    expect(log.events).toHaveLength(1000);
+    expect(log.events[0]?.action).toBe('a1'); // a0 was dropped (oldest)
+    expect(log.events.at(-1)?.action).toBe('a1000');
+  });
+
+  it('does not send an empty frame when there is nothing buffered', () => {
+    connectDev();
+    vi.advanceTimersByTime(3000);
+    expect(framesOfType(socket(), MsgType.ACTION_LOG)).toHaveLength(0);
+    expect(framesOfType(socket(), MsgType.CLIENT_METRICS)).toHaveLength(0);
   });
 });

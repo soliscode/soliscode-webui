@@ -31,10 +31,15 @@ client.onStatus((status) => {
 });
 
 if (loginBtn) {
-  loginBtn.onclick = (): void => void client.login();
+  loginBtn.onclick = (): void => {
+    // Recorded pre-connect; the worker buffers it and flushes once the session is up (doc 10).
+    client.recordAction('auth.login');
+    void client.login();
+  };
 }
 if (logoutBtn) {
   logoutBtn.onclick = (): void => {
+    client.recordAction('auth.logout');
     client.logout();
   };
 }

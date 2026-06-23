@@ -97,6 +97,7 @@ function makeConnection(
   subscribeSpecs: SubscribeSpec[];
   emitSubscribed: (info: SubscribedInfo) => void;
   saves: SavedWorkspace[];
+  recordedActions: { action: string; panelId?: string; detail?: Record<string, unknown> }[];
   loadCount: () => number;
   /** Sets what getMetadata returns (the live definition), for the metadata-update path. */
   setDefinition: (json: string) => void;
@@ -114,6 +115,8 @@ function makeConnection(
   const notificationCbs = new Set<(notification: NotificationMessage) => void>();
   const metadataResolvers: ((definition: string) => void)[] = [];
   const saves: SavedWorkspace[] = [];
+  const recordedActions: { action: string; panelId?: string; detail?: Record<string, unknown> }[] =
+    [];
   let loads = 0;
   let definition = '';
 
@@ -186,6 +189,10 @@ function makeConnection(
       notificationCbs.add(cb);
       return () => notificationCbs.delete(cb);
     },
+    recordAction: (action, opts) => {
+      recordedActions.push({ action, panelId: opts?.panelId, detail: opts?.detail });
+    },
+    recordMetric: vi.fn(),
   };
 
   return {
@@ -197,6 +204,7 @@ function makeConnection(
       }
     },
     saves,
+    recordedActions,
     loadCount: () => loads,
     setDefinition: (json) => {
       definition = json;
@@ -545,5 +553,88 @@ describe('AppShell', () => {
       expect(played).toEqual(['fill.ogg']);
     });
     hasFocus.mockRestore();
+  });
+
+  it('records a panel.open audit action on a user-initiated open', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await waitFor(() => {
+      expect(conn.subscribeSpecs.length).toBeGreaterThan(0);
+    });
+    expect(conn.recordedActions).toContainEqual({
+      action: 'panel.open',
+      panelId: 'panel.prices',
+      detail: undefined,
+    });
+  });
+
+  it('does NOT record panel.open for the first-run default-panel opens (non-interactive)', async () => {
+    const conn = makeConnection(); // no saved workspace → defaultPanels open via openWith, not openView
+    render(
+      <AppShell
+        model={interpret(METADATA)}
+        connection={conn.client}
+        defaultPanels={['panel.prices']}
+      />
+    );
+    await waitFor(() => {
+      expect(conn.subscribeSpecs.map((s) => s.tableRef)).toContain('prices');
+    });
+    expect(conn.recordedActions.some((a) => a.action === 'panel.open')).toBe(false);
+  });
+
+  it('records a workspace.save action when a layout change autosaves', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBe(1);
+    });
+    await flushMicrotasks();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await waitFor(
+      () => {
+        expect(conn.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+    await waitFor(() => {
+      const save = conn.recordedActions.find((a) => a.action === 'workspace.save');
+      expect(save?.detail).toMatchObject({ id: 'default' });
+    });
+  });
+
+  it('records a workspace.load action when a saved workspace is restored', async () => {
+    // Phase 1: capture a real saved envelope.
+    const first = makeConnection();
+    const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
+    await waitFor(() => {
+      expect(first.loadCount()).toBe(1);
+    });
+    await flushMicrotasks();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await waitFor(() => {
+      expect(first.saves.length).toBeGreaterThan(0);
+    });
+    view.unmount();
+
+    // Phase 2: a fresh shell restores that document → records workspace.load.
+    const second = makeConnection(first.saves.at(-1)?.document ?? '');
+    render(<AppShell model={interpret(METADATA)} connection={second.client} />);
+    await waitFor(() => {
+      expect(second.recordedActions.some((a) => a.action === 'workspace.load')).toBe(true);
+    });
+  });
+
+  it('records a theme.select action when the user switches the color theme', () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    // The Segmented color control renders its options as clickable labels.
+    fireEvent.click(screen.getByText('dark'));
+    expect(conn.recordedActions).toContainEqual({
+      action: 'theme.select',
+      panelId: undefined,
+      detail: { axis: 'color', value: 'theme.dark' },
+    });
   });
 });
