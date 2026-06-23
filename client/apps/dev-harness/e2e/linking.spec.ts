@@ -1,0 +1,53 @@
+import { expect, test } from '@playwright/test';
+
+// #43 acceptance (ADR-0016): panels joined to the same link channel follow each other's selection.
+// Selecting a symbol in one prices panel broadcasts an fdc3.instrument context; another prices panel on
+// the same channel reacts with the `highlight` consume reaction and selects the same row — proving the
+// full chain (grid selection → emit → worker bus fan-out → consume → applyLink) end-to-end. The panels
+// declare linking, so both stay mounted while hidden (keep-alive) and the consumer reacts off-screen.
+test('linked panels follow selection: select a symbol in one → the other highlights it', async ({
+  page,
+}) => {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+
+  // Open both prices panels (Watchlist becomes the active tab; Prices stays mounted behind it).
+  await page.locator('[data-panel="panel.prices"]').first().click();
+  await page.locator('[data-panel="panel.watchlist"]').first().click();
+
+  // Join BOTH panels to the red channel via each tab's link picker (every tab shows in the bar, even
+  // when its content is the inactive tab).
+  const watchlistTab = page.locator('.sc-panel-tab', { hasText: 'Watchlist' });
+  const pricesTab = page.locator('.sc-panel-tab', { hasText: 'Prices' });
+  await watchlistTab.locator('.sc-link-select').selectOption('red');
+  await pricesTab.locator('.sc-link-select').selectOption('red');
+
+  // Select the first row in the active Watchlist and capture its symbol (a user selection → emit).
+  const watchlist = page.locator('[data-sc-panel="panel.watchlist"]');
+  await expect
+    .poll(() => watchlist.locator('.sc-grid-body .sc-row').count(), { timeout: 15_000 })
+    .toBeGreaterThan(0);
+  const watchlistCell = watchlist
+    .locator('.sc-grid-body .sc-row')
+    .first()
+    .locator('[data-col="symbol"]');
+  const symbol = (await watchlistCell.textContent())?.trim() ?? '';
+  expect(symbol).not.toBe('');
+  await watchlistCell.click();
+
+  // Switch to Prices: it consumed the broadcast while hidden (keep-alive) and now shows the SAME symbol
+  // selected — the highlight reaction, end-to-end across the worker bus.
+  await pricesTab.getByText('Prices', { exact: true }).click();
+  const prices = page.locator('[data-sc-panel="panel.prices"]');
+  await expect
+    .poll(
+      async () => {
+        const selected = prices.locator('.sc-row.sc-selected [data-col="symbol"]');
+        return (await selected.count()) > 0
+          ? ((await selected.first().textContent())?.trim() ?? undefined)
+          : undefined;
+      },
+      { timeout: 10_000 }
+    )
+    .toBe(symbol);
+});

@@ -101,6 +101,21 @@ function panelHasChart(panel: PanelModel): boolean {
 }
 
 /**
+ * True when a panel's layout tree contains a view with panel-linking (ADR-0016). Such panels open
+ * keep-alive too: a linked panel must stay mounted while hidden so it can still **consume** context a
+ * co-channel panel broadcasts (and keep its bus membership) — otherwise the link would break whenever
+ * the panel isn't the active tab. Conservative on purpose: an emit-only panel doesn't strictly need it
+ * (a hidden panel can't be clicked), but keep-mounting any linked panel is the simple, safe direction.
+ */
+function panelHasLinking(panel: PanelModel): boolean {
+  const has = (node: LayoutNode): boolean =>
+    node.kind === 'view'
+      ? node.view.linking !== undefined
+      : node.children.some((child) => has(child.node));
+  return has(panel.layout);
+}
+
+/**
  * Mount a panel into its (Dockview) container: render its app-fixed layout tree as a non-interactive
  * nested flex split, mounting each leaf VIEW's content (the user docks panels but can't rearrange views
  * within one). Returns a disposer over every mounted view.
@@ -158,6 +173,8 @@ function mountPanel(
     );
   };
   container.style.cssText = 'display:flex;flex-direction:column;height:100%';
+  // Identify the panel's content by id (panel-scoped selectors for tests + debugging; panel linking).
+  container.dataset['scPanel'] = panel.id;
   render(panel.layout, container);
   return () => {
     for (const dispose of disposers) {
@@ -530,7 +547,7 @@ export function AppShell({
         title: panel.title,
         contentId: panelId,
         position,
-        keepMounted: panelHasChart(panel),
+        keepMounted: panelHasChart(panel) || panelHasLinking(panel),
         mount: (container, visibility) =>
           mountPanel(
             container,
