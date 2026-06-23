@@ -67,6 +67,12 @@ export {
 } from './series-buffer.js';
 export { runConnectionWorker } from './worker-core.js';
 export {
+  createTelemetryCollector,
+  type TelemetrySink,
+  type TelemetryGauges,
+  type TelemetryCollectorOptions,
+} from './telemetry.js';
+export {
   CommandTracker,
   type CommandHandle,
   type CommandState,

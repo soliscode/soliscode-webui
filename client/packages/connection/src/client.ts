@@ -149,6 +149,24 @@ export interface ConnectionClient {
   ): void;
   onCommandEvent(cb: (event: CommandMessage) => void): () => void;
   releaseCommand(correlation: number): void;
+  /**
+   * Records a semantic user action for the audit trail (doc 10 §User-action audit). The worker batches
+   * actions across windows and flushes one ACTION_LOG frame at ≤ 1 Hz (lowest-priority lane; buffered
+   * across reconnects, drop-oldest at a cap). {@code detail} is serialized to a JSON object string and
+   * MUST carry no sensitive values — redact at the call site (doc 09). Pass {@code windowId}/{@code
+   * panelId} to scope the action; both default to empty for app-level actions. Command submissions are
+   * NOT recorded here — the server audits those from the COMMAND frame (slice 3b).
+   */
+  recordAction(
+    action: string,
+    opts?: { windowId?: string; panelId?: string; detail?: Record<string, unknown> }
+  ): void;
+  /**
+   * Records one client telemetry sample (doc 10 §Client). The worker batches samples and flushes one
+   * CLIENT_METRICS frame at ≤ 1 Hz; the server keeps only catalog names (unknown names + high-cardinality
+   * tags are dropped server-side). Use sparingly — this is a coarse health signal, not per-event tracing.
+   */
+  recordMetric(name: string, value: number, tags?: Record<string, string>): void;
 }
 
 /** The browser surface the OIDC redirect dance touches; injectable so the client unit-tests cleanly. */
@@ -533,6 +551,26 @@ export function createConnectionClient(
     },
     releaseCommand(correlation) {
       send({ type: 'commandRelease', correlation });
+    },
+    recordAction(action, opts) {
+      send({
+        type: 'actionLog',
+        events: [
+          {
+            tsMicros: Date.now() * 1000,
+            windowId: opts?.windowId ?? '',
+            panelId: opts?.panelId ?? '',
+            action,
+            detail: opts?.detail ? JSON.stringify(opts.detail) : '',
+          },
+        ],
+      });
+    },
+    recordMetric(name, value, tags) {
+      send({
+        type: 'clientMetrics',
+        samples: [{ name, value, tsMicros: Date.now() * 1000, ...(tags ? { tags } : {}) }],
+      });
     },
   };
 }

@@ -48,10 +48,15 @@ client.onStatus((status) => {
 // Auth UX (doc 09): a login button while unauthenticated, a logout button once authenticated. In
 // dev mode the worker reports 'authenticated' immediately, so neither button is shown.
 if (loginBtn) {
-  loginBtn.onclick = (): void => void client.login();
+  loginBtn.onclick = (): void => {
+    // Recorded pre-connect; the worker buffers it and flushes once the session is up (doc 10).
+    client.recordAction('auth.login');
+    void client.login();
+  };
 }
 if (logoutBtn) {
   logoutBtn.onclick = (): void => {
+    client.recordAction('auth.logout');
     client.logout();
   };
 }

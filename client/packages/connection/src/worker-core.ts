@@ -14,7 +14,11 @@
  */
 import { create } from '@bufbuild/protobuf';
 import {
+  ActionEventSchema,
+  ActionLogSchema,
   ByeSchema,
+  ClientMetricSampleSchema,
+  ClientMetricsSchema,
   CommandSchema,
   decodeProto,
   encodeProto,
@@ -61,8 +65,10 @@ import {
 import { exchangeCode, refreshTokens, type OidcConfig, type TokenSet } from './auth.js';
 import {
   DEFAULT_HEARTBEAT_MS,
+  type ActionLogEntry,
   type AuthMessage,
   type AuthState,
+  type ClientMetricEntry,
   type CommandValue,
   type ConnStatus,
   type DecodedColumn,
@@ -280,6 +286,58 @@ export function runConnectionWorker(
     seq += 1n;
     socket.send(encodeProto({ seq, type, subId, correlation, payload }));
   };
+
+  // ── Telemetry/audit egress (doc 10) ────────────────────────────────────────────────────────────
+  // Windows post semantic actions + metric samples; the worker accumulates them in bounded ring
+  // buffers and flushes each to ONE ACTION_LOG / CLIENT_METRICS frame at ≤ 1 Hz. This is the
+  // lowest-priority lane: when the socket is down the rings keep buffering (drop-oldest at the cap)
+  // and drain on the next connect, so a flap costs at most TELEMETRY_CAP recent entries — never an
+  // unbounded queue or backpressure on the data lanes.
+  const TELEMETRY_CAP = 1000;
+  const TELEMETRY_FLUSH_MS = 1000;
+  const actionRing: ActionLogEntry[] = [];
+  const metricRing: ClientMetricEntry[] = [];
+
+  const pushBounded = <T>(ring: T[], items: readonly T[]): void => {
+    for (const item of items) {
+      if (ring.length >= TELEMETRY_CAP) {
+        ring.shift();
+      }
+      ring.push(item);
+    }
+  };
+
+  const flushTelemetry = (): void => {
+    if (!ready || !socket || socket.readyState !== WebSocket.OPEN) {
+      return; // hold in the rings until the handshake completes; drain on (re)connect
+    }
+    if (actionRing.length > 0) {
+      const events = actionRing.splice(0).map((e) =>
+        create(ActionEventSchema, {
+          tsMicros: BigInt(Math.trunc(e.tsMicros)),
+          windowId: e.windowId,
+          panelId: e.panelId,
+          action: e.action,
+          detail: e.detail,
+        })
+      );
+      sendFrame(MsgType.ACTION_LOG, 0, create(ActionLogSchema, { events }));
+    }
+    if (metricRing.length > 0) {
+      const samples = metricRing.splice(0).map((s) =>
+        create(ClientMetricSampleSchema, {
+          name: s.name,
+          value: s.value,
+          tsMicros: BigInt(Math.trunc(s.tsMicros)),
+          tags: s.tags ?? {},
+        })
+      );
+      sendFrame(MsgType.CLIENT_METRICS, 0, create(ClientMetricsSchema, { samples }));
+    }
+  };
+
+  // Runs for the worker's whole life (a SharedWorker is a single long-lived instance); no teardown.
+  setInterval(flushTelemetry, TELEMETRY_FLUSH_MS);
 
   const sendPing = (): void => {
     sendFrame(MsgType.PING, 0, create(PingSchema, { ts: BigInt(Date.now()) }));
@@ -813,6 +871,13 @@ export function runConnectionWorker(
         confirmedSubs.delete(request.subId);
         lastSeqBySub.delete(request.subId);
         break;
+      case 'actionLog':
+        // Accumulate; the 1 Hz timer flushes to one ACTION_LOG frame (drop-oldest at the cap).
+        pushBounded(actionRing, request.events);
+        break;
+      case 'clientMetrics':
+        pushBounded(metricRing, request.samples);
+        break;
       case 'metadataGet': {
         const wire = ++metadataSeq;
         metadataPorts.set(wire, { port, correlation: request.correlation });
@@ -1002,6 +1067,13 @@ export function runConnectionWorker(
         return;
       case 'commandRelease':
         processRequest(port, request); // idempotent route cleanup, safe in any connection state
+        return;
+      case 'actionLog':
+      case 'clientMetrics':
+        // Telemetry accumulates in its own bounded rings independent of connection state — buffer
+        // across the pre-login window and reconnect backoff, drain on the next OPEN socket. Never
+        // routed through the pending queue (it must not be lost on logout/expiry, nor block on auth).
+        processRequest(port, request);
         return;
       default:
         break;

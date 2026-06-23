@@ -85,6 +85,24 @@ export interface SubStatus {
   detail?: string;
 }
 
+/** One captured user action (doc 10 §User-action audit). `tsMicros` is epoch microseconds. */
+export interface ActionLogEntry {
+  tsMicros: number;
+  windowId: string;
+  panelId: string;
+  action: string;
+  /** Action context as a JSON object string; sensitive values are redacted at capture (doc 09). */
+  detail: string;
+}
+
+/** One client telemetry sample (doc 10 §Client). `tsMicros` is epoch microseconds. */
+export interface ClientMetricEntry {
+  name: string;
+  value: number;
+  tsMicros: number;
+  tags?: Record<string, string>;
+}
+
 /** Messages a window port sends to the worker. */
 export type PortRequest =
   // Note: OIDC endpoints are NOT sent here — the worker takes them from its own build-time options
@@ -105,6 +123,11 @@ export type PortRequest =
     }
   | { type: 'viewport'; subId: number; first: number; last: number }
   | { type: 'unsubscribe'; subId: number }
+  // Client telemetry/audit (doc 10): windows post semantic actions + metric samples; the worker
+  // accumulates them in bounded ring buffers and flushes each to one ACTION_LOG / CLIENT_METRICS frame
+  // at ≤ 1 Hz (lowest-priority lane). Detail carries NO sensitive values (redacted at capture, doc 09).
+  | { type: 'actionLog'; events: ActionLogEntry[] }
+  | { type: 'clientMetrics'; samples: ClientMetricEntry[] }
   // Diagnostic: drop the current socket to exercise reconnect + resume (a connection self-test; the
   // server keeps the resumable session, so data resumes rather than re-snapshots).
   | { type: 'forceReconnect' }

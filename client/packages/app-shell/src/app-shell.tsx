@@ -24,6 +24,7 @@ import {
 import {
   CommandTracker,
   createFrameScheduler,
+  createTelemetryCollector,
   type ConnectionClient,
   type FrameScheduler,
 } from '@soliscode/connection';
@@ -378,6 +379,11 @@ export function AppShell({
         if (stored && !disposedRef.current && rootRef.current) {
           rootRef.current.dataset.workspaceSavedRevision = String(stored.revision);
         }
+        if (stored) {
+          connection.recordAction('workspace.save', {
+            detail: { id: DEFAULT_WORKSPACE_ID, revision: stored.revision },
+          });
+        }
       });
   }, [connection]);
 
@@ -545,6 +551,7 @@ export function AppShell({
             // Corrupt/incompatible document — start fresh rather than restore something we can't read.
             return;
           }
+          connection.recordAction('workspace.load', { detail: { id: DEFAULT_WORKSPACE_ID } });
           const previousViewState = viewStateRef.current;
           restoringRef.current = true;
           try {
@@ -584,6 +591,10 @@ export function AppShell({
 
   const openView = useCallback(
     (viewId: string): void => {
+      // User-initiated panel open (menu/catalog click, a notification or row open-view action) — the
+      // audit action. The first-run default layout + workspace restore open through openWith directly,
+      // so those non-interactive opens are not recorded here.
+      connection.recordAction('panel.open', { panelId: viewId });
       const controller = controllerRef.current;
       if (controller) {
         openWith(controller, viewId);
@@ -591,7 +602,7 @@ export function AppShell({
         pendingViewsRef.current.push(viewId);
       }
     },
-    [openWith]
+    [openWith, connection]
   );
   // Keep the stable openView indirection current (used by the notification runtime's openPanel + row
   // open-view actions, which are created in effects keyed on the connection, not on openView).
@@ -648,6 +659,19 @@ export function AppShell({
     };
   }, [connection]);
 
+  // Window-side telemetry (doc 10 §Client): a collector observes Long Animation Frames + reconnects
+  // and samples the open-panel count each tick, shipping coarse health metrics through the connection
+  // (the worker batches them into CLIENT_METRICS at ≤ 1 Hz). row_count is intentionally omitted — the
+  // per-store registry isn't threaded through the keep-alive mount path, and the server's authoritative
+  // swp.subscriptions.rows gauge (slice 1) already covers row capacity per session.
+  useEffect(
+    () =>
+      createTelemetryCollector(connection, {
+        gauges: () => ({ panelCount: controllerRef.current?.panels().length ?? 0 }),
+      }),
+    [connection]
+  );
+
   // Cheap; recomputed each render (a theme switch bumps state → re-render → fresh resolved tokens).
   const antdTheme = deriveAntdTheme(engine.tokens(), engine.mode());
   const dockviewClass = engine.mode() === 'dark' ? 'dockview-theme-dark' : 'dockview-theme-light';
@@ -657,7 +681,12 @@ export function AppShell({
       <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
         <div className="sc-app-topbar" style={TOPBAR_STYLE}>
           <MenuBar menus={model.menus} panelTitle={panelTitle} onOpenPanel={openView} />
-          <ThemeSwitcher engine={engine} />
+          <ThemeSwitcher
+            engine={engine}
+            onSelect={(axis, value) => {
+              connection.recordAction('theme.select', { detail: { axis, value } });
+            }}
+          />
         </div>
         <div className="sc-app-body" style={BODY_STYLE}>
           <PanelCatalog
