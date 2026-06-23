@@ -5,10 +5,13 @@
 ## Summary
 
 Theming has two **independent axes**: **color** and **density** (compact/normal/spacious). The
-color axis is a **three-tier token hierarchy** so a theme can be restyled from ~12–15 seed colors
-yet tweaked down to per-panel detail, resolved at runtime through CSS `var()` reference chains
-(ADR-0017). Themes are **first-class, user-owned entities**: users create, copy, modify, save, and
-live-switch their own color themes; built-in and app themes are read-only sources to copy from.
+color axis is a **two-tier-editable semantic palette** (ADR-0020, refining ADR-0017): a theme is
+restyled by setting ~15 AntD-v5-aligned **semantic anchors** (the editable layer), which the
+**component tokens** (table/dock/form/chart, plus the finance up/down/flash domain tokens) alias by
+default; an optional Tier-0 seed→ramp (OKLCH) path remains for generated brand ramps. Resolved at
+runtime through CSS `var()` reference chains. Themes are **first-class, user-owned entities**: users
+create, copy, modify, save, and live-switch their own color themes; built-in and app themes are
+read-only sources to copy from.
 Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-architecture.md)
 (theming); component: [../components/frontend/theme-engine.md](../components/frontend/theme-engine.md);
 metadata: [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
@@ -17,11 +20,11 @@ metadata: [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
 
 - As a user, I run dark + compact on my trading rig and light + spacious on my laptop, switching
   each axis independently.
-- As a user, I copy the built-in "dark" theme, nudge a few seed colors to match my desk's house
-  style, save it as "My Dark", and it follows me to any device.
+- As a user, I copy the built-in "dark" theme, adjust a few of the ~15 semantic anchors to match my
+  desk's house style, save it as "My Dark", and it follows me to any device.
 - As a power user, I drill in and set the grid's up/down colors and the chart axis color exactly,
-  without touching anything else.
-- As an app author, I ship a branded color theme in metadata using the same token hierarchy.
+  without touching anything else; or, for a full brand reskin, I switch on the advanced seed panel.
+- As an app author, I ship a branded color theme in metadata using the same token model.
 - As a user with my OS in dark mode, the app follows automatically if I want it to.
 
 ## Functional behavior
@@ -32,34 +35,36 @@ metadata: [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
   theme and a density theme is valid — the axes share no tokens. Density (`--sc-row-height`,
   `--sc-pad`, font-size scale) is unchanged by this spec and remains a separate pick.
 
-### Color token hierarchy (three tiers)
+### Color token model (two-tier-editable; ADR-0020)
 
-- T2. **Tier 1 — primitive/reference.** ~12–15 **seed** colors, each generating a tonal **ramp**
-  (e.g. `--sc-ref-neutral-{50..950}`, `--sc-ref-brand-*`, and status seeds positive/negative/
-  warning/info/critical), plus a curated **categorical data-viz** palette
-  (`--sc-ref-series-1..N`) — a flat, distinguishable, colorblind-considerate ordered list, **not**
-  a ramp. Ramps are generated from seeds in a perceptual space (OKLCH/HCT) at author/save time and
-  emitted as concrete values (no runtime `oklch()` dependency); built-in themes may hand-tune steps.
-- T3. **Tier 2 — semantic/system.** General tokens used by all fields and panels (`--sc-color-bg`,
-  `--sc-color-surface`, `--sc-color-text`, `--sc-color-border`, `--sc-color-positive`,
-  `--sc-color-negative`, severity, flash, `--sc-up`/`--sc-down`). Each **defaults from a primitive
-  ramp step** via `var()`. **Light/dark is expressed here**: a semantic token maps to different
-  ramp steps per mode over the shared primitive ramps.
-- T4. **Tier 3 — component.** Panel/view-specific tokens (`--sc-grid-up`, `--sc-grid-cell-bg`,
-  `--sc-chart-axis`, …), each **defaulting from a semantic token** via `var()`.
-- T5. **Override at any tier.** A theme overriding only the ~12–15 seeds reskins everything (the
-  defaults cascade); overriding a semantic or component token tweaks precisely that. Because tiers
-  are `var()` chains, overriding any tier cascades to lower tiers automatically with no recompute.
+- T2. **Tier 1 — semantic anchors (the editable layer).** ~15 top-level `--sc-color-*` tokens —
+  `primary`, `bg-base`/`bg-surface`/`bg-elevated`, `border`/`border-subtle`,
+  `text`/`text-secondary`/`text-disabled`, `success`/`warning`/`error`/`info`, `selected`, `overlay` —
+  AntD-v5-aligned, carrying the light/dark **values**. These are the only tokens a user edits to
+  reskin the app.
+- T3. **Tier 2 — component.** Per-surface tokens — `--sc-table-*`, `--sc-dock-*`, `--sc-form-*`,
+  `--sc-chart-*`, and the finance domain tokens `--sc-up`/`--sc-down`/`--sc-flash-*`/`--sc-grid-*` —
+  each **defaulting from (aliasing) a Tier-1 anchor** via `var()` (e.g.
+  `--sc-table-header-bg: var(--sc-color-bg-base)`, `--sc-up: var(--sc-color-success)`). Override one
+  only to make an element diverge from its anchor.
+- T4. **Categorical series palette.** A separate ramp of up to 10 distinct, colorblind-considerate
+  hues (`--sc-ref-series-1..N`, brightened in dark mode) for chart series — its own palette, **not**
+  an alias of the neutrals; maps onto the ECharts `color` array.
+- T5. **Tier 0 — seeds (optional, advanced).** A theme may instead carry ~12–15 **seed** colors that
+  generate tonal ramps (OKLCH, at author/save time, emitted as concrete values — no runtime
+  `oklch()`) for a generated brand reskin; the anchors then default from ramp steps. This is the
+  advanced path, not the default editing surface. Because tiers are `var()` chains, overriding any
+  tier cascades to lower tiers automatically with no recompute.
 
 ### Themes as user-owned entities
 
 - T6. **Provenance.** Three sources, all using the same token schema: **built-in** (framework),
   **app** (Application Definition `themes[]`), and **user** (created/copied). Built-in and app
   themes are **read-only**; a user **copies** one to get a private, editable theme.
-- T7. **Create / copy / modify / save.** A user creates a new theme or copies any visible theme,
-  edits it in the theme editor at any tier (seeds for a fast reskin, or semantic/component for
-  detail), and saves it. Users may **modify only themes they own**; built-in/app themes can be
-  copied but not edited in place.
+- T7. **Create / copy / modify / save.** A user creates a new theme or copies any visible theme and
+  edits the **semantic anchors** in the theme editor (with an optional advanced panel for seeds and
+  per-component overrides), then saves it. Users may **modify only themes they own**; built-in/app
+  themes can be copied but not edited in place.
 - T8. **Persistence.** User themes persist server-side per **(user, app)** — owner-scoped by
   subject id and keyed by app so a theme made in one app isn't surfaced in an unrelated one — via
   the Theme service ([../components/backend/repository-and-audit.md](../components/backend/repository-and-audit.md));
@@ -92,7 +97,7 @@ metadata: [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
   (text/background and status pairs); CI runs automated contrast checks. App- and user-authored
   themes get a publish/save-time contrast lint (warning, not rejection).
 - T16. Flash/up/down and severity colors are tokens, so **colorblind-friendly** variants are a
-  theme: swapping the positive/negative seeds (e.g. blue/orange for green/red) restyles all up/down
+  theme: swapping the success/error (up/down) anchor colors (e.g. blue/orange for green/red) restyles all up/down
   and status usage.
 
 ## Non-functional notes
@@ -105,10 +110,12 @@ metadata: [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
 ## Metadata/config surface
 
 `themes[]` per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): each theme has
-`id`, `kind` (`color`/`density`), `mode` (light/dark, color only), and a tiered `tokens` block —
-`ref` (seeds + categorical), `semantic`, and `component` maps whose values may be literal colors or
-references to a higher tier (`{ref.brand.600}` ⇄ `var(--sc-ref-brand-600)`). App may set default
-theme ids. Built-in themes ship with `@soliscode/theme` in the same shape. **User themes use the
+`id`, `kind` (`color`/`density`), `mode` (light/dark, color only), and a `tokens` block — a
+`semantic` map (the ~15 editable anchors, carrying values), a `component` map (overrides; each
+otherwise aliases an anchor), a top-level `series` array (the categorical chart ramp), and an
+**optional** `ref` (seeds) for the generated-ramp path. Values may be literal colors or references
+(`var(--sc-color-*)` / `var(--sc-ref-*)`). App may set default theme ids. Built-in themes ship with
+`@soliscode/theme` in the same shape. **User themes use the
 identical schema but persist via the Theme service, not the Application Definition.** The theme
 pickers and OS-sync flag live in the global settings scope.
 

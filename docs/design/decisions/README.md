@@ -25,9 +25,10 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0014](adr-0014-keyed-conflation-priority-lanes.md) | Keyed last-value conflation with priority lanes | Accepted |
 | [ADR-0015](adr-0015-versioning-and-compatibility.md) | Versioning and compatibility rules | Accepted |
 | [ADR-0016](adr-0016-panel-linking-fdc3-channels.md) | Panel linking via FDC3-aligned context channels | Accepted |
-| [ADR-0017](adr-0017-hierarchical-design-tokens-user-themes.md) | Hierarchical color design tokens and user-owned themes | Accepted |
+| [ADR-0017](adr-0017-hierarchical-design-tokens-user-themes.md) | Hierarchical color design tokens and user-owned themes | Accepted (refined by ADR-0020) |
 | [ADR-0018](adr-0018-panels-as-view-layouts.md) | Panels as app-arranged layouts of typed views | Accepted |
 | [ADR-0019](adr-0019-actions-framework.md) | Actions as a scoped affordance layer over commands | Proposed |
+| [ADR-0020](adr-0020-two-tier-editable-semantic-palette.md) | Two-tier-editable semantic color palette (refines ADR-0017) | Proposed |
 
 ## Format
 
@@ -45,7 +46,10 @@ Each ADR follows the same structure:
 - **Consequences** — positive, negative, and follow-up obligations the decision creates.
 
 Conventions: one decision per ADR; ADRs are immutable once Accepted — a change of direction is a
-new ADR that supersedes the old one. All libraries referenced must carry OSI-approved licenses
+new ADR that supersedes the old one — or, when the original decision still stands and only a part is
+revised, a new ADR that **refines** it (the refined ADR keeps its `Accepted` status with a
+"refined by ADR-XXXX" note rather than being superseded; e.g. ADR-0020 refines ADR-0017). All
+libraries referenced must carry OSI-approved licenses
 (assumption A2, NFR Q1); license names are stated where a choice was license-sensitive. The
 canonical vocabulary from [../README.md](../README.md) (Client, UI Server, Adapter Server,
 Internal Bus, SWP, Record, Table, View, Panel, Workspace, Application Definition) is used

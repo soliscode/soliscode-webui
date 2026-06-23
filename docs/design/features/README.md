@@ -14,7 +14,7 @@ surface per [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
 | [charts.md](charts.md) | ECharts-based streaming charts with metadata series bindings, zoom/crosshair/legend, downsampling | MVP (line/bar/area/candlestick); Phase 2 (full catalog) |
 | [layout-and-windowing.md](layout-and-windowing.md) | Dockview panels (tabs/splits/float/drag-dock), multiple top-level windows on one connection, panel moves, panel header anatomy | MVP |
 | [workspaces.md](workspaces.md) | Named workspaces, autosave, restore SLOs (L7/L8), per-panel view state, default from metadata, multi-device | MVP |
-| [themes.md](themes.md) | Independent color × density axes; three-tier color tokens (seeds→semantic→component); built-in/app/user-owned themes; light/dark, OS sync, WCAG 2.1 AA | MVP (sharing Phase 2) |
+| [themes.md](themes.md) | Independent color × density axes; two-tier-editable semantic palette (anchors → component aliases; seeds optional); built-in/app/user-owned themes; light/dark, OS sync, WCAG 2.1 AA | MVP (sharing Phase 2) |
 | [panel-linking.md](panel-linking.md) | Colored context channels (FDC3-aligned) sharing selection across panels/windows; metadata-driven emit/consume; client-only bus | MVP (intents/external FDC3 bridge later) |
 | [notifications-and-sounds.md](notifications-and-sounds.md) | Severity-modeled notifications: rate-limited toasts, notification panel, customizable event-class sounds | MVP |
 | [forms.md](forms.md) | Metadata-driven fields/forms mirroring command param schemas; full command lifecycle UX | MVP |

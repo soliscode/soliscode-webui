@@ -38,7 +38,7 @@ driven, SLO-compliant real-time views — end to end, validated by the financial
 - Forms engine (metadata-driven fields + validation), used by order entry and settings.
 - Notifications: toasts + notification panel (recent-notifications table); default sounds with
   user-customizable mapping.
-- Theming: hierarchical color themes (primitive seeds → semantic → component tiers, light/dark) ×
+- Theming: two-tier-editable semantic color themes (anchors → component aliases; light/dark) ×
   density themes (compact/normal/spacious), independent axes; user-owned themes (create/copy/edit/
   save, owner-only, live switch) alongside built-in and app themes (ADR-0017).
 - Panel linking: colored context channels (FDC3-aligned) sharing selection context across panels

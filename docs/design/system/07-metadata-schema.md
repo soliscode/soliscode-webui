@@ -254,16 +254,19 @@ every command (publish-time validation) since any command can time out during fa
 "themes": [
   { "id": "theme.dark", "kind": "color", "mode": "dark",
     "tokens": {
-      "ref": {
-        "seeds":  { "neutral": "#0f1318", "brand": "#3b82f6",
-                    "positive": "#26c281", "negative": "#e8504f" },
-        "series": ["#3b82f6", "#26c281", "#e8a33d", "#a855f7"]
-      },
-      "semantic":  { "--sc-color-bg": "var(--sc-ref-neutral-950)",
-                     "--sc-color-text": "var(--sc-ref-neutral-50)",
-                     "--sc-color-positive": "var(--sc-ref-positive-500)",
-                     "--sc-up": "var(--sc-color-positive)" },
-      "component": { "--sc-grid-up": "var(--sc-color-positive)" }
+      "semantic":  { "--sc-color-primary": "#1668dc",
+                     "--sc-color-bg-base": "#141414",
+                     "--sc-color-bg-surface": "#1f1f1f",
+                     "--sc-color-bg-elevated": "#262626",
+                     "--sc-color-border": "#424242",
+                     "--sc-color-border-subtle": "#303030",
+                     "--sc-color-text": "rgba(255,255,255,.85)",
+                     "--sc-color-success": "#49aa19",
+                     "--sc-color-error": "#dc4446",
+                     "--sc-color-selected": "#111a2c" },
+      "series": ["#4096ff","#73d13d","#ffc53d","#ff7875","#9254de",
+                 "#36cfc9","#f759ab","#ffa940","#597ef7","#bae637"],
+      "component": { "--sc-table-row-hover-bg": "var(--sc-color-selected)" }
     } },
   { "id": "density.compact", "kind": "density",
     "tokens": { "--sc-row-height": "22px", "--sc-pad": "4px" } }
@@ -278,13 +281,17 @@ every command (publish-time validation) since any command can time out during fa
 ]
 ```
 
-Color themes use the **three-tier token hierarchy** (ADR-0017,
-[../features/themes.md](../features/themes.md)): `ref` seeds (each generating a ramp, e.g.
-`--sc-ref-neutral-{50..950}`) plus a categorical `series` palette; `semantic` tokens defaulting
-from ref steps (and carrying the light/dark mapping); `component` tokens defaulting from semantic.
-Token values may be literal colors or references to a higher tier (`var(--sc-ref-*)` /
-`var(--sc-color-*)`); a theme may override only `ref` for a reskin or drill into lower tiers.
-Density themes keep a flat token map. `defaultThemes` names the app's default `light`/`dark` color
+Color themes use the **two-tier-editable token model** (ADR-0020, refining ADR-0017;
+[../features/themes.md](../features/themes.md)): the editable layer is `semantic` — ~15 top-level
+`--sc-color-*` anchors (primary, bg-base/surface/elevated, border/border-subtle,
+text/secondary/disabled, success/warning/error/info, selected, overlay; AntD-v5-aligned) that carry
+the light/dark values. `component` tokens (`--sc-table-*`, `--sc-dock-*`, `--sc-form-*`,
+`--sc-chart-*`, plus the retained finance domain tokens `--sc-up`/`--sc-down`/`--sc-flash-*`) each
+**default to (alias) a semantic anchor** and are set only to diverge. The categorical chart `series`
+ramp (8–10 hues, `--sc-ref-series-1..10`) is its own palette — it does not alias the neutrals.
+**Optional `ref` seeds** (Tier 0) remain available for a generated tonal ramp (OKLCH), but a theme
+that sets the semantic anchors directly needs no seeds. Token values may be literal colors or
+references (`var(--sc-color-*)` / `var(--sc-ref-*)`). Density themes keep a flat token map. `defaultThemes` names the app's default `light`/`dark` color
 theme ids (used by OS-sync, which toggles between them — themes.md T14) and the default `density`
 id. The same schema describes built-in, app, and **user-owned** themes — but user themes persist
 via the Theme service (owner-scoped `ThemeRepository`), not the Application Definition (themes.md). Publish/save-time validation: token names match their tier,

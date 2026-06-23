@@ -4,13 +4,22 @@
 
 ## Responsibility
 
-Owns the two independent theming axes — **color** (a three-tier token hierarchy, light/dark +
-named variants) and **density** (compact/normal/spacious) — as CSS custom-property token sets
-applied per window, and owns the lifecycle of **user-owned color themes** (create/copy/edit/save)
-backed by the Theme service. Resolves the color hierarchy through CSS `var()` reference chains,
-generates ramps from seed colors, bridges the semantic tier into AntD's ConfigProvider, and derives
-the ECharts theme — so every component, framework or AntD or canvas, renders from one token source
-(ADR-0017).
+Owns the two independent theming axes — **color** and **density** (compact/normal/spacious) — as CSS
+custom-property token sets applied per window, and owns the lifecycle of **user-owned color themes**
+(create/copy/edit/save) backed by the Theme service. Resolves color through CSS `var()` reference
+chains, bridges the semantic tier into AntD's ConfigProvider, and derives the ECharts theme — so
+every component, framework or AntD or canvas, renders from one token source.
+
+> **Color model (ADR-0020, refining ADR-0017).** The color axis is a **two-tier-editable palette**:
+> the editable layer is **Tier 1 — ~15 AntD-v5-aligned semantic anchors** (`--sc-color-primary`,
+> `--sc-color-bg-{base,surface,elevated}`, `--sc-color-border{,-subtle}`,
+> `--sc-color-text{,-secondary,-disabled}`, `--sc-color-{success,warning,error,info}`,
+> `--sc-color-selected`, `--sc-color-overlay`); **Tier 2 — component tokens** (`--sc-table-*`,
+> `--sc-dock-*`, `--sc-form-*`, `--sc-chart-*`, and the retained finance domain tokens
+> `--sc-up`/`--sc-down`/`--sc-flash-*`) each default to (alias) a Tier-1 anchor. **Tier 0 — seed→ramp
+> OKLCH generation is optional** (a brand-reskin convenience), no longer the default editing surface.
+> The chart categorical `series` ramp (8–10 hues) is its own palette. Full token tables + values are in
+> ADR-0020.
 
 ## Public interface
 
@@ -74,19 +83,29 @@ function useToken(name: `--sc-${string}`): string;                         // ra
 
 ## Internal design
 
-**Three-tier tokens on `:root` via `var()` chains (ADR-0017).** The color axis is three tiers:
-**tier 1** primitive ramps + categorical, where each named seed generates step variables
-`--sc-ref-<seed>-<step>` (e.g. `--sc-ref-neutral-50..950`) plus `--sc-ref-series-1..N`; **tier 2**
-semantic (`--sc-color-*`, `--sc-up`/`--sc-down`, severity, flash) each defaulting from a ref step;
-**tier 3** component (`--sc-grid-*`, `--sc-chart-*`) each defaulting from a semantic token. Defaults
-are expressed as references — `--sc-color-positive: var(--sc-ref-green-600)`,
-`--sc-grid-up: var(--sc-color-positive)` — so overriding any tier cascades to lower tiers natively.
-For **DOM styling there is no JS resolution and no recompute** (the browser resolves `var()`).
-Built-in base sets (light, dark, three densities) ship with the package; a theme overlays only the
-tokens it overrides (seeds alone for a reskin, or semantic/component for detail). Applying a theme
-writes the merged map onto `document.documentElement.style` in one batch (`cssText` composition).
+**Two-tier-editable tokens on `:root` via `var()` chains (ADR-0020, refining ADR-0017).** The color
+axis has two everyday tiers plus an optional generator tier: **Tier 1 — semantic anchors**
+(`--sc-color-primary`, `--sc-color-bg-{base,surface,elevated}`, `--sc-color-border{,-subtle}`,
+`--sc-color-text{,-secondary,-disabled}`, `--sc-color-{success,warning,error,info}`,
+`--sc-color-selected`, `--sc-color-overlay`) — the editable layer, AntD-v5-aligned, carrying the
+light/dark values; **Tier 2 — component** (`--sc-table-*`, `--sc-dock-*`, `--sc-form-*`,
+`--sc-chart-*`, and the finance domain tokens `--sc-up`/`--sc-down`/`--sc-flash-*`/`--sc-grid-*`) each
+defaulting from a Tier-1 anchor — e.g. `--sc-table-header-bg: var(--sc-color-bg-base)`,
+`--sc-up: var(--sc-color-success)`, `--sc-grid-up: var(--sc-up)` — so overriding an anchor cascades to
+components natively. **Tier 0 — optional seeds**: a theme may carry `ref` seeds that generate a
+`--sc-ref-<seed>-<step>` ramp (OKLCH) for a brand reskin, but a theme that sets the anchors directly
+needs none. The categorical chart `series` ramp (`--sc-ref-series-1..N`) is its own palette. For
+**DOM styling there is no JS resolution and no recompute** (the browser resolves `var()`). Built-in
+base sets (light, dark, three densities) ship with the package; a theme overlays only the tokens it
+overrides. Applying a theme writes the merged map onto `document.documentElement.style` in one batch.
 All framework component CSS consumes only `--sc-*` variables — switching themes is a variable swap,
 never a stylesheet swap or React re-render.
+
+**Stored-theme key aliasing.** Themes saved before ADR-0020 reference the old anchor names; the engine
+applies a **read-time alias map** (old→new, e.g. `--sc-color-bg`→`--sc-color-bg-base`,
+`--sc-color-text-muted`→`--sc-color-text-secondary`, `--sc-sev-error`→`--sc-color-error`) when loading
+a theme, so old documents keep resolving (additive, expand/contract per ADR-0015; the map is dropped a
+release later).
 
 **Concrete values for JS consumers.** AntD, ECharts, and the contrast lint need concrete colors,
 not `var(--sc-ref-*)` strings, so on each apply/edit the engine resolves the token graph **once** to
@@ -95,13 +114,13 @@ consume. DOM elements still use the `var()` chains directly; only these JS bridg
 snapshot. (Resolution is a topological walk of the reference graph; cycles are rejected at
 publish/save validation.)
 
-**Light/dark.** A color theme is **single-mode** (`mode: light|dark`); a light theme and a dark
-theme are two theme entries that may share the same mode-agnostic tier-1 ramps but carry different
-semantic mappings (light: `--sc-color-bg: var(--sc-ref-neutral-50)`; dark:
-`var(--sc-ref-neutral-950)`) — this is the "semantic remap over shared ramps." The app designates a
-**default light and default dark** theme id; `osSyncPair()` returns them and OS-sync
-(`prefers-color-scheme`) toggles between that pair. Copying a theme preserves its `mode`; a user
-who wants both makes (or copies) a theme of each mode.
+**Light/dark.** A color theme is **single-mode** (`mode: light|dark`); a light theme and a dark theme
+are two entries that carry **mode-correct values directly on the semantic anchors** (light
+`--sc-color-bg-base: #f5f5f5`; dark `#141414`) — light/dark lives in the anchor values, not in a ramp
+remap. (A theme that opts into Tier-0 seeds may still express the difference as a semantic-remap over
+shared ramps, but that is no longer the default.) The app designates a **default light and default
+dark** theme id; `osSyncPair()` returns them and OS-sync (`prefers-color-scheme`) toggles between that
+pair. Copying a theme preserves its `mode`; a user who wants both makes (or copies) one of each mode.
 
 **Seed → ramp generation.** `generateRamp` expands a seed into a tonal ramp in a perceptual color
 space (**OKLCH**) with contrast-aware step spacing. **Implemented in-house** (`oklch.ts`: a small
@@ -113,24 +132,28 @@ time** in the editor and at build time for built-ins, emitting concrete values �
 runtime `oklch()` dependency** and built-in themes may hand-tune any generated step. The categorical
 data-viz palette (`--sc-ref-series-*`) is curated, not generated.
 
-**Two axes, independently switchable.** The engine holds `(colorId, densityId)` in the
-application-state Zustand store; the resolved color map is
-`ref(seeds→ramps) ⊕ semantic(mode) ⊕ component ⊕ themeOverrides`, applied alongside the
-independent density map `densityBase ⊕ densityTheme`. Axes never define the same token (color is
-`--sc-ref-*`/`--sc-color-*`/component color tokens; density is `--sc-row-height`/`--sc-pad`/
-`--sc-font-size`/control heights); violations rejected at metadata publish/save validation.
+**Two axes, independently switchable.** The engine holds `(colorId, densityId)`; the resolved color
+map is `(optional ref seeds→ramps) ⊕ semantic anchors ⊕ component aliases ⊕ series`, applied alongside
+the independent density map `densityBase ⊕ densityTheme`. Axes never define the same token (color is
+`--sc-color-*`/component color tokens/`--sc-ref-*`; density is `--sc-row-height`/`--sc-pad`/
+`--sc-font-size`/control heights); violations rejected at publish/save validation.
 
-**AntD ConfigProvider bridge (semantic tier).** `deriveAntdTheme` maps the **semantic** tokens into
-AntD's token system: `--sc-color-bg→colorBgBase`, `--sc-color-text→colorTextBase`,
-accent/severity→`colorPrimary`/`colorError`/..., `mode:'dark'`→`theme.darkAlgorithm`; density maps
-to `componentSize` plus `controlHeight`/`fontSize`/`padding` from `--sc-row-height`/`--sc-pad`/
-`--sc-font-size`. Mapping at the semantic tier (not primitives) keeps the bridge stable as themes
-restyle seeds. The app shell wraps each window's React tree in `<ConfigProvider theme={derived}>`;
+**AntD ConfigProvider bridge (semantic tier).** `deriveAntdTheme` maps the **semantic anchors** onto
+AntD v5 seed tokens near-1:1: `--sc-color-bg-base→colorBgBase`+`colorBgLayout` (the canvas),
+`--sc-color-bg-surface→colorBgContainer`, `--sc-color-bg-elevated→colorBgElevated`,
+`--sc-color-text→colorText`, `--sc-color-text-secondary→colorTextSecondary`,
+`--sc-color-border→colorBorder`, `--sc-color-border-subtle→colorBorderSecondary`,
+`--sc-color-primary→colorPrimary`, `--sc-color-{success,warning,error,info}→colorSuccess/Warning/Error/Info`,
+`mode:'dark'→theme.darkAlgorithm`; density maps to `componentSize` plus
+`controlHeight`/`fontSize`/`padding` from `--sc-row-height`/`--sc-pad`/`--sc-font-size`. AntD-aligned
+anchor values keep this mapping near-lossless. The app shell wraps each window's React tree in `<ConfigProvider theme={derived}>`;
 this is the *only* React-visible theme state, changing only on axis switch (low rate).
 
 **Theme editor and user-theme store.** The engine builds owner-editable `ThemeDraft`s
-(`createTheme`/`copyTheme`) and previews them live (`preview` → `:root` swap, no save); seed edits
-regenerate ramps via `generateRamp`. **Persistence is an injected `ThemeStore` port** — the engine
+(`createTheme`/`copyTheme`) and previews them live (`preview` → `:root` swap, no save). The primary
+editing surface is the **Tier-1 semantic anchors** (ADR-0020) — the ~15 `--sc-color-*` values that
+reskin the app; an **optional advanced panel** edits Tier-0 seeds, which regenerate ramps via
+`generateRamp` (OKLCH). **Persistence is an injected `ThemeStore` port** — the engine
 imports no `@soliscode/connection` (graph: theme = —); the **`ThemeStore` implementation and the
 editor UI live in `@soliscode/settings`** (sibling of the settings dialog, where theme selection
 already lives), persisting over the connection's `WS_*` resource CRUD to the owner-scoped

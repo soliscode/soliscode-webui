@@ -77,7 +77,7 @@ monolith path < 50 ms p95 at 50k/sec simulator rate (leaves budget for bus + sca
     search, user filters, column persistence in view state.
 22. Charts: ECharts wrapper with streaming buffers + downsampling; line/bar/area/candlestick;
     chart view metadata binding.
-23. Theming + settings framework (ADR-0017): three-tier color tokens (seeds→semantic→component)
+23. Theming + settings framework (ADR-0017): color tokens (seeds→semantic→component; refined to a two-tier-editable palette by ADR-0020)
     via CSS `var()` chains with seed→ramp generation (OKLCH) and concrete resolution for AntD/
     ECharts/contrast; density axis; single-mode themes + app `defaultThemes` light/dark for OS
     sync; settings registry, cascade, global dialog, panel menus. **AC**: Playwright visual matrix;

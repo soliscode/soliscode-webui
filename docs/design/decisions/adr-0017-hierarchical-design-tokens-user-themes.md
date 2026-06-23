@@ -1,6 +1,6 @@
 # ADR-0017 — Hierarchical Color Design Tokens and User-Owned Themes
 
-**Status**: Accepted
+**Status**: Accepted (refined by [ADR-0020](adr-0020-two-tier-editable-semantic-palette.md))
 **Date**: 2026-06-14
 
 ## Context
