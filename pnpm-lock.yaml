@@ -311,6 +311,13 @@ importers:
         version: 4.1.8(@types/node@25.9.3)(@vitest/coverage-v8@4.1.8)(jsdom@29.1.1)(vite@7.3.5(@types/node@25.9.3)(jiti@2.7.0)(yaml@2.9.0))
 
   client/packages/settings:
+    dependencies:
+      '@soliscode/connection':
+        specifier: workspace:*
+        version: link:../connection
+      '@soliscode/theme':
+        specifier: workspace:*
+        version: link:../theme
     devDependencies:
       '@testing-library/jest-dom':
         specifier: ^6.9.1

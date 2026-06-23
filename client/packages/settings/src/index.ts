@@ -1,6 +1,8 @@
 export { SettingsService, type SettingsServiceOptions } from './settings-service.js';
 export { useSetting } from './use-setting.js';
 export { SettingsForm, type SettingsFormProps } from './settings-form.js';
+export { createConnectionThemeStore } from './theme-store.js';
+export { ThemeEditor } from './theme-editor.js';
 export type {
   Scope,
   SettingType,
