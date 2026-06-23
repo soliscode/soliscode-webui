@@ -41,6 +41,14 @@
       <scope>runtime</scope>
     </dependency>
 
+    <!-- Spring JDBC (JdbcTemplate) backs the SQL repository implementations (e.g. SqlThemeRepository).
+         A plain library on jakarta APIs — NO Spring Boot (doc 12 module rule); the @Configuration
+         wiring that constructs these repositories lives in the *-app assembly. -->
+    <dependency>
+      <groupId>org.springframework</groupId>
+      <artifactId>spring-jdbc</artifactId>
+    </dependency>
+
     <dependency>
       <groupId>org.junit.jupiter</groupId>
       <artifactId>junit-jupiter</artifactId>
@@ -51,11 +59,21 @@
       <artifactId>h2</artifactId>
       <scope>test</scope>
     </dependency>
-    <!-- Spring JDBC (JdbcTemplate) is used only by the substrate test today; the future SQL
-         repositories will promote it to compile scope when they land. -->
+    <!-- The standard-SQL dual-run gate (repository-and-audit.md §Testing): the contract suite runs on
+         H2 (above) AND real PostgreSQL via Testcontainers. -->
     <dependency>
-      <groupId>org.springframework</groupId>
-      <artifactId>spring-jdbc</artifactId>
+      <groupId>org.postgresql</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>postgresql</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>org.testcontainers</groupId>
+      <artifactId>junit-jupiter</artifactId>
       <scope>test</scope>
     </dependency>
   </dependencies>

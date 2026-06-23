@@ -1,0 +1,39 @@
+package com.soliscode.webui.repository;
+
+import java.util.List;
+import java.util.Optional;
+
+/**
+ * Owner-scoped persistence for user-owned color themes (ADR-0017; repository-and-audit.md). Themes are
+ * keyed by {@code (userId, appId)} with the same server-side tenancy as workspaces/settings (doc 09):
+ * a theme follows the user across devices but is scoped per app, so one made in one app is never
+ * surfaced in an unrelated one. Every accessor takes {@code userId} and {@code appId} and enforces
+ * ownership in the query — cross-user and cross-app access are structurally impossible, not merely
+ * checked.
+ *
+ * <p>Unlike {@code WorkspaceRepository} (whose {@code list} omits the heavy document), {@link #list}
+ * returns the FULL {@link ThemeDoc}s: themes are few (a small per-tenant cap) and small, and the client
+ * theme store needs the complete definitions to populate the picker (theme-engine.md
+ * {@code ThemeStore.list(): ThemeDefinition[]}), so a single round trip returns everything.
+ */
+public interface ThemeRepository {
+
+    /** The owner's themes for this app, full documents included. Empty when none. */
+    List<ThemeDoc> list(String userId, String appId);
+
+    /** One theme by id within the {@code (userId, appId)} tenancy; empty when none. */
+    Optional<ThemeDoc> get(String userId, String appId, String themeId);
+
+    /**
+     * Upserts a theme into the {@code (userId, appId)} tenancy and returns the stored document with its
+     * bumped {@code revision}. Last-writer-wins (the revision is a save counter, not an expected-version
+     * guard — the WS_* frame carries no expected revision). Returns empty when rejected by a resource
+     * guard (per-tenant theme cap, or an over-size name/document) — never a partial write. The count cap
+     * is best-effort under concurrency (two simultaneous first-saves of distinct ids can briefly
+     * overshoot it by the racing count); it bounds storage abuse, not an exact quota.
+     */
+    Optional<ThemeDoc> put(String userId, String appId, ThemeDoc theme);
+
+    /** Removes a theme by id within the {@code (userId, appId)} tenancy; idempotent (no-op if absent). */
+    void delete(String userId, String appId, String themeId);
+}

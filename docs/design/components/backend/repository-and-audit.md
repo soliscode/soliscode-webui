@@ -41,11 +41,17 @@ public interface MetadataRepository {
 }
 
 public interface ThemeRepository {             // user-owned color themes (ADR-0017)
-  List<ThemeSummary> list(String userId, String appId);          // owner's themes for this app
+  List<ThemeDoc> list(String userId, String appId);    // owner's themes for this app, full documents
   Optional<ThemeDoc> get(String userId, String appId, String themeId);  // owner-enforced (doc 09)
-  void put(String userId, String appId, ThemeDoc theme);         // upsert, optimistic version
+  Optional<ThemeDoc> put(String userId, String appId, ThemeDoc theme);  // upsert (LWW + revision bump);
+                                                       // empty = rejected by a resource guard (cap/size)
   void delete(String userId, String appId, String themeId);
 }
+// list() returns full ThemeDocs (not summaries): themes are few + small and the client theme store
+// needs complete definitions (theme-engine.md ThemeStore.list -> ThemeDefinition[]). The SQL impl uses
+// Spring JdbcTemplate (the SqlAuditSink precedent), stays Spring-Boot-free (doc 12), and treats the
+// theme document as opaque JSON (server never parses it; owner/provenance are the tenancy key, never
+// trusted from the document).
 
 public interface AuditSink {
   void write(List<AuditEvent> batch);          // async path, may throw on sink failure
