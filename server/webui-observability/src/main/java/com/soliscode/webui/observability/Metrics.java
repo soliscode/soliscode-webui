@@ -48,6 +48,20 @@ public final class Metrics {
     public static final String REASON_OVERFLOW = "overflow";
     public static final String REASON_SINK_ERROR = "sink_error";
 
+    /** Command-submission audit fell back from the sync (durable) path, tagged by {@link #TAG_DISPOSITION}. */
+    public static final String AUDIT_COMMAND_FALLBACK = "audit.command.fallback";
+    public static final String TAG_DISPOSITION = "disposition";
+    public static final String DISPOSITION_DEGRADED = "degraded";
+    public static final String DISPOSITION_DROPPED = "dropped";
+
+    // ── Client telemetry ingest (doc 10 §Client; aggregated server-side from CLIENT_METRICS) ─────
+    /** Origin tag distinguishing client-shipped meters from server ones. */
+    public static final String TAG_ORIGIN = "origin";
+    public static final String ORIGIN_CLIENT = "client";
+    /** Client samples dropped server-side because the name is not in the catalog (bounds cardinality). */
+    public static final String CLIENT_METRICS_DROPPED = "client.metrics.dropped";
+    public static final String REASON_UNKNOWN_NAME = "unknown_name";
+
     private Metrics() {
     }
 

@@ -13,6 +13,7 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
+import com.soliscode.webui.command.CommandAudit;
 import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
@@ -90,9 +91,11 @@ public final class MarketDataBackend {
     private CommandService commandService;
     private DemandPublisher demandPublisher;
     private RecordSubscription recordSubscription;
+    private final CommandAudit commandAudit;
 
-    public MarketDataBackend(final NotificationGateway notificationGateway) {
+    public MarketDataBackend(final NotificationGateway notificationGateway, final CommandAudit audit) {
         this.notifications = notificationGateway;
+        this.commandAudit = audit;
     }
 
     @PostConstruct
@@ -145,7 +148,7 @@ public final class MarketDataBackend {
         // same in-proc bus. The catalog is compiled from the active metadata (the bundled dev-harness defines
         // no commands yet, so it is empty today); re-activation on metadata hot-swap + the SWP COMMAND-frame
         // receive binding are the tracked follow-up.
-        commandService = new CommandService(transport, host::activePlugin, commandCatalog());
+        commandService = new CommandService(transport, host::activePlugin, commandCatalog(), commandAudit);
 
         // Register the subscribable tables. The simulator-fed prices table and the static tree fixture.
         tables.put(TABLE_REF, new TableHandle(table, SCHEMA));

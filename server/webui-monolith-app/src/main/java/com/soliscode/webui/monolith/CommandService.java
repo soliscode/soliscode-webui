@@ -1,11 +1,11 @@
 package com.soliscode.webui.monolith;
 
 import com.soliscode.webui.command.CommandAdmission;
+import com.soliscode.webui.command.CommandAudit;
 import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.command.CommandContext;
 import com.soliscode.webui.command.CommandFrame;
 import com.soliscode.webui.command.CommandRouter;
-import com.soliscode.webui.command.LoggingCommandAudit;
 import com.soliscode.webui.command.SystemDeadlineScheduler;
 import com.soliscode.webui.plugin.host.CommandBridge;
 import com.soliscode.webui.transport.spi.Transport;
@@ -27,10 +27,10 @@ public final class CommandService implements AutoCloseable {
     private final CommandRouter router;
 
     public CommandService(final Transport transport, final CommandBridge.SourceResolver resolver,
-            final CommandCatalog catalog) {
+            final CommandCatalog catalog, final CommandAudit audit) {
         this.bridge = new CommandBridge(transport, ADAPTER_GROUP, resolver);
         this.router = new CommandRouter(catalog, transport.commandClient(), CommandAdmission.ALLOW_ALL,
-                new LoggingCommandAudit(), scheduler);
+                audit, scheduler);
     }
 
     /** Submit a command for the full ACK→RESULT/REJECT/TIMEOUT lifecycle. */

@@ -18,6 +18,7 @@ import com.soliscode.webui.command.CommandContext;
 import com.soliscode.webui.command.CommandEvent;
 import com.soliscode.webui.command.CommandFrame;
 import com.soliscode.webui.command.CommandOutbound;
+import com.soliscode.webui.command.LoggingCommandAudit;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
 import com.soliscode.webui.datasource.spi.Capability;
@@ -79,7 +80,8 @@ class CommandPipelineIntegrationTest {
         try (InProcTransport transport = new InProcTransport();
                 DefaultPluginHost host = DefaultPluginHost.create(transport,
                         PluginRegistry.of(List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
-                CommandService service = new CommandService(transport, host::activePlugin, catalog)) {
+                CommandService service =
+                        new CommandService(transport, host::activePlugin, catalog, new LoggingCommandAudit())) {
             host.startSource(new SourceDefinition("orders", descriptor.pluginId(),
                     Map.of("instrumentCount", "5"), List.of(TableSpec.of("prices", List.of("symbol")))));
             awaitActive(host, "orders");
@@ -104,7 +106,8 @@ class CommandPipelineIntegrationTest {
                 + "\"unknownOutcomeGuidance\": \"x\", \"params\": [] }]"));
         final DataSourcePlugin silent = new SilentPlugin();
         try (InProcTransport transport = new InProcTransport();
-                CommandService service = new CommandService(transport, sourceId -> Optional.of(silent), catalog)) {
+                CommandService service = new CommandService(
+                        transport, sourceId -> Optional.of(silent), catalog, new LoggingCommandAudit())) {
             final List<CommandEvent> events = new CopyOnWriteArrayList<>();
             final CountDownLatch terminal = new CountDownLatch(1);
             service.submit(context(recording(events, terminal)),
@@ -124,7 +127,7 @@ class CommandPipelineIntegrationTest {
                 + "\"params\": [{ \"id\": \"amount\", \"type\": \"int64\", \"required\": true, \"minimum\": 1 }] }]"));
         try (InProcTransport transport = new InProcTransport();
                 CommandService service = new CommandService(transport, sourceId -> Optional.of(new SilentPlugin()),
-                        catalog)) {
+                        catalog, new LoggingCommandAudit())) {
             final List<CommandEvent> events = new CopyOnWriteArrayList<>();
             final CountDownLatch terminal = new CountDownLatch(1);
             service.submit(context(recording(events, terminal)),
@@ -144,7 +147,7 @@ class CommandPipelineIntegrationTest {
                 + "\"unknownOutcomeGuidance\": \"x\", \"params\": [] }]"));
         try (InProcTransport transport = new InProcTransport();
                 CommandService service = new CommandService(transport, sourceId -> Optional.of(new SilentPlugin()),
-                        CommandCatalog.EMPTY)) {
+                        CommandCatalog.EMPTY, new LoggingCommandAudit())) {
             final List<CommandEvent> before = new CopyOnWriteArrayList<>();
             final CountDownLatch beforeTerminal = new CountDownLatch(1);
             service.submit(context(recording(before, beforeTerminal)),
@@ -174,7 +177,8 @@ class CommandPipelineIntegrationTest {
         try (InProcTransport transport = new InProcTransport();
                 DefaultPluginHost host = DefaultPluginHost.create(transport,
                         PluginRegistry.of(List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
-                CommandService service = new CommandService(transport, host::activePlugin, catalog)) {
+                CommandService service =
+                        new CommandService(transport, host::activePlugin, catalog, new LoggingCommandAudit())) {
             host.startSource(new SourceDefinition("orders", descriptor.pluginId(),
                     Map.of("instrumentCount", "5"), List.of(TableSpec.of("prices", List.of("symbol")))));
             awaitActive(host, "orders");

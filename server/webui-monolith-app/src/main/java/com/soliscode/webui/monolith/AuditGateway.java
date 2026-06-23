@@ -1,0 +1,242 @@
+package com.soliscode.webui.monolith;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.UUID;
+import java.util.concurrent.TimeUnit;
+
+import jakarta.annotation.PostConstruct;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.stereotype.Component;
+
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+import com.soliscode.webui.command.CommandAudit;
+import com.soliscode.webui.observability.Metrics;
+import com.soliscode.webui.protocol.v1.ActionEvent;
+import com.soliscode.webui.protocol.v1.ClientMetricSample;
+import com.soliscode.webui.repository.AuditEvent;
+import com.soliscode.webui.repository.AuditSeverity;
+import com.soliscode.webui.repository.AuditSink;
+
+import io.micrometer.core.instrument.MeterRegistry;
+
+/**
+ * The monolith's audit + client-telemetry integration point (doc 10; repository-and-audit.md). Three
+ * responsibilities, all over the one {@link AuditSink}:
+ *
+ * <ul>
+ *   <li><b>{@link CommandAudit} bridge</b> — command submissions go through the SYNC (durable) path;
+ *       the disposition the router gates ACK on is preserved: {@code DURABLE} on a durable write,
+ *       {@code DEGRADED} when the sync path fails but the event is accepted into the async buffer (with
+ *       an alarm), {@code DROPPED} only if even that fails. The router already redacts sensitive params.
+ *   <li><b>ACTION_LOG ingest</b> — client user-action batches, enriched server-side (user/session/app +
+ *       server receive time) and written async; window/panel ids fold into the detail JSON.
+ *   <li><b>CLIENT_METRICS ingest</b> — client telemetry samples recorded into Micrometer under their
+ *       catalog names, tagged {@code origin=client}, so the client-fleet dashboard reads one source.
+ * </ul>
+ *
+ * The SwpEndpoint (a JSR-356 endpoint, not a Spring bean) reaches it via {@link #instance()}, the same
+ * static-holder pattern as the other services.
+ */
+@Component
+public final class AuditGateway implements CommandAudit {
+
+    /** How a client catalog metric maps to a Micrometer meter (doc 10 §Client). */
+    private enum MetricKind {
+        COUNTER,
+        TIMER,
+        SUMMARY
+    }
+
+    private static final Logger log = LoggerFactory.getLogger(AuditGateway.class);
+    private static volatile AuditGateway instance;
+
+    /** audit_event column bounds (V1__audit_event.sql) — over-length client input is truncated, not dropped. */
+    private static final int MAX_ACTION = 128;
+    private static final int MAX_DETAIL = 8192;
+
+    /**
+     * The ALLOWED client metric names → meter kind (doc 10 §Client). A fixed catalog: any other name is
+     * dropped + counted, so untrusted client input can't grow the registry without bound (cardinality
+     * DoS). Client-supplied tags are NOT applied for the same reason — only {@code origin=client} (the
+     * per-channel split for {@code client.link.members} is a follow-up).
+     */
+    private static final Map<String, MetricKind> CLIENT_CATALOG = Map.ofEntries(
+            Map.entry("client.freshness", MetricKind.TIMER),
+            Map.entry("client.input_latency", MetricKind.TIMER),
+            Map.entry("client.apply_latency", MetricKind.TIMER),
+            Map.entry("client.resume_duration", MetricKind.TIMER),
+            Map.entry("client.workspace.restore_interactive_ms", MetricKind.TIMER),
+            Map.entry("client.workspace.hydrated_ms", MetricKind.TIMER),
+            Map.entry("client.long_frames", MetricKind.COUNTER),
+            Map.entry("client.ws.reconnects", MetricKind.COUNTER),
+            Map.entry("client.link.broadcasts", MetricKind.COUNTER),
+            Map.entry("client.memory_estimate", MetricKind.SUMMARY),
+            Map.entry("client.panel_count", MetricKind.SUMMARY),
+            Map.entry("client.row_count", MetricKind.SUMMARY),
+            Map.entry("client.link.members", MetricKind.SUMMARY));
+
+    private final AuditSink auditSink;
+    private final MeterRegistry registry;
+    private final ObjectMapper mapper = new ObjectMapper();
+
+    public AuditGateway(final AuditSink sink, final MeterRegistry meterRegistry) {
+        this.auditSink = sink;
+        this.registry = meterRegistry;
+    }
+
+    @PostConstruct
+    void register() {
+        instance = this;
+    }
+
+    public static AuditGateway instance() {
+        return instance;
+    }
+
+    private static long nowMicros() {
+        return System.currentTimeMillis() * 1000L;
+    }
+
+    // ── CommandAudit bridge (security-critical sync path; preserves the ACK-gating disposition) ────
+
+    @Override
+    public Disposition captureSubmission(final Submission submission) {
+        final AuditEvent event = new AuditEvent(
+                UUID.randomUUID(), nowMicros(), nowMicros(), submission.userId(), submission.sessionId(),
+                submission.appId(), "command.submit", AuditSeverity.INFO, commandDetail(submission));
+        try {
+            auditSink.writeSync(event);
+            return Disposition.DURABLE;
+        } catch (final RuntimeException sync) {
+            log.warn("command audit sync write failed; degrading to async", sync);
+            try {
+                auditSink.write(List.of(event));
+                registry.counter(
+                                Metrics.AUDIT_COMMAND_FALLBACK,
+                                Metrics.TAG_DISPOSITION,
+                                Metrics.DISPOSITION_DEGRADED)
+                        .increment();
+                return Disposition.DEGRADED;
+            } catch (final RuntimeException async) {
+                log.error("command audit dropped: both sync and async writes failed", async);
+                registry.counter(
+                                Metrics.AUDIT_COMMAND_FALLBACK,
+                                Metrics.TAG_DISPOSITION,
+                                Metrics.DISPOSITION_DROPPED)
+                        .increment();
+                return Disposition.DROPPED;
+            }
+        }
+    }
+
+    @Override
+    public void recordOutcome(final Outcome outcome) {
+        final ObjectNode detail = mapper.createObjectNode();
+        detail.put("routeId", outcome.routeId().toString());
+        detail.put("result", outcome.result());
+        auditSink.write(List.of(new AuditEvent(
+                UUID.randomUUID(), nowMicros(), nowMicros(), "", "", "", "command.outcome",
+                AuditSeverity.INFO, detail.toString())));
+    }
+
+    private String commandDetail(final Submission submission) {
+        final ObjectNode node = mapper.createObjectNode();
+        node.put("commandId", submission.commandId());
+        node.put("routeId", submission.routeId().toString());
+        final ObjectNode params = node.putObject("params");
+        for (final String column : submission.redactedParams().columns()) {
+            params.put(column, String.valueOf(submission.redactedParams().get(column)));
+        }
+        return node.toString();
+    }
+
+    // ── ACTION_LOG ingest (async; client detail already redacted at capture, doc 09) ───────────────
+
+    /** Enrich + write a client action batch. {@code userId}/{@code appId} are the session's identity. */
+    public void recordActions(
+            final String sessionId,
+            final String userId,
+            final String appId,
+            final List<ActionEvent> events) {
+        if (events.isEmpty()) {
+            return;
+        }
+        final long serverTs = nowMicros();
+        final List<AuditEvent> batch = new ArrayList<>(events.size());
+        for (final ActionEvent e : events) {
+            // Truncate untrusted action/detail to the column bounds so one over-length client event can't
+            // make the whole batch insert fail (and drop the good rows with it).
+            batch.add(new AuditEvent(
+                    UUID.randomUUID(), e.getTsMicros(), serverTs, userId, sessionId, appId,
+                    truncate(e.getAction(), MAX_ACTION), AuditSeverity.INFO,
+                    truncate(actionDetail(e), MAX_DETAIL)));
+        }
+        auditSink.write(batch);
+    }
+
+    private static String truncate(final String s, final int max) {
+        return s.length() <= max ? s : s.substring(0, max);
+    }
+
+    /** Fold the event's window/panel ids into its (already-redacted) JSON detail object. */
+    private String actionDetail(final ActionEvent e) {
+        ObjectNode node;
+        try {
+            final var parsed = e.getDetail().isBlank() ? mapper.createObjectNode() : mapper.readTree(e.getDetail());
+            if (parsed.isObject()) {
+                node = (ObjectNode) parsed;
+            } else {
+                node = mapper.createObjectNode();
+                node.set("value", parsed);
+            }
+        } catch (final com.fasterxml.jackson.core.JsonProcessingException notJson) {
+            node = mapper.createObjectNode();
+            node.put("raw", e.getDetail());
+        }
+        if (!e.getWindowId().isBlank()) {
+            node.put("windowId", e.getWindowId());
+        }
+        if (!e.getPanelId().isBlank()) {
+            node.put("panelId", e.getPanelId());
+        }
+        return node.toString();
+    }
+
+    // ── CLIENT_METRICS ingest (recorded into Micrometer, origin=client) ────────────────────────────
+
+    /**
+     * Record a client telemetry batch into Micrometer. Only names in the fixed {@link #CLIENT_CATALOG}
+     * are recorded — each as its catalog meter kind (counter/timer/summary) — so untrusted client input
+     * cannot grow the registry without bound; unknown names are dropped + counted. Tag is {@code
+     * origin=client} only (client-supplied tags are not applied — cardinality bound, doc 10 follow-up).
+     */
+    public void recordClientMetrics(final List<ClientMetricSample> samples) {
+        for (final ClientMetricSample sample : samples) {
+            final MetricKind kind = CLIENT_CATALOG.get(sample.getName());
+            if (kind == null) {
+                registry.counter(
+                                Metrics.CLIENT_METRICS_DROPPED,
+                                Metrics.TAG_REASON,
+                                Metrics.REASON_UNKNOWN_NAME)
+                        .increment();
+                continue;
+            }
+            switch (kind) {
+                case COUNTER -> registry
+                        .counter(sample.getName(), Metrics.TAG_ORIGIN, Metrics.ORIGIN_CLIENT)
+                        .increment(sample.getValue());
+                case TIMER -> registry
+                        .timer(sample.getName(), Metrics.TAG_ORIGIN, Metrics.ORIGIN_CLIENT)
+                        .record((long) sample.getValue(), TimeUnit.MILLISECONDS);
+                case SUMMARY -> registry
+                        .summary(sample.getName(), Metrics.TAG_ORIGIN, Metrics.ORIGIN_CLIENT)
+                        .record(sample.getValue());
+            }
+        }
+    }
+}
