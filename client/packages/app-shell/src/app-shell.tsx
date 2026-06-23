@@ -9,6 +9,7 @@ import {
   CHANNEL_NONE,
   LayoutHost,
   type LayoutController,
+  type LinkMembership,
   type MountForContent,
   type OpenPanelSpec,
   type PanelVisibility,
@@ -130,12 +131,13 @@ function mountPanel(
   editing: TableEditingServices,
   theme: ThemeEngine,
   frames: FrameScheduler,
+  linkMembership: LinkMembership,
   visibility?: PanelVisibility
 ): () => void {
   const disposers: Array<() => void> = [];
   // One link coordinator per panel (ADR-0016): owns the panel's single linkBus.onContext registration
-  // and fans context to each view's consume reaction; its broadcast no-ops while the panel is unlinked.
-  const coordinator = createLinkCoordinator(connection, panel.id);
+  // and fans context to each view's consume reaction; emit is gated on the panel's channel membership.
+  const coordinator = createLinkCoordinator(connection, panel.id, linkMembership);
   const render = (node: LayoutNode, parent: HTMLElement): void => {
     if (node.kind === 'split') {
       const split = document.createElement('div');
@@ -203,8 +205,9 @@ function mountViewContent(
   if (view.type === 'table') {
     const host = makeHost(viewKey);
     const disposeView = mountTableView(container, view, connection, frames, host, editing, theme);
-    // Panel linking (ADR-0016): bridge this view's user selection ↔ the bus per its metadata `linking`.
-    const disposeLink = wireViewLinking(view.linking, host.selection, coordinator);
+    // Panel linking (ADR-0016): bridge this view's user selection + filter overlay ↔ the bus per its
+    // metadata `linking`.
+    const disposeLink = wireViewLinking(view.linking, host.selection, host.link, coordinator);
     return () => {
       disposeLink();
       disposeView();
@@ -559,11 +562,21 @@ export function AppShell({
             editingServices,
             engine,
             frames,
+            linkMembership,
             visibility
           ),
       });
     },
-    [model, connection, mountNotifications, scheduleSave, editingServices, engine, frames]
+    [
+      model,
+      connection,
+      mountNotifications,
+      scheduleSave,
+      editingServices,
+      engine,
+      frames,
+      linkMembership,
+    ]
   );
 
   // Rebuilds a restored panel's content from its persisted content id (= a panel id), reusing the same
@@ -587,11 +600,21 @@ export function AppShell({
               editingServices,
               engine,
               frames,
+              linkMembership,
               visibility
             )
         : undefined;
     },
-    [model, connection, mountNotifications, scheduleSave, editingServices, engine, frames]
+    [
+      model,
+      connection,
+      mountNotifications,
+      scheduleSave,
+      editingServices,
+      engine,
+      frames,
+      linkMembership,
+    ]
   );
 
   const handleLayoutReady = useCallback(
