@@ -243,6 +243,49 @@ describe('createConnectionClient', () => {
     expect(stored?.document).toContain('windows');
   });
 
+  it('resources(kind) binds the WS_* CRUD to an arbitrary resource kind (e.g. theme)', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const themes = client.resources('theme');
+
+    // save → a put wsRequest carrying resource:'theme'
+    const savePromise = themes.save('sunset', 'Sunset', '{"kind":"color"}');
+    const put = sent.find(
+      (m): m is Extract<PortRequest, { type: 'wsRequest' }> =>
+        (m as PortRequest).type === 'wsRequest' && (m as { op: string }).op === 'put'
+    );
+    expect(put?.resource).toBe('theme');
+    expect(put?.id).toBe('sunset');
+    emit({
+      kind: 'wsResult',
+      correlation: put?.correlation ?? -1,
+      resource: 'theme',
+      entries: [
+        { id: 'sunset', name: 'Sunset', document: '{"kind":"color"}', revision: 1, modifiedMs: 7 },
+      ],
+    } satisfies WsResultMessage);
+    expect((await savePromise)?.revision).toBe(1);
+
+    // list → a list wsRequest carrying resource:'theme', returning full docs (theme listing)
+    const listPromise = themes.list();
+    const listReq = sent.find(
+      (m): m is Extract<PortRequest, { type: 'wsRequest' }> =>
+        (m as PortRequest).type === 'wsRequest' && (m as { op: string }).op === 'list'
+    );
+    expect(listReq?.resource).toBe('theme');
+    emit({
+      kind: 'wsResult',
+      correlation: listReq?.correlation ?? -1,
+      resource: 'theme',
+      entries: [
+        { id: 'sunset', name: 'Sunset', document: '{"kind":"color"}', revision: 1, modifiedMs: 7 },
+      ],
+    } satisfies WsResultMessage);
+    const all = await listPromise;
+    expect(all.map((t) => t.id)).toEqual(['sunset']);
+    expect(all[0]?.document).toContain('color');
+  });
+
   it('workspaces.save resolves undefined when the server returns no entry (rejected)', async () => {
     const { worker, emit, sent } = fakeWorker();
     const client = createConnectionClient(worker, 'ws://x/swp');

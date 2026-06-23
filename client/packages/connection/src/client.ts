@@ -92,30 +92,38 @@ export interface SubscriptionChannel {
   unsubscribe(): void;
 }
 
-/** One saved owner-scoped resource (a workspace), as seen by window code (doc 09 §Tenancy). */
-export interface WorkspaceEntry {
+/** One saved owner-scoped resource (a WS_* entry), as seen by window code (doc 09 §Tenancy). */
+export interface ResourceEntry {
   id: string;
   name: string;
-  /** The workspace JSON document; empty in a {@link WorkspaceClient.list} entry. */
+  /** The resource JSON document; may be empty in a {@link ResourceClient.list} entry (per kind). */
   document: string;
   revision: number;
   modifiedMs: number;
 }
 
+/** A workspace is a {@link ResourceEntry} of the {@code workspace} kind. */
+export type WorkspaceEntry = ResourceEntry;
+
 /**
- * Owner-scoped workspace persistence (WS_*), routed through the worker like {@link getMetadata}. All
- * operations are server-scoped to the authenticated subject; a user only ever sees their own.
+ * Owner-scoped resource persistence over the WS_* family (doc 08), routed through the worker like
+ * {@link getMetadata}. One instance is bound to a single resource kind (e.g. {@code "workspace"} or
+ * {@code "theme"}); all operations are server-scoped to the authenticated subject (and, per kind, the
+ * app) — a user only ever sees their own (doc 09 §Tenancy).
  */
-export interface WorkspaceClient {
-  /** Saves (creates/replaces) a workspace; resolves the stored entry, or undefined if the server rejected it (e.g. a resource cap). */
-  save(id: string, name: string, document: string): Promise<WorkspaceEntry | undefined>;
-  /** Loads one workspace by id; resolves undefined when none exists. */
-  load(id: string): Promise<WorkspaceEntry | undefined>;
-  /** Lists the caller's workspaces (the document is omitted — fetch it per-id with {@link load}). */
-  list(): Promise<WorkspaceEntry[]>;
-  /** Deletes a workspace by id (idempotent). */
+export interface ResourceClient {
+  /** Saves (creates/replaces); resolves the stored entry, or undefined if the server rejected it (e.g. a resource cap / over-size). */
+  save(id: string, name: string, document: string): Promise<ResourceEntry | undefined>;
+  /** Loads one resource by id; resolves undefined when none exists. */
+  load(id: string): Promise<ResourceEntry | undefined>;
+  /** Lists the caller's resources of this kind (whether the document is included is server/kind-defined). */
+  list(): Promise<ResourceEntry[]>;
+  /** Deletes a resource by id (idempotent). */
   remove(id: string): Promise<void>;
 }
+
+/** Owner-scoped workspace persistence — a {@link ResourceClient} bound to the {@code workspace} kind. */
+export type WorkspaceClient = ResourceClient;
 
 export interface ConnectionClient {
   onStatus(cb: (s: ConnStatus) => void): () => void;
@@ -132,8 +140,14 @@ export interface ConnectionClient {
   onMetadataUpdate(cb: (update: MetadataUpdateMessage) => void): () => void;
   /** Notified on each server-pushed NOTIFICATION (fanned to all windows). Returns an unsubscribe. */
   onNotification(cb: (notification: NotificationMessage) => void): () => void;
-  /** Owner-scoped workspace save/restore (WS_*). */
+  /** Owner-scoped workspace save/restore (WS_*) — shorthand for {@link resources}('workspace'). */
   readonly workspaces: WorkspaceClient;
+  /**
+   * Owner-scoped persistence for any WS_* resource kind (e.g. {@code 'theme'} for user themes). Returns
+   * a {@link ResourceClient} bound to that kind; the server scopes every operation to the authenticated
+   * subject (and, per kind, the app). Used by {@code @soliscode/settings} to back the theme store.
+   */
+  resources(kind: string): ResourceClient;
   subscribe(spec: SubscribeSpec): SubscriptionChannel;
   /**
    * Raw command transport (the CommandTracker builds the lifecycle state machine on top). Submit a
@@ -370,6 +384,7 @@ export function createConnectionClient(
     });
 
   const wsRequest = (
+    resource: string,
     op: WsOp,
     id: string,
     name: string,
@@ -379,16 +394,16 @@ export function createConnectionClient(
       const correlation = idBase + ++idCounter;
       const timer = setTimeout(() => {
         pendingWs.delete(correlation);
-        reject(new Error('workspace request timed out'));
+        reject(new Error(`${resource} request timed out`));
       }, METADATA_TIMEOUT_MS);
       pendingWs.set(correlation, (result) => {
         clearTimeout(timer);
         resolve(result);
       });
-      send({ type: 'wsRequest', correlation, op, resource: WS_RESOURCE, id, name, document });
+      send({ type: 'wsRequest', correlation, op, resource, id, name, document });
     });
 
-  const toWorkspaceEntry = (entry: WsEntryData): WorkspaceEntry => ({
+  const toResourceEntry = (entry: WsEntryData): ResourceEntry => ({
     id: entry.id,
     name: entry.name,
     document: entry.document,
@@ -396,25 +411,29 @@ export function createConnectionClient(
     modifiedMs: entry.modifiedMs,
   });
 
-  const workspaces: WorkspaceClient = {
+  // A ResourceClient bound to one WS_* resource kind; `resources(kind)` and the typed `workspaces`
+  // convenience are both built from this, so a new kind (e.g. 'theme') needs no new transport.
+  const resourceClient = (resource: string): ResourceClient => ({
     async save(id, name, document) {
-      const result = await wsRequest('put', id, name, document);
+      const result = await wsRequest(resource, 'put', id, name, document);
       const stored = result.entries[0];
-      return stored ? toWorkspaceEntry(stored) : undefined;
+      return stored ? toResourceEntry(stored) : undefined;
     },
     async load(id) {
-      const result = await wsRequest('get', id, '', '');
+      const result = await wsRequest(resource, 'get', id, '', '');
       const found = result.entries[0];
-      return found ? toWorkspaceEntry(found) : undefined;
+      return found ? toResourceEntry(found) : undefined;
     },
     async list() {
-      const result = await wsRequest('list', '', '', '');
-      return result.entries.map(toWorkspaceEntry);
+      const result = await wsRequest(resource, 'list', '', '', '');
+      return result.entries.map(toResourceEntry);
     },
     async remove(id) {
-      await wsRequest('delete', id, '', '');
+      await wsRequest(resource, 'delete', id, '', '');
     },
-  };
+  });
+
+  const workspaces: WorkspaceClient = resourceClient(WS_RESOURCE);
 
   function browserStorage(): Storage {
     return opts.storage ?? globalThis.sessionStorage;
@@ -541,6 +560,7 @@ export function createConnectionClient(
       return () => notificationListeners.delete(cb);
     },
     workspaces,
+    resources: resourceClient,
     subscribe,
     submitCommand(correlation, commandId, params, timeoutMs) {
       send({ type: 'command', correlation, commandId, params, timeoutMs });

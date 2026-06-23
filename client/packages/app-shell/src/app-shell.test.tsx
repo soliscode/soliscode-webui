@@ -163,6 +163,12 @@ function makeConnection(
       list: () => Promise.resolve([]),
       remove: () => Promise.resolve(),
     },
+    resources: () => ({
+      save: () => Promise.resolve(undefined),
+      load: () => Promise.resolve(undefined),
+      list: () => Promise.resolve([]),
+      remove: () => Promise.resolve(),
+    }),
     subscribe: (spec: SubscribeSpec): SubscriptionChannel => {
       subscribeSpecs.push(spec);
       return {

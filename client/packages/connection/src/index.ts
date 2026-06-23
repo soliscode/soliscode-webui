@@ -6,6 +6,8 @@ export {
   type SubscriptionChannel,
   type SubscribedInfo,
   type SubscribeRejection,
+  type ResourceClient,
+  type ResourceEntry,
   type WorkspaceClient,
   type WorkspaceEntry,
 } from './client.js';
