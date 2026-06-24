@@ -129,6 +129,7 @@
             { "ref": "price", "flashOnChange": true, "width": 150, "align": "right" }
           ],
           "defaultSort": [{ "column": "price", "dir": "desc" }],
+          "userFilter": true,
           "search": true
         },
         "linking": {
