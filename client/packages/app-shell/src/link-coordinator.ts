@@ -6,8 +6,9 @@
  *   field map (context-path ← column) and broadcast on the panel's channel. Gated on membership: an
  *   unlinked panel broadcasts nothing (and records no metric).
  * - **Consume**: a context arriving on the panel's channel is matched against the view's consume rules
- *   by `type`. The **highlight** reaction maps it to a row key and pushes it to the view via
- *   {@link PanelSelection.applyLink} (scroll-to + select, never re-broadcast). The **filter** and
+ *   by `type`. The **highlight** reaction maps it to a field match (column ← context value) and pushes
+ *   it to the view via {@link PanelSelection.applyLink} (scroll-to + select every matching row, never
+ *   re-broadcast). The **filter** and
  *   **resubscribe** reactions both map it to link filter clauses pushed via
  *   {@link PanelLinkOverlay.applyFilter}, cleared on unlink/switch; the view interprets the overlay (a
  *   table ANDs it onto the user filter, a chart re-subscribes scoped to it). Field maps are
@@ -181,15 +182,17 @@ function buildContext(emit: EmitRule, row: PanelRow): Context {
 }
 
 /**
- * The highlight target row key from a consume rule + context. The consume field map is column ←
- * context-path; the MVP highlight reaction selects the row whose key equals the (first) mapped context
- * value (the canonical case: the consume column is the table's key, e.g. `symbol`).
+ * The highlight target from a consume rule + context. The consume field map is column ← context-path;
+ * the highlight reaction selects every row whose mapped **column** equals the (first) mapped context
+ * value — a field match, not a row-key match. When that column is the table's key (the canonical
+ * `symbol` case) this picks the one keyed row; when it isn't (an order blotter keyed by order id,
+ * linked on `symbol`) it picks every matching row, so a hierarchy table can still follow a context.
  */
 function contextToHighlight(consume: ConsumeRule, context: Context): SelectionEvent | undefined {
-  for (const contextPath of Object.values(consume.fields)) {
+  for (const [column, contextPath] of Object.entries(consume.fields)) {
     const value = getPath(context, contextPath);
     if (typeof value === 'string') {
-      return { rowKey: value };
+      return { match: { field: column, value } };
     }
   }
   return undefined;

@@ -18,6 +18,12 @@ export interface SelectionEvent {
   rowKey?: string;
   row?: PanelRow;
   point?: unknown;
+  /**
+   * A link-origin highlight target by FIELD rather than row key (ADR-0016 consume): select every row
+   * whose `field` equals `value`. Lets a table keyed by something other than the linked field (e.g. an
+   * order blotter keyed by order id, linked on `symbol`) still follow an incoming context.
+   */
+  match?: { field: string; value: string };
 }
 
 export interface PanelSelection {

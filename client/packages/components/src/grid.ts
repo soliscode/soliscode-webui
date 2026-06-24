@@ -1231,6 +1231,36 @@ export class SolisGrid {
     }
   }
 
+  /**
+   * Apply a link-origin highlight by FIELD rather than row key (ADR-0016 consume): select every loaded
+   * row whose `field` equals `value` and scroll the first into view, WITHOUT firing
+   * {@link SolisGridOptions.onSelectionChange} (loop safety, panel-linking.md T11). Generalizes
+   * {@link applyLinkSelection} so a table keyed by something other than the linked field (e.g. an order
+   * blotter keyed by order id, linked on `symbol`) can still follow a context. No match clears selection.
+   * In the degenerate keyed case (the linked column IS the key, e.g. `symbol`) this picks the one keyed
+   * row, assuming that column's formatted cell value equals the row key (the symbol-keyed metadata).
+   */
+  applyLinkSelectionByField(field: string, value: string): void {
+    if (this.selectionMode === 'none') {
+      return;
+    }
+    this.selected.clear();
+    let firstIndex = -1;
+    for (const row of this.store.rows()) {
+      if (formatCell(row.fields[field]) === value) {
+        this.selected.add(row.key);
+        if (firstIndex < 0) {
+          firstIndex = row.index;
+        }
+      }
+    }
+    this.selectionAnchor = this.selected.values().next().value;
+    this.applySelection();
+    if (firstIndex >= 0) {
+      this.scrollRowIndexIntoView(firstIndex);
+    }
+  }
+
   private selectSingle(rowKey: string): void {
     this.selected.clear();
     this.selected.add(rowKey);

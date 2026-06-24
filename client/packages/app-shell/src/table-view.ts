@@ -155,7 +155,11 @@ export function mountTableView(
   // Panel linking (ADR-0016): a link-origin selection from a consume reaction selects + scrolls the row
   // without re-broadcasting. Registered once; the grid is created lazily on SUBSCRIBED (null-checked).
   const offApply = host?.selection.onApply((sel) => {
-    if (sel.rowKey !== undefined) {
+    if (sel.match) {
+      grid?.applyLinkSelectionByField(sel.match.field, sel.match.value);
+    } else if (sel.rowKey !== undefined) {
+      // Retained fallback: the highlight reaction now emits a field `match`, but a direct row-key
+      // link selection is still honored (and keeps the key-based primitive live).
       grid?.applyLinkSelection(sel.rowKey);
     }
   });
