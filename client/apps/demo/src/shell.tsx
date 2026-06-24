@@ -9,10 +9,11 @@ import 'dockview/dist/styles/dockview.css';
 
 import { readOidcConfig } from './oidc-env.js';
 
-// On a fresh session (no saved workspace), open this layout so the demo lands on content, not an empty
-// dock: the full-featured prices panel, the multi-view "Trade" panel (a quotes grid + order form laid
-// out by the app, not the user), and the hierarchy tree. Stable reference.
-const DEFAULT_PANELS = ['panel.prices', 'panel.trade', 'panel.tree'];
+// On a fresh session (no saved workspace), open the Market layout so the demo lands on content showing
+// the headline feature — panel linking: the watchlist (the link source), the price chart and order
+// blotter (both follow a selected symbol on a shared channel), and the order-entry form (whose accepted
+// orders stream into the blotter). Stable reference.
+const DEFAULT_PANELS = ['panel.watchlist', 'panel.price-chart', 'panel.blotter', 'panel.order'];
 
 const stateEl = document.querySelector('[data-testid="state"]');
 const authEl = document.querySelector('[data-testid="auth"]');

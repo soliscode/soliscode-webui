@@ -29,6 +29,24 @@
         { "id": "parent", "type": "string" },
         { "id": "label", "type": "string" }
       ]
+    },
+    {
+      "id": "blotter",
+      "type": "source",
+      "source": "prices-sim",
+      "key": ["id"],
+      "columns": [
+        { "id": "id", "type": "string" },
+        { "id": "parent", "type": "string" },
+        { "id": "kind", "type": "string" },
+        { "id": "symbol", "type": "string" },
+        { "id": "side", "type": "string" },
+        { "id": "qty", "type": "int64" },
+        { "id": "price", "type": "decimal" },
+        { "id": "filledQty", "type": "int64" },
+        { "id": "status", "type": "string" },
+        { "id": "time", "type": "timestamp" }
+      ]
     }
   ],
   "commands": [
@@ -112,6 +130,14 @@
           ],
           "defaultSort": [{ "column": "price", "dir": "desc" }],
           "search": true
+        },
+        "linking": {
+          "emits": [
+            { "trigger": "selection", "type": "fdc3.instrument", "fields": { "id.ticker": "symbol" } }
+          ],
+          "consumes": [
+            { "type": "fdc3.instrument", "reaction": "highlight", "fields": { "symbol": "id.ticker" } }
+          ]
         }
       }
     },
@@ -133,6 +159,54 @@
       }
     },
     {
+      "id": "panel.price-chart",
+      "title": "Price Chart",
+      "view": {
+        "type": "chart",
+        "table": "prices",
+        "config": {
+          "chartType": "line",
+          "xAxis": { "column": "lastUpdate", "type": "time" },
+          "seriesKey": "symbol",
+          "seriesCap": 5,
+          "series": [{ "id": "s.price", "column": "price" }],
+          "historyDepth": 500,
+          "maxPoints": 400
+        },
+        "linking": {
+          "consumes": [
+            { "type": "fdc3.instrument", "reaction": "resubscribe", "fields": { "symbol": "id.ticker" } }
+          ]
+        }
+      }
+    },
+    {
+      "id": "panel.blotter",
+      "title": "Blotter",
+      "view": {
+        "type": "table",
+        "table": "blotter",
+        "config": {
+          "columns": [
+            { "ref": "id", "pinned": "left", "width": 170 },
+            { "ref": "symbol", "width": 100 },
+            { "ref": "side", "width": 70 },
+            { "ref": "qty", "width": 90, "align": "right" },
+            { "ref": "price", "flashOnChange": true, "width": 110, "align": "right" },
+            { "ref": "filledQty", "width": 90, "align": "right" },
+            { "ref": "status", "width": 100 }
+          ],
+          "defaultSort": [{ "column": "id", "dir": "asc" }],
+          "hierarchy": { "parentKey": "parent" }
+        },
+        "linking": {
+          "consumes": [
+            { "type": "fdc3.instrument", "reaction": "highlight", "fields": { "symbol": "id.ticker" } }
+          ]
+        }
+      }
+    },
+    {
       "id": "panel.order",
       "title": "Order Entry",
       "view": { "type": "form", "command": "cmd.order" }
@@ -146,6 +220,8 @@
         { "type": "open-panel", "panel": "panel.prices" },
         { "type": "open-panel", "panel": "panel.trade" },
         { "type": "open-panel", "panel": "panel.watchlist" },
+        { "type": "open-panel", "panel": "panel.price-chart" },
+        { "type": "open-panel", "panel": "panel.blotter" },
         { "type": "open-panel", "panel": "panel.tree" },
         { "type": "open-panel", "panel": "panel.order" }
       ]
