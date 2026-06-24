@@ -143,7 +143,9 @@ describe('link coordinator + wireViewLinking', () => {
 
     deliver({ type: 'fdc3.instrument', id: { ticker: 'MSFT' } });
 
-    expect(applied).toEqual([{ rowKey: 'MSFT' }]);
+    // The highlight maps to a FIELD match (the consume column ← the context value), not a row key — so
+    // it follows on a table keyed by something other than the linked field too.
+    expect(applied).toEqual([{ match: { field: 'symbol', value: 'MSFT' } }]);
   });
 
   it('consume filter: an incoming context applies a link filter overlay (column = context value)', () => {

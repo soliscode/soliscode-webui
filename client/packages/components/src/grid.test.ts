@@ -179,6 +179,45 @@ describe('SolisGrid selection (panel linking, ADR-0016)', () => {
     grid.destroy();
     container.remove();
   });
+
+  it('applyLinkSelectionByField selects EVERY row whose field matches, without re-broadcasting', () => {
+    const onSelectionChange = vi.fn();
+    // A blotter keyed by order id, linked on `symbol`: two orders share a symbol.
+    const orders: PanelRow[] = [
+      { index: 0, key: 'ORD-1', fields: { symbol: 'AAPL' } },
+      { index: 1, key: 'ORD-2', fields: { symbol: 'MSFT' } },
+      { index: 2, key: 'ORD-3', fields: { symbol: 'AAPL' } },
+    ];
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(
+      container,
+      { rows: () => orders, total: () => orders.length, onChange: () => () => undefined },
+      {
+        columns: [{ id: 'symbol', title: 'Symbol' }],
+        selectionMode: 'multiple',
+        keyboardNavigation: true,
+        onSelectionChange,
+      }
+    );
+
+    // Highlighting AAPL selects BOTH AAPL orders (not the key, the field).
+    grid.applyLinkSelectionByField('symbol', 'AAPL');
+    expect(isSelected(container, 'ORD-1')).toBe(true);
+    expect(isSelected(container, 'ORD-3')).toBe(true);
+    expect(isSelected(container, 'ORD-2')).toBe(false);
+    expect(onSelectionChange).not.toHaveBeenCalled(); // link-origin: never re-broadcast
+
+    // A re-point replaces the prior highlight; a no-match clears it.
+    grid.applyLinkSelectionByField('symbol', 'MSFT');
+    expect(isSelected(container, 'ORD-2')).toBe(true);
+    expect(isSelected(container, 'ORD-1')).toBe(false);
+    grid.applyLinkSelectionByField('symbol', 'NOPE');
+    expect(isSelected(container, 'ORD-2')).toBe(false);
+
+    grid.destroy();
+    container.remove();
+  });
 });
 
 describe('SolisGrid header', () => {
