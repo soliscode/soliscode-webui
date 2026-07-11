@@ -78,14 +78,23 @@ in-flight commands surface as UNKNOWN outcome (R12) — per ADR-0002 and the doc
   (time-range, filter/scope, position/order/portfolio).
 - Admin UI: metadata publishing workflow, session/subscription inspector, kill-switch per source.
 - ClickHouse/OpenSearch audit sink implementation; audit query UI.
+- **Dynamic loadability, config + code tiers** (ADR-0021, [dynamic-loading.md](../features/dynamic-loading.md)):
+  runtime source reconciliation and config hot-patch (Plugin Host as a `MetadataChangeListener`);
+  hot data-source plugin classloader lifecycle (load → drain → unload, no adapter restart, metered
+  retirement); live panel re-adoption of additive definition changes (O8).
 
 ## Phase 3 — Desktop and ecosystem
 
 - Electron container with native multi-window (connection in main process), tray, auto-update.
 - OpenFin / Interop.io support: FDC3 intents and **external** channel linking — a bridge exposing
   the in-app context channels (ADR-0016) to other desktop apps, not a reimplementation.
-- Client view-plugin SDK: third-party panel types loaded from metadata-referenced bundles
-  (module federation), with a versioned component contract.
+- Client view-plugin SDK (ADR-0021): third-party panel types loaded at runtime from
+  metadata-referenced, content-hashed ES-module bundles via direct native dynamic `import()`
+  (self-hosted / proxied same-origin by default; not Webpack Module Federation and not runtime
+  import-map mutation), behind a versioned component contract.
+- Custom virtual-table operator plugins: a `TRANSFORM` SPI capability (ADR-0021) hosting
+  plugin-supplied keyed-stream operators in a `{ "op": "plugin" }` pipeline stage — the hot code
+  escape hatch that keeps the declarative operator set closed (R7).
 - Graph database and NoSQL plugins.
 - Row/field-level entitlements (designed-for hook exists from MVP; see doc 09).
 - Multi-deployment federation (one client, views from multiple clusters).

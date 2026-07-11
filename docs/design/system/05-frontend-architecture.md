@@ -110,8 +110,13 @@ panels in the panel catalog, applies default workspace if none saved. Opening a 
 `layout` — a split tree of typed **views** the application arranges; each leaf view instantiates
 the component named by its `type` (`table | chart | form | editor | custom`; `editor` is reserved
 in the type set but ships in Phase 2, doc 02) with its config block. `custom` view types resolve
-from a registered component map (compiled-in for MVP; remote bundles are Phase 3). `METADATA_UPDATE`
-diffs the catalog live; breaking changes badge affected panels with "reload panel".
+from a **runtime view-type registry**: compiled-in registration for first-party/offline apps, plus
+(Phase 3, ADR-0021) metadata-referenced, content-hashed ES-module **bundles** loaded by direct
+native dynamic `import()` (self-hosted / proxied same-origin by default; no runtime import-map
+mutation) and negotiated against the client's component-contract major before
+mount — an unreachable or incompatible bundle degrades to the "unsupported view type" placeholder,
+never a broken panel. `METADATA_UPDATE` diffs the catalog live; **additive** changes are re-adopted
+by already-open panels (O8), and **breaking** changes badge affected panels with "reload panel".
 
 ## Theming
 

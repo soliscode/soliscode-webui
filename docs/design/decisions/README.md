@@ -29,6 +29,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0018](adr-0018-panels-as-view-layouts.md) | Panels as app-arranged layouts of typed views | Accepted |
 | [ADR-0019](adr-0019-actions-framework.md) | Actions as a scoped affordance layer over commands | Proposed |
 | [ADR-0020](adr-0020-two-tier-editable-semantic-palette.md) | Two-tier-editable semantic color palette (refines ADR-0017) | Proposed |
+| [ADR-0021](adr-0021-dynamic-loadability-hot-deployment.md) | Dynamic loadability and hot deployment across all extension surfaces | Proposed |
 
 ## Format
 

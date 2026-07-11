@@ -59,14 +59,20 @@ layout tree — split nodes become nested flex rows/columns at their declared `s
 **view** instantiates by its `type` from a component map
 `{table: SolisGrid, chart: SolisChart, form: CommandForm, editor: CodeEditorPanel /* Phase 2 */,
 custom: customPanels[name]}`. A single-view panel is the degenerate one-leaf tree; the user docks
-and resizes panels but cannot rearrange views within one. `custom` resolves from the compiled-in
-registration map (remote bundles are Phase 3, doc 05). The `editor` slot is reserved in MVP: until
+and resizes panels but cannot rearrange views within one. `custom` resolves from the **runtime
+view-type registry** — compiled-in registration today, plus metadata-referenced content-hashed
+ES-module bundles loaded by direct dynamic `import()` (self-hosted by default; Phase 3, ADR-0021,
+doc 05). The `editor` slot is
+reserved in MVP: until
 Phase 2 (doc 02, features/editors.md) metadata referencing it fails publish validation.
 
 **METADATA_UPDATE adoption.** On push, the shell fetches the new version and diffs the catalog:
 
 - **Additive** (minor — new panels/tables/commands, new optional config): adopted live; menus and
-  catalog update in place; open panels are untouched (`CatalogDiff.added`).
+  catalog update in place, and **open panels on an affected view re-adopt the additive delta of
+  their own definition** (a new column/action/config) without a reload (O8, ADR-0021). Additive
+  re-adoption is a **client-side model diff** (`CatalogDiff.added`) — it needs no server-side
+  dual-version serving; panels with no change to their definition are untouched.
 - **Breaking** (major — removed/retyped columns, removed panels): affected open panels get a
   **"reload panel" badge** on the panel chrome and keep running against the old version (server
   serves it through the grace period, doc 07); reload re-instantiates the panel on the new

@@ -81,6 +81,14 @@ Notes:
 | O3 | Single UI-server failure: affected clients recover on another instance within 5 s via explicit GAP + re-subscribe/re-snapshot (sessions are server-local; cross-instance resume is never silently continuous — ADR-0002, doc 11). |
 | O4 | New Application Definition versions deployable at runtime; active clients are notified and can adopt without reload for additive changes. |
 | O5 | Deployment-portable: runs as plain containers; reference K8s manifests provided (A3). |
+| O6 | **Hot code deploy** (ADR-0021; Phase 2/3, code tier): a data-source or `TRANSFORM` plugin jar can be loaded/upgraded without a process restart, and a client view bundle upgraded without a page reload — new and retired versions run side by side during a drain; retirement is **contained** — a classloader that fails to become collectable within its deadline is abandoned, alarmed, and counted (never silently leaked), and after a threshold of retire failures a circuit breaker refuses further hot reloads of that plugin and directs a rolling restart, so metaspace cannot grow unbounded. Rolling restart (O1) is the always-available fallback. |
+| O7 | **Runtime source reconfiguration** (ADR-0021; Phase 2): adding, removing, or reconfiguring a `dataSources[]` entry via metadata reconciles the running Plugin Host — the affected source starts, drains/stops, hot-patches (patchable config keys) or restarts alone; peers and the host are undisturbed (per-source fault isolation, ADR-0009 / doc 04, not the D3 backpressure bound). |
+| O8 | **Live panel re-adoption** (ADR-0021; Phase 2): on an additive `METADATA_UPDATE`, panels already open on an affected view adopt the additive change without a "reload panel" prompt (a client-side model diff, no server-side dual-version serving); breaking changes still badge for reload and serve the prior version through its grace period (doc 07). |
+
+Note: O6–O8 are Phase 2/3 (ADR-0021); their measurement metrics and audit events (activation/reconcile
+latency, drain deadline, `plugin.classloader.retire_failed`, circuit-breaker trips, panel re-adoption,
+and the load/activate/drain/unload/reconcile audit events) are added to the doc-10 catalog with the
+implementing slices (doc 14 tasks 33–37), per the general measurement contract above.
 
 ## Resource budgets
 

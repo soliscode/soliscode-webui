@@ -31,7 +31,11 @@ Applications are defined by **metadata, not code**: an Application Definition (J
 views, virtual tables, commands, menus, and settings. New views and tables can be deployed at
 runtime by publishing new metadata — no client redeployment. Custom code enters through two
 plugin surfaces: data-source plugins on the server (unified SPI covering subscribe, query, and
-command capabilities) and view/component plugins on the client.
+command capabilities) and view/component plugins on the client. **Dynamic loadability is a
+first-class goal** (ADR-0021): both surfaces — plus custom virtual-table operators and standard
+data-source loaders — are designed to load and update at runtime to the maximum safe extent, with
+new *code* hot-deployable (no restart/reload) as the target end-state and a rolling restart as the
+always-available fallback.
 
 ## Goals
 
@@ -39,6 +43,10 @@ command capabilities) and view/component plugins on the client.
   [03-nfr-and-slos](03-nfr-and-slos.md)).
 - 500 active heavy users / 2,500 connected users per deployment, scaling horizontally.
 - Runtime-deployable application metadata; rolling server releases with minimal client downtime.
+- Dynamic loadability across every extension surface (ADR-0021): metadata, standard-loader configs,
+  data-source plugins, custom virtual-table operators, and client view plugins are loadable and
+  updatable at runtime — new code hot-deployable without restart/reload as the target, rolling
+  restart as the fallback.
 - Minimal client CPU/memory via server-side windowing: the client holds only visible rows plus a
   small overscan buffer, regardless of subscribed result-set size.
 - OSI-approved licenses only, throughout the stack.
@@ -102,3 +110,4 @@ Numbered for reference from other documents (A1, A2, …).
 | Panel linking | Colored context channels, FDC3-aligned; client-only worker bus; metadata emit/consume | ADR-0016 |
 | Theming | Two-tier-editable semantic palette (~15 AntD-aligned anchors → component aliases; seeds optional Tier-0); user-owned editable themes | ADR-0017, ADR-0020 |
 | UI composition | Panels as app-arranged layouts of typed views (table/chart/form/editor/custom); the user docks panels, not the views within them | ADR-0018 |
+| Dynamic loadability | Config-tier hot today; code-tier (plugin jars, view bundles, `TRANSFORM` operators) hot-deployable via one discover→drain→retire lifecycle; trusted operator artifacts, not sandboxed | ADR-0021 |
