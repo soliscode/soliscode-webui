@@ -23,7 +23,7 @@ import {
 import { createRoot } from 'react-dom/client';
 
 import type { ViewModel } from './interpreter.js';
-import type { PanelHost } from './panel-host.js';
+import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
 
 /** Per-key series cap when a `seriesKey` view doesn't set one (the T10 fan-out bound). */
 const DEFAULT_SERIES_CAP = 64;
@@ -60,11 +60,11 @@ export function mountChartView(
   frames: FrameScheduler,
   host?: PanelHost,
   visibility?: ChartVisibility
-): () => void {
+): MountedView {
   const config = view.chartConfig;
   if (config === undefined || view.table === undefined) {
     container.textContent = `Chart view "${view.title}" is missing its chart configuration or a bound table.`;
-    return () => {};
+    return { dispose: () => {} };
   }
   const tableRef = view.table;
   // A chart has TWO per-frame tasks on the shared window FrameScheduler: the store flush and the chart
@@ -74,7 +74,8 @@ export function mountChartView(
   const storeFrame = frames.member();
   const paintFrame = frames.member();
   const store = new PanelStore(storeFrame.raf);
-  const channel = connection.subscribe(buildChartSubscribeSpec(tableRef, config));
+  const subscribeSpec = buildChartSubscribeSpec(tableRef, config);
+  const channel = connection.subscribe(subscribeSpec);
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
   });
@@ -116,23 +117,50 @@ export function mountChartView(
       raf={paintFrame.raf}
     />
   );
-  return () => {
-    offDelta();
-    offResnapshot();
-    offSubscribed();
-    offReject();
-    offLinkFilter?.();
-    channel.unsubscribe();
-    // Unregister both scheduler members so the cohort split stays balanced and no disposed callback
-    // lingers in the loop (the store's own teardown rides SolisChart's unmount below).
-    storeFrame.dispose();
-    paintFrame.dispose();
-    // The store's teardown rides on SolisChart's unmount (it owns the store's feed lifecycle and calls
-    // store.dispose()); defer the unmount so we never tear down synchronously inside a React
-    // render/commit (Dockview may dispose a panel mid-cycle). A terminal reject already replaced the
-    // chart with an error element, so its unmount disposed the store earlier — dispose() is idempotent.
-    queueMicrotask(() => {
-      root.unmount();
-    });
+  return {
+    dispose: () => {
+      offDelta();
+      offResnapshot();
+      offSubscribed();
+      offReject();
+      offLinkFilter?.();
+      channel.unsubscribe();
+      // Unregister both scheduler members so the cohort split stays balanced and no disposed callback
+      // lingers in the loop (the store's own teardown rides SolisChart's unmount below).
+      storeFrame.dispose();
+      paintFrame.dispose();
+      // The store's teardown rides on SolisChart's unmount (it owns the store's feed lifecycle and calls
+      // store.dispose()); defer the unmount so we never tear down synchronously inside a React
+      // render/commit (Dockview may dispose a panel mid-cycle). A terminal reject already replaced the
+      // chart with an error element, so its unmount disposed the store earlier — dispose() is idempotent.
+      queueMicrotask(() => {
+        root.unmount();
+      });
+    },
+    // Additive re-adoption (O8): re-render the chart on a new config (new series, axis format, colours) —
+    // SolisChart re-inits fully when its `config` prop changes. But if the subscription's row window or
+    // cadence would change (seriesKey/seriesCap/updateCadenceMs), the live channel would be wrong, so
+    // defer to a reload (the shell badges the panel) rather than re-init against a stale subscription.
+    readopt: (nextView: ViewModel): ViewAdoptResult => {
+      const nextConfig = nextView.chartConfig;
+      if (nextConfig === undefined || nextView.table !== tableRef) {
+        return 'needs-reload';
+      }
+      const nextSpec = buildChartSubscribeSpec(tableRef, nextConfig);
+      if (nextSpec.last !== subscribeSpec.last || nextSpec.cadenceMs !== subscribeSpec.cadenceMs) {
+        return 'needs-reload';
+      }
+      root.render(
+        <SolisChart
+          store={store}
+          config={nextConfig}
+          theme={theme}
+          host={host}
+          visibility={visibility}
+          raf={paintFrame.raf}
+        />
+      );
+      return 'adopted';
+    },
   };
 }

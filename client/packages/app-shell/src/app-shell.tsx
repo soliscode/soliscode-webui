@@ -18,7 +18,6 @@ import {
   createAntdToastNotifier,
   createAudioContextPlayer,
   createNotificationRuntime,
-  type CommandDefinition,
   type NotificationRuntime,
   type SoundPlayer,
   type ToastNotifier,
@@ -42,13 +41,20 @@ import { mountFormView } from './form-view.js';
 import {
   interpret,
   panelCatalog,
+  panelViews,
   type AppModel,
   type LayoutNode,
   type PanelModel,
   type ViewModel,
 } from './interpreter.js';
+import { classifyPanelChange, changedViewIds } from './model-diff.js';
 import { mountNotificationPanel } from './notification-view.js';
-import { createPanelHost, type PanelHost } from './panel-host.js';
+import {
+  createPanelHost,
+  type MountedView,
+  type PanelHost,
+  type ViewAdoptResult,
+} from './panel-host.js';
 import { mountTableView, type TableEditingServices } from './table-view.js';
 import { ThemeSwitcher } from './theme-switcher.js';
 import {
@@ -116,6 +122,63 @@ function panelHasLinking(panel: PanelModel): boolean {
   return has(panel.layout);
 }
 
+/** A per-panel reload badge the shell shows/hides (O8): the breaking-change affordance in panel chrome. */
+interface BadgeControl {
+  show: () => void;
+  hide: () => void;
+}
+
+/**
+ * Live re-adoption wiring (O8, ADR-0021) the shell threads into each mounted panel: mounted views
+ * register a readopt keyed by `${panelId}/${viewId}`; each panel registers its reload
+ * {@link BadgeControl}; and `onReload` closes + reopens a panel on the current definition.
+ */
+interface LiveAdopt {
+  registerView: (viewKey: string, readopt: (view: ViewModel) => ViewAdoptResult) => () => void;
+  registerBadge: (panelId: string, badge: BadgeControl) => () => void;
+  onReload: (panelId: string) => void;
+}
+
+/** Builds the panel's reload badge (O8): a hidden banner atop the panel content, shown on a breaking
+ *  metadata change, whose Reload button reopens the panel on the current definition. */
+function createReloadBadge(
+  panelId: string,
+  onReload: (panelId: string) => void
+): {
+  element: HTMLElement;
+  control: BadgeControl;
+} {
+  const banner = document.createElement('div');
+  banner.className = 'sc-panel-reload';
+  banner.setAttribute('role', 'status');
+  banner.style.cssText =
+    'display:none;flex:none;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;' +
+    'background:var(--sc-color-bg-elevated, #fff7e6);color:var(--sc-color-text, #613400);' +
+    'border-bottom:1px solid var(--sc-color-warning, #ffd591);font:12px system-ui, sans-serif';
+  const label = document.createElement('span');
+  label.textContent = 'This panel’s definition changed.';
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'sc-panel-reload-button';
+  button.textContent = 'Reload';
+  button.style.cssText = 'cursor:pointer';
+  button.addEventListener('click', () => {
+    onReload(panelId);
+  });
+  banner.append(label, button);
+  return {
+    element: banner,
+    control: {
+      show: () => {
+        banner.style.display = 'flex';
+      },
+      hide: () => {
+        banner.style.display = 'none';
+      },
+    },
+  };
+}
+
 /**
  * Mount a panel into its (Dockview) container: render its app-fixed layout tree as a non-interactive
  * nested flex split, mounting each leaf VIEW's content (the user docks panels but can't rearrange views
@@ -126,12 +189,12 @@ function mountPanel(
   panel: PanelModel,
   connection: ConnectionClient,
   tracker: CommandTracker | null,
-  commands: Map<string, CommandDefinition>,
   makeHost: (viewKey: string) => PanelHost,
   editing: TableEditingServices,
   theme: ThemeEngine,
   frames: FrameScheduler,
   linkMembership: LinkMembership,
+  liveAdopt?: LiveAdopt,
   visibility?: PanelVisibility
 ): () => void {
   const disposers: Array<() => void> = [];
@@ -164,12 +227,12 @@ function mountPanel(
         node.view,
         connection,
         tracker,
-        commands,
         makeHost,
         editing,
         theme,
         frames,
         coordinator,
+        liveAdopt?.registerView,
         visibility
       )
     );
@@ -177,8 +240,18 @@ function mountPanel(
   container.style.cssText = 'display:flex;flex-direction:column;height:100%';
   // Identify the panel's content by id (panel-scoped selectors for tests + debugging; panel linking).
   container.dataset['scPanel'] = panel.id;
+  // Reload badge (O8): a hidden banner atop the panel content, appended BEFORE the layout so it sits at
+  // the top; the shell shows it when a breaking metadata change means this panel keeps running on its
+  // prior definition until reloaded (dynamic-loading.md).
+  let unregisterBadge: (() => void) | undefined;
+  if (liveAdopt) {
+    const badge = createReloadBadge(panel.id, liveAdopt.onReload);
+    container.appendChild(badge.element);
+    unregisterBadge = liveAdopt.registerBadge(panel.id, badge.control);
+  }
   render(panel.layout, container);
   return () => {
+    unregisterBadge?.();
     for (const dispose of disposers) {
       dispose();
     }
@@ -194,51 +267,48 @@ function mountViewContent(
   view: ViewModel,
   connection: ConnectionClient,
   tracker: CommandTracker | null,
-  commands: Map<string, CommandDefinition>,
   makeHost: (viewKey: string) => PanelHost,
   editing: TableEditingServices,
   theme: ThemeEngine,
   frames: FrameScheduler,
   coordinator: LinkCoordinator,
+  registerView?: LiveAdopt['registerView'],
   visibility?: PanelVisibility
 ): () => void {
+  // Register a mounted view's readopt (O8) keyed by viewKey when it offers one, and return a disposer
+  // that unregisters, tears down its link wiring, then disposes the view.
+  const wire = (mounted: MountedView, disposeLink: () => void): (() => void) => {
+    const unregister =
+      mounted.readopt && registerView ? registerView(viewKey, mounted.readopt) : undefined;
+    return () => {
+      unregister?.();
+      disposeLink();
+      mounted.dispose();
+    };
+  };
   if (view.type === 'table') {
     const host = makeHost(viewKey);
-    const disposeView = mountTableView(container, view, connection, frames, host, editing, theme);
+    const mounted = mountTableView(container, view, connection, frames, host, editing, theme);
     // Panel linking (ADR-0016): bridge this view's user selection + filter overlay ↔ the bus per its
     // metadata `linking`.
-    const disposeLink = wireViewLinking(view.linking, host.selection, host.link, coordinator);
-    return () => {
-      disposeLink();
-      disposeView();
-    };
+    return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));
   }
   if (view.type === 'form') {
-    const command = commands.get(view.command ?? '');
-    if (command && tracker) {
-      return mountFormView(container, command, tracker);
+    if (!tracker) {
+      container.textContent = `Form view "${view.title}" references an unknown command.`;
+      return () => {};
     }
-    container.textContent = `Form view "${view.title}" references an unknown command.`;
-    return () => {};
+    // Resolve the command through the fresh catalog accessor (editing.getCommand → the live model), so
+    // an additive command-params change re-renders the form on the current definition (O8).
+    const mounted = mountFormView(container, view, tracker, (id) => editing.getCommand(id));
+    return wire(mounted, () => {});
   }
   if (view.type === 'chart') {
     const host = makeHost(viewKey);
-    const disposeView = mountChartView(
-      container,
-      view,
-      connection,
-      theme,
-      frames,
-      host,
-      visibility
-    );
+    const mounted = mountChartView(container, view, connection, theme, frames, host, visibility);
     // Panel linking (ADR-0016): a chart consumes context via `resubscribe` — re-scoping its
     // subscription to the linked instrument through the host's link overlay.
-    const disposeLink = wireViewLinking(view.linking, host.selection, host.link, coordinator);
-    return () => {
-      disposeLink();
-      disposeView();
-    };
+    return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));
   }
   // editor/custom ship in later phases (doc 02/05); a clear placeholder beats a blank region.
   container.textContent = `View "${view.title}" uses type "${view.type}", which is not yet supported.`;
@@ -289,14 +359,64 @@ export function AppShell({
 }: AppShellProps): ReactElement {
   // The interpreted model is state, not just a prop: the shell adopts metadata changes live (doc 05)
   // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
-  // reload. Open panels live in the layout and are untouched by a model change.
+  // reload. Open panels **re-adopt additive** changes to their own definition in place (O8, ADR-0021),
+  // and a **breaking** change badges the panel for reload while it keeps running on the prior version.
   const [model, setModel] = useState<AppModel>(initialModel);
   // Latest model behind a ref so an already-open editable grid's command lookup stays current after a
-  // live metadata update (the editing services read this, not a captured model snapshot).
+  // live metadata update (the editing services read this, not a captured model snapshot). Set eagerly in
+  // the refresh below (before the render effect) so re-adoption resolves against the new catalog.
   const modelRef = useRef<AppModel>(initialModel);
   useEffect(() => {
     modelRef.current = model;
   }, [model]);
+  // Live re-adoption registries (O8): mounted views register a readopt keyed by `${panelId}/${viewId}`;
+  // each open panel registers its reload badge control. Refs (not state) — they're an imperative side
+  // registry the metadata-update orchestration reads, not reactive UI.
+  const viewReadoptsRef = useRef<Map<string, (view: ViewModel) => ViewAdoptResult>>(new Map());
+  const panelBadgesRef = useRef<Map<string, BadgeControl>>(new Map());
+  // Panels badged for reload and NOT yet reloaded — they're running on a definition older than the
+  // current model, so a later additive/unchanged delta must not clear their badge (it would falsely
+  // signal "up to date"). Cleared when the panel reloads (remounts on the current model) or closes.
+  const pendingReloadRef = useRef<Set<string>>(new Set());
+  // Stable indirection to the latest reloadPanel (kept current by an effect below), so a panel's reload
+  // badge (registered at mount) reopens on the CURRENT definition without re-wiring the panel.
+  const reloadPanelRef = useRef<(panelId: string) => void>(() => undefined);
+  // Stable live-adoption wiring threaded into every mounted panel; references the refs above, so it never
+  // churns the openWith/resolveMount mount closures.
+  const liveAdopt = useMemo<LiveAdopt>(
+    () => ({
+      registerView: (viewKey, readopt) => {
+        viewReadoptsRef.current.set(viewKey, readopt);
+        return () => {
+          if (viewReadoptsRef.current.get(viewKey) === readopt) {
+            viewReadoptsRef.current.delete(viewKey);
+          }
+        };
+      },
+      registerBadge: (panelId, badge) => {
+        panelBadgesRef.current.set(panelId, badge);
+        if (modelRef.current.panels.get(panelId) !== undefined) {
+          // The panel still exists in the current model, so this fresh mount reflects it (the mount
+          // closure reads modelRef) — it's no longer stale; clear any pending-reload.
+          pendingReloadRef.current.delete(panelId);
+        } else if (pendingReloadRef.current.has(panelId)) {
+          // The panel was REMOVED from metadata but a stale copy remounted from the fallback definition
+          // (e.g. a hidden panel re-shown after its removal) — keep it badged so the user isn't silently
+          // left on a removed panel.
+          badge.show();
+        }
+        return () => {
+          if (panelBadgesRef.current.get(panelId) === badge) {
+            panelBadgesRef.current.delete(panelId);
+          }
+        };
+      },
+      onReload: (panelId) => {
+        reloadPanelRef.current(panelId);
+      },
+    }),
+    []
+  );
   // Theme engine per window (theme-engine.md): constructed once (pure — built-ins + the app's default
   // ids), then an effect registers the app themes, writes the active theme's tokens to `:root` so the
   // browser cascades all `--sc-*` styling, and re-applies on a live METADATA_UPDATE. A tick re-renders
@@ -559,18 +679,22 @@ export function AppShell({
         contentId: panelId,
         position,
         keepMounted: panelHasChart(panel) || panelHasLinking(panel),
+        // Resolve the panel from the CURRENT model at each (re)mount: a hidden non-keepMounted panel is
+        // unmounted and re-shown through this same closure, so reading the latest model keeps a re-shown
+        // panel current — it picks up any live re-adoption (or new definition) that landed while it was
+        // hidden, rather than reverting to the definition captured when it was first opened (O8).
         mount: (container, visibility) =>
           mountPanel(
             container,
-            panel,
+            modelRef.current.panels.get(panelId) ?? panel,
             connection,
             trackerRef.current,
-            model.commands,
             (viewKey) => createPanelHost(viewKey, viewStateRef.current, scheduleSave),
             editingServices,
             engine,
             frames,
             linkMembership,
+            liveAdopt,
             visibility
           ),
       });
@@ -584,6 +708,7 @@ export function AppShell({
       engine,
       frames,
       linkMembership,
+      liveAdopt,
     ]
   );
 
@@ -598,17 +723,19 @@ export function AppShell({
       const panel = model.panels.get(contentId);
       return panel
         ? (container, visibility) =>
+            // Resolve from the current model at each (re)mount (O8) — see openWith; a restored panel that
+            // is later hidden + re-shown mounts against the latest definition, not the restore-time one.
             mountPanel(
               container,
-              panel,
+              modelRef.current.panels.get(contentId) ?? panel,
               connection,
               trackerRef.current,
-              model.commands,
               (viewKey) => createPanelHost(viewKey, viewStateRef.current, scheduleSave),
               editingServices,
               engine,
               frames,
               linkMembership,
+              liveAdopt,
               visibility
             )
         : undefined;
@@ -622,6 +749,7 @@ export function AppShell({
       engine,
       frames,
       linkMembership,
+      liveAdopt,
     ]
   );
 
@@ -771,6 +899,26 @@ export function AppShell({
     openViewRef.current = openView;
   }, [openView]);
 
+  // Reload a panel on the current definition (the O8 breaking-change badge action): close then reopen so
+  // it re-mounts against the latest model (openWith closes over the current model). The stale panel's
+  // disposer unregisters its views/badge; the fresh mount registers anew.
+  const reloadPanel = useCallback(
+    (panelId: string): void => {
+      const controller = controllerRef.current;
+      if (!controller) {
+        return;
+      }
+      controller.closePanel(panelId);
+      openWith(controller, panelId);
+      pendingReloadRef.current.delete(panelId); // reopened on the current model — no longer stale
+      connection.recordAction('panel.reload', { panelId });
+    },
+    [openWith, connection]
+  );
+  useEffect(() => {
+    reloadPanelRef.current = reloadPanel;
+  }, [reloadPanel]);
+
   const panelTitle = useCallback(
     (panelId: string): string =>
       panelId === NOTIFICATIONS_PANEL_ID
@@ -789,13 +937,81 @@ export function AppShell({
     // reflects the newest state. Apply only its response — an earlier one resolving later must not
     // overwrite a newer model.
     let latest = 0;
+    // Re-adopt an additive metadata change into already-open panels in place (O8), and badge a breaking
+    // change for reload (dynamic-loading.md). Reads the imperative registries; the menu/catalog update
+    // rides the setModel re-render separately.
+    const orchestrateReadoption = (prev: AppModel, next: AppModel): void => {
+      const controller = controllerRef.current;
+      if (!controller) {
+        return;
+      }
+      const pending = pendingReloadRef.current;
+      const openIds = new Set(controller.panels().map((spec) => spec.id));
+      for (const id of [...pending]) {
+        if (!openIds.has(id)) {
+          pending.delete(id); // the user closed a badged panel — drop its stale pending entry
+        }
+      }
+      for (const spec of controller.panels()) {
+        const panelId = spec.id;
+        if (panelId === NOTIFICATIONS_PANEL_ID) {
+          continue; // the framework notification panel isn't metadata-driven
+        }
+        const badge = panelBadgesRef.current.get(panelId);
+        // A panel already badged for an earlier breaking / needs-reload change is running on a STALE
+        // definition (older than the current model); keep it badged until the user reloads it. A later
+        // additive/unchanged delta must not clear a pending reload.
+        if (pending.has(panelId)) {
+          badge?.show();
+          continue;
+        }
+        const prevPanel = prev.panels.get(panelId);
+        const nextPanel = next.panels.get(panelId);
+        const change = classifyPanelChange(prevPanel, nextPanel, prev, next);
+        if (change === 'breaking') {
+          pending.add(panelId);
+          badge?.show();
+          continue;
+        }
+        if (change === 'unchanged' || !prevPanel || !nextPanel) {
+          badge?.hide();
+          continue;
+        }
+        // Additive: re-adopt only the views that actually changed, so an unrelated update in the panel
+        // doesn't clobber (e.g. a form the user is mid-edit). A changed view with no readopt seam, or one
+        // that can't adopt the change in place, badges the panel for reload instead.
+        const changed = changedViewIds(prevPanel, nextPanel, prev, next);
+        let allAdopted = true;
+        for (const leaf of panelViews(nextPanel)) {
+          if (!changed.has(leaf.id)) {
+            continue;
+          }
+          const readopt = viewReadoptsRef.current.get(`${panelId}/${leaf.id}`);
+          if (!readopt || readopt(leaf) === 'needs-reload') {
+            allAdopted = false;
+          }
+        }
+        if (allAdopted) {
+          badge?.hide();
+        } else {
+          pending.add(panelId);
+          badge?.show();
+        }
+      }
+    };
     const refresh = (): void => {
       const generation = ++latest;
       void connection
         .getMetadata()
         .then((result) => {
           if (active && generation === latest && result.definition) {
-            setModel(interpret(result.definition));
+            const prev = modelRef.current;
+            const next = interpret(result.definition);
+            // Set the ref eagerly (the [model] effect lags a render) so re-adoption's fresh accessors —
+            // editing.getCommand, the form readopt — resolve against the new catalog.
+            modelRef.current = next;
+            setModel(next);
+            orchestrateReadoption(prev, next);
           }
         })
         .catch(() => {

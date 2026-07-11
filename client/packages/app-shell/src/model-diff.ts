@@ -1,0 +1,236 @@
+/**
+ * Live re-adoption diff (O8, ADR-0021 / dynamic-loading.md, app-shell.md): classify how an open
+ * panel's definition changed between the previous and the newly-published {@link AppModel}, so the
+ * shell can re-adopt **additive** presentation changes in an already-open panel in place, and **badge**
+ * a **breaking** change for reload while the panel keeps running on its prior definition.
+ *
+ * The line between the two follows doc 07's versioning rule: a **data-contract** change is breaking
+ * (a panel/view removed, a view's type or table/command binding changed, its layout rearranged, a
+ * bound table lost/retyped a column, or a bound command's parameters changed in a non-additive way);
+ * a **presentation** change is additive (new/reordered columns, new chart series, formats, or a command
+ * gaining an optional parameter).
+ */
+import type { CommandDefinition, FieldDeclaration } from '@soliscode/components';
+
+import {
+  panelViews,
+  type AppModel,
+  type LayoutNode,
+  type PanelModel,
+  type ViewModel,
+} from './interpreter.js';
+
+/** How an open panel's definition changed across a metadata update. */
+export type PanelChange = 'unchanged' | 'additive' | 'breaking';
+
+/**
+ * The structural shape of a panel's layout, excluding per-view presentation config: the view ids +
+ * types, the split arrangement, and the split proportions. Two panels with the same shape host the same
+ * views in the same DOM arrangement, so a config-only change can be re-adopted into the mounted views; a
+ * shape change (a view added/removed, splits rearranged, or split sizes changed) needs a remount and is
+ * therefore breaking.
+ */
+function layoutShape(node: LayoutNode): unknown {
+  return node.kind === 'view'
+    ? { v: node.view.id, t: node.view.type }
+    : {
+        d: node.direction,
+        c: node.children.map((child) => ({ s: child.size, n: layoutShape(child.node) })),
+      };
+}
+
+/** A bound table lost or retyped a column between models — a data-contract break (doc 07). */
+function tableColumnsBroke(tableId: string, oldModel: AppModel, newModel: AppModel): boolean {
+  const before = oldModel.tables.get(tableId);
+  if (!before) {
+    return false; // not known before → nothing to break (any new binding is caught as breaking below)
+  }
+  const after = newModel.tables.get(tableId);
+  if (!after) {
+    return true; // the bound table is gone
+  }
+  const afterType = new Map(after.columns.map((c) => [c.id, c.type]));
+  // Removed or retyped a previously-present column. Added columns are additive (not a break).
+  return before.columns.some((c) => afterType.get(c.id) !== c.type);
+}
+
+/** A numeric bound was tightened (raised minimum / lowered maximum) or newly added — a validation break. */
+function boundTightened(
+  before: number | string | undefined,
+  after: number | string | undefined,
+  kind: 'min' | 'max'
+): boolean {
+  if (after === undefined) {
+    return false; // bound removed (relaxed)
+  }
+  if (before === undefined) {
+    return true; // bound added (tightened)
+  }
+  // Bounds may be numbers or numeric strings (int64/decimal are carried as strings to preserve precision
+  // beyond IEEE-754). Use Number() only when it yields a CLEAR ordering, so widening ("100" → "200")
+  // stays additive; when it collapses two different strings to equal (precision loss) or a bound is
+  // non-numeric, we can't prove a widening, so conservatively treat any raw change as a break.
+  const b = typeof before === 'number' ? before : Number(before);
+  const a = typeof after === 'number' ? after : Number(after);
+  if (Number.isFinite(b) && Number.isFinite(a) && a !== b) {
+    return kind === 'min' ? a > b : a < b;
+  }
+  return before !== after;
+}
+
+/**
+ * An existing parameter's validation contract tightened: retyped, newly required, an allowed enum value
+ * removed, or a numeric bound tightened. Relaxing — adding an enum value, widening/removing a bound,
+ * dropping `required` — and cosmetic changes (title/help/default) are not breaking.
+ */
+function paramBroke(before: FieldDeclaration, after: FieldDeclaration): boolean {
+  return (
+    after.type !== before.type ||
+    (after.required && !before.required) ||
+    (before.values ?? []).some((v) => !(after.values ?? []).includes(v)) || // an enum value was removed
+    boundTightened(before.minimum, after.minimum, 'min') ||
+    boundTightened(before.maximum, after.maximum, 'max')
+  );
+}
+
+/**
+ * A command's contract changed in a way a mounted form/edit binding can't safely adopt in place: the
+ * command was removed, an existing parameter's contract tightened ({@link paramBroke}), or a brand-new
+ * **required** parameter appeared. Adding an **optional** parameter (or cosmetic changes) is additive.
+ */
+function commandBroke(
+  oldCmd: CommandDefinition | undefined,
+  newCmd: CommandDefinition | undefined
+): boolean {
+  if (!oldCmd) {
+    return false; // wasn't bound/known before → nothing to break
+  }
+  if (!newCmd) {
+    return true; // command removed
+  }
+  const beforeById = new Map(oldCmd.params.map((p) => [p.id, p]));
+  for (const [id, before] of beforeById) {
+    const after = newCmd.params.find((p) => p.id === id);
+    if (!after || paramBroke(before, after)) {
+      return true; // param removed, or its contract tightened
+    }
+  }
+  return newCmd.params.some((p) => !beforeById.has(p.id) && p.required); // a new required param
+}
+
+/** A view's own change is breaking: its type, its table/command binding, or its data contract changed. */
+function viewBroke(
+  before: ViewModel,
+  after: ViewModel,
+  oldModel: AppModel,
+  newModel: AppModel
+): boolean {
+  if (before.type !== after.type) {
+    return true; // e.g. table → chart: a different component entirely
+  }
+  if (before.table !== after.table || before.command !== after.command) {
+    return true; // rebound to a different table/command
+  }
+  if (after.table !== undefined && tableColumnsBroke(after.table, oldModel, newModel)) {
+    return true;
+  }
+  if (after.type === 'form' && after.command !== undefined) {
+    return commandBroke(oldModel.commands.get(after.command), newModel.commands.get(after.command));
+  }
+  if (after.type === 'table') {
+    // A contract change to a command an editable column binds is breaking — the binding was preflighted
+    // at mount and the mounted grid keeps running against it, so it must reload to re-preflight.
+    for (const bind of after.tableConfig?.editable ?? []) {
+      if (commandBroke(oldModel.commands.get(bind.command), newModel.commands.get(bind.command))) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+/** JSON of a form view's bound command definition (undefined when unbound), for additive detection. */
+function commandJson(view: ViewModel, model: AppModel): string {
+  return view.type === 'form' && view.command !== undefined
+    ? JSON.stringify(model.commands.get(view.command))
+    : '';
+}
+
+/**
+ * Classify how an open panel changed between two interpreted models.
+ *
+ * - **breaking** — the panel or a view was removed, the layout shape changed, a view's type or
+ *   table/command binding changed, a bound table lost/retyped a column, or a bound command's contract
+ *   changed non-additively. The caller keeps the panel on its old definition and badges it for reload.
+ * - **additive** — only presentation changed (view columns/format/chart series, or a command gained an
+ *   optional parameter). The caller asks each changed view to re-adopt it in place; a view that can't
+ *   adopt a given change returns `needs-reload` and the caller badges the panel.
+ * - **unchanged** — nothing differs.
+ */
+export function classifyPanelChange(
+  oldPanel: PanelModel | undefined,
+  newPanel: PanelModel | undefined,
+  oldModel: AppModel,
+  newModel: AppModel
+): PanelChange {
+  if (!oldPanel || !newPanel) {
+    return 'breaking'; // the panel's definition was removed (or is new — the caller filters open panels)
+  }
+  if (
+    JSON.stringify(layoutShape(oldPanel.layout)) !== JSON.stringify(layoutShape(newPanel.layout))
+  ) {
+    return 'breaking'; // views added/removed, splits rearranged/resized → the mounted DOM must be rebuilt
+  }
+  // Same shape ⇒ the same leaves in the same depth-first order; pair by index.
+  const before = panelViews(oldPanel);
+  const after = panelViews(newPanel);
+  let additive = false;
+  for (let i = 0; i < before.length; i += 1) {
+    const b = before[i];
+    const a = after[i];
+    if (!b || !a) {
+      return 'breaking'; // unreachable given equal shapes, but keeps the pairing total for the checker
+    }
+    if (viewBroke(b, a, oldModel, newModel)) {
+      return 'breaking';
+    }
+    if (
+      JSON.stringify(b) !== JSON.stringify(a) ||
+      commandJson(b, oldModel) !== commandJson(a, newModel)
+    ) {
+      additive = true; // presentation (view config) or a form's command params changed additively
+    }
+  }
+  return additive ? 'additive' : 'unchanged';
+}
+
+/**
+ * The ids of the views whose presentation actually changed between two **same-shaped** panels — only
+ * meaningful after {@link classifyPanelChange} returned `'additive'`. Lets the shell re-adopt just the
+ * changed views (so an unrelated update doesn't clobber, e.g., a form the user is mid-edit).
+ */
+export function changedViewIds(
+  oldPanel: PanelModel,
+  newPanel: PanelModel,
+  oldModel: AppModel,
+  newModel: AppModel
+): Set<string> {
+  const before = panelViews(oldPanel);
+  const after = panelViews(newPanel);
+  const ids = new Set<string>();
+  for (let i = 0; i < after.length; i += 1) {
+    const a = after[i];
+    if (!a) {
+      continue;
+    }
+    const b = before[i];
+    if (
+      !b ||
+      JSON.stringify(b) !== JSON.stringify(a) ||
+      commandJson(b, oldModel) !== commandJson(a, newModel)
+    ) {
+      ids.add(a.id);
+    }
+  }
+  return ids;
+}

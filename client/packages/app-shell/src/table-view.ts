@@ -43,7 +43,7 @@ import {
 import type { ThemeEngine } from '@soliscode/theme';
 
 import type { ViewModel } from './interpreter.js';
-import type { PanelHost } from './panel-host.js';
+import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
 
 /**
  * Server-side services the editable table needs, supplied by the shell as accessors (not captured
@@ -118,10 +118,10 @@ export function mountTableView(
   host?: PanelHost,
   editing?: TableEditingServices,
   theme?: ThemeEngine
-): () => void {
+): MountedView {
   if (!view.table) {
     container.textContent = `View "${view.id}" is a table view with no bound table.`;
-    return () => {};
+    return { dispose: () => {} };
   }
 
   // The grid's per-frame work is the store flush (the grid reacts to the post-flush notify; it has no
@@ -131,7 +131,9 @@ export function mountTableView(
   // This panel owns the complete GridViewState (the host's setViewState replaces, not merges): seed it
   // from the persisted overlay so a sort write preserves column-layout state that later slices add.
   let viewState: GridViewState = parseGridViewState(host?.initialViewState);
-  const tableConfig = view.tableConfig ?? EMPTY_TABLE_CONFIG;
+  // `let`, not `const`: an additive live metadata update (O8) swaps in a new table config, which the
+  // `resolve()` closure below reads by reference — so updating this binding re-resolves the grid columns.
+  let tableConfig = view.tableConfig ?? EMPTY_TABLE_CONFIG;
   // Restore the user's persisted sort before subscribing (so the first SUBSCRIBE carries it, rather
   // than subscribing on the default sort and then correcting); fall back to the view's default sort.
   const sort: SortSpec[] =
@@ -152,6 +154,12 @@ export function mountTableView(
   const channel = connection.subscribe(subscribeSpec);
 
   let grid: SolisGrid | undefined;
+  // Assigned once the grid is built (on SUBSCRIBED): re-resolve the grid's columns against the current
+  // `tableConfig` + live schema + persisted layout, for an additive live metadata re-adoption (O8).
+  let readoptColumns: (() => void) | undefined;
+  // The live SUBSCRIBED schema's column ids, captured on the echo — the set the grid can actually render.
+  // A re-adopted config that references a column not in this set needs a re-subscribe (→ reload).
+  let liveSchemaIds: string[] | undefined;
   // Panel linking (ADR-0016): a link-origin selection from a consume reaction selects + scrolls the row
   // without re-broadcasting. Registered once; the grid is created lazily on SUBSCRIBED (null-checked).
   const offApply = host?.selection.onApply((sel) => {
@@ -394,6 +402,7 @@ export function mountTableView(
     // The live schema is authoritative for which columns exist; resolve the column model against the
     // persisted overlay (order, visibility, widths, alignment, groups) — re-run on a column-layout op.
     const schemaIds = info.schema.map((column) => column.id);
+    liveSchemaIds = schemaIds; // publish for readopt's "column not in the live schema → reload" check
     const schemaTypeById = new Map(info.schema.map((column) => [column.id, column.type]));
     // The server rejects a filter on a hierarchical (tree) subscription (tree+filter is unsupported), so
     // don't render filter/search controls for a tree view — they could only ever fail.
@@ -473,6 +482,15 @@ export function mountTableView(
       // Re-assert the authoritative per-column filter onto the rebuilt row: hiding/showing columns can
       // drop or re-add their inputs, so the committed filter (which the server still holds) is restored
       // here rather than left to the grid's best-effort preservation across the column swap.
+      grid?.setFilter(columnFilter);
+    };
+    // Re-adopt an additive table-config change (O8): re-resolve columns against the swapped-in config +
+    // live schema and set them on the grid in place — like a column-layout op, but driven by metadata,
+    // so it does NOT persist view state. Editable bindings are captured at mount, so a newly-editable
+    // column appears here but gains editing only on a panel reload (an accepted limit of in-place adoption).
+    readoptColumns = (): void => {
+      const next = view3(resolve());
+      grid?.setColumns(next.columns, next.headerRows, next.menu);
       grid?.setFilter(columnFilter);
     };
     const initial = view3(resolve());
@@ -599,20 +617,57 @@ export function mountTableView(
     container.textContent = `Subscription to "${view.table ?? ''}" rejected: ${rejection.message} (code ${String(rejection.code)}).`;
   });
 
-  return () => {
-    offDelta();
-    offSubscribed();
-    offReject();
-    offPrune();
-    channel.unsubscribe();
-    offResnapshot();
-    offStatus();
-    offTheme?.();
-    offApply?.();
-    offLinkFilter?.();
-    grid?.destroy();
-    storeFrame.dispose();
-    statusEl.remove();
-    container.style.position = previousContainerPosition;
+  return {
+    dispose: () => {
+      offDelta();
+      offSubscribed();
+      offReject();
+      offPrune();
+      channel.unsubscribe();
+      offResnapshot();
+      offStatus();
+      offTheme?.();
+      offApply?.();
+      offLinkFilter?.();
+      grid?.destroy();
+      storeFrame.dispose();
+      statusEl.remove();
+      container.style.position = previousContainerPosition;
+    },
+    // Additive re-adoption (O8): swap in the new table config (new/reordered display columns, formats)
+    // and re-resolve columns against the live schema + persisted layout in place. Only column presentation
+    // is re-adoptable here; anything that affects the live subscription or mount-captured wiring defers to
+    // a reload (the shell then badges the panel), so re-adoption never silently half-applies a change:
+    //  - hierarchy → the SUBSCRIBE spec (tree flattening + expand set);
+    //  - editable → per-binding preflight + the editable column set;
+    //  - userFilter/search → which filter/search controls the grid rendered;
+    //  - defaultSort → the sort carried on the initial SUBSCRIBE;
+    //  - a configured column absent from the LIVE schema → needs a re-subscribe to appear.
+    readopt: (nextView: ViewModel): ViewAdoptResult => {
+      const next = nextView.tableConfig ?? EMPTY_TABLE_CONFIG;
+      // Structural changes that affect the live SUBSCRIBE spec or mount-captured wiring can't be adopted
+      // in place → reload. `defaultSort` drives the initial SUBSCRIBE, so a change there needs a
+      // re-subscribe. (`updateCadenceMs` is deliberately not checked: the table subscribes at the fixed
+      // STREAM_CADENCE_MS and ignores it, so it isn't a live-subscription input here.)
+      if (
+        JSON.stringify(next.hierarchy) !== JSON.stringify(tableConfig.hierarchy) ||
+        JSON.stringify(next.editable) !== JSON.stringify(tableConfig.editable) ||
+        next.userFilter !== tableConfig.userFilter ||
+        next.search !== tableConfig.search ||
+        JSON.stringify(nextView.defaultSort) !== JSON.stringify(view.defaultSort)
+      ) {
+        return 'needs-reload';
+      }
+      // The grid can only render columns the live SUBSCRIBED schema carries. Before that echo
+      // (`liveSchemaIds` undefined) a re-adopted column can't be verified, and a genuinely new column not
+      // in the current schema needs a re-subscribe — reload in both cases rather than silently drop it.
+      const schema = liveSchemaIds;
+      if (schema === undefined || next.columns.some((c) => !schema.includes(c.ref))) {
+        return 'needs-reload';
+      }
+      tableConfig = next;
+      readoptColumns?.();
+      return 'adopted';
+    },
   };
 }
