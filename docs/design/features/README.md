@@ -22,6 +22,7 @@ surface per [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
 | [settings.md](settings.md) | Scoped settings cascade, global dialog, view-contributed settings, panel settings menu, live propagation | MVP |
 | [authentication-ux.md](authentication-ux.md) | OIDC login/logout UX, silent re-auth, reconnect/DRAINING/stale-session behavior, IdP error states | MVP |
 | [alerts.md](alerts.md) | Alerts as server-raised notifications; display + sounds only in MVP, condition definition in Phase 2 | Thin MVP; Phase 2 |
+| [dynamic-loading.md](dynamic-loading.md) | Hot deployment across all extension surfaces: config-tier (metadata/source config) vs code-tier (plugin jars, view bundles, `TRANSFORM` operators); the explicit live-vs-restart contract | MVP config-tier; Phase 2/3 code-tier |
 
 ## Requirements traceability (front-end bullets of [../design_prompt.md](../design_prompt.md))
 

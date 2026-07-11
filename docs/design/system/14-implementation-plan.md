@@ -101,6 +101,36 @@ monolith path < 50 ms p95 at 50k/sec simulator rate (leaves budget for bus + sca
 > theming features (ADR-0016/0017); task 23 above is expanded accordingly. Numbered past 30 so the
 > original 1–30 ↔ GitLab issue numbering stays stable.
 
+### Dynamic loadability (ADR-0021, added 2026-07-11)
+
+Sequenced smallest-delta first, each its own MR; hot-code slices (35–37) are the Phase-2/3 pull-forward
+per [doc 02](02-scope-and-phases.md) and are **gated on OQ11** (the provenance/verification contract —
+doc 15); the config-tier slices (33–34) are not. MVP keeps startup-load + rolling restart as the
+fallback these supersede.
+
+33. **Live panel re-adoption** (O8): on additive `METADATA_UPDATE`, already-open panels adopt the
+    additive delta of their own definition (new column/action/config) instead of badging "reload".
+    **AC**: Playwright — publish an added column → open watchlist panel shows it without reload;
+    breaking change still badges.
+34. **Runtime source reconciliation** (O7): Plugin Host as a `MetadataChangeListener`; add/remove/
+    config-change of a `dataSources[]` entry starts/drains-stops/hot-patches-or-restarts that one
+    source; `patchable` config keys in the plugin descriptor. **AC**: reconcile test — add a source
+    live, change a patchable key live, remove a source live; peers + host undisturbed (per-source
+    fault isolation, ADR-0009).
+35. **Hot data-source plugin lifecycle** (O6): load a new/upgraded jar into a fresh isolated
+    classloader, run side by side during drain, unload the retired classloader with metered
+    retirement (`plugin.classloader.retire_failed`). **AC**: upgrade-under-load with no adapter
+    restart; classloader-leak soak test (R13) green before this supersedes startup-load.
+36. **`TRANSFORM` capability** (Phase 3): SPI capability + `{ "op": "plugin" }` pipeline stage + TCK
+    (bounded keyed state, order-determinism, no wall-clock, fault isolation, metering). **AC**: a
+    sample per-key running-VWAP transform runs in a virtual-table pipeline, hot-loaded; failure
+    degrades only its table; the TCK rejects a wall-clock-dependent operator.
+37. **Client dynamic view-plugin loader** (Phase 3): runtime view-type registry, direct dynamic
+    `import()` of a content-hashed self-hosted URL (no runtime import-map mutation),
+    component-contract-major negotiation, registry re-point on upgrade, placeholder fallback. **AC**:
+    Playwright — a metadata-referenced bundle mounts a `custom` panel; a contract-major mismatch and
+    an unreachable bundle both fall back to the placeholder, not a broken panel.
+
 ## M7 — Example app and SLO validation
 
 25. Market app: metadata definition (watchlist, blotter with hierarchy, chart, order entry,
@@ -129,4 +159,6 @@ monolith path < 50 ms p95 at 50k/sec simulator rate (leaves budget for bus + sca
 ## Phase 2/3 backlog
 
 Tracked in GitLab issues after v1.0 (doc 02): Monaco editors, more plugins and chart types,
-admin UI, ClickHouse audit sink, Electron/OpenFin containers, view-plugin SDK, entitlements.
+admin UI, ClickHouse audit sink, Electron/OpenFin containers, entitlements, and the ADR-0021
+dynamic-loadability code-tier slices (tasks 34–37: runtime source reconciliation, hot plugin
+lifecycle, `TRANSFORM` operators, client view-plugin loader).

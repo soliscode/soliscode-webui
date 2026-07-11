@@ -63,6 +63,16 @@ public interface DataSourcePlugin {
   the plugin's declared schema), and a virtual-thread scheduler. Plugins never create raw threads.
 - Failure isolation: listener exceptions and plugin crashes are contained by the host; health
   transitions emit table-status events that flow to clients as staleness.
+- **Hot lifecycle and reconciliation** (ADR-0021, target end-state): the host is a
+  `MetadataChangeListener`, so `dataSources[]` changes reconcile running sources at runtime (start /
+  drain-stop / hot-patch-or-restart the one affected source, never the host — per-source fault
+  isolation, ADR-0009); and a new/upgraded
+  plugin jar loads into a fresh isolated classloader, runs side by side with the retired version
+  during a drain, then the retired classloader is unloaded (metered retirement). No adapter restart;
+  rolling restart (O1) is the fallback. Startup-only load is an interim state, not the design.
+- **`TRANSFORM` capability** (ADR-0021, Phase 3): a plugin may contribute a keyed-stream operator
+  usable in a virtual-table pipeline as `{ "op": "plugin" }` — the hot code escape hatch for the
+  closed declarative operator set (R7), hosted on the same lifecycle and determinism rules.
 - MVP plugins: **JDBC/SQL** (query + polling-subscribe + command via DML/procedures), **REST**
   (query + command), **Kafka consumer** (subscribe), **Market simulator** (subscribe + command;
   configurable rate for load tests).
@@ -84,12 +94,15 @@ flowchart LR
 | `join` | MVP: keyed stream-table join (left side stream, right side materialized lookup by key); n-way via chaining |
 | `aggregate` | Group-by with incremental aggregates (sum, count, min/max with index, avg, last); emits group-row updates |
 | `union` | Schema-aligned merge of tables |
+| `plugin` | (ADR-0021, Phase 3) a `TRANSFORM`-capability plugin operator; hot-loaded, fault-isolated, and held to the same purity rule — the code escape hatch that keeps this declarative set closed (R7) |
 
 - Each operator maintains only the state it needs (join right-side index, aggregate accumulators).
 - Virtual tables are **shared**: one evaluation per UI server regardless of subscriber count;
   reference-counted by the Subscription Manager and torn down when demand drops (with linger).
 - New virtual tables defined at runtime: Metadata Service validates the definition (schema
   compatibility, expression type-check, cycle check) and the View Engine instantiates on demand.
+  Custom operator *logic* beyond the closed declarative set arrives as a hot-loaded `plugin` stage
+  (ADR-0021), not by growing this table.
 - Determinism rule: operators are pure per-record; wall-clock windows (Phase 2) will be the only
   time-dependent operators.
 

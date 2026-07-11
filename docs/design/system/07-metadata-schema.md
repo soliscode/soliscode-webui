@@ -55,7 +55,10 @@ A source instantiates a plugin with configuration (validated against the plugin'
 
 `adapterGroup` assigns the source to an adapter-server group (static assignment, doc 04).
 `${...}` placeholders resolve from server environment at instantiation — secrets never live in
-metadata.
+metadata. Publishing a changed `dataSources[]` **reconciles the running Plugin Host at runtime**
+(ADR-0021, O7): an added source starts, a removed one drains and stops, and a config change
+hot-patches the source for keys the plugin descriptor marks `patchable`, else restarts that one
+source — no adapter restart, peers undisturbed.
 
 ## Tables
 
@@ -100,7 +103,10 @@ Source tables declare schema + origin; virtual tables declare an operator pipeli
 ```
 
 Expressions use CEL; the publish-time type-checker verifies them against column types. Virtual
-tables can reference other virtual tables (DAG; cycles rejected).
+tables can reference other virtual tables (DAG; cycles rejected). Operator logic beyond the closed
+declarative set (doc 06) is a hot-loaded plugin stage — `{ "op": "plugin", "plugin": "<id>",
+"config": { ... } }` binding a `TRANSFORM`-capability plugin (ADR-0021, Phase 3) — not a new
+declarative operator.
 
 ## Panels and views
 
@@ -108,7 +114,11 @@ A **panel** is a dockable unit of the workspace (a Dockview tab/window). A panel
 more **views**; the application controls that arrangement, while the user docks and resizes
 *panels* but cannot rearrange the views *within* a panel. A **view** binds one view type
 (`table | chart | form | editor | custom`; `custom` names a registered component) to a
-table/command set with configuration and contributed settings.
+table/command set with configuration and contributed settings. A `custom` view names a registered
+component; it may instead carry `bundle: { url, contractVersion, hosting }` (content-hashed `url`;
+`hosting` `self`/`proxied` same-origin by default or `external` opt-in) to load that component at
+runtime by direct dynamic `import()` (ADR-0021, Phase 3) — absent a bundle, `custom` resolves from
+the compiled-in registry.
 
 A single-view panel uses the `view` shorthand:
 
@@ -307,5 +317,10 @@ contrast lint (Q5).
   version's tables for a configured grace period).
 - The Metadata Service stores all versions (MetadataRepository); publish is
   validate → persist → activate → push. Rollback = re-activate previous version.
+- The **code tier** (ADR-0021) — data-source/`TRANSFORM` plugin jars, client view bundles — follows
+  the same ADR-0015 N±1 rule against its SPI/component contract, not `app.version`: a compatible
+  (minor) artifact hot-swaps via drain; an incompatible (major) one is rejected at load or requires a
+  reload/rolling restart. The live-vs-restart contract per surface is
+  [dynamic-loading.md](../features/dynamic-loading.md).
 - Authorization is evaluated server-side from `requiredRoles` at subscribe/command time; the
   client additionally hides UI for unauthorized resources (the server response is authoritative).
