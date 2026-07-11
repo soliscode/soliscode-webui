@@ -221,7 +221,7 @@ describe('mountChartView', () => {
       selection: createPanelSelection(),
       link: createPanelLinkOverlay(),
     };
-    const dispose = mountChartView(
+    const { dispose } = mountChartView(
       container,
       chartView(),
       h.connection,
@@ -301,7 +301,7 @@ describe('mountChartView', () => {
   it('renders a placeholder and opens no subscription when the chart config is missing', () => {
     const h = makeHarness();
     const container = document.createElement('div');
-    const dispose = mountChartView(
+    const { dispose } = mountChartView(
       container,
       chartView({ chartConfig: undefined }),
       h.connection,
@@ -333,9 +333,42 @@ describe('mountChartView', () => {
     expect(h.subscribeSpecs).toEqual([]);
   });
 
+  it('re-adopts an additive config change by re-rendering the chart (O8); reloads on a window change', () => {
+    const h = makeHarness();
+    const container = document.createElement('div');
+    const config = chartConfig();
+    const mounted = mountChartView(
+      container,
+      chartView({ chartConfig: config }),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host,
+      visibility
+    );
+    expect(h.root.render).toHaveBeenCalledTimes(1);
+
+    // An additive change (a second series) with the same subscription window → re-render in place.
+    const grown = chartConfig({
+      series: [
+        { id: 'px', column: 'price' },
+        { id: 'vol', column: 'volume' },
+      ],
+    });
+    expect(mounted.readopt?.(chartView({ chartConfig: grown }))).toBe('adopted');
+    expect(h.root.render).toHaveBeenCalledTimes(2);
+    expect((renderedElement(h.root, 1).props as { config: ChartViewConfig }).config).toBe(grown);
+
+    // A change that alters the subscription window (seriesKey fan-out) can't adopt against the live
+    // channel → the shell reloads the panel.
+    const rewindowed = chartConfig({ seriesKey: 'symbol', seriesCap: 8 });
+    expect(mounted.readopt?.(chartView({ chartConfig: rewindowed }))).toBe('needs-reload');
+    expect(h.root.render).toHaveBeenCalledTimes(2); // no extra render on a needs-reload
+  });
+
   it('unsubscribes and unmounts the root on dispose', async () => {
     const h = makeHarness();
-    const dispose = mountChartView(
+    const { dispose } = mountChartView(
       document.createElement('div'),
       chartView(),
       h.connection,

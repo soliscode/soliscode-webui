@@ -101,7 +101,7 @@ describe('mountTableView filter/search', () => {
 
   it('re-sends the last-good filter on a non-terminal reject (corrects the worker spec, not just the UI)', () => {
     const h = makeHarness();
-    const dispose = mountTableView(
+    const { dispose } = mountTableView(
       container,
       view(tableConfig()),
       h.connection,
@@ -128,7 +128,7 @@ describe('mountTableView filter/search', () => {
 
   it('does not loop re-sending a rejected filter when updates overlap (settles to the empty filter)', () => {
     const h = makeHarness();
-    const dispose = mountTableView(
+    const { dispose } = mountTableView(
       container,
       view(tableConfig()),
       h.connection,
@@ -159,7 +159,12 @@ describe('mountTableView filter/search', () => {
   it('does not render filter/search controls for a hierarchical view (server rejects tree+filter)', () => {
     const h = makeHarness();
     const config = tableConfig({ search: true, hierarchy: { parentKey: 'parent' } });
-    const dispose = mountTableView(container, view(config), h.connection, createFrameScheduler());
+    const { dispose } = mountTableView(
+      container,
+      view(config),
+      h.connection,
+      createFrameScheduler()
+    );
     h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
     expect(container.querySelector('.sc-filter-row')).toBeNull();
     expect(container.querySelector('.sc-search-input')).toBeNull();
@@ -168,7 +173,7 @@ describe('mountTableView filter/search', () => {
 
   it('shows a "Recovering…" indicator on a gap re-snapshot and clears it on the re-SUBSCRIBED swap', () => {
     const h = makeHarness();
-    const dispose = mountTableView(
+    const { dispose } = mountTableView(
       container,
       view(tableConfig()),
       h.connection,
@@ -185,6 +190,118 @@ describe('mountTableView filter/search', () => {
     h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 0 }); // echo commits the swap
     vi.advanceTimersByTime(20); // let the store's rAF/keep-alive flush run the swap
     expect(strip?.style.display).toBe('none'); // recovered → indicator cleared
+    dispose();
+  });
+});
+
+describe('mountTableView live re-adoption (O8)', () => {
+  let container: HTMLElement;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    container.remove();
+  });
+
+  it('re-adopts an added column into the open grid without a remount', () => {
+    const h = makeHarness();
+    const { readopt, dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler()
+    );
+    // The schema carries both columns; the view initially configures only `symbol`.
+    h.emitSubscribed({
+      schema: [
+        { id: 'symbol', type: 1 },
+        { id: 'price', type: 3 },
+      ],
+      totalRows: 10,
+    });
+    expect(container.querySelector('.sc-filter-row [data-col="symbol"]')).not.toBeNull();
+    expect(container.querySelector('.sc-filter-row [data-col="price"]')).toBeNull();
+
+    // An additive metadata update surfaces `price` (already in the live schema) — re-adopt in place.
+    const grown = tableConfig({
+      columns: [
+        { ref: 'symbol', flashOnChange: false, searchable: true },
+        { ref: 'price', flashOnChange: false, searchable: false },
+      ],
+    });
+    expect(readopt?.(view(grown))).toBe('adopted');
+    expect(container.querySelector('.sc-filter-row [data-col="price"]')).not.toBeNull();
+
+    dispose();
+  });
+
+  it('defers to reload when a re-adopted column is not in the live subscription schema', () => {
+    const h = makeHarness();
+    const { readopt, dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler()
+    );
+    // The live schema only carries `symbol` — `price` was NOT in this subscription's SUBSCRIBED echo.
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 10 });
+    const grown = tableConfig({
+      columns: [
+        { ref: 'symbol', flashOnChange: false, searchable: true },
+        { ref: 'price', flashOnChange: false, searchable: false },
+      ],
+    });
+    // Can't render a column absent from the live schema without a re-subscribe → reload.
+    expect(readopt?.(view(grown))).toBe('needs-reload');
+    dispose();
+  });
+
+  it('defers to reload when the editable set changes (re-preflight needed)', () => {
+    const h = makeHarness();
+    const { readopt, dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 10 });
+    const withEditable = tableConfig({
+      editable: [{ column: 'symbol', command: 'c', valueParam: 'v' }],
+    });
+    expect(readopt?.(view(withEditable))).toBe('needs-reload');
+    dispose();
+  });
+
+  it('defers to reload before the first SUBSCRIBED echo (the schema is not yet known)', () => {
+    const h = makeHarness();
+    const { readopt, dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler()
+    );
+    // No emitSubscribed → the live schema is unknown, so a re-adopted column can't be verified → reload.
+    expect(readopt?.(view(tableConfig()))).toBe('needs-reload');
+    dispose();
+  });
+
+  it('defers to reload when the default sort changes (the initial SUBSCRIBE carried the old sort)', () => {
+    const h = makeHarness();
+    const { readopt, dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 10 });
+    const resorted: ViewModel = {
+      ...view(tableConfig()),
+      defaultSort: [{ column: 'symbol', dir: 'desc' }],
+    };
+    expect(readopt?.(resorted)).toBe('needs-reload');
     dispose();
   });
 });
@@ -213,7 +330,7 @@ describe('mountTableView panel linking (ADR-0016)', () => {
       link: createPanelLinkOverlay(),
     };
 
-    const dispose = mountTableView(
+    const { dispose } = mountTableView(
       container,
       view(tableConfig()),
       h.connection,

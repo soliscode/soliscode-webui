@@ -45,11 +45,15 @@
             { "ref": "symbol", "pinned": "left", "width": 300, "searchable": true },
             { "ref": "price", "flashOnChange": true, "width": 300 },
             { "ref": "bidSize", "width": 300 },
-            { "ref": "askSize", "width": 300 }
+            { "ref": "askSize", "width": 300 },
+            { "ref": "lastUpdate", "width": 220 }
           ],
           "defaultSort": [{ "column": "symbol", "dir": "asc" }],
           "userFilter": true,
-          "search": true
+          "search": true,
+          "editable": [
+            { "column": "symbol", "command": "cmd.order", "valueParam": "qty", "params": { "symbol": "symbol" } }
+          ]
         }
       }
     },

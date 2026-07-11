@@ -82,6 +82,59 @@ const METADATA_V2 = JSON.stringify({
   ],
 });
 
+/** The full prices schema (all four columns); a view can surface a subset that grows on an update. */
+const PRICES_COLUMNS = [
+  { id: 'symbol', type: 'string' },
+  { id: 'price', type: 'decimal' },
+  { id: 'bidSize', type: 'int64' },
+  { id: 'askSize', type: 'int64' },
+];
+
+/** A prices Application Definition parameterised by the view's configured columns + the table schema. */
+function pricesDef(
+  viewColumns: { ref: string; flashOnChange?: boolean }[],
+  tableColumns: { id: string; type: string }[] = PRICES_COLUMNS,
+  version = '0.1.0'
+): string {
+  return JSON.stringify({
+    metadataVersion: '1.0',
+    app: { id: 'dev-harness', version, title: 'Dev Harness' },
+    tables: [{ id: 'prices', type: 'source', key: ['symbol'], columns: tableColumns }],
+    panels: [
+      {
+        id: 'panel.prices',
+        title: 'Prices',
+        view: {
+          type: 'table',
+          table: 'prices',
+          config: { columns: viewColumns, defaultSort: [{ column: 'symbol', dir: 'asc' }] },
+        },
+      },
+    ],
+    menus: [
+      { id: 'menu.main', title: 'Market', items: [{ type: 'open-panel', panel: 'panel.prices' }] },
+    ],
+  });
+}
+
+/** The SUBSCRIBED schema echo for prices (numeric ColumnType ordinals). */
+const PRICES_SCHEMA_ECHO: SubscribedInfo = {
+  schema: [
+    { id: 'symbol', type: 1 },
+    { id: 'price', type: 2 },
+    { id: 'bidSize', type: 3 },
+    { id: 'askSize', type: 4 },
+  ],
+  totalRows: 100,
+};
+
+/** The current grid's header labels. */
+function gridHeaders(): string[] {
+  return [...document.querySelectorAll('.sc-grid-header .sc-cell')].map((cell) =>
+    cell.textContent.replace(/[▲▼]/g, '').trim()
+  );
+}
+
 interface SavedWorkspace {
   id: string;
   name: string;
@@ -403,6 +456,116 @@ describe('AppShell', () => {
     });
     // The existing view is still present.
     expect(screen.getAllByRole('button', { name: 'Prices' }).length).toBeGreaterThanOrEqual(2);
+  });
+
+  it('re-adopts an additive change into an OPEN panel in place: an added column appears, no re-subscribe (O8)', async () => {
+    const conn = makeConnection();
+    conn.setDefinition(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]));
+    render(
+      <AppShell
+        model={interpret(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]))}
+        connection={conn.client}
+      />
+    );
+    // Open the prices panel and build its grid over the SUBSCRIBED schema.
+    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await waitFor(() => {
+      expect(conn.subscribeSpecs.length).toBe(1);
+    });
+    conn.emitSubscribed(PRICES_SCHEMA_ECHO);
+    await waitFor(() => {
+      expect(gridHeaders()).toContain('Price');
+    });
+    expect(gridHeaders()).not.toContain('Bid Size'); // not configured yet
+
+    // The app publishes a version that surfaces two more (already-in-schema) columns → push the update.
+    conn.setDefinition(
+      pricesDef([{ ref: 'symbol' }, { ref: 'price' }, { ref: 'bidSize' }, { ref: 'askSize' }])
+    );
+    conn.emitMetadataUpdate();
+
+    // The OPEN panel re-adopts the added columns in place — no reload badge, no new subscription.
+    await waitFor(() => {
+      expect(gridHeaders()).toContain('Bid Size');
+    });
+    expect(gridHeaders()).toContain('Ask Size');
+    expect(conn.subscribeSpecs.length).toBe(1); // re-adopted in place, not re-subscribed
+    const badge = document.querySelector<HTMLElement>('.sc-panel-reload');
+    expect(badge?.style.display).toBe('none'); // additive ⇒ no reload badge
+  });
+
+  it('badges an OPEN panel for reload on a breaking change; reload re-mounts on the new definition (O8)', async () => {
+    const conn = makeConnection();
+    conn.setDefinition(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]));
+    render(
+      <AppShell
+        model={interpret(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]))}
+        connection={conn.client}
+      />
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await waitFor(() => {
+      expect(conn.subscribeSpecs.length).toBe(1);
+    });
+    conn.emitSubscribed(PRICES_SCHEMA_ECHO);
+    await waitFor(() => {
+      expect(gridHeaders()).toContain('Price');
+    });
+
+    // A BREAKING change: the prices table drops columns (schema shrinks to just `symbol`).
+    conn.setDefinition(pricesDef([{ ref: 'symbol' }], [{ id: 'symbol', type: 'string' }], '0.3.0'));
+    conn.emitMetadataUpdate();
+
+    // The open panel keeps running on its old definition but shows the reload badge.
+    const badge = await waitFor(() => {
+      const el = document.querySelector<HTMLElement>('.sc-panel-reload');
+      if (!el || el.style.display === 'none') {
+        throw new Error('reload badge not shown');
+      }
+      return el;
+    });
+    expect(badge.textContent).toContain('Reload');
+
+    // Clicking Reload closes + reopens the panel on the new definition → re-subscribes + audits.
+    fireEvent.click(badge.querySelector('button') as HTMLButtonElement);
+    await waitFor(() => {
+      expect(conn.subscribeSpecs.length).toBe(2); // re-subscribed on reload
+    });
+    expect(conn.recordedActions.some((a) => a.action === 'panel.reload')).toBe(true);
+  });
+
+  it('keeps the reload badge across a later update until the panel is reloaded (O8 pending-reload)', async () => {
+    const conn = makeConnection();
+    conn.setDefinition(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]));
+    render(
+      <AppShell
+        model={interpret(pricesDef([{ ref: 'symbol' }, { ref: 'price' }]))}
+        connection={conn.client}
+      />
+    );
+    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await waitFor(() => {
+      expect(conn.subscribeSpecs.length).toBe(1);
+    });
+    conn.emitSubscribed(PRICES_SCHEMA_ECHO);
+    await waitFor(() => {
+      expect(gridHeaders()).toContain('Price');
+    });
+
+    // A breaking change (schema shrinks) badges the panel for reload.
+    conn.setDefinition(pricesDef([{ ref: 'symbol' }], [{ id: 'symbol', type: 'string' }], '0.3.0'));
+    conn.emitMetadataUpdate();
+    await waitFor(() => {
+      expect(document.querySelector<HTMLElement>('.sc-panel-reload')?.style.display).toBe('flex');
+    });
+
+    // A SUBSEQUENT (unchanged-vs-0.3.0) update must NOT clear the badge — the panel still runs on the
+    // pre-breaking definition it was mounted with, so it stays pending reload.
+    conn.setDefinition(pricesDef([{ ref: 'symbol' }], [{ id: 'symbol', type: 'string' }], '0.4.0'));
+    conn.emitMetadataUpdate();
+    await flushMicrotasks();
+    await flushMicrotasks();
+    expect(document.querySelector<HTMLElement>('.sc-panel-reload')?.style.display).toBe('flex');
   });
 
   it('ignores a stale (out-of-order) metadata refresh response', async () => {
