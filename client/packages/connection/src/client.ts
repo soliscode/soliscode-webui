@@ -263,6 +263,15 @@ export function createConnectionClient(
   const linkChannelOf = new Map<string, ChannelId>();
   let linkCauseCounter = 0;
 
+  // This window's stable identity for panel linking (issue #58): sent to the worker at `start` so link
+  // members key by (windowId, panelId) — two windows on the same panel id don't collide — and used here
+  // to exclude only our OWN panel's echo, so a same-id panel in ANOTHER window still receives a broadcast.
+  // Fresh per load (the worker reaps it on unload); `crypto` is guarded for non-browser test runtimes.
+  const windowId =
+    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+      ? crypto.randomUUID()
+      : `w-${String(Math.floor(Math.random() * 1_000_000_000))}`;
+
   // v1: allocate sub ids + metadata correlations client-side from a random base + counter,
   // unique-enough across the few windows sharing one worker.
   const idBase = Math.floor(Math.random() * 1_000_000) * 1000;
@@ -286,14 +295,22 @@ export function createConnectionClient(
     if ('kind' in data) {
       if (data.kind === 'linkContext') {
         // A targeted message (replay-on-join) goes only to its `target` panel; an untargeted broadcast
-        // goes to every local panel on that channel except the origin panel (origin exclusion).
+        // goes to every local panel on that channel except the origin (origin exclusion). The origin is
+        // (originWindow, origin panel): we exclude a local panel only when it IS that panel in THIS window,
+        // so a same-id panel in another window still receives the broadcast (issue #58). An old worker that
+        // stamps no `originWindow` falls back to origin-by-panelId (the prior, single-window behaviour).
         for (const [panelId, cb] of linkListeners) {
           if (data.target !== undefined) {
             if (panelId === data.target) {
               cb(data.context, data.cause);
             }
-          } else if (linkChannelOf.get(panelId) === data.channel && panelId !== data.origin) {
-            cb(data.context, data.cause);
+          } else {
+            const isOwnBroadcast =
+              panelId === data.origin &&
+              (data.originWindow === undefined || data.originWindow === windowId);
+            if (linkChannelOf.get(panelId) === data.channel && !isOwnBroadcast) {
+              cb(data.context, data.cause);
+            }
           }
         }
         return;
@@ -349,10 +366,22 @@ export function createConnectionClient(
   };
   port.start();
   // The worker takes OIDC endpoints from its own build-time options, never from this message — so
-  // `start` carries only the connect URL (origin-checked worker-side) and an optional dev token.
-  send({ type: 'start', url: opts.url, devToken: opts.devToken });
+  // `start` carries only the connect URL (origin-checked worker-side), an optional dev token, and this
+  // window's link identity (bound per-port worker-side for panel-linking member keying, issue #58).
+  send({ type: 'start', url: opts.url, devToken: opts.devToken, windowId });
   if (oidc) {
     consumeRedirect();
+  }
+
+  // On a real unload (not a bfcache suspend, which may resume on this same port), tell the worker to reap
+  // this window's link members so they don't linger fanning to a dead port (issue #58). Best-effort: a
+  // crash skips it. Guarded so non-browser test runtimes without a global event target are unaffected.
+  if (typeof globalThis.addEventListener === 'function') {
+    globalThis.addEventListener('pagehide', (event) => {
+      if (!event.persisted) {
+        send({ type: 'portClosing' });
+      }
+    });
   }
 
   // After the IdP redirect the URL carries `?code=&state=`. Validate state against the parked PKCE

@@ -107,7 +107,10 @@ export interface ClientMetricEntry {
 export type PortRequest =
   // Note: OIDC endpoints are NOT sent here — the worker takes them from its own build-time options
   // so window/XSS code can't redirect the token exchange (see ConnectionWorkerOptions).
-  | { type: 'start'; url: string; devToken?: string }
+  // `windowId` is this window's stable per-load identity (ADR-0016, issue #58): the worker binds it to the
+  // connecting port so panel-linking members are keyed by (windowId, panelId) — two windows opening the same
+  // panel id are distinct members, not a last-writer-wins collision. Optional for old-client/new-worker skew.
+  | { type: 'start'; url: string; devToken?: string; windowId?: string }
   | { type: 'authExchange'; code: string; verifier: string }
   | { type: 'logout' }
   | { type: 'subscribe'; subId: number; spec: SubscribeSpec }
@@ -159,7 +162,11 @@ export type PortRequest =
   // replays retained context as `linkContext` pushes; broadcasts fan out as `linkContext` pushes.
   | { type: 'linkJoin'; panelId: string; channel: ChannelId }
   | { type: 'linkLeave'; panelId: string }
-  | { type: 'linkBroadcast'; panelId: string; context: Context; cause: string };
+  | { type: 'linkBroadcast'; panelId: string; context: Context; cause: string }
+  // The window is going away (`pagehide`): drop all of this port's link members so a closed/reloaded window
+  // does not leave stale (windowId, panelId) entries fanning to a dead port (issue #58). Best-effort — a
+  // crash skips it; a future heartbeat would reap those. Sent before unload while the port can still post.
+  | { type: 'portClosing' };
 
 /** A panel-linking channel id: the unlinked sentinel `'none'` or a framework palette colour. */
 export type ChannelId = string;
@@ -178,8 +185,10 @@ export interface Context {
 
 /**
  * Worker→window push: a context delivered on a link channel. A **broadcast** carries `origin` (the
- * emitting panel — the window proxy excludes it) and no `target`; a **replay-on-join** carries
- * `target` (the joining panel, the only recipient) with an empty `origin`.
+ * emitting panel) + `originWindow` (its window) — the recipient window excludes only its OWN panel that
+ * emitted it, so a same-id panel in another window still receives it (issue #58); it carries no `target`.
+ * A **replay-on-join** carries `target` (the joining panel, the only recipient) with empty origin fields.
+ * `originWindow` is optional for new-client/old-worker skew: absent → fall back to origin-by-panelId only.
  */
 export interface LinkContextMessage {
   kind: 'linkContext';
@@ -188,6 +197,7 @@ export interface LinkContextMessage {
   context: Context;
   cause: string;
   origin: string;
+  originWindow?: string;
   target?: string;
 }
 
