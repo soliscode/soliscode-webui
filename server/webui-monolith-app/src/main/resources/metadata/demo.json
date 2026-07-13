@@ -489,6 +489,10 @@
         {
           "type": "open-panel",
           "panel": "panel.order"
+        },
+        {
+          "type": "builtin",
+          "action": "notifications"
         }
       ]
     }
