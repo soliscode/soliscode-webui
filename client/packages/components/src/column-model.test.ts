@@ -35,13 +35,25 @@ const NO_STATE: GridViewState = {};
 describe('resolveColumnModel', () => {
   it('resolves configured columns in order with title + presentation; one header row when ungrouped', () => {
     const model = resolveColumnModel(
-      config({ columns: [col('symbol'), col('price', { format: 'price', align: 'right', width: 90, flashOnChange: true })] }),
+      config({
+        columns: [
+          col('symbol'),
+          col('price', { format: 'price', align: 'right', width: 90, flashOnChange: true }),
+        ],
+      }),
       ['symbol', 'price'],
       NO_STATE
     );
     expect(model.leaves).toEqual([
       { id: 'symbol', title: 'Symbol', flashOnChange: false },
-      { id: 'price', title: 'Price', format: 'price', align: 'right', width: 90, flashOnChange: true },
+      {
+        id: 'price',
+        title: 'Price',
+        format: 'price',
+        align: 'right',
+        width: 90,
+        flashOnChange: true,
+      },
     ]);
     expect(model.headerRows).toHaveLength(1);
     expect(model.headerRows[0]?.map((c) => c.id)).toEqual(['symbol', 'price']);
@@ -57,16 +69,15 @@ describe('resolveColumnModel', () => {
   });
 
   it('renders every schema column (schema order) when the view configures none, or all configured are stale', () => {
-    expect(resolveColumnModel(config({ columns: [] }), ['a', 'b', 'c'], NO_STATE).leaves.map((l) => l.id)).toEqual([
-      'a',
-      'b',
-      'c',
-    ]);
+    expect(
+      resolveColumnModel(config({ columns: [] }), ['a', 'b', 'c'], NO_STATE).leaves.map((l) => l.id)
+    ).toEqual(['a', 'b', 'c']);
     // A view whose every configured column vanished from the schema falls back to show-all, not empty.
-    expect(resolveColumnModel(config({ columns: [col('gone')] }), ['a', 'b'], NO_STATE).leaves.map((l) => l.id)).toEqual([
-      'a',
-      'b',
-    ]);
+    expect(
+      resolveColumnModel(config({ columns: [col('gone')] }), ['a', 'b'], NO_STATE).leaves.map(
+        (l) => l.id
+      )
+    ).toEqual(['a', 'b']);
   });
 
   it('dedupes schema ids', () => {
@@ -94,9 +105,15 @@ describe('resolveColumnModel', () => {
 
   it('excludes hidden columns from leaves but keeps their position for a later unhide', () => {
     const cfg = config({ columns: [col('a'), col('b'), col('c')] });
-    expect(resolveColumnModel(cfg, ['a', 'b', 'c'], { hidden: ['b'] }).leaves.map((l) => l.id)).toEqual(['a', 'c']);
+    expect(
+      resolveColumnModel(cfg, ['a', 'b', 'c'], { hidden: ['b'] }).leaves.map((l) => l.id)
+    ).toEqual(['a', 'c']);
     // Unhiding (no hidden) restores b between a and c — its position was never lost.
-    expect(resolveColumnModel(cfg, ['a', 'b', 'c'], NO_STATE).leaves.map((l) => l.id)).toEqual(['a', 'b', 'c']);
+    expect(resolveColumnModel(cfg, ['a', 'b', 'c'], NO_STATE).leaves.map((l) => l.id)).toEqual([
+      'a',
+      'b',
+      'c',
+    ]);
   });
 
   it('builds two header rows with group spans; ungrouped columns span both rows', () => {
@@ -131,19 +148,33 @@ describe('resolveColumnModel', () => {
     );
     const top = model.headerRows[0] ?? [];
     expect(top.map((c) => c.id)).toEqual(['group:g0', 'group:g1']); // distinct ids despite same title
-    expect(top.map((c) => c.leafIds)).toEqual([['a', 'b'], ['c', 'd']]); // not merged
+    expect(top.map((c) => c.leafIds)).toEqual([
+      ['a', 'b'],
+      ['c', 'd'],
+    ]); // not merged
     expect(top.every((c) => c.title === 'G')).toBe(true);
   });
 
   it('reads prototype-named column ids as data, not prototype members', () => {
     // No width/pin override for `constructor`: must not pick up Object.prototype.constructor.
-    const model = resolveColumnModel(config({ columns: [col('constructor')] }), ['constructor'], {});
-    expect(model.leaves[0]).toEqual({ id: 'constructor', title: 'Constructor', flashOnChange: false });
+    const model = resolveColumnModel(
+      config({ columns: [col('constructor')] }),
+      ['constructor'],
+      {}
+    );
+    expect(model.leaves[0]).toEqual({
+      id: 'constructor',
+      title: 'Constructor',
+      flashOnChange: false,
+    });
   });
 
   it('projects a persisted order that splits a group back to contiguous', () => {
     const model = resolveColumnModel(
-      config({ columns: [col('sym'), col('bid'), col('ask')], columnGroups: [{ title: 'Q', children: ['bid', 'ask'] }] }),
+      config({
+        columns: [col('sym'), col('bid'), col('ask')],
+        columnGroups: [{ title: 'Q', children: ['bid', 'ask'] }],
+      }),
       ['sym', 'bid', 'ask'],
       { columnOrder: ['bid', 'sym', 'ask'] } // would interleave the group
     );
@@ -171,7 +202,11 @@ describe('resolveColumnModel', () => {
 
   it('attaches an editable binding to its column', () => {
     const binding = { column: 'qty', command: 'cmd.amend', valueParam: 'newQty' };
-    const model = resolveColumnModel(config({ columns: [col('qty')], editable: [binding] }), ['qty'], NO_STATE);
+    const model = resolveColumnModel(
+      config({ columns: [col('qty')], editable: [binding] }),
+      ['qty'],
+      NO_STATE
+    );
     expect(model.leaves[0]?.editable).toEqual(binding);
   });
 
@@ -221,7 +256,13 @@ describe('resolveColumnModel', () => {
 
   it('ignores empty groups (no title or no children)', () => {
     const model = resolveColumnModel(
-      config({ columns: [col('a')], columnGroups: [{ title: '', children: ['a'] }, { title: 'G', children: [] }] }),
+      config({
+        columns: [col('a')],
+        columnGroups: [
+          { title: '', children: ['a'] },
+          { title: 'G', children: [] },
+        ],
+      }),
       ['a'],
       NO_STATE
     );

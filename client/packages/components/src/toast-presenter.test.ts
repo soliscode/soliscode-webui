@@ -110,7 +110,10 @@ describe('toast presenter', () => {
       notifier: fake.notifier,
       onAction: (action) => types.push(action.type),
     });
-    center.ingest({ ...server('a'), actions: [{ type: 'open-view', label: 'Go', target: 'view.x' }] });
+    center.ingest({
+      ...server('a'),
+      actions: [{ type: 'open-view', label: 'Go', target: 'view.x' }],
+    });
     fake.shown[0]?.actions[0]?.onClick();
     expect(types).toEqual(['open-view']);
   });

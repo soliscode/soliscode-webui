@@ -21,13 +21,13 @@ scrape_configs:
   - job_name: swp-monolith
     metrics_path: /actuator/prometheus
     static_configs:
-      - targets: ["monolith:8080"]
+      - targets: ['monolith:8080']
         labels:
           service: ui-server
 
   - job_name: swp-adapter
     metrics_path: /actuator/prometheus
     static_configs:
-      - targets: ["adapter:8081"]
+      - targets: ['adapter:8081']
         labels:
           service: adapter

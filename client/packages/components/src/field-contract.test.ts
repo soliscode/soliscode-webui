@@ -50,7 +50,10 @@ describe('field contract — toWire is exact', () => {
   });
 
   it('decimal stays a string (never IEEE float)', () => {
-    expect(compileField({ id: 'p', type: 'decimal' }).toWire('1.50')).toEqual({ t: 'decimal', v: '1.50' });
+    expect(compileField({ id: 'p', type: 'decimal' }).toWire('1.50')).toEqual({
+      t: 'decimal',
+      v: '1.50',
+    });
   });
 
   it('timestamp millis → micros bigint', () => {
@@ -74,7 +77,10 @@ describe('field contract — toWire is exact', () => {
 
   it('trims a decimal so the emitted text is what the server parses', () => {
     expect(compileField({ id: 'p', type: 'decimal' }).validate(' 1.50 ')).toBeUndefined();
-    expect(compileField({ id: 'p', type: 'decimal' }).toWire(' 1.50 ')).toEqual({ t: 'decimal', v: '1.50' });
+    expect(compileField({ id: 'p', type: 'decimal' }).toWire(' 1.50 ')).toEqual({
+      t: 'decimal',
+      v: '1.50',
+    });
   });
 });
 
@@ -86,7 +92,9 @@ describe('field contract — client-only edge cases (the server never receives t
   });
 
   it('rejects an unsafe-integer number for int64 (precision already lost)', () => {
-    expect(compileField({ id: 'q', type: 'int64' }).validate(Number.MAX_SAFE_INTEGER + 2)).toBeDefined();
+    expect(
+      compileField({ id: 'q', type: 'int64' }).validate(Number.MAX_SAFE_INTEGER + 2)
+    ).toBeDefined();
   });
 
   it('rejects non-finite and fractional timestamps; converts integer millis to micros', () => {

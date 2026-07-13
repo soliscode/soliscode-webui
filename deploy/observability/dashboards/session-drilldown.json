@@ -37,11 +37,7 @@
   "timezone": "",
   "title": "SolisCode SWP — Session Drill-down",
   "uid": "swp-session-drilldown",
-  "tags": [
-    "soliscode",
-    "swp",
-    "sessions"
-  ],
+  "tags": ["soliscode", "swp", "sessions"],
   "templating": {
     "list": [
       {
@@ -109,9 +105,7 @@
       },
       "options": {
         "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
+          "calcs": ["lastNotNull"]
         },
         "graphMode": "area",
         "colorMode": "value"
@@ -165,9 +159,7 @@
       },
       "options": {
         "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
+          "calcs": ["lastNotNull"]
         },
         "graphMode": "area",
         "colorMode": "value"
@@ -221,9 +213,7 @@
       },
       "options": {
         "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
+          "calcs": ["lastNotNull"]
         },
         "graphMode": "area",
         "colorMode": "value"
@@ -277,9 +267,7 @@
       },
       "options": {
         "reduceOptions": {
-          "calcs": [
-            "lastNotNull"
-          ]
+          "calcs": ["lastNotNull"]
         },
         "graphMode": "area",
         "colorMode": "value"
@@ -329,10 +317,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "bottom",
-          "calcs": [
-            "last",
-            "max"
-          ]
+          "calcs": ["last", "max"]
         },
         "tooltip": {
           "mode": "multi"
@@ -383,10 +368,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "bottom",
-          "calcs": [
-            "last",
-            "max"
-          ]
+          "calcs": ["last", "max"]
         },
         "tooltip": {
           "mode": "multi"
@@ -437,10 +419,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "bottom",
-          "calcs": [
-            "last",
-            "max"
-          ]
+          "calcs": ["last", "max"]
         },
         "tooltip": {
           "mode": "multi"
@@ -491,10 +470,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "bottom",
-          "calcs": [
-            "last",
-            "max"
-          ]
+          "calcs": ["last", "max"]
         },
         "tooltip": {
           "mode": "multi"

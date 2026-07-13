@@ -29,7 +29,10 @@ describe('sound map (metadata defaults + user overrides)', () => {
   });
 
   it("falls back to the default when an override is cleared (undefined/'default')", () => {
-    const map = createSoundMap({ declarations: DECLARATIONS, overrides: { 'notification.fill': 'x.mp3' } });
+    const map = createSoundMap({
+      declarations: DECLARATIONS,
+      overrides: { 'notification.fill': 'x.mp3' },
+    });
     expect(map.resolve('notification.fill')).toBe('x.mp3');
     map.setOverride('notification.fill', 'default');
     expect(map.resolve('notification.fill')).toBe('fill.mp3');
@@ -47,7 +50,10 @@ describe('sound map (metadata defaults + user overrides)', () => {
   });
 
   it('ignores an override for an undeclared event class (overrides overlay declarations)', () => {
-    const map = createSoundMap({ declarations: DECLARATIONS, overrides: { 'ghost.event': 'x.mp3' } });
+    const map = createSoundMap({
+      declarations: DECLARATIONS,
+      overrides: { 'ghost.event': 'x.mp3' },
+    });
     expect(map.resolve('ghost.event')).toBeNull();
   });
 

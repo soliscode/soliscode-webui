@@ -260,7 +260,15 @@ function buildHeaderRows(
 ): HeaderRow[] {
   const anyGrouped = leaves.some((leaf) => groupOf.has(leaf.id));
   if (!anyGrouped) {
-    return [leaves.map((leaf) => ({ id: leaf.id, title: leaf.title, leafIds: [leaf.id], colSpan: 1, rowSpan: 1 }))];
+    return [
+      leaves.map((leaf) => ({
+        id: leaf.id,
+        title: leaf.title,
+        leafIds: [leaf.id],
+        colSpan: 1,
+        rowSpan: 1,
+      })),
+    ];
   }
 
   const top: HeaderRow = [];
@@ -297,7 +305,13 @@ function buildHeaderRows(
       rowSpan: 1,
     });
     for (const member of run) {
-      bottom.push({ id: member.id, title: member.title, leafIds: [member.id], colSpan: 1, rowSpan: 1 });
+      bottom.push({
+        id: member.id,
+        title: member.title,
+        leafIds: [member.id],
+        colSpan: 1,
+        rowSpan: 1,
+      });
     }
   }
   return [top, bottom];

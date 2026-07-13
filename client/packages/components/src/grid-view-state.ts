@@ -112,7 +112,11 @@ export function moveColumn(
   targetId: string,
   position: 'before' | 'after'
 ): GridViewState {
-  if (draggedId === targetId || !logicalOrder.includes(draggedId) || !logicalOrder.includes(targetId)) {
+  if (
+    draggedId === targetId ||
+    !logicalOrder.includes(draggedId) ||
+    !logicalOrder.includes(targetId)
+  ) {
     return state;
   }
   const order = logicalOrder.filter((id) => id !== draggedId);
@@ -195,8 +199,10 @@ function pinnedRecord(value: unknown): Record<string, 'left' | 'right' | null> |
   if (typeof value !== 'object' || value === null) {
     return undefined;
   }
-  const out: Record<string, 'left' | 'right' | null> =
-    Object.create(null) as Record<string, 'left' | 'right' | null>;
+  const out: Record<string, 'left' | 'right' | null> = Object.create(null) as Record<
+    string,
+    'left' | 'right' | null
+  >;
   for (const [key, v] of Object.entries(value as Record<string, unknown>)) {
     if (v === 'left' || v === 'right' || v === null) {
       out[key] = v;

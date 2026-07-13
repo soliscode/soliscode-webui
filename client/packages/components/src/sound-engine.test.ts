@@ -15,7 +15,11 @@ function fakePlayer(): { play: (ref: string) => void; played: string[] } {
 describe('sound engine (throttle + resolve)', () => {
   it('plays the resolved asset for a mapped event class', () => {
     const player = fakePlayer();
-    const engine = createSoundEngine({ player, mapOptions: { declarations: DECLARATIONS }, now: () => 0 });
+    const engine = createSoundEngine({
+      player,
+      mapOptions: { declarations: DECLARATIONS },
+      now: () => 0,
+    });
     engine.play('notification.fill');
     expect(player.played).toEqual(['fill.mp3']);
   });
@@ -39,7 +43,11 @@ describe('sound engine (throttle + resolve)', () => {
 
   it('throttles per class — different classes do not throttle each other', () => {
     const player = fakePlayer();
-    const engine = createSoundEngine({ player, mapOptions: { declarations: DECLARATIONS }, now: () => 0 });
+    const engine = createSoundEngine({
+      player,
+      mapOptions: { declarations: DECLARATIONS },
+      now: () => 0,
+    });
     engine.play('notification.fill');
     engine.play('client.update');
     expect(player.played).toEqual(['fill.mp3', 'update.mp3']);
@@ -47,7 +55,11 @@ describe('sound engine (throttle + resolve)', () => {
 
   it('does not play when muted or unmapped (no-op)', () => {
     const player = fakePlayer();
-    const engine = createSoundEngine({ player, mapOptions: { declarations: DECLARATIONS }, now: () => 0 });
+    const engine = createSoundEngine({
+      player,
+      mapOptions: { declarations: DECLARATIONS },
+      now: () => 0,
+    });
     engine.play('unknown.event'); // unmapped
     engine.setMuted(true);
     engine.play('notification.fill'); // muted
@@ -56,7 +68,11 @@ describe('sound engine (throttle + resolve)', () => {
 
   it('applies a per-class override through the engine', () => {
     const player = fakePlayer();
-    const engine = createSoundEngine({ player, mapOptions: { declarations: DECLARATIONS }, now: () => 0 });
+    const engine = createSoundEngine({
+      player,
+      mapOptions: { declarations: DECLARATIONS },
+      now: () => 0,
+    });
     engine.setOverride('notification.fill', 'none');
     engine.play('notification.fill'); // silenced
     expect(player.played).toEqual([]);

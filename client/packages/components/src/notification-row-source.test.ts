@@ -18,7 +18,12 @@ describe('notification row source', () => {
     const rows = source.rows();
     expect(rows.map((r) => r.key)).toEqual(['b', 'a']); // newest first
     expect(rows.map((r) => r.index)).toEqual([0, 1]); // sequential
-    expect(rows[0]?.fields).toMatchObject({ severity: 'error', title: 'T-b', eventClass: 'evt', ts: '01:00:00' });
+    expect(rows[0]?.fields).toMatchObject({
+      severity: 'error',
+      title: 'T-b',
+      eventClass: 'evt',
+      ts: '01:00:00',
+    });
     expect(source.total()).toBe(2);
   });
 
