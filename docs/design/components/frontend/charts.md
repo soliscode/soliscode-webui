@@ -42,11 +42,13 @@ size bounded.
 per series from the PanelStore (`store.series({column, keyFilter, depth: historyDepth})`), and builds
 the base option via the chart-type builder: axes, series skeletons, `animation:false` on all
 streaming series, tooltips/dataZoom per config. For a `seriesKey` fan-out the wrapper's controller
-**evicts** a value's feeds (via that `dispose`) when its representative row leaves the window — bounding
-the live series for a churning key set; the value re-binds to the next carrier if one remains (history
-resets). The evicted value's ECharts series is removed too: on an eviction the wrapper re-applies the
-live series set with `setOption(..., { replaceMerge: ['series'] })` (which drops absent ids) and
-immediately re-windows + flushes the survivors, so there is no blank frame.
+**evicts** a value's feeds (via that `dispose`) only when **no** loaded row carries it — bounding the
+live series for a churning key set. True group-by (issue #55): when a value's *representative* row leaves
+but another loaded row still carries it, the value **re-points** to that survivor in place — the ECharts
+series id is unchanged, so it stays registered (no `replaceMerge` churn); only its append buffer restarts
+from the new representative. An eviction (no carrier left) removes the value's ECharts series: the
+wrapper re-applies the live series set with `setOption(..., { replaceMerge: ['series'] })` (which drops
+absent ids) and immediately re-windows + flushes the survivors, so there is no blank frame.
 
 **Volume sub-chart (candlestick).** A candlestick series with a `volume` column renders a paired
 volume bar in a second grid below the candles (features/charts.md T9). `buildChartOption` switches to a

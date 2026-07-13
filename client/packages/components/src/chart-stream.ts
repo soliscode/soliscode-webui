@@ -5,7 +5,7 @@
  * coalesced `setOption` per frame. Kept free of React and the ECharts runtime so it unit-tests with a
  * fake rAF and a stub chart target (charts.md testing notes).
  */
-import type { PanelStore, SeriesBuffer } from '@soliscode/connection';
+import type { PanelRow, PanelStore, SeriesBuffer } from '@soliscode/connection';
 
 import type { ChartSeries, ChartViewConfig } from './chart-config.js';
 import { volumeSeriesId } from './chart-options.js';
@@ -240,11 +240,13 @@ interface LiveValue {
  *
  * `reconcile()` syncs the live set to the current windowed rows: new values are added (up to the live
  * cap), and a value is **evicted** — its feeds `dispose()`d (per-feed unsubscribe) and dropped from the
- * feed/instance arrays — when its representative row leaves the window (a delete). This bounds the live
- * series for a churning key set (issue #22). For a key column (the documented case) value == row key,
- * so eviction is exact: a key's deletion drops exactly its series. For a non-key column the FIRST row
- * carrying each value is the representative; if it leaves while other rows still carry the value, the
- * series is dropped (a known v1 limitation — true group-by is a follow-up).
+ * feed/instance arrays — only when **no** loaded row carries it. This bounds the live series for a
+ * churning key set (issue #22). For a key column (the documented case) value == row key, so eviction is
+ * exact: a key's deletion drops exactly its series. For a non-key column (true group-by, issue #55) the
+ * FIRST loaded row carrying each value is the representative the feed binds to; when that row leaves but
+ * another loaded row still carries the value, the series **re-points** to that survivor (its buffer
+ * restarts from the new representative) rather than being dropped — so the value's series lives as long
+ * as any loaded row carries it.
  */
 export interface SeriesKeyController {
   /** Feeds for the flush scheduler — a stable array reference that grows/shrinks as keys come and go. */
@@ -274,7 +276,44 @@ export function createSeriesKeyController(
   const live = new Map<string, LiveValue>();
   let width = 0;
 
-  const evict = (value: string, entry: LiveValue): void => {
+  /** The seriesKey value of a row: the key column's value (or the row key when the column is absent). */
+  const valueOf = (row: PanelRow): string => {
+    const raw = row.fields[keyColumn];
+    return raw === undefined ? row.key : String(raw);
+  };
+
+  // Build the feeds + instances for one value bound to `rowKey`, appending the feeds to the shared feed
+  // array (the flush scheduler iterates it live). The caller registers the returned instances (add) or
+  // ignores them (re-point — the ids are unchanged).
+  const buildFeeds = (
+    value: string,
+    rowKey: string
+  ): { instances: SeriesInstance[]; feeds: SeriesFeed[] } => {
+    const instances: SeriesInstance[] = [];
+    const valueFeeds: SeriesFeed[] = [];
+    for (const template of config.series) {
+      // One ECharts series per (template, value). With a single template the id/name are the bare
+      // value; with several, the template disambiguates them.
+      const id = multiTemplate ? `${template.id}:${value}` : value;
+      const name = multiTemplate ? `${value} ${template.name ?? template.id}` : value;
+      const feed = makeFeed(store, config.chartType, template, id, 'append', {
+        ...baseSpec,
+        keyFilter: rowKey,
+      });
+      if (feed === null) {
+        continue;
+      }
+      if (width > 0) {
+        feed.setWindow(width);
+      }
+      feeds.push(feed);
+      instances.push({ id, name, template });
+      valueFeeds.push(feed);
+    }
+    return { instances, feeds: valueFeeds };
+  };
+
+  const disposeFeeds = (entry: LiveValue): void => {
     for (const feed of entry.feeds) {
       feed.dispose();
       const fi = feeds.indexOf(feed);
@@ -282,6 +321,10 @@ export function createSeriesKeyController(
         feeds.splice(fi, 1);
       }
     }
+  };
+
+  const evict = (value: string, entry: LiveValue): void => {
+    disposeFeeds(entry);
     for (const id of entry.ids) {
       const ii = instanceList.findIndex((instance) => instance.id === id);
       if (ii >= 0) {
@@ -291,22 +334,49 @@ export function createSeriesKeyController(
     live.delete(value);
   };
 
+  // Re-point a live value to a surviving row when its representative left but the value persists (true
+  // group-by, issue #55): dispose the old feeds and rebind to the new rep, keeping the SAME series ids
+  // (the value is unchanged) so the ECharts series lives on — only its data buffer restarts.
+  const repoint = (entry: LiveValue, newRow: PanelRow): void => {
+    disposeFeeds(entry);
+    entry.feeds = buildFeeds(valueOf(newRow), newRow.key).feeds;
+    entry.repKey = newRow.key;
+  };
+
   const reconcile = (): SeriesReconcileResult => {
     const rows = store.rows();
-    const rowKeys = new Set(rows.map((r) => r.key));
+    const rowByKey = new Map(rows.map((r) => [r.key, r]));
+    // The FIRST loaded row carrying each value is its representative (true group-by, issue #55): a value
+    // survives as long as any loaded row carries it.
+    const repByValue = new Map<string, PanelRow>();
+    for (const row of rows) {
+      const value = valueOf(row);
+      if (!repByValue.has(value)) {
+        repByValue.set(value, row);
+      }
+    }
 
-    // Evict values whose representative row left the window (collect first, then delete — don't mutate
-    // the map mid-iteration).
+    // Reconcile existing live values (collect first, mutate after — don't touch `live` mid-iteration):
+    // evict a value only when NO row carries it; re-point one whose representative no longer carries it —
+    // either it left the window OR (non-key column) its value changed away — while another row still does.
     const evicted: string[] = [];
     const stale: [string, LiveValue][] = [];
+    const repoints: [LiveValue, PanelRow][] = [];
     for (const [value, entry] of live) {
-      if (!rowKeys.has(entry.repKey)) {
+      const survivor = repByValue.get(value);
+      const currentRep = rowByKey.get(entry.repKey);
+      if (survivor === undefined) {
         stale.push([value, entry]);
+      } else if (currentRep === undefined || valueOf(currentRep) !== value) {
+        repoints.push([entry, survivor]);
       }
     }
     for (const [value, entry] of stale) {
       evicted.push(...entry.ids);
       evict(value, entry);
+    }
+    for (const [entry, survivor] of repoints) {
+      repoint(entry, survivor);
     }
 
     // Add new distinct values up to the LIVE cap (so eviction above frees capacity for new ones).
@@ -315,38 +385,19 @@ export function createSeriesKeyController(
       if (live.size >= cap) {
         break;
       }
-      const raw = row.fields[keyColumn];
-      const value = raw === undefined ? row.key : String(raw);
+      const value = valueOf(row);
       if (live.has(value)) {
         continue;
       }
-      const ids: string[] = [];
-      const valueFeeds: SeriesFeed[] = [];
-      for (const template of config.series) {
-        // One ECharts series per (template, value). With a single template the id/name are the bare
-        // value; with several, the template disambiguates them.
-        const id = multiTemplate ? `${template.id}:${value}` : value;
-        const name = multiTemplate ? `${value} ${template.name ?? template.id}` : value;
-        // x/y series use append mode (LTTB) scoped to this value's representative row.
-        const feed = makeFeed(store, config.chartType, template, id, 'append', {
-          ...baseSpec,
-          keyFilter: row.key,
-        });
-        if (feed === null) {
-          continue;
-        }
-        if (width > 0) {
-          feed.setWindow(width);
-        }
-        feeds.push(feed);
-        const instance: SeriesInstance = { id, name, template };
-        instanceList.push(instance);
-        added.push(instance);
-        ids.push(id);
-        valueFeeds.push(feed);
-      }
+      const { instances, feeds: valueFeeds } = buildFeeds(value, row.key);
       if (valueFeeds.length > 0) {
-        live.set(value, { repKey: row.key, ids, feeds: valueFeeds });
+        instanceList.push(...instances);
+        added.push(...instances);
+        live.set(value, {
+          repKey: row.key,
+          ids: instances.map((instance) => instance.id),
+          feeds: valueFeeds,
+        });
       }
       // A value whose templates all yielded null (a misconfigured chart) isn't recorded, so it's
       // retried each reconcile — cheap (makeFeed short-circuits before binding) and it holds no cap slot.
