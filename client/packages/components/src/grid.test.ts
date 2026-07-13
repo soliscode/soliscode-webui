@@ -224,6 +224,142 @@ describe('SolisGrid selection (panel linking, ADR-0016)', () => {
     grid.destroy();
     container.remove();
   });
+
+  // Drag-select (issue #53): a plain press begins a drag; dragging over rows extends the range.
+  const dragGrid = (): {
+    container: HTMLElement;
+    grid: SolisGrid;
+    onSelectionChange: ReturnType<typeof vi.fn>;
+  } => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const onSelectionChange = vi.fn();
+    const grid = new SolisGrid(container, rowSource(), {
+      columns: [{ id: 'a', title: 'A' }],
+      selectionMode: 'multiple',
+      keyboardNavigation: true,
+      onSelectionChange,
+    });
+    return { container, grid, onSelectionChange };
+  };
+  const cellOf = (container: HTMLElement, key: string): HTMLElement | null =>
+    container.querySelector<HTMLElement>(`.sc-row[data-key="${key}"] .sc-cell[data-col="a"]`);
+
+  it('drag-select extends the range from the pressed row to the dragged-over row', () => {
+    const { container, grid, onSelectionChange } = dragGrid();
+    cellOf(container, 'r0')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(isSelected(container, 'r0')).toBe(true);
+
+    cellOf(container, 'r1')?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    expect(isSelected(container, 'r0')).toBe(true);
+    expect(isSelected(container, 'r1')).toBe(true); // range extended live by the drag
+
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+    // The drag moved to a new row → the range lead is broadcast (like a shift-click's target).
+    expect(onSelectionChange).toHaveBeenLastCalledWith(
+      'r1',
+      expect.objectContaining({ key: 'r1' })
+    );
+    grid.destroy();
+    container.remove();
+  });
+
+  it('a press with no drag selects only that row and leaves no live drag listeners', () => {
+    const { container, grid } = dragGrid();
+    cellOf(container, 'r0')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); // release without moving
+    expect(isSelected(container, 'r0')).toBe(true);
+    expect(isSelected(container, 'r1')).toBe(false);
+
+    // A stray mousemove after release must not extend anything (the drag listeners were removed).
+    cellOf(container, 'r1')?.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    expect(isSelected(container, 'r1')).toBe(false);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('a drag that passes over an unrelated (out-of-grid) data-key element ignores it', () => {
+    const { container, grid, onSelectionChange } = dragGrid();
+    cellOf(container, 'r0')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+
+    // Another element with a row-like data-key that does NOT belong to this grid (e.g. a sibling grid).
+    const outsider = document.createElement('div');
+    outsider.className = 'sc-row';
+    outsider.dataset['key'] = 'external';
+    document.body.appendChild(outsider);
+    outsider.dispatchEvent(new MouseEvent('mousemove', { bubbles: true }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true }));
+
+    expect(isSelected(container, 'r0')).toBe(true); // only the pressed row
+    expect(isSelected(container, 'r1')).toBe(false);
+    // No drag onto a real row of this grid ⇒ the anchor emit stands; no external key is broadcast.
+    expect(onSelectionChange).toHaveBeenLastCalledWith(
+      'r0',
+      expect.objectContaining({ key: 'r0' })
+    );
+    outsider.remove();
+    grid.destroy();
+    container.remove();
+  });
+});
+
+describe('SolisGrid type-ahead (loaded rows, issue #53)', () => {
+  const NAMES: PanelRow[] = [
+    { index: 0, key: 'r0', fields: { a: 'Apple' } },
+    { index: 1, key: 'r1', fields: { a: 'Microsoft' } },
+    { index: 2, key: 'r2', fields: { a: 'Meta' } },
+  ];
+  const typeaheadGrid = (): {
+    container: HTMLElement;
+    grid: SolisGrid;
+    root: HTMLElement | null;
+  } => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(
+      container,
+      { rows: () => NAMES, total: () => NAMES.length, onChange: () => () => undefined },
+      { columns: [{ id: 'a', title: 'A' }], keyboardNavigation: true }
+    );
+    const root = container.querySelector<HTMLElement>('.sc-grid');
+    root?.focus();
+    return { container, grid, root };
+  };
+  const type = (root: HTMLElement | null, key: string): void => {
+    root?.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+  };
+  const focusedKey = (container: HTMLElement): string | undefined =>
+    container.querySelector<HTMLElement>('.sc-cell.sc-focus')?.closest<HTMLElement>('[data-key]')
+      ?.dataset['key'];
+
+  it('jumps focus to the first loaded row whose column matches the typed prefix', () => {
+    const { container, grid, root } = typeaheadGrid();
+    type(root, 'M'); // the first row starting with 'm' → Microsoft (r1)
+    expect(focusedKey(container)).toBe('r1');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('accumulates a multi-character prefix to narrow the match', () => {
+    const { container, grid, root } = typeaheadGrid();
+    type(root, 'M');
+    type(root, 'e'); // 'me' → Meta (r2), not Microsoft
+    expect(focusedKey(container)).toBe('r2');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('repeating a single character cycles through the matches', () => {
+    const { container, grid, root } = typeaheadGrid();
+    type(root, 'M');
+    expect(focusedKey(container)).toBe('r1'); // Microsoft
+    type(root, 'M');
+    expect(focusedKey(container)).toBe('r2'); // cycles to Meta
+    type(root, 'M');
+    expect(focusedKey(container)).toBe('r1'); // wraps back to Microsoft
+    grid.destroy();
+    container.remove();
+  });
 });
 
 describe('SolisGrid header', () => {

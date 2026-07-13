@@ -302,6 +302,8 @@ function treeMeta(row: PanelRow): { depth: number; hasChildren: boolean } {
 
 /** Pointer travel (px) before a header mousedown is treated as a reorder drag rather than a sort click. */
 const REORDER_THRESHOLD_PX = 4;
+/** Type-ahead resets its accumulated prefix after this idle gap (the standard list type-ahead cadence). */
+const TYPEAHEAD_RESET_MS = 1000;
 
 /** Effective width for a flex column when the grid switches to fixed-width (pinned) layout. */
 const DEFAULT_COLUMN_WIDTH = 120;
@@ -498,6 +500,10 @@ export class SolisGrid {
   private focusCell?: { rowKey: string; columnId: string };
   private pendingFocus?: { index: number; columnId: string; generation: number };
   private focusGeneration = 0;
+  // Type-ahead (issue #53): keystrokes accumulate a prefix (reset after TYPEAHEAD_RESET_MS idle) matched
+  // against the sort column of the LOADED rows — a jump within the viewport window, like quick search.
+  private typeaheadQuery = '';
+  private typeaheadTimer: ReturnType<typeof setTimeout> | undefined;
   private liveRegionEl?: HTMLElement;
   // Row selection (tables.md T20), keyed by rowKey so it survives re-sort; viewport-scoped for MVP.
   // selectionAnchor is the range pivot (Shift extends from it); reset when it scrolls out of the window.
@@ -538,6 +544,8 @@ export class SolisGrid {
     onMove: (event: MouseEvent) => void;
     onUp: (event: MouseEvent) => void;
   };
+  // The in-flight row drag-select drag (same teardown discipline; issue #53).
+  private activeDragSelect?: { onMove: (event: MouseEvent) => void; onUp: () => void };
   // Set when a resize drag moves, so the synthetic click the browser fires after the drag (whose
   // target is the header cell, not the handle) is swallowed instead of toggling the sort.
   private suppressSortClick = false;
@@ -670,6 +678,9 @@ export class SolisGrid {
             this.toggleSelect(rowKey);
           } else {
             this.selectSingle(rowKey);
+            // A plain press begins a potential drag-select: dragging over rows extends the range from
+            // this anchor (issue #53). A press with no drag is just the single-select above.
+            this.beginDragSelect(rowKey);
           }
           this.emitUserSelection(rowKey);
         }
@@ -1188,9 +1199,60 @@ export class SolisGrid {
         break;
       }
       default:
+        if (this.tryTypeahead(event)) {
+          break; // a type-ahead jump consumed the key
+        }
         return; // not a handled key — let it through
     }
     event.preventDefault();
+  }
+
+  /**
+   * Type-ahead (issue #53): a printable keystroke accumulates a prefix (reset after an idle gap) and
+   * jumps focus to the first LOADED row whose sort column (or the first column when unsorted) matches —
+   * a viewport-scoped jump, like quick search: it cannot reach a row outside the loaded window (that
+   * would need server support). Repeating a single character cycles through matches. Returns whether the
+   * key was consumed. Modifier chords (Ctrl/Meta/Alt) and Space (a selection key) are left alone.
+   */
+  private tryTypeahead(event: KeyboardEvent): boolean {
+    if (
+      event.key.length !== 1 ||
+      event.key === ' ' ||
+      event.ctrlKey ||
+      event.metaKey ||
+      event.altKey
+    ) {
+      return false;
+    }
+    const column = this.sortColumn ?? this.columns[0]?.id;
+    const rows = this.store.rows();
+    if (column === undefined || rows.length === 0) {
+      return false;
+    }
+    const ch = event.key.toLowerCase();
+    // Same single character repeated ⇒ cycle to the next match; otherwise extend the prefix + search
+    // from the top so accumulating characters narrows to the first match.
+    const cycle = this.typeaheadQuery === ch;
+    if (!cycle) {
+      this.typeaheadQuery += ch;
+    }
+    if (this.typeaheadTimer !== undefined) {
+      clearTimeout(this.typeaheadTimer);
+    }
+    this.typeaheadTimer = setTimeout(() => {
+      this.typeaheadQuery = '';
+    }, TYPEAHEAD_RESET_MS);
+
+    const query = this.typeaheadQuery;
+    const startIndex = cycle ? rows.findIndex((row) => row.key === this.focusCell?.rowKey) + 1 : 0;
+    for (let i = 0; i < rows.length; i += 1) {
+      const row = rows[(startIndex + i) % rows.length];
+      if (row && formatCell(row.fields[column]).toLowerCase().startsWith(query)) {
+        this.setFocusCell({ rowKey: row.key, columnId: column }, { scroll: true });
+        break;
+      }
+    }
+    return true; // type-ahead owns the printable key while active, even if nothing matched
   }
 
   // ── Row selection + clipboard (tables.md T20) ─────────────────────────────────────────────────────
@@ -1315,6 +1377,49 @@ export class SolisGrid {
       }
     }
     this.applySelection();
+  }
+
+  /**
+   * Drag-select loop (issue #53): the mousedown already selected the anchor row; dragging over rows
+   * extends the selection range from that anchor, live. On release, if the pointer left the anchor row,
+   * broadcast the range's lead (like a shift-click's target). Same teardown discipline as the reorder
+   * drag — the listeners are removed on release AND on destroy, so an interrupted drag can't leak or
+   * fire late. Viewport-scoped: dragging within the loaded rows (no auto-scroll), matching the MVP.
+   */
+  private beginDragSelect(anchorKey: string): void {
+    this.endDragSelect(); // defensive
+    let leadKey = anchorKey;
+    const onMove = (event: MouseEvent): void => {
+      const target = event.target;
+      const key =
+        target instanceof Element
+          ? target.closest<HTMLElement>('.sc-row[data-key]')?.dataset['key']
+          : undefined;
+      // The listener is document-level, so a drag can pass over ANOTHER grid's rows — only extend to a
+      // row currently bound in THIS grid (issue #53 review), never an external `data-key`.
+      if (key === undefined || key === leadKey || !this.bound.has(key)) {
+        return;
+      }
+      leadKey = key;
+      this.selectRange(key); // extend from the anchor set by the mousedown's selectSingle
+    };
+    const onUp = (): void => {
+      this.endDragSelect();
+      if (leadKey !== anchorKey) {
+        this.emitUserSelection(leadKey); // the drag moved: broadcast the range lead
+      }
+    };
+    this.activeDragSelect = { onMove, onUp };
+    document.addEventListener('mousemove', onMove);
+    document.addEventListener('mouseup', onUp);
+  }
+
+  private endDragSelect(): void {
+    if (this.activeDragSelect) {
+      document.removeEventListener('mousemove', this.activeDragSelect.onMove);
+      document.removeEventListener('mouseup', this.activeDragSelect.onUp);
+      this.activeDragSelect = undefined;
+    }
   }
 
   /** Re-derive the sc-selected class + aria-selected on the bound rows from the selection set. */
@@ -2225,6 +2330,7 @@ export class SolisGrid {
     this.cancelEdit();
     this.endResizeDrag(); // a drag interrupted by teardown must not leak document listeners
     this.endReorderDrag();
+    this.endDragSelect();
     this.closeColumnMenu();
     if (this.flashTimer !== undefined) {
       clearTimeout(this.flashTimer);
@@ -2234,6 +2340,9 @@ export class SolisGrid {
     }
     if (this.searchDebounce !== undefined) {
       clearTimeout(this.searchDebounce);
+    }
+    if (this.typeaheadTimer !== undefined) {
+      clearTimeout(this.typeaheadTimer); // a pending prefix reset must not fire after teardown
     }
   }
 

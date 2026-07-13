@@ -102,15 +102,21 @@ roving tabindex is impractical when cells recycle): arrows/PageUp/PageDown/Home/
 the virtualizer; navigating to an unloaded row scrolls toward it and resolves the key once that window
 loads), Enter edits-or-activates, Space/Ctrl-Cmd+Space/Shift+Space select, Ctrl/Cmd+C copies the
 selection as TSV (header + selected rows, via the `copy` event so native copy inside inputs is intact).
+**Type-ahead**: a printable keystroke accumulates a prefix (reset after an idle gap) and jumps focus to
+the first *loaded* row matching on the sort column (the first column when unsorted); repeating a
+character cycles matches — a viewport-scoped jump, like quick search (issue #53). **Drag-select**: a
+plain press begins a drag that extends the selection range over the dragged-over rows, live, within the
+loaded window.
 Focus + selection are derived presentation (a composing pseudo-element ring + a row overlay, cleared on
 rebind/recycle, reconciled each render), preserved across re-binds by `rowKey`, not element identity;
 the root carries `aria-rowcount`/`aria-colcount`/`aria-multiselectable` with per-row `aria-rowindex` and
 per-cell `aria-colindex`. The **header column chooser is fully keyboard-operable** (Q5): Shift+F10 / the
 ContextMenu key opens it from the focused grid; it is a `role=menu` of `menuitemcheckbox` items with a
 roving tabindex, arrow/Home/End navigation, Enter/Space to toggle a visibility/pin item, and Escape/Tab
-to close and return focus to the grid (issue #53). **MVP scope:** selection + clipboard are
-viewport-scoped (only loaded rows; a Shift range whose anchor scrolled out resets); type-ahead and
-drag-select are deferred.
+to close and return focus to the grid (issue #53). **MVP scope:** selection + clipboard (and the
+type-ahead / drag-select above) are viewport-scoped — only loaded rows; a Shift range or drag whose
+anchor scrolled out resets, and type-ahead can't reach a row outside the loaded window (that needs
+server support, tracked in #53).
 
 **Quick search (loaded rows, tables.md T9).** A client-only find toolbar (opened by Cmd/Ctrl+F when
 the grid is focused, or its trigger button) highlights and steps between matches within the *loaded*
