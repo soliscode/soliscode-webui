@@ -300,7 +300,7 @@ function mountViewContent(
     }
     // Resolve the command through the fresh catalog accessor (editing.getCommand → the live model), so
     // an additive command-params change re-renders the form on the current definition (O8).
-    const mounted = mountFormView(container, view, tracker, (id) => editing.getCommand(id));
+    const mounted = mountFormView(container, view, tracker, (id) => editing.getCommand(id), theme);
     return wire(mounted, () => {});
   }
   if (view.type === 'chart') {
@@ -630,18 +630,21 @@ export function AppShell({
 
   // Mounts the builtin notification panel over this window's store; a row's open-view action opens that
   // view. Stable (reads refs only), so it can be a dependency without churning openWith/resolveMount.
-  const mountNotifications = useCallback((container: HTMLElement): (() => void) => {
-    const center = notificationRef.current?.center;
-    if (!center) {
-      container.textContent = 'Notifications are unavailable.';
-      return () => undefined;
-    }
-    return mountNotificationPanel(container, center, (action) => {
-      if (action.type === 'open-view' && action.target) {
-        openViewRef.current(action.target);
+  const mountNotifications = useCallback(
+    (container: HTMLElement): (() => void) => {
+      const center = notificationRef.current?.center;
+      if (!center) {
+        container.textContent = 'Notifications are unavailable.';
+        return () => undefined;
       }
-    });
-  }, []);
+      return mountNotificationPanel(container, center, engine, (action) => {
+        if (action.type === 'open-view' && action.target) {
+          openViewRef.current(action.target);
+        }
+      });
+    },
+    [engine]
+  );
 
   // Server-side services an editable table needs, as accessors (not captured objects) so a tracker or
   // catalog swap (connection change / live metadata update) can't go stale. Reject/timeout surface in

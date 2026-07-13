@@ -8,16 +8,19 @@
  */
 import { CommandForm, type CommandDefinition } from '@soliscode/components';
 import type { CommandTracker } from '@soliscode/connection';
+import type { ThemeEngine } from '@soliscode/theme';
 import { createRoot } from 'react-dom/client';
 
 import type { ViewModel } from './interpreter.js';
 import type { MountedView, ViewAdoptResult } from './panel-host.js';
+import { ThemedAntdRoot } from './themed-root.js';
 
 export function mountFormView(
   container: HTMLElement,
   view: ViewModel,
   tracker: CommandTracker,
-  getCommand: (id: string) => CommandDefinition | undefined
+  getCommand: (id: string) => CommandDefinition | undefined,
+  theme: ThemeEngine
 ): MountedView {
   const command = getCommand(view.command ?? '');
   if (!command) {
@@ -25,7 +28,12 @@ export function mountFormView(
     return { dispose: () => {} };
   }
   const root = createRoot(container);
-  root.render(<CommandForm command={command} tracker={tracker} />);
+  // Wrap in the app's live AntD theme — this root is outside the shell's ConfigProvider (issue #64).
+  root.render(
+    <ThemedAntdRoot engine={theme}>
+      <CommandForm command={command} tracker={tracker} />
+    </ThemedAntdRoot>
+  );
   return {
     dispose: () => {
       // Defer so we never unmount synchronously inside a React render/commit (Dockview may dispose a panel
@@ -42,7 +50,11 @@ export function mountFormView(
       if (!next) {
         return 'needs-reload';
       }
-      root.render(<CommandForm command={next} tracker={tracker} />);
+      root.render(
+        <ThemedAntdRoot engine={theme}>
+          <CommandForm command={next} tracker={tracker} />
+        </ThemedAntdRoot>
+      );
       return 'adopted';
     },
   };
