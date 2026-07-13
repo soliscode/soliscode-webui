@@ -32,7 +32,16 @@ import {
 import { createConnectionThemeStore, ThemeEditor } from '@soliscode/settings';
 import { ThemeEngine } from '@soliscode/theme';
 import { Button, ConfigProvider, Modal } from 'antd';
-import { useCallback, useEffect, useMemo, useRef, useState, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactElement,
+} from 'react';
+import { createPortal } from 'react-dom';
 
 import { deriveAntdTheme } from './antd-theme.js';
 import { mountChartView } from './chart-view.js';
@@ -49,6 +58,8 @@ import {
 } from './interpreter.js';
 import { classifyPanelChange, changedViewIds } from './model-diff.js';
 import { mountNotificationPanel } from './notification-view.js';
+import type { MountPortal } from './portal-mount.js';
+import { createPortalRegistry, type PortalEntry } from './portal-registry.js';
 import {
   createPanelHost,
   type MountedView,
@@ -194,6 +205,7 @@ function mountPanel(
   theme: ThemeEngine,
   frames: FrameScheduler,
   linkMembership: LinkMembership,
+  mountPortal: MountPortal,
   liveAdopt?: LiveAdopt,
   visibility?: PanelVisibility
 ): () => void {
@@ -232,6 +244,7 @@ function mountPanel(
         theme,
         frames,
         coordinator,
+        mountPortal,
         liveAdopt?.registerView,
         visibility
       )
@@ -272,6 +285,7 @@ function mountViewContent(
   theme: ThemeEngine,
   frames: FrameScheduler,
   coordinator: LinkCoordinator,
+  mountPortal: MountPortal,
   registerView?: LiveAdopt['registerView'],
   visibility?: PanelVisibility
 ): () => void {
@@ -299,8 +313,16 @@ function mountViewContent(
       return () => {};
     }
     // Resolve the command through the fresh catalog accessor (editing.getCommand → the live model), so
-    // an additive command-params change re-renders the form on the current definition (O8).
-    const mounted = mountFormView(container, view, tracker, (id) => editing.getCommand(id), theme);
+    // an additive command-params change re-renders the form on the current definition (O8). The form
+    // renders through the app-shell's React tree via the portal seam (issue #49) — no per-panel root.
+    const mounted = mountFormView(
+      container,
+      view,
+      viewKey,
+      tracker,
+      (id) => editing.getCommand(id),
+      mountPortal
+    );
     return wire(mounted, () => {});
   }
   if (view.type === 'chart') {
@@ -628,6 +650,17 @@ export function AppShell({
     [linkMembership, scheduleSave]
   );
 
+  // Low-rate React panels (form, notification) render through THIS tree via a portal into a host element
+  // their mount creates in the Dockview container (issue #49) — no per-panel React root, and they inherit
+  // the shell's ConfigProvider (AntD theming). The registry (a stable external store) owns the (host, node)
+  // set + the stale-unregister token guard; the shell subscribes and portals each entry below.
+  const portalRegistry = useState(createPortalRegistry)[0];
+  const portalMounts: ReadonlyMap<string, PortalEntry> = useSyncExternalStore(
+    portalRegistry.subscribe,
+    portalRegistry.getSnapshot
+  );
+  const mountPortal = portalRegistry.mountPortal;
+
   // Mounts the builtin notification panel over this window's store; a row's open-view action opens that
   // view. Stable (reads refs only), so it can be a dependency without churning openWith/resolveMount.
   const mountNotifications = useCallback(
@@ -637,13 +670,19 @@ export function AppShell({
         container.textContent = 'Notifications are unavailable.';
         return () => undefined;
       }
-      return mountNotificationPanel(container, center, engine, (action) => {
-        if (action.type === 'open-view' && action.target) {
-          openViewRef.current(action.target);
+      return mountNotificationPanel(
+        container,
+        center,
+        NOTIFICATIONS_PANEL_ID,
+        mountPortal,
+        (action) => {
+          if (action.type === 'open-view' && action.target) {
+            openViewRef.current(action.target);
+          }
         }
-      });
+      );
     },
-    [engine]
+    [mountPortal]
   );
 
   // Server-side services an editable table needs, as accessors (not captured objects) so a tracker or
@@ -697,6 +736,7 @@ export function AppShell({
             engine,
             frames,
             linkMembership,
+            mountPortal,
             liveAdopt,
             visibility
           ),
@@ -711,6 +751,7 @@ export function AppShell({
       engine,
       frames,
       linkMembership,
+      mountPortal,
       liveAdopt,
     ]
   );
@@ -738,6 +779,7 @@ export function AppShell({
               engine,
               frames,
               linkMembership,
+              mountPortal,
               liveAdopt,
               visibility
             )
@@ -752,6 +794,7 @@ export function AppShell({
       engine,
       frames,
       linkMembership,
+      mountPortal,
       liveAdopt,
     ]
   );
@@ -1113,6 +1156,9 @@ export function AppShell({
           </main>
         </div>
       </div>
+      {/* Form/notification panels render here (issue #49): portalled into their Dockview container's host,
+          but their React fibers live under this ConfigProvider, so AntD is themed and there's one root. */}
+      {[...portalMounts].map(([key, { host, node }]) => createPortal(node, host, key))}
     </ConfigProvider>
   );
 }

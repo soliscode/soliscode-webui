@@ -1,7 +1,9 @@
 /**
- * Mounts the builtin notification panel (`view.sc-notifications`) into a Dockview panel: a React root
- * rendering {@link NotificationPanel} over the window's notification store. Like the form panel, this is
- * low-rate React UI (the toasts/sounds are the live surfaces); the grid inside hosts the data plane.
+ * Mounts the builtin notification panel (`view.sc-notifications`) into a Dockview panel: registers
+ * {@link NotificationPanel} to render through the app-shell's ONE React tree via the {@link MountPortal}
+ * seam (issue #49) — no per-panel React root, inheriting the shell's `ConfigProvider`. Like the form
+ * panel, this is low-rate React UI (the toasts/sounds are the live surfaces); the grid inside hosts the
+ * data plane.
  */
 import {
   NotificationPanel,
@@ -9,28 +11,24 @@ import {
   type NotificationActionData,
   type NotificationCenter,
 } from '@soliscode/components';
-import type { ThemeEngine } from '@soliscode/theme';
-import { createRoot } from 'react-dom/client';
 
-import { ThemedAntdRoot } from './themed-root.js';
+import type { MountPortal } from './portal-mount.js';
 
 export function mountNotificationPanel(
   container: HTMLElement,
   center: NotificationCenter,
-  theme: ThemeEngine,
+  viewKey: string,
+  mountPortal: MountPortal,
   onAction?: (action: NotificationActionData, notification: Notification) => void
 ): () => void {
-  const root = createRoot(container);
-  // Wrap in the app's live AntD theme — this root is outside the shell's ConfigProvider (issue #64).
-  root.render(
-    <ThemedAntdRoot engine={theme}>
-      <NotificationPanel center={center} onAction={onAction} />
-    </ThemedAntdRoot>
-  );
+  const host = document.createElement('div');
+  host.className = 'sc-notification-portal-host';
+  host.style.cssText = 'height:100%;min-height:0;overflow:auto';
+  container.replaceChildren(host);
+  const portal = mountPortal(viewKey, host);
+  portal.render(<NotificationPanel center={center} onAction={onAction} />);
+  // Unregister ONLY on dispose (never empty the host — see form-view).
   return () => {
-    // Defer so we never unmount synchronously inside a React render/commit (Dockview disposes panels).
-    queueMicrotask(() => {
-      root.unmount();
-    });
+    portal.dispose();
   };
 }
