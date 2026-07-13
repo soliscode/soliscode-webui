@@ -20,6 +20,32 @@ export interface HostLinkMembership extends LinkMembership {
   reconcile(livePanelIds: Set<string>): void;
 }
 
+/**
+ * Coalesce link-membership reconciles onto a microtask (issue #58 item 1). A within-window dockview
+ * reposition SHOULD emit a move, but — depending on the dockview version — could emit a synchronous
+ * remove→add pair; each fires a layout change, and the transient remove (panel momentarily absent from the
+ * live set) would make an *immediate* reconcile leave + forget the panel's channel before the re-add. By
+ * deferring to a microtask and coalescing, reconcile reads the live set only after the synchronous burst
+ * settles — a moved panel is live again (kept), while a genuinely closed panel is still absent (forgotten,
+ * one tick later). `schedule` is injectable so tests drive it deterministically (default `queueMicrotask`).
+ */
+export function coalesceReconcile(
+  reconcile: () => void,
+  schedule: (task: () => void) => void = queueMicrotask
+): () => void {
+  let scheduled = false;
+  return () => {
+    if (scheduled) {
+      return;
+    }
+    scheduled = true;
+    schedule(() => {
+      scheduled = false;
+      reconcile();
+    });
+  };
+}
+
 export function createLinkMembership(
   connection: ConnectionClient,
   /** The `panelId → channel` map; mutated in place (shared with the shell's serialize/restore). */

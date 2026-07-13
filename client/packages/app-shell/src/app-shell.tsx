@@ -73,7 +73,7 @@ import {
   wireViewLinking,
   type LinkCoordinator,
 } from './link-coordinator.js';
-import { createLinkMembership } from './link-membership.js';
+import { coalesceReconcile, createLinkMembership } from './link-membership.js';
 import { parseWorkspace, serializeWorkspace, type PanelFramework } from './workspace-document.js';
 
 /** The builtin notification panel id (notification-center.md); not part of metadata. */
@@ -802,11 +802,17 @@ export function AppShell({
   const handleLayoutReady = useCallback(
     (controller: LayoutController): void => {
       controllerRef.current = controller;
+      // Coalesce the link reconcile onto a microtask so a within-window MOVE that fires a synchronous
+      // remove→add doesn't transiently forget the moved panel's channel (issue #58 item 1); it reads the
+      // live set only after the burst settles. A genuine close still forgets, one tick later.
+      const scheduleReconcile = coalesceReconcile(() => {
+        linkMembership.reconcile(new Set(controller.panels().map((panel) => panel.id)));
+      });
       // Wire autosave FIRST so no layout change is missed — including the pending views flushed just
       // below and any view the user opens while the saved workspace is still loading. The restore
       // itself is excluded via restoringRef so it isn't immediately saved back over itself.
       offChangeRef.current = controller.onChange(() => {
-        linkMembership.reconcile(new Set(controller.panels().map((panel) => panel.id)));
+        scheduleReconcile();
         scheduleSave();
       });
 

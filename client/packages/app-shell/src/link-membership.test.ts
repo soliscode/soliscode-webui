@@ -1,7 +1,7 @@
 import type { ConnectionClient } from '@soliscode/connection';
 import { describe, expect, it, vi } from 'vitest';
 
-import { createLinkMembership } from './link-membership.js';
+import { coalesceReconcile, createLinkMembership } from './link-membership.js';
 
 function fakeConnection() {
   const join = vi.fn();
@@ -84,5 +84,64 @@ describe('createLinkMembership', () => {
     expect(framework.has('closed')).toBe(false);
     expect(framework.get('open')).toBe('red');
     expect(cb).toHaveBeenCalledWith('closed', 'none'); // tab notified it's now unlinked
+  });
+});
+
+describe('coalesceReconcile (within-window move guard, issue #58 item 1)', () => {
+  it('a synchronous remove→add (an in-place move) keeps the panel’s channel; a real close forgets it', () => {
+    const { connection, leave } = fakeConnection();
+    const framework = new Map([['A', 'red']]);
+    const membership = createLinkMembership(connection, framework);
+
+    // Drive the microtask flush deterministically — collect scheduled tasks instead of queueMicrotask.
+    const tasks: (() => void)[] = [];
+    let live = new Set(['A']);
+    const schedule = coalesceReconcile(
+      () => {
+        membership.reconcile(live);
+      },
+      (task) => tasks.push(task)
+    );
+
+    // A move fires a synchronous remove→add: the live set momentarily loses 'A', then regains it. Both
+    // fire the (coalesced) trigger; only ONE reconcile is queued, and it runs after the burst settles.
+    live = new Set<string>(); // remove
+    schedule();
+    live = new Set(['A']); // re-add (same operation)
+    schedule();
+    expect(tasks).toHaveLength(1); // coalesced — not one reconcile per event
+
+    tasks.splice(0).forEach((t) => {
+      t();
+    });
+    expect(leave).not.toHaveBeenCalled(); // 'A' was live again by flush time — channel kept
+    expect(framework.get('A')).toBe('red');
+
+    // A genuine close (panel stays absent through the flush) still forgets the channel, one tick later.
+    live = new Set<string>();
+    schedule();
+    tasks.splice(0).forEach((t) => {
+      t();
+    });
+    expect(leave).toHaveBeenCalledWith('A');
+    expect(framework.has('A')).toBe(false);
+  });
+
+  it('defaults to queueMicrotask: reconcile runs once after the current synchronous burst', async () => {
+    const { connection, leave } = fakeConnection();
+    const membership = createLinkMembership(connection, new Map([['A', 'red']]));
+    let live = new Set(['A']);
+    const schedule = coalesceReconcile(() => {
+      membership.reconcile(live);
+    });
+
+    live = new Set<string>();
+    schedule();
+    live = new Set(['A']);
+    schedule();
+    expect(leave).not.toHaveBeenCalled(); // deferred — nothing ran synchronously
+
+    await Promise.resolve(); // flush the microtask queue
+    expect(leave).not.toHaveBeenCalled(); // 'A' live again by flush → kept
   });
 });

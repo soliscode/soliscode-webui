@@ -93,6 +93,14 @@ export function mountChartView(
   // the linked instrument (e.g. symbol = AAPL); an empty/null overlay (unlink) restores the unscoped
   // subscription. The store + series reconcile to the new rows like any subscription change.
   const offLinkFilter = host?.link.onApplyFilter((clauses) => {
+    // Clear-on-repoint for a single-series chart (issue #58 item 4): its one static feed accumulates by x
+    // with no per-key eviction, so the prior instrument's points would bleed into the re-pointed scope.
+    // Drop the prior scope's rows + points atomically before the new filter's rows arrive. The `seriesKey`
+    // fan-out already evicts departed keys on reconcile — skip it there (it would drop a surviving key's
+    // history) and let the reconcile do the clean-up.
+    if (config.seriesKey === undefined) {
+      store.repoint();
+    }
     channel.updateFilter(serializeFilter(clauses && clauses.length > 0 ? { clauses } : undefined));
   });
   const root = createRoot(container);
