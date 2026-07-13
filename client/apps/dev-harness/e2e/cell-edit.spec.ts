@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M6.21 editing: a server-authoritative inline cell edit. The dev-harness prices view binds the
 // (stable, key) `symbol` column's edit value to cmd.order's `qty`; an over-limit value is rejected by
@@ -10,7 +10,9 @@ test('edits a cell, submits a command, and shows the server reject', async ({ pa
 
   await page.locator('[data-panel="panel.prices"]').first().click();
   await expect(page.locator('.sc-grid')).toBeVisible();
-  await expect.poll(() => page.locator('.sc-grid-body .sc-row').count(), { timeout: 15_000 }).toBeGreaterThan(0);
+  await expect
+    .poll(() => page.locator('.sc-grid-body .sc-row').count(), { timeout: 15_000 })
+    .toBeGreaterThan(0);
 
   // Double-click the first symbol cell → inline editor. Retry the open: the grid live-updates, so a
   // double-click can land mid-rebind and miss; toPass re-attempts until the editor is up.

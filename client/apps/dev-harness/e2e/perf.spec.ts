@@ -1,10 +1,12 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // Long-frame perf smoke (grid.md Performance notes / doc 14 L1-L3). Drives a scroll storm over the live,
 // streaming prices grid and samples frame durations, asserting the main thread stays responsive (few
 // long frames). Opt-in like the server's @Tag("spike") load tests — excluded from the default gate
 // because frame timing is environment-sensitive; run with `PERF=1 pnpm exec playwright test e2e/perf`.
-test('grid stays responsive (few long frames) under a scroll storm while streaming', async ({ page }) => {
+test('grid stays responsive (few long frames) under a scroll storm while streaming', async ({
+  page,
+}) => {
   test.skip(process.env.PERF !== '1', 'perf smoke — run with PERF=1');
   test.setTimeout(60_000);
 

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M0.3 acceptance: two top-level windows share ONE connection via the SharedWorker.
 // Same browser context ⇒ shared SharedWorker ⇒ one WebSocket/session. Both windows reach

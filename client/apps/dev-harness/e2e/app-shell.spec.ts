@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M3.13 acceptance: the metadata-driven React app shell renders its chrome from the served
 // Application Definition and opens a table view — a Dockview panel hosting the vanilla SolisGrid wired

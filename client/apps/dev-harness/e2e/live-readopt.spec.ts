@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // Always reset the server's active metadata to the baseline AFTER this test (success OR failure), so a
 // shared-server suite never inherits v2 (which the pin/column specs would otherwise see).

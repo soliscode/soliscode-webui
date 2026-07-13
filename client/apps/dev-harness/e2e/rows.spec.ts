@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M1.8 acceptance: the virtualized grid renders a large server-sorted viewport end to end and
 // live-updates as prices tick (SUBSCRIBE → DELTA → PanelStore → SolisGrid DOM), without

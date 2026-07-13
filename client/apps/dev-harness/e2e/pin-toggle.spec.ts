@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M6.21 (T11/T12): pin/unpin toggle UI. The header column chooser (right-click) offers per-column
 // left/right pin toggles; pinning re-derives the sticky render order and persists in view state.

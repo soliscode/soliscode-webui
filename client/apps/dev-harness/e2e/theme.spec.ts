@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M6.23 acceptance: the runtime theme switcher repaints the ThemeEngine's `:root` variables and the
 // dockview theme class live, with no resubscribe (theme-engine.md §Runtime switching).

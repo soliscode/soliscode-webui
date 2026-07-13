@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // Chart panels open keep-alive (they stay mounted when hidden — charts.md visibility gating), so across
 // this shared-workspace suite several `.sc-chart` panels can be mounted at once. Target the *visible*

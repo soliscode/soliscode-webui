@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M5.19 acceptance (#19): the metadata-driven form view submits an order through the full command
 // lifecycle against the live monolith — a server-authoritative reject with a field error, then a

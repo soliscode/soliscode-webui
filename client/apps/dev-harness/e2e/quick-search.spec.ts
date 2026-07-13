@@ -1,9 +1,11 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M6.21 (T9): quick search — a client-only "find in loaded rows" that highlights + jumps between matches
 // within the currently-loaded viewport rows with zero server round-trip (distinct from the server-side
 // full search). Every table grid exposes it. Exercised through the shell on the prices view.
-test('quick-search highlights and jumps within loaded rows (no server round-trip)', async ({ page }) => {
+test('quick-search highlights and jumps within loaded rows (no server round-trip)', async ({
+  page,
+}) => {
   test.setTimeout(45_000);
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');

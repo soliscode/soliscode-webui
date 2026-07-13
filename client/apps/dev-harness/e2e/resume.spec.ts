@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M2 task 10 acceptance — the kill-and-resume perf gate (L9): after an abrupt connection loss the
 // SharedWorker auto-reconnects and the server replays the resume buffer, so the grid is live again in

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M6.21 (H5): hierarchical (tree) tables. The dev-harness `panel.tree` binds the static, deterministic
 // `tree` backend table (two roots; a 2-level subtree under `a`) with `hierarchy { parentKey: "parent" }`.
