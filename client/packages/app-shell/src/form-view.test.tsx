@@ -1,14 +1,40 @@
 import type { CommandDefinition } from '@soliscode/components';
 import type { CommandTracker } from '@soliscode/connection';
-import { ThemeEngine } from '@soliscode/theme';
 import { waitFor } from '@testing-library/react';
+import { createRoot, type Root } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';
 
 import { mountFormView } from './form-view.js';
 import type { ViewModel } from './interpreter.js';
+import type { MountPortal } from './portal-mount.js';
 
-// The form root is wrapped in the app's AntD theme (issue #64); a bare engine suffices for these tests.
-const THEME = new ThemeEngine();
+// mountFormView no longer owns a React root (issue #49) — it registers its node through the app-shell's
+// MountPortal seam. This double stands in for the shell: it actually renders the registered node into the
+// host (via a per-viewKey root) so the DOM assertions below see real output, and unmounts on dispose.
+function testMountPortal(): MountPortal {
+  const roots = new Map<string, Root>();
+  return (viewKey, host) => ({
+    render: (node) => {
+      let root = roots.get(viewKey);
+      if (!root) {
+        root = createRoot(host);
+        roots.set(viewKey, root);
+      }
+      root.render(node);
+    },
+    dispose: () => {
+      const root = roots.get(viewKey);
+      roots.delete(viewKey);
+      if (root) {
+        queueMicrotask(() => {
+          root.unmount();
+        });
+      }
+    },
+  });
+}
+
+const VIEW_KEY = 'panel.order/order';
 
 const COMMAND: CommandDefinition = {
   id: 'cmd.order',
@@ -32,7 +58,14 @@ describe('mountFormView', () => {
     document.body.appendChild(container);
     const tracker = { submit: vi.fn(), close: vi.fn() } as unknown as CommandTracker;
 
-    const mounted = mountFormView(container, VIEW, tracker, () => COMMAND, THEME);
+    const mounted = mountFormView(
+      container,
+      VIEW,
+      VIEW_KEY,
+      tracker,
+      () => COMMAND,
+      testMountPortal()
+    );
     await waitFor(() => {
       expect(container.querySelector('input')).not.toBeNull();
     });
@@ -52,7 +85,14 @@ describe('mountFormView', () => {
     // A mutable catalog: the command later grows a `qty` param (an additive change).
     let current: CommandDefinition = COMMAND;
 
-    const mounted = mountFormView(container, VIEW, tracker, () => current, THEME);
+    const mounted = mountFormView(
+      container,
+      VIEW,
+      VIEW_KEY,
+      tracker,
+      () => current,
+      testMountPortal()
+    );
     await waitFor(() => {
       expect(container.textContent).toContain('Symbol');
     });
@@ -77,7 +117,14 @@ describe('mountFormView', () => {
     const tracker = { submit: vi.fn(), close: vi.fn() } as unknown as CommandTracker;
     let current: CommandDefinition | undefined = COMMAND;
 
-    const mounted = mountFormView(container, VIEW, tracker, () => current, THEME);
+    const mounted = mountFormView(
+      container,
+      VIEW,
+      VIEW_KEY,
+      tracker,
+      () => current,
+      testMountPortal()
+    );
     await waitFor(() => {
       expect(container.textContent).toContain('Symbol');
     });
