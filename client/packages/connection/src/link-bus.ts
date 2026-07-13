@@ -26,8 +26,15 @@ export interface LinkPort {
 interface ChannelState<P extends LinkPort> {
   /** Latest context per `type` (FDC3 current-context is type-aware). */
   readonly contextByType: Map<string, Context>;
-  /** Members on this channel: `panelId → owning window port` (a window may host several panels). */
+  /** Members on this channel: `memberKey (windowId, panelId) → owning window port`. */
   readonly members: Map<string, P>;
+}
+
+// A member's identity is (windowId, panelId), NOT panelId alone: two windows that open the same panel id
+// and join the same channel are distinct members, not a last-writer-wins collision (issue #58). windowId is
+// a UUID (no NUL), so a NUL separator keys them unambiguously; removePort/leave operate on the key directly.
+function memberKey(windowId: string, panelId: string): string {
+  return `${windowId}\u0000${panelId}`;
 }
 
 /** Stable JSON with recursively-sorted keys, so de-dupe compares contexts by value not key order. */
@@ -54,8 +61,8 @@ function canonicalJson(value: unknown): string {
  */
 export class LinkBusCore<P extends LinkPort = LinkPort> {
   private readonly channels = new Map<ChannelId, ChannelState<P>>();
-  /** Reverse index `panelId → channel` so leave/broadcast resolve a panel's channel in O(1). */
-  private readonly panelChannel = new Map<string, ChannelId>();
+  /** Reverse index `memberKey (windowId, panelId) → channel` so leave/broadcast resolve it in O(1). */
+  private readonly memberChannel = new Map<string, ChannelId>();
 
   /**
    * @param onMembers Optional sink notified whenever a channel's member count changes (join/leave/
@@ -68,14 +75,15 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
    * Join a panel to a channel (leaving any prior one), then replay each retained type to it so it
    * syncs at once. Joining {@link CHANNEL_NONE} just leaves (unlinked panels share no context).
    */
-  join(panelId: string, channel: ChannelId, port: P): void {
-    this.leave(panelId);
+  join(windowId: string, panelId: string, channel: ChannelId, port: P): void {
+    this.leave(windowId, panelId);
     if (channel === CHANNEL_NONE) {
       return;
     }
+    const key = memberKey(windowId, panelId);
     const state = this.ensure(channel);
-    state.members.set(panelId, port);
-    this.panelChannel.set(panelId, channel);
+    state.members.set(key, port);
+    this.memberChannel.set(key, channel);
     this.onMembers?.(channel, state.members.size);
     // Replay-on-join: deliver each retained type to *this* panel only (targeted), so a fresh member
     // (or one restored into its channel) immediately reflects the channel's current context.
@@ -87,38 +95,26 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
         context,
         cause: 'replay',
         origin: '',
+        originWindow: '',
         target: panelId,
       });
     }
   }
 
   /** Remove a panel from its channel (idempotent). Retained context survives for other members. */
-  leave(panelId: string): void {
-    const channel = this.panelChannel.get(panelId);
-    if (channel === undefined) {
-      return;
-    }
-    this.panelChannel.delete(panelId);
-    const state = this.channels.get(channel);
-    if (!state) {
-      return;
-    }
-    state.members.delete(panelId);
-    this.onMembers?.(channel, state.members.size);
-    // Drop a fully-idle channel so retention doesn't leak; the next join recreates it empty.
-    if (state.members.size === 0 && state.contextByType.size === 0) {
-      this.channels.delete(channel);
-    }
+  leave(windowId: string, panelId: string): void {
+    this.removeByKey(memberKey(windowId, panelId));
   }
 
   /**
    * A panel broadcasts a context: set the channel's retained context **for that type** and fan out
    * to every member port. An unlinked panel emits nothing; a context equal to the retained one is
    * de-duped (no retain, no fan-out — the echo/loop backstop). The origin's own port still receives
-   * it (it may host sibling panels) — the window proxy excludes the origin **panel** by `origin`.
+   * it (it may host sibling panels) — the window proxy excludes only the origin **panel in the origin
+   * window** by (`originWindow`, `origin`), so a same-id panel in another window still receives it.
    */
-  broadcast(panelId: string, context: Context, cause: string): void {
-    const channel = this.panelChannel.get(panelId);
+  broadcast(windowId: string, panelId: string, context: Context, cause: string): void {
+    const channel = this.memberChannel.get(memberKey(windowId, panelId));
     if (channel === undefined) {
       return;
     }
@@ -144,6 +140,7 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
         context,
         cause,
         origin: panelId,
+        originWindow: windowId,
       });
     }
   }
@@ -153,12 +150,36 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
     return this.channels.get(channel)?.contextByType.get(type);
   }
 
-  /** Leave every panel hosted by a port — called when a window/port goes away, to drop stale members. */
+  /**
+   * Leave every panel hosted by a port — called when a window/port goes away (its `portClosing` or a
+   * disconnect), to drop stale members that would otherwise fan to a dead port. Keying by (windowId,
+   * panelId) means a reloaded window (new id) no longer self-heals the old members via re-join, so this
+   * reap is load-bearing, not just hygiene (issue #58). Iterates by stored port identity.
+   */
   removePort(port: P): void {
-    for (const [panelId, channel] of [...this.panelChannel]) {
-      if (this.channels.get(channel)?.members.get(panelId) === port) {
-        this.leave(panelId);
+    for (const [key, channel] of [...this.memberChannel]) {
+      if (this.channels.get(channel)?.members.get(key) === port) {
+        this.removeByKey(key);
       }
+    }
+  }
+
+  /** Remove one (windowId, panelId) member by its composite key; drops a now-idle channel. */
+  private removeByKey(key: string): void {
+    const channel = this.memberChannel.get(key);
+    if (channel === undefined) {
+      return;
+    }
+    this.memberChannel.delete(key);
+    const state = this.channels.get(channel);
+    if (!state) {
+      return;
+    }
+    state.members.delete(key);
+    this.onMembers?.(channel, state.members.size);
+    // Drop a fully-idle channel so retention doesn't leak; the next join recreates it empty.
+    if (state.members.size === 0 && state.contextByType.size === 0) {
+      this.channels.delete(channel);
     }
   }
 

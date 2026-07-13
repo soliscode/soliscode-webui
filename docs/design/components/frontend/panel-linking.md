@@ -58,8 +58,13 @@ interface LinkBinding {
 **Bus placement and fan-out.** The bus core is owned by the SharedWorker (or the elected leader in
 the fallback) inside `@soliscode/connection`, so it spans windows on the same MessagePort/
 BroadcastChannel path as the window registry. The worker keeps
-`channel → { contextByType: Map<type, Context>, members: Set<panelId→windowId> }`. Window code
-(`@soliscode/data` for consume, `@soliscode/app-shell` for emit, `@soliscode/layout` for the
+`channel → { contextByType: Map<type, Context>, members: Map<(windowId, panelId) → windowPort> }`.
+Members key by **(windowId, panelId)**, not the panel id alone: two windows that open the *same* panel
+id and join the same channel are **distinct members**, not a last-writer-wins collision (issue #58).
+`windowId` is a per-load identity the client generates and sends at `start`; the worker **binds it to
+that port** (not trusted per link message) and reaps the window's members when it unloads (a
+`portClosing` on the window's `pagehide`; a crash is a rare leak a heartbeat would later reap). Window
+code (`@soliscode/data` for consume, `@soliscode/app-shell` for emit, `@soliscode/layout` for the
 control) uses a thin proxy; only connection touches the worker (modules/README.md).
 
 **Per-type retention (T3, FDC3-correct).** Retention is **per context type**: a channel holds the
@@ -71,10 +76,12 @@ latest context of each type independently (an `fdc3.instrument` and an `fdc3.tim
 `selection.report(sel)`; link-driven selection is pushed to the panel via `selection.onApply` and
 is **never re-broadcast**. App-shell broadcasts **only `report`ed (user) selections** when the panel
 is on a channel. Broadcasts also carry a
-**causation id**; the worker excludes the origin panel and drops a context equal (by `type` +
-canonical JSON) to the retained one. Together these make bidirectional links converge with no
-ping-pong even when a reaction normalizes/transforms the selection (the reaction-induced change
-doesn't emit at all). A hop/TTL guard is a backstop, asserted by test.
+**causation id**; each broadcast is stamped with its **origin (windowId, panelId)** and the window
+proxy excludes only *that* panel *in that window* — so a same-id panel in another window still receives
+it (issue #58) — and drops a context equal (by `type` + canonical JSON) to the retained one. Together
+these make bidirectional links converge with no ping-pong even when a reaction normalizes/transforms
+the selection (the reaction-induced change doesn't emit at all). A hop/TTL guard is a backstop,
+asserted by test.
 
 **Consume — non-persistent subscription overlay (T9).** Per the view's `consumes` rule for the
 incoming type, the host translates context into a **link overlay** applied on top of the user's own

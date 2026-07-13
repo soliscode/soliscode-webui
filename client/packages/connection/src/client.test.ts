@@ -5,7 +5,9 @@ import { createConnectionClient } from './client.js';
 import type {
   AuthMessage,
   ConnStatus,
+  Context,
   DecodedDelta,
+  LinkContextMessage,
   MetadataMessage,
   PortRequest,
   SubMessage,
@@ -71,7 +73,13 @@ describe('createConnectionClient', () => {
     const { worker, emit, sent } = fakeWorker();
     const client = createConnectionClient(worker, 'ws://localhost:8080/swp');
 
-    expect(sent).toContainEqual<PortRequest>({ type: 'start', url: 'ws://localhost:8080/swp' });
+    const start = sent.find(
+      (m): m is Extract<PortRequest, { type: 'start' }> => (m as PortRequest).type === 'start'
+    );
+    expect(start?.url).toBe('ws://localhost:8080/swp');
+    // The window's link identity rides `start` (issue #58) — a non-empty per-load id, bound worker-side.
+    expect(typeof start?.windowId).toBe('string');
+    expect(start?.windowId).not.toBe('');
     expect(client.status().state).toBe('connecting');
 
     const seen: ConnStatus[] = [];
@@ -536,5 +544,46 @@ describe('createConnectionClient', () => {
       value: 4,
       tags: { origin: 'client' },
     });
+  });
+});
+
+describe('panel linking window routing (window-scoped origin exclusion, issue #58)', () => {
+  const linkPush = (over: Partial<LinkContextMessage>, ticker: string): LinkContextMessage => ({
+    kind: 'linkContext',
+    channel: 'red',
+    contextType: 'fdc3.instrument',
+    context: { type: 'fdc3.instrument', id: { ticker } },
+    cause: 'user',
+    origin: 'P',
+    ...over,
+  });
+
+  it('delivers a broadcast from a same-id panel in another window, but suppresses our own echo', () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const start = sent.find(
+      (m): m is Extract<PortRequest, { type: 'start' }> => (m as PortRequest).type === 'start'
+    );
+    const myWindowId = start?.windowId ?? '';
+    expect(myWindowId).not.toBe('');
+
+    const got: string[] = [];
+    client.linkBus.onContext('P', (context: Context) => {
+      got.push(context.id?.ticker ?? '');
+    });
+    client.linkBus.join('P', 'red');
+
+    // A broadcast originating from panel 'P' in ANOTHER window: our same-id 'P' still receives it — the
+    // pre-fix panelId-only exclusion would have wrongly dropped it.
+    emit(linkPush({ originWindow: 'other-window' }, 'AAPL'));
+    expect(got).toEqual(['AAPL']);
+
+    // Our OWN echo (origin 'P' in OUR window): excluded, so a bidirectional link doesn't double-deliver.
+    emit(linkPush({ originWindow: myWindowId }, 'MSFT'));
+    expect(got).toEqual(['AAPL']);
+
+    // Old-worker skew (no `originWindow`): fall back to origin-by-panelId (treat as own → excluded).
+    emit(linkPush({}, 'TSLA'));
+    expect(got).toEqual(['AAPL']);
   });
 });

@@ -317,6 +317,22 @@ export function runConnectionWorker(
     ]);
   });
 
+  // Each connected window's stable identity, bound to its port at `start` (issue #58) — link members are
+  // keyed by (windowId, panelId), so two windows on the same panel id don't collide. Bound per-PORT here,
+  // not trusted per link message, so a window can't spoof another's id. An old client that sends no
+  // `windowId` (or a link op before `start`) gets a synthetic per-port fallback so keying still holds.
+  const portWindow = new Map<MessagePort, string>();
+  let fallbackWindowSeq = 0;
+  const windowIdOf = (port: MessagePort): string => {
+    let windowId = portWindow.get(port);
+    if (windowId === undefined) {
+      fallbackWindowSeq += 1;
+      windowId = `w-fallback-${String(fallbackWindowSeq)}`;
+      portWindow.set(port, windowId);
+    }
+    return windowId;
+  };
+
   const flushTelemetry = (): void => {
     if (!ready || !socket || socket.readyState !== WebSocket.OPEN) {
       return; // hold in the rings until the handshake completes; drain on (re)connect
@@ -1040,6 +1056,17 @@ export function runConnectionWorker(
       case 'start':
         url = request.url;
         devToken = request.devToken;
+        if (request.windowId !== undefined) {
+          // Bind this window's identity for link keying (#58). If a link op raced before `start` (a
+          // synthetic fallback id was bound + members created under it) or the window re-identifies,
+          // reap those members first so they don't orphan under a key no later op will use. The product
+          // client sends `start` before it exposes `linkBus`, so this only guards the out-of-order path.
+          const bound = portWindow.get(port);
+          if (bound !== undefined && bound !== request.windowId) {
+            linkBus.removePort(port);
+          }
+          portWindow.set(port, request.windowId);
+        }
         if (!oidc) {
           // Dev mode (no IdP): the dev-profile server accepts the dev token; no login screen.
           broadcastAuth('authenticated');
@@ -1087,14 +1114,22 @@ export function runConnectionWorker(
         return;
       case 'linkJoin':
         // Panel linking is client-only (ADR-0016): handled regardless of connection state — it touches
-        // no socket and must work whether or not a session is up (e.g. while reconnecting).
-        linkBus.join(request.panelId, request.channel, port);
+        // no socket and must work whether or not a session is up (e.g. while reconnecting). The window's
+        // identity comes from its port binding (not the message), so members key by (windowId, panelId).
+        linkBus.join(windowIdOf(port), request.panelId, request.channel, port);
         return;
       case 'linkLeave':
-        linkBus.leave(request.panelId);
+        linkBus.leave(windowIdOf(port), request.panelId);
         return;
       case 'linkBroadcast':
-        linkBus.broadcast(request.panelId, request.context, request.cause);
+        linkBus.broadcast(windowIdOf(port), request.panelId, request.context, request.cause);
+        return;
+      case 'portClosing':
+        // The window is unloading (its `pagehide`, non-bfcache): reap all of this port's link members so
+        // they don't linger fanning to a dead port. Keying by windowId means a reload can't self-heal them
+        // via re-join (a fresh id), so this explicit reap is required, not just hygiene (issue #58).
+        linkBus.removePort(port);
+        portWindow.delete(port);
         return;
       default:
         break;
