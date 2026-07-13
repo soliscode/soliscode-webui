@@ -510,6 +510,12 @@ export class SolisGrid {
   private readonly selectionMode: 'none' | 'multiple';
   private readonly selected = new Set<string>();
   private selectionAnchor?: string;
+  // Snapshots (by value) of selected rows that have been LOADED, so a Ctrl/Cmd+C copy still covers a
+  // selected row after it scrolls out of the loaded window (issue #53). Keyed by rowKey, kept in sync
+  // with `selected` in reconcileSelectedRows(): evicted on deselect, refreshed while loaded, retained
+  // once observed. A selected key never loaded here (e.g. an off-window link selection) stays uncached
+  // and is simply absent from the copy — the cache covers rows the client has observed.
+  private readonly selectedRows = new Map<string, PanelRow>();
   private columnMenu: ColumnDescriptor[];
   private columnMenuEl?: HTMLElement;
   private columnMenuCleanup?: () => void;
@@ -1432,14 +1438,51 @@ export class SolisGrid {
       entry.el.classList.toggle('sc-selected', on);
       entry.el.setAttribute('aria-selected', on ? 'true' : 'false');
     }
+    this.reconcileSelectedRows();
   }
 
-  /** The selected loaded rows (or the focused row when none) as TSV: a header + one row per line. */
+  /**
+   * Keep the selected-row snapshot cache in sync with `selected` (issue #53): evict entries no longer
+   * selected; (re)snapshot BY VALUE every selected row currently loaded (freshest values — store patches
+   * mutate the live row in place); leave a selected-but-unloaded key's prior snapshot in place so a copy
+   * still covers it after it scrolls out. Evicts only keys absent from `selected`, never keys merely not
+   * loaded now.
+   */
+  private reconcileSelectedRows(): void {
+    for (const key of this.selectedRows.keys()) {
+      if (!this.selected.has(key)) {
+        this.selectedRows.delete(key);
+      }
+    }
+    for (const row of this.store.rows()) {
+      if (this.selected.has(row.key)) {
+        this.selectedRows.set(row.key, {
+          index: row.index,
+          key: row.key,
+          fields: { ...row.fields },
+        });
+      }
+    }
+  }
+
+  /**
+   * The selection as TSV (header + one row per line): every selected row the client has observed —
+   * preferring the fresh loaded row, falling back to the snapshot cache for rows that scrolled out of the
+   * loaded window (issue #53). Ordered by row index (best-effort for cached rows after a re-sort). With no
+   * selection at all, copies the focused row — but NOT when selected keys exist yet none resolved (an
+   * uncached off-window selection copies nothing, never the focused row by accident).
+   */
   private selectionTsv(): string {
-    const all = this.store.rows();
-    let rows = all.filter((r) => this.selected.has(r.key)).sort((a, b) => a.index - b.index);
-    if (rows.length === 0 && this.focusCell) {
-      rows = all.filter((r) => r.key === this.focusCell?.rowKey);
+    const loaded = new Map(this.store.rows().map((r) => [r.key, r]));
+    let rows: PanelRow[];
+    if (this.selected.size > 0) {
+      rows = [...this.selected]
+        .map((key) => loaded.get(key) ?? this.selectedRows.get(key))
+        .filter((row): row is PanelRow => row !== undefined)
+        .sort((a, b) => a.index - b.index);
+    } else {
+      const focused = this.focusCell ? loaded.get(this.focusCell.rowKey) : undefined;
+      rows = focused ? [focused] : [];
     }
     if (rows.length === 0) {
       return '';

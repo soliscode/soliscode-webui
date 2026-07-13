@@ -362,6 +362,120 @@ describe('SolisGrid type-ahead (loaded rows, issue #53)', () => {
   });
 });
 
+describe('SolisGrid selection copy cache (off-window, issue #53)', () => {
+  const R = (index: number, key: string, a: string): PanelRow => ({ index, key, fields: { a } });
+  const controllable = (
+    initial: PanelRow[]
+  ): { source: GridRowSource; set: (rows: PanelRow[]) => void } => {
+    let rows = initial;
+    let notify: () => void = () => undefined;
+    const source: GridRowSource = {
+      rows: () => rows,
+      total: () => rows.length,
+      onChange: (cb) => {
+        notify = cb;
+        return () => undefined;
+      },
+    };
+    return {
+      source,
+      set: (next) => {
+        rows = next;
+        notify();
+      },
+    };
+  };
+  const copyTsv = (root: HTMLElement | null): string | undefined => {
+    let captured: string | undefined;
+    const event = new Event('copy', { bubbles: true, cancelable: true });
+    Object.defineProperty(event, 'clipboardData', {
+      value: {
+        setData: (_type: string, data: string) => {
+          captured = data;
+        },
+      },
+    });
+    root?.dispatchEvent(event);
+    return captured;
+  };
+  const build = (
+    initial: PanelRow[]
+  ): {
+    container: HTMLElement;
+    grid: SolisGrid;
+    root: HTMLElement | null;
+    set: (rows: PanelRow[]) => void;
+  } => {
+    const { source, set } = controllable(initial);
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, source, {
+      columns: [{ id: 'a', title: 'A' }],
+      selectionMode: 'multiple',
+      keyboardNavigation: true,
+    });
+    const root = container.querySelector<HTMLElement>('.sc-grid');
+    root?.focus();
+    return { container, grid, root, set };
+  };
+  const click = (container: HTMLElement, key: string, opts: MouseEventInit = {}): void => {
+    container
+      .querySelector<HTMLElement>(`.sc-row[data-key="${key}"] .sc-cell[data-col="a"]`)
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, ...opts }));
+    document.dispatchEvent(new MouseEvent('mouseup', { bubbles: true })); // end any armed drag cleanly
+  };
+
+  it('copy still includes a selected row after it scrolls out of the loaded window', () => {
+    const { container, grid, root, set } = build([R(0, 'r0', 'AAPL'), R(1, 'r1', 'MSFT')]);
+    click(container, 'r1');
+    root?.focus();
+    expect(copyTsv(root)).toContain('MSFT'); // sanity: loaded + selected is copied
+
+    set([R(0, 'r0', 'AAPL')]); // r1 scrolls out of the loaded window
+    expect(copyTsv(root)).toContain('MSFT'); // still copied, from the by-value snapshot cache
+    grid.destroy();
+    container.remove();
+  });
+
+  it('copies the freshest value of a still-loaded selected row (loaded row preferred)', () => {
+    const { container, grid, root, set } = build([R(0, 'r0', 'AAPL')]);
+    click(container, 'r0');
+    root?.focus();
+    set([R(0, 'r0', 'ZZZZ')]); // the selected row's value updates in place
+    const tsv = copyTsv(root);
+    expect(tsv).toContain('ZZZZ'); // fresh loaded row wins over the older snapshot
+    expect(tsv).not.toContain('AAPL');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('does not fall back to the focused row when a nonempty selection resolves to nothing', () => {
+    const { container, grid, root } = build([R(0, 'r0', 'AAPL')]);
+    click(container, 'r0'); // selects + focuses r0
+    root?.focus();
+    grid.applyLinkSelection('ghost'); // replaces the selection with a key never loaded/observed here
+    const tsv = copyTsv(root);
+    expect(tsv === undefined || tsv === '').toBe(true); // empty, NOT the focused r0
+    grid.destroy();
+    container.remove();
+  });
+
+  it('evicts a deselected row so it is not copied after it scrolls out', () => {
+    const { container, grid, root, set } = build([R(0, 'r0', 'AAPL'), R(1, 'r1', 'MSFT')]);
+    click(container, 'r0'); // select r0
+    click(container, 'r1', { ctrlKey: true }); // add r1
+    click(container, 'r1', { ctrlKey: true }); // remove r1 → evicted from the cache (reconcile is sync)
+    root?.focus();
+    set([R(0, 'r0', 'AAPL')]); // r1 scrolls out
+
+    const tsv = copyTsv(root);
+    expect(tsv).toContain('AAPL'); // r0 still selected + loaded
+    expect(tsv).not.toContain('MSFT'); // r1 was deselected before scrolling out → not copied
+    grid.destroy();
+    container.remove();
+  });
+});
+
 describe('SolisGrid header', () => {
   it('renders a flat single-row header when no groups are given', () => {
     const container = document.createElement('div');

@@ -113,10 +113,12 @@ the root carries `aria-rowcount`/`aria-colcount`/`aria-multiselectable` with per
 per-cell `aria-colindex`. The **header column chooser is fully keyboard-operable** (Q5): Shift+F10 / the
 ContextMenu key opens it from the focused grid; it is a `role=menu` of `menuitemcheckbox` items with a
 roving tabindex, arrow/Home/End navigation, Enter/Space to toggle a visibility/pin item, and Escape/Tab
-to close and return focus to the grid (issue #53). **MVP scope:** selection + clipboard (and the
-type-ahead / drag-select above) are viewport-scoped — only loaded rows; a Shift range or drag whose
-anchor scrolled out resets, and type-ahead can't reach a row outside the loaded window (that needs
-server support, tracked in #53).
+to close and return focus to the grid (issue #53). **Clipboard** covers the whole selection the client
+has *observed*: each selected row is snapshotted by value when loaded, so Ctrl/Cmd+C still copies a
+selected row after it scrolls out of the loaded window (the loaded row is preferred for freshness; a
+selected key never observed here — e.g. an off-window link selection — is simply absent). **Still
+viewport-scoped** (needs server support, tracked in #53): a Shift range or drag whose anchor scrolled
+out resets to a single, and type-ahead reaches only loaded rows.
 
 **Quick search (loaded rows, tables.md T9).** A client-only find toolbar (opened by Cmd/Ctrl+F when
 the grid is focused, or its trigger button) highlights and steps between matches within the *loaded*
