@@ -11,6 +11,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.function.Supplier;
 
+import com.soliscode.webui.datasource.spi.Config;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.Scheduler;
 import com.soliscode.webui.datasource.spi.Subscription;
@@ -196,6 +197,19 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     /** The currently-active plugin instance, if one is running (used by the command bridge to dispatch). */
     public synchronized Optional<DataSourcePlugin> activePlugin() {
         return Optional.ofNullable(active);
+    }
+
+    /**
+     * Adopt a hot-patched config on the live instance (ADR-0021 / O7), under this lock so it is coordinated
+     * with instance swaps (a concurrent restart never sees a half-applied config). A no-op while the source
+     * is restarting (no active instance) — that restart re-inits from the patched context config instead. A
+     * plugin exception propagates to the host, which contains it to this source and reports the failure.
+     */
+    public synchronized void reconfigure(final Config newConfig) {
+        if (closed || active == null) {
+            return;
+        }
+        active.reconfigure(newConfig);
     }
 
     /** Close open subscriptions and deregister snapshot providers. Idempotent. */

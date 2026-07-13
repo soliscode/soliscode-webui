@@ -14,8 +14,8 @@ import com.soliscode.webui.datasource.spi.Version;
  */
 public final class HostSpi {
 
-    /** The SPI contract version this host supports. */
-    public static final Version VERSION = Version.of(0, 1, 0);
+    /** The SPI contract version this host supports (0.2 adds patchable-config / reconfigure, ADR-0021). */
+    public static final Version VERSION = Version.of(0, 2, 0);
 
     private HostSpi() {
     }

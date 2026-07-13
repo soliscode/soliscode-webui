@@ -22,6 +22,7 @@ public interface DataSourcePlugin {
   void start();
   void stop();                                  // idempotent; bounded time, host enforces deadline
   HealthStatus health();                        // cheap, non-blocking; host polls
+  default void reconfigure(Config cfg) {}       // O7 hot-patch: adopt patchable config keys live, no restart
 
   // capability: SUBSCRIBE
   default Subscription subscribe(TableSpec table, SubscriptionListener l) { throw unsupported(); }
@@ -36,7 +37,13 @@ record PluginDescriptor(String pluginId,            // e.g. "soliscode.kafka-con
                         Version pluginVersion,
                         Version spiVersion,         // SPI it was compiled against
                         Set<Capability> capabilities,   // SUBSCRIBE, QUERY, COMMAND
-                        JsonSchema configSchema) {}     // validates dataSource.config (doc 07)
+                        Set<String> patchableConfigKeys) {}  // O7: keys adoptable live via reconfigure()
+
+// Hot-patchable config (ADR-0021 / O7): the Plugin Host hot-patches a source whose config change touches
+// ONLY keys in patchableConfigKeys (it calls reconfigure(newConfig) on the live instance and remembers the
+// value so a later restart re-inits from it); any other config key, or an empty set, restarts the source.
+// reconfigure must be non-blocking (like health). Adding the component + the default method is an additive
+// SPI minor bump (HostSpi.VERSION 0.1 → 0.2); pre-0.2 plugins still load and never see reconfigure.
 
 public interface PluginContext {                    // one per source instance
   String sourceId();

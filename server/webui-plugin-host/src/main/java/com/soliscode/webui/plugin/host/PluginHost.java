@@ -20,6 +20,17 @@ public interface PluginHost {
     /** Stop a running source and drop it. */
     void stopSource(String sourceId);
 
+    /**
+     * Reconcile the running sources to {@code desired} (ADR-0021 / O7): start added sources, drain + stop
+     * removed ones, hot-patch a source whose only change is patchable config keys (see
+     * {@link com.soliscode.webui.datasource.spi.PluginDescriptor#patchableConfigKeys()}), and restart a
+     * source for any other change (plugin/tables/throttle/singleton, or a non-patchable config key). Each
+     * source's action is isolated and time-bounded, so a failing or slow plugin on one source never
+     * disturbs another or the host. Returns the per-source outcome; safe to call concurrently (reconciles
+     * serialize).
+     */
+    ReconcileResult reconcile(Collection<SourceDefinition> desired);
+
     /** A snapshot of every running source's id and supervision state. */
     Collection<SourceStatus> status();
 }

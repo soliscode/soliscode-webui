@@ -1,22 +1,55 @@
 {
   "metadataVersion": "1.0",
-  "app": { "id": "demo", "version": "1.0.0", "title": "SolisCode Demo" },
+  "app": {
+    "id": "demo",
+    "version": "1.0.0",
+    "title": "SolisCode Demo"
+  },
   "dataSources": [
-    { "id": "src.simulator", "plugin": "soliscode.simulator" },
-    { "id": "prices-sim", "plugin": "soliscode.market-simulator", "adapterGroup": "monolith" }
+    {
+      "id": "src.simulator",
+      "plugin": "soliscode.simulator"
+    },
+    {
+      "id": "prices-sim",
+      "plugin": "soliscode.market-simulator",
+      "adapterGroup": "monolith",
+      "config": {
+        "instrumentCount": "10000",
+        "ticksPerSecond": "50",
+        "updatesPerTick": "100",
+        "fillsPerOrder": "3",
+        "fillDelayMs": "250"
+      }
+    }
   ],
   "tables": [
     {
       "id": "prices",
       "type": "source",
-      "source": "src.simulator",
+      "source": "prices-sim",
       "key": ["symbol"],
       "columns": [
-        { "id": "symbol", "type": "string" },
-        { "id": "price", "type": "decimal" },
-        { "id": "bidSize", "type": "int64" },
-        { "id": "askSize", "type": "int64" },
-        { "id": "lastUpdate", "type": "timestamp" }
+        {
+          "id": "symbol",
+          "type": "string"
+        },
+        {
+          "id": "price",
+          "type": "decimal"
+        },
+        {
+          "id": "bidSize",
+          "type": "int64"
+        },
+        {
+          "id": "askSize",
+          "type": "int64"
+        },
+        {
+          "id": "lastUpdate",
+          "type": "timestamp"
+        }
       ]
     },
     {
@@ -25,9 +58,18 @@
       "source": "src.simulator",
       "key": ["id"],
       "columns": [
-        { "id": "id", "type": "string" },
-        { "id": "parent", "type": "string" },
-        { "id": "label", "type": "string" }
+        {
+          "id": "id",
+          "type": "string"
+        },
+        {
+          "id": "parent",
+          "type": "string"
+        },
+        {
+          "id": "label",
+          "type": "string"
+        }
       ]
     },
     {
@@ -36,16 +78,46 @@
       "source": "prices-sim",
       "key": ["id"],
       "columns": [
-        { "id": "id", "type": "string" },
-        { "id": "parent", "type": "string" },
-        { "id": "kind", "type": "string" },
-        { "id": "symbol", "type": "string" },
-        { "id": "side", "type": "string" },
-        { "id": "qty", "type": "int64" },
-        { "id": "price", "type": "decimal" },
-        { "id": "filledQty", "type": "int64" },
-        { "id": "status", "type": "string" },
-        { "id": "time", "type": "timestamp" }
+        {
+          "id": "id",
+          "type": "string"
+        },
+        {
+          "id": "parent",
+          "type": "string"
+        },
+        {
+          "id": "kind",
+          "type": "string"
+        },
+        {
+          "id": "symbol",
+          "type": "string"
+        },
+        {
+          "id": "side",
+          "type": "string"
+        },
+        {
+          "id": "qty",
+          "type": "int64"
+        },
+        {
+          "id": "price",
+          "type": "decimal"
+        },
+        {
+          "id": "filledQty",
+          "type": "int64"
+        },
+        {
+          "id": "status",
+          "type": "string"
+        },
+        {
+          "id": "time",
+          "type": "timestamp"
+        }
       ]
     }
   ],
@@ -55,10 +127,21 @@
       "title": "Submit Order",
       "source": "prices-sim",
       "timeoutMs": 5000,
-      "unknownOutcomeGuidance": "Check the blotter before resubmitting — the order may have been accepted.",
+      "unknownOutcomeGuidance": "Check the blotter before resubmitting \u2014 the order may have been accepted.",
       "params": [
-        { "id": "symbol", "type": "string", "required": true, "title": "Symbol" },
-        { "id": "qty", "type": "int64", "required": true, "minimum": 1, "title": "Quantity" }
+        {
+          "id": "symbol",
+          "type": "string",
+          "required": true,
+          "title": "Symbol"
+        },
+        {
+          "id": "qty",
+          "type": "int64",
+          "required": true,
+          "minimum": 1,
+          "title": "Quantity"
+        }
       ]
     }
   ],
@@ -71,17 +154,52 @@
         "table": "prices",
         "config": {
           "columns": [
-            { "ref": "symbol", "pinned": "left", "width": 220, "searchable": true },
-            { "ref": "price", "flashOnChange": true, "width": 150, "align": "right" },
-            { "ref": "bidSize", "width": 140, "align": "right" },
-            { "ref": "askSize", "width": 140, "align": "right" }
+            {
+              "ref": "symbol",
+              "pinned": "left",
+              "width": 220,
+              "searchable": true
+            },
+            {
+              "ref": "price",
+              "flashOnChange": true,
+              "width": 150,
+              "align": "right"
+            },
+            {
+              "ref": "bidSize",
+              "width": 140,
+              "align": "right"
+            },
+            {
+              "ref": "askSize",
+              "width": 140,
+              "align": "right"
+            }
           ],
-          "columnGroups": [{ "title": "Market Data", "children": ["price", "bidSize", "askSize"] }],
-          "defaultSort": [{ "column": "symbol", "dir": "asc" }],
+          "columnGroups": [
+            {
+              "title": "Market Data",
+              "children": ["price", "bidSize", "askSize"]
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "symbol",
+              "dir": "asc"
+            }
+          ],
           "userFilter": true,
           "search": true,
           "editable": [
-            { "column": "askSize", "command": "cmd.order", "valueParam": "qty", "params": { "symbol": "symbol" } }
+            {
+              "column": "askSize",
+              "command": "cmd.order",
+              "valueParam": "qty",
+              "params": {
+                "symbol": "symbol"
+              }
+            }
           ]
         }
       }
@@ -100,19 +218,46 @@
               "table": "prices",
               "config": {
                 "columns": [
-                  { "ref": "symbol", "pinned": "left", "width": 200, "searchable": true },
-                  { "ref": "price", "flashOnChange": true, "width": 150, "align": "right" },
-                  { "ref": "bidSize", "width": 130, "align": "right" },
-                  { "ref": "askSize", "width": 130, "align": "right" }
+                  {
+                    "ref": "symbol",
+                    "pinned": "left",
+                    "width": 200,
+                    "searchable": true
+                  },
+                  {
+                    "ref": "price",
+                    "flashOnChange": true,
+                    "width": 150,
+                    "align": "right"
+                  },
+                  {
+                    "ref": "bidSize",
+                    "width": 130,
+                    "align": "right"
+                  },
+                  {
+                    "ref": "askSize",
+                    "width": 130,
+                    "align": "right"
+                  }
                 ],
-                "defaultSort": [{ "column": "symbol", "dir": "asc" }],
+                "defaultSort": [
+                  {
+                    "column": "symbol",
+                    "dir": "asc"
+                  }
+                ],
                 "search": true
               }
             }
           },
           {
             "size": 2,
-            "view": { "id": "order", "type": "form", "command": "cmd.order" }
+            "view": {
+              "id": "order",
+              "type": "form",
+              "command": "cmd.order"
+            }
           }
         ]
       }
@@ -125,19 +270,46 @@
         "table": "prices",
         "config": {
           "columns": [
-            { "ref": "symbol", "pinned": "left", "width": 200, "searchable": true },
-            { "ref": "price", "flashOnChange": true, "width": 150, "align": "right" }
+            {
+              "ref": "symbol",
+              "pinned": "left",
+              "width": 200,
+              "searchable": true
+            },
+            {
+              "ref": "price",
+              "flashOnChange": true,
+              "width": 150,
+              "align": "right"
+            }
           ],
-          "defaultSort": [{ "column": "price", "dir": "desc" }],
+          "defaultSort": [
+            {
+              "column": "price",
+              "dir": "desc"
+            }
+          ],
           "userFilter": true,
           "search": true
         },
         "linking": {
           "emits": [
-            { "trigger": "selection", "type": "fdc3.instrument", "fields": { "id.ticker": "symbol" } }
+            {
+              "trigger": "selection",
+              "type": "fdc3.instrument",
+              "fields": {
+                "id.ticker": "symbol"
+              }
+            }
           ],
           "consumes": [
-            { "type": "fdc3.instrument", "reaction": "highlight", "fields": { "symbol": "id.ticker" } }
+            {
+              "type": "fdc3.instrument",
+              "reaction": "highlight",
+              "fields": {
+                "symbol": "id.ticker"
+              }
+            }
           ]
         }
       }
@@ -150,12 +322,28 @@
         "table": "tree",
         "config": {
           "columns": [
-            { "ref": "label", "width": 340 },
-            { "ref": "id", "width": 160 },
-            { "ref": "parent", "width": 160 }
+            {
+              "ref": "label",
+              "width": 340
+            },
+            {
+              "ref": "id",
+              "width": 160
+            },
+            {
+              "ref": "parent",
+              "width": 160
+            }
           ],
-          "defaultSort": [{ "column": "id", "dir": "asc" }],
-          "hierarchy": { "parentKey": "parent" }
+          "defaultSort": [
+            {
+              "column": "id",
+              "dir": "asc"
+            }
+          ],
+          "hierarchy": {
+            "parentKey": "parent"
+          }
         }
       }
     },
@@ -167,16 +355,30 @@
         "table": "prices",
         "config": {
           "chartType": "line",
-          "xAxis": { "column": "lastUpdate", "type": "time" },
+          "xAxis": {
+            "column": "lastUpdate",
+            "type": "time"
+          },
           "seriesKey": "symbol",
           "seriesCap": 5,
-          "series": [{ "id": "s.price", "column": "price" }],
+          "series": [
+            {
+              "id": "s.price",
+              "column": "price"
+            }
+          ],
           "historyDepth": 500,
           "maxPoints": 400
         },
         "linking": {
           "consumes": [
-            { "type": "fdc3.instrument", "reaction": "resubscribe", "fields": { "symbol": "id.ticker" } }
+            {
+              "type": "fdc3.instrument",
+              "reaction": "resubscribe",
+              "fields": {
+                "symbol": "id.ticker"
+              }
+            }
           ]
         }
       }
@@ -189,20 +391,59 @@
         "table": "blotter",
         "config": {
           "columns": [
-            { "ref": "id", "pinned": "left", "width": 170 },
-            { "ref": "symbol", "width": 100 },
-            { "ref": "side", "width": 70 },
-            { "ref": "qty", "width": 90, "align": "right" },
-            { "ref": "price", "flashOnChange": true, "width": 110, "align": "right" },
-            { "ref": "filledQty", "width": 90, "align": "right" },
-            { "ref": "status", "width": 100 }
+            {
+              "ref": "id",
+              "pinned": "left",
+              "width": 170
+            },
+            {
+              "ref": "symbol",
+              "width": 100
+            },
+            {
+              "ref": "side",
+              "width": 70
+            },
+            {
+              "ref": "qty",
+              "width": 90,
+              "align": "right"
+            },
+            {
+              "ref": "price",
+              "flashOnChange": true,
+              "width": 110,
+              "align": "right"
+            },
+            {
+              "ref": "filledQty",
+              "width": 90,
+              "align": "right"
+            },
+            {
+              "ref": "status",
+              "width": 100
+            }
           ],
-          "defaultSort": [{ "column": "id", "dir": "asc" }],
-          "hierarchy": { "parentKey": "parent" }
+          "defaultSort": [
+            {
+              "column": "id",
+              "dir": "asc"
+            }
+          ],
+          "hierarchy": {
+            "parentKey": "parent"
+          }
         },
         "linking": {
           "consumes": [
-            { "type": "fdc3.instrument", "reaction": "highlight", "fields": { "symbol": "id.ticker" } }
+            {
+              "type": "fdc3.instrument",
+              "reaction": "highlight",
+              "fields": {
+                "symbol": "id.ticker"
+              }
+            }
           ]
         }
       }
@@ -210,7 +451,10 @@
     {
       "id": "panel.order",
       "title": "Order Entry",
-      "view": { "type": "form", "command": "cmd.order" }
+      "view": {
+        "type": "form",
+        "command": "cmd.order"
+      }
     }
   ],
   "menus": [
@@ -218,13 +462,34 @@
       "id": "menu.main",
       "title": "Market",
       "items": [
-        { "type": "open-panel", "panel": "panel.prices" },
-        { "type": "open-panel", "panel": "panel.trade" },
-        { "type": "open-panel", "panel": "panel.watchlist" },
-        { "type": "open-panel", "panel": "panel.price-chart" },
-        { "type": "open-panel", "panel": "panel.blotter" },
-        { "type": "open-panel", "panel": "panel.tree" },
-        { "type": "open-panel", "panel": "panel.order" }
+        {
+          "type": "open-panel",
+          "panel": "panel.prices"
+        },
+        {
+          "type": "open-panel",
+          "panel": "panel.trade"
+        },
+        {
+          "type": "open-panel",
+          "panel": "panel.watchlist"
+        },
+        {
+          "type": "open-panel",
+          "panel": "panel.price-chart"
+        },
+        {
+          "type": "open-panel",
+          "panel": "panel.blotter"
+        },
+        {
+          "type": "open-panel",
+          "panel": "panel.tree"
+        },
+        {
+          "type": "open-panel",
+          "panel": "panel.order"
+        }
       ]
     }
   ]

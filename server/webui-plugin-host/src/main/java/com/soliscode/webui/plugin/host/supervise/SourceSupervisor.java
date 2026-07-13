@@ -4,6 +4,7 @@ import java.lang.System.Logger.Level;
 import java.time.Clock;
 import java.util.List;
 import java.util.Objects;
+import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
@@ -57,6 +58,11 @@ public final class SourceSupervisor {
     private boolean instanceActivated;
     private ScheduledHandle healthPoll;
     private boolean closed;
+    // Checked after each (re)start's instance.start() returns: if the reconcile that started this source has
+    // since abandoned it (a start that blocked past the deadline and only now returned), the instance is
+    // stopped WITHOUT going into service — no onActivate, no health/status publish — so an abandoned
+    // generation never becomes externally visible. Default never-cancelled for direct/test callers.
+    private BooleanSupplier cancelled = () -> false;
 
     public SourceSupervisor(final Supplier<DataSourcePlugin> factory, final PluginContext pluginContext,
             final List<TableSpec> tableSpecs, final Scheduler taskScheduler, final Clock wallClock,
@@ -91,12 +97,24 @@ public final class SourceSupervisor {
 
     /** Instantiate, {@code init → start}, and begin health polling. Once only. */
     public synchronized void start() {
+        start(() -> false);
+    }
+
+    /**
+     * As {@link #start()}, but fenced: {@code cancelledSupplier} is consulted after each (re)start's
+     * {@code instance.start()} returns. If it reports true — the reconcile that started this source has
+     * abandoned it because {@code start()} blocked past the deadline and only now returned — the instance is
+     * stopped WITHOUT entering service (no {@code onActivate}, no health/status publish), so an abandoned
+     * generation is never externally visible.
+     */
+    public synchronized void start(final BooleanSupplier cancelledSupplier) {
         if (closed) {
             throw new IllegalStateException("supervisor for " + sourceId + " is closed");
         }
         if (state != SupervisionState.NEW) {
             throw new IllegalStateException("source " + sourceId + " already started: " + state);
         }
+        this.cancelled = Objects.requireNonNull(cancelledSupplier, "cancelledSupplier");
         attemptStart();
     }
 
@@ -121,6 +139,16 @@ public final class SourceSupervisor {
         } catch (final Throwable t) {
             LOG.log(Level.WARNING, () -> "source " + sourceId + " failed to start", t);
             handleFailure("start failed: " + t);
+            return;
+        }
+        if (cancelled.getAsBoolean()) {
+            // Abandoned while start() was blocked (a hung start that only now returned): do NOT put the
+            // instance into service — skip onActivate + health/status entirely so the abandoned generation
+            // never opens subscriptions/command routing or publishes a stale LIVE. Stop it fire-and-forget
+            // (instanceActivated is still false ⇒ no onDeactivate) and park; the host tears the source down.
+            LOG.log(Level.INFO, () -> "source " + sourceId + " start abandoned; not entering service");
+            stopInstance();
+            state = SupervisionState.FAILED;
             return;
         }
         // The instance is in service (capabilities may be invoked) before health is known, so ingest

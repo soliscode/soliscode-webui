@@ -52,4 +52,9 @@ public record SourceDefinition(String sourceId, String pluginId, Map<String, Str
             final List<TableSpec> served) {
         this(source, plugin, pluginConfig, served, ThrottleConfig.unlimited(), false);
     }
+
+    /** A copy with the config replaced — the host's hot-patch of a source's config (ADR-0021 / O7). */
+    public SourceDefinition withConfig(final Map<String, String> newConfig) {
+        return new SourceDefinition(sourceId, pluginId, newConfig, tables, throttle, singleton);
+    }
 }

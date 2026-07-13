@@ -57,6 +57,9 @@ final class ResumeTestClient extends Endpoint {
 
     @Override
     public void onOpen(final Session newSession, final EndpointConfig config) {
+        // Accept large binary frames: a full Application Definition can exceed the container's ~8 KB default
+        // buffer (a real browser handles it), so raise the cap or an oversized METADATA frame is dropped.
+        newSession.setMaxBinaryMessageBufferSize(1_048_576);
         newSession.addMessageHandler(ByteBuffer.class, (MessageHandler.Whole<ByteBuffer>) buf -> {
             final byte[] bytes = new byte[buf.remaining()];
             buf.get(bytes);

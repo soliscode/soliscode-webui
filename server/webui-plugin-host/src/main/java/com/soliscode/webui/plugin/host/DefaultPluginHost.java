@@ -3,20 +3,34 @@ package com.soliscode.webui.plugin.host;
 import java.nio.file.Path;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
+import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
+import com.soliscode.webui.datasource.spi.TableSpec;
+import com.soliscode.webui.datasource.spi.support.MapConfig;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 import com.soliscode.webui.datasource.spi.support.VirtualThreadScheduler;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
@@ -54,6 +68,10 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     /** How often the host re-reads bus demand to (un)open subscriptions (plugin-host.md §Source instantiation). */
     static final Duration DEFAULT_DEMAND_POLL_INTERVAL = Duration.ofSeconds(1);
 
+    /** Per-source reconcile-action deadline: a hung start/patch/stop is abandoned so peers aren't blocked. */
+    private static final Duration RECONCILE_ACTION_TIMEOUT = Duration.ofSeconds(30);
+
+
     /** Distinguishes this host instance as an adapter-group member when contending for source leases. */
     private static final AtomicLong MEMBER_SEQ = new AtomicLong();
 
@@ -67,6 +85,11 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     private final Duration demandPollInterval;
     private final Map<String, SourceController> sources = new ConcurrentHashMap<>();
     private final Map<String, RecordPublisher> statusPublishers = new ConcurrentHashMap<>();
+    // Serializes reconciles against each other so two rapid metadata activations can't race a source's
+    // stop→start (e.g. re-acquiring a singleton lease while the prior close is still releasing it).
+    private final ReentrantLock reconcileLock = new ReentrantLock();
+    // Per-source reconcile-action deadline (defaults to RECONCILE_ACTION_TIMEOUT); a test seam shortens it.
+    private volatile Duration reconcileActionTimeout = RECONCILE_ACTION_TIMEOUT;
 
     // Plugin-raised notifications (PluginContext.raiseNotification): rate-capped + coalesced, then handed
     // to the sink the deployment sets (the monolith → NotificationService; the bus when distributed). The
@@ -145,6 +168,21 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
 
     @Override
     public SourceHandle startSource(final SourceDefinition definition) {
+        // Public entry: serialize against reconcile (and other direct start/stops) so a direct start can't
+        // interleave a reconcile plan and leave the host out of step with desired state.
+        reconcileLock.lock();
+        try {
+            return startSourceLocked(definition);
+        } finally {
+            reconcileLock.unlock();
+        }
+    }
+
+    /**
+     * Start a source with the reconcile lock already held — the shared body for the public {@link
+     * #startSource} wrapper and reconcile's own actions (which run under the lock the reconcile holds).
+     */
+    private SourceHandle startSourceLocked(final SourceDefinition definition) {
         final DiscoveredPlugin discovered = registry.find(definition.pluginId())
                 .orElseThrow(() -> new IllegalArgumentException("no plugin '" + definition.pluginId()
                         + "' for source " + definition.sourceId()));
@@ -157,14 +195,16 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         final SourceController controller;
         SourceRuntime runtime = null;
         try {
-            final PluginContext context = new SimplePluginContext(definition.sourceId(),
+            // Concrete SimplePluginContext (not just PluginContext): the host updates its config on a
+            // hot-patch so a later supervisor restart re-inits the plugin from the patched config (O7).
+            final SimplePluginContext context = new SimplePluginContext(definition.sourceId(),
                     definition.config(), sourceScheduler, (source, spec) -> notifications().raise(source, spec));
             // The source's own scheduler also drives the inbound-throttle drain (per-source, isolated).
             runtime = SourceRuntime.create(transport, definition, subscribeCapable, clock, sourceScheduler);
             final SourceSupervisor supervisor = new SourceSupervisor(discovered::newInstance, context,
                     definition.tables(), sourceScheduler, clock, restartPolicyFactory.get(), this::publishStatus,
                     runtime, supervisionConfig);
-            controller = new SourceController(supervisor, runtime, sourceScheduler,
+            controller = new SourceController(definition, context, supervisor, runtime, sourceScheduler,
                     definition.tables().stream().map(t -> t.tableId()).toList(), lease);
         } catch (final RuntimeException e) {
             // Setup failed before registration: close whatever was built so the scheduler, lease, and
@@ -200,11 +240,202 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
 
     @Override
     public void stopSource(final String sourceId) {
+        reconcileLock.lock();
+        try {
+            stopSourceLocked(sourceId);
+        } finally {
+            reconcileLock.unlock();
+        }
+    }
+
+    /** Stop a source with the reconcile lock already held (public wrapper + reconcile actions). */
+    private void stopSourceLocked(final String sourceId) {
         final SourceController controller = sources.remove(sourceId);
         if (controller == null) {
             throw new IllegalArgumentException("no such source: " + sourceId);
         }
+        // Fence BEFORE close() (which may block on the controller lock while a singleton's heartbeat is mid
+        // activation): mark abandoned so an in-flight start returning during the stop does not enter service.
+        controller.abandon();
         controller.close();
+    }
+
+    @Override
+    public ReconcileResult reconcile(final Collection<SourceDefinition> desired) {
+        // One reconcile at a time (a source's stop→start must not interleave with another reconcile's).
+        reconcileLock.lock();
+        try {
+            final Map<String, SourceDefinition> want = new LinkedHashMap<>();
+            for (final SourceDefinition def : desired) {
+                if (want.putIfAbsent(def.sourceId(), def) != null) {
+                    throw new IllegalArgumentException("duplicate source id in desired set: " + def.sourceId());
+                }
+            }
+            final Map<String, SourceDefinition> have = new LinkedHashMap<>();
+            for (final Map.Entry<String, SourceController> entry : sources.entrySet()) {
+                have.put(entry.getKey(), entry.getValue().definition());
+            }
+            final List<Action> actions = new ArrayList<>();
+            for (final String id : have.keySet()) {
+                if (!want.containsKey(id)) {
+                    actions.add(new Action(id, Kind.STOPPED, new AtomicBoolean(), () -> stopSourceLocked(id)));
+                }
+            }
+            for (final Map.Entry<String, SourceDefinition> entry : want.entrySet()) {
+                final String id = entry.getKey();
+                final SourceDefinition target = entry.getValue();
+                final SourceDefinition current = have.get(id);
+                if (current == null) {
+                    actions.add(new Action(id, Kind.STARTED, new AtomicBoolean(),
+                            () -> startSourceLocked(target)));
+                } else if (sameSource(current, target)) {
+                    continue; // no semantic change (table order is not semantic)
+                } else if (isPatchOnly(current, target)) {
+                    actions.add(new Action(id, Kind.PATCHED, new AtomicBoolean(),
+                            () -> reconfigureSource(id, target.config())));
+                } else {
+                    final AtomicBoolean cancelled = new AtomicBoolean();
+                    actions.add(new Action(id, Kind.RESTARTED, cancelled, () -> {
+                        stopSourceLocked(id);
+                        if (cancelled.get()) {
+                            // The reconcile abandoned this restart while the stop was in flight (a hung
+                            // close that has now returned) — do NOT start: a newer reconcile may have won,
+                            // and starting here would revive stale metadata outside the reconcile lock.
+                            return;
+                        }
+                        startSourceLocked(target);
+                    }));
+                }
+            }
+            return runActions(actions);
+        } finally {
+            reconcileLock.unlock();
+        }
+    }
+
+    /** Apply the per-source config to the running source's live instance + its context (O7 hot-patch). */
+    private void reconfigureSource(final String sourceId, final Map<String, String> config) {
+        final SourceController controller = sources.get(sourceId);
+        if (controller == null) {
+            throw new IllegalArgumentException("no such source: " + sourceId);
+        }
+        controller.reconfigure(config);
+    }
+
+    /**
+     * True when two definitions describe the same running source with no semantic change — a reconcile
+     * no-op. Table order is not semantic (compared as a set), so a pure metadata reordering neither
+     * restarts nor spuriously patches the source.
+     */
+    private static boolean sameSource(final SourceDefinition current, final SourceDefinition target) {
+        return current.pluginId().equals(target.pluginId())
+                && current.singleton() == target.singleton()
+                && Objects.equals(current.throttle(), target.throttle())
+                && current.config().equals(target.config())
+                && tablesEqual(current.tables(), target.tables());
+    }
+
+    /**
+     * A change is a live hot-patch (not a restart) only when nothing but config changed and every changed
+     * key is declared patchable by the plugin. A plugin/tables/throttle/singleton change, or a change to a
+     * non-patchable key (or a plugin that declares none), restarts the source.
+     */
+    private boolean isPatchOnly(final SourceDefinition current, final SourceDefinition target) {
+        if (!current.pluginId().equals(target.pluginId())
+                || current.singleton() != target.singleton()
+                || !Objects.equals(current.throttle(), target.throttle())
+                || !tablesEqual(current.tables(), target.tables())) {
+            return false;
+        }
+        final Set<String> patchable = registry.find(target.pluginId())
+                .map(plugin -> plugin.descriptor().patchableConfigKeys()).orElse(Set.of());
+        if (patchable.isEmpty()) {
+            return false;
+        }
+        return changedConfigKeys(current.config(), target.config()).stream().allMatch(patchable::contains);
+    }
+
+    /** Run each source's reconcile action on its own virtual thread, time-bounded so one can't block peers. */
+    private ReconcileResult runActions(final List<Action> actions) {
+        final Set<String> started = new HashSet<>();
+        final Set<String> stopped = new HashSet<>();
+        final Set<String> patched = new HashSet<>();
+        final Set<String> restarted = new HashSet<>();
+        final Map<String, Throwable> failed = new HashMap<>();
+        if (actions.isEmpty()) {
+            return new ReconcileResult(started, stopped, patched, restarted, failed);
+        }
+        final ExecutorService executor = Executors.newVirtualThreadPerTaskExecutor();
+        try {
+            final Map<Action, Future<?>> futures = new LinkedHashMap<>();
+            for (final Action action : actions) {
+                futures.put(action, executor.submit(action.op()));
+            }
+            // One SHARED deadline from submission (actions run concurrently), so N hung actions bound the
+            // total wait to ~one timeout, not N × timeout — a slow reconcile never stalls the publish path.
+            final long deadlineNanos = System.nanoTime() + reconcileActionTimeout.toNanos();
+            for (final Map.Entry<Action, Future<?>> entry : futures.entrySet()) {
+                final Action action = entry.getKey();
+                try {
+                    entry.getValue().get(Math.max(0, deadlineNanos - System.nanoTime()), TimeUnit.NANOSECONDS);
+                    switch (action.kind()) {
+                        case STARTED -> started.add(action.sourceId());
+                        case STOPPED -> stopped.add(action.sourceId());
+                        case PATCHED -> patched.add(action.sourceId());
+                        case RESTARTED -> restarted.add(action.sourceId());
+                    }
+                } catch (final ExecutionException ex) {
+                    failed.put(action.sourceId(), ex.getCause() != null ? ex.getCause() : ex);
+                } catch (final TimeoutException ex) {
+                    // A hung lifecycle call blocked past the deadline; fence it so a late return can't
+                    // corrupt state: cancel a compound restart's not-yet-run start; tear down + unregister a
+                    // hung (re)start that reached start; supersede a hung patch so it won't commit its stale
+                    // value (all self-clean/re-sync on return). A start/patch that THREW already self-cleaned.
+                    failed.put(action.sourceId(), ex);
+                    action.cancelled().set(true);
+                    abandonTimedOutAction(action);
+                } catch (final InterruptedException ex) {
+                    Thread.currentThread().interrupt();
+                    failed.put(action.sourceId(), ex);
+                }
+            }
+        } finally {
+            // Abandon (interrupt) any hung action rather than awaiting it, so a stuck plugin never blocks
+            // the reconcile caller or its peers (a leaked virtual thread is bounded + isolated).
+            executor.shutdownNow();
+        }
+        return new ReconcileResult(started, stopped, patched, restarted, failed);
+    }
+
+    /** Fence a timed-out action's source so a late-returning plugin lifecycle call can't corrupt state. */
+    private void abandonTimedOutAction(final Action action) {
+        final SourceController controller = sources.get(action.sourceId());
+        if (controller == null) {
+            return;
+        }
+        switch (action.kind()) {
+            case STARTED, RESTARTED -> controller.abandon();  // hung (re)start: fence late activation
+            case PATCHED -> controller.abandonPatch();        // hung patch: fence a late stale commit
+            case STOPPED -> { }                               // a hung stop leaves nothing to fence
+        }
+    }
+
+    /** Test seam: shorten the per-source reconcile-action deadline so the hung-start fence is exercisable. */
+    void setReconcileActionTimeout(final Duration timeout) {
+        this.reconcileActionTimeout = Objects.requireNonNull(timeout, "timeout");
+    }
+
+    /** True if the two table lists are the same set (metadata table order is not semantic). */
+    private static boolean tablesEqual(final List<TableSpec> a, final List<TableSpec> b) {
+        return new HashSet<>(a).equals(new HashSet<>(b));
+    }
+
+    /** The union of keys whose values differ between two configs (added, removed, or changed). */
+    private static Set<String> changedConfigKeys(final Map<String, String> a, final Map<String, String> b) {
+        final Set<String> keys = new HashSet<>(a.keySet());
+        keys.addAll(b.keySet());
+        keys.removeIf(key -> Objects.equals(a.get(key), b.get(key)));
+        return keys;
     }
 
     @Override
@@ -288,6 +519,18 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         statusPublishers.computeIfAbsent(tableId, transport::recordPublisher).status(status);
     }
 
+    /** The kind of a reconcile action, for bucketing the {@link ReconcileResult}. */
+    private enum Kind { STARTED, STOPPED, PATCHED, RESTARTED }
+
+    /**
+     * One source's reconcile action: the work to run, the outcome bucket to record on success, and a
+     * cancellation flag the reconcile sets on timeout — a compound RESTARTED action checks it between its
+     * stop and start so a hung stop that finally returns cannot start stale metadata after the reconcile
+     * (and any newer one) has moved on.
+     */
+    private record Action(String sourceId, Kind kind, AtomicBoolean cancelled, Runnable op) {
+    }
+
     /**
      * Governs one source's lifecycle. A non-singleton source activates immediately; a singleton source
      * stands by until it wins the {@link SourceLease}, polled on a heartbeat (the demand-poll cadence,
@@ -298,6 +541,10 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      */
     private final class SourceController {
 
+        // Volatile so reconcile's patch-vs-restart diff reads the current desired def without the lock; the
+        // context config is updated in lockstep so a supervisor restart re-inits from the patched config.
+        private volatile SourceDefinition definition;
+        private final SimplePluginContext context;
         private final SourceSupervisor supervisor;
         private final SourceRuntime runtime;
         private final VirtualThreadScheduler scheduler;
@@ -307,11 +554,23 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         private ScheduledHandle leaseHeartbeat;
         private boolean activatedOnce;
         private volatile boolean active;
+        // Set when a reconcile abandons a hung (re)start of this source (its plugin lifecycle call blocked
+        // past the deadline). If that call later returns, activate() tears the source down instead of
+        // putting it into service for the abandoned generation. Volatile: written by the reconcile thread,
+        // read by the (eventually unblocked) start thread.
+        private volatile boolean abandoned;
+        // Generation guard for hot-patches: each patch takes an epoch; a timeout (or a later patch) bumps it,
+        // so a patch whose live reconfigure() blocked past the deadline finds itself superseded on return and
+        // does not commit its (now stale) value — it re-syncs the live instance to the committed config.
+        private final AtomicLong patchEpoch = new AtomicLong();
         private boolean closed;
 
-        private SourceController(final SourceSupervisor sourceSupervisor, final SourceRuntime sourceRuntime,
+        private SourceController(final SourceDefinition sourceDefinition, final SimplePluginContext pluginContext,
+                final SourceSupervisor sourceSupervisor, final SourceRuntime sourceRuntime,
                 final VirtualThreadScheduler sourceScheduler, final List<String> tables,
                 final SourceLease sourceLease) {
+            this.definition = sourceDefinition;
+            this.context = pluginContext;
             this.supervisor = sourceSupervisor;
             this.runtime = sourceRuntime;
             this.scheduler = sourceScheduler;
@@ -321,6 +580,67 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
 
         SourceRuntime runtime() {
             return runtime;
+        }
+
+        SourceDefinition definition() {
+            return definition;
+        }
+
+        /**
+         * Hot-patch config (O7), fenced by a per-patch {@code patchEpoch}. Updates the context first (so a
+         * supervisor restart racing the patch re-inits from the new config, not a stale one) but advances the
+         * stored definition only AFTER the live {@code reconfigure} succeeds AND while this patch is still the
+         * current epoch. A patch that THROWS, BLOCKS past the deadline (then gets {@link #abandonPatch}ed), or
+         * is otherwise superseded therefore never commits its value: the definition stays at the old config
+         * (so the reconcile records it failed and the next reconcile retries), and a superseded patch that
+         * finally returns re-syncs the live instance to the current committed config instead of applying its
+         * stale one. On a thrown failure while still current, the context is rolled back so the old config
+         * stays in force.
+         */
+        void reconfigure(final Map<String, String> newConfig) {
+            final SourceDefinition previous = this.definition;
+            final long myEpoch = patchEpoch.incrementAndGet();
+            // Context FIRST so a supervisor restart racing this patch re-inits from the new config, not a
+            // stale one. Advance the stored DEFINITION only on SUCCESS AND while still current: if this patch
+            // was superseded (a timeout {@link #abandonPatch}ed it while its live reconfigure() was blocked,
+            // and newer metadata has since won), it must NOT commit its now-stale value — instead it re-syncs
+            // the live instance + context back to the current committed config so the source converges to
+            // desired. On a thrown failure while still current, restore the context so the old config stays
+            // in force and the next reconcile retries (a hang can't signal here — the definition simply never
+            // advances, which is what makes the retry work).
+            context.updateConfig(newConfig);
+            try {
+                runtime.reconfigure(new MapConfig(newConfig));
+            } catch (final Throwable t) {
+                if (patchEpoch.get() == myEpoch) {
+                    context.updateConfig(previous.config());
+                } else {
+                    resyncToCommitted();
+                }
+                throw t;
+            }
+            if (patchEpoch.get() == myEpoch) {
+                this.definition = definition.withConfig(newConfig);
+            } else {
+                resyncToCommitted();
+            }
+        }
+
+        // Bring the live instance + context back to the last committed definition (used when a superseded,
+        // finally-returned patch must not leave its stale value applied). The runtime lock serializes this
+        // with any concurrent patch; a subsequent reconcile then patches on to the latest desired if needed.
+        private void resyncToCommitted() {
+            final Map<String, String> committed = definition.config();
+            context.updateConfig(committed);
+            runtime.reconfigure(new MapConfig(committed));
+        }
+
+        // Fence an in-flight hot-patch whose live reconfigure() blocked past the deadline: bump the epoch so
+        // it won't commit on return, and restore the context to the committed config for the limbo window
+        // (the definition never advanced, so a restart meanwhile re-inits from the last committed config).
+        void abandonPatch() {
+            patchEpoch.incrementAndGet();
+            context.updateConfig(definition.config());
         }
 
         /** Begin running: activate now (non-singleton) or start the lease heartbeat (singleton). */
@@ -350,11 +670,27 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
             }
         }
 
+        // Marks a hung start of this source as abandoned (see the field). Safe off-lock — a volatile write.
+        void abandon() {
+            this.abandoned = true;
+        }
+
         // Caller holds lock. Register providers, catch up to current demand, start the instance — once.
         private void activate(final DemandRouter router) {
             runtime.start();
             runtime.reconcileDemand(router::currentDemand);
-            supervisor.start();
+            // Fence the start inside the supervisor: if this source is abandoned while start() is blocked, the
+            // supervisor stops the instance WITHOUT entering service (no subscriptions, no LIVE publish), so
+            // an abandoned generation is never externally visible even briefly.
+            supervisor.start(() -> abandoned);
+            if (abandoned) {
+                // The reconcile timed out and abandoned this start while it was blocked; now that it has
+                // returned (fenced above — never in service), tear the source down and unregister so a later
+                // reconcile can start a fresh instance (self-heal). close() is reentrant + idempotent.
+                close();
+                sources.remove(definition.sourceId(), SourceController.this);
+                return;
+            }
             active = true;
             activatedOnce = true;
         }
@@ -399,9 +735,11 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
                 if (leaseHeartbeat != null) {
                     leaseHeartbeat.cancel();
                 }
-                // If we were the active member, mark the tables stale before releasing so the handoff is
-                // visible to UI servers (stale → a standby's takeover republishes live).
-                if (active) {
+                // Mark the tables stale before releasing IFF this controller actually served: it was the
+                // active member, OR its instance reached service (activePlugin present) — e.g. an abandoned
+                // start whose activation raced a LIVE publish just before this close. NOT merely abandoned: a
+                // singleton STANDBY that never served must not emit stale and clobber the active member's LIVE.
+                if (active || runtime.activePlugin().isPresent()) {
                     publishStale();
                 }
                 // Order matters: stop() deactivates the instance before the runtime deregisters providers;

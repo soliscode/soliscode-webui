@@ -19,7 +19,7 @@ import com.soliscode.webui.datasource.spi.Scheduler;
 public final class SimplePluginContext implements PluginContext {
 
     private final String sourceId;
-    private final Config config;
+    private volatile Config config;
     private final Logger logger;
     private final Scheduler scheduler;
     private final BiConsumer<String, NotificationSpec> raiser;
@@ -46,6 +46,15 @@ public final class SimplePluginContext implements PluginContext {
     @Override
     public Config config() {
         return config;
+    }
+
+    /**
+     * Replace the config this context reports (host use only, ADR-0021 / O7): after a source is hot-patched,
+     * a later supervisor restart re-inits the plugin from the current (patched) config, not the values it
+     * was first started with. Not called by plugins.
+     */
+    public void updateConfig(final Map<String, String> configValues) {
+        this.config = new MapConfig(Map.copyOf(Objects.requireNonNull(configValues, "configValues")));
     }
 
     @Override

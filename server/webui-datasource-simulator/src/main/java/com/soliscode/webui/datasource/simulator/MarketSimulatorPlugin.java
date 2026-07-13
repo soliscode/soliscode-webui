@@ -20,6 +20,7 @@ import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.CommandCallback;
 import com.soliscode.webui.datasource.spi.CommandRequest;
+import com.soliscode.webui.datasource.spi.Config;
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.FieldError;
 import com.soliscode.webui.datasource.spi.HealthStatus;
@@ -120,15 +121,17 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     private PluginContext ctx;
     private int instrumentCount;
     private int ticksPerSecond;
-    private int updatesPerTick;
+    // Volatile: the only hot-patchable key (O7) — the tick loop reads it each tick, so reconfigure() takes
+    // effect on the next tick without a restart or reschedule.
+    private volatile int updatesPerTick;
     private long seed;
     private int fillsPerOrder;
     private int fillDelayMs;
 
     @Override
     public PluginDescriptor descriptor() {
-        return new PluginDescriptor("soliscode.market-simulator",
-                Version.of(0, 1, 0), Version.of(0, 1, 0), Set.of(Capability.SUBSCRIBE, Capability.COMMAND));
+        return new PluginDescriptor("soliscode.market-simulator", Version.of(0, 1, 0), Version.of(0, 2, 0),
+                Set.of(Capability.SUBSCRIBE, Capability.COMMAND), Set.of("updatesPerTick"));
     }
 
     @Override
@@ -164,6 +167,19 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     @Override
     public HealthStatus health() {
         return health.get();
+    }
+
+    /**
+     * Hot-patch config live (O7): {@code updatesPerTick} is the only patchable key. The tick loop reads it
+     * (volatile) each tick, so a new value takes effect on the next tick with no restart or reschedule;
+     * it is clamped to {@code [1, instrumentCount]} exactly as at {@link #init}.
+     */
+    @Override
+    public void reconfigure(final Config newConfig) {
+        // Same default as init(): if the key is absent (patchable key removed), reset to the init default
+        // rather than freezing the current value — so a hot-patch and a restart converge to the same state.
+        this.updatesPerTick = Math.max(1,
+                Math.min(instrumentCount, newConfig.getInt("updatesPerTick", Math.min(instrumentCount, 50))));
     }
 
     /**

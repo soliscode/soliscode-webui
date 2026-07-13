@@ -4,7 +4,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
+import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.CopyOnWriteArrayList;
 
 import jakarta.annotation.PostConstruct;
 
@@ -15,6 +17,7 @@ import org.springframework.stereotype.Component;
 
 import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.metadata.MetadataChangeListener;
 import com.soliscode.webui.metadata.MetadataRepository;
 import com.soliscode.webui.protocol.v1.MetadataUpdate;
 import com.soliscode.webui.protocol.v1.MsgType;
@@ -38,13 +41,17 @@ public final class MetadataService {
     private final MetadataRepository repository = new MetadataRepository();
     private final String bundledPath;
     private volatile String activeAppId = "";
+    // Components notified on activation (e.g. the Plugin Host source reconciler, ADR-0021 / O7). A new
+    // subscriber is immediately reconciled against the active version, so registration order vs the initial
+    // publish doesn't matter.
+    private final List<MetadataChangeListener> listeners = new CopyOnWriteArrayList<>();
 
     MetadataService(@Value("${webui.metadata.bundled:" + DEFAULT_BUNDLED + "}") final String bundled) {
         this.bundledPath = bundled;
     }
 
     @PostConstruct
-    void publishBundled() {
+    synchronized void publishBundled() {
         final AppDefinition published = repository.publish(read(bundledPath));
         instance = this;
         this.activeAppId = published.appId();
@@ -56,6 +63,31 @@ public final class MetadataService {
     /** The active application's id (single-app monolith); the audience scope for notifications. */
     public String activeAppId() {
         return activeAppId;
+    }
+
+    /**
+     * Register a change listener notified on every activation, and immediately reconciled against the
+     * currently active version (if any) so it need not race the initial publish. Used to make metadata
+     * activation drive the Plugin Host's data sources (ADR-0021 / O7).
+     */
+    public synchronized void subscribe(final MetadataChangeListener listener) {
+        listeners.add(listener);
+        repository.active(activeAppId).ifPresent(active -> notify(listener, active));
+    }
+
+    private void notifyListeners(final AppDefinition definition) {
+        for (final MetadataChangeListener listener : listeners) {
+            notify(listener, definition);
+        }
+    }
+
+    private static void notify(final MetadataChangeListener listener, final AppDefinition definition) {
+        try {
+            listener.onActivated(definition);
+        } catch (final RuntimeException e) {
+            log.warn("metadata change listener failed for {} {}: {}",
+                    definition.appId(), definition.version(), e.getMessage());
+        }
     }
 
     /**
@@ -92,8 +124,13 @@ public final class MetadataService {
      * adopt it live (doc 05). The update carries the new version + etag; clients re-fetch via
      * METADATA_GET (publishing the same version twice is idempotent — versions are immutable).
      */
-    public AppDefinition publishAndNotify(final String json) {
+    public synchronized AppDefinition publishAndNotify(final String json) {
+        // synchronized (with subscribe/publishBundled) so concurrent republishes activate + notify listeners
+        // in a single serialized order — the host never reconciles to an older definition after a newer one.
         final AppDefinition published = repository.publish(json);
+        // Reconcile data sources BEFORE recompiling commands and telling clients, so a command routed after
+        // the update doesn't briefly target a not-yet-started source (O7).
+        notifyListeners(published);
         activateCommands(published);
         final SessionManager sessions = SessionManager.instance();
         if (sessions != null) {

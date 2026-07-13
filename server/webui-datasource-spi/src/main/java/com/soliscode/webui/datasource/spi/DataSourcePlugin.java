@@ -30,6 +30,18 @@ public interface DataSourcePlugin {
     HealthStatus health();
 
     /**
+     * Adopt a live config change without a restart (ADR-0021 / O7). The host calls this — while the plugin
+     * is running — only when a source's config changes and every changed key is in
+     * {@link PluginDescriptor#patchableConfigKeys()}; {@code newConfig} carries the full, current config
+     * (the same view {@link PluginContext#config()} would return on a restart). Apply the patchable values
+     * to internal state; must be non-blocking (like {@link #health()}). The default is a no-op, so a plugin
+     * that declares no patchable keys never sees this call.
+     */
+    default void reconfigure(final Config newConfig) {
+        // No-op: plugins declaring patchable keys override this to apply them live.
+    }
+
+    /**
      * Capability {@link Capability#SUBSCRIBE}: stream {@code table}'s records to {@code listener}
      * until the returned {@link Subscription} is closed.
      */
