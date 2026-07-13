@@ -360,7 +360,7 @@ describe('createSeriesKeyController', () => {
     expect(feed?.renderData()).toEqual([[1, 1, 1, 0, 2]]); // old quad frozen (all four unsubscribed)
   });
 
-  it('re-binds a non-key value to the next carrier when its representative row leaves', () => {
+  it('re-points a non-key value to the next carrier when its representative row leaves (issue #55)', () => {
     const store = new PanelStore(immediateRaf);
     const controller = createSeriesKeyController(store, lineConfig({ seriesKey: 'grp' }));
     // Two rows share grp 'X'; the first (ord1) is the representative the series binds to.
@@ -375,13 +375,94 @@ describe('createSeriesKeyController', () => {
     );
     expect(controller.reconcile().added.map((i) => i.id)).toEqual(['X']); // one series for value X
 
-    // Delete the representative ord1 (ord2 still carries X): the old feed is evicted and the value
-    // re-binds to ord2 in the same reconcile (same series id; append history resets — v1 limitation).
+    // Delete the representative ord1; ord2 still carries X. True group-by: the series SURVIVES, re-pointed
+    // to ord2 with NO evict/add churn (same series id — the ECharts series stays registered; only the
+    // append buffer restarts from the new representative). Under the prior evict-then-re-add, X churned
+    // and could lose its cap slot to a new value processed before ord2.
     store.applyDelta(delta({ deletes: [{ index: 0, key: 'ord1' }], totalRows: 1 }));
     const { added, evicted } = controller.reconcile();
+    expect(evicted).toEqual([]); // not dropped
+    expect(added).toEqual([]); // not re-added — same id, re-pointed in place
+    expect(controller.feeds.map((f) => f.id)).toEqual(['X']); // still one live series for X
+  });
+
+  it('drops a non-key value only when NO loaded row carries it (issue #55)', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, lineConfig({ seriesKey: 'grp' }));
+    store.applyDelta(
+      delta({
+        upserts: [
+          row(0, 'ord1', { grp: 'X', ts: 1, price: 1 }),
+          row(1, 'ord2', { grp: 'X', ts: 1, price: 2 }),
+        ],
+        totalRows: 2,
+      })
+    );
+    controller.reconcile();
+
+    // Delete BOTH carriers of X: now no loaded row has the value → the series is evicted.
+    store.applyDelta(
+      delta({
+        deletes: [
+          { index: 0, key: 'ord1' },
+          { index: 1, key: 'ord2' },
+        ],
+        totalRows: 0,
+      })
+    );
+    const { evicted } = controller.reconcile();
     expect(evicted).toEqual(['X']);
-    expect(added.map((i) => i.id)).toEqual(['X']);
-    expect(controller.feeds.map((f) => f.id)).toEqual(['X']);
+    expect(controller.feeds.map((f) => f.id)).toEqual([]);
+  });
+
+  it('re-points when the representative stays loaded but changes its value (issue #55)', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, lineConfig({ seriesKey: 'grp' }));
+    // ord1 is the representative of X; ord2 also carries X.
+    store.applyDelta(
+      delta({
+        upserts: [
+          row(0, 'ord1', { grp: 'X', ts: 1, price: 1 }),
+          row(1, 'ord2', { grp: 'X', ts: 1, price: 2 }),
+        ],
+        totalRows: 2,
+      })
+    );
+    expect(controller.reconcile().added.map((i) => i.id)).toEqual(['X']);
+
+    // ord1 (the rep) STAYS loaded but changes its group to Y; ord2 still carries X. X must re-point to
+    // ord2 (its true carrier) — not keep binding to ord1, which no longer carries X — and Y is a new value.
+    store.applyDelta(
+      delta({ patches: [row(0, 'ord1', { grp: 'Y', ts: 2, price: 5 })], totalRows: 2 })
+    );
+    const { added, evicted } = controller.reconcile();
+    expect(evicted).toEqual([]); // X survives (ord2 carries it)
+    expect(added.map((i) => i.id)).toEqual(['Y']); // ord1's new value is a new series
+    expect(controller.feeds.map((f) => f.id).sort()).toEqual(['X', 'Y']);
+
+    // Prove the binding: new distinct points for each carrier — X must track ord2, Y must track ord1.
+    store.applyDelta(
+      delta({
+        patches: [
+          row(0, 'ord1', { grp: 'Y', ts: 3, price: 99 }),
+          row(1, 'ord2', { grp: 'X', ts: 3, price: 20 }),
+        ],
+        totalRows: 2,
+      })
+    );
+    controller.reconcile();
+    expect(
+      controller.feeds
+        .find((f) => f.id === 'X')
+        ?.renderData()
+        .at(-1)
+    ).toEqual([3, 20]); // ord2
+    expect(
+      controller.feeds
+        .find((f) => f.id === 'Y')
+        ?.renderData()
+        .at(-1)
+    ).toEqual([3, 99]); // ord1
   });
 });
 
