@@ -54,4 +54,9 @@ public final class WorkspaceService {
     public boolean delete(final String subject, final String id) {
         return repository.delete(subject, id);
     }
+
+    /** Dev/test only: clear every subject's workspaces (the e2e harness resets shared state between tests). */
+    public void clearAll() {
+        repository.clearAll();
+    }
 }

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M6.21 (S2): full-text search (tables.md T9). The dev-harness `panel.prices` sets `search: true` with
 // `symbol` searchable, so the grid renders a search box that ORs `contains` across searchable columns

@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M3.13 acceptance: the app shell autosaves the workspace (the open panels + dock layout) and restores
 // it on reload — WS_PUT on layout change → WS_GET + LayoutController.restore on load. The restored

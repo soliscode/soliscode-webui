@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M6.21 (2d): pinned columns stay fixed during horizontal scroll. The dev-harness prices view pins
 // `symbol` left and gives every column a fixed width that overflows the panel, so the grid renders in

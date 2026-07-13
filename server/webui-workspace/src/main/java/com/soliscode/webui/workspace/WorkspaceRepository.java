@@ -78,6 +78,15 @@ public final class WorkspaceRepository {
         return owned != null && owned.remove(id) != null;
     }
 
+    /**
+     * Removes every subject's resources. NOT part of the owner-scoped API — there is no caller subject and
+     * it ignores ownership — so it is only for a dev/test reset (the harness clears the shared workspace
+     * between tests); production has no path to it.
+     */
+    public void clearAll() {
+        bySubject.clear();
+    }
+
     private static void requireNonBlank(final String value, final String field) {
         if (value == null || value.isBlank()) {
             throw new IllegalArgumentException(field + " must not be blank");

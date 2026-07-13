@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M6.21 (F5): user filters (tables.md T8). The dev-harness `panel.prices` enables `userFilter`, so the
 // grid renders a per-column filter row. Typing into a column's input builds a structured filter that the

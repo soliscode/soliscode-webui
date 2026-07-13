@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // #43 acceptance (ADR-0016): panels joined to the same link channel follow each other's selection.
 // Selecting a symbol in one prices panel broadcasts an fdc3.instrument context; another prices panel on

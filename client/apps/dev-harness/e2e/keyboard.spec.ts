@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M6.21 (T23): keyboard navigation + a single focused cell. Arrows move the active cell, aria-activedescendant
 // tracks it, and Home/End scroll the virtualizer (loading the target window). Exercised on the prices grid.
@@ -27,9 +27,13 @@ test('keyboard navigation moves the focused cell and scrolls the virtualizer to 
 
   // ArrowDown → next row; ArrowRight → next column (exactly one focused cell throughout).
   await grid.press('ArrowDown');
-  await expect(page.locator('.sc-row[data-key="SIM00001"] [data-col="symbol"].sc-focus')).toHaveCount(1);
+  await expect(
+    page.locator('.sc-row[data-key="SIM00001"] [data-col="symbol"].sc-focus')
+  ).toHaveCount(1);
   await grid.press('ArrowRight');
-  await expect(page.locator('.sc-row[data-key="SIM00001"] [data-col="price"].sc-focus')).toHaveCount(1);
+  await expect(
+    page.locator('.sc-row[data-key="SIM00001"] [data-col="price"].sc-focus')
+  ).toHaveCount(1);
   await expect(page.locator('.sc-cell.sc-focus')).toHaveCount(1);
 
   // End → jump to the last row, scrolling the virtualizer so the (previously unloaded) row loads + focuses.

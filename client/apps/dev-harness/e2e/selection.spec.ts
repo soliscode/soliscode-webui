@@ -1,4 +1,4 @@
-import { expect, test } from '@playwright/test';
+import { expect, test } from './fixtures';
 
 // M6.21 (T20): row selection — single click, Ctrl/Cmd-click toggle, Shift-click range, and Space (keyed
 // by rowKey). Exercised on the prices grid. Clipboard copy is covered by the grid unit tests.
@@ -18,7 +18,10 @@ test('selects rows via click, Ctrl/Cmd-click, Shift-click, and Space', async ({ 
   // Single click selects one row (+ aria-selected).
   await page.locator('.sc-row[data-key="SIM00000"] [data-col="symbol"]').click();
   await expect(page.locator('.sc-row.sc-selected')).toHaveCount(1);
-  await expect(page.locator('.sc-row[data-key="SIM00000"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.sc-row[data-key="SIM00000"]')).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
 
   // Ctrl/Cmd-click adds a second, discontiguous row (sets the anchor to it).
   await page
@@ -27,12 +30,20 @@ test('selects rows via click, Ctrl/Cmd-click, Shift-click, and Space', async ({ 
   await expect(page.locator('.sc-row.sc-selected')).toHaveCount(2);
 
   // Shift-click selects the inclusive range from the anchor (SIM00002) to SIM00004 → 3 rows (replaces).
-  await page.locator('.sc-row[data-key="SIM00004"] [data-col="symbol"]').click({ modifiers: ['Shift'] });
+  await page
+    .locator('.sc-row[data-key="SIM00004"] [data-col="symbol"]')
+    .click({ modifiers: ['Shift'] });
   await expect(page.locator('.sc-row.sc-selected')).toHaveCount(3);
-  await expect(page.locator('.sc-row[data-key="SIM00003"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.sc-row[data-key="SIM00003"]')).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
 
   // Space on the focused row (SIM00004, set by the last click) replaces the selection with that row.
   await page.locator('.sc-grid').press('Space');
   await expect(page.locator('.sc-row.sc-selected')).toHaveCount(1);
-  await expect(page.locator('.sc-row[data-key="SIM00004"]')).toHaveAttribute('aria-selected', 'true');
+  await expect(page.locator('.sc-row[data-key="SIM00004"]')).toHaveAttribute(
+    'aria-selected',
+    'true'
+  );
 });

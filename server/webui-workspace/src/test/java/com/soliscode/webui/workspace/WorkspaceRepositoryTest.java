@@ -68,6 +68,18 @@ class WorkspaceRepositoryTest {
     }
 
     @Test
+    void clearAllRemovesEverySubjectsResources() {
+        repository.put("user-1", "ws-1", "A", "{}");
+        repository.put("user-2", "ws-2", "B", "{}");
+
+        repository.clearAll();
+
+        assertTrue(repository.list("user-1").isEmpty());
+        assertTrue(repository.list("user-2").isEmpty());
+        assertTrue(repository.get("user-1", "ws-1").isEmpty());
+    }
+
+    @Test
     void defaultConstructorStampsWallClockTime() {
         final long before = System.currentTimeMillis();
         final Workspace stored =
