@@ -45,7 +45,7 @@ import { createPortal } from 'react-dom';
 
 import { deriveAntdTheme } from './antd-theme.js';
 import { mountChartView } from './chart-view.js';
-import { MenuBar, PanelCatalog } from './chrome.js';
+import { MenuBar, PanelCatalog, type ResolveBuiltin } from './chrome.js';
 import { mountFormView } from './form-view.js';
 import {
   interpret,
@@ -973,6 +973,22 @@ export function AppShell({
     [model]
   );
 
+  // Metadata `type: 'builtin'` menu actions the shell supports (issue #50). `notifications` opens the
+  // builtin notification panel (the intended affordance vs the catalog/overflow toast). `settings` is
+  // reserved (#23), so it — and any unknown action — resolves to undefined and the MenuBar skips it.
+  const resolveBuiltin = useCallback<ResolveBuiltin>(
+    (action) =>
+      action === 'notifications'
+        ? {
+            label: NOTIFICATIONS_PANEL.title,
+            onSelect: () => {
+              openView(NOTIFICATIONS_PANEL_ID);
+            },
+          }
+        : undefined,
+    [openView]
+  );
+
   // Live metadata adoption (doc 05): re-fetch + re-interpret on a METADATA_UPDATE push, and on
   // reconnect (the push is best-effort and a detached client may have missed one — server contract).
   // getMetadata is sent with no etag so the server returns the new definition, never not_modified.
@@ -1103,7 +1119,12 @@ export function AppShell({
     <ConfigProvider theme={antdTheme}>
       <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
         <div className="sc-app-topbar" style={TOPBAR_STYLE}>
-          <MenuBar menus={model.menus} panelTitle={panelTitle} onOpenPanel={openView} />
+          <MenuBar
+            menus={model.menus}
+            panelTitle={panelTitle}
+            onOpenPanel={openView}
+            resolveBuiltin={resolveBuiltin}
+          />
           <ThemeSwitcher
             engine={engine}
             onSelect={(axis, value) => {

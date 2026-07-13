@@ -12,10 +12,21 @@ interface ChromeProps {
   onOpenPanel: (panelId: string) => void;
 }
 
+/**
+ * Resolves a metadata `type: 'builtin'` menu action (e.g. `notifications`, `settings`) to a display label
+ * + click handler — the shell owns which builtins are supported. Returns undefined for an action the shell
+ * doesn't (yet) handle, so that item is simply not rendered (issue #50; `settings` reserved for #23).
+ */
+export type ResolveBuiltin = (
+  action: string
+) => { label: string; onSelect: () => void } | undefined;
+
 export interface MenuBarProps extends ChromeProps {
   menus: MenuModel[];
   /** Resolves a panel id to its display title (menu items reference a panel, not a label). */
   panelTitle: (panelId: string) => string;
+  /** Resolves a `builtin` menu action to a label + handler; unresolved actions are skipped. */
+  resolveBuiltin?: ResolveBuiltin;
 }
 
 const MENU_BAR_STYLE = {
@@ -40,7 +51,12 @@ const CHROME_BUTTON_STYLE = {
   cursor: 'pointer',
 } as const;
 
-export function MenuBar({ menus, panelTitle, onOpenPanel }: MenuBarProps): ReactElement {
+export function MenuBar({
+  menus,
+  panelTitle,
+  onOpenPanel,
+  resolveBuiltin,
+}: MenuBarProps): ReactElement {
   return (
     <nav className="sc-menubar" aria-label="Application menu" style={MENU_BAR_STYLE}>
       {menus.map((menu) => (
@@ -53,13 +69,15 @@ export function MenuBar({ menus, panelTitle, onOpenPanel }: MenuBarProps): React
           <span className="sc-menu-title" style={{ fontWeight: 600 }}>
             {menu.title}
           </span>
-          {menu.items
-            .filter((item) => item.type === 'open-panel' && item.panel !== undefined)
-            .map((item) => {
-              const panelId = item.panel as string;
+          {menu.items.map((item, index) => {
+            // The index disambiguates the key: metadata isn't rejected for repeating a panel/action in one
+            // menu, so keying by panel/action alone could collide (Codex review).
+            // An `open-panel` item opens its referenced panel, labelled by that panel's title.
+            if (item.type === 'open-panel' && item.panel !== undefined) {
+              const panelId = item.panel;
               return (
                 <button
-                  key={panelId}
+                  key={`open-panel.${panelId}.${String(index)}`}
                   type="button"
                   className="sc-menu-item"
                   data-panel={panelId}
@@ -71,7 +89,29 @@ export function MenuBar({ menus, panelTitle, onOpenPanel }: MenuBarProps): React
                   {panelTitle(panelId)}
                 </button>
               );
-            })}
+            }
+            // A `builtin` item invokes a shell action (e.g. a notifications bell). The shell resolves the
+            // supported ones to a label + handler; an unresolved action is skipped (e.g. settings, #23).
+            if (item.type === 'builtin' && item.action !== undefined) {
+              const builtin = resolveBuiltin?.(item.action);
+              if (!builtin) {
+                return null;
+              }
+              return (
+                <button
+                  key={`builtin.${item.action}.${String(index)}`}
+                  type="button"
+                  className="sc-menu-item"
+                  data-builtin={item.action}
+                  style={CHROME_BUTTON_STYLE}
+                  onClick={builtin.onSelect}
+                >
+                  {builtin.label}
+                </button>
+              );
+            }
+            return null; // unknown item type / missing target — render nothing
+          })}
         </div>
       ))}
     </nav>
