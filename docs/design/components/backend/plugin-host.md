@@ -21,6 +21,7 @@ public interface PluginHost {
   void loadPlugins(Path pluginDir);                       // discovery, no instantiation
   SourceHandle startSource(DataSourceDef def);            // metadata-driven instantiation
   void stopSource(String sourceId);
+  ReconcileResult reconcile(Collection<SourceDefinition> desired);  // O7: add / hot-patch / restart / remove
   Collection<SourceStatus> status();                      // for /health/ready and metrics
 }
 
@@ -50,6 +51,18 @@ instance (one plugin class → many sources, one instance per source), build its
 `init → start`. Table definitions whose `source` matches are registered as the source's
 `TableSpec`s; subscriptions toward the plugin are opened lazily on bus demand (`demand()`),
 not at start.
+
+**Runtime reconciliation (O7, ADR-0021).** On metadata activation the host is driven by
+`reconcile(desired)` (a `MetadataChangeListener` parses the active definition's group `dataSources[]`
+into `SourceDefinition`s and calls it): it diffs the desired set against the running sources and, per
+source, **starts** an added source, **drains + stops** a removed one, **hot-patches** a source whose
+change touches only `patchableConfigKeys` (`reconfigure()` on the live instance; the context config is
+updated so a later restart re-inits from it), or **restarts** just that one source for any other change
+(plugin/tables/throttle/singleton, or a non-patchable config key). Each source's action runs on its own
+virtual thread and is time-bounded, so a failing or hung plugin is contained to its own source — peers
+and the host are undisturbed (`ReconcileResult` reports per-source started/stopped/patched/restarted and
+any contained failures). Reconciles serialize so two rapid activations can't race a source's stop→start
+(e.g. re-acquiring a singleton lease). A rolling restart remains the always-available fallback (O1).
 
 **Supervision.** A supervisor per source runs the state machine above: health is polled
 (default 10 s) via `health()`; `DEGRADED`/`DOWN` and escaped exceptions feed a restart policy —

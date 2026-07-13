@@ -20,9 +20,7 @@ import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
-import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.plugin.host.DefaultPluginHost;
-import com.soliscode.webui.plugin.host.SourceDefinition;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
@@ -116,10 +114,15 @@ public final class MarketDataBackend {
     private RecordSubscription recordSubscription;
     private RecordSubscription blotterSubscription;
     private final CommandAudit commandAudit;
+    // Injected so Spring initializes it (publishes the bundled metadata) BEFORE this bean starts — the
+    // source reconciler subscribed in start() then reconciles the active definition immediately.
+    private final MetadataService metadataService;
 
-    public MarketDataBackend(final NotificationGateway notificationGateway, final CommandAudit audit) {
+    public MarketDataBackend(final NotificationGateway notificationGateway, final CommandAudit audit,
+            final MetadataService metadata) {
         this.notifications = notificationGateway;
         this.commandAudit = audit;
+        this.metadataService = metadata;
     }
 
     @PostConstruct
@@ -143,13 +146,13 @@ public final class MarketDataBackend {
                 List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
         // Plugin intake: plugin-raised notifications (rate-capped by the host) fan out to entitled sessions.
         host.setNotificationSink(notifications::raiseFromSource);
-        // 10k instruments at ~5k updates/sec (50 ticks × 100) — the grid v1 load target (doc 14). The
-        // simulator also serves the command-fed blotter; fills stream at fillDelayMs spacing per order.
-        host.startSource(new SourceDefinition(SOURCE_ID, descriptor.pluginId(),
-                Map.of("instrumentCount", "10000", "ticksPerSecond", "50", "updatesPerTick", "100",
-                        "fillsPerOrder", "3", "fillDelayMs", "250"),
-                List.of(TableSpec.of(TABLE_REF, List.of("symbol")),
-                        TableSpec.of(BLOTTER_TABLE_REF, List.of(MarketSimulatorPlugin.COL_ID)))));
+        // Drive the source(s) from metadata (O7, ADR-0021): the reconciler reads the active definition's
+        // dataSources for this group and starts `prices-sim` (its config + the prices/blotter tables), and
+        // adopts an add / hot-patch / remove on republish. subscribe() reconciles the active version
+        // synchronously, so the source starts here — demand is already declared above, so the host opens the
+        // simulator subscriptions at start (catch-up) exactly as before. (10k instruments at ~5k updates/sec
+        // — the grid v1 load target, doc 14 — now come from the metadata dataSource config.)
+        metadataService.subscribe(new MetadataSourceReconciler(host, "monolith"));
 
         // Command path: the router (UI-server side) + the plugin-host command bridge (adapter side) over the
         // same in-proc bus. The catalog is compiled from the active metadata (the bundled dev-harness defines
