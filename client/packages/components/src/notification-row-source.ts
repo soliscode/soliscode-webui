@@ -1,7 +1,11 @@
 import type { PanelRow } from '@soliscode/connection';
 
 import type { GridRowSource } from './grid.js';
-import type { Notification, NotificationCenter, NotificationSeverity } from './notification-center.js';
+import type {
+  Notification,
+  NotificationCenter,
+  NotificationSeverity,
+} from './notification-center.js';
 
 /**
  * A {@link GridRowSource} over the {@link NotificationCenter} (notification-center.md): the bounded

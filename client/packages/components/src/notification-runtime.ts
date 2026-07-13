@@ -36,7 +36,9 @@ export interface NotificationRuntime {
  * ingested into the store (which the toast presenter and panel observe) and routed to the sound engine
  * by event class. One per window; {@link NotificationRuntime.dispose} unsubscribes everything.
  */
-export function createNotificationRuntime(options: NotificationRuntimeOptions): NotificationRuntime {
+export function createNotificationRuntime(
+  options: NotificationRuntimeOptions
+): NotificationRuntime {
   const center = createNotificationCenter();
   const sound = createSoundEngine({
     player: options.player,

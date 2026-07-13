@@ -53,11 +53,19 @@ describe('CommandTracker', () => {
 
   it('submits with the command timeout and moves sent → acked → result', async () => {
     const connection = new FakeConnection();
-    const handle = tracker(connection).submit('cmd.ping', { qty: { t: 'int64', v: 5n } }, { timeoutMs: 2000 });
+    const handle = tracker(connection).submit(
+      'cmd.ping',
+      { qty: { t: 'int64', v: 5n } },
+      { timeoutMs: 2000 }
+    );
     const seen: CommandState[] = [];
     handle.onChange((s) => seen.push(s));
 
-    expect(connection.submitted[0]).toMatchObject({ correlation: 1, commandId: 'cmd.ping', timeoutMs: 2000 });
+    expect(connection.submitted[0]).toMatchObject({
+      correlation: 1,
+      commandId: 'cmd.ping',
+      timeoutMs: 2000,
+    });
     expect(handle.state().phase).toBe('sent');
 
     connection.emit({ kind: 'commandAck', correlation: 1, serverTsMicros: 99n });
@@ -128,7 +136,13 @@ describe('CommandTracker', () => {
     const connection = new FakeConnection();
     const handle = tracker(connection).submit('cmd.ping', {}, { timeoutMs: 2000 });
     connection.emit({ kind: 'commandResult', correlation: 1, payload: {} });
-    connection.emit({ kind: 'commandReject', correlation: 1, code: 'X', message: 'late', fieldErrors: [] });
+    connection.emit({
+      kind: 'commandReject',
+      correlation: 1,
+      code: 'X',
+      message: 'late',
+      fieldErrors: [],
+    });
     expect(handle.state().phase).toBe('result'); // the late reject is dropped
     connection.emit({ kind: 'commandResult', correlation: 999, payload: {} }); // unknown ⇒ no throw
   });

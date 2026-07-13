@@ -29,7 +29,13 @@ function makeRows(count: number, generation = 0): DecodedRow[] {
 }
 
 function patchDelta(count: number, generation: number): DecodedDelta {
-  return { upserts: [], patches: makeRows(count, generation), deletes: [], moves: [], totalRows: count };
+  return {
+    upserts: [],
+    patches: makeRows(count, generation),
+    deletes: [],
+    moves: [],
+    totalRows: count,
+  };
 }
 
 // A synchronous rAF so applyDelta() applies + flushes in-line — we measure the apply, not scheduling.

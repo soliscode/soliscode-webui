@@ -61,7 +61,9 @@ const SEVERITIES: NotificationSeverity[] = ['info', 'success', 'warning', 'error
  * session-local ack state — React-free so it can be shared across the worker bridge and any UI. Inputs
  * are server {@link ingest} and client {@link raise}; consumers subscribe via {@link onChange}.
  */
-export function createNotificationCenter(options: NotificationCenterOptions = {}): NotificationCenter {
+export function createNotificationCenter(
+  options: NotificationCenterOptions = {}
+): NotificationCenter {
   const requested = options.capacity ?? 500;
   // Guard the bounded-memory invariant: NaN/Infinity/<1 would disable eviction.
   const capacity = Number.isFinite(requested) && requested >= 1 ? Math.floor(requested) : 500;

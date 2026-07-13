@@ -37,7 +37,11 @@ export interface CommandFormProps {
 
 /** Convert an AntD form value to the value the field contract validates/serializes. */
 function toContractValue(type: ParamDeclaration['type'], value: unknown): unknown {
-  if (type === 'timestamp' && value != null && typeof (value as { valueOf?: unknown }).valueOf === 'function') {
+  if (
+    type === 'timestamp' &&
+    value != null &&
+    typeof (value as { valueOf?: unknown }).valueOf === 'function'
+  ) {
     return (value as { valueOf(): number }).valueOf(); // dayjs/Date → epoch millis
   }
   return value;
@@ -81,7 +85,10 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
   const [form] = Form.useForm();
   const [state, setState] = useState<CommandState | undefined>(undefined);
 
-  const fields = useMemo<Map<string, FieldContract>>(() => compileFields(command.params), [command.params]);
+  const fields = useMemo<Map<string, FieldContract>>(
+    () => compileFields(command.params),
+    [command.params]
+  );
 
   // The current command's onChange disposer + a synchronous guard against a double-submit before state
   // updates. The disposer is cleared on unmount and replaced on each submit (no stale setState / leak).
@@ -107,7 +114,11 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
 
   const rejectAlert =
     state?.phase === 'reject'
-      ? alertFor('error', state.message, state.fieldErrors.filter((e) => !fields.has(e.field)))
+      ? alertFor(
+          'error',
+          state.message,
+          state.fieldErrors.filter((e) => !fields.has(e.field))
+        )
       : undefined;
   const timeoutAlert =
     state?.phase === 'timeout'
@@ -138,7 +149,8 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
     const handle = tracker.submit(command.id, params, { timeoutMs: command.timeoutMs });
     unsubscribe.current = handle.onChange((next) => {
       setState(next);
-      const terminal = next.phase === 'result' || next.phase === 'reject' || next.phase === 'timeout';
+      const terminal =
+        next.phase === 'result' || next.phase === 'reject' || next.phase === 'timeout';
       if (terminal) {
         submitting.current = false; // re-armed for a deliberate resubmit
       }
@@ -175,7 +187,9 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
           rules={[
             {
               validator: (_rule, value: unknown) => {
-                const error = fields.get(declaration.id)?.validate(toContractValue(declaration.type, value));
+                const error = fields
+                  .get(declaration.id)
+                  ?.validate(toContractValue(declaration.type, value));
                 return error ? Promise.reject(new Error(error)) : Promise.resolve();
               },
             },
@@ -185,7 +199,9 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
         </Form.Item>
       ))}
 
-      {state?.phase === 'acked' ? <Alert type="info" title="Accepted — processing…" showIcon /> : null}
+      {state?.phase === 'acked' ? (
+        <Alert type="info" title="Accepted — processing…" showIcon />
+      ) : null}
       {rejectAlert}
       {timeoutAlert}
       {state?.phase === 'result' ? <Alert type="success" title="Done." showIcon /> : null}
@@ -196,11 +212,17 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
           const current = form.getFieldsValue() as Record<string, unknown>;
           const invalid = command.params.some(
             (declaration) =>
-              fields.get(declaration.id)?.validate(toContractValue(declaration.type, current[declaration.id])) !==
-              undefined
+              fields
+                .get(declaration.id)
+                ?.validate(toContractValue(declaration.type, current[declaration.id])) !== undefined
           );
           return (
-            <Button type="primary" htmlType="submit" loading={inFlight} disabled={inFlight || invalid}>
+            <Button
+              type="primary"
+              htmlType="submit"
+              loading={inFlight}
+              disabled={inFlight || invalid}
+            >
               {command.title ?? 'Submit'}
             </Button>
           );

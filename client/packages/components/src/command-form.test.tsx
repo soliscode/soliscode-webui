@@ -1,4 +1,9 @@
-import type { CommandHandle, CommandState, CommandTracker, CommandValue } from '@soliscode/connection';
+import type {
+  CommandHandle,
+  CommandState,
+  CommandTracker,
+  CommandValue,
+} from '@soliscode/connection';
 import { fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 

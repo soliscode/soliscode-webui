@@ -6,7 +6,15 @@ import { createNotificationCenter, type Notification } from './notification-cent
 import { NotificationPanel } from './notification-panel.js';
 
 function server(id: string, severity: NotificationSeverity): Notification {
-  return { id, severity, title: `T-${id}`, eventClass: 'evt', ts: 0, actions: [], origin: 'server' };
+  return {
+    id,
+    severity,
+    title: `T-${id}`,
+    eventClass: 'evt',
+    ts: 0,
+    actions: [],
+    origin: 'server',
+  };
 }
 
 describe('NotificationPanel', () => {

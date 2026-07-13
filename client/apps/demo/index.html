@@ -10,7 +10,9 @@
       }
       body {
         margin: 0;
-        font: 15px/1.6 system-ui, sans-serif;
+        font:
+          15px/1.6 system-ui,
+          sans-serif;
         color: #1f2937;
         background: #f7f8fa;
       }
@@ -89,8 +91,8 @@
       <a class="launch" href="shell.html">Launch the demo →</a>
       <p class="hint">
         Opens with the Prices grid, the Hierarchy tree, and the Order form already laid out. Use the
-        <strong>Market</strong> menu to open more (incl. the Watchlist), and right-click a grid header
-        for the column chooser (show/hide + pin).
+        <strong>Market</strong> menu to open more (incl. the Watchlist), and right-click a grid
+        header for the column chooser (show/hide + pin).
       </p>
 
       <div class="grid">
@@ -104,29 +106,29 @@
         <div class="card">
           <h3>Sort, filter &amp; search</h3>
           <p>
-            Server-side sort and per-column filters, full-text search across searchable columns, plus a
-            client-only quick-search (<code>Ctrl/Cmd+F</code>) within loaded rows.
+            Server-side sort and per-column filters, full-text search across searchable columns,
+            plus a client-only quick-search (<code>Ctrl/Cmd+F</code>) within loaded rows.
           </p>
         </div>
         <div class="card">
           <h3>Columns</h3>
           <p>
-            Reorder, resize, show/hide, header groups, and pin left/right — all from the header column
-            chooser, persisted per panel in your workspace.
+            Reorder, resize, show/hide, header groups, and pin left/right — all from the header
+            column chooser, persisted per panel in your workspace.
           </p>
         </div>
         <div class="card">
           <h3>Selection &amp; keyboard</h3>
           <p>
-            Arrow / Page / Home-End navigation with a focused cell, multi-row selection (click, Ctrl,
-            Shift), and <code>Ctrl/Cmd+C</code> to copy as TSV.
+            Arrow / Page / Home-End navigation with a focused cell, multi-row selection (click,
+            Ctrl, Shift), and <code>Ctrl/Cmd+C</code> to copy as TSV.
           </p>
         </div>
         <div class="card">
           <h3>Hierarchy</h3>
           <p>
-            A server-flattened tree with expand/collapse — the client holds no tree state; expansion is
-            a <code>SUBSCRIBE_UPDATE</code> round-trip.
+            A server-flattened tree with expand/collapse — the client holds no tree state; expansion
+            is a <code>SUBSCRIBE_UPDATE</code> round-trip.
           </p>
         </div>
         <div class="card">
@@ -139,15 +141,15 @@
         <div class="card">
           <h3>Workspaces</h3>
           <p>
-            Your layout, column state, sort, filters, and expansion persist automatically and restore
-            on reload.
+            Your layout, column state, sort, filters, and expansion persist automatically and
+            restore on reload.
           </p>
         </div>
         <div class="card">
           <h3>Resilience</h3>
           <p>
-            One SharedWorker WebSocket across tabs, with kill-and-resume reconnect that replays missed
-            frames (or re-snapshots on a gap).
+            One SharedWorker WebSocket across tabs, with kill-and-resume reconnect that replays
+            missed frames (or re-snapshots on a gap).
           </p>
         </div>
       </div>

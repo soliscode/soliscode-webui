@@ -4,7 +4,11 @@ import { describe, expect, it } from 'vitest';
 import { createNotificationRuntime, type NotificationSource } from './notification-runtime.js';
 import type { ToastNotifier, ToastView } from './toast-presenter.js';
 
-function fakeSource(): { source: NotificationSource; emit: (n: NotificationMessage) => void; subscribers: number } {
+function fakeSource(): {
+  source: NotificationSource;
+  emit: (n: NotificationMessage) => void;
+  subscribers: number;
+} {
   const listeners = new Set<(n: NotificationMessage) => void>();
   return {
     source: {
@@ -27,7 +31,11 @@ function fakeSource(): { source: NotificationSource; emit: (n: NotificationMessa
 function fakeNotifier(): { notifier: ToastNotifier; shown: ToastView[] } {
   const shown: ToastView[] = [];
   return {
-    notifier: { show: (v) => shown.push(v), showOverflow: () => undefined, dismissOverflow: () => undefined },
+    notifier: {
+      show: (v) => shown.push(v),
+      showOverflow: () => undefined,
+      dismissOverflow: () => undefined,
+    },
     shown,
   };
 }
@@ -46,7 +54,11 @@ function message(overrides: Partial<NotificationMessage> = {}): NotificationMess
   };
 }
 
-function fakePlayer(): { player: { play: (r: string) => void; dispose: () => void }; played: string[]; disposed: () => number } {
+function fakePlayer(): {
+  player: { play: (r: string) => void; dispose: () => void };
+  played: string[];
+  disposed: () => number;
+} {
   const played: string[] = [];
   let disposeCount = 0;
   return {
@@ -78,7 +90,11 @@ describe('notification runtime', () => {
     src.emit(message());
 
     expect(runtime.center.list().map((n) => n.id)).toEqual(['n-1']);
-    expect(runtime.center.list()[0]).toMatchObject({ origin: 'server', severity: 'warning', body: undefined });
+    expect(runtime.center.list()[0]).toMatchObject({
+      origin: 'server',
+      severity: 'warning',
+      body: undefined,
+    });
     expect(notifier.shown.map((v) => v.title)).toEqual(['Order filled']);
     expect(player.played).toEqual(['fill.mp3']);
   });

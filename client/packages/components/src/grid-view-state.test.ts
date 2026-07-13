@@ -63,7 +63,12 @@ describe('moveColumn', () => {
 
   it('carries hidden columns along untouched (they stay in the logical order)', () => {
     // b is hidden but still in the logical order; moving a after c leaves b in place.
-    expect(moveColumn({ hidden: ['b'] }, order, 'a', 'c', 'after').columnOrder).toEqual(['b', 'c', 'a', 'd']);
+    expect(moveColumn({ hidden: ['b'] }, order, 'a', 'c', 'after').columnOrder).toEqual([
+      'b',
+      'c',
+      'a',
+      'd',
+    ]);
   });
 
   it('is a no-op for an absent or equal id (state unchanged)', () => {
@@ -88,7 +93,11 @@ describe('resizeColumn', () => {
   });
 
   it('preserves other column widths and the rest of the state', () => {
-    const next = resizeColumn({ columnWidths: { a: 80 }, sort: [{ column: 'a', dir: 'asc' }] }, 'b', 60);
+    const next = resizeColumn(
+      { columnWidths: { a: 80 }, sort: [{ column: 'a', dir: 'asc' }] },
+      'b',
+      60
+    );
     expect(next.columnWidths).toEqual({ a: 80, b: 60 });
     expect(next.sort).toEqual([{ column: 'a', dir: 'asc' }]);
   });
@@ -125,7 +134,9 @@ describe('parseGridViewState', () => {
   });
 
   it('omits empty column-layout fields (columnOrder/columnWidths/hidden/pinned) entirely', () => {
-    expect(parseGridViewState({ columnOrder: [], columnWidths: {}, hidden: [], pinned: {} })).toEqual({});
+    expect(
+      parseGridViewState({ columnOrder: [], columnWidths: {}, hidden: [], pinned: {} })
+    ).toEqual({});
   });
 
   it('preserves an explicit empty sort (user cleared it) as distinct from an absent sort', () => {
@@ -143,7 +154,9 @@ describe('parseGridViewState', () => {
     expect(
       parseGridViewState({ filter: { clauses: [{ column: 'price', op: 'gte', values: ['100'] }] } })
     ).toEqual({ filter: { clauses: [{ column: 'price', op: 'gte', values: ['100'] }] } });
-    expect(parseGridViewState({ filter: { clauses: [{ column: 'a', op: 'nope', values: ['x'] }] } })).toEqual({});
+    expect(
+      parseGridViewState({ filter: { clauses: [{ column: 'a', op: 'nope', values: ['x'] }] } })
+    ).toEqual({});
     expect(parseGridViewState({ filter: 'garbage' })).toEqual({});
     expect(parseGridViewState({})).toEqual({});
   });

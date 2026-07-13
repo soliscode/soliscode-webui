@@ -40,7 +40,9 @@ export function createSoundEngine(options: SoundEngineOptions): SoundEngine {
   // performance.now() is monotonic — unlike Date.now(), a wall-clock rollback can't suppress sounds.
   const now = options.now ?? (() => performance.now());
   const throttleMs =
-    options.throttleMs !== undefined && Number.isFinite(options.throttleMs) && options.throttleMs >= 0
+    options.throttleMs !== undefined &&
+    Number.isFinite(options.throttleMs) &&
+    options.throttleMs >= 0
       ? options.throttleMs
       : 1000;
   const lastPlayed = new Map<string, number>();

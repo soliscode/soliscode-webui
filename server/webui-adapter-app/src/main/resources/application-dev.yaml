@@ -8,9 +8,9 @@ webui:
       - id: prices-sim
         plugin-id: soliscode.market-simulator
         config:
-          instrumentCount: "10000"
-          ticksPerSecond: "50"
-          updatesPerTick: "100"
+          instrumentCount: '10000'
+          ticksPerSecond: '50'
+          updatesPerTick: '100'
         tables:
           - id: prices
             key-columns:

@@ -37,11 +37,7 @@
   "timezone": "",
   "title": "SolisCode SWP — Client Fleet",
   "uid": "swp-client-fleet",
-  "tags": [
-    "soliscode",
-    "swp",
-    "client"
-  ],
+  "tags": ["soliscode", "swp", "client"],
   "templating": {
     "list": [
       {
@@ -105,10 +101,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "bottom",
-          "calcs": [
-            "last",
-            "max"
-          ]
+          "calcs": ["last", "max"]
         },
         "tooltip": {
           "mode": "multi"
@@ -159,10 +152,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "bottom",
-          "calcs": [
-            "last",
-            "max"
-          ]
+          "calcs": ["last", "max"]
         },
         "tooltip": {
           "mode": "multi"
@@ -213,10 +203,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "bottom",
-          "calcs": [
-            "last",
-            "max"
-          ]
+          "calcs": ["last", "max"]
         },
         "tooltip": {
           "mode": "multi"
@@ -278,10 +265,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "bottom",
-          "calcs": [
-            "last",
-            "max"
-          ]
+          "calcs": ["last", "max"]
         },
         "tooltip": {
           "mode": "multi"
@@ -332,10 +316,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "bottom",
-          "calcs": [
-            "last",
-            "max"
-          ]
+          "calcs": ["last", "max"]
         },
         "tooltip": {
           "mode": "multi"
@@ -386,10 +367,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "bottom",
-          "calcs": [
-            "last",
-            "max"
-          ]
+          "calcs": ["last", "max"]
         },
         "tooltip": {
           "mode": "multi"
@@ -440,10 +418,7 @@
         "legend": {
           "displayMode": "table",
           "placement": "bottom",
-          "calcs": [
-            "last",
-            "max"
-          ]
+          "calcs": ["last", "max"]
         },
         "tooltip": {
           "mode": "multi"

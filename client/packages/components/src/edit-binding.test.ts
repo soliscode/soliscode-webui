@@ -15,7 +15,13 @@ const command: CommandDefinition = {
 };
 
 function binding(over: Partial<EditBinding> = {}): EditBinding {
-  return { column: 'qty', command: 'cmd.amend', valueParam: 'newQty', params: { orderId: 'id' }, ...over };
+  return {
+    column: 'qty',
+    command: 'cmd.amend',
+    valueParam: 'newQty',
+    params: { orderId: 'id' },
+    ...over,
+  };
 }
 
 describe('preflightEditBinding', () => {
@@ -32,7 +38,9 @@ describe('preflightEditBinding', () => {
   });
 
   it('rejects a mapped param that is not a command param', () => {
-    expect(preflightEditBinding(binding({ params: { bogus: 'id' } }), command).editable).toBe(false);
+    expect(preflightEditBinding(binding({ params: { bogus: 'id' } }), command).editable).toBe(
+      false
+    );
   });
 
   it('rejects when a required param is left uncovered', () => {
@@ -45,7 +53,9 @@ describe('preflightEditBinding', () => {
   });
 
   it('rejects a binding that also maps the valueParam (would overwrite the edited value)', () => {
-    expect(preflightEditBinding(binding({ params: { orderId: 'id', newQty: 'x' } }), command).editable).toBe(false);
+    expect(
+      preflightEditBinding(binding({ params: { orderId: 'id', newQty: 'x' } }), command).editable
+    ).toBe(false);
   });
 
   it('rejects mapping a timestamp param from a row field (coercion mismatch)', () => {
@@ -57,7 +67,12 @@ describe('preflightEditBinding', () => {
         { id: 'at', type: 'timestamp', required: true },
       ],
     };
-    const b: EditBinding = { column: 'qty', command: 'cmd.ts', valueParam: 'newQty', params: { at: 'updated' } };
+    const b: EditBinding = {
+      column: 'qty',
+      command: 'cmd.ts',
+      valueParam: 'newQty',
+      params: { at: 'updated' },
+    };
     expect(preflightEditBinding(b, withTs).editable).toBe(false);
   });
 });

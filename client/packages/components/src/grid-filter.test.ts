@@ -31,12 +31,12 @@ describe('serializeFilter', () => {
   });
 
   it('omits an empty anyOf, and a search-only filter still serializes', () => {
-    expect(serializeFilter({ clauses: [{ column: 'a', op: 'eq', values: ['1'] }], anyOf: [] })).toBe(
-      '{"v":1,"all":[{"col":"a","op":"eq","values":["1"]}]}'
-    );
-    expect(serializeFilter({ clauses: [], anyOf: [{ column: 's', op: 'contains', values: ['x'] }] })).toBe(
-      '{"v":1,"all":[],"any":[{"col":"s","op":"contains","values":["x"]}]}'
-    );
+    expect(
+      serializeFilter({ clauses: [{ column: 'a', op: 'eq', values: ['1'] }], anyOf: [] })
+    ).toBe('{"v":1,"all":[{"col":"a","op":"eq","values":["1"]}]}');
+    expect(
+      serializeFilter({ clauses: [], anyOf: [{ column: 's', op: 'contains', values: ['x'] }] })
+    ).toBe('{"v":1,"all":[],"any":[{"col":"s","op":"contains","values":["x"]}]}');
   });
 
   it('serializes an empty/undefined filter to the no-filter sentinel', () => {
@@ -48,9 +48,9 @@ describe('serializeFilter', () => {
 
 describe('parseGridFilter', () => {
   it('parses a well-formed persisted filter', () => {
-    expect(
-      parseGridFilter({ clauses: [{ column: 'price', op: 'gte', values: ['100'] }] })
-    ).toEqual({ clauses: [{ column: 'price', op: 'gte', values: ['100'] }] });
+    expect(parseGridFilter({ clauses: [{ column: 'price', op: 'gte', values: ['100'] }] })).toEqual(
+      { clauses: [{ column: 'price', op: 'gte', values: ['100'] }] }
+    );
   });
 
   it('round-trips through serialize for the wire and back from persisted state', () => {
@@ -65,7 +65,9 @@ describe('parseGridFilter', () => {
     expect(parseGridFilter({ clauses: 5 })).toBeUndefined();
     expect(parseGridFilter({ clauses: [] })).toBeUndefined();
     expect(parseGridFilter({ clauses: [{ column: '', op: 'eq', values: ['x'] }] })).toBeUndefined();
-    expect(parseGridFilter({ clauses: [{ column: 'a', op: 'nope', values: ['x'] }] })).toBeUndefined();
+    expect(
+      parseGridFilter({ clauses: [{ column: 'a', op: 'nope', values: ['x'] }] })
+    ).toBeUndefined();
     expect(parseGridFilter({ clauses: [{ column: 'a', op: 'eq', values: 'x' }] })).toBeUndefined();
     expect(parseGridFilter({ clauses: [{ column: 'a', op: 'eq', values: [5] }] })).toBeUndefined();
   });

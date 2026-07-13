@@ -52,9 +52,14 @@ describe('toast policy (rate-limit + overflow grouping)', () => {
   });
 
   it('falls back to defaults for non-finite options (bounded)', () => {
-    const policy = createToastPolicy({ capacity: Number.NaN, maxVisible: Number.POSITIVE_INFINITY });
+    const policy = createToastPolicy({
+      capacity: Number.NaN,
+      maxVisible: Number.POSITIVE_INFINITY,
+    });
     // capacity→5, maxVisible→4: a 10-burst shows 4
-    const shown = Array.from({ length: 10 }, () => policy.admit('info', 0)).filter((o) => o === 'show');
+    const shown = Array.from({ length: 10 }, () => policy.admit('info', 0)).filter(
+      (o) => o === 'show'
+    );
     expect(shown).toHaveLength(4);
   });
 });

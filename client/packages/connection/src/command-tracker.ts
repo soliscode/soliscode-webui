@@ -30,7 +30,10 @@ export interface CommandSubmitOptions {
 }
 
 /** The connection surface the tracker needs (the raw command transport from slice 1). */
-type CommandTransport = Pick<ConnectionClient, 'submitCommand' | 'onCommandEvent' | 'releaseCommand'>;
+type CommandTransport = Pick<
+  ConnectionClient,
+  'submitCommand' | 'onCommandEvent' | 'releaseCommand'
+>;
 
 /** Extra time beyond the command's deadline before the client's own backstop fires (the server's
  * COMMAND_TIMEOUT should normally arrive first; this covers a lost timeout frame). */

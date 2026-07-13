@@ -86,8 +86,14 @@ export function NotificationPanel({ center, onAction }: NotificationPanelProps):
   }, [filter]);
 
   return (
-    <div className="sc-notification-panel" style={{ display: 'flex', flexDirection: 'column', height: '100%' }}>
-      <div className="sc-notification-toolbar" style={{ display: 'flex', gap: 8, padding: 8, flex: 'none' }}>
+    <div
+      className="sc-notification-panel"
+      style={{ display: 'flex', flexDirection: 'column', height: '100%' }}
+    >
+      <div
+        className="sc-notification-toolbar"
+        style={{ display: 'flex', gap: 8, padding: 8, flex: 'none' }}
+      >
         <Select<'all' | NotificationSeverity>
           size="small"
           value={filter}
