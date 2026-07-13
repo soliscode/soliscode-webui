@@ -28,6 +28,7 @@ import {
   type GridFilter,
   type GridFilterClause,
   type GridViewState,
+  type GridVisibility,
   type HeaderRow,
   type ResolvedLeafColumn,
   type TableViewConfig,
@@ -117,7 +118,8 @@ export function mountTableView(
   frames: FrameScheduler,
   host?: PanelHost,
   editing?: TableEditingServices,
-  theme?: ThemeEngine
+  theme?: ThemeEngine,
+  visibility?: GridVisibility
 ): MountedView {
   if (!view.table) {
     container.textContent = `View "${view.id}" is a table view with no bound table.`;
@@ -128,6 +130,13 @@ export function mountTableView(
   // rAF of its own), so it registers ONE member on the shared window FrameScheduler.
   const storeFrame = frames.member();
   const store = new PanelStore(storeFrame.raf);
+  // Throttle the store to 1 Hz keep-alive while the panel is hidden (a linked table is keepMounted, so it
+  // stays mounted off-screen) — mirroring the chart's store gating (issue #55). setKeepAlive(false) on
+  // re-show flushes the pending batch synchronously so the grid catches up.
+  store.setKeepAlive(!(visibility?.visible ?? true));
+  const offVisibility = visibility?.onChange((visible) => {
+    store.setKeepAlive(!visible);
+  });
   // This panel owns the complete GridViewState (the host's setViewState replaces, not merges): seed it
   // from the persisted overlay so a sort write preserves column-layout state that later slices add.
   let viewState: GridViewState = parseGridViewState(host?.initialViewState);
@@ -517,6 +526,9 @@ export function mountTableView(
       // (T20). Selection is keyed by rowKey (survives re-sort) but viewport-scoped for the MVP.
       keyboardNavigation: true,
       selectionMode: 'multiple',
+      // Skip the grid's DOM render while the panel is hidden (a linked table is keepMounted, so it stays
+      // mounted off-screen) — mirroring the chart's paint gating (issue #55).
+      visibility,
       onCellEdit: editing ? handleEdit : undefined,
       // Panel linking (ADR-0016): a user row selection is reported to the host so the emit wiring can
       // broadcast it; a link-origin selection is applied via grid.applyLinkSelection (no re-report).
@@ -629,7 +641,11 @@ export function mountTableView(
       offTheme?.();
       offApply?.();
       offLinkFilter?.();
+      offVisibility?.();
       grid?.destroy();
+      // Cancel any pending keep-alive flush timer (a hidden table's store schedules its own setTimeout);
+      // only PanelStore.dispose() clears it, so a late flush can't fire after teardown (issue #55).
+      store.dispose();
       storeFrame.dispose();
       statusEl.remove();
       container.style.position = previousContainerPosition;

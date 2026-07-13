@@ -302,7 +302,16 @@ function mountViewContent(
   };
   if (view.type === 'table') {
     const host = makeHost(viewKey);
-    const mounted = mountTableView(container, view, connection, frames, host, editing, theme);
+    const mounted = mountTableView(
+      container,
+      view,
+      connection,
+      frames,
+      host,
+      editing,
+      theme,
+      visibility
+    );
     // Panel linking (ADR-0016): bridge this view's user selection + filter overlay ↔ the bus per its
     // metadata `linking`.
     return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));

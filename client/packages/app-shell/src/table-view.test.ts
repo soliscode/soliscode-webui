@@ -1,4 +1,5 @@
 import {
+  PanelStore,
   createFrameScheduler,
   type ConnectionClient,
   type SubscribeRejection,
@@ -124,6 +125,63 @@ describe('mountTableView filter/search', () => {
     h.emitReject({ code: 4, message: 'invalid filter', terminal: false });
     expect(h.updateFilterCalls.at(-1)).toBe(''); // re-sent the reverted no-filter
     dispose();
+  });
+
+  it('throttles the store keep-alive while the panel is hidden and resumes on re-show (issue #55)', () => {
+    const h = makeHarness();
+    const setKeepAlive = vi.spyOn(PanelStore.prototype, 'setKeepAlive');
+    let visible = true;
+    const listeners = new Set<(v: boolean) => void>();
+    const visibility = {
+      get visible() {
+        return visible;
+      },
+      onChange: (cb: (v: boolean) => void) => {
+        listeners.add(cb);
+        return () => listeners.delete(cb);
+      },
+    };
+    const emit = (v: boolean): void => {
+      visible = v;
+      for (const cb of listeners) {
+        cb(v);
+      }
+    };
+    const { dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler(),
+      undefined,
+      undefined,
+      undefined,
+      visibility
+    );
+
+    expect(setKeepAlive).toHaveBeenLastCalledWith(false); // mounted visible → full rate
+    emit(false);
+    expect(setKeepAlive).toHaveBeenLastCalledWith(true); // hidden → 1 Hz keep-alive
+    emit(true);
+    expect(setKeepAlive).toHaveBeenLastCalledWith(false); // re-shown → full rate again
+    dispose();
+    setKeepAlive.mockRestore();
+  });
+
+  it('disposes the store on teardown so a pending keep-alive flush timer cannot fire late (#55)', () => {
+    const h = makeHarness();
+    const disposeStore = vi.spyOn(PanelStore.prototype, 'dispose');
+    const { dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler()
+    );
+    expect(disposeStore).not.toHaveBeenCalled();
+    dispose();
+    // PanelStore.dispose() clears the keep-alive setTimeout (panel-store's own test covers that); the
+    // table view must call it, since only it owns the store (the chart owns/disposes its own).
+    expect(disposeStore).toHaveBeenCalledTimes(1);
+    disposeStore.mockRestore();
   });
 
   it('does not loop re-sending a rejected filter when updates overlap (settles to the empty filter)', () => {

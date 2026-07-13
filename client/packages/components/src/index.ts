@@ -4,6 +4,7 @@ export {
   flashDirection,
   type GridColumn,
   type GridRowSource,
+  type GridVisibility,
   type SolisGridOptions,
   type ViewportRange,
 } from './grid.js';
