@@ -8,6 +8,7 @@ import {
   computeRange,
   flashDirection,
   type GridRowSource,
+  type GridVisibility,
   type SolisGridOptions,
 } from './grid.js';
 
@@ -471,6 +472,106 @@ describe('SolisGrid selection copy cache (off-window, issue #53)', () => {
     const tsv = copyTsv(root);
     expect(tsv).toContain('AAPL'); // r0 still selected + loaded
     expect(tsv).not.toContain('MSFT'); // r1 was deselected before scrolling out → not copied
+    grid.destroy();
+    container.remove();
+  });
+});
+
+describe('SolisGrid visibility gating (issue #55)', () => {
+  const R = (index: number, key: string, a: string): PanelRow => ({ index, key, fields: { a } });
+  const controllable = (
+    initial: PanelRow[]
+  ): { source: GridRowSource; set: (rows: PanelRow[]) => void } => {
+    let rows = initial;
+    let notify: () => void = () => undefined;
+    const source: GridRowSource = {
+      rows: () => rows,
+      total: () => rows.length,
+      onChange: (cb) => {
+        notify = cb;
+        return () => undefined;
+      },
+    };
+    return {
+      source,
+      set: (next) => {
+        rows = next;
+        notify();
+      },
+    };
+  };
+  const fakeVisibility = (
+    initial: boolean
+  ): { visibility: GridVisibility; set: (visible: boolean) => void } => {
+    let visible = initial;
+    const listeners = new Set<(v: boolean) => void>();
+    return {
+      visibility: {
+        get visible() {
+          return visible;
+        },
+        onChange: (cb: (v: boolean) => void) => {
+          listeners.add(cb);
+          return () => listeners.delete(cb);
+        },
+      },
+      set: (v) => {
+        visible = v;
+        for (const cb of listeners) {
+          cb(v);
+        }
+      },
+    };
+  };
+  const cellText = (container: HTMLElement): string | null | undefined =>
+    container.querySelector<HTMLElement>('.sc-row[data-key="r0"] .sc-cell[data-col="a"]')
+      ?.textContent;
+
+  it('skips the DOM render while hidden, then catches up in one render on re-show', () => {
+    const { source, set: setRows } = controllable([R(0, 'r0', 'AAPL')]);
+    const { visibility, set: setVisible } = fakeVisibility(false); // mounted hidden
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, source, {
+      columns: [{ id: 'a', title: 'A' }],
+      visibility,
+    });
+
+    expect(cellText(container)).toContain('AAPL'); // the initial mount render still runs once
+
+    setRows([R(0, 'r0', 'ZZZZ')]); // the value changes while hidden
+    expect(cellText(container)).toContain('AAPL'); // render skipped → the DOM is stale
+
+    setVisible(true); // re-show → one catch-up render
+    expect(cellText(container)).toContain('ZZZZ');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('renders store changes immediately while visible', () => {
+    const { source, set: setRows } = controllable([R(0, 'r0', 'AAPL')]);
+    const { visibility } = fakeVisibility(true);
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, source, {
+      columns: [{ id: 'a', title: 'A' }],
+      visibility,
+    });
+
+    setRows([R(0, 'r0', 'ZZZZ')]);
+    expect(cellText(container)).toContain('ZZZZ');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('always renders when no visibility signal is provided', () => {
+    const { source, set: setRows } = controllable([R(0, 'r0', 'AAPL')]);
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, source, { columns: [{ id: 'a', title: 'A' }] });
+
+    setRows([R(0, 'r0', 'ZZZZ')]);
+    expect(cellText(container)).toContain('ZZZZ');
     grid.destroy();
     container.remove();
   });

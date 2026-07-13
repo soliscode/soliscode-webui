@@ -41,6 +41,11 @@ strategy), protocol: [../system/08-protocol.md](../system/08-protocol.md).
   row add/remove reuses pooled rows.
 - T6. Scrolling sends `VIEWPORT {first, last}` (debounced to one in-flight update); until the new
   window's rows arrive, placeholder rows render so scroll position never jumps.
+- T6b. **Visibility gating.** When a grid panel is kept mounted while hidden (a linked table is kept
+  mounted off-screen so panel-linking membership survives a tab switch), the grid **skips its DOM
+  render** and throttles its store to 1 Hz keep-alive until it is shown again, catching up in one render
+  on re-show — mirroring the chart wrapper's paint gating (charts.md; issue #55). A grid with no
+  visibility signal always renders.
 
 ### Sorting, filtering, searching
 

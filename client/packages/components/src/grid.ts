@@ -46,6 +46,17 @@ export interface GridRowSource {
   onChange(cb: () => void): () => void;
 }
 
+/**
+ * Live panel visibility (layout-manager.md `PanelVisibility`; structurally the shell's panel visibility).
+ * When provided, the grid **skips its DOM render** while the panel is hidden — the store keeps applying
+ * deltas, but the grid re-renders only when visible, catching up in one render on re-show (tables.md,
+ * mirroring the chart's paint gating, issue #55). Omit to always render.
+ */
+export interface GridVisibility {
+  readonly visible: boolean;
+  onChange(listener: (visible: boolean) => void): () => void;
+}
+
 export interface SolisGridOptions {
   columns: GridColumn[];
   /**
@@ -150,6 +161,8 @@ export interface SolisGridOptions {
    * with {@link keyboardNavigation} for the keyboard paths. Default `'none'`.
    */
   selectionMode?: 'none' | 'multiple';
+  /** Live panel visibility; when hidden the grid skips its DOM render (keep-alive). Omit to always render. */
+  visibility?: GridVisibility;
 }
 
 export interface ViewportRange {
@@ -505,6 +518,10 @@ export class SolisGrid {
   private typeaheadQuery = '';
   private typeaheadTimer: ReturnType<typeof setTimeout> | undefined;
   private liveRegionEl?: HTMLElement;
+  // Live panel visibility: while hidden the grid skips its DOM render (the store keeps applying deltas);
+  // one render on re-show catches up (issue #55). `offVisibility` unsubscribes on destroy.
+  private readonly visibility?: GridVisibility;
+  private offVisibility?: () => void;
   // Row selection (tables.md T20), keyed by rowKey so it survives re-sort; viewport-scoped for MVP.
   // selectionAnchor is the range pivot (Shift extends from it); reset when it scrolls out of the window.
   private readonly selectionMode: 'none' | 'multiple';
@@ -594,6 +611,7 @@ export class SolisGrid {
     this.quickSearchEnabled = options.quickSearch ?? false;
     this.keyboardNav = options.keyboardNavigation ?? false;
     this.selectionMode = options.selectionMode ?? 'none';
+    this.visibility = options.visibility;
     this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
     this.computePinLayout();
     if (options.initialSort) {
@@ -778,7 +796,17 @@ export class SolisGrid {
     container.appendChild(root);
 
     this.unsubscribe = store.onChange(() => {
-      this.render();
+      // Skip the DOM render while the panel is hidden — the store still applies deltas, and re-show
+      // renders once to catch up (issue #55). Absent visibility ⇒ always render.
+      if (this.isVisible()) {
+        this.render();
+      }
+    });
+    // On becoming visible again, render once to reflect the deltas that landed while hidden.
+    this.offVisibility = this.visibility?.onChange((nowVisible) => {
+      if (nowVisible) {
+        this.render();
+      }
     });
     if (this.sortable) {
       this.renderSortIndicators();
@@ -2374,6 +2402,7 @@ export class SolisGrid {
     this.endResizeDrag(); // a drag interrupted by teardown must not leak document listeners
     this.endReorderDrag();
     this.endDragSelect();
+    this.offVisibility?.();
     this.closeColumnMenu();
     if (this.flashTimer !== undefined) {
       clearTimeout(this.flashTimer);
@@ -2521,6 +2550,11 @@ export class SolisGrid {
     }
     this.lastRange = range;
     this.onViewport?.(range.first, range.last);
+  }
+
+  /** Whether the panel is visible (always true when no visibility signal was provided). */
+  private isVisible(): boolean {
+    return this.visibility === undefined || this.visibility.visible;
   }
 
   private render(): void {
