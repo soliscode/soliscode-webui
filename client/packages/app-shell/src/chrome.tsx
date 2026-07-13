@@ -27,6 +27,19 @@ const MENU_BAR_STYLE = {
   font: '13px/1.5 system-ui, sans-serif',
 } as const;
 
+// The menu/catalog buttons are plain <button>s; without explicit colours they take the browser's default
+// light `buttonface`, which ignores the theme (a dark-mode "light island"). Paint them from `--sc-*`
+// tokens so they follow the active theme in both modes (issue #64).
+const CHROME_BUTTON_STYLE = {
+  background: 'var(--sc-color-bg-elevated)',
+  color: 'var(--sc-color-text)',
+  border: '1px solid var(--sc-color-border)',
+  borderRadius: '4px',
+  padding: '2px 8px',
+  font: 'inherit',
+  cursor: 'pointer',
+} as const;
+
 export function MenuBar({ menus, panelTitle, onOpenPanel }: MenuBarProps): ReactElement {
   return (
     <nav className="sc-menubar" aria-label="Application menu" style={MENU_BAR_STYLE}>
@@ -50,6 +63,7 @@ export function MenuBar({ menus, panelTitle, onOpenPanel }: MenuBarProps): React
                   type="button"
                   className="sc-menu-item"
                   data-panel={panelId}
+                  style={CHROME_BUTTON_STYLE}
                   onClick={() => {
                     onOpenPanel(panelId);
                   }}
@@ -99,7 +113,7 @@ export function PanelCatalog({ panels, onOpenPanel }: PanelCatalogProps): ReactE
               onClick={() => {
                 onOpenPanel(panel.id);
               }}
-              style={{ width: '100%', textAlign: 'left', cursor: 'pointer' }}
+              style={{ ...CHROME_BUTTON_STYLE, width: '100%', textAlign: 'left' }}
             >
               {panel.title}
             </button>

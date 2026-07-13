@@ -1,10 +1,14 @@
 import type { CommandDefinition } from '@soliscode/components';
 import type { CommandTracker } from '@soliscode/connection';
+import { ThemeEngine } from '@soliscode/theme';
 import { waitFor } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { mountFormView } from './form-view.js';
 import type { ViewModel } from './interpreter.js';
+
+// The form root is wrapped in the app's AntD theme (issue #64); a bare engine suffices for these tests.
+const THEME = new ThemeEngine();
 
 const COMMAND: CommandDefinition = {
   id: 'cmd.order',
@@ -28,7 +32,7 @@ describe('mountFormView', () => {
     document.body.appendChild(container);
     const tracker = { submit: vi.fn(), close: vi.fn() } as unknown as CommandTracker;
 
-    const mounted = mountFormView(container, VIEW, tracker, () => COMMAND);
+    const mounted = mountFormView(container, VIEW, tracker, () => COMMAND, THEME);
     await waitFor(() => {
       expect(container.querySelector('input')).not.toBeNull();
     });
@@ -48,7 +52,7 @@ describe('mountFormView', () => {
     // A mutable catalog: the command later grows a `qty` param (an additive change).
     let current: CommandDefinition = COMMAND;
 
-    const mounted = mountFormView(container, VIEW, tracker, () => current);
+    const mounted = mountFormView(container, VIEW, tracker, () => current, THEME);
     await waitFor(() => {
       expect(container.textContent).toContain('Symbol');
     });
@@ -73,7 +77,7 @@ describe('mountFormView', () => {
     const tracker = { submit: vi.fn(), close: vi.fn() } as unknown as CommandTracker;
     let current: CommandDefinition | undefined = COMMAND;
 
-    const mounted = mountFormView(container, VIEW, tracker, () => current);
+    const mounted = mountFormView(container, VIEW, tracker, () => current, THEME);
     await waitFor(() => {
       expect(container.textContent).toContain('Symbol');
     });
