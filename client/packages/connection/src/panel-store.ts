@@ -76,6 +76,10 @@ export class PanelStore {
   private recovering = false;
   /** True once the re-snapshot is confirmed (SUBSCRIBED echo): the next flush clears + swaps the epoch. */
   private resetPending = false;
+  /** True when a link `resubscribe` repoint asked to drop the prior scope's rows + series points on the
+   *  next flush — the same atomic clear as a re-snapshot, but WITHOUT the `gap_recovering` status (a
+   *  deliberate, healthy re-scope, not a connection gap; issue #58 item 4). */
+  private repointPending = false;
   /** When true, coalesce flushes at ~1 Hz instead of per-frame (a hidden keep-alive panel). */
   private keepAlive = false;
   private keepAliveTimer: ReturnType<typeof setTimeout> | undefined;
@@ -101,24 +105,30 @@ export class PanelStore {
   /** Apply all pending batches now and notify (also the rAF callback). */
   flush(): void {
     this.scheduled = false;
-    // Nothing to do unless there are pending deltas OR a committed re-snapshot swap to perform (the
-    // latter must run even with no new rows — an empty re-snapshot still has to drop the stale epoch).
-    if (this.pending.length === 0 && !this.resetPending) {
+    // Nothing to do unless there are pending deltas OR a committed re-snapshot swap / repoint clear to
+    // perform (the latter two must run even with no new rows — an empty re-snapshot still has to drop the
+    // stale epoch, and a repoint clear drops the prior scope even before the new rows arrive).
+    if (this.pending.length === 0 && !this.resetPending && !this.repointPending) {
       return;
     }
-    // Atomic epoch swap: clear the old rows + series points FIRST, then apply the new-epoch deltas, all
-    // before notifying — so listeners (grid render, chart feeds) never observe an empty or mixed-epoch
-    // state, only old-epoch (last frame) → new-epoch (this frame). Buffer clear is store-driven (not a
-    // consumer's job) so it precedes the feed listeners that re-push from the rebuilt rows.
+    // Atomic epoch swap / repoint clear: drop the old rows + series points FIRST, then apply the new
+    // deltas, all before notifying — so listeners (grid render, chart feeds) never observe an empty or
+    // mixed-epoch state, only old (last frame) → new (this frame). Buffer clear is store-driven (not a
+    // consumer's job) so it precedes the feed listeners that re-push from the rebuilt rows. A gap
+    // re-snapshot additionally clears the `gap_recovering` status; a repoint is a healthy re-scope, so it
+    // shares the clear but leaves the status untouched.
     const swapped = this.resetPending;
-    if (swapped) {
+    if (swapped || this.repointPending) {
       this.byKey.clear();
       this.rowTotal = 0; // the new epoch starts empty; pending deltas (if any) set the new total below
       for (const buffer of this.buffers) {
         buffer.clear();
       }
       this.resetPending = false;
-      this.recovering = false;
+      this.repointPending = false;
+      if (swapped) {
+        this.recovering = false;
+      }
     }
     for (const delta of this.pending) {
       this.apply(delta);
@@ -174,6 +184,25 @@ export class PanelStore {
       return;
     }
     this.resetPending = true;
+    this.schedule();
+  }
+
+  /**
+   * Drop the current scope's rows + chart series points on the next flush — for a panel-linking
+   * `resubscribe` **repoint** (ADR-0016), which re-scopes the subscription to a new instrument. Unlike a
+   * single-key {@link SeriesKeyController} fan-out (which evicts departed keys on reconcile), a
+   * single-series chart accumulates one static feed by x with no per-key eviction, so the prior
+   * instrument's points would otherwise bleed into the new one (issue #58 item 4). This reuses the atomic
+   * clear of a re-snapshot but is a **healthy re-scope**, so it does NOT enter `gap_recovering`. Idempotent
+   * within a frame; the incoming filter deltas repopulate the new scope.
+   *
+   * Like {@link beginResnapshot}, this drops any queued-but-unflushed deltas: at repoint time they are all
+   * OLD-scope (the caller repoints before the new filter's rows can arrive), so leaving them would let the
+   * flush clear the epoch and then immediately re-seed it with stale rows/points.
+   */
+  repoint(): void {
+    this.pending.length = 0;
+    this.repointPending = true;
     this.schedule();
   }
 

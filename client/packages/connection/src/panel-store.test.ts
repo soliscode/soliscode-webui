@@ -479,3 +479,65 @@ describe('PanelStore re-snapshot (GAP recovery)', () => {
     expect(store.status()).toBe('live');
   });
 });
+
+describe('PanelStore.repoint (link resubscribe re-scope, issue #58 item 4)', () => {
+  it('drops the prior scope’s rows + series points on the next flush, WITHOUT gap_recovering', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    const seen: string[] = [];
+    store.onStatusChange(() => {
+      seen.push(store.status());
+    });
+    // A single-series feed (no keyFilter) accumulates the windowed row's points by x — the residue path.
+    const { buffer } = store.series({ xColumn: 't', yColumn: 'v', mode: 'append', depth: 100 });
+    store.applyDelta(delta({ upserts: [row(0, 'AAPL', { t: 1, v: 10 })], totalRows: 1 }));
+    run();
+    store.applyDelta(delta({ upserts: [row(0, 'AAPL', { t: 2, v: 11 })], totalRows: 1 }));
+    run();
+    expect(buffer.renderData()).toEqual([
+      { x: 1, y: 10 },
+      { x: 2, y: 11 },
+    ]);
+
+    // Repoint to a new instrument: the prior points are dropped atomically with the new scope's first
+    // rows — no bleed. The status never enters gap_recovering (a healthy re-scope, not a connection gap).
+    store.repoint();
+    store.applyDelta(delta({ upserts: [row(0, 'MSFT', { t: 9, v: 90 })], totalRows: 1 }));
+    run();
+    expect(store.rows().map((r) => r.key)).toEqual(['MSFT']);
+    expect(buffer.renderData()).toEqual([{ x: 9, y: 90 }]); // AAPL's x=1,2 gone
+    expect(store.status()).toBe('live');
+    expect(seen).toEqual([]); // no gap_recovering transition emitted
+  });
+
+  it('clears to empty even when the new scope’s rows have not arrived yet (no stranded stale points)', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    const { buffer } = store.series({ xColumn: 't', yColumn: 'v', mode: 'append', depth: 100 });
+    store.applyDelta(delta({ upserts: [row(0, 'AAPL', { t: 1, v: 10 })], totalRows: 1 }));
+    run();
+
+    store.repoint(); // the filter changed; the new rows are still in flight
+    run();
+    expect(store.rows()).toEqual([]);
+    expect(buffer.renderData()).toEqual([]);
+    expect(store.total()).toBe(0);
+    expect(store.status()).toBe('live');
+  });
+
+  it('drops queued-but-unflushed old-scope deltas so the clear is not immediately re-seeded', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    const { buffer } = store.series({ xColumn: 't', yColumn: 'v', mode: 'append', depth: 100 });
+    store.applyDelta(delta({ upserts: [row(0, 'AAPL', { t: 1, v: 10 })], totalRows: 1 }));
+    run();
+
+    // An old-scope delta arrives but hasn't flushed yet, THEN the repoint fires (link changed).
+    store.applyDelta(delta({ upserts: [row(0, 'AAPL', { t: 2, v: 11 })], totalRows: 1 }));
+    store.repoint(); // must discard the queued old-scope delta, like beginResnapshot
+    run();
+    expect(store.rows()).toEqual([]); // the queued 'AAPL' upsert did NOT re-seed after the clear
+    expect(buffer.renderData()).toEqual([]);
+    expect(store.total()).toBe(0);
+  });
+});

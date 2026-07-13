@@ -244,6 +244,49 @@ describe('mountChartView', () => {
     dispose();
   });
 
+  it('single-series resubscribe clears-on-repoint; seriesKey leaves eviction to reconcile (#58 item 4)', () => {
+    const mount = (
+      config: ChartViewConfig
+    ): { repoint: ReturnType<typeof vi.spyOn>; dispose: () => void } => {
+      const h = makeHarness();
+      const localHost = {
+        initialViewState: undefined,
+        setViewState: vi.fn(),
+        selection: createPanelSelection(),
+        link: createPanelLinkOverlay(),
+      };
+      const { dispose } = mountChartView(
+        document.createElement('div'),
+        chartView({ chartConfig: config }),
+        h.connection,
+        theme,
+        createFrameScheduler(),
+        localHost,
+        visibility
+      );
+      const store = (renderedElement(h.root).props as { store: PanelStore }).store;
+      const repoint = vi.spyOn(store, 'repoint');
+      return {
+        repoint,
+        dispose: () => {
+          localHost.link.applyFilter([{ column: 'symbol', op: 'eq', values: ['AAPL'] }]); // repoint
+          localHost.link.applyFilter(null); // unlink — also a re-scope
+          dispose();
+        },
+      };
+    };
+
+    // A single-series chart drops the prior instrument's accumulated points on each re-scope (link + unlink).
+    const single = mount(chartConfig());
+    single.dispose();
+    expect(single.repoint).toHaveBeenCalledTimes(2);
+
+    // A seriesKey chart evicts departed keys on reconcile — repointing would drop a surviving key's history.
+    const keyed = mount(chartConfig({ seriesKey: 'symbol' }));
+    keyed.dispose();
+    expect(keyed.repoint).not.toHaveBeenCalled();
+  });
+
   it('wires gap re-snapshot: arms on resnapshot, swaps the store epoch on the SUBSCRIBED echo', () => {
     const h = makeHarness();
     const container = document.createElement('div');
