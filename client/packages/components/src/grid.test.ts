@@ -3,7 +3,13 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import type { HeaderRow } from './column-model.js';
 import type { GridFilter } from './grid-filter.js';
-import { SolisGrid, computeRange, flashDirection, type GridRowSource } from './grid.js';
+import {
+  SolisGrid,
+  computeRange,
+  flashDirection,
+  type GridRowSource,
+  type SolisGridOptions,
+} from './grid.js';
 
 function emptySource(): GridRowSource {
   return { rows: () => [], total: () => 0, onChange: () => () => undefined };
@@ -742,9 +748,9 @@ describe('SolisGrid column chooser (hide/show)', () => {
     const grid = pinGrid(container, () => undefined);
     openMenu(container); // opens with onColumnPinChange even though onColumnVisibilityChange is absent
     expect(document.querySelector('.sc-col-menu')).not.toBeNull();
-    expect(pinBtn('a', 'left')?.getAttribute('aria-pressed')).toBe('true'); // A is pinned left
-    expect(pinBtn('a', 'right')?.getAttribute('aria-pressed')).toBe('false');
-    expect(pinBtn('b', 'left')?.getAttribute('aria-pressed')).toBe('false'); // B unpinned
+    expect(pinBtn('a', 'left')?.getAttribute('aria-checked')).toBe('true'); // A is pinned left
+    expect(pinBtn('a', 'right')?.getAttribute('aria-checked')).toBe('false');
+    expect(pinBtn('b', 'left')?.getAttribute('aria-checked')).toBe('false'); // B unpinned
     document.querySelector('.sc-col-menu')?.remove();
     grid.destroy();
     container.remove();
@@ -773,6 +779,183 @@ describe('SolisGrid column chooser (hide/show)', () => {
     openMenu(container);
     pinBtn('a', 'right')?.dispatchEvent(new MouseEvent('click', { bubbles: true })); // A is pinned left
     expect(pins).toEqual([{ id: 'a', pin: 'right' }]);
+    grid.destroy();
+    container.remove();
+  });
+
+  // Keyboard operability (accessibility Q5, issue #53): the chooser opens, navigates, and activates from
+  // the keyboard, with a `role=menu` / `menuitemcheckbox` structure + roving tabindex.
+  const chooserGrid = (container: HTMLElement, opts: Partial<SolisGridOptions> = {}): SolisGrid =>
+    new SolisGrid(container, emptySource(), {
+      columns: [
+        { id: 'a', title: 'A' },
+        { id: 'b', title: 'B' },
+      ],
+      columnMenu: [
+        { id: 'a', title: 'A', hidden: false },
+        { id: 'b', title: 'B', hidden: false },
+      ],
+      keyboardNavigation: true,
+      onColumnVisibilityChange: () => undefined,
+      ...opts,
+    });
+  const gridRoot = (container: HTMLElement): HTMLElement | null =>
+    container.querySelector<HTMLElement>('.sc-grid');
+  const openViaKeyboard = (root: HTMLElement | null): void => {
+    root?.focus();
+    root?.dispatchEvent(
+      new KeyboardEvent('keydown', { key: 'F10', shiftKey: true, bubbles: true })
+    );
+  };
+
+  it('opens from the keyboard (Shift+F10), moves focus into the menu, and marks up ARIA', () => {
+    const container = attached();
+    const grid = chooserGrid(container);
+    openViaKeyboard(gridRoot(container));
+
+    const menu = document.querySelector<HTMLElement>('.sc-col-menu');
+    expect(menu).not.toBeNull();
+    expect(menu?.getAttribute('role')).toBe('menu');
+    const first = menu?.querySelector<HTMLElement>('.sc-col-menu-label');
+    expect(document.activeElement).toBe(first); // focus moved into the menu (WAI-ARIA menu pattern)
+    expect(first?.getAttribute('role')).toBe('menuitemcheckbox');
+    expect(first?.getAttribute('aria-checked')).toBe('true'); // A is visible
+    expect(first?.tabIndex).toBe(0); // the single roving tab stop
+    grid.destroy();
+    container.remove();
+  });
+
+  it('the ContextMenu key also opens the chooser', () => {
+    const container = attached();
+    const grid = chooserGrid(container);
+    const root = gridRoot(container);
+    root?.focus();
+    root?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ContextMenu', bubbles: true }));
+    expect(document.querySelector('.sc-col-menu')).not.toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('ArrowDown / ArrowUp move the roving tab stop through the items', () => {
+    const container = attached();
+    const grid = chooserGrid(container);
+    openViaKeyboard(gridRoot(container));
+    const menu = document.querySelector<HTMLElement>('.sc-col-menu');
+    const labels = [...(menu?.querySelectorAll<HTMLElement>('.sc-col-menu-label') ?? [])];
+
+    expect(document.activeElement).toBe(labels[0]);
+    menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true }));
+    expect(document.activeElement).toBe(labels[1]);
+    expect(labels[1]?.tabIndex).toBe(0);
+    expect(labels[0]?.tabIndex).toBe(-1); // only one tab stop at a time
+    menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowUp', bubbles: true }));
+    expect(document.activeElement).toBe(labels[0]);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('Enter on a focused visibility item toggles it, closes the menu, and returns focus to the grid', () => {
+    const container = attached();
+    const changes: Array<{ id: string; visible: boolean }> = [];
+    const grid = chooserGrid(container, {
+      onColumnVisibilityChange: (id: string, visible: boolean) => changes.push({ id, visible }),
+    });
+    const root = gridRoot(container);
+    openViaKeyboard(root);
+    const menu = document.querySelector<HTMLElement>('.sc-col-menu');
+
+    menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })); // → B
+    menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+    expect(changes).toEqual([{ id: 'b', visible: false }]); // B toggled hidden
+    expect(document.querySelector('.sc-col-menu')).toBeNull(); // closes on activate
+    expect(document.activeElement).toBe(root); // focus returned to the grid
+    grid.destroy();
+    container.remove();
+  });
+
+  it('Space activates a focused pin toggle', () => {
+    const container = attached();
+    const pins: Array<{ id: string; pin: 'left' | 'right' | null }> = [];
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [
+        { id: 'a', title: 'A', pinned: 'left' },
+        { id: 'b', title: 'B' },
+      ],
+      columnMenu: [
+        { id: 'a', title: 'A', hidden: false, pinned: 'left' },
+        { id: 'b', title: 'B', hidden: false },
+      ],
+      keyboardNavigation: true,
+      onColumnPinChange: (id, pin) => pins.push({ id, pin }),
+    });
+    openViaKeyboard(gridRoot(container));
+    const menu = document.querySelector<HTMLElement>('.sc-col-menu');
+
+    // No visibility handler here, so the first item is A's left-pin toggle (active → Space unpins it).
+    expect(document.activeElement).toBe(menu?.querySelector('.sc-col-pin[data-pin="left"]'));
+    menu?.dispatchEvent(new KeyboardEvent('keydown', { key: ' ', bubbles: true }));
+    expect(pins).toEqual([{ id: 'a', pin: null }]);
+    expect(document.querySelector('.sc-col-menu')).toBeNull();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('Escape closes the menu and returns focus to the grid', () => {
+    const container = attached();
+    const grid = chooserGrid(container);
+    const root = gridRoot(container);
+    openViaKeyboard(root);
+    const menu = document.querySelector<HTMLElement>('.sc-col-menu');
+
+    menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    expect(document.querySelector('.sc-col-menu')).toBeNull();
+    expect(document.activeElement).toBe(root);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('restores focus to the opener on close even without keyboardNavigation (selection-only grid)', () => {
+    const container = attached();
+    const grid = new SolisGrid(container, emptySource(), {
+      columns: [
+        { id: 'a', title: 'A' },
+        { id: 'b', title: 'B' },
+      ],
+      columnMenu: [
+        { id: 'a', title: 'A', hidden: false },
+        { id: 'b', title: 'B', hidden: false },
+      ],
+      selectionMode: 'multiple', // the root is focusable via selection, but keyboardNavigation is OFF
+      onColumnVisibilityChange: () => undefined,
+    });
+    const root = gridRoot(container);
+    openViaKeyboard(root); // Shift+F10 from the focused root
+    expect(document.querySelector('.sc-col-menu')).not.toBeNull();
+    document
+      .querySelector<HTMLElement>('.sc-col-menu')
+      ?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }));
+    // returnFocusToRoot would no-op here (no keyboardNav); restoring the captured opener still works.
+    expect(document.activeElement).toBe(root);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('Home / End jump to the first / last item; Tab closes and returns focus', () => {
+    const container = attached();
+    const grid = chooserGrid(container);
+    const root = gridRoot(container);
+    openViaKeyboard(root);
+    const menu = document.querySelector<HTMLElement>('.sc-col-menu');
+    const labels = [...(menu?.querySelectorAll<HTMLElement>('.sc-col-menu-label') ?? [])];
+
+    menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'End', bubbles: true }));
+    expect(document.activeElement).toBe(labels.at(-1));
+    menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Home', bubbles: true }));
+    expect(document.activeElement).toBe(labels[0]);
+
+    menu?.dispatchEvent(new KeyboardEvent('keydown', { key: 'Tab', bubbles: true }));
+    expect(document.querySelector('.sc-col-menu')).toBeNull(); // Tab closes (no focus escape behind it)
+    expect(document.activeElement).toBe(root);
     grid.destroy();
     container.remove();
   });

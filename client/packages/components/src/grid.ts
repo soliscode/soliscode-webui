@@ -507,6 +507,8 @@ export class SolisGrid {
   private columnMenu: ColumnDescriptor[];
   private columnMenuEl?: HTMLElement;
   private columnMenuCleanup?: () => void;
+  /** The element focused when the column menu opened, restored when it closes by keyboard/activation. */
+  private columnMenuOpener?: HTMLElement;
   // Pinned-column layout: when any column is pinned the grid switches to fixed-width content (so the
   // body scrolls horizontally) and pins stay put via position:sticky at these cumulative offsets.
   private pinned = false;
@@ -603,6 +605,19 @@ export class SolisGrid {
         ) {
           event.preventDefault();
           this.openQuickSearch();
+          return;
+        }
+        // Shift+F10 / the ContextMenu key opens the column chooser from the keyboard (accessibility Q5,
+        // issue #53) — the same menu the header context-menu opens, positioned at the grid's top-left.
+        if (
+          event.target === root &&
+          this.columnMenu.length > 0 &&
+          (this.onColumnVisibilityChange || this.onColumnPinChange) &&
+          ((event.shiftKey && event.key === 'F10') || event.key === 'ContextMenu')
+        ) {
+          event.preventDefault();
+          const rect = root.getBoundingClientRect();
+          this.openColumnMenu(rect.left + 8, rect.top + 8);
           return;
         }
         // Navigation + selection keys act only when the grid root itself has focus — never while a cell
@@ -1605,20 +1620,29 @@ export class SolisGrid {
     button.dataset['pin'] = side;
     button.textContent = glyph;
     const active = descriptor.pinned === side;
-    button.setAttribute('aria-pressed', active ? 'true' : 'false');
+    // A checkable menu item (re-clicking the active side unpins, so it's a toggle, not a radio). The menu
+    // uses roving tabindex, so it starts un-tabbable; `openColumnMenu` makes exactly one item the tab stop.
+    button.setAttribute('role', 'menuitemcheckbox');
+    button.setAttribute('aria-checked', active ? 'true' : 'false');
     button.setAttribute('aria-label', `Pin ${descriptor.title} ${side}`);
+    button.tabIndex = -1;
     if (active) {
       button.classList.add('sc-col-pin-active');
     }
     button.addEventListener('click', () => {
       this.onColumnPinChange?.(descriptor.id, active ? null : side); // toggle: re-clicking the side unpins
-      this.closeColumnMenu();
-      this.returnFocusToRoot(); // a deliberate chooser action keeps keyboard nav alive
+      this.closeColumnMenuRestoringFocus(); // a deliberate chooser action keeps keyboard nav alive
     });
     return button;
   }
 
-  /** Open the header column chooser at (x, y): a checklist of all columns toggling hide/show + pinning. */
+  /**
+   * Open the header column chooser at (x, y): a checklist of all columns toggling hide/show + pinning.
+   * Fully keyboard-operable (accessibility Q5, issue #53): a `role=menu` with `menuitemcheckbox` items,
+   * roving tabindex, arrow/Home/End navigation, Enter/Space activation, and Escape/Tab to close + return
+   * focus to the grid. Focus moves into the menu on open (WAI-ARIA menu pattern) whether opened by the
+   * header context-menu or the keyboard (Shift+F10 / the ContextMenu key).
+   */
   private openColumnMenu(x: number, y: number): void {
     this.closeColumnMenu();
     if (this.columnMenu.length === 0) {
@@ -1626,8 +1650,11 @@ export class SolisGrid {
     }
     const menu = document.createElement('div');
     menu.className = 'sc-col-menu';
+    menu.setAttribute('role', 'menu');
+    menu.setAttribute('aria-label', 'Column options');
     menu.style.left = `${String(x)}px`;
     menu.style.top = `${String(y)}px`;
+    const items: HTMLElement[] = []; // focusable controls in visual order, for the roving tabindex
     const visibleCount = this.columnMenu.filter((descriptor) => !descriptor.hidden).length;
     for (const descriptor of this.columnMenu) {
       const item = document.createElement('div');
@@ -1640,17 +1667,22 @@ export class SolisGrid {
       label.className = 'sc-col-menu-label';
       label.textContent = `${descriptor.hidden ? '☐' : '☑'} ${descriptor.title}`;
       if (this.onColumnVisibilityChange) {
+        label.setAttribute('role', 'menuitemcheckbox');
+        label.setAttribute('aria-checked', descriptor.hidden ? 'false' : 'true');
+        label.tabIndex = -1;
         if (!descriptor.hidden && visibleCount <= 1) {
+          // Focusable but inert, so a keyboard user can see the item exists and why it can't be toggled.
           label.classList.add('sc-col-menu-item-disabled');
+          label.setAttribute('aria-disabled', 'true');
           label.setAttribute('title', 'At least one column must remain visible');
         } else {
           label.classList.add('sc-col-menu-clickable');
           label.addEventListener('click', () => {
             this.onColumnVisibilityChange?.(descriptor.id, descriptor.hidden);
-            this.closeColumnMenu();
-            this.returnFocusToRoot(); // a deliberate chooser action keeps keyboard nav alive
+            this.closeColumnMenuRestoringFocus(); // a deliberate chooser action keeps keyboard nav alive
           });
         }
+        items.push(label);
       }
       item.appendChild(label);
 
@@ -1658,30 +1690,101 @@ export class SolisGrid {
       if (this.onColumnPinChange) {
         const pins = document.createElement('span');
         pins.className = 'sc-col-menu-pins';
-        pins.appendChild(this.buildPinToggle(descriptor, 'left', '⇤'));
-        pins.appendChild(this.buildPinToggle(descriptor, 'right', '⇥'));
+        const left = this.buildPinToggle(descriptor, 'left', '⇤');
+        const right = this.buildPinToggle(descriptor, 'right', '⇥');
+        pins.append(left, right);
+        items.push(left, right);
         item.appendChild(pins);
       }
       menu.appendChild(item);
     }
+
+    // Roving tabindex: exactly one item is the tab stop; arrows move focus, Enter/Space activate the
+    // focused control (a `click`, which its own handler turns into the visibility/pin change + close).
+    let current = 0;
+    const focusAt = (index: number): void => {
+      if (items.length === 0) {
+        return;
+      }
+      const next = ((index % items.length) + items.length) % items.length;
+      items.forEach((el, i) => {
+        el.tabIndex = i === next ? 0 : -1;
+      });
+      current = next;
+      items[next]?.focus();
+    };
+    menu.addEventListener('keydown', (event) => {
+      switch (event.key) {
+        case 'ArrowDown':
+          event.preventDefault();
+          focusAt(current + 1);
+          break;
+        case 'ArrowUp':
+          event.preventDefault();
+          focusAt(current - 1);
+          break;
+        case 'Home':
+          event.preventDefault();
+          focusAt(0);
+          break;
+        case 'End':
+          event.preventDefault();
+          focusAt(items.length - 1);
+          break;
+        case 'Enter':
+        case ' ': {
+          event.preventDefault();
+          const el = items[current];
+          if (el && el.getAttribute('aria-disabled') !== 'true') {
+            el.click();
+          }
+          break;
+        }
+        case 'Tab':
+        case 'Escape':
+          event.preventDefault();
+          this.closeColumnMenuRestoringFocus();
+          break;
+        default:
+          break;
+      }
+    });
+
     const onDocMouseDown = (event: MouseEvent): void => {
       if (!menu.contains(event.target as Node)) {
         this.closeColumnMenu();
       }
     };
-    const onKey = (event: KeyboardEvent): void => {
+    // Backup Escape at the document level for the rare case focus is not inside the menu (the menu-level
+    // handler covers the normal path, since focus moves into the menu on open).
+    const onDocKey = (event: KeyboardEvent): void => {
       if (event.key === 'Escape') {
-        this.closeColumnMenu();
+        this.closeColumnMenuRestoringFocus();
       }
     };
     this.columnMenuCleanup = (): void => {
       document.removeEventListener('mousedown', onDocMouseDown);
-      document.removeEventListener('keydown', onKey);
+      document.removeEventListener('keydown', onDocKey);
     };
     document.addEventListener('mousedown', onDocMouseDown);
-    document.addEventListener('keydown', onKey);
+    document.addEventListener('keydown', onDocKey);
     document.body.appendChild(menu);
     this.columnMenuEl = menu;
+    // Remember what had focus so a keyboard/activation close returns focus there (not to `body`) — the
+    // grid root when opened via Shift+F10, which works even on a selection-only grid (issue #53 review).
+    this.columnMenuOpener = (document.activeElement as HTMLElement | null) ?? undefined;
+    focusAt(0); // move focus into the menu so it is immediately keyboard-operable
+  }
+
+  /** Close the chooser and return focus to the element that opened it (fallback: the grid root). */
+  private closeColumnMenuRestoringFocus(): void {
+    const opener = this.columnMenuOpener;
+    this.closeColumnMenu();
+    if (opener?.isConnected) {
+      opener.focus();
+    } else {
+      this.returnFocusToRoot();
+    }
   }
 
   private closeColumnMenu(): void {
@@ -1693,6 +1796,7 @@ export class SolisGrid {
       this.columnMenuCleanup();
       this.columnMenuCleanup = undefined;
     }
+    this.columnMenuOpener = undefined;
   }
 
   private buildFlatHeader(header: HTMLElement): void {

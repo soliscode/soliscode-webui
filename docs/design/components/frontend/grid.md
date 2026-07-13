@@ -105,9 +105,12 @@ selection as TSV (header + selected rows, via the `copy` event so native copy in
 Focus + selection are derived presentation (a composing pseudo-element ring + a row overlay, cleared on
 rebind/recycle, reconciled each render), preserved across re-binds by `rowKey`, not element identity;
 the root carries `aria-rowcount`/`aria-colcount`/`aria-multiselectable` with per-row `aria-rowindex` and
-per-cell `aria-colindex`. **MVP scope:** selection + clipboard are viewport-scoped (only loaded rows; a
-Shift range whose anchor scrolled out resets); type-ahead and drag-select are deferred, and full
-keyboard operability of the header menus is tracked separately.
+per-cell `aria-colindex`. The **header column chooser is fully keyboard-operable** (Q5): Shift+F10 / the
+ContextMenu key opens it from the focused grid; it is a `role=menu` of `menuitemcheckbox` items with a
+roving tabindex, arrow/Home/End navigation, Enter/Space to toggle a visibility/pin item, and Escape/Tab
+to close and return focus to the grid (issue #53). **MVP scope:** selection + clipboard are
+viewport-scoped (only loaded rows; a Shift range whose anchor scrolled out resets); type-ahead and
+drag-select are deferred.
 
 **Quick search (loaded rows, tables.md T9).** A client-only find toolbar (opened by Cmd/Ctrl+F when
 the grid is focused, or its trigger button) highlights and steps between matches within the *loaded*
