@@ -97,11 +97,33 @@ describe('createSeriesFeeds', () => {
     const seriesIds = (buildChartOption(config).series as { id: string }[]).map((s) => s.id);
     expect(new Set(feeds.map((f) => f.id))).toEqual(new Set(seriesIds));
 
+    // An up bar (close 12 ≥ open 10) → direction dimension 1; a down bar (close < open) → 0. The volume
+    // series' per-bar itemStyle reads that dimension to tint the bar (issue #55).
     store.applyDelta(
-      delta({ upserts: [row(0, 'k', { ts: 1, o: 10, h: 15, l: 8, c: 12, vol: 99 })], totalRows: 1 })
+      delta({
+        upserts: [
+          row(0, 'up', { ts: 1, o: 10, h: 15, l: 8, c: 12, vol: 99 }),
+          row(1, 'dn', { ts: 2, o: 20, h: 22, l: 14, c: 15, vol: 40 }),
+        ],
+        totalRows: 2,
+      })
     );
     const volumeFeed = feeds.find((f) => f.id === 'bar::vol');
-    expect(volumeFeed?.renderData()).toEqual([[1, 99]]);
+    expect(volumeFeed?.renderData()).toEqual([
+      [1, 99, 1], // up: close ≥ open
+      [2, 40, 0], // down: close < open
+    ]);
+  });
+
+  it('creates no volume feed for a candlestick template with volume but no ohlc (issue #55)', () => {
+    const store = new PanelStore(immediateRaf);
+    const feeds = createSeriesFeeds(store, {
+      chartType: 'candlestick',
+      series: [{ id: 'c', volume: 'vol' }], // volume, no ohlc → no candle and no volume feed
+      xAxis: { column: 'ts', type: 'time' },
+      historyDepth: 100,
+    });
+    expect(feeds.map((f) => f.id)).toEqual([]);
   });
 });
 

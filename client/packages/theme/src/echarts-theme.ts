@@ -39,6 +39,19 @@ function pick(resolved: Readonly<TokenMap>, fallback: string, ...names: ScVar[])
   return fallback;
 }
 
+/**
+ * The bullish/bearish chart colours (`--sc-up`/`--sc-down`, ADR-0020 `--sc-chart-up`/`--sc-chart-down`).
+ * Shared by the candlestick's itemStyle and the candlestick volume bars' per-bar tint (issue #55), so
+ * an up/down volume bar matches its candle. Exported so the chart wrapper can pass them to the volume
+ * bar series (ECharts themes style by series *type*, not per-bar, so the bar can't get them via the theme).
+ */
+export function chartUpDownColors(resolved: Readonly<TokenMap>): { up: string; down: string } {
+  return {
+    up: pick(resolved, '#1ea672', '--sc-chart-up', '--sc-up'),
+    down: pick(resolved, '#dc2626', '--sc-chart-down', '--sc-down'),
+  };
+}
+
 /** Collect `--sc-ref-series-1..N` (contiguous) into the categorical palette. */
 function seriesPalette(resolved: Readonly<TokenMap>): string[] {
   const out: string[] = [];
@@ -55,6 +68,7 @@ function seriesPalette(resolved: Readonly<TokenMap>): string[] {
 export function deriveEChartsTheme(resolved: Readonly<TokenMap>): EChartsTheme {
   // Read the new ADR-0020 structural anchors first; old names kept as fallbacks during the transition.
   const text = pick(resolved, '#1f2937', '--sc-color-text');
+  const upDown = chartUpDownColors(resolved);
   const muted = pick(resolved, '#6b7785', '--sc-color-text-secondary', '--sc-color-text-muted');
   const axis = pick(
     resolved,
@@ -98,10 +112,10 @@ export function deriveEChartsTheme(resolved: Readonly<TokenMap>): EChartsTheme {
     },
     candlestick: {
       itemStyle: {
-        color: pick(resolved, '#1ea672', '--sc-chart-up', '--sc-up'),
-        color0: pick(resolved, '#dc2626', '--sc-chart-down', '--sc-down'),
-        borderColor: pick(resolved, '#1ea672', '--sc-chart-up', '--sc-up'),
-        borderColor0: pick(resolved, '#dc2626', '--sc-chart-down', '--sc-down'),
+        color: upDown.up,
+        color0: upDown.down,
+        borderColor: upDown.up,
+        borderColor0: upDown.down,
       },
     },
   };

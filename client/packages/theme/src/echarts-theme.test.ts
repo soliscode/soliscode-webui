@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
 import { DENSITY_NORMAL, THEME_LIGHT } from './built-in-themes.js';
-import { deriveEChartsTheme } from './echarts-theme.js';
+import { chartUpDownColors, deriveEChartsTheme } from './echarts-theme.js';
 import { resolveTokens } from './resolve.js';
 
 describe('deriveEChartsTheme', () => {
@@ -35,5 +35,18 @@ describe('deriveEChartsTheme', () => {
     expect(fallback.backgroundColor).toBe('transparent');
     expect(fallback.color.length).toBeGreaterThan(0); // a default palette
     expect(fallback.textStyle.color).toMatch(/^#/);
+  });
+
+  it('chartUpDownColors resolves the same bullish/bearish colours the candlestick uses (issue #55)', () => {
+    const resolved = resolveTokens(THEME_LIGHT, DENSITY_NORMAL);
+    const colors = chartUpDownColors(resolved);
+    expect(colors).toEqual({ up: '#52c41a', down: '#ff4d4f' });
+    // The candlestick's itemStyle uses the same source, so a volume bar tinted with these matches its candle.
+    expect(theme.candlestick.itemStyle.color).toBe(colors.up);
+    expect(theme.candlestick.itemStyle.color0).toBe(colors.down);
+  });
+
+  it('chartUpDownColors falls back to safe defaults for an empty token map', () => {
+    expect(chartUpDownColors({})).toEqual({ up: '#1ea672', down: '#dc2626' });
   });
 });

@@ -111,6 +111,48 @@ class OhlcFeed implements SeriesFeed {
   }
 }
 
+/**
+ * A candlestick volume bar feed: zips the volume buffer with the OHLC direction so each bar can be tinted
+ * by its candle (issue #55). Emits `[x, volume, dir]` (dir `1` = up when close ≥ open, `0` = down) — the
+ * extra dimension is read by the volume series' per-bar `itemStyle.color` (chart-options `buildVolumeSeries`).
+ * Binds its own `update`-mode open/close buffers keyed by bar time, so it stays a standalone feed.
+ */
+class VolumeFeed implements SeriesFeed {
+  constructor(
+    readonly id: string,
+    private readonly volume: SeriesBuffer,
+    private readonly open: SeriesBuffer,
+    private readonly close: SeriesBuffer,
+    private readonly off: () => void
+  ) {}
+
+  get dirty(): boolean {
+    return this.volume.dirty || this.open.dirty || this.close.dirty;
+  }
+
+  renderData(): ChartDatum[] {
+    const openByX = indexByX(this.open.renderData());
+    const closeByX = indexByX(this.close.renderData());
+    return this.volume.renderData().map((p) => {
+      const o = openByX.get(p.x);
+      const c = closeByX.get(p.x);
+      // 1 = up (close ≥ open); 0 = down. Default up when a side is missing (a broken bar).
+      const dir = o !== undefined && c !== undefined && c < o ? 0 : 1;
+      return [p.x, p.y, dir];
+    });
+  }
+
+  setWindow(widthPx: number): void {
+    this.volume.setWindow(widthPx);
+    this.open.setWindow(widthPx);
+    this.close.setWindow(widthPx);
+  }
+
+  dispose(): void {
+    this.off();
+  }
+}
+
 /** Per-series feed parameters shared by the static and `seriesKey` paths. */
 interface FeedSpec {
   /** x-value column (the shared axis). */
@@ -198,14 +240,25 @@ export function createSeriesFeeds(store: PanelStore, config: ChartViewConfig): S
     if (feed !== null) {
       feeds.push(feed);
     }
-    if (config.chartType === 'candlestick' && template.volume !== undefined) {
-      const vol = store.series({
-        xColumn: spec.x,
-        yColumn: template.volume,
-        mode: 'update',
-        depth: spec.depth,
-      });
-      feeds.push(new XyFeed(volumeSeriesId(template.id), vol.buffer, vol.dispose));
+    if (
+      config.chartType === 'candlestick' &&
+      template.volume !== undefined &&
+      template.ohlc !== undefined
+    ) {
+      // Volume bars carry their candle's direction ([x, vol, dir]) so each bar tints up/down (issue #55);
+      // bind open + close alongside volume (all update-mode, keyed by bar time) to derive it.
+      const bind = (column: string): { buffer: SeriesBuffer; dispose: () => void } =>
+        store.series({ xColumn: spec.x, yColumn: column, mode: 'update', depth: spec.depth });
+      const vol = bind(template.volume);
+      const open = bind(template.ohlc.open);
+      const close = bind(template.ohlc.close);
+      feeds.push(
+        new VolumeFeed(volumeSeriesId(template.id), vol.buffer, open.buffer, close.buffer, () => {
+          vol.dispose();
+          open.dispose();
+          close.dispose();
+        })
+      );
     }
   }
   return feeds;

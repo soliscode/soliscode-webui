@@ -122,6 +122,12 @@ export function buildSeries(
   return builder(template, instance);
 }
 
+/** Bullish/bearish colours for per-bar volume tinting, resolved from the active theme (issue #55). */
+export interface VolumeTint {
+  up: string;
+  down: string;
+}
+
 /**
  * The ECharts series id of a candlestick template's paired volume bar — the base series id with a
  * reserved `::vol` suffix. Shared by the option builder and the data feed so the flush (merge-by-id)
@@ -139,9 +145,12 @@ export function volumeSeriesId(baseId: string): string {
  */
 export function buildVolumeSeries(
   template: ChartSeries,
-  instance: SeriesInstanceRef
+  instance: SeriesInstanceRef,
+  tint?: VolumeTint
 ): ChartSeriesOption | null {
-  if (template.volume === undefined) {
+  // Volume needs the candle too — the bar carries its candle's direction, and the data feed requires
+  // open/close (chart-stream.ts). No ohlc ⇒ no candle series either, so no paired volume bar (issue #55).
+  if (template.volume === undefined || template.ohlc === undefined) {
     return null;
   }
   return {
@@ -151,6 +160,19 @@ export function buildVolumeSeries(
     xAxisIndex: 1,
     yAxisIndex: 1,
     animation: false,
+    // Per-bar up/down tint driven by the volume feed's direction dimension `[x, vol, dir]` (dir `0` =
+    // down), so a volume bar matches its candle (issue #55). Omitted (theme default) with no tint.
+    ...(tint !== undefined
+      ? {
+          itemStyle: {
+            color: (params: { value?: unknown }): string => {
+              const value = params.value;
+              const dir = Array.isArray(value) ? (value as unknown[])[2] : undefined;
+              return dir === 0 ? tint.down : tint.up;
+            },
+          },
+        }
+      : {}),
     data: [],
   };
 }
@@ -172,16 +194,17 @@ function staticSeries(config: ChartViewConfig): ChartSeriesOption[] {
 }
 
 /** The paired volume bars for a candlestick config (one per template that declares `volume`). */
-function staticVolumeSeries(config: ChartViewConfig): ChartSeriesOption[] {
+function staticVolumeSeries(config: ChartViewConfig, tint?: VolumeTint): ChartSeriesOption[] {
   if (config.chartType !== 'candlestick') {
     return [];
   }
   const out: ChartSeriesOption[] = [];
   for (const template of config.series) {
-    const series = buildVolumeSeries(template, {
-      id: template.id,
-      name: template.name ?? template.id,
-    });
+    const series = buildVolumeSeries(
+      template,
+      { id: template.id, name: template.name ?? template.id },
+      tint
+    );
     if (series !== null) {
       out.push(series);
     }
@@ -201,14 +224,14 @@ function isSeriesKeyed(config: ChartViewConfig): boolean {
  * no fixed legend `data`: series are registered at runtime (one per distinct key value) and the legend
  * auto-derives from them.
  */
-export function buildChartOption(config: ChartViewConfig): EChartsOption {
+export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTint): EChartsOption {
   const dynamic = isSeriesKeyed(config);
   // A time axis auto-scales to its data extent; a category axis derives its categories from the x
   // values (`scale` is a value/log-axis option only, so it lives on the y axis).
   const xType = config.xAxis.type === 'time' ? 'time' : 'category';
   const primary = dynamic ? [] : staticSeries(config);
   // Volume sub-chart (static candlestick only); the seriesKey path doesn't fan out volume (issue #22).
-  const volume = dynamic ? [] : staticVolumeSeries(config);
+  const volume = dynamic ? [] : staticVolumeSeries(config, volumeTint);
   const series = [...primary, ...volume];
   const legend: EChartsOption['legend'] = dynamic
     ? { type: 'scroll' }
