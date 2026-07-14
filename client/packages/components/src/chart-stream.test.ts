@@ -3,7 +3,7 @@ import type { DecodedDelta, DecodedRow } from '@soliscode/connection';
 import { describe, expect, it } from 'vitest';
 
 import type { ChartViewConfig } from './chart-config.js';
-import { buildChartOption } from './chart-options.js';
+import { buildChartOption, volumeSeriesId } from './chart-options.js';
 import {
   createFlushScheduler,
   createSeriesFeeds,
@@ -91,7 +91,7 @@ describe('createSeriesFeeds', () => {
       historyDepth: 100,
     };
     const feeds = createSeriesFeeds(store, config);
-    expect(feeds.map((f) => f.id)).toEqual(['bar', 'bar::vol']);
+    expect(feeds.map((f) => f.id)).toEqual(['bar', volumeSeriesId('bar')]);
 
     // The feed ids cover exactly the registered series ids (no orphan flush to an unknown id).
     const seriesIds = (buildChartOption(config).series as { id: string }[]).map((s) => s.id);
@@ -108,7 +108,7 @@ describe('createSeriesFeeds', () => {
         totalRows: 2,
       })
     );
-    const volumeFeed = feeds.find((f) => f.id === 'bar::vol');
+    const volumeFeed = feeds.find((f) => f.id === volumeSeriesId('bar'));
     expect(volumeFeed?.renderData()).toEqual([
       [1, 99, 1], // up: close ≥ open
       [2, 40, 0], // down: close < open
@@ -271,7 +271,7 @@ describe('createSeriesKeyController', () => {
     expect(feed?.renderData()).toEqual([[1, 10, 12, 8, 15]]);
   });
 
-  it('does not create volume feeds in the fan-out path (volume is static-only)', () => {
+  it('fans out a paired volume feed per candlestick key (issue #55)', () => {
     const store = new PanelStore(immediateRaf);
     const controller = createSeriesKeyController(
       store,
@@ -289,7 +289,21 @@ describe('createSeriesKeyController', () => {
       })
     );
     controller.reconcile();
-    expect(controller.feeds.map((f) => f.id)).toEqual(['AAA']); // no 'AAA::vol' — no orphan feed
+    // The candle key gets a paired volume feed (id = volumeSeriesId(candleId)); it is NOT a separate
+    // instance — the chart wrapper emits its series skeleton alongside the candle's.
+    expect(new Set(controller.feeds.map((f) => f.id))).toEqual(
+      new Set(['AAA', volumeSeriesId('AAA')])
+    );
+    expect(controller.instances().map((i) => i.id)).toEqual(['AAA']);
+    // The volume feed carries the direction dimension [x, vol, dir]: o=1, c=1 → up (dir 1).
+    expect(controller.feeds.find((f) => f.id === volumeSeriesId('AAA'))?.renderData()).toEqual([
+      [1, 9, 1],
+    ]);
+
+    // Evicting the key disposes the paired volume feed too (it rides the value's feed set).
+    store.applyDelta(delta({ deletes: [{ index: 0, key: 'AAA' }], totalRows: 0 }));
+    controller.reconcile();
+    expect(controller.feeds.map((f) => f.id)).toEqual([]);
   });
 
   it('evicts (disposes) a value feed when its row leaves the window', () => {

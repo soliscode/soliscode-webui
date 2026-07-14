@@ -54,15 +54,18 @@ absent ids) and immediately re-windows + flushes the survivors, so there is no b
 volume bar in a second grid below the candles (features/charts.md T9). `buildChartOption` switches to a
 dual-grid layout (candles on grid 0, volume on grid 1) with a shared `dataZoom` and a linked
 `axisPointer`; the volume bar is a `bar` series on `xAxisIndex/yAxisIndex 1` whose id is the series id
-with a reserved `::vol` suffix, fed by a `VolumeFeed` that binds the volume + open + close columns
+in a reserved (NUL-namespaced) `volumeSeriesId` — collision-proof against a fanned candle id, which is a
+raw data value — fed by a `VolumeFeed` that binds the volume + open + close columns
 (`update` mode) and emits `[x, volume, dir]` (dir `1` = up when close ≥ open, `0` = down). Each bar is
 **tinted up/down** by that direction via a per-bar `itemStyle.color` on the volume series, using the
 theme's bullish/bearish colours (`chartUpDownColors`, resolved at build so it re-themes on a switch), so
 a volume bar matches its candle (issue #55). A volume bar/feed is built only for a template that has
-BOTH `volume` and `ohlc` (no candle ⇒ no paired volume). Scope (v1): the **static** candlestick path
-only — the `seriesKey` fan-out omits volume (no orphan feed); multiple candlestick templates each get a
-volume bar but they currently overlap in the single shared volume grid (a layout follow-up); both are
-tracked (issue #55).
+BOTH `volume` and `ohlc` (no candle ⇒ no paired volume). The **`seriesKey` fan-out** pairs volume too
+(issue #55): the volume PANE (grids/axes) is set up by `buildChartOption` whenever the candlestick config
+has a volume template, and each fanned key registers its candle + a paired volume bar (the wrapper's
+`seriesSkeletons` emits both) fed by a per-key `VolumeFeed`, evicted/re-pointed with the key. Remaining
+follow-up (issue #55): multiple candlestick templates each get a volume bar but they currently overlap in
+the single shared volume grid (a layout decision).
 
 **Streaming update path.** The wrapper registers a flush callback with the store (riding the
 same per-window rAF scheduler — see [data-layer](data-layer.md)); per frame, for each dirty

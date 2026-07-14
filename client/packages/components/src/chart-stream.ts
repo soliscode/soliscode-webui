@@ -170,8 +170,8 @@ interface FeedSpec {
  * `ohlc`, the others need `column`) so a feed is created iff its ECharts series skeleton is. Candlestick
  * stays `update`-mode (keyed by bar time) so its four buffers stay index-aligned for the zip; x/y series
  * use the caller's `mode` (`append` ⇒ LTTB). Returns `null` when the template lacks the needed binding.
- * (The candlestick volume bar is paired in `createSeriesFeeds`, not here — keep volume out of the
- * shared `makeFeed` so the seriesKey fan-out never creates an orphan volume feed.)
+ * (The candlestick volume bar is a separate {@link makeVolumeFeed} — kept out of `makeFeed` so it pairs
+ * with the candle only where volume is wanted, on both the static and `seriesKey` paths.)
  */
 function makeFeed(
   store: PanelStore,
@@ -220,13 +220,47 @@ function makeFeed(
 }
 
 /**
+ * The paired volume bar feed for a candlestick template that declares `volume` — a {@link VolumeFeed}
+ * binding volume + open + close (update mode) under `id` (the volume series id). Returns `null` unless the
+ * template has both `volume` and `ohlc`. Shared by the static path and the `seriesKey` fan-out (issue #55);
+ * `spec.keyFilter` scopes it to one key's row for the fan-out.
+ */
+function makeVolumeFeed(
+  store: PanelStore,
+  template: ChartSeries,
+  id: string,
+  spec: FeedSpec
+): SeriesFeed | null {
+  const ohlc = template.ohlc;
+  if (template.volume === undefined || ohlc === undefined) {
+    return null;
+  }
+  const bind = (column: string): { buffer: SeriesBuffer; dispose: () => void } =>
+    store.series({
+      xColumn: spec.x,
+      yColumn: column,
+      mode: 'update',
+      depth: spec.depth,
+      keyFilter: spec.keyFilter,
+    });
+  const vol = bind(template.volume);
+  const open = bind(ohlc.open);
+  const close = bind(ohlc.close);
+  return new VolumeFeed(id, vol.buffer, open.buffer, close.buffer, () => {
+    vol.dispose();
+    open.dispose();
+    close.dispose();
+  });
+}
+
+/**
  * Build a {@link SeriesFeed} per declared `config.series` (the non-`seriesKey` path). Binds in `update`
  * mode keyed by the x column — correct for both a single advancing row and a row-per-point table, with
  * no inter-row corruption. (Per-key fan-out + append-mode LTTB is the `seriesKey` path below.)
  *
  * A candlestick template with a `volume` column also gets a paired volume bar feed (id from
- * {@link volumeSeriesId}, matching {@link buildVolumeSeries}). Volume is a static-path concern only —
- * the `seriesKey` fan-out deliberately omits it (no orphan feed to an unregistered series, issue #22).
+ * {@link volumeSeriesId}, matching {@link buildVolumeSeries}). The `seriesKey` fan-out pairs volume too
+ * (per key, issue #55) — see {@link createSeriesKeyController}.
  */
 export function createSeriesFeeds(store: PanelStore, config: ChartViewConfig): SeriesFeed[] {
   const spec: FeedSpec = {
@@ -240,25 +274,12 @@ export function createSeriesFeeds(store: PanelStore, config: ChartViewConfig): S
     if (feed !== null) {
       feeds.push(feed);
     }
-    if (
-      config.chartType === 'candlestick' &&
-      template.volume !== undefined &&
-      template.ohlc !== undefined
-    ) {
-      // Volume bars carry their candle's direction ([x, vol, dir]) so each bar tints up/down (issue #55);
-      // bind open + close alongside volume (all update-mode, keyed by bar time) to derive it.
-      const bind = (column: string): { buffer: SeriesBuffer; dispose: () => void } =>
-        store.series({ xColumn: spec.x, yColumn: column, mode: 'update', depth: spec.depth });
-      const vol = bind(template.volume);
-      const open = bind(template.ohlc.open);
-      const close = bind(template.ohlc.close);
-      feeds.push(
-        new VolumeFeed(volumeSeriesId(template.id), vol.buffer, open.buffer, close.buffer, () => {
-          vol.dispose();
-          open.dispose();
-          close.dispose();
-        })
-      );
+    if (config.chartType === 'candlestick') {
+      // Volume bars carry their candle's direction ([x, vol, dir]) so each bar tints up/down (issue #55).
+      const volumeFeed = makeVolumeFeed(store, template, volumeSeriesId(template.id), spec);
+      if (volumeFeed !== null) {
+        feeds.push(volumeFeed);
+      }
     }
   }
   return feeds;
@@ -362,6 +383,22 @@ export function createSeriesKeyController(
       feeds.push(feed);
       instances.push({ id, name, template });
       valueFeeds.push(feed);
+      // A candlestick key also fans out its paired volume bar (issue #55): a VolumeFeed under this
+      // candle's volume series id, scoped to the same rep row. It's not a separate instance — the chart
+      // wrapper emits its series skeleton alongside the candle's; on evict/re-point it rides `valueFeeds`.
+      if (config.chartType === 'candlestick') {
+        const volumeFeed = makeVolumeFeed(store, template, volumeSeriesId(id), {
+          ...baseSpec,
+          keyFilter: rowKey,
+        });
+        if (volumeFeed !== null) {
+          if (width > 0) {
+            volumeFeed.setWindow(width);
+          }
+          feeds.push(volumeFeed);
+          valueFeeds.push(volumeFeed);
+        }
+      }
     }
     return { instances, feeds: valueFeeds };
   };

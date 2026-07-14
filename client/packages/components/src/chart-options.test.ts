@@ -161,6 +161,22 @@ describe('buildChartOption', () => {
     expect(option).not.toHaveProperty('axisPointer');
   });
 
+  it('sets up the dual-grid volume pane for a seriesKey candlestick with volume (issue #55)', () => {
+    const option = buildChartOption(
+      config({
+        chartType: 'candlestick',
+        seriesKey: 'symbol',
+        series: [{ id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' }],
+      })
+    );
+    // The volume pane (two grids/axes + shared zoom) is set up even though the initial series list is
+    // empty — the fanned candle + paired volume series are registered per key at runtime.
+    expect(option.grid).toHaveLength(2);
+    expect(option.xAxis).toHaveLength(2);
+    expect(series(option)).toHaveLength(0);
+    expect(option.legend).toMatchObject({ type: 'scroll' }); // dynamic legend, no fixed data
+  });
+
   it('builds a dual-grid layout with a paired volume bar for a candlestick with volume', () => {
     const option = buildChartOption(
       config({
@@ -189,7 +205,7 @@ describe('buildChartOption', () => {
     expect(s[0]).toMatchObject({ id: 'c', type: 'candlestick' });
     expect(s[0]).not.toHaveProperty('xAxisIndex'); // candlestick stays on the default (grid 0)
     expect(s[1]).toMatchObject({
-      id: 'c::vol',
+      id: volumeSeriesId('c'),
       name: 'c Vol',
       type: 'bar',
       xAxisIndex: 1,
@@ -206,7 +222,7 @@ describe('buildChartOption', () => {
       }),
       { up: '#00ff00', down: '#ff0000' }
     );
-    const vol = series(option).find((s) => s['id'] === 'c::vol') as
+    const vol = series(option).find((s) => s['id'] === volumeSeriesId('c')) as
       | { itemStyle?: { color?: (params: { value?: unknown }) => string } }
       | undefined;
     const color = vol?.itemStyle?.color;
@@ -222,7 +238,7 @@ describe('buildChartOption', () => {
         series: [{ id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' }],
       })
     );
-    const vol = series(option).find((s) => s['id'] === 'c::vol');
+    const vol = series(option).find((s) => s['id'] === volumeSeriesId('c'));
     expect(vol).not.toHaveProperty('itemStyle');
   });
 
@@ -231,7 +247,7 @@ describe('buildChartOption', () => {
       config({ chartType: 'candlestick', series: [{ id: 'c', volume: 'vol' }] }) // volume, no ohlc
     );
     // No candle (no ohlc) ⇒ no paired volume bar, and no dual-grid volume pane.
-    expect(series(option).some((s) => s['id'] === 'c::vol')).toBe(false);
+    expect(series(option).some((s) => s['id'] === volumeSeriesId('c'))).toBe(false);
   });
 });
 
@@ -268,15 +284,28 @@ describe('buildSeries', () => {
   });
 });
 
+describe('volumeSeriesId', () => {
+  it('namespaces the volume id so it cannot collide with a fanned candle id (raw data value)', () => {
+    // The seriesKey fan-out uses raw values as candle ids. A plain `${id}::vol` suffix would let a value
+    // literally `AAA::vol` collide with key `AAA`'s volume series. The namespaced id can't be a value.
+    const candleA = 'AAA';
+    const volA = volumeSeriesId(candleA);
+    expect(volA).not.toBe(candleA);
+    // A candle id equal to another key's would-be suffixed volume string is still distinct from its id.
+    expect(volumeSeriesId('AAA::vol')).not.toBe(volA);
+    // Distinct base ids yield distinct, injective volume ids.
+    expect(volumeSeriesId('AAA')).not.toBe(volumeSeriesId('BBB'));
+  });
+});
+
 describe('buildVolumeSeries', () => {
-  it('builds a volume bar on the volume pane with the ::vol id', () => {
-    expect(volumeSeriesId('c')).toBe('c::vol');
+  it('builds a volume bar on the volume pane with the paired volume id', () => {
     const s = buildVolumeSeries(
       { id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' },
       { id: 'c', name: 'Candle' }
     );
     expect(s).toMatchObject({
-      id: 'c::vol',
+      id: volumeSeriesId('c'),
       name: 'Candle Vol',
       type: 'bar',
       xAxisIndex: 1,
