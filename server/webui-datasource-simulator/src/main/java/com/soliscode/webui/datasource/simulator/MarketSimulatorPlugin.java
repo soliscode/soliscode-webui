@@ -58,9 +58,12 @@ import com.soliscode.webui.datasource.spi.Version;
  * not appear in a blotter served from another. It is therefore an example-app affordance only and out
  * of scope for the two-tier SLO run (#26); a real blotter belongs behind a shared store.
  *
+ * <p>It also serves an {@code ohlc-bars} table (issue #55): a real candlestick source that aggregates
+ * each symbol's ticks into a current OHLC bar per {@code barIntervalMs} bucket (open/high/low/close/volume).
+ *
  * <p>Config keys: {@code instrumentCount} (default 100), {@code ticksPerSecond} (default 50),
  * {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42), {@code fillsPerOrder}
- * (default 3), {@code fillDelayMs} (default 250).
+ * (default 3), {@code fillDelayMs} (default 250), {@code barIntervalMs} (default 60000, the OHLC bucket).
  */
 public final class MarketSimulatorPlugin implements DataSourcePlugin {
 
@@ -81,6 +84,22 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     public static final String COL_FILLED = "filledQty";
     public static final String COL_STATUS = "status";
     public static final String COL_TIME = "time";
+
+    /**
+     * The OHLC-bar table id + its column ids (issue #55): a REAL candlestick source. One row per symbol —
+     * a "current bar" that updates in place: within a time bucket its high/low/close/volume are patched;
+     * on a bucket rollover its {@code barStart} advances and open/high/low/close reset. So a window-1
+     * candlestick chart accumulates a candle time series by the {@code barStart} x-column.
+     */
+    public static final String OHLC_TABLE = "ohlc-bars";
+    public static final String COL_OHLC_BAR_START = "barStart";
+    public static final String COL_OHLC_OPEN = "open";
+    public static final String COL_OHLC_HIGH = "high";
+    public static final String COL_OHLC_LOW = "low";
+    public static final String COL_OHLC_CLOSE = "close";
+    public static final String COL_OHLC_VOLUME = "volume";
+
+    private static final int DEFAULT_BAR_INTERVAL_MS = 60_000;
 
     /** The order command this demo plugin applies its position-limit rule to. */
     private static final String ORDER_COMMAND_ID = "cmd.order";
@@ -127,6 +146,9 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     private long seed;
     private int fillsPerOrder;
     private int fillDelayMs;
+    // OHLC bar bucket width (issue #55). Read at init (not hot-patchable): each ohlc-bars subscription
+    // captures it, so a mid-bar interval change would split bars inconsistently — a restart is cleaner.
+    private int barIntervalMs;
 
     @Override
     public PluginDescriptor descriptor() {
@@ -144,6 +166,8 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
         this.seed = context.config().getLong("seed", 42L);
         this.fillsPerOrder = Math.max(1, context.config().getInt("fillsPerOrder", DEFAULT_FILLS));
         this.fillDelayMs = Math.max(1, context.config().getInt("fillDelayMs", DEFAULT_FILL_DELAY_MS));
+        this.barIntervalMs =
+                Math.max(1, context.config().getInt("barIntervalMs", DEFAULT_BAR_INTERVAL_MS));
     }
 
     @Override
@@ -234,6 +258,9 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
         if (BLOTTER_TABLE.equals(table.tableId())) {
             return subscribeBlotter(listener);
         }
+        if (OHLC_TABLE.equals(table.tableId())) {
+            return subscribeOhlc(listener);
+        }
         return subscribePrices(listener);
     }
 
@@ -288,6 +315,107 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
         subscription.bind(handle);
         active.add(subscription);
         return subscription;
+    }
+
+    /**
+     * Subscribe to the OHLC-bar table (issue #55): a REAL candlestick source. Like {@link #subscribePrices}
+     * this is per-subscriber and deterministic in {@code seed} — its own {@link Random} drives the same
+     * price walk — but it aggregates each symbol's ticks into a **current bar** (one row per symbol keyed
+     * by symbol). Within a {@code barIntervalMs} bucket a tick patches high/low/close/volume; when the
+     * wall-clock bucket rolls over, the row's {@code barStart} advances and open/high/low/close reset to the
+     * new tick's price — so the client OhlcFeed (update-mode keyed by x=barStart) grows a candle time series.
+     */
+    private Subscription subscribeOhlc(final SubscriptionListener listener) {
+        final Random rnd = new Random(seed);
+        final RecordKey[] keys = new RecordKey[instrumentCount];
+        final BigDecimal[] prices = new BigDecimal[instrumentCount];
+        final long[] barStart = new long[instrumentCount];
+        final BigDecimal[] open = new BigDecimal[instrumentCount];
+        final BigDecimal[] high = new BigDecimal[instrumentCount];
+        final BigDecimal[] low = new BigDecimal[instrumentCount];
+        final BigDecimal[] close = new BigDecimal[instrumentCount];
+        final long[] volume = new long[instrumentCount];
+        final long intervalMicros = (long) barIntervalMs * 1_000L;
+        for (int i = 0; i < instrumentCount; i++) {
+            keys[i] = RecordKey.of(symbol(i));
+            prices[i] = BigDecimal.valueOf(PRICE_BASE + rnd.nextInt(PRICE_SPREAD))
+                    .setScale(PRICE_SCALE, RoundingMode.HALF_UP);
+        }
+
+        final SimSubscription subscription = new SimSubscription();
+        final AtomicInteger seedCursor = new AtomicInteger();
+        final Duration period = Duration.ofNanos(1_000_000_000L / ticksPerSecond);
+        final ScheduledHandle handle = ctx.scheduler().scheduleAtFixedRate(() -> {
+            if (seedCursor.get() < instrumentCount) {
+                while (seedCursor.get() < instrumentCount) {
+                    if (subscription.closed()) {
+                        return;
+                    }
+                    final int i = seedCursor.get();
+                    barStart[i] = nowMicros() / intervalMicros * intervalMicros;
+                    open[i] = prices[i];
+                    high[i] = prices[i];
+                    low[i] = prices[i];
+                    close[i] = prices[i];
+                    volume[i] = 0L;
+                    listener.onRecord(keys[i], ohlcRow(keys[i].value(), barStart[i],
+                            open[i], high[i], low[i], close[i], volume[i]));
+                    seedCursor.incrementAndGet();
+                }
+                return;
+            }
+            for (int u = 0; u < updatesPerTick; u++) {
+                if (subscription.closed()) {
+                    return;
+                }
+                final int i = rnd.nextInt(instrumentCount);
+                prices[i] = nextPrice(prices[i], rnd);
+                final long tickVolume = 100L * (1 + rnd.nextInt(20));
+                final long bucket = nowMicros() / intervalMicros * intervalMicros;
+                if (bucket != barStart[i]) {
+                    // Bucket rollover — a new bar (barStart + all four OHLC reset to this tick). DELIVER the
+                    // new bar FIRST, commit the per-symbol arrays only after a successful onPatch — the same
+                    // advance-on-success discipline as seeding. A contained onPatch failure then re-attempts
+                    // the rollover next tick rather than stranding the client on the old candle x (its later
+                    // same-bucket patches carry no barStart, so they'd corrupt the old candle).
+                    listener.onPatch(keys[i], ohlcRow(keys[i].value(), bucket,
+                            prices[i], prices[i], prices[i], prices[i], tickVolume));
+                    barStart[i] = bucket;
+                    open[i] = prices[i];
+                    high[i] = prices[i];
+                    low[i] = prices[i];
+                    close[i] = prices[i];
+                    volume[i] = tickVolume;
+                } else {
+                    high[i] = high[i].max(prices[i]);
+                    low[i] = low[i].min(prices[i]);
+                    close[i] = prices[i];
+                    volume[i] += tickVolume;
+                    listener.onPatch(keys[i], FieldMap.builder()
+                            .decimal(COL_OHLC_HIGH, high[i])
+                            .decimal(COL_OHLC_LOW, low[i])
+                            .decimal(COL_OHLC_CLOSE, close[i])
+                            .int64(COL_OHLC_VOLUME, volume[i])
+                            .build());
+                }
+            }
+        }, Duration.ZERO, period);
+        subscription.bind(handle);
+        active.add(subscription);
+        return subscription;
+    }
+
+    private static FieldMap ohlcRow(final String symbol, final long barStart, final BigDecimal open,
+            final BigDecimal high, final BigDecimal low, final BigDecimal close, final long volume) {
+        return FieldMap.builder()
+                .string(COL_SYMBOL, symbol)
+                .int64(COL_OHLC_BAR_START, barStart)
+                .decimal(COL_OHLC_OPEN, open)
+                .decimal(COL_OHLC_HIGH, high)
+                .decimal(COL_OHLC_LOW, low)
+                .decimal(COL_OHLC_CLOSE, close)
+                .int64(COL_OHLC_VOLUME, volume)
+                .build();
     }
 
     /**

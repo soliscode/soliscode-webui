@@ -21,6 +21,17 @@
         "fillsPerOrder": "3",
         "fillDelayMs": "250"
       }
+    },
+    {
+      "id": "ohlc-sim",
+      "plugin": "soliscode.market-simulator",
+      "adapterGroup": "monolith",
+      "config": {
+        "instrumentCount": "8",
+        "ticksPerSecond": "50",
+        "updatesPerTick": "8",
+        "barIntervalMs": "2000"
+      }
     }
   ],
   "commands": [
@@ -121,6 +132,42 @@
         {
           "id": "time",
           "type": "timestamp"
+        }
+      ]
+    },
+    {
+      "id": "ohlc-bars",
+      "type": "source",
+      "source": "ohlc-sim",
+      "key": ["symbol"],
+      "columns": [
+        {
+          "id": "symbol",
+          "type": "string"
+        },
+        {
+          "id": "barStart",
+          "type": "timestamp"
+        },
+        {
+          "id": "open",
+          "type": "decimal"
+        },
+        {
+          "id": "high",
+          "type": "decimal"
+        },
+        {
+          "id": "low",
+          "type": "decimal"
+        },
+        {
+          "id": "close",
+          "type": "decimal"
+        },
+        {
+          "id": "volume",
+          "type": "int64"
         }
       ]
     }
@@ -265,11 +312,11 @@
       "title": "Candle + Volume (demo)",
       "view": {
         "type": "chart",
-        "table": "prices",
+        "table": "ohlc-bars",
         "config": {
           "chartType": "candlestick",
           "xAxis": {
-            "column": "lastUpdate",
+            "column": "barStart",
             "type": "time"
           },
           "series": [
@@ -277,12 +324,12 @@
               "id": "s.ohlc",
               "name": "Price",
               "ohlc": {
-                "open": "price",
-                "high": "price",
-                "low": "price",
-                "close": "price"
+                "open": "open",
+                "high": "high",
+                "low": "low",
+                "close": "close"
               },
-              "volume": "bidSize"
+              "volume": "volume"
             }
           ],
           "historyDepth": 500

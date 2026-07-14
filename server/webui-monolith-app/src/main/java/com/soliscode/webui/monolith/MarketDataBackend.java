@@ -66,6 +66,13 @@ public final class MarketDataBackend {
     /** The blotter's parent-reference column (a self-reference into the order-key space). */
     public static final String BLOTTER_PARENT_COLUMN = MarketSimulatorPlugin.COL_PARENT;
 
+    /**
+     * The real OHLC-bar candlestick source (M6.22 / issue #55): the simulator aggregates each symbol's
+     * ticks into a current bar per interval, so the candlestick binds to genuine open/high/low/close
+     * columns instead of aliasing {@code price}. Fed by a dedicated dense {@code ohlc-sim} dataSource.
+     */
+    public static final String OHLC_TABLE_REF = MarketSimulatorPlugin.OHLC_TABLE;
+
     private static final String SOURCE_ID = TABLE_REF + "-sim";
     private static final String UI_SERVER_ID = "monolith-ui";
 
@@ -97,12 +104,23 @@ public final class MarketDataBackend {
             column(MarketSimulatorPlugin.COL_STATUS, ColumnType.COLUMN_TYPE_STRING),
             column(MarketSimulatorPlugin.COL_TIME, ColumnType.COLUMN_TYPE_TIMESTAMP));
 
+    /** The OHLC-bar table's columns (issue #55): one current bar per symbol, keyed by {@code symbol}. */
+    private static final List<ColumnSchema> OHLC_SCHEMA = List.of(
+            column(MarketSimulatorPlugin.COL_SYMBOL, ColumnType.COLUMN_TYPE_STRING),
+            column(MarketSimulatorPlugin.COL_OHLC_BAR_START, ColumnType.COLUMN_TYPE_TIMESTAMP),
+            column(MarketSimulatorPlugin.COL_OHLC_OPEN, ColumnType.COLUMN_TYPE_DECIMAL),
+            column(MarketSimulatorPlugin.COL_OHLC_HIGH, ColumnType.COLUMN_TYPE_DECIMAL),
+            column(MarketSimulatorPlugin.COL_OHLC_LOW, ColumnType.COLUMN_TYPE_DECIMAL),
+            column(MarketSimulatorPlugin.COL_OHLC_CLOSE, ColumnType.COLUMN_TYPE_DECIMAL),
+            column(MarketSimulatorPlugin.COL_OHLC_VOLUME, ColumnType.COLUMN_TYPE_INT64));
+
     /** Container-instantiated endpoints (not Spring beans) reach the shared backend through this. */
     private static volatile MarketDataBackend instance;
 
     private final MaterializedTable table = new MaterializedTable(TABLE_REF);
     private final MaterializedTable treeTable = new MaterializedTable(TREE_TABLE_REF);
     private final MaterializedTable blotterTable = new MaterializedTable(BLOTTER_TABLE_REF);
+    private final MaterializedTable ohlcTable = new MaterializedTable(OHLC_TABLE_REF);
     // Subscribable tables by ref → the table + the schema announced in SUBSCRIBED.
     private final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
     private final NotificationGateway notifications;
@@ -113,6 +131,7 @@ public final class MarketDataBackend {
     private DemandPublisher demandPublisher;
     private RecordSubscription recordSubscription;
     private RecordSubscription blotterSubscription;
+    private RecordSubscription ohlcSubscription;
     private final CommandAudit commandAudit;
     // Injected so Spring initializes it (publishes the bundled metadata) BEFORE this bean starts — the
     // source reconciler subscribed in start() then reconciles the active definition immediately.
@@ -132,11 +151,13 @@ public final class MarketDataBackend {
         recordSubscription = transport.subscribeRecords(TABLE_REF, recordHandler(table, TABLE_REF));
         blotterSubscription =
                 transport.subscribeRecords(BLOTTER_TABLE_REF, recordHandler(blotterTable, BLOTTER_TABLE_REF));
+        ohlcSubscription =
+                transport.subscribeRecords(OHLC_TABLE_REF, recordHandler(ohlcTable, OHLC_TABLE_REF));
 
         // UI-server side: declare demand for the tables before starting the source, so the host opens the
         // simulator subscriptions at start (catch-up) rather than waiting a demand-poll cycle.
         demandPublisher = transport.demandPublisher(UI_SERVER_ID);
-        demandPublisher.demand(Set.of(TABLE_REF, BLOTTER_TABLE_REF));
+        demandPublisher.demand(Set.of(TABLE_REF, BLOTTER_TABLE_REF, OHLC_TABLE_REF));
 
         // Adapter side: run the simulator under the plugin host (supervision + demand-driven ingest +
         // snapshot serving). The simulator is bundled on the classpath, so the host runs over a preloaded
@@ -164,6 +185,7 @@ public final class MarketDataBackend {
         tables.put(TABLE_REF, new TableHandle(table, SCHEMA));
         tables.put(TREE_TABLE_REF, new TableHandle(treeTable, TREE_SCHEMA));
         tables.put(BLOTTER_TABLE_REF, new TableHandle(blotterTable, BLOTTER_SCHEMA));
+        tables.put(OHLC_TABLE_REF, new TableHandle(ohlcTable, OHLC_SCHEMA));
         seedTree();
 
         instance = this;
@@ -256,6 +278,7 @@ public final class MarketDataBackend {
         }
         closeQuietly(recordSubscription);
         closeQuietly(blotterSubscription);
+        closeQuietly(ohlcSubscription);
         if (transport != null) {
             transport.close();
         }
