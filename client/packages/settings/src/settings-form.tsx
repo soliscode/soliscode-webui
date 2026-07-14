@@ -1,8 +1,9 @@
-import { Form, Input, InputNumber, Select, Switch } from 'antd';
+import { Form } from 'antd';
 import type { ReactElement } from 'react';
 
 import type { Scope, SettingDeclaration, SettingsAccessor } from './types.js';
 import { useSetting } from './use-setting.js';
+import { renderWidget } from './widgets.js';
 
 export interface SettingsFormProps {
   accessor: SettingsAccessor;
@@ -10,62 +11,6 @@ export interface SettingsFormProps {
   declarations: SettingDeclaration[];
   /** The scope a change writes to. */
   scope: Scope;
-}
-
-/** Map a declaration + current value to a controlled AntD control (settings-framework.md widgets). */
-function control(
-  decl: SettingDeclaration,
-  value: unknown,
-  commit: (next: unknown) => void
-): ReactElement {
-  switch (decl.type) {
-    case 'boolean':
-      return (
-        <Switch
-          checked={value === true}
-          onChange={(checked) => {
-            commit(checked);
-          }}
-        />
-      );
-    case 'enum':
-      return (
-        <Select
-          value={value as string | number | undefined}
-          style={{ minWidth: 180 }}
-          options={(decl.values ?? []).map((v) => ({
-            value: v as string | number,
-            label: String(v),
-          }))}
-          onChange={(next) => {
-            commit(next);
-          }}
-        />
-      );
-    case 'integer':
-    case 'number':
-    case 'decimal':
-    case 'duration':
-      return (
-        <InputNumber
-          value={typeof value === 'number' ? value : undefined}
-          min={decl.minimum}
-          max={decl.maximum}
-          onChange={(next) => {
-            commit(next);
-          }}
-        />
-      );
-    default:
-      return (
-        <Input
-          value={typeof value === 'string' ? value : ''}
-          onChange={(e) => {
-            commit(e.target.value);
-          }}
-        />
-      );
-  }
 }
 
 /** One declaration as a labeled control bound to the accessor (commits at `scope` on change). */
@@ -90,7 +35,7 @@ function Field({
   };
   return (
     <Form.Item label={decl.title} help={decl.ui?.help} data-setting={decl.id}>
-      {control(decl, value, commit)}
+      {renderWidget(decl, value, commit)}
     </Form.Item>
   );
 }

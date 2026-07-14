@@ -197,6 +197,33 @@ describe('SettingsService — persistence', () => {
   });
 });
 
+describe('SettingsService — effective + hasOverride', () => {
+  it('reports the effective value and the scope it came from', async () => {
+    const svc = new SettingsService();
+    svc.register(DECL);
+    const ctx = { appId: 'demo' };
+    expect(svc.effective('flash.ms', ctx)).toEqual({ value: 400, source: 'default' });
+
+    await svc.accessor(ctx).set('flash.ms', 100, 'global');
+    expect(svc.effective('flash.ms', ctx)).toEqual({ value: 100, source: 'global' });
+
+    await svc.accessor(ctx).set('flash.ms', 200, 'app');
+    expect(svc.effective('flash.ms', ctx)).toEqual({ value: 200, source: 'app' }); // narrower wins
+  });
+
+  it('reports an override at a scope independently of whether a narrower scope shadows it', async () => {
+    const svc = new SettingsService();
+    svc.register(DECL);
+    const ctx = { appId: 'demo' };
+    await svc.accessor(ctx).set('flash.ms', 100, 'global');
+    await svc.accessor(ctx).set('flash.ms', 200, 'app');
+    // `app` shadows in the effective cascade, but `global` still holds its own override.
+    expect(svc.hasOverride('flash.ms', 'global', ctx)).toBe(true);
+    expect(svc.hasOverride('flash.ms', 'app', ctx)).toBe(true);
+    expect(svc.hasOverride('flash.ms', 'panel', { panelId: 'p' })).toBe(false);
+  });
+});
+
 describe('SettingsService — load validation', () => {
   const storeOf = (values: ScopedValue[]): SettingsStore => ({
     load: () => Promise.resolve(values),
