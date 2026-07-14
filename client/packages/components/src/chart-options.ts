@@ -129,6 +129,26 @@ export interface VolumeTint {
 }
 
 /**
+ * The single candle template that gets a paired volume bar, or `undefined` for none. Only **one** volume
+ * pane is supported (issue #55): multiple candle templates — or a multi-key `seriesKey` fan-out — would
+ * overlap their volume bars on the one shared volume grid, and the candles themselves already overlap, so
+ * an elaborate multi-volume layout is false correctness (deferred behind a real OHLC source). So volume
+ * renders only for the FIRST `volume`+`ohlc` template, and for a `seriesKey` chart only when the fan-out
+ * is single-key (`seriesCap === 1`). This is the ONE decision point shared by the option builder, the
+ * data feeds, and the runtime series registration, so all three agree on exactly which volume exists.
+ */
+export function volumeTemplate(config: ChartViewConfig): ChartSeries | undefined {
+  if (config.chartType !== 'candlestick') {
+    return undefined;
+  }
+  const seriesKeyed = config.seriesKey !== undefined && config.seriesKey !== '';
+  if (seriesKeyed && config.seriesCap !== 1) {
+    return undefined; // a multi-key fan-out's volume bars would overlap — suppressed (issue #55)
+  }
+  return config.series.find((t) => t.volume !== undefined && t.ohlc !== undefined);
+}
+
+/**
  * The ECharts series id of a candlestick template's paired volume bar. Shared by the option builder and
  * the data feed so the flush (merge-by-id) lands the volume data on the right series. The `seriesKey`
  * fan-out uses raw data VALUES as candle series ids (issue #55), so the volume id is namespaced with a
@@ -196,23 +216,18 @@ function staticSeries(config: ChartViewConfig): ChartSeriesOption[] {
   return out;
 }
 
-/** The paired volume bars for a candlestick config (one per template that declares `volume`). */
+/** The paired volume bar for a candlestick config — at most one (the primary; {@link volumeTemplate}). */
 function staticVolumeSeries(config: ChartViewConfig, tint?: VolumeTint): ChartSeriesOption[] {
-  if (config.chartType !== 'candlestick') {
+  const template = volumeTemplate(config);
+  if (template === undefined) {
     return [];
   }
-  const out: ChartSeriesOption[] = [];
-  for (const template of config.series) {
-    const series = buildVolumeSeries(
-      template,
-      { id: template.id, name: template.name ?? template.id },
-      tint
-    );
-    if (series !== null) {
-      out.push(series);
-    }
-  }
-  return out;
+  const series = buildVolumeSeries(
+    template,
+    { id: template.id, name: template.name ?? template.id },
+    tint
+  );
+  return series !== null ? [series] : [];
 }
 
 /** True when the view fans series out dynamically by a `seriesKey` column. */
@@ -233,13 +248,11 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
   // values (`scale` is a value/log-axis option only, so it lives on the y axis).
   const xType = config.xAxis.type === 'time' ? 'time' : 'category';
   const primary = dynamic ? [] : staticSeries(config);
-  // Volume sub-chart: the static path builds the bars now; the seriesKey path registers them per key at
-  // runtime (issue #55), but the volume PANE (grids/axes) is still set up here so the fanned volume bars
-  // have a grid 1 to bind to.
+  // Volume sub-chart (at most one pane, {@link volumeTemplate}): the static path builds the one bar now;
+  // a single-key seriesKey candlestick registers its bar at runtime (issue #55), but the volume PANE
+  // (grids/axes) is still set up here so that fanned volume bar has a grid 1 to bind to.
   const volume = dynamic ? [] : staticVolumeSeries(config, volumeTint);
-  const wantsVolumePane =
-    config.chartType === 'candlestick' &&
-    config.series.some((t) => t.volume !== undefined && t.ohlc !== undefined);
+  const wantsVolumePane = volumeTemplate(config) !== undefined;
   const series = [...primary, ...volume];
   const legend: EChartsOption['legend'] = dynamic
     ? { type: 'scroll' }

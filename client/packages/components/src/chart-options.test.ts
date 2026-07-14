@@ -161,20 +161,48 @@ describe('buildChartOption', () => {
     expect(option).not.toHaveProperty('axisPointer');
   });
 
-  it('sets up the dual-grid volume pane for a seriesKey candlestick with volume (issue #55)', () => {
+  it('sets up the dual-grid volume pane for a single-key seriesKey candlestick with volume (#55)', () => {
     const option = buildChartOption(
       config({
         chartType: 'candlestick',
         seriesKey: 'symbol',
+        seriesCap: 1, // single-key fan-out → one volume pane; a multi-key fan-out suppresses volume
         series: [{ id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' }],
       })
     );
     // The volume pane (two grids/axes + shared zoom) is set up even though the initial series list is
-    // empty — the fanned candle + paired volume series are registered per key at runtime.
+    // empty — the fanned candle + paired volume series are registered at runtime for the one key.
     expect(option.grid).toHaveLength(2);
     expect(option.xAxis).toHaveLength(2);
     expect(series(option)).toHaveLength(0);
     expect(option.legend).toMatchObject({ type: 'scroll' }); // dynamic legend, no fixed data
+  });
+
+  it('suppresses the volume pane for a multi-key seriesKey candlestick (overlap; issue #55)', () => {
+    const option = buildChartOption(
+      config({
+        chartType: 'candlestick',
+        seriesKey: 'symbol', // default cap (>1) ⇒ many keys' volume bars would overlap → no volume
+        series: [{ id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' }],
+      })
+    );
+    expect(Array.isArray(option.grid)).toBe(false); // single grid — no volume pane
+  });
+
+  it('renders only the first candle template’s volume when several declare it (issue #55)', () => {
+    const option = buildChartOption(
+      config({
+        chartType: 'candlestick',
+        series: [
+          { id: 'a', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'va' },
+          { id: 'b', ohlc: { open: 'o2', high: 'h2', low: 'l2', close: 'c2' }, volume: 'vb' },
+        ],
+      })
+    );
+    const volIds = series(option)
+      .map((s) => s['id'])
+      .filter((id) => id === volumeSeriesId('a') || id === volumeSeriesId('b'));
+    expect(volIds).toEqual([volumeSeriesId('a')]); // only the first template's volume bar
   });
 
   it('builds a dual-grid layout with a paired volume bar for a candlestick with volume', () => {

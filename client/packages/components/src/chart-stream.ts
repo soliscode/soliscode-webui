@@ -8,7 +8,7 @@
 import type { PanelRow, PanelStore, SeriesBuffer } from '@soliscode/connection';
 
 import type { ChartSeries, ChartViewConfig } from './chart-config.js';
-import { volumeSeriesId } from './chart-options.js';
+import { volumeSeriesId, volumeTemplate } from './chart-options.js';
 
 /** Default per-key series cap when a `seriesKey` view doesn't set one (matches the subscription window). */
 const DEFAULT_SERIES_CAP = 64;
@@ -258,9 +258,9 @@ function makeVolumeFeed(
  * mode keyed by the x column — correct for both a single advancing row and a row-per-point table, with
  * no inter-row corruption. (Per-key fan-out + append-mode LTTB is the `seriesKey` path below.)
  *
- * A candlestick template with a `volume` column also gets a paired volume bar feed (id from
- * {@link volumeSeriesId}, matching {@link buildVolumeSeries}). The `seriesKey` fan-out pairs volume too
- * (per key, issue #55) — see {@link createSeriesKeyController}.
+ * The one primary candle template ({@link volumeTemplate}) also gets a paired volume bar feed (id from
+ * {@link volumeSeriesId}, matching {@link buildVolumeSeries}). The `seriesKey` fan-out pairs volume only
+ * for a single-key config (`seriesCap === 1`, issue #55) — see {@link createSeriesKeyController}.
  */
 export function createSeriesFeeds(store: PanelStore, config: ChartViewConfig): SeriesFeed[] {
   const spec: FeedSpec = {
@@ -268,13 +268,14 @@ export function createSeriesFeeds(store: PanelStore, config: ChartViewConfig): S
     depth: config.historyDepth,
     maxPoints: config.maxPoints,
   };
+  const volT = volumeTemplate(config); // at most one candle gets volume (issue #55)
   const feeds: SeriesFeed[] = [];
   for (const template of config.series) {
     const feed = makeFeed(store, config.chartType, template, template.id, 'update', spec);
     if (feed !== null) {
       feeds.push(feed);
     }
-    if (config.chartType === 'candlestick') {
+    if (template === volT) {
       // Volume bars carry their candle's direction ([x, vol, dir]) so each bar tints up/down (issue #55).
       const volumeFeed = makeVolumeFeed(store, template, volumeSeriesId(template.id), spec);
       if (volumeFeed !== null) {
@@ -339,6 +340,7 @@ export function createSeriesKeyController(
 ): SeriesKeyController {
   const keyColumn = config.seriesKey ?? '';
   const cap = Math.max(1, Math.floor(config.seriesCap ?? DEFAULT_SERIES_CAP));
+  const volT = volumeTemplate(config); // the one candle template that gets volume (or none), issue #55
   const baseSpec = {
     x: config.xAxis.column,
     depth: config.historyDepth,
@@ -383,10 +385,11 @@ export function createSeriesKeyController(
       feeds.push(feed);
       instances.push({ id, name, template });
       valueFeeds.push(feed);
-      // A candlestick key also fans out its paired volume bar (issue #55): a VolumeFeed under this
+      // A single-key candlestick fan-out also pairs its volume bar (issue #55): a VolumeFeed under this
       // candle's volume series id, scoped to the same rep row. It's not a separate instance — the chart
       // wrapper emits its series skeleton alongside the candle's; on evict/re-point it rides `valueFeeds`.
-      if (config.chartType === 'candlestick') {
+      // Only the primary volume template renders (multi-key volume would overlap — volumeTemplate gates it).
+      if (template === volT) {
         const volumeFeed = makeVolumeFeed(store, template, volumeSeriesId(id), {
           ...baseSpec,
           keyFilter: rowKey,

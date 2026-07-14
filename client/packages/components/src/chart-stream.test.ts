@@ -125,6 +125,21 @@ describe('createSeriesFeeds', () => {
     });
     expect(feeds.map((f) => f.id)).toEqual([]);
   });
+
+  it('builds only the first candle template’s volume feed when several declare it (issue #55)', () => {
+    const store = new PanelStore(immediateRaf);
+    const feeds = createSeriesFeeds(store, {
+      chartType: 'candlestick',
+      series: [
+        { id: 'a', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'va' },
+        { id: 'b', ohlc: { open: 'o2', high: 'h2', low: 'l2', close: 'c2' }, volume: 'vb' },
+      ],
+      xAxis: { column: 'ts', type: 'time' },
+      historyDepth: 100,
+    });
+    // Both candles, but only the FIRST template's volume (a::vol) — b's volume is suppressed (overlap).
+    expect(feeds.map((f) => f.id)).toEqual(['a', volumeSeriesId('a'), 'b']);
+  });
 });
 
 describe('createSeriesKeyController', () => {
@@ -271,12 +286,13 @@ describe('createSeriesKeyController', () => {
     expect(feed?.renderData()).toEqual([[1, 10, 12, 8, 15]]);
   });
 
-  it('fans out a paired volume feed per candlestick key (issue #55)', () => {
+  it('fans out a paired volume feed for a single-key candlestick fan-out (issue #55)', () => {
     const store = new PanelStore(immediateRaf);
     const controller = createSeriesKeyController(
       store,
       lineConfig({
         chartType: 'candlestick',
+        seriesCap: 1, // single-key ⇒ volume renders; a multi-key fan-out suppresses it (overlap)
         series: [
           { id: 'bar', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' },
         ],
@@ -304,6 +320,31 @@ describe('createSeriesKeyController', () => {
     store.applyDelta(delta({ deletes: [{ index: 0, key: 'AAA' }], totalRows: 0 }));
     controller.reconcile();
     expect(controller.feeds.map((f) => f.id)).toEqual([]);
+  });
+
+  it('suppresses volume for a multi-key candlestick fan-out (would overlap; issue #55)', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(
+      store,
+      // Default cap (>1) ⇒ many keys, whose volume bars would overlap the one grid → no volume feed.
+      lineConfig({
+        chartType: 'candlestick',
+        series: [
+          { id: 'bar', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' },
+        ],
+      })
+    );
+    store.applyDelta(
+      delta({
+        upserts: [
+          row(0, 'AAA', { symbol: 'AAA', ts: 1, o: 1, h: 2, l: 0, c: 1, vol: 9 }),
+          row(1, 'BBB', { symbol: 'BBB', ts: 1, o: 3, h: 4, l: 2, c: 3, vol: 5 }),
+        ],
+        totalRows: 2,
+      })
+    );
+    controller.reconcile();
+    expect(controller.feeds.map((f) => f.id)).toEqual(['AAA', 'BBB']); // candles only, no `::vol` feeds
   });
 
   it('evicts (disposes) a value feed when its row leaves the window', () => {
