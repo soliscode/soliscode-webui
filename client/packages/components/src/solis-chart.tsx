@@ -8,7 +8,7 @@
  * ECharts is tree-shaken: `echarts/core` plus the used charts (line/bar/candlestick), components
  * (grid/tooltip/dataZoom/legend), and the canvas renderer — registered once at module load.
  */
-import { deriveEChartsTheme, type TokenMap } from '@soliscode/theme';
+import { chartUpDownColors, deriveEChartsTheme, type TokenMap } from '@soliscode/theme';
 import type { PanelStore } from '@soliscode/connection';
 import { BarChart, CandlestickChart, LineChart } from 'echarts/charts';
 import {
@@ -200,7 +200,6 @@ export function SolisChart({
         ? createSeriesKeyController(store, config)
         : null;
     const feeds = controller !== null ? controller.feeds : createSeriesFeeds(store, config);
-    const baseOption = buildChartOption(config);
 
     let chart: EChartsType | null = null;
     let scheduler: FlushScheduler | null = null;
@@ -301,7 +300,11 @@ export function SolisChart({
         echarts.registerTheme(ACTIVE_THEME, deriveEChartsTheme(theme.tokens()));
       }
       const c = echarts.init(el, theme !== undefined ? ACTIVE_THEME : null, { renderer: 'canvas' });
-      c.setOption(baseOption);
+      // Resolve the volume up/down tint from the CURRENT theme each build so it re-themes on a switch
+      // (ECharts themes are init-time, and a `bar` series can't get per-bar direction colours from the
+      // theme — issue #55). Absent theme ⇒ no tint (default bar colour).
+      const volumeTint = theme !== undefined ? chartUpDownColors(theme.tokens()) : undefined;
+      c.setOption(buildChartOption(config, volumeTint));
       const width = el.clientWidth;
       if (controller !== null) {
         // Width first so feeds created by reconcile size correctly. Reconcile the live set (add new

@@ -197,6 +197,42 @@ describe('buildChartOption', () => {
     });
     expect(option.legend).toMatchObject({ data: ['c', 'c Vol'] });
   });
+
+  it('tints volume bars up/down from the direction dimension when a volume tint is given (issue #55)', () => {
+    const option = buildChartOption(
+      config({
+        chartType: 'candlestick',
+        series: [{ id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' }],
+      }),
+      { up: '#00ff00', down: '#ff0000' }
+    );
+    const vol = series(option).find((s) => s['id'] === 'c::vol') as
+      | { itemStyle?: { color?: (params: { value?: unknown }) => string } }
+      | undefined;
+    const color = vol?.itemStyle?.color;
+    expect(typeof color).toBe('function');
+    expect(color?.({ value: [1, 99, 1] })).toBe('#00ff00'); // up bar (dir 1)
+    expect(color?.({ value: [2, 40, 0] })).toBe('#ff0000'); // down bar (dir 0)
+  });
+
+  it('omits the volume itemStyle without a tint (theme default bar colour)', () => {
+    const option = buildChartOption(
+      config({
+        chartType: 'candlestick',
+        series: [{ id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'vol' }],
+      })
+    );
+    const vol = series(option).find((s) => s['id'] === 'c::vol');
+    expect(vol).not.toHaveProperty('itemStyle');
+  });
+
+  it('builds no volume bar for a candlestick template with volume but no ohlc (issue #55)', () => {
+    const option = buildChartOption(
+      config({ chartType: 'candlestick', series: [{ id: 'c', volume: 'vol' }] }) // volume, no ohlc
+    );
+    // No candle (no ohlc) ⇒ no paired volume bar, and no dual-grid volume pane.
+    expect(series(option).some((s) => s['id'] === 'c::vol')).toBe(false);
+  });
 });
 
 describe('buildSeries', () => {
