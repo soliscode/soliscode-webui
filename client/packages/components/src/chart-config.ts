@@ -38,8 +38,9 @@ export interface ChartSeries {
   ohlc?: OhlcBinding;
   /**
    * Optional volume column rendered as a paired bar in a volume **sub-chart** below the candlestick
-   * (features/charts.md T9). The derived volume series uses this series' id with a reserved `::vol`
-   * suffix. Supported on the static candlestick path; the `seriesKey` fan-out omits volume (issue #22).
+   * (features/charts.md T9), tinted up/down per bar. Only ONE volume pane is supported (issue #55): the
+   * FIRST `volume`+`ohlc` template renders volume, and a `seriesKey` fan-out only when single-key
+   * (`seriesCap === 1`) — multi-template / multi-key volume would overlap the one grid, so it's suppressed.
    */
   volume?: string;
   /** Value format id (doc 07 formats: price, compactInt, …) for the tooltip/crosshair readout. */

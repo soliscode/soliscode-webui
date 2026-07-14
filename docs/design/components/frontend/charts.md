@@ -59,13 +59,14 @@ raw data value — fed by a `VolumeFeed` that binds the volume + open + close co
 (`update` mode) and emits `[x, volume, dir]` (dir `1` = up when close ≥ open, `0` = down). Each bar is
 **tinted up/down** by that direction via a per-bar `itemStyle.color` on the volume series, using the
 theme's bullish/bearish colours (`chartUpDownColors`, resolved at build so it re-themes on a switch), so
-a volume bar matches its candle (issue #55). A volume bar/feed is built only for a template that has
-BOTH `volume` and `ohlc` (no candle ⇒ no paired volume). The **`seriesKey` fan-out** pairs volume too
-(issue #55): the volume PANE (grids/axes) is set up by `buildChartOption` whenever the candlestick config
-has a volume template, and each fanned key registers its candle + a paired volume bar (the wrapper's
-`seriesSkeletons` emits both) fed by a per-key `VolumeFeed`, evicted/re-pointed with the key. Remaining
-follow-up (issue #55): multiple candlestick templates each get a volume bar but they currently overlap in
-the single shared volume grid (a layout decision).
+a volume bar matches its candle (issue #55). **At most one volume pane** is supported (`volumeTemplate` is
+the single decision point shared by the option builder, the feeds, and the runtime registration): volume
+renders only for the FIRST `volume`+`ohlc` template, and for a `seriesKey` chart only when the fan-out is
+single-key (`seriesCap === 1`). A multiple-candle or multi-key candlestick would overlap its volume bars on
+the one shared grid — and the candles themselves already overlap — so the extras are suppressed rather than
+given a false-correctness layout (stacked/grouped/per-key sub-grids); a real multi-volume layout is deferred
+behind a real OHLC source (issue #55). The `seriesKey` single-key fan-out registers its candle + a paired
+volume bar (the wrapper's `seriesSkeletons` emits both) fed by a `VolumeFeed`, evicted/re-pointed with the key.
 
 **Streaming update path.** The wrapper registers a flush callback with the store (riding the
 same per-window rAF scheduler — see [data-layer](data-layer.md)); per frame, for each dirty

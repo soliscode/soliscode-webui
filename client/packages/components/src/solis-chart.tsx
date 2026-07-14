@@ -28,6 +28,7 @@ import {
   buildChartOption,
   buildSeries,
   buildVolumeSeries,
+  volumeTemplate,
   type ChartSeriesOption,
 } from './chart-options.js';
 import {
@@ -243,6 +244,7 @@ export function SolisChart({
       persist();
     };
 
+    const volT = volumeTemplate(config); // the one candle template that gets a volume bar (or none)
     const seriesSkeletons = (instances: readonly SeriesInstance[]): ChartSeriesOption[] => {
       const out: ChartSeriesOption[] = [];
       // Re-resolve the volume tint from the current theme so a fan-out registered after a theme switch
@@ -257,10 +259,10 @@ export function SolisChart({
           out.push(series);
         }
         // A candlestick key also gets its paired volume bar (issue #55) — id from the candle instance id,
-        // matching the fan-out's per-key VolumeFeed (chart-stream.ts). Gated on the candlestick type (as
-        // the feed is), so a non-candle config with a stray ohlc+volume template can't register an unfed
-        // bar on the (absent) volume axis.
-        if (config.chartType === 'candlestick') {
+        // matching the fan-out's per-key VolumeFeed (chart-stream.ts). Gated on the ONE volume template
+        // (volumeTemplate), so only the primary candle registers a volume bar (a multi-key fan-out's
+        // volumes would overlap) and a non-candle config can't register an unfed bar on the absent axis.
+        if (instance.template === volT) {
           const volume = buildVolumeSeries(
             instance.template,
             { id: instance.id, name: instance.name },
