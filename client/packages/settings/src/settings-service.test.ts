@@ -159,4 +159,119 @@ describe('SettingsService — persistence', () => {
     await expect(acc.reset('flash.ms', 'view')).rejects.toThrow('ws down');
     expect(acc.get('flash.ms')).toBe(500); // prior value restored
   });
+
+  it('rolls same-key coalesced writes back to the pre-edit baseline (not an intermediate) on reject', async () => {
+    const store: SettingsStore = {
+      load: () => Promise.resolve([]),
+      save: () => Promise.reject(new Error('ws down')),
+      remove: () => Promise.resolve(),
+    };
+    const svc = new SettingsService({ store });
+    svc.register(DECL);
+    const acc = svc.accessor(FULL_CTX);
+    // Two rapid edits to the SAME (id, scope); the second supersedes the first before either settles.
+    const p1 = acc.set('flash.ms', 100, 'global');
+    const p2 = acc.set('flash.ms', 200, 'global');
+    await Promise.allSettled([p1, p2]);
+    // Both revert to the pre-edit baseline (default) — NOT stuck at the intermediate 100 (split-brain).
+    expect(acc.get('flash.ms')).toBe(400);
+  });
+
+  it('keeps the confirmed value when a superseding write fails after an earlier one persisted', async () => {
+    // The earlier write (#1) persists; the superseding write (#2) fails — the value must stay at the
+    // confirmed 100, not roll all the way back to the pre-streak default.
+    let n = 0;
+    const store: SettingsStore = {
+      load: () => Promise.resolve([]),
+      save: () => (++n === 1 ? Promise.resolve() : Promise.reject(new Error('down'))),
+      remove: () => Promise.resolve(),
+    };
+    const svc = new SettingsService({ store });
+    svc.register(DECL);
+    const acc = svc.accessor(FULL_CTX);
+    const p1 = acc.set('flash.ms', 100, 'global');
+    const p2 = acc.set('flash.ms', 200, 'global');
+    await p1; // persisted → advances the baseline to 100
+    await expect(p2).rejects.toThrow('down');
+    expect(acc.get('flash.ms')).toBe(100); // confirmed 100, not the pre-streak default
+  });
+});
+
+describe('SettingsService — load validation', () => {
+  const storeOf = (values: ScopedValue[]): SettingsStore => ({
+    load: () => Promise.resolve(values),
+    save: () => Promise.resolve(),
+    remove: () => Promise.resolve(),
+  });
+
+  it('discards a stored value that violates its declaration (falls back through the cascade)', async () => {
+    const svc = new SettingsService({
+      store: storeOf([{ scope: 'global', key: '', id: 'mode', value: 'gone' }]),
+    });
+    // The stored 'gone' is no longer an allowed enum value (declaration tightened across versions).
+    svc.register({
+      id: 'mode',
+      title: 'Mode',
+      type: 'enum',
+      values: ['light', 'dark'],
+      default: 'light',
+      scopes: ['global'],
+    });
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await svc.load();
+    expect(svc.accessor({}).get('mode')).toBe('light'); // discarded → default
+    expect(warn).toHaveBeenCalledOnce();
+    warn.mockRestore();
+  });
+
+  it('discards a numeric value outside the declared bounds', async () => {
+    const svc = new SettingsService({
+      store: storeOf([{ scope: 'global', key: '', id: 'flash.ms', value: 999999 }]),
+    });
+    svc.register({ ...DECL, maximum: 5000 });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await svc.load();
+    expect(svc.accessor(FULL_CTX).get('flash.ms')).toBe(400); // out of [_, 5000] → default
+  });
+
+  it('retains a value with no declaration yet, surfacing it once a matching declaration appears', async () => {
+    const svc = new SettingsService({
+      store: storeOf([{ scope: 'global', key: '', id: 'later', value: 5 }]),
+    });
+    await svc.load(); // no declaration for 'later' at load — retained, not rendered
+    expect(svc.accessor({}).get('later')).toBeUndefined();
+    svc.register({ id: 'later', title: 'Later', type: 'integer', default: 1, scopes: ['global'] });
+    expect(svc.accessor({}).get('later')).toBe(5); // the retained value now resolves
+  });
+
+  it('discards a decimal (string) outside the declared bounds but retains one within', async () => {
+    const overBounds = new SettingsService({
+      store: storeOf([{ scope: 'global', key: '', id: 'px', value: '9999' }]),
+    });
+    overBounds.register({
+      id: 'px',
+      title: 'Px',
+      type: 'decimal',
+      default: '1.0',
+      maximum: 100,
+      scopes: ['global'],
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    await overBounds.load();
+    expect(overBounds.accessor({}).get('px')).toBe('1.0'); // '9999' > 100 → discarded → default
+
+    const inBounds = new SettingsService({
+      store: storeOf([{ scope: 'global', key: '', id: 'px', value: '42.5' }]),
+    });
+    inBounds.register({
+      id: 'px',
+      title: 'Px',
+      type: 'decimal',
+      default: '1.0',
+      maximum: 100,
+      scopes: ['global'],
+    });
+    await inBounds.load();
+    expect(inBounds.accessor({}).get('px')).toBe('42.5'); // within bounds → retained
+  });
 });
