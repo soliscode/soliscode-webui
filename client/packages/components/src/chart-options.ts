@@ -129,12 +129,15 @@ export interface VolumeTint {
 }
 
 /**
- * The ECharts series id of a candlestick template's paired volume bar — the base series id with a
- * reserved `::vol` suffix. Shared by the option builder and the data feed so the flush (merge-by-id)
- * lands the volume data on the right series.
+ * The ECharts series id of a candlestick template's paired volume bar. Shared by the option builder and
+ * the data feed so the flush (merge-by-id) lands the volume data on the right series. The `seriesKey`
+ * fan-out uses raw data VALUES as candle series ids (issue #55), so the volume id is namespaced with a
+ * leading NUL delimiter — a control char that isn't expected in our decoded-string data path. A candle id
+ * (a value) equals a volume id only if a value STARTS WITH that NUL marker, so in practice they never
+ * collide. (A plain suffix like `id + '::vol'` would collide with a value literally `<other>::vol`.)
  */
 export function volumeSeriesId(baseId: string): string {
-  return `${baseId}::vol`;
+  return `\u0000vol:${baseId}`;
 }
 
 /**
@@ -230,14 +233,19 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
   // values (`scale` is a value/log-axis option only, so it lives on the y axis).
   const xType = config.xAxis.type === 'time' ? 'time' : 'category';
   const primary = dynamic ? [] : staticSeries(config);
-  // Volume sub-chart (static candlestick only); the seriesKey path doesn't fan out volume (issue #22).
+  // Volume sub-chart: the static path builds the bars now; the seriesKey path registers them per key at
+  // runtime (issue #55), but the volume PANE (grids/axes) is still set up here so the fanned volume bars
+  // have a grid 1 to bind to.
   const volume = dynamic ? [] : staticVolumeSeries(config, volumeTint);
+  const wantsVolumePane =
+    config.chartType === 'candlestick' &&
+    config.series.some((t) => t.volume !== undefined && t.ohlc !== undefined);
   const series = [...primary, ...volume];
   const legend: EChartsOption['legend'] = dynamic
     ? { type: 'scroll' }
     : { type: 'scroll', data: series.map((s) => String(s.name ?? s.id)) };
 
-  if (volume.length > 0) {
+  if (wantsVolumePane) {
     // Dual grid: candlestick on grid 0 (default axis indices), the volume bars on grid 1. A shared
     // dataZoom and a linked axisPointer keep the two panes in lockstep (charts.md T9 sub-chart).
     return {

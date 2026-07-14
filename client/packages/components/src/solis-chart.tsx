@@ -24,7 +24,12 @@ import type { ReactElement } from 'react';
 import { useEffect, useRef } from 'react';
 
 import type { ChartViewConfig } from './chart-config.js';
-import { buildChartOption, buildSeries, type ChartSeriesOption } from './chart-options.js';
+import {
+  buildChartOption,
+  buildSeries,
+  buildVolumeSeries,
+  type ChartSeriesOption,
+} from './chart-options.js';
 import {
   createFlushScheduler,
   createSeriesFeeds,
@@ -240,6 +245,9 @@ export function SolisChart({
 
     const seriesSkeletons = (instances: readonly SeriesInstance[]): ChartSeriesOption[] => {
       const out: ChartSeriesOption[] = [];
+      // Re-resolve the volume tint from the current theme so a fan-out registered after a theme switch
+      // (build() re-runs) gets fresh up/down colours (issue #55).
+      const tint = theme !== undefined ? chartUpDownColors(theme.tokens()) : undefined;
       for (const instance of instances) {
         const series = buildSeries(config.chartType, instance.template, {
           id: instance.id,
@@ -247,6 +255,20 @@ export function SolisChart({
         });
         if (series !== null) {
           out.push(series);
+        }
+        // A candlestick key also gets its paired volume bar (issue #55) — id from the candle instance id,
+        // matching the fan-out's per-key VolumeFeed (chart-stream.ts). Gated on the candlestick type (as
+        // the feed is), so a non-candle config with a stray ohlc+volume template can't register an unfed
+        // bar on the (absent) volume axis.
+        if (config.chartType === 'candlestick') {
+          const volume = buildVolumeSeries(
+            instance.template,
+            { id: instance.id, name: instance.name },
+            tint
+          );
+          if (volume !== null) {
+            out.push(volume);
+          }
         }
       }
       return out;
