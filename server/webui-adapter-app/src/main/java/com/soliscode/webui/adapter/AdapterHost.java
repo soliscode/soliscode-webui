@@ -21,6 +21,7 @@ import com.soliscode.webui.plugin.host.SourceStatus;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.transport.kafka.KafkaTransport;
+import com.soliscode.webui.transport.spi.NotificationPublisher;
 import com.soliscode.webui.transport.spi.Transport;
 
 /**
@@ -44,6 +45,7 @@ public final class AdapterHost {
     // here (not the host) because the host treats an injected transport as the caller's to close.
     private volatile Transport transport;
     private volatile DefaultPluginHost host;
+    private volatile NotificationPublisher notificationPublisher;
     private volatile boolean started;
 
     AdapterHost(final AdapterProperties properties) {
@@ -58,6 +60,9 @@ public final class AdapterHost {
         }
         transport = buildTransport();
         host = buildHost(transport);
+        // Publish the host's rate-capped plugin notifications to the UI tier over the bus (issue #52).
+        notificationPublisher = transport.notificationPublisher(props.adapter().group());
+        host.setNotificationSink(new AdapterNotificationSink(notificationPublisher));
         final List<Source> sources = props.adapter().sources();
         for (final Source source : sources) {
             host.startSource(source.toDefinition());
@@ -106,6 +111,9 @@ public final class AdapterHost {
         started = false;
         if (host != null) {
             host.close();   // stops every source, then the demand loop
+        }
+        if (notificationPublisher != null) {
+            notificationPublisher.close();
         }
         if (transport != null) {
             transport.close();

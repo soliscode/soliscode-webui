@@ -24,6 +24,7 @@ import com.soliscode.webui.monolith.notification.Severity;
 import com.soliscode.webui.plugin.host.PluginNotifications;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Notification;
+import com.soliscode.webui.transport.spi.BusNotification;
 
 /**
  * Wires the {@link NotificationService} fan-out core into the running monolith: adapts each
@@ -73,6 +74,35 @@ public final class NotificationGateway {
         raise(new NotificationEvent(UUID.randomUUID().toString(), fromSpi(raised.severity()), raised.title(),
                 raised.body(), raised.eventClass(), Audience.all(), actions,
                 System.currentTimeMillis() * 1000L, metadata.activeAppId()));
+    }
+
+    /**
+     * UI-server sink for a notification arriving over the bus from a remote adapter (issue #52): the
+     * distributed counterpart of {@link #raiseFromSource}. Unlike that in-process path, the id + timestamp
+     * were stamped by the ADAPTER (carried on the bus) and are preserved here — never re-stamped — so an
+     * at-least-once redelivery keeps the same id and the client dedupes. (The monolith's own plugins stay
+     * on the direct in-process path; this is the seam a UI-tier server wires to a transport subscription.)
+     */
+    public void raiseFromBus(final BusNotification bus) {
+        raise(toEvent(bus, metadata.activeAppId()));
+    }
+
+    /** Maps a bus notification to a domain event addressed to all entitled sessions of {@code appId}. */
+    static NotificationEvent toEvent(final BusNotification bus, final String appId) {
+        final List<NotificationAction> actions = bus.actions().stream()
+                .map(action -> new NotificationAction(action.type(), action.label(), action.target()))
+                .toList();
+        return new NotificationEvent(bus.id(), fromName(bus.severity()), bus.title(), bus.body(),
+                bus.eventClass(), Audience.all(), actions, bus.tsMicros(), appId);
+    }
+
+    /** Parse a bus severity name to the domain {@link Severity}; an unknown name degrades to INFO. */
+    private static Severity fromName(final String name) {
+        try {
+            return Severity.valueOf(name);
+        } catch (final IllegalArgumentException unknown) {
+            return Severity.INFO;
+        }
     }
 
     private static Severity fromSpi(final NotificationSeverity severity) {

@@ -51,6 +51,29 @@ public interface Transport extends AutoCloseable {
     CompletionStage<SnapshotResponse> requestSnapshot(
             String adapterGroup, String tableId, SnapshotRequest request);
 
+    /**
+     * Adapter side: a publisher for the adapter→UI notification stream of {@code adapterGroup}
+     * (notification-service.md; issue #52). The default throws — a transport gains notification support by
+     * overriding it (both the in-proc and Kafka transports do). Notifications are low-volume ORDERED events
+     * (not table state): no seq/gap/snapshot recovery, at-least-once toward each UI server, deduped by id.
+     */
+    default NotificationPublisher notificationPublisher(final String adapterGroup) {
+        throw new UnsupportedOperationException("notification transport not supported by this transport");
+    }
+
+    /**
+     * UI-server side: subscribe to the notifications an adapter group publishes, delivering each to
+     * {@code handler}. {@code uiServerId} scopes the subscription to this UI instance so every instance
+     * independently receives every notification published while it is subscribed (fan-out — Kafka: one
+     * consumer group per UI instance; delivery is at-least-once toward a positioned subscriber, not a
+     * replay of notifications published before it subscribed — those heal via {@code recent()} backfill).
+     * The default throws (see {@link #notificationPublisher(String)}).
+     */
+    default NotificationSubscription subscribeNotifications(
+            final String uiServerId, final String adapterGroup, final NotificationHandler handler) {
+        throw new UnsupportedOperationException("notification transport not supported by this transport");
+    }
+
     /** UI-server side: declare demanded tables (idempotent, full-set semantics). */
     DemandPublisher demandPublisher(String uiServerId);
 

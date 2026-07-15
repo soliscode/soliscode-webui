@@ -26,3 +26,26 @@ message BusRecord {
   string key = 2;
   map<string, soliscode.swp.v1.FieldValue> fields = 3;
 }
+
+// A plugin/system notification crossing the bus from an adapter to the UI servers (notification-service.md;
+// issue #52), distinct from the client SWP Notification: it carries the raising source id and is an
+// internal transport schema. The adapter stamps `id` + `ts_micros` at publish so an at-least-once
+// redelivery carries the same id and the client dedupes on it. `severity` is the NotificationSeverity
+// enum name (INFO | SUCCESS | WARNING | ERROR | CRITICAL) — kept a string so the bus schema does not
+// depend on the datasource SPI.
+message BusNotification {
+  string id = 1;
+  string source_id = 2;
+  string severity = 3;
+  string title = 4;
+  string body = 5;
+  string event_class = 6;
+  repeated BusNotificationAction actions = 7;
+  int64 ts_micros = 8;
+}
+
+message BusNotificationAction {
+  string type = 1;
+  string label = 2;
+  string target = 3;
+}
