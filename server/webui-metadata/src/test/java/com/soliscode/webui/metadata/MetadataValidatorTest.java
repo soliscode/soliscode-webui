@@ -55,6 +55,12 @@ class MetadataValidatorTest {
                     { "id": "qty", "type": "int64", "required": true }
                   ] }
               ],
+              "settings": [
+                { "id": "grid.flashDurationMs", "title": "Flash", "type": "integer",
+                  "default": 250, "minimum": 0, "maximum": 2000, "scopes": ["global", "app"] },
+                { "id": "notifications.sound", "title": "Sound", "type": "boolean",
+                  "default": true, "scopes": ["global"] }
+              ],
               "menus": [
                 { "id": "menu.market", "title": "Market", "items": [
                   { "type": "open-panel", "panel": "panel.watchlist" },
@@ -71,6 +77,21 @@ class MetadataValidatorTest {
     void aWellFormedDefinitionPasses() {
         assertTrue(validator.validate(VALID).isEmpty(),
                 () -> "expected no errors but got " + validator.validate(VALID));
+    }
+
+    @Test
+    void aTopLevelSettingsBlockIsAccepted() {
+        // doc 07 top-level settings[] (issue #54): the server serves the declarations opaquely (the client
+        // interprets + validates them), so the validator must not reject a definition that carries them.
+        final String withSettings =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "settings": [
+                    { "id": "x.y", "title": "X", "type": "boolean", "default": false, "scopes": ["global"] }
+                  ] }
+                """;
+        assertTrue(validator.validate(withSettings).isEmpty(),
+                () -> "expected settings[] to be accepted but got " + validator.validate(withSettings));
     }
 
     @Test
