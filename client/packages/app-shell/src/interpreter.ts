@@ -21,6 +21,7 @@ import type {
   TableColumnConfig,
   TableViewConfig,
 } from '@soliscode/components';
+import type { Scope, SettingDeclaration, SettingType } from '@soliscode/settings';
 import type { ThemeDefinition } from '@soliscode/theme';
 
 export interface AppInfo {
@@ -163,6 +164,8 @@ export interface AppModel {
   commands: Map<string, CommandDefinition>;
   /** Per-event-class sound declarations (defaults + customizability) for the sound engine. */
   sounds: SoundDeclaration[];
+  /** App-declared setting declarations (doc 07 top-level `settings[]`); registered with SettingsService. */
+  settings: SettingDeclaration[];
   menus: MenuModel[];
   /** App-defined color/density themes (overlay the built-in base sets); registered with the engine. */
   themes: ThemeDefinition[];
@@ -202,6 +205,68 @@ function alignOf(value: unknown): 'left' | 'right' | 'center' | undefined {
 
 function pinnedOf(value: unknown): 'left' | 'right' | undefined {
   return value === 'left' || value === 'right' ? value : undefined;
+}
+
+const SETTING_TYPES: ReadonlySet<string> = new Set<SettingType>([
+  'string',
+  'integer',
+  'number',
+  'decimal',
+  'boolean',
+  'enum',
+  'color',
+  'duration',
+  'soundRef',
+]);
+const SETTING_SCOPES: ReadonlySet<string> = new Set<Scope>(['global', 'app', 'panel', 'view']);
+
+/** One app-declared setting (doc 07 top-level `settings[]`) → a {@link SettingDeclaration}, or null when
+ *  unrenderable: a blank id, an unrecognized `type`, or no valid `scopes`. Unlike command params (kept
+ *  and failed-closed), a bad setting declaration has no widget/scope, so it is simply dropped. */
+function interpretSettingDecl(s: Json): SettingDeclaration | null {
+  const id = str(s['id']);
+  const type = str(s['type']);
+  // A NUL in the id would corrupt the value-store key separator (SettingsService); reject it here since
+  // server-side settings validation doesn't cover this yet.
+  if (id === '' || id.includes('\u0000') || !SETTING_TYPES.has(type)) {
+    return null;
+  }
+  const scopes = arr(s['scopes']).filter(
+    (x): x is Scope => typeof x === 'string' && SETTING_SCOPES.has(x)
+  );
+  if (scopes.length === 0) {
+    return null;
+  }
+  const ui = interpretSettingUi(s['ui']);
+  return {
+    id,
+    title: str(s['title'], id),
+    type: type as SettingType,
+    default: s['default'],
+    values: Array.isArray(s['values']) ? s['values'] : undefined,
+    minimum: num(s['minimum']),
+    maximum: num(s['maximum']),
+    scopes,
+    sensitive: s['sensitive'] === true ? true : undefined,
+    ui,
+  };
+}
+
+/** The optional UI hints on a setting declaration; undefined when none are set. */
+function interpretSettingUi(value: unknown): SettingDeclaration['ui'] {
+  const u = obj(value);
+  const ui = {
+    group: str(u['group']) || undefined,
+    widget: str(u['widget']) || undefined,
+    help: str(u['help']) || undefined,
+    order: num(u['order']),
+  };
+  const hasAny =
+    ui.group !== undefined ||
+    ui.widget !== undefined ||
+    ui.help !== undefined ||
+    ui.order !== undefined;
+  return hasAny ? ui : undefined;
 }
 
 /** Parse a `{param: from}` map of strings, dropping non-string/empty entries; undefined when empty. */
@@ -285,6 +350,13 @@ export function interpret(json: string): AppModel {
     }))
     .filter((s) => s.eventClass !== '' && s.asset !== '');
 
+  // settings[] (doc 07): app-declared setting declarations; invalid ones (bad type / no valid scope /
+  // blank id) are dropped. Registered with SettingsService and surfaced in the global settings dialog.
+  const settings: SettingDeclaration[] = arr(root['settings'])
+    .map(obj)
+    .map(interpretSettingDecl)
+    .filter((d): d is SettingDeclaration => d !== null);
+
   const menus: MenuModel[] = arr(root['menus'])
     .map(obj)
     .filter((m) => str(m['id']) !== '')
@@ -314,7 +386,18 @@ export function interpret(json: string): AppModel {
     .filter((t) => str(t['type']) !== '')
     .map((t) => ({ type: str(t['type']), fields: strRecord(t['fields']) ?? {} }));
 
-  return { app, tables, panels, commands, sounds, menus, themes, defaultThemes, contextTypes };
+  return {
+    app,
+    tables,
+    panels,
+    commands,
+    sounds,
+    settings,
+    menus,
+    themes,
+    defaultThemes,
+    contextTypes,
+  };
 }
 
 /** Parse `themes[]` into typed theme definitions (provenance 'app'); the server validated them. */
