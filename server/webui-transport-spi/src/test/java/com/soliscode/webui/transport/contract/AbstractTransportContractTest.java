@@ -24,6 +24,10 @@ import com.soliscode.webui.common.record.RecordDelta.Patch;
 import com.soliscode.webui.common.record.RecordDelta.Upsert;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.common.record.TableRecord;
+import com.soliscode.webui.transport.spi.BusNotification;
+import com.soliscode.webui.transport.spi.BusNotificationAction;
+import com.soliscode.webui.transport.spi.NotificationPublisher;
+import com.soliscode.webui.transport.spi.NotificationSubscription;
 import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.SnapshotRequest;
@@ -35,6 +39,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /**
@@ -162,6 +167,42 @@ public abstract class AbstractTransportContractTest {
             final Delivery d = c.drain(1).get(0);
             assertInstanceOf(Delete.class, d.delta());
             assertEquals("AAPL", d.key());
+        }
+    }
+
+    @Test
+    void notificationStreamFansOutToSubscribersAndStopsOnClose() throws Exception {
+        try (Transport t = newTransport()) {
+            final BlockingQueue<BusNotification> a = new LinkedBlockingQueue<>();
+            final BlockingQueue<BusNotification> b = new LinkedBlockingQueue<>();
+            // Two UI instances each subscribe — each independently receives every notification (fan-out).
+            t.subscribeNotifications("ui-a", GROUP, a::add);
+            final NotificationSubscription subB = t.subscribeNotifications("ui-b", GROUP, b::add);
+
+            final NotificationPublisher pub = t.notificationPublisher(GROUP);
+            pub.publish(new BusNotification("n1", "src.x", "WARNING", "Fill", "AAPL x100",
+                    "notification.fill",
+                    List.of(new BusNotificationAction("open-panel", "View", "panel.blotter")), 42L));
+
+            final BusNotification gotA = a.poll(5, TimeUnit.SECONDS);
+            final BusNotification gotB = b.poll(5, TimeUnit.SECONDS);
+            assertNotNull(gotA, "ui-a received the notification");
+            assertNotNull(gotB, "ui-b received the notification (fan-out)");
+            assertEquals("n1", gotA.id());
+            assertEquals("src.x", gotA.sourceId());
+            assertEquals("WARNING", gotA.severity());
+            assertEquals("notification.fill", gotA.eventClass());
+            assertEquals(1, gotA.actions().size());
+            assertEquals("panel.blotter", gotA.actions().get(0).target());
+
+            // After ui-b unsubscribes, only ui-a receives the next notification.
+            subB.close();
+            pub.publish(new BusNotification("n2", "src.x", "INFO", "Update", "",
+                    "notification.fill", List.of(), 43L));
+            final BusNotification secondA = a.poll(5, TimeUnit.SECONDS);
+            assertNotNull(secondA, "ui-a received the second notification");
+            assertEquals("n2", secondA.id());
+            assertNull(b.poll(1, TimeUnit.SECONDS), "a closed subscription receives nothing");
         }
     }
 

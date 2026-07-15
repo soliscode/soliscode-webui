@@ -47,9 +47,13 @@ import com.soliscode.webui.common.record.RecordDelta.Delete;
 import com.soliscode.webui.common.record.RecordDelta.Patch;
 import com.soliscode.webui.common.record.RecordDelta.Upsert;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.transport.spi.BusNotification;
 import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.transport.spi.DemandView;
 import com.soliscode.webui.transport.spi.LeaseManager;
+import com.soliscode.webui.transport.spi.NotificationHandler;
+import com.soliscode.webui.transport.spi.NotificationPublisher;
+import com.soliscode.webui.transport.spi.NotificationSubscription;
 import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.RecordSubscription;
@@ -128,6 +132,8 @@ public final class KafkaTransport implements Transport {
     /** The per-(ui server) demand, materialized by {@link DemandConsumer} from the compacted topic. */
     private final ConcurrentHashMap<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, SnapshotProvider> providersByTable = new ConcurrentHashMap<>();
+    private final ConcurrentHashMap<String, Boolean> ensuredNotifyGroups = new ConcurrentHashMap<>();
+    private final CopyOnWriteArrayList<NotificationConsumer> notificationConsumers = new CopyOnWriteArrayList<>();
     private final AtomicLong subscriberIds = new AtomicLong();
 
     private final Object demandLock = new Object();
@@ -482,6 +488,64 @@ public final class KafkaTransport implements Transport {
         }
     }
 
+    @Override
+    public NotificationPublisher notificationPublisher(final String adapterGroup) {
+        final String topic = notifyTopic(adapterGroup);
+        return new NotificationPublisher() {
+            @Override
+            public void publish(final BusNotification notification) {
+                // Lazily create the topic on the FIRST publish (like the record path) — never at
+                // notificationPublisher() time, so wiring the sink at adapter start doesn't block on the
+                // broker. Single partition (0): total order for this low-volume event stream. Key =
+                // notification id (the log key; the client dedupes on it after an at-least-once redelivery).
+                ensureNotifyTopic(adapterGroup);
+                send(topic, 0, notification.id(), BusNotificationCodec.encode(notification),
+                        new RecordHeaders());
+            }
+
+            @Override
+            public void close() {
+                // no-op: the producer is shared and closed by KafkaTransport.close()
+            }
+        };
+    }
+
+    @Override
+    public NotificationSubscription subscribeNotifications(
+            final String uiServerId, final String adapterGroup, final NotificationHandler handler) {
+        ensureNotifyTopic(adapterGroup);
+        final NotificationConsumer consumer = new NotificationConsumer(uiServerId, adapterGroup, handler);
+        notificationConsumers.add(consumer);
+        consumer.start();
+        return consumer;
+    }
+
+    private String notifyTopic(final String adapterGroup) {
+        return namespace.isEmpty() ? "swp.notify." + adapterGroup : namespace + ".swp.notify." + adapterGroup;
+    }
+
+    /** Ensure the (single-partition, delete-retention) notification topic for a group exists. Once only. */
+    private void ensureNotifyTopic(final String adapterGroup) {
+        ensuredNotifyGroups.computeIfAbsent(adapterGroup, g -> {
+            createEventTopic(notifyTopic(g));
+            return Boolean.TRUE;
+        });
+    }
+
+    /** A single-partition (total-order), delete-retention topic for a low-volume event stream. */
+    private void createEventTopic(final String topic) {
+        try {
+            admin().createTopics(List.of(new NewTopic(topic, 1, REPLICATION_FACTOR))).all().get();
+        } catch (final ExecutionException e) {
+            if (!(e.getCause() instanceof TopicExistsException)) {
+                throw new IllegalStateException("could not create topic " + topic, e);
+            }
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+            throw new IllegalStateException("interrupted creating topic " + topic, e);
+        }
+    }
+
     /**
      * Bounded broker liveness probe (the "bus connected" readiness signal): a {@code describeCluster}
      * capped at {@link #CONNECT_PROBE_TIMEOUT}. Returns {@code false} rather than throwing on any
@@ -528,6 +592,10 @@ public final class KafkaTransport implements Transport {
             subscription.close();
         }
         subscriptions.clear();
+        for (final NotificationConsumer consumer : notificationConsumers) {
+            consumer.close();
+        }
+        notificationConsumers.clear();
         synchronized (producerLock) {
             if (producer != null) {
                 producer.close();
@@ -745,6 +813,86 @@ public final class KafkaTransport implements Transport {
                 }
             }
             return true;
+        }
+
+        @Override
+        public void close() {
+            if (!running) {
+                return;
+            }
+            running = false;
+            consumer.wakeup();
+            try {
+                thread.join(5_000);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * A UI-side consumer of one adapter group's notification stream. Unlike {@link KafkaSubscription},
+     * notifications are events (not table state): no seq/gap/watermark — assign the single partition, seek
+     * to the END (deliver only notifications published after subscribe; historical backfill is the UI's
+     * {@code NotificationService.recent()}, not the bus), and decode each to {@link BusNotification}. Each
+     * consumer independently reads every notification (fan-out per UI instance).
+     */
+    private final class NotificationConsumer implements NotificationSubscription {
+
+        private final String adapterGroup;
+        private final KafkaConsumer<byte[], byte[]> consumer;
+        private final NotificationHandler handler;
+        private final Thread thread;
+        private volatile boolean running = true;
+
+        NotificationConsumer(final String uiServerId, final String group, final NotificationHandler h) {
+            this.adapterGroup = group;
+            this.handler = h;
+            final Properties props = new Properties();
+            props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+            props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+            props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+            props.put(ConsumerConfig.GROUP_ID_CONFIG, "notify-" + notifyTopic(group) + "-" + uiServerId);
+            props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+            props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
+            this.consumer = new KafkaConsumer<>(props);
+            this.thread = new Thread(this::run,
+                    "kafka-notify-" + group + "-" + subscriberIds.incrementAndGet());
+            this.thread.setDaemon(true);
+        }
+
+        void start() {
+            final TopicPartition partition = new TopicPartition(notifyTopic(adapterGroup), 0);
+            consumer.assign(List.of(partition));
+            consumer.seekToEnd(List.of(partition));
+            // seekToEnd is lazy; resolve the end offset NOW so start() returns with the consumer positioned
+            // at the current log end — a notification published after subscribe can't slip in ahead of it.
+            consumer.position(partition);
+            thread.start();
+        }
+
+        private void run() {
+            try {
+                while (running) {
+                    final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
+                    for (final ConsumerRecord<byte[], byte[]> record : records) {
+                        try {
+                            handler.onNotification(BusNotificationCodec.decode(record.value()));
+                        } catch (final IllegalArgumentException malformed) {
+                            LOG.log(System.Logger.Level.WARNING,
+                                    () -> "dropping malformed bus notification on "
+                                            + notifyTopic(adapterGroup), malformed);
+                        }
+                    }
+                }
+            } catch (final WakeupException expected) {
+                // close() was called — fall through and release the consumer.
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR,
+                        () -> "notification consumer loop failed for " + adapterGroup, e);
+            } finally {
+                consumer.close();
+            }
         }
 
         @Override

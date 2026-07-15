@@ -21,6 +21,7 @@ import com.soliscode.webui.common.record.RecordDelta.Delete;
 import com.soliscode.webui.common.record.RecordDelta.Patch;
 import com.soliscode.webui.common.record.RecordDelta.Upsert;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.transport.spi.BusNotification;
 import com.soliscode.webui.transport.spi.CommandClient;
 import com.soliscode.webui.transport.spi.CommandEnvelope;
 import com.soliscode.webui.transport.spi.CommandHandler;
@@ -29,6 +30,9 @@ import com.soliscode.webui.transport.spi.CommandServer;
 import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.transport.spi.DemandView;
 import com.soliscode.webui.transport.spi.LeaseManager;
+import com.soliscode.webui.transport.spi.NotificationHandler;
+import com.soliscode.webui.transport.spi.NotificationPublisher;
+import com.soliscode.webui.transport.spi.NotificationSubscription;
 import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.RecordSubscription;
@@ -59,6 +63,9 @@ public final class InProcTransport implements Transport {
     private final Map<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
     private final Map<String, SnapshotProvider> providersByTable = new ConcurrentHashMap<>();
     private final Map<String, CommandHandler> commandHandlersByGroup = new ConcurrentHashMap<>();
+    // adapterGroup -> the UI subscribers of that group's notification stream (fan-out to all).
+    private final Map<String, CopyOnWriteArrayList<NotificationHandler>> notificationHandlersByGroup =
+            new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<Consumer<CommandReply>> replyConsumers = new CopyOnWriteArrayList<>();
     // commands dispatch off the caller thread so send() returns at acceptance (not execution) — like the bus
     private final ExecutorService commandExecutor = Executors.newVirtualThreadPerTaskExecutor();
@@ -258,6 +265,34 @@ public final class InProcTransport implements Transport {
     }
 
     @Override
+    public NotificationPublisher notificationPublisher(final String adapterGroup) {
+        final CopyOnWriteArrayList<NotificationHandler> targets =
+                notificationHandlersByGroup.computeIfAbsent(adapterGroup, key -> new CopyOnWriteArrayList<>());
+        return new NotificationPublisher() {
+            @Override
+            public void publish(final BusNotification notification) {
+                for (final NotificationHandler handler : targets) {
+                    handler.onNotification(notification); // fan-out to every UI subscriber of the group
+                }
+            }
+
+            @Override
+            public void close() {
+                // The registry is subscriber-owned; a publisher close leaves subscribers intact.
+            }
+        };
+    }
+
+    @Override
+    public NotificationSubscription subscribeNotifications(
+            final String uiServerId, final String adapterGroup, final NotificationHandler handler) {
+        final CopyOnWriteArrayList<NotificationHandler> targets =
+                notificationHandlersByGroup.computeIfAbsent(adapterGroup, key -> new CopyOnWriteArrayList<>());
+        targets.add(handler);
+        return () -> targets.remove(handler);
+    }
+
+    @Override
     public LeaseManager leaseManager() {
         return leaseManager;
     }
@@ -269,6 +304,7 @@ public final class InProcTransport implements Transport {
         demandByServer.clear();
         providersByTable.clear();
         commandHandlersByGroup.clear();
+        notificationHandlersByGroup.clear();
         replyConsumers.clear();
         commandExecutor.shutdownNow();
     }
