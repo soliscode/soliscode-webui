@@ -589,3 +589,94 @@ describe('interpret — themes (M6.23)', () => {
     });
   });
 });
+
+describe('interpret — settings[] (M6.23 #54)', () => {
+  const model = interpret(
+    JSON.stringify({
+      app: { id: 'market-app' },
+      settings: [
+        {
+          id: 'grid.flashDurationMs',
+          title: 'Flash duration',
+          type: 'integer',
+          default: 250,
+          minimum: 0,
+          maximum: 2000,
+          scopes: ['global', 'app'],
+          ui: { group: 'Grid', help: 'ms' },
+        },
+        {
+          id: 'ui.theme.mode',
+          title: 'Mode',
+          type: 'enum',
+          values: ['light', 'dark'],
+          default: 'light',
+          scopes: ['global'],
+        },
+        {
+          id: 'secret',
+          title: 'Secret',
+          type: 'string',
+          default: '',
+          sensitive: true,
+          scopes: ['global'],
+        },
+        // Dropped: unknown type.
+        { id: 'bad.type', title: 'Bad', type: 'matrix', default: 0, scopes: ['global'] },
+        // Dropped: no valid scope.
+        { id: 'no.scope', title: 'No scope', type: 'boolean', default: false, scopes: ['galaxy'] },
+        // Dropped: blank id.
+        { id: '', title: 'Blank', type: 'boolean', default: false, scopes: ['global'] },
+        // Dropped: a NUL in the id would corrupt the value-key separator.
+        {
+          id: `x${String.fromCharCode(0)}y`,
+          title: 'Nul',
+          type: 'boolean',
+          default: false,
+          scopes: ['global'],
+        },
+      ],
+    })
+  );
+
+  it('parses valid declarations and drops unrenderable ones', () => {
+    expect(model.settings.map((d) => d.id)).toEqual([
+      'grid.flashDurationMs',
+      'ui.theme.mode',
+      'secret',
+    ]);
+  });
+
+  it('carries type, bounds, values, scopes, sensitive, and ui hints', () => {
+    const flash = model.settings[0];
+    expect(flash).toMatchObject({
+      type: 'integer',
+      default: 250,
+      minimum: 0,
+      maximum: 2000,
+      scopes: ['global', 'app'],
+      ui: { group: 'Grid', help: 'ms' },
+    });
+    expect(model.settings[1]?.values).toEqual(['light', 'dark']);
+    expect(model.settings[2]?.sensitive).toBe(true);
+  });
+
+  it('filters scopes to the valid set and defaults to empty when absent', () => {
+    const withMixedScopes = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        settings: [
+          {
+            id: 's',
+            title: 'S',
+            type: 'boolean',
+            default: false,
+            scopes: ['global', 'galaxy', 'panel'],
+          },
+        ],
+      })
+    );
+    expect(withMixedScopes.settings[0]?.scopes).toEqual(['global', 'panel']);
+    expect(interpret(JSON.stringify({ app: { id: 'a' } })).settings).toEqual([]);
+  });
+});

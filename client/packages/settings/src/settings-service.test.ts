@@ -1,7 +1,13 @@
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SettingsService } from './settings-service.js';
 import type { ScopedValue, SettingDeclaration, SettingsStore } from './types.js';
+
+// Restore any console.warn spy between tests so a discarded-value warning in one test can't inflate
+// another's `toHaveBeenCalledOnce` (vitest doesn't auto-reset spies).
+afterEach(() => {
+  vi.restoreAllMocks();
+});
 
 const DECL: SettingDeclaration = {
   id: 'flash.ms',
@@ -221,6 +227,94 @@ describe('SettingsService — effective + hasOverride', () => {
     expect(svc.hasOverride('flash.ms', 'global', ctx)).toBe(true);
     expect(svc.hasOverride('flash.ms', 'app', ctx)).toBe(true);
     expect(svc.hasOverride('flash.ms', 'panel', { panelId: 'p' })).toBe(false);
+  });
+});
+
+describe('SettingsService — metadata declarations', () => {
+  const storeReturning = (values: ScopedValue[]): SettingsStore => ({
+    load: () => Promise.resolve(values),
+    save: () => Promise.resolve(),
+    remove: () => Promise.resolve(),
+  });
+  const intDecl = (id: string, extra: Partial<SettingDeclaration> = {}): SettingDeclaration => ({
+    id,
+    title: id.toUpperCase(),
+    type: 'integer',
+    default: 0,
+    scopes: ['global'],
+    ...extra,
+  });
+
+  it('installs metadata declarations and drops removed ones, retaining their stored value', async () => {
+    const svc = new SettingsService({
+      store: storeReturning([
+        { scope: 'global', key: '', id: 'a', value: 5 },
+        { scope: 'global', key: '', id: 'b', value: 9 },
+      ]),
+    });
+    svc.setMetadataDeclarations([intDecl('a'), intDecl('b')]);
+    await svc.load();
+    expect(svc.declarations().map((d) => d.id)).toEqual(['a', 'b']);
+    expect(svc.accessor({}).get('a')).toBe(5);
+
+    // A METADATA_UPDATE removes 'b': it stops rendering, but its stored value is retained (T13).
+    svc.setMetadataDeclarations([intDecl('a')]);
+    expect(svc.declarations().map((d) => d.id)).toEqual(['a']);
+    expect(svc.accessor({}).get('b')).toBeUndefined(); // no declaration → not resolved
+
+    // Re-adding 'b' surfaces the retained value.
+    svc.setMetadataDeclarations([intDecl('a'), intDecl('b')]);
+    expect(svc.accessor({}).get('b')).toBe(9);
+  });
+
+  it('never clobbers or drops a code/framework-registered declaration', () => {
+    const svc = new SettingsService();
+    svc.register(intDecl('x', { title: 'Code X' })); // framework/code declaration
+    // Metadata declares the same id (ignored — code wins) plus a fresh 'y'.
+    svc.setMetadataDeclarations([intDecl('x', { title: 'Meta X' }), intDecl('y')]);
+    expect(svc.declarations().find((d) => d.id === 'x')?.title).toBe('Code X');
+    expect(
+      svc
+        .declarations()
+        .map((d) => d.id)
+        .sort()
+    ).toEqual(['x', 'y']);
+    // A later metadata update WITHOUT 'x' must not delete the code declaration.
+    svc.setMetadataDeclarations([intDecl('y')]);
+    expect(svc.declarations().find((d) => d.id === 'x')?.title).toBe('Code X');
+  });
+
+  it('lets a later code registration claim a metadata id so an update cannot delete it', () => {
+    const svc = new SettingsService();
+    svc.setMetadataDeclarations([intDecl('x')]); // metadata-first
+    svc.register(intDecl('x', { title: 'Code X' })); // code claims it (overwrites, no throw)
+    expect(svc.declarations().find((d) => d.id === 'x')?.title).toBe('Code X');
+    svc.setMetadataDeclarations([]); // a later metadata update drops everything metadata-owned
+    expect(svc.declarations().find((d) => d.id === 'x')?.title).toBe('Code X'); // still present
+  });
+
+  it('rejects a NUL in a declaration id (the value-key separator)', () => {
+    const nulId = `a${String.fromCharCode(0)}b`;
+    const svc = new SettingsService();
+    expect(() => {
+      svc.register(intDecl(nulId));
+    }).toThrow(/NUL/);
+    svc.setMetadataDeclarations([intDecl(nulId), intDecl('ok')]);
+    expect(svc.declarations().map((d) => d.id)).toEqual(['ok']); // the NUL id is dropped
+  });
+
+  it('replaces a tightened declaration without throwing and discards a now-invalid stored value', async () => {
+    const svc = new SettingsService({
+      store: storeReturning([{ scope: 'global', key: '', id: 'x', value: 5000 }]),
+    });
+    svc.setMetadataDeclarations([intDecl('x')]);
+    await svc.load();
+    expect(svc.accessor({}).get('x')).toBe(5000);
+
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    // Tighten the bound (max 100) across a metadata update — no throw; 5000 is now invalid → discarded.
+    svc.setMetadataDeclarations([intDecl('x', { maximum: 100 })]);
+    expect(svc.accessor({}).get('x')).toBe(0); // discarded → default
   });
 });
 
