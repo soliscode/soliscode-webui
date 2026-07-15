@@ -440,6 +440,25 @@
       }
     }
   ],
+  "settings": [
+    {
+      "id": "grid.flashDurationMs",
+      "title": "Flash duration (ms)",
+      "type": "integer",
+      "default": 250,
+      "minimum": 0,
+      "maximum": 2000,
+      "scopes": ["global", "app"],
+      "ui": { "group": "Grid", "help": "Row flash highlight duration" }
+    },
+    {
+      "id": "notifications.sound",
+      "title": "Notification sound",
+      "type": "boolean",
+      "default": true,
+      "scopes": ["global"]
+    }
+  ],
   "menus": [
     {
       "id": "menu.main",

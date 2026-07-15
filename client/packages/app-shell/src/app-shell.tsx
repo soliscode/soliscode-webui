@@ -29,7 +29,13 @@ import {
   type ConnectionClient,
   type FrameScheduler,
 } from '@soliscode/connection';
-import { createConnectionThemeStore, ThemeEditor } from '@soliscode/settings';
+import {
+  createConnectionSettingsStore,
+  createConnectionThemeStore,
+  SettingsDialog,
+  SettingsService,
+  ThemeEditor,
+} from '@soliscode/settings';
 import { ThemeEngine } from '@soliscode/theme';
 import { Button, ConfigProvider, Modal } from 'antd';
 import {
@@ -467,6 +473,14 @@ export function AppShell({
   );
   // Whether the theme editor modal is open.
   const [themesOpen, setThemesOpen] = useState(false);
+  // Settings service per window (settings-framework.md): the declaration registry + cascade + optimistic
+  // writes, backed by the connection's WS_* `settings` resource. Like the theme store, the connection is
+  // bound once (per-window stable). Declarations come from app metadata (registered in an effect below);
+  // persisted global/app values load once connected. Its dialog opens from the topbar `Settings…` button.
+  const [settingsService] = useState(
+    () => new SettingsService({ store: createConnectionSettingsStore(connection) })
+  );
+  const [settingsOpen, setSettingsOpen] = useState(false);
   // The single shared per-window frame loop (data-layer.md §"rAF flush scheduler", issue #22): every
   // panel's PanelStore flush and every chart paint registers as a cohort member and runs off this one
   // rAF, which sheds load by cohort-skipping under a sustained over-budget streak. Pure (no connection
@@ -513,6 +527,35 @@ export function AppShell({
       }
     });
   }, [engine, connection]);
+  // Register the app's setting declarations (metadata-sourced), re-applying on a live METADATA_UPDATE
+  // (setMetadataDeclarations replaces the prior metadata set + revalidates stored values). Runs before the
+  // load effect below (declared first) so load-validation sees the declarations.
+  useEffect(() => {
+    settingsService.setMetadataDeclarations(model.settings);
+  }, [settingsService, model.settings]);
+  // Pull the user's persisted global/app settings once a session is up (mirrors the user-theme load): a
+  // load before the socket is up would just time out; retrying on the next 'connected' covers a first-load
+  // failure without leaving the dialog showing only defaults.
+  useEffect(() => {
+    let loaded = false;
+    const load = (): void => {
+      if (loaded) {
+        return;
+      }
+      loaded = true;
+      void settingsService.load().catch(() => {
+        loaded = false; // allow a retry on the next connect
+      });
+    };
+    if (connection.status().state === 'connected') {
+      load();
+    }
+    return connection.onStatus((s) => {
+      if (s.state === 'connected') {
+        load();
+      }
+    });
+  }, [settingsService, connection]);
   // One command tracker per window (forms-engine.md): every form panel submits through it. Created in an
   // effect (not useMemo) so its connection subscription is owned by the same lifecycle that closes it —
   // a StrictMode double-invoke or a connection change can't leak a subscribed-but-never-closed tracker.
@@ -989,18 +1032,28 @@ export function AppShell({
   );
 
   // Metadata `type: 'builtin'` menu actions the shell supports (issue #50). `notifications` opens the
-  // builtin notification panel (the intended affordance vs the catalog/overflow toast). `settings` is
-  // reserved (#23), so it — and any unknown action — resolves to undefined and the MenuBar skips it.
+  // builtin notification panel (the intended affordance vs the catalog/overflow toast); `settings` opens
+  // the global settings dialog (#54). Any unknown action resolves to undefined and the MenuBar skips it.
   const resolveBuiltin = useCallback<ResolveBuiltin>(
-    (action) =>
-      action === 'notifications'
-        ? {
-            label: NOTIFICATIONS_PANEL.title,
-            onSelect: () => {
-              openView(NOTIFICATIONS_PANEL_ID);
-            },
-          }
-        : undefined,
+    (action) => {
+      if (action === 'notifications') {
+        return {
+          label: NOTIFICATIONS_PANEL.title,
+          onSelect: () => {
+            openView(NOTIFICATIONS_PANEL_ID);
+          },
+        };
+      }
+      if (action === 'settings') {
+        return {
+          label: 'Settings',
+          onSelect: () => {
+            setSettingsOpen(true);
+          },
+        };
+      }
+      return undefined;
+    },
     [openView]
   );
 
@@ -1168,6 +1221,32 @@ export function AppShell({
           >
             <ThemeEditor
               engine={engine}
+              onAction={(action, detail) => {
+                connection.recordAction(action, { detail });
+              }}
+            />
+          </Modal>
+          <Button
+            size="small"
+            data-settings-open=""
+            onClick={() => {
+              setSettingsOpen(true);
+            }}
+          >
+            Settings…
+          </Button>
+          <Modal
+            open={settingsOpen}
+            title="Settings"
+            footer={null}
+            destroyOnHidden
+            onCancel={() => {
+              setSettingsOpen(false);
+            }}
+          >
+            <SettingsDialog
+              service={settingsService}
+              appId={model.app.id}
               onAction={(action, detail) => {
                 connection.recordAction(action, { detail });
               }}
