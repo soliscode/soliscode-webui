@@ -10,7 +10,7 @@ test('settings dialog: edit a metadata-declared setting and persist it across a 
   await expect(page.getByTestId('state')).toHaveText('connected');
 
   // Open the settings dialog from the topbar; it renders the app's metadata-declared settings.
-  await page.locator('[data-settings-open]').click();
+  await page.locator('[data-action="settings"]').click();
   const dialog = page.locator('[data-settings-dialog]');
   await expect(dialog).toBeVisible();
   const flashRow = dialog.locator('[data-setting-row="grid.flashDurationMs"]');
@@ -29,7 +29,7 @@ test('settings dialog: edit a metadata-declared setting and persist it across a 
   await expect(page.getByTestId('state')).toHaveText('connected');
 
   // Reopen Settings → the value was loaded back from the server settings resource.
-  await page.locator('[data-settings-open]').click();
+  await page.locator('[data-action="settings"]').click();
   await expect(page.locator('[data-setting-row="grid.flashDurationMs"] input')).toHaveValue('1234');
 
   // Reset the override (leave clean state for re-runs) → back to the metadata default, source "default".

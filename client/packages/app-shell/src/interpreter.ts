@@ -269,6 +269,42 @@ function interpretSettingUi(value: unknown): SettingDeclaration['ui'] {
   return hasAny ? ui : undefined;
 }
 
+/** Reserved prefix for the framework-emitted chrome label-style settings; app `settings[]` may not use it. */
+const CHROME_SETTING_PREFIX = 'chrome.';
+
+// Chrome containers whose label-style is user-customizable (ADR-0019 amendment). Emitted only once a
+// container actually renders through the label-style — `topbar` here; `menubar` lands with the menu-bar
+// migration — so the Settings dialog never shows an inert control.
+const CHROME_CONTAINERS = [{ id: 'topbar', title: 'Top bar' }] as const;
+const LABEL_STYLES = ['icon', 'text', 'both'] as const;
+const FRAMEWORK_LABEL_STYLE = 'both';
+
+/**
+ * Framework-emitted per-container label-style settings (ADR-0019 amendment): one
+ * `chrome.<container>.labelStyle` enum setting per known container, its default taken from the app's
+ * `chrome` block (falling back to the framework default). Registered through the settings framework so the
+ * user can override it per global/app scope — the container set is framework-fixed, only the DEFAULT is
+ * metadata-driven, which is why these are emitted here rather than declared in app `settings[]`.
+ */
+function chromeLabelStyleSettings(root: Json): SettingDeclaration[] {
+  const chrome = obj(root['chrome']);
+  return CHROME_CONTAINERS.map((container): SettingDeclaration => {
+    const declared = str(obj(chrome[container.id])['labelStyle']);
+    const fallback = (LABEL_STYLES as readonly string[]).includes(declared)
+      ? declared
+      : FRAMEWORK_LABEL_STYLE;
+    return {
+      id: `${CHROME_SETTING_PREFIX}${container.id}.labelStyle`,
+      title: `${container.title} label style`,
+      type: 'enum',
+      default: fallback,
+      values: [...LABEL_STYLES],
+      scopes: ['global', 'app'],
+      ui: { group: 'Chrome' },
+    };
+  });
+}
+
 /** Parse a `{param: from}` map of strings, dropping non-string/empty entries; undefined when empty. */
 function strRecord(value: unknown): Record<string, string> | undefined {
   const entries = Object.entries(obj(value))
@@ -351,11 +387,16 @@ export function interpret(json: string): AppModel {
     .filter((s) => s.eventClass !== '' && s.asset !== '');
 
   // settings[] (doc 07): app-declared setting declarations; invalid ones (bad type / no valid scope /
-  // blank id) are dropped. Registered with SettingsService and surfaced in the global settings dialog.
-  const settings: SettingDeclaration[] = arr(root['settings'])
-    .map(obj)
-    .map(interpretSettingDecl)
-    .filter((d): d is SettingDeclaration => d !== null);
+  // blank id) are dropped, and `chrome.*` ids are framework-reserved (dropped). The framework-emitted
+  // chrome label-style settings are appended. All register with SettingsService + surface in the dialog.
+  const settings: SettingDeclaration[] = [
+    ...arr(root['settings'])
+      .map(obj)
+      .map(interpretSettingDecl)
+      .filter((d): d is SettingDeclaration => d !== null)
+      .filter((d) => !d.id.startsWith(CHROME_SETTING_PREFIX)),
+    ...chromeLabelStyleSettings(root),
+  ];
 
   const menus: MenuModel[] = arr(root['menus'])
     .map(obj)

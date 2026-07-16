@@ -640,7 +640,8 @@ describe('interpret — settings[] (M6.23 #54)', () => {
   );
 
   it('parses valid declarations and drops unrenderable ones', () => {
-    expect(model.settings.map((d) => d.id)).toEqual([
+    // Ignore the framework-emitted chrome.* settings (asserted separately); this covers app settings[].
+    expect(model.settings.filter((d) => !d.id.startsWith('chrome.')).map((d) => d.id)).toEqual([
       'grid.flashDurationMs',
       'ui.theme.mode',
       'secret',
@@ -677,6 +678,58 @@ describe('interpret — settings[] (M6.23 #54)', () => {
       })
     );
     expect(withMixedScopes.settings[0]?.scopes).toEqual(['global', 'panel']);
-    expect(interpret(JSON.stringify({ app: { id: 'a' } })).settings).toEqual([]);
+    // No app settings[] → only the framework-emitted chrome.* settings remain.
+    expect(
+      interpret(JSON.stringify({ app: { id: 'a' } })).settings.filter(
+        (d) => !d.id.startsWith('chrome.')
+      )
+    ).toEqual([]);
+  });
+});
+
+describe('interpret — chrome label-style (M6.24 #65)', () => {
+  it('emits a chrome.topbar.labelStyle enum setting defaulting from the chrome block', () => {
+    const model = interpret(
+      JSON.stringify({ app: { id: 'a' }, chrome: { topbar: { labelStyle: 'icon' } } })
+    );
+    const decl = model.settings.find((d) => d.id === 'chrome.topbar.labelStyle');
+    expect(decl).toMatchObject({ type: 'enum', default: 'icon', scopes: ['global', 'app'] });
+    expect(decl?.values).toEqual(['icon', 'text', 'both']);
+  });
+
+  it('falls back to the framework default (both) when chrome omits it or is invalid', () => {
+    expect(
+      interpret(JSON.stringify({ app: { id: 'a' } })).settings.find(
+        (d) => d.id === 'chrome.topbar.labelStyle'
+      )?.default
+    ).toBe('both');
+    expect(
+      interpret(
+        JSON.stringify({ app: { id: 'a' }, chrome: { topbar: { labelStyle: 'huge' } } })
+      ).settings.find((d) => d.id === 'chrome.topbar.labelStyle')?.default
+    ).toBe('both');
+  });
+
+  it('reserves chrome.* setting ids — an app settings[] entry using one is dropped', () => {
+    const model = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        settings: [
+          {
+            id: 'chrome.topbar.labelStyle',
+            title: 'hijack',
+            type: 'enum',
+            values: ['x'],
+            default: 'x',
+            scopes: ['global'],
+          },
+          { id: 'app.ok', title: 'OK', type: 'boolean', default: false, scopes: ['global'] },
+        ],
+      })
+    );
+    const chromeDecls = model.settings.filter((d) => d.id === 'chrome.topbar.labelStyle');
+    expect(chromeDecls).toHaveLength(1); // only the framework-emitted one
+    expect(chromeDecls[0]?.default).toBe('both'); // not the app's 'x'
+    expect(model.settings.some((d) => d.id === 'app.ok')).toBe(true);
   });
 });

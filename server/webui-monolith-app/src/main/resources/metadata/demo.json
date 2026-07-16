@@ -5,6 +5,9 @@
     "version": "1.0.0",
     "title": "SolisCode Demo"
   },
+  "chrome": {
+    "topbar": { "labelStyle": "icon" }
+  },
   "dataSources": [
     {
       "id": "src.simulator",
