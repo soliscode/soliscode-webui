@@ -21,7 +21,14 @@ const VECTOR_DIR = join(
 interface ActionCase {
   name: string;
   metadata: Record<string, unknown>;
-  client: { actionIds: string[] };
+  client: {
+    /** Global (metadata `actions[]`) action ids the interpreter keeps, in order. */
+    actionIds: string[];
+    /** Optional: the `legacy-menu:` ids lowered from `menus[]`, in order (separators skipped). */
+    menuActionIds?: string[];
+    /** Optional: expected default of each `chrome.<container>.labelStyle` emitted setting. */
+    chrome?: Record<string, string>;
+  };
 }
 
 interface VectorFile {
@@ -37,11 +44,19 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
     for (const c of doc.cases) {
       it(c.name, () => {
         const model = interpret(JSON.stringify(c.metadata));
-        const globalIds = model.actions
-          .all()
-          .map((a) => a.id)
-          .filter((id) => !id.startsWith(LEGACY_MENU_PREFIX));
-        expect(globalIds).toEqual(c.client.actionIds);
+        const ids = model.actions.all().map((a) => a.id);
+        expect(ids.filter((id) => !id.startsWith(LEGACY_MENU_PREFIX))).toEqual(c.client.actionIds);
+        if (c.client.menuActionIds !== undefined) {
+          expect(ids.filter((id) => id.startsWith(LEGACY_MENU_PREFIX))).toEqual(
+            c.client.menuActionIds
+          );
+        }
+        if (c.client.chrome !== undefined) {
+          for (const [container, expected] of Object.entries(c.client.chrome)) {
+            const decl = model.settings.find((s) => s.id === `chrome.${container}.labelStyle`);
+            expect(decl?.default, `chrome.${container}.labelStyle default`).toBe(expected);
+          }
+        }
       });
     }
   });

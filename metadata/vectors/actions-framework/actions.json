@@ -123,6 +123,60 @@
       },
       "server": { "valid": false, "errorsContain": ["exactly one of"] },
       "client": { "actionIds": [] }
+    },
+    {
+      "name": "menus[] lowering: server valid, client lowers actionable items (separators skipped)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [{ "id": "panel.w", "title": "Watch", "view": { "type": "custom" } }],
+        "menus": [
+          {
+            "id": "menu.m",
+            "title": "M",
+            "items": [
+              { "type": "open-panel", "panel": "panel.w" },
+              { "type": "separator" },
+              { "type": "builtin", "action": "settings" }
+            ]
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": {
+        "actionIds": [],
+        "menuActionIds": ["legacy-menu:menu.m:0", "legacy-menu:menu.m:2"]
+      }
+    },
+    {
+      "name": "chrome: valid per-container label styles, emitted as setting defaults",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "chrome": { "topbar": { "labelStyle": "icon" }, "menubar": { "labelStyle": "text" } }
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": [], "chrome": { "topbar": "icon", "menubar": "text" } }
+    },
+    {
+      "name": "chrome: invalid labelStyle on a known container — server rejects, client falls back to both",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "chrome": { "topbar": { "labelStyle": "huge" } }
+      },
+      "server": { "valid": false, "errorsContain": ["labelStyle must be one of"] },
+      "client": { "actionIds": [], "chrome": { "topbar": "both", "menubar": "both" } }
+    },
+    {
+      "name": "chrome: unknown container ignored by both",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "chrome": { "future-toolbar": { "labelStyle": "new-style" } }
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": [], "chrome": { "topbar": "both", "menubar": "both" } }
     }
   ]
 }
