@@ -578,6 +578,28 @@ class MetadataValidatorTest {
     }
 
     @Test
+    void aNonStringActionNameIsRejected() {
+        // The interpreter drops a non-string name; the server must reject it so publish == what renders.
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "custom" } } ],
+                  "actions": [ { "name": true, "target": { "openPanel": "p" } } ] }
+                """,
+                "action requires a non-empty string 'name'");
+    }
+
+    @Test
+    void anIntentTargetWithoutANameIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "actions": [ { "name": "x", "target": { "intent": null } } ] }
+                """,
+                "intent target requires a non-empty string value");
+    }
+
+    @Test
     void anInvalidChromeLabelStyleIsRejected() {
         assertRejected(
                 """
@@ -585,6 +607,19 @@ class MetadataValidatorTest {
                   "chrome": { "topbar": { "labelStyle": "huge" } } }
                 """,
                 "labelStyle must be one of");
+    }
+
+    @Test
+    void anUnknownChromeContainerIsIgnored() {
+        // Forward-compat: the framework owns the container set, so an unrecognized container (and its
+        // otherwise-invalid labelStyle) is inert, not a validation error.
+        final String json =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "chrome": { "future-toolbar": { "labelStyle": "new-style" } } }
+                """;
+        assertTrue(validator.validate(json).isEmpty(),
+                () -> "expected an unknown chrome container to be ignored but got " + validator.validate(json));
     }
 
     private void assertRejected(final String json, final String expected) {

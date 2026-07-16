@@ -46,6 +46,9 @@ public final class MetadataValidator {
     private static final String LEGACY_MENU_PREFIX = "legacy-menu:";
     // Per-container chrome label styles (ADR-0019).
     private static final Set<String> LABEL_STYLES = Set.of("icon", "text", "both");
+    // The chrome containers the framework owns (must match the interpreter's fixed set). An unknown
+    // container in a `chrome` block is ignored (forward-compatible), like other additive metadata.
+    private static final Set<String> CHROME_CONTAINERS = Set.of("topbar", "menubar");
 
     public List<MetadataError> validate(final String json) {
         final JsonNode root;
@@ -487,14 +490,19 @@ public final class MetadataValidator {
         private void validateActions() {
             final Set<String> names = new HashSet<>();
             forEach("actions", (i, node, base) -> {
-                final String name = node.path("name").asText("");
-                if (name.isEmpty()) {
-                    err(base + "/name", "action requires a 'name'");
-                } else if (name.startsWith(LEGACY_MENU_PREFIX)) {
-                    err(base + "/name", "action name may not use the reserved '" + LEGACY_MENU_PREFIX
-                            + "' namespace: " + name);
-                } else if (!names.add(name)) {
-                    err(base + "/name", "duplicate action name: " + name);
+                final JsonNode nameNode = node.path("name");
+                if (!nameNode.isTextual() || nameNode.asText().isBlank()) {
+                    // A non-string / blank name is dropped by the interpreter; reject it so a document that
+                    // publishes matches what the client renders.
+                    err(base + "/name", "action requires a non-empty string 'name'");
+                } else {
+                    final String name = nameNode.asText();
+                    if (name.startsWith(LEGACY_MENU_PREFIX)) {
+                        err(base + "/name", "action name may not use the reserved '" + LEGACY_MENU_PREFIX
+                                + "' namespace: " + name);
+                    } else if (!names.add(name)) {
+                        err(base + "/name", "duplicate action name: " + name);
+                    }
                 }
                 validateActionTarget(node.path("target"), base + "/target");
             });
@@ -515,32 +523,33 @@ public final class MetadataValidator {
                 err(base, "target must declare exactly one of " + ACTION_TARGET_KEYS + ", got " + declared);
                 return;
             }
+            // Every target's value is a string (a panel/command id, a builtin/intent name); a null/non-
+            // string/blank value fails closed — the interpreter would drop it, so it must not publish.
             final String kind = declared.get(0);
+            final JsonNode value = target.path(kind);
+            if (!value.isTextual() || value.asText().isBlank()) {
+                err(base + "/" + kind, kind + " target requires a non-empty string value");
+                return;
+            }
+            final String ref = value.asText();
             switch (kind) {
                 case "openPanel" -> {
-                    final String panel = target.path("openPanel").asText("");
-                    if (panel.isEmpty()) {
-                        err(base + "/openPanel", "openPanel target requires a panel id");
-                    } else if (!panelIds.contains(panel)) {
-                        err(base + "/openPanel", "unknown panel: " + panel);
+                    if (!panelIds.contains(ref)) {
+                        err(base + "/openPanel", "unknown panel: " + ref);
                     }
                 }
                 case "builtin" -> {
-                    final String builtin = target.path("builtin").asText("");
-                    if (!SUPPORTED_BUILTINS.contains(builtin)) {
-                        err(base + "/builtin", "unsupported builtin: " + builtin);
+                    if (!SUPPORTED_BUILTINS.contains(ref)) {
+                        err(base + "/builtin", "unsupported builtin: " + ref);
                     }
                 }
                 case "command" -> {
                     // Phase B target (accepted), but a bad command ref is still a publish-time error.
-                    final String command = target.path("command").asText("");
-                    if (command.isEmpty()) {
-                        err(base + "/command", "command target requires a command id");
-                    } else if (!commandIds.contains(command)) {
-                        err(base + "/command", "unknown command: " + command);
+                    if (!commandIds.contains(ref)) {
+                        err(base + "/command", "unknown command: " + ref);
                     }
                 }
-                default -> { /* intent: Phase B, no reference to validate yet */ }
+                default -> { /* intent: Phase B — a non-empty name is enough (no reference registry yet) */ }
             }
         }
 
@@ -558,13 +567,15 @@ public final class MetadataValidator {
                 err("/chrome", "chrome must be an object");
                 return;
             }
-            chrome.fieldNames().forEachRemaining(container -> {
+            // Validate only the framework-owned containers; an unknown container is ignored (a Phase-A
+            // client reads a fixed set, so an unrecognized one is inert, not an error).
+            for (final String container : CHROME_CONTAINERS) {
                 final JsonNode labelStyle = chrome.path(container).path("labelStyle");
                 if (!labelStyle.isMissingNode() && !LABEL_STYLES.contains(labelStyle.asText(""))) {
                     err("/chrome/" + container + "/labelStyle",
                             "labelStyle must be one of " + LABEL_STYLES);
                 }
-            });
+            }
         }
 
         /** A virtual table referencing (transitively) itself is rejected (doc 07: cycles rejected). */
