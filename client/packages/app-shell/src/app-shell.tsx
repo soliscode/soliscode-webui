@@ -18,6 +18,8 @@ import {
   createAntdToastNotifier,
   createAudioContextPlayer,
   createNotificationRuntime,
+  LabeledAction,
+  type LabelStyle,
   type NotificationRuntime,
   type SoundPlayer,
   type ToastNotifier,
@@ -35,9 +37,10 @@ import {
   SettingsDialog,
   SettingsService,
   ThemeEditor,
+  useSetting,
 } from '@soliscode/settings';
 import { ThemeEngine } from '@soliscode/theme';
-import { Button, ConfigProvider, Modal } from 'antd';
+import { ConfigProvider, Modal } from 'antd';
 import {
   useCallback,
   useEffect,
@@ -481,6 +484,14 @@ export function AppShell({
     () => new SettingsService({ store: createConnectionSettingsStore(connection) })
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // The chrome reads its label-style from the framework-emitted `chrome.<container>.labelStyle` setting
+  // (ADR-0019 amendment) through an accessor bound to `{ appId }` so an app-scope override participates.
+  const chromeAccessor = useMemo(
+    () => settingsService.accessor({ appId: model.app.id }),
+    [settingsService, model.app.id]
+  );
+  const topbarLabelStyle =
+    useSetting<LabelStyle | undefined>(chromeAccessor, 'chrome.topbar.labelStyle') ?? 'both';
   // The single shared per-window frame loop (data-layer.md §"rAF flush scheduler", issue #22): every
   // panel's PanelStore flush and every chart paint registers as a cohort member and runs off this one
   // rAF, which sheds load by cohort-skipping under a sustained over-budget streak. Pure (no connection
@@ -1199,15 +1210,19 @@ export function AppShell({
               connection.recordAction('theme.select', { detail: { axis, value } });
             }}
           />
-          <Button
+          <LabeledAction
+            name="themes"
             size="small"
-            data-themes-open=""
-            onClick={() => {
-              setThemesOpen(true);
+            labelStyle={topbarLabelStyle}
+            action={{
+              label: 'Themes',
+              icon: 'palette',
+              description: 'Edit color + density themes',
+              onInvoke: () => {
+                setThemesOpen(true);
+              },
             }}
-          >
-            Themes…
-          </Button>
+          />
           <Modal
             open={themesOpen}
             title="Themes"
@@ -1226,15 +1241,19 @@ export function AppShell({
               }}
             />
           </Modal>
-          <Button
+          <LabeledAction
+            name="settings"
             size="small"
-            data-settings-open=""
-            onClick={() => {
-              setSettingsOpen(true);
+            labelStyle={topbarLabelStyle}
+            action={{
+              label: 'Settings',
+              icon: 'settings',
+              description: 'Application settings',
+              onInvoke: () => {
+                setSettingsOpen(true);
+              },
             }}
-          >
-            Settings…
-          </Button>
+          />
           <Modal
             open={settingsOpen}
             title="Settings"

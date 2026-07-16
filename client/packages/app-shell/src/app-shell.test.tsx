@@ -876,7 +876,7 @@ describe('AppShell', () => {
   it('opens the theme editor from the Themes button', async () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
-    fireEvent.click(screen.getByText('Themes…'));
+    fireEvent.click(screen.getByRole('button', { name: 'Themes' }));
     // The editor (rendered in the modal portal) shows its New theme action.
     expect(await screen.findByText('New theme')).toBeInTheDocument();
   });
@@ -884,7 +884,7 @@ describe('AppShell', () => {
   it('records theme.* audit actions when a theme is created + saved in the editor', async () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
-    fireEvent.click(screen.getByText('Themes…'));
+    fireEvent.click(screen.getByRole('button', { name: 'Themes' }));
     fireEvent.click(await screen.findByText('New theme'));
     fireEvent.click(screen.getByText('Save'));
 
