@@ -462,6 +462,131 @@ class MetadataValidatorTest {
                 "unknown context type: org.soliscode.unknown");
     }
 
+    // --- Actions + chrome (ADR-0019, Phase A, #65) ---
+
+    @Test
+    void wellFormedGlobalActionsAndChromeAreAccepted() {
+        final String json =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "panels": [ { "id": "panel.blotter", "title": "Blotter", "view": { "type": "custom" } } ],
+                  "commands": [ { "id": "cmd.x", "title": "X", "source": "s", "timeoutMs": 1000,
+                    "unknownOutcomeGuidance": "g" } ],
+                  "chrome": { "topbar": { "labelStyle": "icon" }, "menubar": { "labelStyle": "text" } },
+                  "actions": [
+                    { "name": "open-blotter", "label": "Blotter", "icon": "table",
+                      "target": { "openPanel": "panel.blotter" } },
+                    { "name": "app-settings", "label": "Settings", "target": { "builtin": "settings" } },
+                    { "name": "run-x", "target": { "command": "cmd.x" } },
+                    { "name": "go", "target": { "intent": "navigate" } }
+                  ] }
+                """;
+        assertTrue(validator.validate(json).isEmpty(),
+                () -> "expected no errors but got " + validator.validate(json));
+    }
+
+    @Test
+    void aPhaseBActionGuardIsAccepted() {
+        // enabledWhen/visibleWhen/selection are Phase B — a Phase-A client drops them, but validation must
+        // accept them so a forward-looking document publishes cleanly.
+        final String json =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "custom" } } ],
+                  "actions": [ { "name": "guarded", "target": { "openPanel": "p" },
+                    "enabledWhen": "sel.size > 0", "selection": { "min": 1 } } ] }
+                """;
+        assertTrue(validator.validate(json).isEmpty(),
+                () -> "expected the Phase B fields to be accepted but got " + validator.validate(json));
+    }
+
+    @Test
+    void aDuplicateActionNameIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "custom" } } ],
+                  "actions": [
+                    { "name": "dup", "target": { "openPanel": "p" } },
+                    { "name": "dup", "target": { "openPanel": "p" } }
+                  ] }
+                """,
+                "duplicate action name: dup");
+    }
+
+    @Test
+    void anActionNameInTheReservedLegacyMenuNamespaceIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "custom" } } ],
+                  "actions": [ { "name": "legacy-menu:m:0", "target": { "openPanel": "p" } } ] }
+                """,
+                "reserved 'legacy-menu:' namespace");
+    }
+
+    @Test
+    void anActionOpeningAnUnknownPanelIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "actions": [ { "name": "x", "target": { "openPanel": "nope" } } ] }
+                """,
+                "unknown panel: nope");
+    }
+
+    @Test
+    void anUnsupportedBuiltinActionIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "actions": [ { "name": "x", "target": { "builtin": "frobnicate" } } ] }
+                """,
+                "unsupported builtin: frobnicate");
+    }
+
+    @Test
+    void aMultiTargetActionIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "custom" } } ],
+                  "actions": [ { "name": "x", "target": { "openPanel": "p", "command": "cmd.y" } } ] }
+                """,
+                "exactly one of");
+    }
+
+    @Test
+    void anActionCommandTargetToAnUnknownCommandIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "actions": [ { "name": "x", "target": { "command": "cmd.nope" } } ] }
+                """,
+                "unknown command: cmd.nope");
+    }
+
+    @Test
+    void anActionMissingATargetIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "actions": [ { "name": "x", "label": "X" } ] }
+                """,
+                "requires a 'target'");
+    }
+
+    @Test
+    void anInvalidChromeLabelStyleIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "chrome": { "topbar": { "labelStyle": "huge" } } }
+                """,
+                "labelStyle must be one of");
+    }
+
     private void assertRejected(final String json, final String expected) {
         final List<MetadataError> errors = validator.validate(json);
         assertFalse(errors.isEmpty(), "expected validation errors");
