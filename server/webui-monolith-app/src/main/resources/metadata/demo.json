@@ -6,7 +6,8 @@
     "title": "SolisCode Demo"
   },
   "chrome": {
-    "topbar": { "labelStyle": "icon" }
+    "topbar": { "labelStyle": "icon" },
+    "menubar": { "labelStyle": "text" }
   },
   "dataSources": [
     {

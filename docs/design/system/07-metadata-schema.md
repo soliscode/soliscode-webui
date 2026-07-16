@@ -259,10 +259,13 @@ Scope is **positional**: top-level `actions[]` (global), a panel's `actions[]`, 
 a table view's `config.rowActions[]` (row). Every action carries `{ name, label, icon?, description? }`
 (`description` is a hover tooltip) plus `menuLocation?`/`placement?`/`primary?` and a presence-
 discriminated `target` (`command`/`builtin`/`openPanel`/`intent`). **Phase A** interprets only the
-**global** `actions[]` + the `command`/`builtin`/`openPanel` targets; an action using `enabledWhen`/
-`visibleWhen`/`selection`, a panel/view/row scope, or a `row.*`/`selection.*` bind is Phase B and is
-dropped by a Phase-A client (validation accepts it). `menus[]` remains valid — its items lower into
-generated global actions and render through one action-derived menu tree.
+**global** `actions[]` and the `builtin`/`openPanel` targets; a `command` or `intent` target (there is
+no chrome command-form host yet), an action using `enabledWhen`/`visibleWhen`/`selection`, a panel/view/
+row scope, or a `row.*`/`selection.*` bind is Phase B and is dropped by a Phase-A client (validation
+accepts it). Duplicate action `name`s are a **validation error**; a Phase-A client also drops a duplicate
+defensively (first-wins). `menus[]` remains valid — its actionable items lower into generated global
+actions under a reserved `legacy-menu:` id namespace (separators/order preserved) and render through one
+action-derived menu tree.
 
 ```json
 "actions": [

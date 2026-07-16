@@ -29,10 +29,13 @@ interface LabeledActionModel {          // what a surface hands LabeledAction
 
 - **`label`** is always present (accessible name + text form). **`icon`** resolves through a built-in
   **icon registry** (named token → inline SVG; extensible via `registerIcon(name, svg)`) or a *safe*
-  `{ "asset": "icons/x.svg" }` ref (rendered as an image, **never** raw-HTML-injected); an unknown /
-  absent icon falls back to a default glyph so the presentation is total. **`description`** is the
-  tooltip — it falls back to `label` **only for an icon-only affordance** (so it stays discoverable);
-  under `text`/`both` an absent `description` shows no tooltip.
+  `{ "asset": "icons/x.svg" }` ref (rendered as an image, **never** raw-HTML-injected); a **named-but-
+  unregistered** token falls back to a default glyph (a metadata-typo signal), while an **absent** icon
+  resolves to nothing — `LabeledAction` then shows the label text, so an icon-less action is never a
+  blank/placeholder button. `labelStyle` is a *preference*: icon iff requested **and** available, text
+  if requested **or** there's no icon. **`description`** is the tooltip — it falls back to `label`
+  **only when the label text is hidden** (an icon-only affordance, so it stays discoverable); under
+  `text`/`both` an absent `description` shows no tooltip.
 - **Label-style per container.** A **container** is a UI region that hosts affordances. The framework
   owns the canonical set — Phase A: `topbar`, `menubar`; Phase B: `panel-header`, `view-toolbar`,
   `row`. Each has a `LabelStyle` resolved as **user setting → app-metadata default → framework

@@ -6,7 +6,8 @@
     "title": "Dev Harness"
   },
   "chrome": {
-    "topbar": { "labelStyle": "icon" }
+    "topbar": { "labelStyle": "icon" },
+    "menubar": { "labelStyle": "text" }
   },
   "dataSources": [
     {

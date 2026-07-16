@@ -15,6 +15,7 @@ import type {
   EditBinding,
   FieldDeclaration,
   GridSortSpec,
+  IconRef,
   OhlcBinding,
   ParamType,
   SoundDeclaration,
@@ -141,11 +142,60 @@ export interface PanelModel {
   requiredRoles: string[];
 }
 
+/**
+ * Where an {@link ActionModel} points (ADR-0019, Phase A). `command` and `intent` targets are Phase B —
+ * an action declaring one is dropped at interpret time (fail-closed), so Phase A stays lossless against
+ * today's capabilities (`open-panel`, resolved `builtin`).
+ */
+export type ActionTarget =
+  | { kind: 'builtin'; action: string }
+  | { kind: 'openPanel'; panel: string };
+
+/**
+ * A scoped affordance (ADR-0019): metadata `actions[]`, plus the actions the framework lowers each
+ * actionable `menus[]` item into. Carries a total presentation (`label` + optional `icon`/`description`)
+ * so any surface renders it through the `LabeledAction` primitive.
+ */
+export interface ActionModel {
+  id: string;
+  label: string;
+  icon?: IconRef;
+  description?: string;
+  target: ActionTarget;
+}
+
+/**
+ * The global-scope action catalog (ADR-0019, Phase A). Built per-model by the interpreter from metadata
+ * `actions[]` and lowered menu items; consumed by the chrome. Registration is **first-wins** — a duplicate
+ * id is dropped (the server validator rejects duplicate metadata ids; the client drops defensively).
+ */
+export class ActionRegistry {
+  private readonly byId = new Map<string, ActionModel>();
+
+  /** Register an action; returns false (and keeps the incumbent) if the id is already taken. */
+  register(action: ActionModel): boolean {
+    if (this.byId.has(action.id)) {
+      return false;
+    }
+    this.byId.set(action.id, action);
+    return true;
+  }
+
+  get(id: string): ActionModel | undefined {
+    return this.byId.get(id);
+  }
+
+  /** Every registered action, in registration (document) order. */
+  all(): ActionModel[] {
+    return [...this.byId.values()];
+  }
+}
+
 export interface MenuItem {
+  /** `open-panel` | `builtin` | `separator` | (unknown → not rendered). */
   type: string;
-  /** The panel id an `open-panel` item opens. */
-  panel?: string;
-  action?: string;
+  /** For an actionable item, the id of its lowered action (resolve via {@link AppModel.actions}); undefined for separators / unrenderable items. */
+  actionId?: string;
 }
 
 export interface MenuModel {
@@ -167,6 +217,8 @@ export interface AppModel {
   /** App-declared setting declarations (doc 07 top-level `settings[]`); registered with SettingsService. */
   settings: SettingDeclaration[];
   menus: MenuModel[];
+  /** The global action catalog (ADR-0019): metadata `actions[]` + the actions lowered from menu items. */
+  actions: ActionRegistry;
   /** App-defined color/density themes (overlay the built-in base sets); registered with the engine. */
   themes: ThemeDefinition[];
   /** App-designated default theme ids per axis (doc 07 `defaultThemes`); fall back to built-ins. */
@@ -273,9 +325,12 @@ function interpretSettingUi(value: unknown): SettingDeclaration['ui'] {
 const CHROME_SETTING_PREFIX = 'chrome.';
 
 // Chrome containers whose label-style is user-customizable (ADR-0019 amendment). Emitted only once a
-// container actually renders through the label-style — `topbar` here; `menubar` lands with the menu-bar
-// migration — so the Settings dialog never shows an inert control.
-const CHROME_CONTAINERS = [{ id: 'topbar', title: 'Top bar' }] as const;
+// container actually renders through the label-style, so the Settings dialog never shows an inert control:
+// `topbar` (the Themes/Settings affordances) and `menubar` (the menu + lowered actions).
+const CHROME_CONTAINERS = [
+  { id: 'topbar', title: 'Top bar' },
+  { id: 'menubar', title: 'Menu bar' },
+] as const;
 const LABEL_STYLES = ['icon', 'text', 'both'] as const;
 const FRAMEWORK_LABEL_STYLE = 'both';
 
@@ -398,20 +453,7 @@ export function interpret(json: string): AppModel {
     ...chromeLabelStyleSettings(root),
   ];
 
-  const menus: MenuModel[] = arr(root['menus'])
-    .map(obj)
-    .filter((m) => str(m['id']) !== '')
-    .map((m) => ({
-      id: str(m['id']),
-      title: str(m['title'], str(m['id'])),
-      items: arr(m['items'])
-        .map(obj)
-        .map((item) => ({
-          type: str(item['type']),
-          panel: str(item['panel']) || undefined,
-          action: str(item['action']) || undefined,
-        })),
-    }));
+  const { menus, actions } = buildActions(root, panels);
 
   const themes = interpretThemes(root);
   const dt = obj(root['defaultThemes']);
@@ -435,10 +477,151 @@ export function interpret(json: string): AppModel {
     sounds,
     settings,
     menus,
+    actions,
     themes,
     defaultThemes,
     contextTypes,
   };
+}
+
+// Framework builtins the shell dispatches (ADR-0019 Phase A). The label + icon live here (one source), so
+// a lowered `builtin` menu item renders with a sensible presentation; the chrome owns the dispatch. An
+// unknown builtin still lowers (label = the token) and the chrome simply no-ops it.
+const BUILTIN_ACTION_DEFAULTS: Record<string, { label: string; icon: IconRef }> = {
+  notifications: { label: 'Notifications', icon: 'bell' },
+  settings: { label: 'Settings', icon: 'settings' },
+};
+
+/** Parse an icon ref (doc 07): a non-empty named token, or a `{ asset }` object; else undefined. */
+function iconRef(value: unknown): IconRef | undefined {
+  if (typeof value === 'string') {
+    return value || undefined;
+  }
+  const asset = str(obj(value)['asset']);
+  return asset ? { asset } : undefined;
+}
+
+/**
+ * Interpret a presence-discriminated action `target` (doc 07). Phase A resolves `openPanel`/`builtin`
+ * only; a `command`/`intent` target (or a malformed one) returns null so the action is dropped
+ * (fail-closed) — keeping Phase A lossless against today's capabilities.
+ */
+function actionTarget(value: unknown): ActionTarget | null {
+  const t = obj(value);
+  const openPanel = str(t['openPanel']);
+  if (openPanel !== '') {
+    return { kind: 'openPanel', panel: openPanel };
+  }
+  const builtin = str(t['builtin']);
+  if (builtin !== '') {
+    return { kind: 'builtin', action: builtin };
+  }
+  return null;
+}
+
+/** Interpret one metadata `actions[]` entry (doc 07) into an ActionModel; null if unnamed or a Phase B target. */
+function interpretAction(raw: Json): ActionModel | null {
+  const id = str(raw['name']);
+  if (id === '') {
+    return null;
+  }
+  // Phase B gates (fail-closed): an action carrying a CEL guard or a selection binding is dropped by a
+  // Phase-A client (the server still accepts it) so partial semantics never render as if complete.
+  if ('enabledWhen' in raw || 'visibleWhen' in raw || 'selection' in raw) {
+    return null;
+  }
+  const target = actionTarget(raw['target']);
+  if (target === null) {
+    return null;
+  }
+  return {
+    id,
+    label: str(raw['label'], id),
+    icon: iconRef(raw['icon']),
+    description: str(raw['description']) || undefined,
+    target,
+  };
+}
+
+/**
+ * Build the global {@link ActionRegistry} and the menu models (ADR-0019 Phase A). Metadata `actions[]`
+ * register first (their `name` is the id); then each **actionable** `menus[]` item lowers into a generated
+ * action under a reserved `legacy-menu:` namespace (which can't collide with a metadata action name), and
+ * the item keeps a reference to it. Separators / unknown item types survive as no-action menu entries so
+ * menu layout + order are preserved. Duplicate ids are dropped (first-wins; the server validator rejects
+ * duplicate metadata names — the client drop is defensive).
+ */
+function buildActions(
+  root: Json,
+  panels: Map<string, PanelModel>
+): {
+  menus: MenuModel[];
+  actions: ActionRegistry;
+} {
+  const actions = new ActionRegistry();
+
+  for (const raw of arr(root['actions']).map(obj)) {
+    const action = interpretAction(raw);
+    if (action && !actions.register(action)) {
+      console.warn(
+        `[actions] duplicate action name "${action.id}" — dropping the later declaration`
+      );
+    }
+  }
+
+  const menus: MenuModel[] = arr(root['menus'])
+    .map(obj)
+    .filter((m) => str(m['id']) !== '')
+    .map((m) => {
+      const menuId = str(m['id']);
+      const items: MenuItem[] = arr(m['items'])
+        .map(obj)
+        .map((item, index): MenuItem => {
+          const type = str(item['type']);
+          const target = menuItemTarget(type, item);
+          if (target === null) {
+            return { type }; // separator / unknown → a menu-layout entry with no action
+          }
+          const id = `legacy-menu:${menuId}:${String(index)}`;
+          actions.register({
+            id,
+            label: str(item['label']) || menuItemLabel(target, panels),
+            icon: iconRef(item['icon']) ?? menuItemDefaultIcon(target),
+            description: str(item['description']) || undefined,
+            target,
+          });
+          return { type, actionId: id };
+        });
+      return { id: menuId, title: str(m['title'], menuId), items };
+    });
+
+  return { menus, actions };
+}
+
+/** The action target a legacy `menus[]` item lowers to; null for a separator / unknown / unresolved item. */
+function menuItemTarget(type: string, item: Json): ActionTarget | null {
+  if (type === 'open-panel') {
+    const panel = str(item['panel']);
+    return panel !== '' ? { kind: 'openPanel', panel } : null;
+  }
+  if (type === 'builtin') {
+    const action = str(item['action']);
+    return action !== '' ? { kind: 'builtin', action } : null;
+  }
+  return null;
+}
+
+/** Default label for a lowered menu item lacking an explicit one: the panel title / the builtin's default. */
+function menuItemLabel(target: ActionTarget, panels: Map<string, PanelModel>): string {
+  if (target.kind === 'openPanel') {
+    return panels.get(target.panel)?.title ?? target.panel;
+  }
+  return BUILTIN_ACTION_DEFAULTS[target.action]?.label ?? target.action;
+}
+
+/** Default icon for a lowered menu item lacking an explicit one: none for a panel, the builtin's glyph. */
+function menuItemDefaultIcon(target: ActionTarget): IconRef | undefined {
+  return target.kind === 'builtin' ? BUILTIN_ACTION_DEFAULTS[target.action]?.icon : undefined;
 }
 
 /** Parse `themes[]` into typed theme definitions (provenance 'app'); the server validated them. */

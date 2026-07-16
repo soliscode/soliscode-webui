@@ -150,15 +150,22 @@ describe('interpret', () => {
     expect(model.contextTypes).toEqual(expected);
   });
 
-  it('reads menus with their items', () => {
+  it('reads menus, lowering actionable items to registry actions and preserving separators', () => {
     const menu = model.menus[0];
     expect(menu?.title).toBe('Market');
-    expect(menu?.items[0]).toEqual({
-      type: 'open-panel',
-      panel: 'panel.watchlist',
-      action: undefined,
-    });
-    expect(menu?.items[2]).toEqual({ type: 'builtin', panel: undefined, action: 'settings' });
+    // Item 0 (open-panel) lowers to a generated action under the reserved `legacy-menu:` namespace.
+    expect(menu?.items[0]).toEqual({ type: 'open-panel', actionId: 'legacy-menu:menu.market:0' });
+    const openPanel = model.actions.get('legacy-menu:menu.market:0');
+    expect(openPanel?.target).toEqual({ kind: 'openPanel', panel: 'panel.watchlist' });
+    expect(openPanel?.label).toBe('Watchlist'); // open-panel default label = the panel's title
+    // Item 1 is a separator — a layout entry with no action (menu order survives the lowering).
+    expect(menu?.items[1]).toEqual({ type: 'separator' });
+    // Item 2 (builtin settings) lowers with the framework builtin label + icon.
+    expect(menu?.items[2]).toEqual({ type: 'builtin', actionId: 'legacy-menu:menu.market:2' });
+    const builtin = model.actions.get('legacy-menu:menu.market:2');
+    expect(builtin?.target).toEqual({ kind: 'builtin', action: 'settings' });
+    expect(builtin?.label).toBe('Settings');
+    expect(builtin?.icon).toBe('settings');
   });
 
   it('lists the panel catalog in document order', () => {
@@ -167,6 +174,72 @@ describe('interpret', () => {
       'panel.all',
       'panel.order',
     ]);
+  });
+
+  describe('interpret — global actions[] (ADR-0019 Phase A, #65)', () => {
+    const withActions = (actions: unknown[]): AppModel =>
+      interpret(JSON.stringify({ app: { id: 'a' }, actions }));
+
+    it('parses openPanel + builtin targets with their presentation, in document order', () => {
+      const model2 = withActions([
+        {
+          name: 'open-blotter',
+          label: 'Blotter',
+          icon: 'table',
+          description: 'Open the order blotter',
+          target: { openPanel: 'panel.blotter' },
+        },
+        { name: 'app-settings', label: 'Settings', target: { builtin: 'settings' } },
+      ]);
+      expect(model2.actions.all().map((a) => a.id)).toEqual(['open-blotter', 'app-settings']);
+      const blotter = model2.actions.get('open-blotter');
+      expect(blotter).toEqual({
+        id: 'open-blotter',
+        label: 'Blotter',
+        icon: 'table',
+        description: 'Open the order blotter',
+        target: { kind: 'openPanel', panel: 'panel.blotter' },
+      });
+      expect(model2.actions.get('app-settings')?.target).toEqual({
+        kind: 'builtin',
+        action: 'settings',
+      });
+    });
+
+    it('accepts an { asset } icon ref', () => {
+      const model2 = withActions([
+        { name: 'a1', target: { openPanel: 'p' }, icon: { asset: 'icons/x.svg' } },
+      ]);
+      expect(model2.actions.get('a1')?.icon).toEqual({ asset: 'icons/x.svg' });
+    });
+
+    it('drops a command / intent target (Phase B) — fail-closed, so partial semantics never render', () => {
+      const model2 = withActions([
+        { name: 'run-cmd', target: { command: 'cmd.order' } },
+        { name: 'go', target: { intent: 'navigate' } },
+        { name: 'keep', target: { openPanel: 'p' } },
+      ]);
+      expect(model2.actions.all().map((a) => a.id)).toEqual(['keep']);
+    });
+
+    it('drops an action carrying a Phase B guard/binding (enabledWhen/visibleWhen/selection)', () => {
+      const model2 = withActions([
+        { name: 'guarded', target: { openPanel: 'p' }, enabledWhen: 'sel.size > 0' },
+        { name: 'hidden', target: { openPanel: 'p' }, visibleWhen: 'false' },
+        { name: 'bound', target: { openPanel: 'p' }, selection: { min: 1 } },
+        { name: 'plain', target: { openPanel: 'p' } },
+      ]);
+      expect(model2.actions.all().map((a) => a.id)).toEqual(['plain']);
+    });
+
+    it('drops a duplicate action name (first-wins; the client drop is defensive vs the server validator)', () => {
+      const model2 = withActions([
+        { name: 'dup', label: 'First', target: { openPanel: 'p1' } },
+        { name: 'dup', label: 'Second', target: { openPanel: 'p2' } },
+      ]);
+      expect(model2.actions.all()).toHaveLength(1);
+      expect(model2.actions.get('dup')?.label).toBe('First');
+    });
   });
 
   it('parses a multi-view panel with a split layout (app-arranged views)', () => {
@@ -695,6 +768,20 @@ describe('interpret — chrome label-style (M6.24 #65)', () => {
     const decl = model.settings.find((d) => d.id === 'chrome.topbar.labelStyle');
     expect(decl).toMatchObject({ type: 'enum', default: 'icon', scopes: ['global', 'app'] });
     expect(decl?.values).toEqual(['icon', 'text', 'both']);
+  });
+
+  it('emits a chrome.menubar.labelStyle setting too (both topbar + menubar are user-customizable)', () => {
+    const model = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        chrome: { topbar: { labelStyle: 'icon' }, menubar: { labelStyle: 'text' } },
+      })
+    );
+    expect(model.settings.find((d) => d.id === 'chrome.menubar.labelStyle')).toMatchObject({
+      type: 'enum',
+      default: 'text',
+      scopes: ['global', 'app'],
+    });
   });
 
   it('falls back to the framework default (both) when chrome omits it or is invalid', () => {

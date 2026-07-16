@@ -1,32 +1,29 @@
 /**
- * The shell chrome: the menu bar built from the metadata menus and the panel catalog listing every
- * panel. Both are pure React (low rate) — they render structure and emit an "open this panel" intent;
- * the panel that opens hosts the data plane outside React (doc 05). Buttons carry `data-panel` so the
- * host's menu/catalog wiring is addressable in tests and by panel-linking later.
+ * The shell chrome: the menu bar built from the metadata menus + global actions, and the panel catalog
+ * listing every panel. Both are pure React (low rate) — they render structure and dispatch an action;
+ * the panel that opens hosts the data plane outside React (doc 05). Every affordance renders through the
+ * {@link LabeledAction} primitive per the menu bar's label-style, and menu items keep their `data-panel` /
+ * `data-builtin` hooks so the host's wiring stays addressable in tests and by panel-linking.
  */
+import { LabeledAction, type LabelStyle } from '@soliscode/components';
 import type { ReactElement } from 'react';
 
-import type { MenuModel } from './interpreter.js';
+import type { ActionModel, ActionRegistry, ActionTarget, MenuModel } from './interpreter.js';
 
 interface ChromeProps {
   onOpenPanel: (panelId: string) => void;
 }
 
-/**
- * Resolves a metadata `type: 'builtin'` menu action (e.g. `notifications`, `settings`) to a display label
- * + click handler — the shell owns which builtins are supported. Returns undefined for an action the shell
- * doesn't (yet) handle, so that item is simply not rendered (issue #50; `settings` reserved for #23).
- */
-export type ResolveBuiltin = (
-  action: string
-) => { label: string; onSelect: () => void } | undefined;
-
-export interface MenuBarProps extends ChromeProps {
+export interface MenuBarProps {
   menus: MenuModel[];
-  /** Resolves a panel id to its display title (menu items reference a panel, not a label). */
-  panelTitle: (panelId: string) => string;
-  /** Resolves a `builtin` menu action to a label + handler; unresolved actions are skipped. */
-  resolveBuiltin?: ResolveBuiltin;
+  /** The global action catalog; menu items resolve their lowered action through it (ADR-0019). */
+  actions: ActionRegistry;
+  /** Metadata-declared global `actions[]` (not lowered from a menu) — rendered as a trailing group. */
+  globalActions: ActionModel[];
+  /** The menu bar's effective label-style (`chrome.menubar.labelStyle`: user setting → app default → framework). */
+  labelStyle: LabelStyle;
+  /** Routes an action's target to a shell effect (open a panel / a supported builtin); no-ops the rest. */
+  dispatch: (target: ActionTarget) => void;
 }
 
 const MENU_BAR_STYLE = {
@@ -38,7 +35,7 @@ const MENU_BAR_STYLE = {
   font: '13px/1.5 system-ui, sans-serif',
 } as const;
 
-// The menu/catalog buttons are plain <button>s; without explicit colours they take the browser's default
+// The catalog buttons are plain <button>s; without explicit colours they take the browser's default
 // light `buttonface`, which ignores the theme (a dark-mode "light island"). Paint them from `--sc-*`
 // tokens so they follow the active theme in both modes (issue #64).
 const CHROME_BUTTON_STYLE = {
@@ -51,11 +48,44 @@ const CHROME_BUTTON_STYLE = {
   cursor: 'pointer',
 } as const;
 
+/** The test/panel-linking hook a lowered menu item carries, mirroring its target (`data-panel`/`data-builtin`). */
+function itemData(target: ActionTarget): Record<string, string> {
+  return target.kind === 'openPanel'
+    ? { 'data-panel': target.panel }
+    : { 'data-builtin': target.action };
+}
+
+/** Render one action through the shared primitive, dispatching its target on invoke. */
+function renderAction(
+  action: ActionModel,
+  labelStyle: LabelStyle,
+  dispatch: (target: ActionTarget) => void
+): ReactElement {
+  return (
+    <LabeledAction
+      key={action.id}
+      name={action.id}
+      size="small"
+      labelStyle={labelStyle}
+      data={itemData(action.target)}
+      action={{
+        label: action.label,
+        icon: action.icon,
+        description: action.description,
+        onInvoke: () => {
+          dispatch(action.target);
+        },
+      }}
+    />
+  );
+}
+
 export function MenuBar({
   menus,
-  panelTitle,
-  onOpenPanel,
-  resolveBuiltin,
+  actions,
+  globalActions,
+  labelStyle,
+  dispatch,
 }: MenuBarProps): ReactElement {
   return (
     <nav className="sc-menubar" aria-label="Application menu" style={MENU_BAR_STYLE}>
@@ -64,56 +94,38 @@ export function MenuBar({
           key={menu.id}
           className="sc-menu"
           data-menu={menu.id}
-          style={{ display: 'flex', gap: '8px' }}
+          style={{ display: 'flex', gap: '8px', alignItems: 'center' }}
         >
           <span className="sc-menu-title" style={{ fontWeight: 600 }}>
             {menu.title}
           </span>
           {menu.items.map((item, index) => {
-            // The index disambiguates the key: metadata isn't rejected for repeating a panel/action in one
-            // menu, so keying by panel/action alone could collide (Codex review).
-            // An `open-panel` item opens its referenced panel, labelled by that panel's title.
-            if (item.type === 'open-panel' && item.panel !== undefined) {
-              const panelId = item.panel;
-              return (
-                <button
-                  key={`open-panel.${panelId}.${String(index)}`}
-                  type="button"
-                  className="sc-menu-item"
-                  data-panel={panelId}
-                  style={CHROME_BUTTON_STYLE}
-                  onClick={() => {
-                    onOpenPanel(panelId);
-                  }}
-                >
-                  {panelTitle(panelId)}
-                </button>
-              );
-            }
-            // A `builtin` item invokes a shell action (e.g. a notifications bell). The shell resolves the
-            // supported ones to a label + handler; an unresolved action is skipped (e.g. settings, #23).
-            if (item.type === 'builtin' && item.action !== undefined) {
-              const builtin = resolveBuiltin?.(item.action);
-              if (!builtin) {
-                return null;
+            // A separator is a layout entry with no action — render a vertical rule so menu order/grouping
+            // survive the lowering (the index keys it: repeats aren't rejected by metadata).
+            if (item.actionId === undefined) {
+              if (item.type === 'separator') {
+                return (
+                  <span
+                    key={`sep.${String(index)}`}
+                    className="sc-menu-sep"
+                    role="separator"
+                    aria-orientation="vertical"
+                    style={{ alignSelf: 'stretch', borderLeft: '1px solid var(--sc-color-border)' }}
+                  />
+                );
               }
-              return (
-                <button
-                  key={`builtin.${item.action}.${String(index)}`}
-                  type="button"
-                  className="sc-menu-item"
-                  data-builtin={item.action}
-                  style={CHROME_BUTTON_STYLE}
-                  onClick={builtin.onSelect}
-                >
-                  {builtin.label}
-                </button>
-              );
+              return null; // unknown item type — render nothing
             }
-            return null; // unknown item type / missing target — render nothing
+            const action = actions.get(item.actionId);
+            return action ? renderAction(action, labelStyle, dispatch) : null;
           })}
         </div>
       ))}
+      {globalActions.length > 0 && (
+        <div className="sc-menu" data-menu="__actions__" style={{ display: 'flex', gap: '8px' }}>
+          {globalActions.map((action) => renderAction(action, labelStyle, dispatch))}
+        </div>
+      )}
     </nav>
   );
 }

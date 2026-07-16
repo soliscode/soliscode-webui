@@ -13,8 +13,10 @@
 >   onInvoke }` per its container's label-style — decoupled from the registry, so it lands first.
 > - **Icons.** A small **built-in inline-SVG icon registry** (named token → SVG) plus *safe* `{asset}`
 >   refs — **no `@ant-design/icons` dependency** (superseding the "AntD icon name" note in
->   actions-framework.md); metadata SVG is never rendered as raw HTML; a **fallback** icon guarantees a
->   total presentation for every (incl. lowered legacy) action.
+>   actions-framework.md); metadata SVG is never rendered as raw HTML. A **named-but-unregistered**
+>   token resolves to a fallback glyph (a metadata-typo signal); an **absent** icon resolves to nothing,
+>   so `LabeledAction` shows the label text instead of a placeholder (`labelStyle` is a *preference* —
+>   icon iff requested and available, text if requested or no icon — so an affordance is never blank).
 > - **Per-container label-style.** A `LabelStyle ∈ {icon, text, both}` per **container** (the framework
 >   owns the canonical set: Phase A `topbar`, `menubar`; Phase B `panel-header`, `view-toolbar`,
 >   `row`). A `chrome` metadata block declares each container's default; the interpreter **emits a
@@ -23,17 +25,21 @@
 >   `setMetadataDeclarations` (so defaults track `METADATA_UPDATE` and the user override rides the
 >   settings cascade, read through an accessor bound to `{ appId }`). `chrome.*` setting ids are
 >   **reserved** — app `settings[]` may not declare them.
-> - **Menu migration (Phase A).** `menus[]` stays **fully working**: its items are *lowered* into
->   generated global actions and rendered through one action-derived menu tree (separators/order remain
->   menu-layout data). `menus[]` is not demoted to hint-only until the action schema grows explicit
->   ordering/grouping.
+> - **Menu migration (Phase A).** `menus[]` stays **fully working**: its actionable items are *lowered*
+>   into generated global actions (under a reserved `legacy-menu:<menuId>:<index>` id namespace that
+>   can't collide with a metadata action `name`) and rendered through one action-derived menu tree;
+>   separators/order remain menu-layout data. `menus[]` is not demoted to hint-only until the action
+>   schema grows explicit ordering/grouping.
 > - **Phasing.** **Phase A** (no CEL): top-level `actions[]` (**global** scope) + `chrome` +
->   presentation + label-style + `ActionRegistry` (global) + target dispatch (builtin / openPanel /
->   command via `CommandForm`+`CommandTracker`, form actions in a modal host) + the menus migration.
->   Phase A **fails closed** on Phase-B-only fields — an action using `enabledWhen`/`visibleWhen`/
->   `selection`, a panel/view/row scope, or a `row.*`/`selection.*` bind is dropped with a logged
->   warning (never rendered as always-enabled). **Phase B**: panel/view/row scopes + surfaces + the
->   client CEL evaluator + selection-aware enablement + `bind`/`bulk`.
+>   presentation + label-style + `ActionRegistry` (global) + target dispatch for **`builtin` / `openPanel`**
+>   + the menus migration. **`command` and `intent` targets are deferred to Phase B** — there is no chrome
+>   command-form host yet, and deferring keeps Phase A *lossless* against today's capabilities (`menus[]`
+>   is exactly `open-panel` + resolved `builtin`). Phase A **fails closed** on Phase-B fields — an action
+>   with a `command`/`intent` target, an `enabledWhen`/`visibleWhen`/`selection` guard, a panel/view/row
+>   scope, or a `row.*`/`selection.*` bind is dropped (never rendered as if complete); a duplicate action
+>   `name` is dropped first-wins (the server validator rejects it). **Phase B**: panel/view/row scopes +
+>   surfaces + `command`/`intent` targets (a `CommandForm`+`CommandTracker` modal host) + the client CEL
+>   evaluator + selection-aware enablement + `bind`/`bulk`.
 > - **`requiredRoles` hiding is deferred.** Current metadata delivery is not role-filtered in code and
 >   the client has no role state wired for hiding, so action `requiredRoles` is parsed but not enforced
 >   client-side until a dedicated slice lands server filtering / client role state.
