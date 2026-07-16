@@ -1,0 +1,182 @@
+{
+  "description": "ADR-0019 Phase A actions[] + chrome — cross-language drift pin. Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`) and the TS app-shell interpreter (asserting `client`). `server.valid`/`server.errorsContain` pin publish-time accept/reject; `client.actionIds` pins the *global* actions (non `legacy-menu:` prefix) the Phase-A interpreter keeps, in order — capturing the intended divergences (the server validates command/intent + refs the client trusts/drops).",
+  "cases": [
+    {
+      "name": "openPanel + builtin accepted and kept by both",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [{ "id": "panel.x", "title": "X", "view": { "type": "custom" } }],
+        "actions": [
+          { "name": "open-x", "label": "X", "icon": "table", "target": { "openPanel": "panel.x" } },
+          { "name": "app-settings", "label": "Settings", "target": { "builtin": "settings" } }
+        ]
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": ["open-x", "app-settings"] }
+    },
+    {
+      "name": "command target: server accepts, Phase-A client drops",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g"
+          }
+        ],
+        "actions": [
+          { "name": "run-x", "target": { "command": "cmd.x" } },
+          { "name": "open-ok", "target": { "openPanel": "panel.ok" } }
+        ],
+        "panels": [{ "id": "panel.ok", "title": "OK", "view": { "type": "custom" } }]
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": ["open-ok"] }
+    },
+    {
+      "name": "intent target: server accepts, Phase-A client drops",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "actions": [{ "name": "go", "target": { "intent": "navigate" } }]
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": [] }
+    },
+    {
+      "name": "Phase-B guard (enabledWhen/selection): server accepts, Phase-A client drops",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
+        "actions": [
+          {
+            "name": "guarded",
+            "target": { "openPanel": "p" },
+            "enabledWhen": "sel.size > 0",
+            "selection": { "min": 1 }
+          },
+          { "name": "plain", "target": { "openPanel": "p" } }
+        ]
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": ["plain"] }
+    },
+    {
+      "name": "unknown panel ref: server rejects, client trusts (keeps the action)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "actions": [{ "name": "open-nope", "target": { "openPanel": "panel.nope" } }]
+      },
+      "server": { "valid": false, "errorsContain": ["unknown panel: panel.nope"] },
+      "client": { "actionIds": ["open-nope"] }
+    },
+    {
+      "name": "duplicate name: server rejects, client keeps first-wins",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
+        "actions": [
+          { "name": "dup", "label": "First", "target": { "openPanel": "p" } },
+          { "name": "dup", "label": "Second", "target": { "openPanel": "p" } }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["duplicate action name: dup"] },
+      "client": { "actionIds": ["dup"] }
+    },
+    {
+      "name": "reserved legacy-menu: namespace: both drop",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
+        "actions": [{ "name": "legacy-menu:m:0", "target": { "openPanel": "p" } }]
+      },
+      "server": { "valid": false, "errorsContain": ["reserved 'legacy-menu:' namespace"] },
+      "client": { "actionIds": [] }
+    },
+    {
+      "name": "unsupported builtin: both drop",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "actions": [{ "name": "x", "target": { "builtin": "frobnicate" } }]
+      },
+      "server": { "valid": false, "errorsContain": ["unsupported builtin: frobnicate"] },
+      "client": { "actionIds": [] }
+    },
+    {
+      "name": "multi-target: both fail closed",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
+        "actions": [{ "name": "x", "target": { "openPanel": "p", "command": "cmd.y" } }]
+      },
+      "server": { "valid": false, "errorsContain": ["exactly one of"] },
+      "client": { "actionIds": [] }
+    },
+    {
+      "name": "menus[] lowering: server valid, client lowers actionable items (separators skipped)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [{ "id": "panel.w", "title": "Watch", "view": { "type": "custom" } }],
+        "menus": [
+          {
+            "id": "menu.m",
+            "title": "M",
+            "items": [
+              { "type": "open-panel", "panel": "panel.w" },
+              { "type": "separator" },
+              { "type": "builtin", "action": "settings" }
+            ]
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": {
+        "actionIds": [],
+        "menuActionIds": ["legacy-menu:menu.m:0", "legacy-menu:menu.m:2"]
+      }
+    },
+    {
+      "name": "chrome: valid per-container label styles, emitted as setting defaults",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "chrome": { "topbar": { "labelStyle": "icon" }, "menubar": { "labelStyle": "text" } }
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": [], "chrome": { "topbar": "icon", "menubar": "text" } }
+    },
+    {
+      "name": "chrome: invalid labelStyle on a known container — server rejects, client falls back to both",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "chrome": { "topbar": { "labelStyle": "huge" } }
+      },
+      "server": { "valid": false, "errorsContain": ["labelStyle must be one of"] },
+      "client": { "actionIds": [], "chrome": { "topbar": "both", "menubar": "both" } }
+    },
+    {
+      "name": "chrome: unknown container ignored by both",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "chrome": { "future-toolbar": { "labelStyle": "new-style" } }
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": [], "chrome": { "topbar": "both", "menubar": "both" } }
+    }
+  ]
+}
