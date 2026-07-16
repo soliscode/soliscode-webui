@@ -45,6 +45,37 @@
 >   client-side until a dedicated slice lands server filtering / client role state.
 > - **Cross-language fixtures** live at the repo-root `metadata/vectors/actions-framework/`, read by
 >   both the Java `MetadataValidator` tests and the TS interpreter tests (pinning the drift rule).
+>
+> **Phase A is delivered** (MRs !206–!210: `LabeledAction` + icon registry, chrome label-style + topbar,
+> `ActionRegistry` + `menus[]` lowering + menu bar, server validation, drift fixtures).
+>
+> **Phase B design (2026-07-16 gate).** The refinements below supersede the looser "CEL" phrasing above:
+> - **Expression layer is a bespoke, documented subset — NOT spec-CEL.** Rename every "CEL" reference to
+>   the **action expression subset** (a safe, hand-written tree-walking evaluator in a new
+>   `@soliscode/expr` package — no `eval`). Grammar: literals (num/string/bool/null), identifier + member
+>   access, index, unary `!`/`-`, binary `== != < <= > >= && || + - * / % in`, list literals, and functions
+>   `size(x)` + `has(...)`. `compile(src)` once, cache per action. **Fail-closed**: a parse error at
+>   interpret time drops the action; a runtime error makes the guard `false` (`enabledWhen`→disabled,
+>   `visibleWhen`→hidden). Client-only evaluation, but the server should **parse-check** `enabledWhen`/
+>   `visibleWhen` at publish (a follow-up) so server-valid metadata can't silently drop client-side. Pin
+>   the grammar with a TS-run fixture.
+> - **`has()` is AST-aware** — `has(row.qty)` tests member/index *presence* (a resolved value can't tell
+>   missing from present-null), distinct from a truthiness check.
+> - **Context uses `selection.count`** (not `size`); `size(selection.keys)` is available as expression
+>   syntax. **`row.<col>` resolves columns via a defined backing shape** (a real `key` column must not
+>   collide with the row key — `row.key`/`key(row)` are resolver-defined, not a raw spread of columns).
+> - **Selection snapshot is a prerequisite** (its own slice, before the view/row surfaces): today
+>   `SolisGrid` emits only the acted row and `PanelSelection` is panel-level/latest-row — Phase B needs a
+>   per-view `{ count, keys, rows }` selection-snapshot contract.
+> - **Scope merge is an inherited UNION with nearest-scope-wins on duplicate `name`** (row ▷ view ▷ panel
+>   ▷ global) — NOT the settings single-value cascade. The `legacy-menu:` generated actions stay
+>   **menu-only** (tagged/scoped so they never leak into panel/view/row surfaces).
+> - **Slicing** (each its own MR + Codex review): **B1** expression evaluator (`@soliscode/expr` + grammar
+>   fixture); **B2** registry scope extension + `ScopeContext`; **B0/selection-snapshot** before **B3**
+>   view+panel surfaces; **B4a** list/array param type (doc 07 params are scalar today) *before* **B4b** row
+>   surface + `bind` + `bulk`; **B5a** `command`-target modal host (`CommandForm`+`CommandTracker`);
+>   **B5b** validator (scoped-unique names, `bind` typed vs the target command's params, guard parse-check)
+>   + fixtures. `intent` targets stay deferred to the ADR-0016 Phase-2 resolver.
 
 ## Context
 
