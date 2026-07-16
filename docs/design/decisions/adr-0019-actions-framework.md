@@ -1,7 +1,44 @@
 # ADR-0019 — Actions as a scoped affordance layer over commands
 
-**Status**: Proposed
+**Status**: Accepted (amended below for uniform presentation + phased delivery)
 **Date**: 2026-06-21
+
+> **Amendment (2026-07-16) — presentation extensions + phased delivery.** Accepted with these
+> additions to the decision, and delivered in two phases because `enabledWhen`/`visibleWhen` need a
+> **new client-side CEL evaluator that does not exist yet**:
+>
+> - **Uniform presentation.** Every action carries `{ label, icon?, description? }`; `description` is
+>   a hover tooltip (NET-NEW field). A shared **`LabeledAction`** primitive (`@soliscode/components`)
+>   renders any affordance from a presentational shape `{ label, icon, description, disabled,
+>   onInvoke }` per its container's label-style — decoupled from the registry, so it lands first.
+> - **Icons.** A small **built-in inline-SVG icon registry** (named token → SVG) plus *safe* `{asset}`
+>   refs — **no `@ant-design/icons` dependency** (superseding the "AntD icon name" note in
+>   actions-framework.md); metadata SVG is never rendered as raw HTML; a **fallback** icon guarantees a
+>   total presentation for every (incl. lowered legacy) action.
+> - **Per-container label-style.** A `LabelStyle ∈ {icon, text, both}` per **container** (the framework
+>   owns the canonical set: Phase A `topbar`, `menubar`; Phase B `panel-header`, `view-toolbar`,
+>   `row`). A `chrome` metadata block declares each container's default; the interpreter **emits a
+>   `chrome.<container>.labelStyle` setting declaration** (enum, `[global, app]` scope, default =
+>   `chrome.<container>.labelStyle ?? frameworkDefault`) via the settings framework's
+>   `setMetadataDeclarations` (so defaults track `METADATA_UPDATE` and the user override rides the
+>   settings cascade, read through an accessor bound to `{ appId }`). `chrome.*` setting ids are
+>   **reserved** — app `settings[]` may not declare them.
+> - **Menu migration (Phase A).** `menus[]` stays **fully working**: its items are *lowered* into
+>   generated global actions and rendered through one action-derived menu tree (separators/order remain
+>   menu-layout data). `menus[]` is not demoted to hint-only until the action schema grows explicit
+>   ordering/grouping.
+> - **Phasing.** **Phase A** (no CEL): top-level `actions[]` (**global** scope) + `chrome` +
+>   presentation + label-style + `ActionRegistry` (global) + target dispatch (builtin / openPanel /
+>   command via `CommandForm`+`CommandTracker`, form actions in a modal host) + the menus migration.
+>   Phase A **fails closed** on Phase-B-only fields — an action using `enabledWhen`/`visibleWhen`/
+>   `selection`, a panel/view/row scope, or a `row.*`/`selection.*` bind is dropped with a logged
+>   warning (never rendered as always-enabled). **Phase B**: panel/view/row scopes + surfaces + the
+>   client CEL evaluator + selection-aware enablement + `bind`/`bulk`.
+> - **`requiredRoles` hiding is deferred.** Current metadata delivery is not role-filtered in code and
+>   the client has no role state wired for hiding, so action `requiredRoles` is parsed but not enforced
+>   client-side until a dedicated slice lands server filtering / client role state.
+> - **Cross-language fixtures** live at the repo-root `metadata/vectors/actions-framework/`, read by
+>   both the Java `MetadataValidator` tests and the TS interpreter tests (pinning the drift rule).
 
 ## Context
 

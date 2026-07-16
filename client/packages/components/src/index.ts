@@ -149,3 +149,10 @@ export {
   type NotificationRuntimeOptions,
   type NotificationSource,
 } from './notification-runtime.js';
+export {
+  LabeledAction,
+  type LabeledActionModel,
+  type LabeledActionProps,
+  type LabelStyle,
+} from './labeled-action.js';
+export { resolveIcon, registerIcon, type IconRef } from './icon-registry.js';

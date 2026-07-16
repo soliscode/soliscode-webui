@@ -4,10 +4,50 @@
 (panel/view/row placement + context binding), `@soliscode/components` (rendering surfaces);
 reuses `@soliscode/data` (`CommandTracker`).
 
-> **Status: Draft (Proposed) — [ADR-0019](../../decisions/adr-0019-actions-framework.md).**
-> Pending the design-review gate. On acceptance, the metadata schema below folds into
-> [07 — Metadata Schema](../../system/07-metadata-schema.md) and the decision is added to the
-> [executive-summary decision table](../../system/01-executive-summary.md).
+> **Status: Accepted — [ADR-0019](../../decisions/adr-0019-actions-framework.md)** (see the ADR's
+> 2026-07-16 amendment: uniform `{label, icon, description}` presentation, a per-container
+> `labelStyle`, a built-in inline-SVG icon registry with no `@ant-design/icons` dependency, and a
+> two-phase delivery — **Phase A** = global scope + chrome + presentation + label-style, no CEL;
+> **Phase B** = panel/view/row scopes + the (net-new) client CEL evaluator). The schema below folds
+> into [07 — Metadata Schema](../../system/07-metadata-schema.md).
+
+## Presentation model (uniform label / icon / description + per-container label-style)
+
+Every affordance renders through one presentational primitive — `LabeledAction` (`@soliscode/components`)
+— from a small shape, decoupled from the registry so it is reused by chrome, toolbars, menus, and rows:
+
+```ts
+type LabelStyle = 'icon' | 'text' | 'both';
+interface LabeledActionModel {          // what a surface hands LabeledAction
+  label: string;                        // required — the accessible name; text when shown
+  icon?: IconRef;                       // named icon token (built-in inline-SVG registry) or { asset }
+  description?: string;                  // hover tooltip; icon-only falls back to label, text/both show none
+  disabled?: boolean;
+  onInvoke: () => void;
+}
+```
+
+- **`label`** is always present (accessible name + text form). **`icon`** resolves through a built-in
+  **icon registry** (named token → inline SVG; extensible via `registerIcon(name, svg)`) or a *safe*
+  `{ "asset": "icons/x.svg" }` ref (rendered as an image, **never** raw-HTML-injected); an unknown /
+  absent icon falls back to a default glyph so the presentation is total. **`description`** is the
+  tooltip — it falls back to `label` **only for an icon-only affordance** (so it stays discoverable);
+  under `text`/`both` an absent `description` shows no tooltip.
+- **Label-style per container.** A **container** is a UI region that hosts affordances. The framework
+  owns the canonical set — Phase A: `topbar`, `menubar`; Phase B: `panel-header`, `view-toolbar`,
+  `row`. Each has a `LabelStyle` resolved as **user setting → app-metadata default → framework
+  default**:
+  - `icon` — icon only (tooltip = `description || label`, `aria-label = label`);
+  - `text` — text only (tooltip = `description`);
+  - `both` — icon + text.
+- **Metadata default** — a top-level `chrome` block: `{ "chrome": { "topbar": { "labelStyle": "icon" },
+  "menubar": { "labelStyle": "text" } } }`.
+- **User override** — the interpreter **emits a `chrome.<container>.labelStyle` setting declaration**
+  per known container (enum `[icon|text|both]`, scopes `[global, app]`, default = the `chrome` value or
+  the framework default) through `SettingsService.setMetadataDeclarations`, so the value tracks
+  `METADATA_UPDATE` and the user override rides the settings cascade (read via a `{ appId }`-bound
+  accessor + `useSetting`). `chrome.*` setting ids are **reserved** — app `settings[]` may not declare
+  them (publish-time validation).
 
 ## Responsibility
 
@@ -48,18 +88,19 @@ This is **analogous to** (not identical to) the settings scope cascade
 scope *sets* differ — actions add a **row** scope and key the view scope per **view instance**
 (`panelId/viewId`), whereas settings use a per **view-type** scope.
 
-## Metadata schema (proposed; folds into doc 07)
+## Metadata schema (folds into doc 07)
 
 ```jsonc
 // Common action shape
 {
   "name": "amend-order",            // identity (unique within its scope)
-  "label": "Amend…",                // menu/button text
-  "icon": "edit",                   // named icon (AntD @ant-design/icons name; registry TBD) or { "asset": "icons/amend.svg" }
+  "label": "Amend…",                // menu/button text (+ accessible name)
+  "icon": "edit",                   // named icon token (built-in inline-SVG registry) or { "asset": "icons/amend.svg" }
+  "description": "Amend the order", // hover tooltip (optional)
   "menuLocation": "Order/Amend",    // hierarchical menu path (menu surfaces)
   "placement": "toolbar",           // menu | toolbar | context | row-inline | overflow (optional)
   "primary": true,                  // promote to a visible button vs the overflow menu (optional)
-  "requiredRoles": ["trader"],      // optional client-side HIDE hint; server authz stays authoritative
+  "requiredRoles": ["trader"],      // optional client-side HIDE hint (server authz authoritative); client hiding DEFERRED (see the ADR amendment)
   "enabledWhen": "status == 'OPEN'",// optional CEL over the action context (see Resolution)
   "visibleWhen": "true",            // optional CEL; default visible
   "selection": { "mode": "multi", "min": 1 }, // view-scope only: single|multi + optional min/max
@@ -206,9 +247,10 @@ alongside the `MetadataValidator` checks.
 
 **Rendering surfaces** (`@soliscode/components` + chrome):
 
-- **Menu bar** (global) — built from global actions' `menuLocation`. `menus[]` is **deprecated as a
-  parallel system**: it remains only as optional ordering/grouping hints over the action-derived
-  tree (see Migration).
+- **Menu bar** (global) — built from global actions' `menuLocation`. **Phase A** *lowers* each `menus[]`
+  item into a generated global action (fully rendered through the action-derived tree; separators/order
+  stay menu-layout data), so `menus[]` keeps working. Demoting `menus[]` to ordering/grouping hints only
+  is the later target, once the action schema grows explicit ordering/grouping (see Migration).
 - **Panel header** (panel) — `primary` actions as toolbar buttons, the rest in the header overflow
   menu, beside the framework built-ins (close/float/move-to-window) the layout manager already
   renders.
@@ -238,9 +280,10 @@ and navigation actions are client-only. Action invocations are `ACTION_LOG` capt
 
 ## Migration
 
-- **`menus[]`** → global `actions[]` with `menuLocation`. For a transition the interpreter accepts
-  both; a `menus[]` entry is sugar for a global action. Target state: the menu bar is derived from
-  global actions, with `menus[]` retained only as grouping/ordering hints.
+- **`menus[]`** → global `actions[]` with `menuLocation`. The interpreter accepts both; **Phase A lowers**
+  each `menus[]` item into a generated global action and renders one action-derived tree (`menus[]` stays
+  fully functional). Only the later target — once the action schema carries explicit ordering/grouping —
+  demotes `menus[]` to hints.
 - **`editable[]`** → unchanged for inline cell editing; row *operations* move to `rowActions[]`.
 - **`NotificationAction`** → its `NOTIFICATION` wire shape (doc 08) is unchanged; only the *client*
   rendering routes it through the shared action dispatcher (no protocol change).

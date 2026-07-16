@@ -110,4 +110,5 @@ Numbered for reference from other documents (A1, A2, …).
 | Panel linking | Colored context channels, FDC3-aligned; client-only worker bus; metadata emit/consume | ADR-0016 |
 | Theming | Two-tier-editable semantic palette (~15 AntD-aligned anchors → component aliases; seeds optional Tier-0); user-owned editable themes | ADR-0017, ADR-0020 |
 | UI composition | Panels as app-arranged layouts of typed views (table/chart/form/editor/custom); the user docks panels, not the views within them | ADR-0018 |
+| Actions | Scoped affordance layer over commands (global/panel/view/row); uniform `{label, icon, description}` + per-container label-style (metadata default, user-overridable) | ADR-0019 |
 | Dynamic loadability | Config-tier hot today; code-tier (plugin jars, view bundles, `TRANSFORM` operators) hot-deployable via one discover→drain→retire lifecycle; trusted operator artifacts, not sandboxed | ADR-0021 |

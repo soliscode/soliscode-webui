@@ -29,7 +29,9 @@
   "tables":      [ ... ],
   "panels":      [ ... ],
   "commands":    [ ... ],
+  "actions":     [ ... ],
   "menus":       [ ... ],
+  "chrome":      { ... },
   "themes":      [ ... ],
   "defaultThemes": { "light": "...", "dark": "...", "density": "..." },
   "settings":    [ ... ],
@@ -249,6 +251,38 @@ Server validates params (types, bounds, required) before routing; the forms engi
 order-entry UI from the same declaration. `unknownOutcomeGuidance` is the user-facing string the
 client shows on `COMMAND_TIMEOUT`/unknown outcome (forms.md T10, risk R12); it is required for
 every command (publish-time validation) since any command can time out during failover.
+
+## Actions and chrome (ADR-0019)
+
+Actions are the scoped affordance layer over commands ([actions-framework.md](../components/frontend/actions-framework.md)).
+Scope is **positional**: top-level `actions[]` (global), a panel's `actions[]`, a view's `actions[]`,
+a table view's `config.rowActions[]` (row). Every action carries `{ name, label, icon?, description? }`
+(`description` is a hover tooltip) plus `menuLocation?`/`placement?`/`primary?` and a presence-
+discriminated `target` (`command`/`builtin`/`openPanel`/`intent`). **Phase A** interprets only the
+**global** `actions[]` + the `command`/`builtin`/`openPanel` targets; an action using `enabledWhen`/
+`visibleWhen`/`selection`, a panel/view/row scope, or a `row.*`/`selection.*` bind is Phase B and is
+dropped by a Phase-A client (validation accepts it). `menus[]` remains valid — its items lower into
+generated global actions and render through one action-derived menu tree.
+
+```json
+"actions": [
+  { "name": "open-blotter", "label": "Blotter", "icon": "table", "description": "Open the order blotter",
+    "menuLocation": "Market/Blotter", "target": { "openPanel": "panel.blotter" } },
+  { "name": "app-settings", "label": "Settings", "icon": "settings", "description": "Application settings",
+    "target": { "builtin": "settings" } }
+],
+"chrome": {
+  "topbar":  { "labelStyle": "icon" },
+  "menubar": { "labelStyle": "text" }
+}
+```
+
+`chrome.<container>.labelStyle` (`icon` | `text` | `both`) sets each UI container's **default** label
+style; the framework owns the canonical container set (Phase A `topbar`, `menubar`) and **emits a
+`chrome.<container>.labelStyle` setting** (enum, `[global, app]` scope) so the value resolves
+**user-setting → this app default → framework default**. `chrome.*` setting ids are reserved (app
+`settings[]` may not declare them). Icons resolve through the built-in inline-SVG registry (no
+`@ant-design/icons` dependency) or a safe `{ "asset": "icons/x.svg" }` ref, with a fallback glyph.
 
 ## Menus, themes, settings, sounds
 
