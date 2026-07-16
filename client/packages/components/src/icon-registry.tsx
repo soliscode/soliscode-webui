@@ -3,8 +3,10 @@ import type { ReactElement } from 'react';
 /**
  * An icon reference (actions-framework.md): a **named** token resolved through the built-in inline-SVG
  * registry (or one added via {@link registerIcon}), or a `{ asset }` URL rendered as an image. There is
- * deliberately **no `@ant-design/icons` dependency** — named icons are small inline SVGs. An unknown or
- * absent ref falls back to a placeholder glyph so every affordance has a total presentation.
+ * deliberately **no `@ant-design/icons` dependency** — named icons are small inline SVGs. A named token
+ * that isn't registered falls back to a placeholder glyph (the "you referenced an icon that doesn't
+ * exist" signal); an **absent** ref resolves to nothing, so its affordance shows text instead of a
+ * placeholder ({@link resolveIcon}).
  */
 export type IconRef = string | { asset: string };
 
@@ -38,12 +40,18 @@ export function registerIcon(name: string, icon: ReactElement): void {
 }
 
 /**
- * Resolve an icon ref to a renderable element: a named built-in/registered SVG, a `{ asset }` rendered as
- * an `<img>` (the browser fetches it — metadata is **never** injected as raw HTML), or the fallback glyph
- * for an unknown/absent ref.
+ * Resolve an icon ref to a renderable element, or `undefined` when there is nothing to render:
+ *  - a named built-in/registered SVG; an **unregistered** name resolves to the fallback glyph (a metadata
+ *    typo signal — the token was asked for but doesn't exist);
+ *  - a `{ asset }` rendered as an `<img>` (the browser fetches it — metadata is **never** injected as raw
+ *    HTML);
+ *  - `undefined` for an **absent** ref, so the caller shows text rather than a placeholder glyph.
  */
-export function resolveIcon(ref: IconRef | undefined): ReactElement {
-  if (ref !== undefined && typeof ref === 'object') {
+export function resolveIcon(ref: IconRef | undefined): ReactElement | undefined {
+  if (ref === undefined) {
+    return undefined;
+  }
+  if (typeof ref === 'object') {
     return (
       <img
         src={ref.asset}
@@ -53,8 +61,7 @@ export function resolveIcon(ref: IconRef | undefined): ReactElement {
       />
     );
   }
-  const name = ref ?? FALLBACK;
-  return registry.get(name) ?? registry.get(FALLBACK) ?? glyph(FALLBACK_PATH);
+  return registry.get(ref) ?? registry.get(FALLBACK) ?? glyph(FALLBACK_PATH);
 }
 
 // A curated built-in set (Material-style 24x24 paths) covering the chrome + common actions. Extend via

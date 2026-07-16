@@ -48,9 +48,38 @@ describe('LabeledAction', () => {
     expect(onInvoke).toHaveBeenCalledOnce(); // still once — disabled swallows the click
   });
 
-  it('falls back to a placeholder icon for an unknown named icon (still icon-only renders a glyph)', () => {
+  it('falls back to a placeholder glyph for an unknown *named* icon (a metadata-typo signal)', () => {
     render(<LabeledAction action={action({ icon: 'no-such-icon' })} labelStyle="icon" />);
     expect(screen.getByRole('button', { name: 'Settings' }).querySelector('svg')).not.toBeNull();
+  });
+
+  it('falls back to text when the icon is absent, even under an icon-only style (never a blank button)', () => {
+    render(<LabeledAction action={action({ icon: undefined })} labelStyle="icon" />);
+    const button = screen.getByRole('button', { name: 'Settings' }); // name from text now
+    expect(button.querySelector('svg')).toBeNull();
+    expect(button.textContent).toContain('Settings');
+  });
+
+  it('shows text (no placeholder glyph) under `both` when the icon is absent', () => {
+    render(<LabeledAction action={action({ icon: undefined })} labelStyle="both" />);
+    const button = screen.getByRole('button', { name: 'Settings' });
+    expect(button.querySelector('svg')).toBeNull();
+    expect(button.textContent).toContain('Settings');
+  });
+
+  it('spreads extra data-* hooks but never lets them shadow data-action/data-label-style', () => {
+    render(
+      <LabeledAction
+        action={action()}
+        labelStyle="icon"
+        name="settings"
+        data={{ 'data-panel': 'panel.x', 'data-action': 'HACK', 'data-label-style': 'HACK' }}
+      />
+    );
+    const button = screen.getByRole('button', { name: 'Settings' });
+    expect(button.getAttribute('data-panel')).toBe('panel.x'); // caller hook lands
+    expect(button.getAttribute('data-action')).toBe('settings'); // fixed attr wins
+    expect(button.getAttribute('data-label-style')).toBe('icon'); // fixed attr wins
   });
 });
 
@@ -66,13 +95,13 @@ describe('resolveIcon', () => {
     expect(img?.getAttribute('src')).toBe('icons/x.svg');
   });
 
-  it('falls back to a glyph for an unknown or absent ref', () => {
+  it('falls back to a glyph for an unknown *named* ref, but renders nothing for an absent ref', () => {
     render(
       <div data-testid="host">
         {resolveIcon('nope')}
         {resolveIcon(undefined)}
       </div>
     );
-    expect(screen.getByTestId('host').querySelectorAll('svg').length).toBe(2);
+    expect(screen.getByTestId('host').querySelectorAll('svg').length).toBe(1); // named-unknown only
   });
 });

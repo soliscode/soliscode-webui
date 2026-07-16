@@ -54,12 +54,14 @@ import { createPortal } from 'react-dom';
 
 import { deriveAntdTheme } from './antd-theme.js';
 import { mountChartView } from './chart-view.js';
-import { MenuBar, PanelCatalog, type ResolveBuiltin } from './chrome.js';
+import { MenuBar, PanelCatalog } from './chrome.js';
 import { mountFormView } from './form-view.js';
 import {
   interpret,
   panelCatalog,
   panelViews,
+  type ActionModel,
+  type ActionTarget,
   type AppModel,
   type LayoutNode,
   type PanelModel,
@@ -492,6 +494,8 @@ export function AppShell({
   );
   const topbarLabelStyle =
     useSetting<LabelStyle | undefined>(chromeAccessor, 'chrome.topbar.labelStyle') ?? 'both';
+  const menubarLabelStyle =
+    useSetting<LabelStyle | undefined>(chromeAccessor, 'chrome.menubar.labelStyle') ?? 'both';
   // The single shared per-window frame loop (data-layer.md §"rAF flush scheduler", issue #22): every
   // panel's PanelStore flush and every chart paint registers as a cohort member and runs off this one
   // rAF, which sheds load by cohort-skipping under a sustained over-budget streak. Pure (no connection
@@ -1034,38 +1038,29 @@ export function AppShell({
     reloadPanelRef.current = reloadPanel;
   }, [reloadPanel]);
 
-  const panelTitle = useCallback(
-    (panelId: string): string =>
-      panelId === NOTIFICATIONS_PANEL_ID
-        ? NOTIFICATIONS_PANEL.title
-        : (model.panels.get(panelId)?.title ?? panelId),
-    [model]
-  );
-
-  // Metadata `type: 'builtin'` menu actions the shell supports (issue #50). `notifications` opens the
-  // builtin notification panel (the intended affordance vs the catalog/overflow toast); `settings` opens
-  // the global settings dialog (#54). Any unknown action resolves to undefined and the MenuBar skips it.
-  const resolveBuiltin = useCallback<ResolveBuiltin>(
-    (action) => {
-      if (action === 'notifications') {
-        return {
-          label: NOTIFICATIONS_PANEL.title,
-          onSelect: () => {
-            openView(NOTIFICATIONS_PANEL_ID);
-          },
-        };
+  // Dispatch an action's target to a shell effect (ADR-0019 Phase A). `openPanel` opens the referenced
+  // panel; the supported `builtin`s are `notifications` (the builtin notification panel — the intended
+  // affordance vs the catalog/overflow toast) and `settings` (the global settings dialog, #54). An
+  // unknown builtin no-ops, so a lowered menu item stays inert rather than throwing (issue #50).
+  const dispatchAction = useCallback(
+    (target: ActionTarget): void => {
+      if (target.kind === 'openPanel') {
+        openView(target.panel);
+        return;
       }
-      if (action === 'settings') {
-        return {
-          label: 'Settings',
-          onSelect: () => {
-            setSettingsOpen(true);
-          },
-        };
+      if (target.action === 'notifications') {
+        openView(NOTIFICATIONS_PANEL_ID);
+      } else if (target.action === 'settings') {
+        setSettingsOpen(true);
       }
-      return undefined;
     },
     [openView]
+  );
+
+  // Metadata-declared global actions (not lowered from a menu); rendered as the menu bar's trailing group.
+  const globalActions = useMemo<ActionModel[]>(
+    () => model.actions.all().filter((a) => !a.id.startsWith('legacy-menu:')),
+    [model]
   );
 
   // Live metadata adoption (doc 05): re-fetch + re-interpret on a METADATA_UPDATE push, and on
@@ -1200,9 +1195,10 @@ export function AppShell({
         <div className="sc-app-topbar" style={TOPBAR_STYLE}>
           <MenuBar
             menus={model.menus}
-            panelTitle={panelTitle}
-            onOpenPanel={openView}
-            resolveBuiltin={resolveBuiltin}
+            actions={model.actions}
+            globalActions={globalActions}
+            labelStyle={menubarLabelStyle}
+            dispatch={dispatchAction}
           />
           <ThemeSwitcher
             engine={engine}

@@ -2,71 +2,112 @@ import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { MenuBar } from './chrome.js';
-import type { MenuItem, MenuModel } from './interpreter.js';
+import { ActionRegistry, type ActionModel, type MenuItem, type MenuModel } from './interpreter.js';
 
-const menus = (items: MenuItem[]): MenuModel[] => [{ id: 'menu.main', title: 'Main', items }];
+const openPrices: ActionModel = {
+  id: 'legacy-menu:menu.main:0',
+  label: 'Prices',
+  target: { kind: 'openPanel', panel: 'panel.prices' },
+};
+const bell: ActionModel = {
+  id: 'legacy-menu:menu.main:1',
+  label: 'Notifications',
+  icon: 'bell',
+  target: { kind: 'builtin', action: 'notifications' },
+};
+
+function registry(...actions: ActionModel[]): ActionRegistry {
+  const reg = new ActionRegistry();
+  for (const action of actions) {
+    reg.register(action);
+  }
+  return reg;
+}
+const menu = (items: MenuItem[]): MenuModel[] => [{ id: 'menu.main', title: 'Main', items }];
 
 describe('MenuBar', () => {
-  it('renders open-panel items labelled by their panel title and opens them on click', () => {
-    const onOpenPanel = vi.fn();
+  it('renders a lowered open-panel item from the registry and dispatches its target on click', () => {
+    const dispatch = vi.fn();
     render(
       <MenuBar
-        menus={menus([{ type: 'open-panel', panel: 'panel.prices' }])}
-        panelTitle={(id) => (id === 'panel.prices' ? 'Prices' : id)}
-        onOpenPanel={onOpenPanel}
+        menus={menu([{ type: 'open-panel', actionId: openPrices.id }])}
+        actions={registry(openPrices)}
+        globalActions={[]}
+        labelStyle="both"
+        dispatch={dispatch}
       />
     );
     const button = screen.getByRole('button', { name: 'Prices' });
     expect(button).toHaveAttribute('data-panel', 'panel.prices');
     fireEvent.click(button);
-    expect(onOpenPanel).toHaveBeenCalledWith('panel.prices');
+    expect(dispatch).toHaveBeenCalledWith({ kind: 'openPanel', panel: 'panel.prices' });
   });
 
-  it('renders a builtin item via resolveBuiltin and runs its handler on click (issue #50)', () => {
-    const onSelect = vi.fn();
+  it('renders a lowered builtin item with its data-builtin hook and dispatches on click (issue #50)', () => {
+    const dispatch = vi.fn();
     render(
       <MenuBar
-        menus={menus([{ type: 'builtin', action: 'notifications' }])}
-        panelTitle={(id) => id}
-        onOpenPanel={vi.fn()}
-        resolveBuiltin={(action) =>
-          action === 'notifications' ? { label: 'Notifications', onSelect } : undefined
-        }
+        menus={menu([{ type: 'builtin', actionId: bell.id }])}
+        actions={registry(bell)}
+        globalActions={[]}
+        labelStyle="both"
+        dispatch={dispatch}
       />
     );
     const button = screen.getByRole('button', { name: 'Notifications' });
     expect(button).toHaveAttribute('data-builtin', 'notifications');
     fireEvent.click(button);
-    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(dispatch).toHaveBeenCalledWith({ kind: 'builtin', action: 'notifications' });
   });
 
-  it('skips a builtin action the shell does not resolve (e.g. settings, reserved for #23)', () => {
+  it('renders a separator as a role=separator divider so menu layout survives the lowering', () => {
     render(
       <MenuBar
-        menus={menus([
-          { type: 'builtin', action: 'settings' },
-          { type: 'builtin', action: 'notifications' },
-        ])}
-        panelTitle={(id) => id}
-        onOpenPanel={vi.fn()}
-        resolveBuiltin={(action) =>
-          action === 'notifications' ? { label: 'Notifications', onSelect: vi.fn() } : undefined
-        }
+        menus={menu([{ type: 'separator' }, { type: 'open-panel', actionId: openPrices.id }])}
+        actions={registry(openPrices)}
+        globalActions={[]}
+        labelStyle="both"
+        dispatch={vi.fn()}
       />
     );
-    // Only the resolved builtin renders; the unresolved one (settings) is dropped, not shown broken.
-    expect(screen.getAllByRole('button')).toHaveLength(1);
-    expect(screen.getByRole('button', { name: 'Notifications' })).toBeInTheDocument();
+    expect(screen.getByRole('separator')).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Prices' })).toBeInTheDocument();
   });
 
-  it('skips builtin items entirely when no resolveBuiltin is provided', () => {
+  it('renders nothing for a menu item whose action is missing from the registry (defensive)', () => {
     render(
       <MenuBar
-        menus={menus([{ type: 'builtin', action: 'notifications' }])}
-        panelTitle={(id) => id}
-        onOpenPanel={vi.fn()}
+        menus={menu([{ type: 'open-panel', actionId: 'legacy-menu:menu.main:9' }])}
+        actions={registry()}
+        globalActions={[]}
+        labelStyle="both"
+        dispatch={vi.fn()}
       />
     );
     expect(screen.queryByRole('button')).toBeNull();
+  });
+
+  it('renders metadata global actions as a trailing group and honours the label-style (icon-only)', () => {
+    const dispatch = vi.fn();
+    const openBlotter: ActionModel = {
+      id: 'open-blotter',
+      label: 'Blotter',
+      icon: 'table',
+      target: { kind: 'openPanel', panel: 'panel.blotter' },
+    };
+    render(
+      <MenuBar
+        menus={[]}
+        actions={registry(openBlotter)}
+        globalActions={[openBlotter]}
+        labelStyle="icon"
+        dispatch={dispatch}
+      />
+    );
+    const button = screen.getByRole('button', { name: 'Blotter' }); // accessible name from aria-label
+    expect(button).toHaveAttribute('data-label-style', 'icon');
+    expect(button.textContent).toBe(''); // icon-only: no visible text
+    fireEvent.click(button);
+    expect(dispatch).toHaveBeenCalledWith({ kind: 'openPanel', panel: 'panel.blotter' });
   });
 });
