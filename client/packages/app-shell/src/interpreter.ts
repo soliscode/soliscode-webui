@@ -484,9 +484,13 @@ export function interpret(json: string): AppModel {
   };
 }
 
-// Framework builtins the shell dispatches (ADR-0019 Phase A). The label + icon live here (one source), so
-// a lowered `builtin` menu item renders with a sensible presentation; the chrome owns the dispatch. An
-// unknown builtin still lowers (label = the token) and the chrome simply no-ops it.
+/** Reserved id namespace for actions the framework lowers from `menus[]`; a metadata `name` may not use it. */
+const LEGACY_MENU_PREFIX = 'legacy-menu:';
+
+// Framework builtins the shell dispatches (ADR-0019 Phase A). This map is the single source of the
+// **supported** builtin set (chrome owns the matching dispatch) plus each one's default label + icon, so a
+// lowered `builtin` menu item renders sensibly. A `builtin` target naming anything else fails closed (the
+// action is dropped) rather than rendering a dead no-op button.
 const BUILTIN_ACTION_DEFAULTS: Record<string, { label: string; icon: IconRef }> = {
   notifications: { label: 'Notifications', icon: 'bell' },
   settings: { label: 'Settings', icon: 'settings' },
@@ -501,29 +505,43 @@ function iconRef(value: unknown): IconRef | undefined {
   return asset ? { asset } : undefined;
 }
 
+/** A `builtin` target for a **supported** framework builtin, or null (fail-closed) for anything else. */
+function supportedBuiltinTarget(action: string): ActionTarget | null {
+  return action in BUILTIN_ACTION_DEFAULTS ? { kind: 'builtin', action } : null;
+}
+
+/** The presence-discriminated target keys (doc 07). `command`/`intent` are Phase B; both count for arity. */
+const TARGET_KEYS = ['openPanel', 'builtin', 'command', 'intent'] as const;
+
 /**
- * Interpret a presence-discriminated action `target` (doc 07). Phase A resolves `openPanel`/`builtin`
- * only; a `command`/`intent` target (or a malformed one) returns null so the action is dropped
- * (fail-closed) — keeping Phase A lossless against today's capabilities.
+ * Interpret a presence-discriminated action `target` (doc 07). A target must declare **exactly one** of
+ * the keys — a mixed/multi-target object (e.g. `{ openPanel, command }`) fails closed rather than silently
+ * resolving its Phase-A key. Phase A resolves `openPanel` and a **supported** `builtin`; a `command`/
+ * `intent` (Phase B), unsupported builtin, empty value, or malformed target returns null (dropped).
  */
 function actionTarget(value: unknown): ActionTarget | null {
   const t = obj(value);
-  const openPanel = str(t['openPanel']);
-  if (openPanel !== '') {
-    return { kind: 'openPanel', panel: openPanel };
+  const declared = TARGET_KEYS.filter((k) => Object.hasOwn(t, k));
+  if (declared.length !== 1) {
+    return null; // no target, or more than one (ambiguous / mixes a Phase-B target) → fail closed
   }
-  const builtin = str(t['builtin']);
-  if (builtin !== '') {
-    return { kind: 'builtin', action: builtin };
+  const key = declared[0];
+  if (key === 'openPanel') {
+    const panel = str(t['openPanel']);
+    return panel !== '' ? { kind: 'openPanel', panel } : null;
   }
-  return null;
+  if (key === 'builtin') {
+    const action = str(t['builtin']);
+    return action !== '' ? supportedBuiltinTarget(action) : null;
+  }
+  return null; // command | intent → Phase B
 }
 
-/** Interpret one metadata `actions[]` entry (doc 07) into an ActionModel; null if unnamed or a Phase B target. */
+/** Interpret one metadata `actions[]` entry (doc 07) into an ActionModel; null if unnamed, reserved, or a Phase B target. */
 function interpretAction(raw: Json): ActionModel | null {
   const id = str(raw['name']);
-  if (id === '') {
-    return null;
+  if (id === '' || id.startsWith(LEGACY_MENU_PREFIX)) {
+    return null; // unnamed, or squatting the reserved lowered-menu namespace → dropped
   }
   // Phase B gates (fail-closed): an action carrying a CEL guard or a selection binding is dropped by a
   // Phase-A client (the server still accepts it) so partial semantics never render as if complete.
@@ -545,11 +563,12 @@ function interpretAction(raw: Json): ActionModel | null {
 
 /**
  * Build the global {@link ActionRegistry} and the menu models (ADR-0019 Phase A). Metadata `actions[]`
- * register first (their `name` is the id); then each **actionable** `menus[]` item lowers into a generated
- * action under a reserved `legacy-menu:` namespace (which can't collide with a metadata action name), and
- * the item keeps a reference to it. Separators / unknown item types survive as no-action menu entries so
- * menu layout + order are preserved. Duplicate ids are dropped (first-wins; the server validator rejects
- * duplicate metadata names — the client drop is defensive).
+ * register first (their `name` is the id; a name in the reserved `legacy-menu:` namespace is dropped by
+ * `interpretAction`, so it can't squat a lowered menu action); then each **actionable** `menus[]` item
+ * lowers into a generated `legacy-menu:<menuId>:<index>` action and references it only on a successful
+ * registration. Separators / unknown item types survive as no-action menu entries so menu layout + order
+ * are preserved. Duplicate ids are dropped (first-wins; the server validator rejects duplicate metadata
+ * names — the client drop is defensive).
  */
 function buildActions(
   root: Json,
@@ -582,15 +601,17 @@ function buildActions(
           if (target === null) {
             return { type }; // separator / unknown → a menu-layout entry with no action
           }
-          const id = `legacy-menu:${menuId}:${String(index)}`;
-          actions.register({
+          const id = `${LEGACY_MENU_PREFIX}${menuId}:${String(index)}`;
+          const registered = actions.register({
             id,
             label: str(item['label']) || menuItemLabel(target, panels),
             icon: iconRef(item['icon']) ?? menuItemDefaultIcon(target),
             description: str(item['description']) || undefined,
             target,
           });
-          return { type, actionId: id };
+          // Only reference the action if it actually registered — a collision (e.g. two menus sharing an
+          // id) leaves the later item action-less rather than pointing it at the incumbent's action.
+          return registered ? { type, actionId: id } : { type };
         });
       return { id: menuId, title: str(m['title'], menuId), items };
     });
@@ -598,7 +619,11 @@ function buildActions(
   return { menus, actions };
 }
 
-/** The action target a legacy `menus[]` item lowers to; null for a separator / unknown / unresolved item. */
+/**
+ * The action target a legacy `menus[]` item lowers to; null for a separator / unknown type, an
+ * open-panel without a panel, or a builtin the framework doesn't support (dropped, like the old
+ * resolveBuiltin skip) so no dead menu button renders.
+ */
 function menuItemTarget(type: string, item: Json): ActionTarget | null {
   if (type === 'open-panel') {
     const panel = str(item['panel']);
@@ -606,7 +631,7 @@ function menuItemTarget(type: string, item: Json): ActionTarget | null {
   }
   if (type === 'builtin') {
     const action = str(item['action']);
-    return action !== '' ? { kind: 'builtin', action } : null;
+    return action !== '' ? supportedBuiltinTarget(action) : null;
   }
   return null;
 }

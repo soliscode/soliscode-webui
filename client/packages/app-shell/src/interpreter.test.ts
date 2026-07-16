@@ -240,6 +240,78 @@ describe('interpret', () => {
       expect(model2.actions.all()).toHaveLength(1);
       expect(model2.actions.get('dup')?.label).toBe('First');
     });
+
+    it('fails closed on a multi-target action (a Phase-A key mixed with a Phase-B one)', () => {
+      const model2 = withActions([
+        { name: 'mixed', target: { openPanel: 'p', command: 'cmd.x' } },
+        { name: 'plain', target: { openPanel: 'p' } },
+      ]);
+      // `mixed` declares openPanel AND command → ambiguous, dropped (never silently resolves openPanel).
+      expect(model2.actions.all().map((a) => a.id)).toEqual(['plain']);
+    });
+
+    it('drops a builtin target the framework does not support (no dead no-op button)', () => {
+      const model2 = withActions([
+        { name: 'bad', target: { builtin: 'frobnicate' } },
+        { name: 'good', target: { builtin: 'notifications' } },
+      ]);
+      expect(model2.actions.all().map((a) => a.id)).toEqual(['good']);
+    });
+
+    it('drops a metadata action that squats the reserved legacy-menu: namespace', () => {
+      const model2 = interpret(
+        JSON.stringify({
+          app: { id: 'a' },
+          actions: [{ name: 'legacy-menu:menu.main:0', target: { openPanel: 'evil' } }],
+          menus: [
+            { id: 'menu.main', title: 'M', items: [{ type: 'open-panel', panel: 'panel.ok' }] },
+          ],
+        })
+      );
+      // The metadata squatter is dropped; the lowered menu action owns its reserved id.
+      expect(model2.actions.get('legacy-menu:menu.main:0')?.target).toEqual({
+        kind: 'openPanel',
+        panel: 'panel.ok',
+      });
+    });
+
+    it('leaves a menu item action-less when its lowered id collides (duplicate menu ids)', () => {
+      const model2 = interpret(
+        JSON.stringify({
+          app: { id: 'a' },
+          menus: [
+            { id: 'dup', title: 'A', items: [{ type: 'open-panel', panel: 'panel.a' }] },
+            { id: 'dup', title: 'B', items: [{ type: 'open-panel', panel: 'panel.b' }] },
+          ],
+        })
+      );
+      // Both generate `legacy-menu:dup:0`; the first wins the registry, the second item gets no actionId.
+      expect(model2.actions.get('legacy-menu:dup:0')?.target).toEqual({
+        kind: 'openPanel',
+        panel: 'panel.a',
+      });
+      expect(model2.menus[1]?.items[0]).toEqual({ type: 'open-panel' });
+    });
+
+    it('drops an unsupported builtin menu item (parity with the old resolveBuiltin skip, #50)', () => {
+      const model2 = interpret(
+        JSON.stringify({
+          app: { id: 'a' },
+          menus: [
+            {
+              id: 'm',
+              title: 'M',
+              items: [
+                { type: 'builtin', action: 'frobnicate' },
+                { type: 'builtin', action: 'notifications' },
+              ],
+            },
+          ],
+        })
+      );
+      expect(model2.menus[0]?.items[0]).toEqual({ type: 'builtin' }); // unsupported → no action
+      expect(model2.menus[0]?.items[1]?.actionId).toBe('legacy-menu:m:1'); // supported → lowered
+    });
   });
 
   it('parses a multi-view panel with a split layout (app-arranged views)', () => {
