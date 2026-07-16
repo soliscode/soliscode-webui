@@ -112,7 +112,55 @@
       "bool": false
     },
 
+    {
+      "name": "security: constructor is not observable (own-only reads)",
+      "expr": "has(row.constructor)",
+      "ctx": { "row": { "qty": 1 } },
+      "bool": false
+    },
+    {
+      "name": "security: __proto__ member resolves to undefined",
+      "expr": "has(row.__proto__)",
+      "ctx": { "row": { "qty": 1 } },
+      "bool": false
+    },
+    {
+      "name": "security: inherited toString not 'in' an object",
+      "expr": "\"toString\" in row",
+      "ctx": { "row": { "qty": 1 } },
+      "value": false
+    },
+    {
+      "name": "security: bracket access to constructor is undefined",
+      "expr": "has(row[\"constructor\"])",
+      "ctx": { "row": { "qty": 1 } },
+      "bool": false
+    },
+    {
+      "name": "own property still reads normally",
+      "expr": "row.qty",
+      "ctx": { "row": { "qty": 7 } },
+      "value": 7
+    },
+    {
+      "name": "list index fractional is out of range",
+      "expr": "has(xs[0.5])",
+      "ctx": { "xs": [10, 20] },
+      "bool": false
+    },
+    {
+      "name": "list index negative is out of range",
+      "expr": "has(xs[-1])",
+      "ctx": { "xs": [10, 20] },
+      "bool": false
+    },
+
     { "name": "parse error: incomplete binary", "expr": "1 +", "parseError": true },
+    {
+      "name": "parse error: too deeply nested",
+      "expr": "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+      "parseError": true
+    },
     { "name": "parse error: unknown function", "expr": "bar(1)", "parseError": true },
     { "name": "parse error: has needs a member arg", "expr": "has(5)", "parseError": true },
     { "name": "parse error: size arity", "expr": "size(1, 2)", "parseError": true },

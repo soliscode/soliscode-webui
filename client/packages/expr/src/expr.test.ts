@@ -27,6 +27,27 @@ describe('compile / bool', () => {
   it('eval() surfaces a runtime error (only bool() swallows it)', () => {
     expect(() => compile('size(5)').eval({})).toThrow(ExprRuntimeError);
   });
+
+  it('bool() never throws — a hostile throwing getter in the context fails closed to false', () => {
+    const hostile: Record<string, unknown> = {};
+    Object.defineProperty(hostile, 'trap', {
+      enumerable: true,
+      get() {
+        throw new Error('boom');
+      },
+    });
+    // Reading `trap` during evaluation triggers the throwing getter: eval() propagates, bool() swallows.
+    expect(() => compile('ctx.trap').eval({ ctx: hostile })).toThrow();
+    expect(compile('ctx.trap > 0').bool({ ctx: hostile })).toBe(false);
+  });
+
+  it('cannot reach the prototype chain (own-property reads only)', () => {
+    const ctx = { row: { qty: 1 } };
+    expect(compile('has(row.constructor)').bool(ctx)).toBe(false);
+    expect(compile('has(row.__proto__)').bool(ctx)).toBe(false);
+    expect(compile('"toString" in row').bool(ctx)).toBe(false);
+    expect(compile('row["constructor"]').eval(ctx)).toBeUndefined();
+  });
 });
 
 describe('parse errors (fail-closed at interpret time)', () => {

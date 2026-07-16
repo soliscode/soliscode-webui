@@ -34,6 +34,21 @@ function isRecord(v: unknown): v is Record<string, unknown> {
   return typeof v === 'object' && v !== null && !Array.isArray(v);
 }
 
+// Prototype-sensitive names are never readable/observable — the evaluator must not reach past the ctx
+// object into the prototype chain (a guard could otherwise see `constructor`/`__proto__`/`toString` and
+// evaluate true unexpectedly). Reads are OWN-property only, and these names are blocked outright.
+const FORBIDDEN_KEYS = new Set(['__proto__', 'constructor', 'prototype']);
+
+/** Read an OWN property (never an inherited/prototype one); a forbidden or missing key resolves to undefined. */
+function ownGet(base: Record<string, unknown>, key: string): unknown {
+  return !FORBIDDEN_KEYS.has(key) && Object.hasOwn(base, key) ? base[key] : undefined;
+}
+
+/** Presence of an OWN property (never inherited); a forbidden key is treated as absent. */
+function ownHas(base: Record<string, unknown>, key: string): boolean {
+  return !FORBIDDEN_KEYS.has(key) && Object.hasOwn(base, key);
+}
+
 /** The grammar's truthiness: booleans as-is; empty string/array/0/null/undefined are false; objects are true. */
 function truthy(v: unknown): boolean {
   if (typeof v === 'boolean') {
@@ -86,7 +101,7 @@ function compare(op: string, a: unknown, b: unknown): boolean {
 function hasPresence(arg: Node, ctx: ExprContext): boolean {
   if (arg.kind === 'member') {
     const base = evalNode(arg.object, ctx);
-    return isRecord(base) && arg.property in base;
+    return isRecord(base) && ownHas(base, arg.property);
   }
   if (arg.kind === 'index') {
     const base = evalNode(arg.object, ctx);
@@ -95,7 +110,7 @@ function hasPresence(arg: Node, ctx: ExprContext): boolean {
       return typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 && idx < base.length;
     }
     if (isRecord(base)) {
-      return String(idx) in base;
+      return ownHas(base, String(idx));
     }
     return false;
   }
@@ -111,7 +126,7 @@ function evalNode(node: Node, ctx: ExprContext): unknown {
     case 'null':
       return null;
     case 'ident':
-      return ctx[node.name];
+      return ownGet(ctx, node.name);
     case 'list':
       return node.elements.map((el) => evalNode(el, ctx));
     case 'member': {
@@ -119,16 +134,17 @@ function evalNode(node: Node, ctx: ExprContext): unknown {
       if (!isRecord(base)) {
         throw new ExprRuntimeError(`cannot read "${node.property}" of ${describe(base)}`);
       }
-      return base[node.property];
+      return ownGet(base, node.property);
     }
     case 'index': {
       const base = evalNode(node.object, ctx);
       const idx = evalNode(node.index, ctx);
       if (Array.isArray(base)) {
-        return typeof idx === 'number' ? base[idx] : undefined;
+        // List indexing is by a non-negative integer only; anything else is out of range → undefined.
+        return typeof idx === 'number' && Number.isInteger(idx) && idx >= 0 ? base[idx] : undefined;
       }
       if (isRecord(base)) {
-        return base[String(idx)];
+        return ownGet(base, String(idx));
       }
       throw new ExprRuntimeError(`cannot index ${describe(base)}`);
     }
@@ -210,7 +226,7 @@ function isIn(needle: unknown, haystack: unknown): boolean {
     return typeof needle === 'string' && haystack.includes(needle);
   }
   if (isRecord(haystack)) {
-    return String(needle) in haystack;
+    return ownHas(haystack, String(needle));
   }
   throw new ExprRuntimeError(`operator "in" needs a list, string, or object on the right`);
 }
@@ -221,14 +237,13 @@ export function compile(source: string): CompiledExpr {
   return {
     source,
     eval: (ctx) => evalNode(ast, ctx),
+    // A guard NEVER throws: any evaluation failure — a type error, or an unexpected throw from a
+    // getter-backed/hostile context — fails closed to `false` rather than crashing the surface.
     bool: (ctx) => {
       try {
         return truthy(evalNode(ast, ctx));
-      } catch (err) {
-        if (err instanceof ExprRuntimeError) {
-          return false;
-        }
-        throw err;
+      } catch {
+        return false;
       }
     },
   };

@@ -5,7 +5,8 @@
 
 > **Amendment (2026-07-16) — presentation extensions + phased delivery.** Accepted with these
 > additions to the decision, and delivered in two phases because `enabledWhen`/`visibleWhen` need a
-> **new client-side CEL evaluator that does not exist yet**:
+> **new client-side action-expression evaluator that does not exist yet** (a bespoke subset, not
+> spec-CEL — see the Phase B design note below):
 >
 > - **Uniform presentation.** Every action carries `{ label, icon?, description? }`; `description` is
 >   a hover tooltip (NET-NEW field). A shared **`LabeledAction`** primitive (`@soliscode/components`)
@@ -30,7 +31,7 @@
 >   can't collide with a metadata action `name`) and rendered through one action-derived menu tree;
 >   separators/order remain menu-layout data. `menus[]` is not demoted to hint-only until the action
 >   schema grows explicit ordering/grouping.
-> - **Phasing.** **Phase A** (no CEL): top-level `actions[]` (**global** scope) + `chrome` +
+> - **Phasing.** **Phase A** (no expressions): top-level `actions[]` (**global** scope) + `chrome` +
 >   presentation + label-style + `ActionRegistry` (global) + target dispatch for **`builtin` / `openPanel`**
 >   + the menus migration. **`command` and `intent` targets are deferred to Phase B** — there is no chrome
 >   command-form host yet, and deferring keeps Phase A *lossless* against today's capabilities (`menus[]`
@@ -38,8 +39,8 @@
 >   with a `command`/`intent` target, an `enabledWhen`/`visibleWhen`/`selection` guard, a panel/view/row
 >   scope, or a `row.*`/`selection.*` bind is dropped (never rendered as if complete); a duplicate action
 >   `name` is dropped first-wins (the server validator rejects it). **Phase B**: panel/view/row scopes +
->   surfaces + `command`/`intent` targets (a `CommandForm`+`CommandTracker` modal host) + the client CEL
->   evaluator + selection-aware enablement + `bind`/`bulk`.
+>   surfaces + `command`/`intent` targets (a `CommandForm`+`CommandTracker` modal host) + the client
+>   action-expression evaluator + selection-aware enablement + `bind`/`bulk`.
 > - **`requiredRoles` hiding is deferred.** Current metadata delivery is not role-filtered in code and
 >   the client has no role state wired for hiding, so action `requiredRoles` is parsed but not enforced
 >   client-side until a dedicated slice lands server filtering / client role state.
@@ -122,8 +123,9 @@ command schema.
 3. **Declaration fields**: `name`, `label`, `icon` (named token or asset ref), `menuLocation`
    (hierarchical), optional `placement`/`primary` (toolbar vs menu vs row-inline), optional
    `requiredRoles` (a client-side hide hint; server authz stays authoritative), optional
-   `enabledWhen`/`visibleWhen` (a **new** client-side CEL context, not doc 07's server-side
-   virtual-table expressions), optional `selection` (single/multi + bounds, view scope), and
+   `enabledWhen`/`visibleWhen` (a **new** client-side action-expression context — the bespoke
+   `@soliscode/expr` subset, not spec-CEL and not doc 07's server-side virtual-table expressions; see the
+   Phase B design note), optional `selection` (single/multi + bounds, view scope), and
    `target` with a `bind` mapping the runtime context (`row.<col>`/`row.key`, `selection.*`,
    literals — the existing forms-prefill spelling, not a new one) to command params.
 4. **Invocation modes** for command targets: **`form`** (open the command's form prefilled) or
@@ -161,17 +163,17 @@ the schema folds into [07 — Metadata Schema](../system/07-metadata-schema.md).
   icon/label, and context binding; the long-deferred action/intent API (ADR-0016) gets a home and
   generalizes beyond intents; no new protocol or command duplication; `ACTION_LOG` capture becomes
   uniform.
-- **Negative / cost:** a new framework subsystem (`ActionRegistry` + rendering surfaces + CEL
-  enablement) and migration of `menus[]`/`NotificationAction` onto it; CEL evaluation in
-  `enabledWhen` adds a (lazy, off-hot-path) client cost; multi-select bulk semantics need a clear
-  convention per command (array param vs per-row).
+- **Negative / cost:** a new framework subsystem (`ActionRegistry` + rendering surfaces + the
+  action-expression evaluator) and migration of `menus[]`/`NotificationAction` onto it; expression
+  evaluation in `enabledWhen` adds a (lazy, off-hot-path) client cost; multi-select bulk semantics need a
+  clear convention per command (array param vs per-row).
 - **Relationship to other ADRs:** realizes the Phase-2 action API reserved by **ADR-0016**; binds
   the row/selection context defined by **ADR-0016** (selection) and **ADR-0018** (panels/views);
   reuses the command lifecycle of **ADR-0015**/doc 08. Action `requiredRoles` is a client-side hide
   hint only — server per-table/command authorization stays authoritative (doc 09), consistent with
   **ADR-0018**'s panel-level role-gating. Supersedes nothing.
 - **Follow-ups on acceptance:** fold the schema into doc 07 — including the new `enabledWhen`/
-  `visibleWhen`/`bind` CEL context grammar and a **list/array param type** for `bulk: "array"`
+  `visibleWhen`/`bind` action-expression context grammar and a **list/array param type** for `bulk: "array"`
   (doc 07 params are scalar today) — with `MetadataValidator` checks (unique `name` per scope, known
   target ids, valid `menuLocation`, `bind` typed against the target command's params); add the
   decision to the

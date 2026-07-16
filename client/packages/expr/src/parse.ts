@@ -19,6 +19,11 @@ export class ExprParseError extends Error {
 /** The built-in functions the grammar recognizes; anything else is a parse error (a metadata typo). */
 const FUNCTIONS = new Set(['size', 'has']);
 
+// Bounds on metadata-authored source, so a pathological expression can't exhaust the stack/CPU: a guard
+// is a short predicate, never a program.
+const MAX_SOURCE_LENGTH = 2000;
+const MAX_DEPTH = 256;
+
 interface Token {
   type: 'num' | 'str' | 'ident' | 'op' | 'eof';
   value: string;
@@ -50,6 +55,9 @@ const OPERATORS = [
 ];
 
 function tokenize(src: string): Token[] {
+  if (src.length > MAX_SOURCE_LENGTH) {
+    throw new ExprParseError(`expression exceeds ${String(MAX_SOURCE_LENGTH)} characters`, 0);
+  }
   const tokens: Token[] = [];
   let i = 0;
   while (i < src.length) {
@@ -122,6 +130,7 @@ const BINARY_LEVELS: BinaryOp[][] = [
 
 class Parser {
   private pos = 0;
+  private depth = 0;
 
   constructor(private readonly tokens: Token[]) {}
 
@@ -158,21 +167,31 @@ class Parser {
   }
 
   private expression(level: number): Node {
-    if (level >= BINARY_LEVELS.length) {
-      return this.unary();
+    // Bound recursion depth (nested groups/lists/operators) so a pathological expression can't overflow
+    // the stack. Every descent counts; the finally restores it for sibling parses.
+    this.depth += 1;
+    if (this.depth > MAX_DEPTH) {
+      throw new ExprParseError('expression is too deeply nested', this.peek().pos);
     }
-    let left = this.expression(level + 1);
-    const ops = BINARY_LEVELS[level] ?? [];
-    for (;;) {
-      const op = ops.find((o) => this.isBinary(o));
-      if (op === undefined) {
-        break;
+    try {
+      if (level >= BINARY_LEVELS.length) {
+        return this.unary();
       }
-      this.next();
-      const right = this.expression(level + 1);
-      left = { kind: 'binary', op, left, right };
+      let left = this.expression(level + 1);
+      const ops = BINARY_LEVELS[level] ?? [];
+      for (;;) {
+        const op = ops.find((o) => this.isBinary(o));
+        if (op === undefined) {
+          break;
+        }
+        this.next();
+        const right = this.expression(level + 1);
+        left = { kind: 'binary', op, left, right };
+      }
+      return left;
+    } finally {
+      this.depth -= 1;
     }
-    return left;
   }
 
   private unary(): Node {
