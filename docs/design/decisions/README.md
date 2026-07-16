@@ -27,7 +27,7 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0016](adr-0016-panel-linking-fdc3-channels.md) | Panel linking via FDC3-aligned context channels | Accepted |
 | [ADR-0017](adr-0017-hierarchical-design-tokens-user-themes.md) | Hierarchical color design tokens and user-owned themes | Accepted (refined by ADR-0020) |
 | [ADR-0018](adr-0018-panels-as-view-layouts.md) | Panels as app-arranged layouts of typed views | Accepted |
-| [ADR-0019](adr-0019-actions-framework.md) | Actions as a scoped affordance layer over commands | Proposed |
+| [ADR-0019](adr-0019-actions-framework.md) | Actions as a scoped affordance layer over commands | Accepted (amended 2026-07-16) |
 | [ADR-0020](adr-0020-two-tier-editable-semantic-palette.md) | Two-tier-editable semantic color palette (refines ADR-0017) | Proposed |
 | [ADR-0021](adr-0021-dynamic-loadability-hot-deployment.md) | Dynamic loadability and hot deployment across all extension surfaces | Proposed |
 

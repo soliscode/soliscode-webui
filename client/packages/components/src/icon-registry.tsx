@@ -1,0 +1,110 @@
+import type { ReactElement } from 'react';
+
+/**
+ * An icon reference (actions-framework.md): a **named** token resolved through the built-in inline-SVG
+ * registry (or one added via {@link registerIcon}), or a `{ asset }` URL rendered as an image. There is
+ * deliberately **no `@ant-design/icons` dependency** — named icons are small inline SVGs. An unknown or
+ * absent ref falls back to a placeholder glyph so every affordance has a total presentation.
+ */
+export type IconRef = string | { asset: string };
+
+/** The name of the fallback glyph used for an unknown/absent icon. */
+const FALLBACK = 'unknown';
+
+const registry = new Map<string, ReactElement>();
+
+/** A 1em, currentColor inline SVG from a single path — the shape all built-in icons take. */
+function glyph(path: string): ReactElement {
+  return (
+    <svg
+      viewBox="0 0 24 24"
+      width="1em"
+      height="1em"
+      fill="currentColor"
+      aria-hidden="true"
+      focusable="false"
+    >
+      <path d={path} />
+    </svg>
+  );
+}
+
+/**
+ * Register (or override) a named icon. The framework seeds a small built-in set below; apps/custom views
+ * extend it. Registering over a built-in name replaces it.
+ */
+export function registerIcon(name: string, icon: ReactElement): void {
+  registry.set(name, icon);
+}
+
+/**
+ * Resolve an icon ref to a renderable element: a named built-in/registered SVG, a `{ asset }` rendered as
+ * an `<img>` (the browser fetches it — metadata is **never** injected as raw HTML), or the fallback glyph
+ * for an unknown/absent ref.
+ */
+export function resolveIcon(ref: IconRef | undefined): ReactElement {
+  if (ref !== undefined && typeof ref === 'object') {
+    return (
+      <img
+        src={ref.asset}
+        alt=""
+        aria-hidden="true"
+        style={{ width: '1em', height: '1em', display: 'inline-block', objectFit: 'contain' }}
+      />
+    );
+  }
+  const name = ref ?? FALLBACK;
+  return registry.get(name) ?? registry.get(FALLBACK) ?? glyph(FALLBACK_PATH);
+}
+
+// A curated built-in set (Material-style 24x24 paths) covering the chrome + common actions. Extend via
+// registerIcon; unknown names degrade to the fallback.
+const FALLBACK_PATH =
+  'M12 2a10 10 0 100 20 10 10 0 000-20zm0 3a2 2 0 110 4 2 2 0 010-4zm0 6a1 1 0 011 1v5a1 1 0 01-2 0v-5a1 1 0 011-1z';
+
+registry.set(FALLBACK, glyph(FALLBACK_PATH));
+registry.set(
+  'settings',
+  glyph(
+    'M19.14 12.94c.04-.3.06-.61.06-.94 0-.32-.02-.64-.07-.94l2.03-1.58a.5.5 0 00.12-.61l-1.92-3.32a.5.5 0 ' +
+      '00-.59-.22l-2.39.96c-.5-.38-1.03-.7-1.62-.94l-.36-2.54a.49.49 0 00-.48-.41h-3.84a.49.49 0 00-.47.41l' +
+      '-.36 2.54c-.59.24-1.13.56-1.62.94l-2.39-.96a.5.5 0 00-.59.22L2.74 8.87a.5.5 0 00.12.61l2.03 1.58c-.05.3' +
+      '-.07.62-.07.94 0 .32.02.64.07.94l-2.03 1.58a.5.5 0 00-.12.61l1.92 3.32c.12.22.37.29.59.22l2.39-.96c.5.38' +
+      ' 1.03.7 1.62.94l.36 2.54c.05.24.24.41.48.41h3.84c.24 0 .44-.17.47-.41l.36-2.54c.59-.24 1.13-.56 1.62-.94l' +
+      '2.39.96c.22.08.47 0 .59-.22l1.92-3.32a.5.5 0 00-.12-.61l-2.03-1.58zM12 15.6A3.6 3.6 0 1112 8.4a3.6 3.6 0 ' +
+      '010 7.2z'
+  )
+);
+registry.set(
+  'palette',
+  glyph(
+    'M12 2C6.49 2 2 6.49 2 12s4.49 10 10 10c1.38 0 2.5-1.12 2.5-2.5 0-.61-.23-1.2-.64-1.67a.51.51 0 01-.13-.33c' +
+      '0-.28.22-.5.5-.5H16c3.31 0 6-2.69 6-6 0-4.96-4.49-9-10-9zM6.5 13a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm3-4a1.5 ' +
+      '1.5 0 110-3 1.5 1.5 0 010 3zm5 0a1.5 1.5 0 110-3 1.5 1.5 0 010 3zm3 4a1.5 1.5 0 110-3 1.5 1.5 0 010 3z'
+  )
+);
+registry.set(
+  'bell',
+  glyph(
+    'M12 22c1.1 0 2-.9 2-2h-4c0 1.1.89 2 2 2zm6-6v-5c0-3.07-1.64-5.64-4.5-6.32V4a1.5 1.5 0 00-3 0v.68C7.63 5.36 6 ' +
+      '7.92 6 11v5l-2 2v1h16v-1l-2-2z'
+  )
+);
+registry.set(
+  'table',
+  glyph(
+    'M3 3h18v18H3V3zm2 2v4h6V5H5zm8 0v4h6V5h-6zM5 11v4h6v-4H5zm8 0v4h6v-4h-6zM5 17v2h6v-2H5zm8 0v2h6v-2h-6z'
+  )
+);
+registry.set(
+  'save',
+  glyph(
+    'M17 3H5c-1.11 0-2 .9-2 2v14c0 1.1.89 2 2 2h14c1.1 0 2-.9 2-2V7l-4-4zm-5 16a3 3 0 110-6 3 3 0 010 6zm3-10H5V5h10v4z'
+  )
+);
+registry.set(
+  'close',
+  glyph(
+    'M18.3 5.71L12 12.01 5.71 5.71 4.29 7.13 10.59 13.43l-6.3 6.29 1.42 1.42L12 14.84l6.29 6.3 1.42-1.42-6.3-6.29 6.3-6.29z'
+  )
+);

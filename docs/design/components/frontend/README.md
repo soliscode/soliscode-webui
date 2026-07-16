@@ -18,7 +18,7 @@ meets its [SLOs](../../system/03-nfr-and-slos.md).
 | [theme-engine](theme-engine.md) | Two-tier-editable semantic palette (anchors → component aliases; optional seed→ramp) via CSS `var()` chains, density axis, user-theme editor + store, AntD/ECharts bridge |
 | [panel-linking](panel-linking.md) | Client-only context channels (FDC3-aligned): colored link groups, cross-window worker bus, retention + echo-suppression, metadata emit/consume |
 | [settings-framework](settings-framework.md) | Settings registry, scope cascade, schema-driven rendering, live propagation |
-| [actions-framework](actions-framework.md) | Scoped user-invocable actions (global/panel/view/row) over commands/built-ins/navigation/intents: registry, context binding, placement, enablement, lifecycle — **draft, ADR-0019** |
+| [actions-framework](actions-framework.md) | Scoped user-invocable actions (global/panel/view/row) over commands/built-ins/navigation/intents: registry, context binding, placement, enablement, lifecycle + uniform label/icon/description presentation with per-container label-style — **ADR-0019 (Accepted)** |
 | [notification-center](notification-center.md) | Notification store, toasts, notification panel view, sound engine, Web Notifications |
 | [forms-engine](forms-engine.md) | Metadata-driven AntD form generation, validation, command submission lifecycle |
 | [app-shell](app-shell.md) | Boot sequence, metadata interpreter, METADATA_UPDATE adoption, error boundaries, telemetry |
