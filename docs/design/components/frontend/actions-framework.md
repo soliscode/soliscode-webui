@@ -7,8 +7,9 @@ reuses `@soliscode/data` (`CommandTracker`).
 > **Status: Accepted — [ADR-0019](../../decisions/adr-0019-actions-framework.md)** (see the ADR's
 > 2026-07-16 amendment: uniform `{label, icon, description}` presentation, a per-container
 > `labelStyle`, a built-in inline-SVG icon registry with no `@ant-design/icons` dependency, and a
-> two-phase delivery — **Phase A** = global scope + chrome + presentation + label-style, no CEL;
-> **Phase B** = panel/view/row scopes + the (net-new) client CEL evaluator). The schema below folds
+> two-phase delivery — **Phase A** = global scope + chrome + presentation + label-style, no expressions;
+> **Phase B** = panel/view/row scopes + the net-new client action-expression evaluator — the bespoke
+> `@soliscode/expr` subset, not spec-CEL). The schema below folds
 > into [07 — Metadata Schema](../../system/07-metadata-schema.md).
 
 ## Presentation model (uniform label / icon / description + per-container label-style)
@@ -104,8 +105,8 @@ scope *sets* differ — actions add a **row** scope and key the view scope per *
   "placement": "toolbar",           // menu | toolbar | context | row-inline | overflow (optional)
   "primary": true,                  // promote to a visible button vs the overflow menu (optional)
   "requiredRoles": ["trader"],      // optional client-side HIDE hint (server authz authoritative); client hiding DEFERRED (see the ADR amendment)
-  "enabledWhen": "status == 'OPEN'",// optional CEL over the action context (see Resolution)
-  "visibleWhen": "true",            // optional CEL; default visible
+  "enabledWhen": "status == 'OPEN'",// optional action-expression over the context (see Resolution)
+  "visibleWhen": "true",            // optional action-expression; default visible
   "selection": { "mode": "multi", "min": 1 }, // view-scope only: single|multi + optional min/max
   "target": { /* discriminated union — what it does */ }
 }
@@ -220,13 +221,19 @@ target command's); the server's per-table/command authorization (doc 09) stays a
 this does **not** re-open ADR-0018's panel-level role-gating decision; (2) **visibility** — drop if
 `visibleWhen` is false; (3) **enablement** — evaluate `enabledWhen` against `ctx` to set `enabled`.
 
-This is a **new, client-side CEL evaluation site with a new context** — distinct from doc 07's
-existing server-side, column-typed virtual-table expressions. The CEL *language* is shared, but the
-binding is new: at **row** scope, bare identifiers resolve to the row's fields (as virtual-table CEL
-binds columns and forms CEL binds param values, forms.md T6); `selection.count` / `selection.*` are
-available at **view** scope, and `panel.id` (extensible) at **panel** scope. Defining this context —
-and the `enabledWhen`/`visibleWhen`/`bind` grammar — is a doc 07 fold-in obligation on acceptance,
-alongside the `MetadataValidator` checks.
+This is a **new, client-side evaluation site with a new context**, distinct from doc 07's server-side,
+column-typed virtual-table expressions. It runs the **action expression subset** — a bespoke, safe,
+documented grammar in [`@soliscode/expr`](../../../../client/packages/expr) (NOT spec-CEL and NOT the
+virtual-table language; no `eval`, no host access): literals, member/index access, `!`/`-`, the binary
+operators `== != < <= > >= && || + - * / % in`, list literals, and the built-ins `size(x)` + `has(...)`.
+`compile(src)` throws at parse time (a malformed guard **drops** the action, fail-closed); a runtime
+type error makes the guard `false` (`enabledWhen`→disabled, `visibleWhen`→hidden). The **context** binds
+by scope: at **row** scope `row.<col>` resolves the row's fields via a defined backing shape (`row.key`
+is resolver-defined so a real `key` column can't collide); `selection.count` / `selection.keys` /
+`selection.rows` are available at **view** scope, and `panel.id` (extensible) at **panel** scope. The
+context shape and the `bind` grammar are a doc 07 fold-in obligation, alongside the `MetadataValidator`
+checks (and a server-side **parse-check** of guards, so server-valid metadata can't silently drop an
+action client-side).
 
 **Invocation (`invoke`).** Re-checks authz + enablement, binds `ctx` → params, then dispatches by
 `target.kind`:
@@ -295,7 +302,8 @@ and navigation actions are client-only. Action invocations are `ACTION_LOG` capt
 
 - **Unknown target** (command/panel id) — publish-time validation rejects it; at runtime a
   defensive guard disables the action and logs.
-- **`enabledWhen` CEL error** — treat as *disabled* (fail safe), log once.
+- **`enabledWhen` expression error** — a parse error drops the action at interpret time; a runtime
+  evaluation error treats the guard as *disabled* / *hidden* (fail safe).
 - **Command reject/timeout** — handled by `CommandTracker` UX (forms.md), incl.
   `unknownOutcomeGuidance`; bulk per-row failures report per-row in the grouped toast.
 - **Unauthorized at the server** despite a client-shown action — server `SUBSCRIBE`/command reject

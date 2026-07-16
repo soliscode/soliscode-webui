@@ -1,0 +1,30 @@
+{
+  "name": "@soliscode/expr",
+  "version": "0.1.0",
+  "description": "The action-expression subset (ADR-0019 Phase B): a safe, dependency-free tree-walking evaluator for enabledWhen/visibleWhen action guards and bind expressions. NOT spec-CEL — a documented minimal grammar, no eval. docs/design/components/frontend/actions-framework.md.",
+  "type": "module",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist"
+  ],
+  "scripts": {
+    "build": "vite build && tsc --emitDeclarationOnly -p tsconfig.build.json",
+    "test": "vitest run --coverage",
+    "typecheck": "tsc --noEmit",
+    "lint": "eslint ."
+  },
+  "devDependencies": {
+    "@types/node": "^25.9.3",
+    "@vitest/coverage-v8": "^4.1.8",
+    "typescript": "^5.9.3",
+    "vite": "^7.3.0",
+    "vitest": "^4.1.8"
+  }
+}

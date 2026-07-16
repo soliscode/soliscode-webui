@@ -1,0 +1,171 @@
+{
+  "description": "Grammar + semantics vectors for the action-expression subset (ADR-0019 Phase B). Each case is one of: {value} (compile(expr).eval(ctx) deep-equals value), {bool} (compile(expr).bool(ctx) === bool), or {parseError:true} (compile throws ExprParseError). Pins the grammar so the evaluator can't drift.",
+  "cases": [
+    { "name": "int literal", "expr": "42", "value": 42 },
+    { "name": "float literal", "expr": "3.5", "value": 3.5 },
+    { "name": "string concat", "expr": "\"a\" + \"b\"", "value": "ab" },
+    { "name": "arithmetic precedence", "expr": "1 + 2 * 3", "value": 7 },
+    { "name": "grouping overrides precedence", "expr": "(1 + 2) * 3", "value": 9 },
+    { "name": "unary minus", "expr": "-3 + 5", "value": 2 },
+    { "name": "modulo", "expr": "7 % 3", "value": 1 },
+    { "name": "list literal", "expr": "[1, 2, 3]", "value": [1, 2, 3] },
+
+    { "name": "member access", "expr": "row.qty", "ctx": { "row": { "qty": 5 } }, "value": 5 },
+    {
+      "name": "index into a list",
+      "expr": "selection.keys[0]",
+      "ctx": { "selection": { "keys": ["a", "b"] } },
+      "value": "a"
+    },
+    {
+      "name": "size of a list",
+      "expr": "size(selection.keys)",
+      "ctx": { "selection": { "keys": ["a", "b"] } },
+      "value": 2
+    },
+    { "name": "size of a string", "expr": "size(\"abc\")", "value": 3 },
+    {
+      "name": "size of an object",
+      "expr": "size(row)",
+      "ctx": { "row": { "a": 1, "b": 2 } },
+      "value": 2
+    },
+
+    {
+      "name": "greater-than guard true",
+      "expr": "row.qty > 3",
+      "ctx": { "row": { "qty": 5 } },
+      "bool": true
+    },
+    {
+      "name": "greater-than guard false",
+      "expr": "row.qty > 3",
+      "ctx": { "row": { "qty": 1 } },
+      "bool": false
+    },
+    {
+      "name": "selection count guard",
+      "expr": "selection.count > 0",
+      "ctx": { "selection": { "count": 2 } },
+      "bool": true
+    },
+    { "name": "and short-circuit", "expr": "false && missing.deep", "ctx": {}, "bool": false },
+    { "name": "or short-circuit", "expr": "true || missing.deep", "ctx": {}, "bool": true },
+    { "name": "&& binds tighter than ||", "expr": "true || false && false", "value": true },
+    { "name": "not", "expr": "!false", "value": true },
+    { "name": "string ordering", "expr": "\"b\" > \"a\"", "value": true },
+    { "name": "equality on lists", "expr": "[1, 2] == [1, 2]", "value": true },
+
+    {
+      "name": "membership in a list",
+      "expr": "\"a\" in selection.keys",
+      "ctx": { "selection": { "keys": ["a", "b"] } },
+      "value": true
+    },
+    { "name": "membership scalar in list", "expr": "3 in [1, 2, 3]", "value": true },
+    { "name": "substring membership", "expr": "\"ell\" in \"hello\"", "value": true },
+    {
+      "name": "key membership in object",
+      "expr": "\"a\" in row",
+      "ctx": { "row": { "a": 1 } },
+      "value": true
+    },
+
+    {
+      "name": "has present (even when null)",
+      "expr": "has(row.qty)",
+      "ctx": { "row": { "qty": null } },
+      "bool": true
+    },
+    { "name": "has absent", "expr": "has(row.px)", "ctx": { "row": { "qty": 1 } }, "bool": false },
+    {
+      "name": "null comparison",
+      "expr": "row.qty == null",
+      "ctx": { "row": { "qty": null } },
+      "bool": true
+    },
+    {
+      "name": "has index present",
+      "expr": "has(selection.keys[1])",
+      "ctx": { "selection": { "keys": ["a", "b"] } },
+      "bool": true
+    },
+    {
+      "name": "has index out of range",
+      "expr": "has(selection.keys[9])",
+      "ctx": { "selection": { "keys": ["a"] } },
+      "bool": false
+    },
+
+    {
+      "name": "fail-closed: member of undefined",
+      "expr": "row.px.deep",
+      "ctx": { "row": {} },
+      "bool": false
+    },
+    { "name": "fail-closed: size of a number", "expr": "size(5)", "bool": false },
+    { "name": "fail-closed: compare number and string", "expr": "5 < \"a\"", "bool": false },
+    {
+      "name": "fail-closed: arithmetic on a string",
+      "expr": "row.name - 1",
+      "ctx": { "row": { "name": "x" } },
+      "bool": false
+    },
+
+    {
+      "name": "security: constructor is not observable (own-only reads)",
+      "expr": "has(row.constructor)",
+      "ctx": { "row": { "qty": 1 } },
+      "bool": false
+    },
+    {
+      "name": "security: __proto__ member resolves to undefined",
+      "expr": "has(row.__proto__)",
+      "ctx": { "row": { "qty": 1 } },
+      "bool": false
+    },
+    {
+      "name": "security: inherited toString not 'in' an object",
+      "expr": "\"toString\" in row",
+      "ctx": { "row": { "qty": 1 } },
+      "value": false
+    },
+    {
+      "name": "security: bracket access to constructor is undefined",
+      "expr": "has(row[\"constructor\"])",
+      "ctx": { "row": { "qty": 1 } },
+      "bool": false
+    },
+    {
+      "name": "own property still reads normally",
+      "expr": "row.qty",
+      "ctx": { "row": { "qty": 7 } },
+      "value": 7
+    },
+    {
+      "name": "list index fractional is out of range",
+      "expr": "has(xs[0.5])",
+      "ctx": { "xs": [10, 20] },
+      "bool": false
+    },
+    {
+      "name": "list index negative is out of range",
+      "expr": "has(xs[-1])",
+      "ctx": { "xs": [10, 20] },
+      "bool": false
+    },
+
+    { "name": "parse error: incomplete binary", "expr": "1 +", "parseError": true },
+    {
+      "name": "parse error: too deeply nested",
+      "expr": "((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((((1))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))))",
+      "parseError": true
+    },
+    { "name": "parse error: unknown function", "expr": "bar(1)", "parseError": true },
+    { "name": "parse error: has needs a member arg", "expr": "has(5)", "parseError": true },
+    { "name": "parse error: size arity", "expr": "size(1, 2)", "parseError": true },
+    { "name": "parse error: unexpected char", "expr": "1 @ 2", "parseError": true },
+    { "name": "parse error: unterminated string", "expr": "\"oops", "parseError": true },
+    { "name": "parse error: trailing tokens", "expr": "1 2", "parseError": true }
+  ]
+}
