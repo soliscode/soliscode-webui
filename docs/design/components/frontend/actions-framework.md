@@ -8,8 +8,8 @@ reuses `@soliscode/data` (`CommandTracker`).
 > 2026-07-16 amendment: uniform `{label, icon, description}` presentation, a per-container
 > `labelStyle`, a built-in inline-SVG icon registry with no `@ant-design/icons` dependency, and a
 > two-phase delivery — **Phase A** = global scope + chrome + presentation + label-style, no expressions;
-> **Phase B** = panel/view/row scopes + the net-new client action-expression evaluator (`@soliscode/expr`,
-> a bespoke subset — not spec-CEL)). The schema below folds
+> **Phase B** = panel/view/row scopes + the net-new client action-expression evaluator — the bespoke
+> `@soliscode/expr` subset, not spec-CEL). The schema below folds
 > into [07 — Metadata Schema](../../system/07-metadata-schema.md).
 
 ## Presentation model (uniform label / icon / description + per-container label-style)
