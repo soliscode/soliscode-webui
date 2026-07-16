@@ -37,6 +37,18 @@ public final class MetadataValidator {
             Set.of("filter", "project", "derive", "join", "aggregate");
     // Panel-linking consume reactions (ADR-0016); the picker joins are client-only (no SWP change).
     private static final Set<String> LINK_REACTIONS = Set.of("filter", "resubscribe", "highlight");
+    // Action target keys (ADR-0019, doc 07); a target declares EXACTLY ONE. `command`/`intent` are Phase B
+    // (accepted here, dropped by a Phase-A client); `openPanel`/`builtin` are resolved now.
+    private static final Set<String> ACTION_TARGET_KEYS = Set.of("command", "builtin", "openPanel", "intent");
+    // The framework builtins an action may target (must match the client shell's dispatch + the interpreter).
+    private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings");
+    // Reserved id namespace for the actions the framework lowers from `menus[]`; a metadata `name` may not use it.
+    private static final String LEGACY_MENU_PREFIX = "legacy-menu:";
+    // Per-container chrome label styles (ADR-0019).
+    private static final Set<String> LABEL_STYLES = Set.of("icon", "text", "both");
+    // The chrome containers the framework owns (must match the interpreter's fixed set). An unknown
+    // container in a `chrome` block is ignored (forward-compatible), like other additive metadata.
+    private static final Set<String> CHROME_CONTAINERS = Set.of("topbar", "menubar");
 
     public List<MetadataError> validate(final String json) {
         final JsonNode root;
@@ -81,6 +93,8 @@ public final class MetadataValidator {
             validatePanels();
             validateCommands();
             validateMenus();
+            validateActions();
+            validateChrome();
             detectVirtualTableCycles();
             return List.copyOf(errors);
         }
@@ -463,6 +477,105 @@ public final class MetadataValidator {
                     }
                 }
             });
+        }
+
+        /**
+         * Validate top-level global `actions[]` (ADR-0019, Phase A). Each action needs a unique `name`
+         * (outside the reserved `legacy-menu:` namespace) and a `target` declaring EXACTLY ONE of
+         * `command`/`builtin`/`openPanel`/`intent`: `openPanel` must reference a known panel, `builtin`
+         * must be a supported framework builtin, `command` must reference a known command. `command`/
+         * `intent` targets and Phase-B fields (`enabledWhen`/`visibleWhen`/`selection`) are accepted (a
+         * Phase-A client drops them) — validation does not reject them.
+         */
+        private void validateActions() {
+            final Set<String> names = new HashSet<>();
+            forEach("actions", (i, node, base) -> {
+                final JsonNode nameNode = node.path("name");
+                if (!nameNode.isTextual() || nameNode.asText().isBlank()) {
+                    // A non-string / blank name is dropped by the interpreter; reject it so a document that
+                    // publishes matches what the client renders.
+                    err(base + "/name", "action requires a non-empty string 'name'");
+                } else {
+                    final String name = nameNode.asText();
+                    if (name.startsWith(LEGACY_MENU_PREFIX)) {
+                        err(base + "/name", "action name may not use the reserved '" + LEGACY_MENU_PREFIX
+                                + "' namespace: " + name);
+                    } else if (!names.add(name)) {
+                        err(base + "/name", "duplicate action name: " + name);
+                    }
+                }
+                validateActionTarget(node.path("target"), base + "/target");
+            });
+        }
+
+        private void validateActionTarget(final JsonNode target, final String base) {
+            if (!target.isObject()) {
+                err(base, "action requires a 'target' object");
+                return;
+            }
+            final List<String> declared = new ArrayList<>();
+            for (final String key : ACTION_TARGET_KEYS) {
+                if (target.has(key)) {
+                    declared.add(key);
+                }
+            }
+            if (declared.size() != 1) {
+                err(base, "target must declare exactly one of " + ACTION_TARGET_KEYS + ", got " + declared);
+                return;
+            }
+            // Every target's value is a string (a panel/command id, a builtin/intent name); a null/non-
+            // string/blank value fails closed — the interpreter would drop it, so it must not publish.
+            final String kind = declared.get(0);
+            final JsonNode value = target.path(kind);
+            if (!value.isTextual() || value.asText().isBlank()) {
+                err(base + "/" + kind, kind + " target requires a non-empty string value");
+                return;
+            }
+            final String ref = value.asText();
+            switch (kind) {
+                case "openPanel" -> {
+                    if (!panelIds.contains(ref)) {
+                        err(base + "/openPanel", "unknown panel: " + ref);
+                    }
+                }
+                case "builtin" -> {
+                    if (!SUPPORTED_BUILTINS.contains(ref)) {
+                        err(base + "/builtin", "unsupported builtin: " + ref);
+                    }
+                }
+                case "command" -> {
+                    // Phase B target (accepted), but a bad command ref is still a publish-time error.
+                    if (!commandIds.contains(ref)) {
+                        err(base + "/command", "unknown command: " + ref);
+                    }
+                }
+                default -> { /* intent: Phase B — a non-empty name is enough (no reference registry yet) */ }
+            }
+        }
+
+        /**
+         * Validate the `chrome` block (ADR-0019): each container's `labelStyle`, when present, must be one
+         * of {@code icon|text|both}. The framework owns the container set; unknown containers are ignored
+         * (forward-compatible), like other additive metadata.
+         */
+        private void validateChrome() {
+            final JsonNode chrome = root.path("chrome");
+            if (chrome.isMissingNode() || chrome.isNull()) {
+                return;
+            }
+            if (!chrome.isObject()) {
+                err("/chrome", "chrome must be an object");
+                return;
+            }
+            // Validate only the framework-owned containers; an unknown container is ignored (a Phase-A
+            // client reads a fixed set, so an unrecognized one is inert, not an error).
+            for (final String container : CHROME_CONTAINERS) {
+                final JsonNode labelStyle = chrome.path(container).path("labelStyle");
+                if (!labelStyle.isMissingNode() && !LABEL_STYLES.contains(labelStyle.asText(""))) {
+                    err("/chrome/" + container + "/labelStyle",
+                            "labelStyle must be one of " + LABEL_STYLES);
+                }
+            }
         }
 
         /** A virtual table referencing (transitively) itself is rejected (doc 07: cycles rejected). */
