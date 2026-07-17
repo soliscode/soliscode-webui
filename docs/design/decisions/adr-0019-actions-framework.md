@@ -81,13 +81,17 @@
 >   oneof — no list) can't carry a true array param, so declaring an `array`/`list` command param would be
 >   metadata the normal form + `CommandTracker` path cannot submit. Therefore **B4a delivers the bulk
 >   *per-row* foundation** (`bulk: "per-row"`: fan out one `COMMAND` per selected row — snapshot the
->   selection at invoke, **preflight every row's binds before sending any**, one correlation + audit entry
->   per row under a client group id, explicit partial-failure summary, no rollback/auto-retry, concurrency
->   cap) with **command params staying scalar-only**. The true **list/array param type** (metadata + a
->   repeatable form control + server validation) is deferred to an **explicit protocol slice** adding a
->   `ListValue { repeated FieldValue values }` carrier + a `list_value` arm (additive minor bump, shared
->   codec vectors) — "same `COMMAND` flow, richer value model." `bulk: "array"` is rejected/deferred until
->   then. The guard/`bind` **expression** parse-check moves to **B5b-2** (needs a Java `@soliscode/expr` port).
+>   selection at invoke, **preflight every row's binds before sending any** (a shortfall between the
+>   selection count and the readable rows aborts the whole group), one independent correlation + server
+>   audit entry per row, explicit partial-failure summary, no rollback/auto-retry, concurrency cap) with
+>   **command params staying scalar-only**. A **server-side batch/group correlation** (a `group_id` on the
+>   `COMMAND` frame so the N submissions are audited as one user action) is **deferred** — it needs a wire
+>   field, so it rides the protocol slice below; the client aggregates the summary in-memory for now. The
+>   true **list/array param type** (metadata + a repeatable form control + server validation) is deferred to
+>   that **explicit protocol slice** adding a `ListValue { repeated FieldValue values }` carrier + a
+>   `list_value` arm (additive minor bump, shared codec vectors) — "same `COMMAND` flow, richer value
+>   model." `bulk: "array"` is rejected/deferred until then. The guard/`bind` **expression** parse-check
+>   moves to **B5b-2** (needs a Java `@soliscode/expr` port).
 
 ## Context
 

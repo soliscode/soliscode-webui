@@ -54,6 +54,10 @@ export function buildScopeContext(input: ScopeContextInput): ExprContext {
  * The selected rows carried in an invocation context (`selection.rows`, each row = its column values +
  * the reserved `key`), for a per-row bulk fan-out (B4a-2). Returns `[]` when the context carries no
  * selection (a global/menu action, or an empty selection).
+ *
+ * NB: this can be SHORTER than {@link selectionCount} — a selected row that has scrolled out of the grid's
+ * loaded window and isn't in its snapshot cache resolves no row values. The bulk fan-out treats a shortfall
+ * as "some selected rows can't be read" and refuses to submit a partial group (fail-closed).
  */
 export function selectionRows(ctx: ExprContext): Record<string, unknown>[] {
   const selection = ctx['selection'];
@@ -64,6 +68,19 @@ export function selectionRows(ctx: ExprContext): Record<string, unknown>[] {
     }
   }
   return [];
+}
+
+/** The number of rows the context reports selected (`selection.count`), or 0 when it carries no selection.
+ *  May exceed `selectionRows(ctx).length` when a selected row's values aren't currently readable. */
+export function selectionCount(ctx: ExprContext): number {
+  const selection = ctx['selection'];
+  if (selection !== null && typeof selection === 'object' && 'count' in selection) {
+    const count = selection.count;
+    if (typeof count === 'number') {
+      return count;
+    }
+  }
+  return 0;
 }
 
 /** Whether a selection of `count` rows satisfies an action's `selection` requirement (undefined ⇒ always). */

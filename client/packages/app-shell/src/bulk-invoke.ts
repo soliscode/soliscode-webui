@@ -40,15 +40,32 @@ export interface BulkInvokeDeps {
  * Fan a command out over `rows`, one submission per row. Returns once every submission has settled (or
  * immediately, having raised a warning, if the preflight aborts). `bind` is evaluated per row against a
  * `{ ...ctx, row }` context (so `row.<col>` / `row.key` read that row); the shared `selection.*` stays.
+ *
+ * `expectedCount` is the number of rows the selection reports (`selection.count`). It can EXCEED
+ * `rows.length` when a selected row's values aren't currently readable (scrolled out of the grid's loaded
+ * window); to honour "one command per selected row" + all-or-nothing, a shortfall aborts the whole group
+ * rather than silently acting on the readable subset.
  */
 export async function invokeBulkPerRow(
   command: CommandDefinition,
   bind: Record<string, CompiledExpr> | undefined,
   ctx: ExprContext,
   rows: Record<string, unknown>[],
+  expectedCount: number,
   deps: BulkInvokeDeps
 ): Promise<void> {
-  if (rows.length === 0) {
+  if (expectedCount === 0) {
+    return; // nothing selected (the enablement gate should already prevent this) — no-op, no notification
+  }
+  if (rows.length !== expectedCount) {
+    // Some selected rows can't be read right now (off-window + uncached). Submit nothing rather than a
+    // partial group the user didn't intend.
+    deps.raise(
+      notSubmitted(
+        command,
+        `${String(expectedCount - rows.length)} of ${String(expectedCount)} selected rows could not be read; scroll them into view and try again`
+      )
+    );
     return;
   }
   // Preflight: build every row's params up front. A single failure aborts the group (no partial send).

@@ -5,6 +5,7 @@ import {
   buildScopeContext,
   evaluateAction,
   selectionAllows,
+  selectionCount,
   selectionRows,
   type SelectionSnapshot,
 } from './action-context.js';
@@ -120,5 +121,20 @@ describe('selectionRows', () => {
 
   it('returns [] when the context carries no selection', () => {
     expect(selectionRows(buildScopeContext({ appId: 'a' }))).toEqual([]);
+  });
+});
+
+describe('selectionCount', () => {
+  it('reports the selection count (which may exceed the resolved rows)', () => {
+    const ctx = buildScopeContext({
+      appId: 'a',
+      selection: { count: 3, keys: ['A', 'B', 'C'], rows: [{ symbol: 'A', key: 'A' }] },
+    });
+    expect(selectionCount(ctx)).toBe(3);
+    expect(selectionRows(ctx)).toHaveLength(1);
+  });
+
+  it('returns 0 when the context carries no selection', () => {
+    expect(selectionCount(buildScopeContext({ appId: 'a' }))).toBe(0);
   });
 });

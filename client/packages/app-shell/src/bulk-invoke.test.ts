@@ -70,7 +70,7 @@ describe('invokeBulkPerRow', () => {
   it('submits one command per selected row, binding each row, and summarizes success', async () => {
     const fake = fakeTracker(() => result);
     const raise = vi.fn<(n: ClientNotification) => void>();
-    await invokeBulkPerRow(command, bindSymbolQty, {}, rowsOf('AAA', 'BBB'), {
+    await invokeBulkPerRow(command, bindSymbolQty, {}, rowsOf('AAA', 'BBB'), 2, {
       tracker: fake.tracker,
       raise,
     });
@@ -93,7 +93,7 @@ describe('invokeBulkPerRow', () => {
     ];
     const fake = fakeTracker((i) => outcomes[i] ?? result);
     const raise = vi.fn<(n: ClientNotification) => void>();
-    await invokeBulkPerRow(command, bindSymbolQty, {}, rowsOf('AAA', 'BBB', 'CCC'), {
+    await invokeBulkPerRow(command, bindSymbolQty, {}, rowsOf('AAA', 'BBB', 'CCC'), 3, {
       tracker: fake.tracker,
       raise,
     });
@@ -114,10 +114,8 @@ describe('invokeBulkPerRow', () => {
       { symbol: compile('row.missing'), qty: compile('1') },
       {},
       rowsOf('AAA', 'BBB'),
-      {
-        tracker: fake.tracker,
-        raise,
-      }
+      2,
+      { tracker: fake.tracker, raise }
     );
     expect(fake.submissions).toHaveLength(0);
     expect(raise).toHaveBeenCalledTimes(1);
@@ -136,12 +134,38 @@ describe('invokeBulkPerRow', () => {
       { symbol: compile('row.symbol'), qty: compile("'abc'") },
       {},
       rowsOf('AAA'),
-      {
-        tracker: fake.tracker,
-        raise,
-      }
+      1,
+      { tracker: fake.tracker, raise }
     );
     expect(fake.submissions).toHaveLength(0);
+    expect(raise.mock.calls[0]?.[0]).toMatchObject({
+      severity: 'warning',
+      title: 'Order: not submitted',
+    });
+  });
+
+  it('aborts (submits nothing) when fewer rows resolve than are selected', async () => {
+    const fake = fakeTracker(() => result);
+    const raise = vi.fn<(n: ClientNotification) => void>();
+    // 2 rows selected, but only 1 resolved its values (the other scrolled out of the loaded window).
+    await invokeBulkPerRow(command, bindSymbolQty, {}, rowsOf('AAA'), 2, {
+      tracker: fake.tracker,
+      raise,
+    });
+    expect(fake.submissions).toHaveLength(0);
+    expect(raise).toHaveBeenCalledTimes(1);
+    expect(raise.mock.calls[0]?.[0]).toMatchObject({
+      severity: 'warning',
+      title: 'Order: not submitted',
+    });
+  });
+
+  it('aborts with a warning when the only selected row is unreadable (count=1, rows=0)', async () => {
+    const fake = fakeTracker(() => result);
+    const raise = vi.fn<(n: ClientNotification) => void>();
+    await invokeBulkPerRow(command, bindSymbolQty, {}, [], 1, { tracker: fake.tracker, raise });
+    expect(fake.submissions).toHaveLength(0);
+    expect(raise).toHaveBeenCalledTimes(1);
     expect(raise.mock.calls[0]?.[0]).toMatchObject({
       severity: 'warning',
       title: 'Order: not submitted',
@@ -156,6 +180,7 @@ describe('invokeBulkPerRow', () => {
       bindSymbolQty,
       {},
       rowsOf(...Array.from({ length: 20 }, (_, i) => `S${String(i)}`)),
+      20,
       { tracker: fake.tracker, raise }
     );
     expect(fake.submissions).toHaveLength(20);
@@ -163,10 +188,10 @@ describe('invokeBulkPerRow', () => {
     expect(fake.peak()).toBe(8);
   });
 
-  it('no-ops on an empty selection', async () => {
+  it('no-ops on an empty selection (nothing selected)', async () => {
     const fake = fakeTracker(() => result);
     const raise = vi.fn<(n: ClientNotification) => void>();
-    await invokeBulkPerRow(command, bindSymbolQty, {}, [], { tracker: fake.tracker, raise });
+    await invokeBulkPerRow(command, bindSymbolQty, {}, [], 0, { tracker: fake.tracker, raise });
     expect(fake.submissions).toHaveLength(0);
     expect(raise).not.toHaveBeenCalled();
   });

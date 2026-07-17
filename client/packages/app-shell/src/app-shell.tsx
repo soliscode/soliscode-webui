@@ -85,7 +85,12 @@ import { mountTableView, type TableEditingServices } from './table-view.js';
 import { createViewSelectionRegistry, type ViewSelectionRegistry } from './selection-store.js';
 import { ActionToolbar, type ScopedAction } from './action-toolbar.js';
 import { RowActionMenu, showsInRowMenu } from './row-action-menu.js';
-import { buildScopeContext, evaluateAction, selectionRows } from './action-context.js';
+import {
+  buildScopeContext,
+  evaluateAction,
+  selectionCount,
+  selectionRows,
+} from './action-context.js';
 import { invokeBulkPerRow } from './bulk-invoke.js';
 import { ThemeSwitcher } from './theme-switcher.js';
 import {
@@ -1252,14 +1257,20 @@ export function AppShell({
         // check above (which includes the action's `selection` bounds) has already gated the row count.
         const bulkCommand = modelRef.current.commands.get(target.command);
         const bulkTracker = trackerRef.current;
-        const rows = selectionRows(ctx);
-        if (!bulkCommand || !bulkTracker || rows.length === 0) {
+        if (!bulkCommand || !bulkTracker) {
           return;
         }
-        void invokeBulkPerRow(bulkCommand, target.bind, ctx, rows, {
-          tracker: bulkTracker,
-          raise: (notification) => notificationRef.current?.center.raise(notification),
-        });
+        void invokeBulkPerRow(
+          bulkCommand,
+          target.bind,
+          ctx,
+          selectionRows(ctx),
+          selectionCount(ctx),
+          {
+            tracker: bulkTracker,
+            raise: (notification) => notificationRef.current?.center.raise(notification),
+          }
+        );
         return;
       }
       const command = modelRef.current.commands.get(target.command);
