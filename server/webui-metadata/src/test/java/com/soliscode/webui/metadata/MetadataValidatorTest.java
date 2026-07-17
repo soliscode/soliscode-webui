@@ -718,6 +718,33 @@ class MetadataValidatorTest {
     }
 
     @Test
+    void aCommandBulkPerRowIsAccepted() {
+        final String json = scoped("", "",
+                "{ \"name\": \"r\", \"target\": { \"command\": \"cmd.x\", \"bulk\": \"per-row\","
+                        + " \"bind\": { \"symbol\": \"row.k\" } } }");
+        assertTrue(validator.validate(json).isEmpty(),
+                () -> "expected bulk 'per-row' to be accepted but got " + validator.validate(json));
+    }
+
+    @Test
+    void aCommandBulkArrayIsRejectedAsDeferred() {
+        // `array` needs a wire list carrier that does not exist yet, so it fails closed on the client —
+        // reject at publish (ADR-0019 B4a).
+        assertRejected(
+                scoped("", "",
+                        "{ \"name\": \"r\", \"target\": { \"command\": \"cmd.x\", \"bulk\": \"array\" } }"),
+                "bulk mode must be 'per-row'");
+    }
+
+    @Test
+    void aCommandBulkUnknownModeIsRejected() {
+        assertRejected(
+                scoped("", "",
+                        "{ \"name\": \"r\", \"target\": { \"command\": \"cmd.x\", \"bulk\": \"nope\" } }"),
+                "bulk mode must be 'per-row'");
+    }
+
+    @Test
     void aSameActionNameAcrossDifferentScopesIsAllowed() {
         // Each scope is an independent namespace (the client resolves nearest-scope-wins), so a panel and a
         // row action may share a name.

@@ -146,12 +146,14 @@ export interface PanelModel {
 /**
  * Where an {@link ActionModel} points (ADR-0019). `openPanel`/`builtin` navigate/run a framework function;
  * a `command` target opens the command's form prefilled from `bind` (B5a, `mode: "form"` only — `submit`
- * is deferred and dropped). `intent` remains deferred (dropped at interpret time, fail-closed).
+ * is deferred and dropped). `bulk: "per-row"` fans the command out over the selection (one call per row,
+ * B4a-2); absent = single-target. `array` bulk needs a wire list carrier that does not exist yet, so — like
+ * an unknown `mode` — it fails closed. `intent` remains deferred (dropped at interpret time, fail-closed).
  */
 export type ActionTarget =
   | { kind: 'builtin'; action: string }
   | { kind: 'openPanel'; panel: string }
-  | { kind: 'command'; command: string; bind?: Record<string, CompiledExpr> };
+  | { kind: 'command'; command: string; bind?: Record<string, CompiledExpr>; bulk?: 'per-row' };
 
 /** A view/row action's selection requirement (ADR-0019, Phase B): how many rows must be selected. */
 export interface SelectionSpec {
@@ -666,9 +668,22 @@ function commandTarget(t: Json): ActionTarget | null {
   if ((str(t['mode']) || 'form') !== 'form') {
     return null; // `submit`/other invocation modes are deferred (fail-closed)
   }
+  const rawBulk = t['bulk'];
+  if (rawBulk !== undefined && rawBulk !== 'per-row') {
+    return null; // `array` (needs a wire list carrier) / unknown bulk mode fails closed
+  }
+  const target: {
+    kind: 'command';
+    command: string;
+    bind?: Record<string, CompiledExpr>;
+    bulk?: 'per-row';
+  } = { kind: 'command', command };
+  if (rawBulk === 'per-row') {
+    target.bulk = 'per-row';
+  }
   const rawBind = t['bind'];
   if (rawBind === undefined) {
-    return { kind: 'command', command };
+    return target;
   }
   if (typeof rawBind !== 'object' || rawBind === null || Array.isArray(rawBind)) {
     return null;
@@ -684,7 +699,8 @@ function commandTarget(t: Json): ActionTarget | null {
       return null; // a bind expression that won't parse drops the whole action (fail-closed)
     }
   }
-  return { kind: 'command', command, bind };
+  target.bind = bind;
+  return target;
 }
 
 /**

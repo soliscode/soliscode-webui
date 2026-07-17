@@ -634,6 +634,7 @@ public final class MetadataValidator {
                     } else if (target.has("bind")) {
                         validateCommandBind(target.path("bind"), base + "/bind", ref);
                     }
+                    validateBulkMode(target, base);
                 }
                 default -> { /* intent: Phase B — a non-empty name is enough (no reference registry yet) */ }
             }
@@ -659,6 +660,22 @@ public final class MetadataValidator {
                     err(base + "/" + param, "bind param '" + param + "' must be an action-expression string");
                 }
             });
+        }
+
+        /**
+         * Validate a command target's `bulk` mode (ADR-0019 B4a). Only {@code per-row} (fan out one
+         * {@code COMMAND} per selected row) is supported today; {@code array} (a single call carrying an
+         * array param) needs a wire list carrier that does not exist yet, and anything else is unknown —
+         * both fail closed on the client (the interpreter drops the action), so reject them at publish.
+         */
+        private void validateBulkMode(final JsonNode target, final String base) {
+            if (!target.has("bulk")) {
+                return;
+            }
+            if (!"per-row".equals(target.path("bulk").asText(""))) {
+                err(base + "/bulk", "bulk mode must be 'per-row' ('array' awaits the deferred list-param "
+                        + "protocol carrier): " + target.path("bulk").asText(""));
+            }
         }
 
         /**
