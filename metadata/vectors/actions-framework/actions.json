@@ -358,7 +358,9 @@
       },
       "client": {
         "actionIds": [],
-        "scopedActions": [{ "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["r"] }]
+        "scopedActions": [
+          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["r"] }
+        ]
       }
     },
     {
@@ -396,7 +398,9 @@
       "server": { "valid": false, "errorsContain": ["duplicate action name: dup"] },
       "client": {
         "actionIds": [],
-        "scopedActions": [{ "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["dup"] }]
+        "scopedActions": [
+          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["dup"] }
+        ]
       }
     },
     {
@@ -516,7 +520,9 @@
       },
       "client": {
         "actionIds": [],
-        "scopedActions": [{ "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["r"] }]
+        "scopedActions": [
+          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["r"] }
+        ]
       }
     }
   ]
