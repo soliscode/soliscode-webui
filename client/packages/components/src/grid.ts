@@ -765,6 +765,9 @@ export class SolisGrid {
       // panel-linking re-broadcast, loop safety).
       root.addEventListener('contextmenu', (event) => {
         const target = event.target as HTMLElement | null;
+        if (target?.closest('.sc-cell-editor') || target?.closest('.sc-caret-toggle')) {
+          return; // an active inline editor / expander keeps its native menu (mirror the mousedown guard)
+        }
         const rowKey = target?.closest<HTMLElement>('.sc-row[data-key]')?.dataset['key'];
         if (rowKey === undefined) {
           return; // not over a body row (e.g. the header has its own column-chooser menu)

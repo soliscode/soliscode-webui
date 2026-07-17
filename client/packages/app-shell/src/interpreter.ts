@@ -428,9 +428,10 @@ function interpretSettingUi(value: unknown): SettingDeclaration['ui'] {
 /** Reserved prefix for the framework-emitted chrome label-style settings; app `settings[]` may not use it. */
 const CHROME_SETTING_PREFIX = 'chrome.';
 
-// Chrome containers whose label-style is user-customizable (ADR-0019 amendment). Emitted only once a
-// container actually renders through the label-style, so the Settings dialog never shows an inert control:
-// `topbar` (the Themes/Settings affordances) and `menubar` (the menu + lowered actions).
+// Chrome containers whose label-style is user-customizable (ADR-0019). Each emits a
+// `chrome.<id>.labelStyle` setting the surface reads: `topbar` (Themes/Settings), `menubar` (the menu +
+// lowered actions), `view-toolbar` (B3), and `row` (the row action menu; its surface lands in B4b-2, so
+// this setting is registered but has no live consumer yet).
 const CHROME_CONTAINERS = [
   { id: 'topbar', title: 'Top bar' },
   { id: 'menubar', title: 'Menu bar' },
