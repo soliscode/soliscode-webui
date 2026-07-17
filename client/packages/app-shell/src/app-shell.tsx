@@ -79,6 +79,7 @@ import {
 } from './panel-host.js';
 import { mountTableView, type TableEditingServices } from './table-view.js';
 import { createViewSelectionRegistry, type ViewSelectionRegistry } from './selection-store.js';
+import { ActionToolbar } from './action-toolbar.js';
 import { ThemeSwitcher } from './theme-switcher.js';
 import {
   createLinkCoordinator,
@@ -220,7 +221,12 @@ function mountPanel(
   mountPortal: MountPortal,
   liveAdopt?: LiveAdopt,
   visibility?: PanelVisibility,
-  selectionRegistry?: ViewSelectionRegistry
+  selectionRegistry?: ViewSelectionRegistry,
+  mountViewToolbar?: (
+    viewKey: string,
+    view: ViewModel,
+    host: HTMLElement
+  ) => { dispose: () => void }
 ): () => void {
   const disposers: Array<() => void> = [];
   // One link coordinator per panel (ADR-0016): owns the panel's single linkBus.onContext registration
@@ -260,7 +266,8 @@ function mountPanel(
         mountPortal,
         liveAdopt?.registerView,
         visibility,
-        selectionRegistry
+        selectionRegistry,
+        mountViewToolbar
       )
     );
   };
@@ -302,10 +309,28 @@ function mountViewContent(
   mountPortal: MountPortal,
   registerView?: LiveAdopt['registerView'],
   visibility?: PanelVisibility,
-  selectionRegistry?: ViewSelectionRegistry
+  selectionRegistry?: ViewSelectionRegistry,
+  mountViewToolbar?: (
+    viewKey: string,
+    view: ViewModel,
+    host: HTMLElement
+  ) => { dispose: () => void }
 ): () => void {
+  // Split the leaf into a view-toolbar strip (ADR-0019 Phase B) above the view content: the toolbar and
+  // the imperatively-mounted grid/form/chart get SEPARATE hosts so they never fight for the same
+  // container. The toolbar host stays empty (no strip) until the toolbar renders visible actions.
+  container.style.display = 'flex';
+  container.style.flexDirection = 'column';
+  const toolbarHost = document.createElement('div');
+  toolbarHost.style.flex = 'none';
+  const contentHost = document.createElement('div');
+  contentHost.style.cssText =
+    'flex:1 1 0;min-width:0;min-height:0;position:relative;overflow:hidden';
+  container.append(toolbarHost, contentHost);
+  const toolbar = mountViewToolbar?.(viewKey, view, toolbarHost);
+
   // Register a mounted view's readopt (O8) keyed by viewKey when it offers one, and return a disposer
-  // that unregisters, tears down its link wiring, then disposes the view.
+  // that unregisters, tears down its link wiring, disposes the view, then drops the toolbar portal.
   const wire = (mounted: MountedView, disposeLink: () => void): (() => void) => {
     const unregister =
       mounted.readopt && registerView ? registerView(viewKey, mounted.readopt) : undefined;
@@ -313,12 +338,13 @@ function mountViewContent(
       unregister?.();
       disposeLink();
       mounted.dispose();
+      toolbar?.dispose();
     };
   };
   if (view.type === 'table') {
     const host = makeHost(viewKey);
     const mounted = mountTableView(
-      container,
+      contentHost,
       view,
       connection,
       frames,
@@ -334,14 +360,16 @@ function mountViewContent(
   }
   if (view.type === 'form') {
     if (!tracker) {
-      container.textContent = `Form view "${view.title}" references an unknown command.`;
-      return () => {};
+      contentHost.textContent = `Form view "${view.title}" references an unknown command.`;
+      return () => {
+        toolbar?.dispose();
+      };
     }
     // Resolve the command through the fresh catalog accessor (editing.getCommand → the live model), so
     // an additive command-params change re-renders the form on the current definition (O8). The form
     // renders through the app-shell's React tree via the portal seam (issue #49) — no per-panel root.
     const mounted = mountFormView(
-      container,
+      contentHost,
       view,
       viewKey,
       tracker,
@@ -352,14 +380,16 @@ function mountViewContent(
   }
   if (view.type === 'chart') {
     const host = makeHost(viewKey);
-    const mounted = mountChartView(container, view, connection, theme, frames, host, visibility);
+    const mounted = mountChartView(contentHost, view, connection, theme, frames, host, visibility);
     // Panel linking (ADR-0016): a chart consumes context via `resubscribe` — re-scoping its
     // subscription to the linked instrument through the host's link overlay.
     return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));
   }
   // editor/custom ship in later phases (doc 02/05); a clear placeholder beats a blank region.
-  container.textContent = `View "${view.title}" uses type "${view.type}", which is not yet supported.`;
-  return () => {};
+  contentHost.textContent = `View "${view.title}" uses type "${view.type}", which is not yet supported.`;
+  return () => {
+    toolbar?.dispose();
+  };
 }
 
 /** The single auto-saved workspace id for the MVP (named save / multiple workspaces are later). */
@@ -424,6 +454,10 @@ export function AppShell({
   // Per-view selection stores (ADR-0019 Phase B, B0): a table view's grid feeds its selection set here;
   // the action surfaces (B3) subscribe to a view's store to re-evaluate view/row action enablement.
   const selectionRegistryRef = useRef<ViewSelectionRegistry>(createViewSelectionRegistry());
+  // The action dispatcher behind a ref so the (early-defined) view-toolbar mounter can call it without a
+  // definition-order cycle, and each mounted toolbar's re-render fn so metadata updates repaint them (B3b).
+  const dispatchActionRef = useRef<(target: ActionTarget) => void>(() => undefined);
+  const toolbarRerendersRef = useRef<Set<() => void>>(new Set());
   // Panels badged for reload and NOT yet reloaded — they're running on a definition older than the
   // current model, so a later additive/unchanged delta must not clear their badge (it would falsely
   // signal "up to date"). Cleared when the panel reloads (remounts on the current model) or closes.
@@ -760,6 +794,45 @@ export function AppShell({
     [mountPortal]
   );
 
+  // Mount a view's action toolbar (ADR-0019 Phase B, B3b): render the ActionToolbar for the view's scope
+  // through the portal seam (themed, hooks). The toolbar re-renders on selection change (its own store
+  // subscription) and on a METADATA_UPDATE (the re-render fn registered here, fired by the effect below on
+  // a model change) — reading modelRef so it never captures a stale registry. Stable (refs + stable deps).
+  const mountViewToolbar = useCallback(
+    (viewKey: string, view: ViewModel, host: HTMLElement): { dispose: () => void } => {
+      const viewId = view.id;
+      const panelId = viewKey.slice(0, viewKey.length - viewId.length - 1);
+      const store = selectionRegistryRef.current.storeFor(viewKey);
+      const portal = mountPortal(`${viewKey}:toolbar`, host);
+      const render = (): void => {
+        const current = modelRef.current;
+        portal.render(
+          <ActionToolbar
+            actions={current.actions.resolveWithScope({ kind: 'view', panelId, viewId })}
+            appId={current.app.id}
+            panelId={panelId}
+            viewId={viewId}
+            selectionStore={store}
+            settingsService={settingsService}
+            dispatch={(target) => {
+              dispatchActionRef.current(target);
+            }}
+          />
+        );
+      };
+      render();
+      const rerenders = toolbarRerendersRef.current;
+      rerenders.add(render);
+      return {
+        dispose: () => {
+          rerenders.delete(render);
+          portal.dispose();
+        },
+      };
+    },
+    [mountPortal, settingsService]
+  );
+
   // Server-side services an editable table needs, as accessors (not captured objects) so a tracker or
   // catalog swap (connection change / live metadata update) can't go stale. Reject/timeout surface in
   // the notification panel via the center's client raise.
@@ -814,7 +887,8 @@ export function AppShell({
             mountPortal,
             liveAdopt,
             visibility,
-            selectionRegistryRef.current
+            selectionRegistryRef.current,
+            mountViewToolbar
           ),
       });
     },
@@ -829,6 +903,7 @@ export function AppShell({
       linkMembership,
       mountPortal,
       liveAdopt,
+      mountViewToolbar,
     ]
   );
 
@@ -858,7 +933,8 @@ export function AppShell({
               mountPortal,
               liveAdopt,
               visibility,
-              selectionRegistryRef.current
+              selectionRegistryRef.current,
+              mountViewToolbar
             )
         : undefined;
     },
@@ -873,6 +949,7 @@ export function AppShell({
       linkMembership,
       mountPortal,
       liveAdopt,
+      mountViewToolbar,
     ]
   );
 
@@ -1072,6 +1149,18 @@ export function AppShell({
     () => model.actions.atScope({ kind: 'global' }),
     [model]
   );
+
+  // Keep the dispatcher ref current for the early-defined view-toolbar mounter, and repaint every mounted
+  // toolbar on a model change (METADATA_UPDATE) so its actions track the live definition (B3b). The
+  // `modelRef.current = model` effect runs first (defined earlier), so a re-render reads the fresh model.
+  useEffect(() => {
+    dispatchActionRef.current = dispatchAction;
+  }, [dispatchAction]);
+  useEffect(() => {
+    for (const rerender of toolbarRerendersRef.current) {
+      rerender();
+    }
+  }, [model]);
 
   // Live metadata adoption (doc 05): re-fetch + re-interpret on a METADATA_UPDATE push, and on
   // reconnect (the push is best-effort and a detached client may have missed one — server contract).

@@ -203,6 +203,22 @@
       "view": {
         "type": "table",
         "table": "prices",
+        "actions": [
+          {
+            "name": "prices-open-watchlist",
+            "label": "Watchlist",
+            "icon": "table",
+            "description": "Open the watchlist panel",
+            "target": { "openPanel": "panel.watchlist" }
+          },
+          {
+            "name": "prices-detail",
+            "label": "Detail",
+            "description": "Enabled when exactly one row is selected",
+            "enabledWhen": "selection.count == 1",
+            "target": { "openPanel": "panel.watchlist" }
+          }
+        ],
         "config": {
           "columns": [
             {
