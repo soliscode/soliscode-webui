@@ -32,37 +32,41 @@ const menu = (items: MenuItem[]): MenuModel[] => [{ id: 'menu.main', title: 'Mai
 
 describe('MenuBar', () => {
   it('renders a lowered open-panel item from the registry and dispatches its target on click', () => {
-    const dispatch = vi.fn();
+    const invoke = vi.fn();
     render(
       <MenuBar
         menus={menu([{ type: 'open-panel', actionId: openPrices.id }])}
         actions={registry(openPrices)}
         globalActions={[]}
         labelStyle="both"
-        dispatch={dispatch}
+        invoke={invoke}
       />
     );
     const button = screen.getByRole('button', { name: 'Prices' });
     expect(button).toHaveAttribute('data-panel', 'panel.prices');
     fireEvent.click(button);
-    expect(dispatch).toHaveBeenCalledWith({ kind: 'openPanel', panel: 'panel.prices' });
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({ target: { kind: 'openPanel', panel: 'panel.prices' } })
+    );
   });
 
   it('renders a lowered builtin item with its data-builtin hook and dispatches on click (issue #50)', () => {
-    const dispatch = vi.fn();
+    const invoke = vi.fn();
     render(
       <MenuBar
         menus={menu([{ type: 'builtin', actionId: bell.id }])}
         actions={registry(bell)}
         globalActions={[]}
         labelStyle="both"
-        dispatch={dispatch}
+        invoke={invoke}
       />
     );
     const button = screen.getByRole('button', { name: 'Notifications' });
     expect(button).toHaveAttribute('data-builtin', 'notifications');
     fireEvent.click(button);
-    expect(dispatch).toHaveBeenCalledWith({ kind: 'builtin', action: 'notifications' });
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({ target: { kind: 'builtin', action: 'notifications' } })
+    );
   });
 
   it('renders a separator as a role=separator divider so menu layout survives the lowering', () => {
@@ -72,7 +76,7 @@ describe('MenuBar', () => {
         actions={registry(openPrices)}
         globalActions={[]}
         labelStyle="both"
-        dispatch={vi.fn()}
+        invoke={vi.fn()}
       />
     );
     expect(screen.getByRole('separator')).toBeInTheDocument();
@@ -86,14 +90,14 @@ describe('MenuBar', () => {
         actions={registry()}
         globalActions={[]}
         labelStyle="both"
-        dispatch={vi.fn()}
+        invoke={vi.fn()}
       />
     );
     expect(screen.queryByRole('button')).toBeNull();
   });
 
   it('renders metadata global actions as a trailing group and honours the label-style (icon-only)', () => {
-    const dispatch = vi.fn();
+    const invoke = vi.fn();
     const openBlotter: ActionModel = {
       id: 'open-blotter',
       label: 'Blotter',
@@ -106,13 +110,15 @@ describe('MenuBar', () => {
         actions={registry(openBlotter)}
         globalActions={[openBlotter]}
         labelStyle="icon"
-        dispatch={dispatch}
+        invoke={invoke}
       />
     );
     const button = screen.getByRole('button', { name: 'Blotter' }); // accessible name from aria-label
     expect(button).toHaveAttribute('data-label-style', 'icon');
     expect(button.textContent).toBe(''); // icon-only: no visible text
     fireEvent.click(button);
-    expect(dispatch).toHaveBeenCalledWith({ kind: 'openPanel', panel: 'panel.blotter' });
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({ target: { kind: 'openPanel', panel: 'panel.blotter' } })
+    );
   });
 });

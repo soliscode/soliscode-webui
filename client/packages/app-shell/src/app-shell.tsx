@@ -482,11 +482,10 @@ export function AppShell({
   // Per-view selection stores (ADR-0019 Phase B, B0): a table view's grid feeds its selection set here;
   // the action surfaces (B3) subscribe to a view's store to re-evaluate view/row action enablement.
   const selectionRegistryRef = useRef<ViewSelectionRegistry>(createViewSelectionRegistry());
-  // The action dispatcher behind a ref so the (early-defined) view-toolbar mounter can call it without a
-  // definition-order cycle, and each mounted toolbar's re-render fn so metadata updates repaint them (B3b).
-  const dispatchActionRef = useRef<(target: ActionTarget) => void>(() => undefined);
+  // Each mounted toolbar's re-render fn so metadata updates repaint them (B3b).
   const toolbarRerendersRef = useRef<Set<() => void>>(new Set());
-  // The action invoker (openPanel/builtin/command, ADR-0019 B5a) behind a ref for the same reason.
+  // The action invoker (openPanel/builtin/command, ADR-0019 B5a) behind a ref so the (early-defined)
+  // view-toolbar mounter can call it without a definition-order cycle.
   const invokeActionRef = useRef<(action: ActionModel, ctx: ExprContext) => void>(() => undefined);
   // Panels badged for reload and NOT yet reloaded — they're running on a definition older than the
   // current model, so a later additive/unchanged delta must not clear their badge (it would falsely
@@ -1281,9 +1280,6 @@ export function AppShell({
   // toolbar on a model change (METADATA_UPDATE) so its actions track the live definition (B3b). The
   // `modelRef.current = model` effect runs first (defined earlier), so a re-render reads the fresh model.
   useEffect(() => {
-    dispatchActionRef.current = dispatchAction;
-  }, [dispatchAction]);
-  useEffect(() => {
     invokeActionRef.current = invokeAction;
   }, [invokeAction]);
   useEffect(() => {
@@ -1432,7 +1428,11 @@ export function AppShell({
             actions={model.actions}
             globalActions={globalActions}
             labelStyle={menubarLabelStyle}
-            dispatch={dispatchAction}
+            invoke={(action) => {
+              // The menu bar has only the app/global context (no selection/row) — a global command
+              // action binds from literals or fails closed.
+              invokeAction(action, buildScopeContext({ appId: model.app.id }));
+            }}
           />
           <ThemeSwitcher
             engine={engine}
