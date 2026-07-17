@@ -699,6 +699,25 @@ class MetadataValidatorTest {
     }
 
     @Test
+    void aCommandBindThatIsNotAnObjectIsRejected() {
+        // The interpreter's commandTarget drops a command action whose `bind` is not a plain object, so a
+        // published document must reject it too (drift parity).
+        assertRejected(
+                scoped("", "",
+                        "{ \"name\": \"r\", \"target\": { \"command\": \"cmd.x\", \"bind\": [] } }"),
+                "bind must be an object");
+    }
+
+    @Test
+    void aCommandBindWithANonStringValueIsRejected() {
+        assertRejected(
+                scoped("", "",
+                        "{ \"name\": \"r\", \"target\": { \"command\": \"cmd.x\","
+                                + " \"bind\": { \"symbol\": 42 } } }"),
+                "bind param 'symbol' must be an action-expression string");
+    }
+
+    @Test
     void aSameActionNameAcrossDifferentScopesIsAllowed() {
         // Each scope is an independent namespace (the client resolves nearest-scope-wins), so a panel and a
         // row action may share a name.

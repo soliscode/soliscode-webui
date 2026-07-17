@@ -437,6 +437,48 @@
           { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["act"] }
         ]
       }
+    },
+    {
+      "name": "command bind must be an object — server rejects, client drops the action",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [{ "id": "qty", "type": "int64" }]
+          }
+        ],
+        "actions": [{ "name": "bad", "target": { "command": "cmd.x", "bind": [] } }]
+      },
+      "server": { "valid": false, "errorsContain": ["bind must be an object"] },
+      "client": { "actionIds": [] }
+    },
+    {
+      "name": "command bind value must be an action-expression string — server rejects, client drops",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [{ "id": "qty", "type": "int64" }]
+          }
+        ],
+        "actions": [{ "name": "bad", "target": { "command": "cmd.x", "bind": { "qty": 42 } } }]
+      },
+      "server": { "valid": false, "errorsContain": ["must be an action-expression string"] },
+      "client": { "actionIds": [] }
     }
   ]
 }

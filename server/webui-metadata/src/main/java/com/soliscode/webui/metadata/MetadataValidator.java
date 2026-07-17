@@ -588,25 +588,41 @@ public final class MetadataValidator {
                     }
                 }
                 case "command" -> {
-                    // A bad command ref is a publish-time error; each `bind` key must be a real param of the
-                    // target command (ADR-0019 B5b) — a typo binds a value the form would silently ignore.
+                    // A bad command ref is a publish-time error; a present `bind` must be an object whose
+                    // every value is an action-expression string (a non-object / non-string value fails the
+                    // interpreter's commandTarget, dropping the whole action — so it must not publish), and
+                    // each key must be a real param of the target command (ADR-0019 B5b): a typo binds a
+                    // value the form would silently ignore.
                     if (!commandIds.contains(ref)) {
                         err(base + "/command", "unknown command: " + ref);
-                    } else {
-                        final JsonNode bind = target.path("bind");
-                        if (bind.isObject()) {
-                            final Set<String> params = commandParams.getOrDefault(ref, Set.of());
-                            bind.fieldNames().forEachRemaining(param -> {
-                                if (!params.contains(param)) {
-                                    err(base + "/bind/" + param,
-                                            "bind param '" + param + "' is not a param of command " + ref);
-                                }
-                            });
-                        }
+                    } else if (target.has("bind")) {
+                        validateCommandBind(target.path("bind"), base + "/bind", ref);
                     }
                 }
                 default -> { /* intent: Phase B — a non-empty name is enough (no reference registry yet) */ }
             }
+        }
+
+        /**
+         * Validate a command target's `bind` (ADR-0019 B5b): it must be an object, each key a real param of
+         * the target command, and each value an action-expression string. Shape/type mismatches match what
+         * the client's {@code commandTarget} drops, so publish-time accept tracks client render. The bind
+         * expression itself is not parse-checked yet (deferred B5b-2).
+         */
+        private void validateCommandBind(final JsonNode bind, final String base, final String command) {
+            if (!bind.isObject()) {
+                err(base, "bind must be an object mapping a command param to an action-expression string");
+                return;
+            }
+            final Set<String> params = commandParams.getOrDefault(command, Set.of());
+            bind.fields().forEachRemaining(entry -> {
+                final String param = entry.getKey();
+                if (!params.contains(param)) {
+                    err(base + "/" + param, "bind param '" + param + "' is not a param of command " + command);
+                } else if (!entry.getValue().isTextual()) {
+                    err(base + "/" + param, "bind param '" + param + "' must be an action-expression string");
+                }
+            });
         }
 
         /**
