@@ -1059,7 +1059,7 @@ export function AppShell({
 
   // Metadata-declared global actions (not lowered from a menu); rendered as the menu bar's trailing group.
   const globalActions = useMemo<ActionModel[]>(
-    () => model.actions.all().filter((a) => !a.id.startsWith('legacy-menu:')),
+    () => model.actions.atScope({ kind: 'global' }),
     [model]
   );
 

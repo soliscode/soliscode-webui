@@ -191,7 +191,10 @@ describe('interpret', () => {
         },
         { name: 'app-settings', label: 'Settings', target: { builtin: 'settings' } },
       ]);
-      expect(model2.actions.all().map((a) => a.id)).toEqual(['open-blotter', 'app-settings']);
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual([
+        'open-blotter',
+        'app-settings',
+      ]);
       const blotter = model2.actions.get('open-blotter');
       expect(blotter).toEqual({
         id: 'open-blotter',
@@ -219,17 +222,49 @@ describe('interpret', () => {
         { name: 'go', target: { intent: 'navigate' } },
         { name: 'keep', target: { openPanel: 'p' } },
       ]);
-      expect(model2.actions.all().map((a) => a.id)).toEqual(['keep']);
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['keep']);
     });
 
-    it('drops an action carrying a Phase B guard/binding (enabledWhen/visibleWhen/selection)', () => {
+    it('keeps actions with guards/selection, compiling enabledWhen/visibleWhen (Phase B)', () => {
       const model2 = withActions([
-        { name: 'guarded', target: { openPanel: 'p' }, enabledWhen: 'sel.size > 0' },
+        { name: 'guarded', target: { openPanel: 'p' }, enabledWhen: 'selection.count > 0' },
         { name: 'hidden', target: { openPanel: 'p' }, visibleWhen: 'false' },
-        { name: 'bound', target: { openPanel: 'p' }, selection: { min: 1 } },
+        {
+          name: 'bound',
+          target: { openPanel: 'p' },
+          selection: { mode: 'single', min: 1, max: 1 },
+        },
         { name: 'plain', target: { openPanel: 'p' } },
       ]);
-      expect(model2.actions.all().map((a) => a.id)).toEqual(['plain']);
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual([
+        'guarded',
+        'hidden',
+        'bound',
+        'plain',
+      ]);
+      // The guards compile to evaluators; `bound` carries its parsed selection spec.
+      expect(model2.actions.get('guarded')?.enabledWhen?.bool({ selection: { count: 2 } })).toBe(
+        true
+      );
+      expect(model2.actions.get('hidden')?.visibleWhen?.bool({})).toBe(false);
+      expect(model2.actions.get('bound')?.selection).toEqual({ mode: 'single', min: 1, max: 1 });
+    });
+
+    it('drops an action whose guard will not parse (fail-closed, so it never renders always-enabled)', () => {
+      const model2 = withActions([
+        { name: 'broken', target: { openPanel: 'p' }, enabledWhen: '1 +' },
+        { name: 'ok', target: { openPanel: 'p' }, visibleWhen: 'selection.count > 0' },
+      ]);
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['ok']);
+    });
+
+    it('drops an action with a non-string guard (never renders unguarded)', () => {
+      const model2 = withActions([
+        { name: 'bad', target: { openPanel: 'p' }, enabledWhen: 42 },
+        { name: 'obj', target: { openPanel: 'p' }, visibleWhen: {} },
+        { name: 'ok', target: { openPanel: 'p' } },
+      ]);
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['ok']);
     });
 
     it('drops a duplicate action name (first-wins; the client drop is defensive vs the server validator)', () => {
@@ -237,7 +272,7 @@ describe('interpret', () => {
         { name: 'dup', label: 'First', target: { openPanel: 'p1' } },
         { name: 'dup', label: 'Second', target: { openPanel: 'p2' } },
       ]);
-      expect(model2.actions.all()).toHaveLength(1);
+      expect(model2.actions.atScope({ kind: 'global' })).toHaveLength(1);
       expect(model2.actions.get('dup')?.label).toBe('First');
     });
 
@@ -247,7 +282,7 @@ describe('interpret', () => {
         { name: 'plain', target: { openPanel: 'p' } },
       ]);
       // `mixed` declares openPanel AND command → ambiguous, dropped (never silently resolves openPanel).
-      expect(model2.actions.all().map((a) => a.id)).toEqual(['plain']);
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['plain']);
     });
 
     it('drops a builtin target the framework does not support (no dead no-op button)', () => {
@@ -255,7 +290,7 @@ describe('interpret', () => {
         { name: 'bad', target: { builtin: 'frobnicate' } },
         { name: 'good', target: { builtin: 'notifications' } },
       ]);
-      expect(model2.actions.all().map((a) => a.id)).toEqual(['good']);
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['good']);
     });
 
     it('drops a metadata action that squats the reserved legacy-menu: namespace', () => {
@@ -441,6 +476,103 @@ describe('interpret', () => {
     });
     expect(command?.params[1]).toMatchObject({ id: 'qty', type: 'int64', minimum: 1 });
     expect(command?.params[2]?.values).toEqual(['BUY', 'SELL']);
+  });
+});
+
+describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
+  const model = interpret(
+    JSON.stringify({
+      app: { id: 'a' },
+      actions: [{ name: 'g', target: { openPanel: 'panel.x' } }],
+      panels: [
+        {
+          id: 'panel.x',
+          title: 'X',
+          actions: [{ name: 'p', target: { builtin: 'settings' } }],
+          layout: {
+            direction: 'row',
+            children: [
+              {
+                view: {
+                  id: 'grid',
+                  type: 'table',
+                  table: 't',
+                  actions: [{ name: 'v', target: { builtin: 'settings' } }],
+                  config: {
+                    rowActions: [
+                      {
+                        name: 'r',
+                        target: { openPanel: 'panel.x' },
+                        selection: { mode: 'multi', min: 1 },
+                      },
+                    ],
+                  },
+                },
+              },
+            ],
+          },
+        },
+      ],
+    })
+  );
+
+  it('registers panel/view/row actions at their scopes, keyed by panelId(/viewId)', () => {
+    expect(model.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['g']);
+    expect(model.actions.atScope({ kind: 'panel', panelId: 'panel.x' }).map((a) => a.id)).toEqual([
+      'p',
+    ]);
+    expect(
+      model.actions.atScope({ kind: 'view', panelId: 'panel.x', viewId: 'grid' }).map((a) => a.id)
+    ).toEqual(['v']);
+    expect(
+      model.actions.atScope({ kind: 'row', panelId: 'panel.x', viewId: 'grid' }).map((a) => a.id)
+    ).toEqual(['r']);
+  });
+
+  it('resolve() unions the inheritance chain nearest-first (row ▷ view ▷ panel ▷ global)', () => {
+    const rowChain = model.actions
+      .resolve({ kind: 'row', panelId: 'panel.x', viewId: 'grid' })
+      .map((a) => a.id);
+    expect(rowChain).toEqual(['r', 'v', 'p', 'g']);
+    // A panel surface sees only panel + global.
+    expect(model.actions.resolve({ kind: 'panel', panelId: 'panel.x' }).map((a) => a.id)).toEqual([
+      'p',
+      'g',
+    ]);
+    // The row action carries its parsed selection requirement.
+    expect(model.actions.get('r')).toBeUndefined(); // scoped (non-global) actions aren't in get()
+  });
+
+  it('nearest-scope wins on a duplicate name across the chain', () => {
+    const scoped = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        actions: [{ name: 'act', label: 'Global', target: { builtin: 'settings' } }],
+        panels: [
+          {
+            id: 'panel.x',
+            title: 'X',
+            actions: [{ name: 'act', label: 'Panel', target: { builtin: 'settings' } }],
+            view: { type: 'custom' },
+          },
+        ],
+      })
+    );
+    const resolved = scoped.actions.resolve({ kind: 'panel', panelId: 'panel.x' });
+    expect(resolved.map((a) => a.label)).toEqual(['Panel']); // panel wins; the global `act` is shadowed
+  });
+
+  it('keeps menu-lowered actions out of every panel/view/row surface (menu-only)', () => {
+    const withMenu = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        panels: [{ id: 'panel.x', title: 'X', view: { type: 'custom' } }],
+        menus: [{ id: 'm', title: 'M', items: [{ type: 'open-panel', panel: 'panel.x' }] }],
+      })
+    );
+    // The lowered action resolves via get() (menu bar) but never appears in a panel surface.
+    expect(withMenu.actions.get('legacy-menu:m:0')).toBeDefined();
+    expect(withMenu.actions.resolve({ kind: 'panel', panelId: 'panel.x' })).toEqual([]);
   });
 });
 

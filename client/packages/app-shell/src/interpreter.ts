@@ -22,6 +22,7 @@ import type {
   TableColumnConfig,
   TableViewConfig,
 } from '@soliscode/components';
+import { compile, type CompiledExpr } from '@soliscode/expr';
 import type { Scope, SettingDeclaration, SettingType } from '@soliscode/settings';
 import type { ThemeDefinition } from '@soliscode/theme';
 
@@ -143,18 +144,26 @@ export interface PanelModel {
 }
 
 /**
- * Where an {@link ActionModel} points (ADR-0019, Phase A). `command` and `intent` targets are Phase B —
- * an action declaring one is dropped at interpret time (fail-closed), so Phase A stays lossless against
- * today's capabilities (`open-panel`, resolved `builtin`).
+ * Where an {@link ActionModel} points (ADR-0019). `openPanel`/`builtin` dispatch in Phase A; `command`
+ * and `intent` targets are Phase B (B5) — an action declaring one is dropped at interpret time
+ * (fail-closed), so a partial target never renders as if complete.
  */
 export type ActionTarget =
   | { kind: 'builtin'; action: string }
   | { kind: 'openPanel'; panel: string };
 
+/** A view/row action's selection requirement (ADR-0019, Phase B): how many rows must be selected. */
+export interface SelectionSpec {
+  mode: 'single' | 'multi';
+  min?: number;
+  max?: number;
+}
+
 /**
- * A scoped affordance (ADR-0019): metadata `actions[]`, plus the actions the framework lowers each
- * actionable `menus[]` item into. Carries a total presentation (`label` + optional `icon`/`description`)
- * so any surface renders it through the `LabeledAction` primitive.
+ * A scoped affordance (ADR-0019): a top-level/panel/view/row `actions[]` entry, or an action the
+ * framework lowers a `menus[]` item into. Carries a total presentation (`label` + optional
+ * `icon`/`description`) so any surface renders it through the `LabeledAction` primitive. Phase B adds
+ * the compiled `enabledWhen`/`visibleWhen` guards (a parse error drops the action) + presentation hints.
  */
 export interface ActionModel {
   id: string;
@@ -162,32 +171,120 @@ export interface ActionModel {
   icon?: IconRef;
   description?: string;
   target: ActionTarget;
+  /** Compiled guard (`@soliscode/expr`): the affordance is enabled only when it evaluates truthy. */
+  enabledWhen?: CompiledExpr;
+  /** Compiled guard: the affordance is shown only when it evaluates truthy. */
+  visibleWhen?: CompiledExpr;
+  /** View/row scope selection requirement. */
+  selection?: SelectionSpec;
+  /** Where a surface places the affordance (menu | toolbar | context | row-inline | overflow). */
+  placement?: string;
+  /** A hierarchical menu path (e.g. `Market/Blotter`) for menu placement. */
+  menuLocation?: string;
+  /** Promote to a visible button vs the overflow menu. */
+  primary?: boolean;
 }
 
 /**
- * The global-scope action catalog (ADR-0019, Phase A). Built per-model by the interpreter from metadata
- * `actions[]` and lowered menu items; consumed by the chrome. Registration is **first-wins** — a duplicate
- * id is dropped (the server validator rejects duplicate metadata ids; the client drops defensively).
+ * Where an action is declared (ADR-0019). `global`/`panel`/`view`/`row` form the surface inheritance
+ * chain (row ▷ view ▷ panel ▷ global); `menu` is the internal bucket for `menus[]`-lowered actions,
+ * which are **menu-only** and never inherited into a panel/view/row surface.
+ */
+export type ActionScope =
+  | { kind: 'global' }
+  | { kind: 'menu' }
+  | { kind: 'panel'; panelId: string }
+  | { kind: 'view'; panelId: string; viewId: string }
+  | { kind: 'row'; panelId: string; viewId: string };
+
+function scopeKey(scope: ActionScope): string {
+  switch (scope.kind) {
+    case 'global':
+    case 'menu':
+      return scope.kind;
+    case 'panel':
+      return `panel:${scope.panelId}`;
+    case 'view':
+      return `view:${scope.panelId}/${scope.viewId}`;
+    case 'row':
+      return `row:${scope.panelId}/${scope.viewId}`;
+  }
+}
+
+/** The scopes a surface at `scope` inherits, nearest first (row ▷ view ▷ panel ▷ global); menu inherits nothing. */
+function inheritanceChain(scope: ActionScope): ActionScope[] {
+  switch (scope.kind) {
+    case 'global':
+      return [{ kind: 'global' }];
+    case 'menu':
+      return [];
+    case 'panel':
+      return [scope, { kind: 'global' }];
+    case 'view':
+      return [scope, { kind: 'panel', panelId: scope.panelId }, { kind: 'global' }];
+    case 'row':
+      return [
+        scope,
+        { kind: 'view', panelId: scope.panelId, viewId: scope.viewId },
+        { kind: 'panel', panelId: scope.panelId },
+        { kind: 'global' },
+      ];
+  }
+}
+
+/**
+ * The scoped action catalog (ADR-0019). Built per-model by the interpreter from the top-level/panel/view/
+ * row `actions[]` and the lowered `menus[]` items. Registration is **first-wins per scope** (a duplicate
+ * id within a scope is dropped — the server validator rejects it; the client drops defensively). A surface
+ * reads {@link resolve} — the inherited union up its scope chain, nearest-scope-winning on a duplicate id.
  */
 export class ActionRegistry {
+  private readonly byScope = new Map<string, ActionModel[]>();
+  // `menu`- and `global`-scope ids share no namespace (`legacy-menu:` is reserved), so a flat id lookup
+  // is unambiguous — it backs the menu bar's `get(actionId)` resolution.
   private readonly byId = new Map<string, ActionModel>();
 
-  /** Register an action; returns false (and keeps the incumbent) if the id is already taken. */
-  register(action: ActionModel): boolean {
-    if (this.byId.has(action.id)) {
+  /** Register `action` at `scope`; returns false (keeping the incumbent) if that id is already at that scope. */
+  register(scope: ActionScope, action: ActionModel): boolean {
+    const key = scopeKey(scope);
+    const list = this.byScope.get(key) ?? [];
+    if (list.some((a) => a.id === action.id)) {
       return false;
     }
-    this.byId.set(action.id, action);
+    list.push(action);
+    this.byScope.set(key, list);
+    if (scope.kind === 'menu' || scope.kind === 'global') {
+      this.byId.set(action.id, action);
+    }
     return true;
   }
 
+  /** Resolve a menu-lowered or top-level global action by id (used to render a menu item). */
   get(id: string): ActionModel | undefined {
     return this.byId.get(id);
   }
 
-  /** Every registered action, in registration (document) order. */
-  all(): ActionModel[] {
-    return [...this.byId.values()];
+  /** Actions declared exactly at `scope`, in document order. */
+  atScope(scope: ActionScope): ActionModel[] {
+    return this.byScope.get(scopeKey(scope)) ?? [];
+  }
+
+  /**
+   * The actions a surface at `scope` shows: the inherited union up its scope chain, nearest-scope
+   * winning on a duplicate id. Excludes menu-lowered actions (they render only in the menu bar).
+   */
+  resolve(scope: ActionScope): ActionModel[] {
+    const seen = new Set<string>();
+    const out: ActionModel[] = [];
+    for (const s of inheritanceChain(scope)) {
+      for (const action of this.atScope(s)) {
+        if (!seen.has(action.id)) {
+          seen.add(action.id);
+          out.push(action);
+        }
+      }
+    }
+    return out;
   }
 }
 
@@ -398,6 +495,9 @@ export function interpret(json: string): AppModel {
     });
   }
 
+  // The scoped action registry is populated as panels are interpreted (panel/view/row `actions[]`), then
+  // completed with the top-level global actions + the lowered menu items (buildActions, below).
+  const actions = new ActionRegistry();
   const panels = new Map<string, PanelModel>();
   for (const raw of arr(root['panels'])) {
     const p = obj(raw);
@@ -405,7 +505,7 @@ export function interpret(json: string): AppModel {
     if (!id) {
       continue;
     }
-    panels.set(id, interpretPanel(id, p));
+    panels.set(id, interpretPanel(id, p, actions));
   }
 
   const commands = new Map<string, CommandDefinition>();
@@ -453,7 +553,7 @@ export function interpret(json: string): AppModel {
     ...chromeLabelStyleSettings(root),
   ];
 
-  const { menus, actions } = buildActions(root, panels);
+  const menus = buildActions(root, panels, actions);
 
   const themes = interpretThemes(root);
   const dt = obj(root['defaultThemes']);
@@ -537,20 +637,55 @@ function actionTarget(value: unknown): ActionTarget | null {
   return null; // command | intent → Phase B
 }
 
-/** Interpret one metadata `actions[]` entry (doc 07) into an ActionModel; null if unnamed, reserved, or a Phase B target. */
+/**
+ * Compile an optional action guard (`@soliscode/expr`). An absent/empty guard is undefined; a
+ * present-but-non-string value (e.g. `enabledWhen: 42`) or a source that won't parse **throws**, so
+ * `interpretAction` drops the whole action (fail-closed — a malformed guard never renders unguarded).
+ */
+function guard(value: unknown): CompiledExpr | undefined {
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== 'string') {
+    throw new TypeError('action guard must be a string');
+  }
+  const src = value.trim();
+  return src === '' ? undefined : compile(src);
+}
+
+/** Interpret a view/row `selection` requirement; undefined when absent. */
+function selectionSpec(value: unknown): SelectionSpec | undefined {
+  if (typeof value !== 'object' || value === null) {
+    return undefined;
+  }
+  const s = obj(value);
+  const mode = s['mode'] === 'single' ? 'single' : 'multi';
+  const min = num(s['min']);
+  const max = num(s['max']);
+  return { mode, ...(min !== undefined ? { min } : {}), ...(max !== undefined ? { max } : {}) };
+}
+
+/**
+ * Interpret one `actions[]` entry (doc 07) into an ActionModel; null if unnamed, reserved-namespace, a
+ * Phase B target (`command`/`intent`), or a guard that fails to parse (fail-closed — a malformed
+ * `enabledWhen`/`visibleWhen` drops the whole action rather than rendering it always-enabled).
+ */
 function interpretAction(raw: Json): ActionModel | null {
   const id = str(raw['name']);
   if (id === '' || id.startsWith(LEGACY_MENU_PREFIX)) {
     return null; // unnamed, or squatting the reserved lowered-menu namespace → dropped
   }
-  // Phase B gates (fail-closed): an action carrying a CEL guard or a selection binding is dropped by a
-  // Phase-A client (the server still accepts it) so partial semantics never render as if complete.
-  if ('enabledWhen' in raw || 'visibleWhen' in raw || 'selection' in raw) {
-    return null;
-  }
   const target = actionTarget(raw['target']);
   if (target === null) {
     return null;
+  }
+  let enabledWhen: CompiledExpr | undefined;
+  let visibleWhen: CompiledExpr | undefined;
+  try {
+    enabledWhen = guard(raw['enabledWhen']);
+    visibleWhen = guard(raw['visibleWhen']);
+  } catch {
+    return null; // a guard that won't parse → drop the action (fail-closed)
   }
   return {
     id,
@@ -558,37 +693,40 @@ function interpretAction(raw: Json): ActionModel | null {
     icon: iconRef(raw['icon']),
     description: str(raw['description']) || undefined,
     target,
+    ...(enabledWhen ? { enabledWhen } : {}),
+    ...(visibleWhen ? { visibleWhen } : {}),
+    ...(selectionSpec(raw['selection']) ? { selection: selectionSpec(raw['selection']) } : {}),
+    ...(str(raw['placement']) ? { placement: str(raw['placement']) } : {}),
+    ...(str(raw['menuLocation']) ? { menuLocation: str(raw['menuLocation']) } : {}),
+    ...(raw['primary'] === true ? { primary: true } : {}),
   };
 }
 
 /**
- * Build the global {@link ActionRegistry} and the menu models (ADR-0019 Phase A). Metadata `actions[]`
- * register first (their `name` is the id; a name in the reserved `legacy-menu:` namespace is dropped by
- * `interpretAction`, so it can't squat a lowered menu action); then each **actionable** `menus[]` item
- * lowers into a generated `legacy-menu:<menuId>:<index>` action and references it only on a successful
- * registration. Separators / unknown item types survive as no-action menu entries so menu layout + order
- * are preserved. Duplicate ids are dropped (first-wins; the server validator rejects duplicate metadata
- * names — the client drop is defensive).
+ * Complete the {@link ActionRegistry} with the top-level global `actions[]` (the panel/view/row scopes
+ * were already registered while interpreting the panels) and build the menu models (ADR-0019). Global
+ * actions register at `global` scope; then each **actionable** `menus[]` item lowers into a generated
+ * `legacy-menu:<menuId>:<index>` action at the internal `menu` scope (menu-bar only — never inherited
+ * into a panel/view/row surface) and references it only on a successful registration. Separators /
+ * unknown item types survive as no-action menu entries so menu layout + order are preserved. Duplicate
+ * ids are dropped (first-wins; the server validator rejects duplicate metadata names — the client drop
+ * is defensive).
  */
 function buildActions(
   root: Json,
-  panels: Map<string, PanelModel>
-): {
-  menus: MenuModel[];
-  actions: ActionRegistry;
-} {
-  const actions = new ActionRegistry();
-
+  panels: Map<string, PanelModel>,
+  actions: ActionRegistry
+): MenuModel[] {
   for (const raw of arr(root['actions']).map(obj)) {
     const action = interpretAction(raw);
-    if (action && !actions.register(action)) {
+    if (action && !actions.register({ kind: 'global' }, action)) {
       console.warn(
         `[actions] duplicate action name "${action.id}" — dropping the later declaration`
       );
     }
   }
 
-  const menus: MenuModel[] = arr(root['menus'])
+  return arr(root['menus'])
     .map(obj)
     .filter((m) => str(m['id']) !== '')
     .map((m) => {
@@ -602,21 +740,22 @@ function buildActions(
             return { type }; // separator / unknown → a menu-layout entry with no action
           }
           const id = `${LEGACY_MENU_PREFIX}${menuId}:${String(index)}`;
-          const registered = actions.register({
-            id,
-            label: str(item['label']) || menuItemLabel(target, panels),
-            icon: iconRef(item['icon']) ?? menuItemDefaultIcon(target),
-            description: str(item['description']) || undefined,
-            target,
-          });
+          const registered = actions.register(
+            { kind: 'menu' },
+            {
+              id,
+              label: str(item['label']) || menuItemLabel(target, panels),
+              icon: iconRef(item['icon']) ?? menuItemDefaultIcon(target),
+              description: str(item['description']) || undefined,
+              target,
+            }
+          );
           // Only reference the action if it actually registered — a collision (e.g. two menus sharing an
           // id) leaves the later item action-less rather than pointing it at the incumbent's action.
           return registered ? { type, actionId: id } : { type };
         });
       return { id: menuId, title: str(m['title'], menuId), items };
     });
-
-  return { menus, actions };
 }
 
 /**
@@ -707,15 +846,33 @@ function interpretParam(p: Json): FieldDeclaration {
  * shorthand for the common single-view case, a bare `view`. An empty/absent layout yields a single
  * empty view leaf (the shell renders an "unsupported" placeholder), keeping the model total.
  */
-function interpretPanel(id: string, p: Json): PanelModel {
+/** Register a scope's `actions[]` (or a table view's `rowActions[]`), dropping unrenderable entries. */
+function registerActions(actions: ActionRegistry, scope: ActionScope, raw: unknown[]): void {
+  for (const entry of raw.map(obj)) {
+    const action = interpretAction(entry);
+    if (action) {
+      actions.register(scope, action);
+    }
+  }
+}
+
+function interpretPanel(id: string, p: Json, actions: ActionRegistry): PanelModel {
+  registerActions(actions, { kind: 'panel', panelId: id }, arr(p['actions']));
   // One monotonic counter across the whole panel: defaulted view ids are unique and follow
   // document order (depth-first), so per-view workspace state keyed `${panelId}/${viewId}` never
   // collides between leaves of nested splits (doc 07). An explicit `id` is used as-is.
   let nextLeaf = 0;
-  const leaf = (v: Json): LayoutNode => ({
-    kind: 'view',
-    view: interpretView(str(v['id']) || `view${String(nextLeaf++)}`, v),
-  });
+  const leaf = (v: Json): LayoutNode => {
+    const viewId = str(v['id']) || `view${String(nextLeaf++)}`;
+    // A view's `actions[]` scope to that view; a table view's `config.rowActions[]` scope to its rows.
+    registerActions(actions, { kind: 'view', panelId: id, viewId }, arr(v['actions']));
+    registerActions(
+      actions,
+      { kind: 'row', panelId: id, viewId },
+      arr(obj(v['config'])['rowActions'])
+    );
+    return { kind: 'view', view: interpretView(viewId, v) };
+  };
   // Recursively parse a layout node: a split (has a `children` array) or a leaf view.
   const walk = (node: Json): LayoutNode => {
     if (!Array.isArray(node['children'])) {

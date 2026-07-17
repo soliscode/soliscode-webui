@@ -19,7 +19,12 @@ const bell: ActionModel = {
 function registry(...actions: ActionModel[]): ActionRegistry {
   const reg = new ActionRegistry();
   for (const action of actions) {
-    reg.register(action);
+    // Menu-lowered actions live at the internal `menu` scope; a global metadata action at `global`.
+    // `get(id)` resolves both (their id namespaces are disjoint).
+    reg.register(
+      action.id.startsWith('legacy-menu:') ? { kind: 'menu' } : { kind: 'global' },
+      action
+    );
   }
   return reg;
 }

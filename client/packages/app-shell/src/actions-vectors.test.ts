@@ -35,8 +35,6 @@ interface VectorFile {
   cases: ActionCase[];
 }
 
-const LEGACY_MENU_PREFIX = 'legacy-menu:';
-
 for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
   const doc = JSON.parse(readFileSync(join(VECTOR_DIR, file), 'utf8')) as VectorFile;
 
@@ -44,10 +42,11 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
     for (const c of doc.cases) {
       it(c.name, () => {
         const model = interpret(JSON.stringify(c.metadata));
-        const ids = model.actions.all().map((a) => a.id);
-        expect(ids.filter((id) => !id.startsWith(LEGACY_MENU_PREFIX))).toEqual(c.client.actionIds);
+        expect(model.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(
+          c.client.actionIds
+        );
         if (c.client.menuActionIds !== undefined) {
-          expect(ids.filter((id) => id.startsWith(LEGACY_MENU_PREFIX))).toEqual(
+          expect(model.actions.atScope({ kind: 'menu' }).map((a) => a.id)).toEqual(
             c.client.menuActionIds
           );
         }

@@ -1,0 +1,101 @@
+/**
+ * The action-scope context + evaluation (ADR-0019 Phase B). A surface builds the {@link ScopeContext}
+ * from its live runtime state (the app/panel/view ids, the current selection snapshot, and — at row
+ * scope — the row), and asks {@link evaluateAction} whether each scoped action is visible + enabled. The
+ * guards run through the `@soliscode/expr` evaluator, so a runtime error fails closed (hidden / disabled).
+ *
+ * B2 defines the context shape + evaluation; wiring live selection/row snapshots into the panel/view/row
+ * surfaces is B3/B4.
+ */
+import type { ExprContext } from '@soliscode/expr';
+
+import type { ActionModel, SelectionSpec } from './interpreter.js';
+
+/** A view's current selection, as read by `selection.count` / `selection.keys` / `selection.rows` guards. */
+export interface SelectionSnapshot {
+  count: number;
+  keys: string[];
+  rows: Record<string, unknown>[];
+}
+
+export interface ScopeContextInput {
+  appId: string;
+  panelId?: string;
+  viewId?: string;
+  selection?: SelectionSnapshot;
+  /** Row-scope only: the row's column values + its primary key. */
+  row?: { columns: Record<string, unknown>; key: string };
+}
+
+/**
+ * Build the expression context a guard evaluates against. `row.<col>` reads the row's columns; `row.key`
+ * is **reserved** and always resolves to the row's primary key. A column literally named `key` is
+ * therefore shadowed in the context — the server validator rejects a `key` column in a row-action view
+ * (B5b), keeping `row.key` unambiguous.
+ */
+export function buildScopeContext(input: ScopeContextInput): ExprContext {
+  const ctx: ExprContext = { app: { id: input.appId } };
+  if (input.panelId !== undefined) {
+    ctx['panel'] = { id: input.panelId };
+  }
+  if (input.viewId !== undefined) {
+    ctx['view'] = { id: input.viewId };
+  }
+  if (input.selection !== undefined) {
+    ctx['selection'] = input.selection;
+  }
+  if (input.row !== undefined) {
+    ctx['row'] = { ...input.row.columns, key: input.row.key };
+  }
+  return ctx;
+}
+
+/** Whether a selection of `count` rows satisfies an action's `selection` requirement (undefined ⇒ always). */
+export function selectionAllows(spec: SelectionSpec | undefined, count: number): boolean {
+  if (spec === undefined) {
+    return true;
+  }
+  if (count < 1) {
+    return false; // any selection requirement needs at least one row
+  }
+  if (spec.mode === 'single' && count !== 1) {
+    return false;
+  }
+  if (spec.min !== undefined && count < spec.min) {
+    return false;
+  }
+  if (spec.max !== undefined && count > spec.max) {
+    return false;
+  }
+  return true;
+}
+
+/** The selection count in a context (`selection.count`), or undefined when there's no selection snapshot. */
+function selectionCountOf(ctx: ExprContext): number | undefined {
+  const selection = ctx['selection'];
+  if (typeof selection === 'object' && selection !== null && !Array.isArray(selection)) {
+    const count = (selection as Record<string, unknown>)['count'];
+    return typeof count === 'number' ? count : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Resolve an action's visibility + enablement against a context: `visibleWhen`/`enabledWhen` guards (a
+ * missing guard defaults true; a runtime error fails closed to false). When the action declares a
+ * `selection` requirement it is factored into enablement using `ctx.selection.count`; if the action needs
+ * a selection but the context carries none, the action is disabled (fail-closed).
+ */
+export function evaluateAction(
+  action: ActionModel,
+  ctx: ExprContext
+): { visible: boolean; enabled: boolean } {
+  const visible = action.visibleWhen ? action.visibleWhen.bool(ctx) : true;
+  const guardEnabled = action.enabledWhen ? action.enabledWhen.bool(ctx) : true;
+  let selectionEnabled = true;
+  if (action.selection !== undefined) {
+    const count = selectionCountOf(ctx);
+    selectionEnabled = count !== undefined && selectionAllows(action.selection, count);
+  }
+  return { visible, enabled: guardEnabled && selectionEnabled };
+}
