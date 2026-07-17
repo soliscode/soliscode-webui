@@ -23,6 +23,7 @@
   "dependencies": {
     "@soliscode/components": "workspace:*",
     "@soliscode/connection": "workspace:*",
+    "@soliscode/expr": "workspace:*",
     "@soliscode/layout": "workspace:*",
     "@soliscode/settings": "workspace:*",
     "@soliscode/theme": "workspace:*"

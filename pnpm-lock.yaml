@@ -121,6 +121,9 @@ importers:
       '@soliscode/connection':
         specifier: workspace:*
         version: link:../connection
+      '@soliscode/expr':
+        specifier: workspace:*
+        version: link:../expr
       '@soliscode/layout':
         specifier: workspace:*
         version: link:../layout

@@ -50,7 +50,7 @@
       "client": { "actionIds": [] }
     },
     {
-      "name": "Phase-B guard (enabledWhen/selection): server accepts, Phase-A client drops",
+      "name": "guard + selection: server accepts, client keeps (compiles the guard) — Phase B",
       "metadata": {
         "metadataVersion": "1.0",
         "app": { "id": "a", "version": "1" },
@@ -59,14 +59,28 @@
           {
             "name": "guarded",
             "target": { "openPanel": "p" },
-            "enabledWhen": "sel.size > 0",
+            "enabledWhen": "selection.count > 0",
             "selection": { "min": 1 }
           },
           { "name": "plain", "target": { "openPanel": "p" } }
         ]
       },
       "server": { "valid": true },
-      "client": { "actionIds": ["plain"] }
+      "client": { "actionIds": ["guarded", "plain"] }
+    },
+    {
+      "name": "guard that will not parse: dropped by the client (fail-closed), accepted by the server",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
+        "actions": [
+          { "name": "broken", "target": { "openPanel": "p" }, "enabledWhen": "1 +" },
+          { "name": "ok", "target": { "openPanel": "p" }, "enabledWhen": "selection.count > 0" }
+        ]
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": ["ok"] }
     },
     {
       "name": "unknown panel ref: server rejects, client trusts (keeps the action)",
