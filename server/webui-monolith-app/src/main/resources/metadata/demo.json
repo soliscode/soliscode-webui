@@ -156,6 +156,22 @@
       "view": {
         "type": "table",
         "table": "prices",
+        "actions": [
+          {
+            "name": "prices-open-blotter",
+            "label": "Blotter",
+            "icon": "table",
+            "description": "Open the order blotter",
+            "target": { "openPanel": "panel.blotter" }
+          },
+          {
+            "name": "prices-detail",
+            "label": "Detail",
+            "description": "Enabled when exactly one row is selected",
+            "enabledWhen": "selection.count == 1",
+            "target": { "openPanel": "panel.watchlist" }
+          }
+        ],
         "config": {
           "columns": [
             {
