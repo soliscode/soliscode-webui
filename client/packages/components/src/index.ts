@@ -4,6 +4,7 @@ export {
   flashDirection,
   type GridColumn,
   type GridRowSource,
+  type GridSelectionSnapshot,
   type GridVisibility,
   type SolisGridOptions,
   type ViewportRange,

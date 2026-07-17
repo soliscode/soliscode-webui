@@ -45,6 +45,7 @@ import type { ThemeEngine } from '@soliscode/theme';
 
 import type { ViewModel } from './interpreter.js';
 import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
+import type { SelectionStore } from './selection-store.js';
 
 /**
  * Server-side services the editable table needs, supplied by the shell as accessors (not captured
@@ -119,7 +120,8 @@ export function mountTableView(
   host?: PanelHost,
   editing?: TableEditingServices,
   theme?: ThemeEngine,
-  visibility?: GridVisibility
+  visibility?: GridVisibility,
+  selectionStore?: SelectionStore
 ): MountedView {
   if (!view.table) {
     container.textContent = `View "${view.id}" is a table view with no bound table.`;
@@ -535,6 +537,13 @@ export function mountTableView(
       onSelectionChange: host
         ? (rowKey, row) => {
             host.selection.report({ rowKey, row });
+          }
+        : undefined,
+      // Feed the per-view selection store (ADR-0019 Phase B action enablement) — fires only on a genuine
+      // selection-set change, so it stays off the data-plane hot path.
+      onSelectionSetChange: selectionStore
+        ? (snapshot) => {
+            selectionStore.set(snapshot);
           }
         : undefined,
       onViewport: (first, last) => {

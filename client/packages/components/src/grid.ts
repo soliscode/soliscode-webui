@@ -57,6 +57,16 @@ export interface GridVisibility {
   onChange(listener: (visible: boolean) => void): () => void;
 }
 
+/**
+ * The grid's current row selection (ADR-0019 Phase B). `keys` is every selected row key (loaded or not),
+ * so `keys.length` is the true selection count; `rows` are the resolved snapshots for the loaded + cached
+ * rows (a subset of `keys` when some selected rows have scrolled out of the loaded window).
+ */
+export interface GridSelectionSnapshot {
+  keys: string[];
+  rows: PanelRow[];
+}
+
 export interface SolisGridOptions {
   columns: GridColumn[];
   /**
@@ -114,6 +124,15 @@ export interface SolisGridOptions {
    * this — a reaction-applied selection must never re-broadcast (loop safety).
    */
   onSelectionChange?: (rowKey: string, row: PanelRow | undefined) => void;
+  /**
+   * Invoked when the selection **set** changes (added/removed/cleared), with the full current selection
+   * (ADR-0019 Phase B action enablement). Unlike {@link onSelectionChange} this fires for BOTH user and
+   * link-origin selections (it feeds local action-enablement state, not a re-broadcast), and only on a
+   * genuine set change — NOT on a data rebind — so it stays off the data-plane hot path. `rows` are a
+   * point-in-time snapshot taken at selection time (the freshest loaded values), resolved for the loaded
+   * + cached rows; `keys` is the complete selection, so `keys.length` is the true count.
+   */
+  onSelectionSetChange?: (snapshot: GridSelectionSnapshot) => void;
   /** Whether header clicks sort. Default true; false for a source with a fixed order (no indicators). */
   sortable?: boolean;
   /**
@@ -473,6 +492,9 @@ export class SolisGrid {
   private readonly onCellEdit?: (rowKey: string, columnId: string, value: string) => void;
   private readonly onRowActivate?: (key: string) => void;
   private readonly onSelectionChange?: (rowKey: string, row: PanelRow | undefined) => void;
+  private readonly onSelectionSetChange?: (snapshot: GridSelectionSnapshot) => void;
+  // Signature of the last emitted selection set, so a data rebind (same keys) doesn't re-emit.
+  private lastSelectionSig = '';
   private readonly sortable: boolean;
   private readonly hierarchical: boolean;
   private readonly onToggleExpand?: (rowKey: string, expand: boolean) => void;
@@ -600,6 +622,7 @@ export class SolisGrid {
     this.onCellEdit = options.onCellEdit;
     this.onRowActivate = options.onRowActivate;
     this.onSelectionChange = options.onSelectionChange;
+    this.onSelectionSetChange = options.onSelectionSetChange;
     this.sortable = options.sortable ?? true;
     this.hierarchical = options.hierarchical ?? false;
     this.onToggleExpand = options.onToggleExpand;
@@ -1467,6 +1490,29 @@ export class SolisGrid {
       entry.el.setAttribute('aria-selected', on ? 'true' : 'false');
     }
     this.reconcileSelectedRows();
+    this.emitSelectionSetIfChanged();
+  }
+
+  /**
+   * Emit the current selection set (ADR-0019 Phase B) — but only when the SET of keys actually changed,
+   * so a data rebind (which re-applies selection with the same keys) doesn't re-fire onto the React
+   * chrome. `rows` are resolved from the loaded rows + the snapshot cache at emit time.
+   */
+  private emitSelectionSetIfChanged(): void {
+    if (this.onSelectionSetChange === undefined) {
+      return;
+    }
+    const sig = [...this.selected].sort().join('\u0001');
+    if (sig === this.lastSelectionSig) {
+      return;
+    }
+    this.lastSelectionSig = sig;
+    const loaded = new Map(this.store.rows().map((r) => [r.key, r]));
+    const keys = [...this.selected];
+    const rows = keys
+      .map((key) => loaded.get(key) ?? this.selectedRows.get(key))
+      .filter((row): row is PanelRow => row !== undefined);
+    this.onSelectionSetChange({ keys, rows });
   }
 
   /**
