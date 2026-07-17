@@ -173,6 +173,22 @@
           }
         ],
         "config": {
+          "rowActions": [
+            {
+              "name": "row-open-blotter",
+              "label": "Open in Blotter",
+              "icon": "table",
+              "description": "Open the order blotter",
+              "target": { "openPanel": "panel.blotter" }
+            },
+            {
+              "name": "row-many",
+              "label": "Bulk action",
+              "description": "Enabled only when 2+ rows are selected",
+              "enabledWhen": "selection.count >= 2",
+              "target": { "openPanel": "panel.watchlist" }
+            }
+          ],
           "columns": [
             {
               "ref": "symbol",
