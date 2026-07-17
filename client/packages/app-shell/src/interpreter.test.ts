@@ -529,6 +529,18 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
     ).toEqual(['r']);
   });
 
+  it('resolveWithScope() tags each action with its declaring scope, nearest-first', () => {
+    const tagged = model.actions
+      .resolveWithScope({ kind: 'row', panelId: 'panel.x', viewId: 'grid' })
+      .map((e) => [e.action.id, e.scope]);
+    expect(tagged).toEqual([
+      ['r', 'row'],
+      ['v', 'view'],
+      ['p', 'panel'],
+      ['g', 'global'],
+    ]);
+  });
+
   it('resolve() unions the inheritance chain nearest-first (row ▷ view ▷ panel ▷ global)', () => {
     const rowChain = model.actions
       .resolve({ kind: 'row', panelId: 'panel.x', viewId: 'grid' })
@@ -974,11 +986,15 @@ describe('interpret — chrome label-style (M6.24 #65)', () => {
     expect(decl?.values).toEqual(['icon', 'text', 'both']);
   });
 
-  it('emits a chrome.menubar.labelStyle setting too (both topbar + menubar are user-customizable)', () => {
+  it('emits chrome.menubar + chrome.view-toolbar label-style settings (all framework containers)', () => {
     const model = interpret(
       JSON.stringify({
         app: { id: 'a' },
-        chrome: { topbar: { labelStyle: 'icon' }, menubar: { labelStyle: 'text' } },
+        chrome: {
+          topbar: { labelStyle: 'icon' },
+          menubar: { labelStyle: 'text' },
+          'view-toolbar': { labelStyle: 'both' },
+        },
       })
     );
     expect(model.settings.find((d) => d.id === 'chrome.menubar.labelStyle')).toMatchObject({
@@ -986,6 +1002,9 @@ describe('interpret — chrome label-style (M6.24 #65)', () => {
       default: 'text',
       scopes: ['global', 'app'],
     });
+    expect(model.settings.find((d) => d.id === 'chrome.view-toolbar.labelStyle')?.default).toBe(
+      'both'
+    );
   });
 
   it('falls back to the framework default (both) when chrome omits it or is invalid', () => {

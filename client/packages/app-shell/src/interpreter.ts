@@ -270,21 +270,28 @@ export class ActionRegistry {
   }
 
   /**
-   * The actions a surface at `scope` shows: the inherited union up its scope chain, nearest-scope
-   * winning on a duplicate id. Excludes menu-lowered actions (they render only in the menu bar).
+   * The actions a surface at `scope` shows, each TAGGED with the scope it was declared at — the inherited
+   * union up the chain, nearest-scope winning on a duplicate id. A surface uses the tag to place inherited
+   * vs own-scope actions (e.g. a toolbar shows its own view actions but only explicitly-placed inherited
+   * ones). Excludes menu-lowered actions (they render only in the menu bar).
    */
-  resolve(scope: ActionScope): ActionModel[] {
+  resolveWithScope(scope: ActionScope): { action: ActionModel; scope: ActionScope['kind'] }[] {
     const seen = new Set<string>();
-    const out: ActionModel[] = [];
+    const out: { action: ActionModel; scope: ActionScope['kind'] }[] = [];
     for (const s of inheritanceChain(scope)) {
       for (const action of this.atScope(s)) {
         if (!seen.has(action.id)) {
           seen.add(action.id);
-          out.push(action);
+          out.push({ action, scope: s.kind });
         }
       }
     }
     return out;
+  }
+
+  /** The inherited-union actions for a surface at `scope` (see {@link resolveWithScope}), tags dropped. */
+  resolve(scope: ActionScope): ActionModel[] {
+    return this.resolveWithScope(scope).map((entry) => entry.action);
   }
 }
 
@@ -427,6 +434,7 @@ const CHROME_SETTING_PREFIX = 'chrome.';
 const CHROME_CONTAINERS = [
   { id: 'topbar', title: 'Top bar' },
   { id: 'menubar', title: 'Menu bar' },
+  { id: 'view-toolbar', title: 'View toolbar' },
 ] as const;
 const LABEL_STYLES = ['icon', 'text', 'both'] as const;
 const FRAMEWORK_LABEL_STYLE = 'both';
