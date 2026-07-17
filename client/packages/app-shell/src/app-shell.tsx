@@ -15,10 +15,12 @@ import {
   type PanelVisibility,
 } from '@soliscode/layout';
 import {
+  CommandForm,
   createAntdToastNotifier,
   createAudioContextPlayer,
   createNotificationRuntime,
   LabeledAction,
+  type CommandDefinition,
   type LabelStyle,
   type NotificationRuntime,
   type SoundPlayer,
@@ -480,10 +482,11 @@ export function AppShell({
   // Per-view selection stores (ADR-0019 Phase B, B0): a table view's grid feeds its selection set here;
   // the action surfaces (B3) subscribe to a view's store to re-evaluate view/row action enablement.
   const selectionRegistryRef = useRef<ViewSelectionRegistry>(createViewSelectionRegistry());
-  // The action dispatcher behind a ref so the (early-defined) view-toolbar mounter can call it without a
-  // definition-order cycle, and each mounted toolbar's re-render fn so metadata updates repaint them (B3b).
-  const dispatchActionRef = useRef<(target: ActionTarget) => void>(() => undefined);
+  // Each mounted toolbar's re-render fn so metadata updates repaint them (B3b).
   const toolbarRerendersRef = useRef<Set<() => void>>(new Set());
+  // The action invoker (openPanel/builtin/command, ADR-0019 B5a) behind a ref so the (early-defined)
+  // view-toolbar mounter can call it without a definition-order cycle.
+  const invokeActionRef = useRef<(action: ActionModel, ctx: ExprContext) => void>(() => undefined);
   // Panels badged for reload and NOT yet reloaded — they're running on a definition older than the
   // current model, so a later additive/unchanged delta must not clear their badge (it would falsely
   // signal "up to date"). Cleared when the panel reloads (remounts on the current model) or closes.
@@ -840,8 +843,8 @@ export function AppShell({
             viewId={viewId}
             selectionStore={store}
             settingsService={settingsService}
-            dispatch={(target) => {
-              dispatchActionRef.current(target);
+            invoke={(action, ctx) => {
+              invokeActionRef.current(action, ctx);
             }}
           />
         );
@@ -868,6 +871,13 @@ export function AppShell({
     ctx: ExprContext;
     x: number;
     y: number;
+  } | null>(null);
+  // The open command modal (ADR-0019 B5a): a `command`-target action opens the command's form prefilled
+  // from its evaluated `bind`. One at a time; closed on submit-success / cancel / metadata update.
+  const [commandModal, setCommandModal] = useState<{
+    command: CommandDefinition;
+    initialValues: Record<string, unknown>;
+    tracker: CommandTracker;
   } | null>(null);
   const openRowMenu = useCallback(
     (
@@ -1209,6 +1219,9 @@ export function AppShell({
         openView(target.panel);
         return;
       }
+      if (target.kind === 'command') {
+        return; // command targets need the context + bind — dispatched through invokeAction, not here
+      }
       if (target.action === 'notifications') {
         openView(NOTIFICATIONS_PANEL_ID);
       } else if (target.action === 'settings') {
@@ -1216,6 +1229,45 @@ export function AppShell({
       }
     },
     [openView]
+  );
+
+  // Invoke a scoped action against a surface's context (ADR-0019 B5a). Re-checks enablement (never fires a
+  // disabled action), routes openPanel/builtin through the dispatcher, and — for a `command` target —
+  // evaluates each `bind` expression against the context to prefill the command's form modal. Bind fails
+  // closed: an eval error or an unresolved (undefined) value aborts, so a partially-prefilled form never opens.
+  const invokeAction = useCallback(
+    (action: ActionModel, ctx: ExprContext): void => {
+      if (!evaluateAction(action, ctx).enabled) {
+        return;
+      }
+      const target = action.target;
+      if (target.kind !== 'command') {
+        dispatchAction(target);
+        return;
+      }
+      const command = modelRef.current.commands.get(target.command);
+      const tracker = trackerRef.current;
+      if (!command || !tracker) {
+        return;
+      }
+      const initialValues: Record<string, unknown> = {};
+      if (target.bind) {
+        for (const [param, expr] of Object.entries(target.bind)) {
+          let value: unknown;
+          try {
+            value = expr.eval(ctx);
+          } catch {
+            return; // a bind expression that errors at runtime aborts the invocation
+          }
+          if (value === undefined) {
+            return; // an unresolved bind aborts rather than opening a half-prefilled form
+          }
+          initialValues[param] = value;
+        }
+      }
+      setCommandModal({ command, initialValues, tracker });
+    },
+    [dispatchAction]
   );
 
   // Metadata-declared global actions (not lowered from a menu); rendered as the menu bar's trailing group.
@@ -1228,8 +1280,8 @@ export function AppShell({
   // toolbar on a model change (METADATA_UPDATE) so its actions track the live definition (B3b). The
   // `modelRef.current = model` effect runs first (defined earlier), so a re-render reads the fresh model.
   useEffect(() => {
-    dispatchActionRef.current = dispatchAction;
-  }, [dispatchAction]);
+    invokeActionRef.current = invokeAction;
+  }, [invokeAction]);
   useEffect(() => {
     for (const rerender of toolbarRerendersRef.current) {
       rerender();
@@ -1320,9 +1372,11 @@ export function AppShell({
             // editing.getCommand, the form readopt — resolve against the new catalog.
             modelRef.current = next;
             setModel(next);
-            // Close any open row menu (ADR-0019 B4b): a breaking update may badge the panel + change its
-            // rows' actions, so a transient menu must never leave a stale row action clickable.
+            // Close any open row menu / command modal (ADR-0019 B4b/B5a): a breaking update may badge the
+            // panel + change its rows' actions / the command, so a transient surface must never leave a
+            // stale action clickable or a form bound to an out-of-date command.
             setRowMenu(null);
+            setCommandModal(null);
             orchestrateReadoption(prev, next);
           }
         })
@@ -1374,7 +1428,11 @@ export function AppShell({
             actions={model.actions}
             globalActions={globalActions}
             labelStyle={menubarLabelStyle}
-            dispatch={dispatchAction}
+            invoke={(action) => {
+              // The menu bar has only the app/global context (no selection/row) — a global command
+              // action binds from literals or fails closed.
+              invokeAction(action, buildScopeContext({ appId: model.app.id }));
+            }}
           />
           <ThemeSwitcher
             engine={engine}
@@ -1474,14 +1532,36 @@ export function AppShell({
           x={rowMenu.x}
           y={rowMenu.y}
           settingsService={settingsService}
-          onInvoke={(action) => {
-            dispatchAction(action.target);
+          onInvoke={(action, ctx) => {
+            invokeAction(action, ctx);
           }}
           onDismiss={() => {
             setRowMenu(null);
           }}
         />
       )}
+      {/* The command-target action modal (ADR-0019 B5a): the command's form, prefilled from its bind. */}
+      <Modal
+        open={commandModal !== null}
+        title={commandModal?.command.title ?? 'Command'}
+        footer={null}
+        destroyOnHidden
+        onCancel={() => {
+          setCommandModal(null);
+        }}
+      >
+        {commandModal !== null && (
+          <CommandForm
+            command={commandModal.command}
+            tracker={commandModal.tracker}
+            initialValues={commandModal.initialValues}
+            onSuccess="close"
+            onClose={() => {
+              setCommandModal(null);
+            }}
+          />
+        )}
+      </Modal>
     </ConfigProvider>
   );
 }

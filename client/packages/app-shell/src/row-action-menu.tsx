@@ -49,8 +49,8 @@ export interface RowActionMenuProps {
   x: number;
   y: number;
   settingsService: SettingsService;
-  /** Invoke the chosen action (the shell routes its target / — later — command + bind). */
-  onInvoke: (action: ActionModel) => void;
+  /** Invoke the chosen action against the menu's context (the shell routes openPanel/builtin/command). */
+  onInvoke: (action: ActionModel, ctx: ExprContext) => void;
   onDismiss: () => void;
 }
 
@@ -119,7 +119,7 @@ export function RowActionMenu({
           description: action.description,
           disabled: !enabled,
           onInvoke: () => {
-            onInvoke(action);
+            onInvoke(action, ctx);
             onDismiss();
           },
         }}

@@ -22,8 +22,8 @@ export interface MenuBarProps {
   globalActions: ActionModel[];
   /** The menu bar's effective label-style (`chrome.menubar.labelStyle`: user setting → app default → framework). */
   labelStyle: LabelStyle;
-  /** Routes an action's target to a shell effect (open a panel / a supported builtin); no-ops the rest. */
-  dispatch: (target: ActionTarget) => void;
+  /** Invoke an action against the app/global context (openPanel/builtin, or a command modal, ADR-0019 B5a). */
+  invoke: (action: ActionModel) => void;
 }
 
 const MENU_BAR_STYLE = {
@@ -50,16 +50,18 @@ const CHROME_BUTTON_STYLE = {
 
 /** The test/panel-linking hook a lowered menu item carries, mirroring its target (`data-panel`/`data-builtin`). */
 function itemData(target: ActionTarget): Record<string, string> {
-  return target.kind === 'openPanel'
-    ? { 'data-panel': target.panel }
-    : { 'data-builtin': target.action };
+  if (target.kind === 'openPanel') {
+    return { 'data-panel': target.panel };
+  }
+  // Menu items only ever lower to openPanel/builtin (never a command target).
+  return target.kind === 'builtin' ? { 'data-builtin': target.action } : {};
 }
 
-/** Render one action through the shared primitive, dispatching its target on invoke. */
+/** Render one action through the shared primitive, invoking it (against the app context) on click. */
 function renderAction(
   action: ActionModel,
   labelStyle: LabelStyle,
-  dispatch: (target: ActionTarget) => void
+  invoke: (action: ActionModel) => void
 ): ReactElement {
   return (
     <LabeledAction
@@ -73,7 +75,7 @@ function renderAction(
         icon: action.icon,
         description: action.description,
         onInvoke: () => {
-          dispatch(action.target);
+          invoke(action);
         },
       }}
     />
@@ -85,7 +87,7 @@ export function MenuBar({
   actions,
   globalActions,
   labelStyle,
-  dispatch,
+  invoke,
 }: MenuBarProps): ReactElement {
   return (
     <nav className="sc-menubar" aria-label="Application menu" style={MENU_BAR_STYLE}>
@@ -117,13 +119,13 @@ export function MenuBar({
               return null; // unknown item type — render nothing
             }
             const action = actions.get(item.actionId);
-            return action ? renderAction(action, labelStyle, dispatch) : null;
+            return action ? renderAction(action, labelStyle, invoke) : null;
           })}
         </div>
       ))}
       {globalActions.length > 0 && (
         <div className="sc-menu" data-menu="__actions__" style={{ display: 'flex', gap: '8px' }}>
-          {globalActions.map((action) => renderAction(action, labelStyle, dispatch))}
+          {globalActions.map((action) => renderAction(action, labelStyle, invoke))}
         </div>
       )}
     </nav>

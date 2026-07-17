@@ -30,7 +30,11 @@ const model = (over: Partial<ActionModel>): ActionModel => ({
 
 function renderMenu(
   actions: ScopedAction[],
-  opts: { ctx?: ExprContext; onInvoke?: (a: ActionModel) => void; onDismiss?: () => void } = {}
+  opts: {
+    ctx?: ExprContext;
+    onInvoke?: (a: ActionModel, ctx: ExprContext) => void;
+    onDismiss?: () => void;
+  } = {}
 ) {
   const onInvoke = opts.onInvoke ?? vi.fn();
   const onDismiss = opts.onDismiss ?? vi.fn();
@@ -107,7 +111,7 @@ describe('RowActionMenu — guards, invoke, dismiss', () => {
     const action = model({ id: 'go', label: 'Go', target: { kind: 'openPanel', panel: 'p' } });
     renderMenu([{ action, scope: 'row' }], { onInvoke, onDismiss });
     fireEvent.click(screen.getByRole('button', { name: 'Go' }));
-    expect(onInvoke).toHaveBeenCalledWith(action);
+    expect(onInvoke).toHaveBeenCalledWith(action, expect.any(Object)); // (action, ctx)
     expect(onDismiss).toHaveBeenCalledOnce();
   });
 

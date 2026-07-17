@@ -144,13 +144,14 @@ export interface PanelModel {
 }
 
 /**
- * Where an {@link ActionModel} points (ADR-0019). `openPanel`/`builtin` dispatch in Phase A; `command`
- * and `intent` targets are Phase B (B5) — an action declaring one is dropped at interpret time
- * (fail-closed), so a partial target never renders as if complete.
+ * Where an {@link ActionModel} points (ADR-0019). `openPanel`/`builtin` navigate/run a framework function;
+ * a `command` target opens the command's form prefilled from `bind` (B5a, `mode: "form"` only — `submit`
+ * is deferred and dropped). `intent` remains deferred (dropped at interpret time, fail-closed).
  */
 export type ActionTarget =
   | { kind: 'builtin'; action: string }
-  | { kind: 'openPanel'; panel: string };
+  | { kind: 'openPanel'; panel: string }
+  | { kind: 'command'; command: string; bind?: Record<string, CompiledExpr> };
 
 /** A view/row action's selection requirement (ADR-0019, Phase B): how many rows must be selected. */
 export interface SelectionSpec {
@@ -644,7 +645,46 @@ function actionTarget(value: unknown): ActionTarget | null {
     const action = str(t['builtin']);
     return action !== '' ? supportedBuiltinTarget(action) : null;
   }
-  return null; // command | intent → Phase B
+  if (key === 'command') {
+    return commandTarget(t);
+  }
+  return null; // intent → deferred
+}
+
+/**
+ * Interpret a `command` action target (ADR-0019 B5a): the command id, an optional `bind` map (each value
+ * is an **action-expression string** evaluated against the surface's context to prefill a command param —
+ * a literal is a quoted expression, e.g. `"'BUY'"`), and `mode` (`form` only; `submit` is deferred, so a
+ * non-`form` mode fails closed). Returns null (dropping the action) on any malformed part: empty command,
+ * non-`form` mode, a non-string bind source, or a bind expression that won't parse.
+ */
+function commandTarget(t: Json): ActionTarget | null {
+  const command = str(t['command']);
+  if (command === '') {
+    return null;
+  }
+  if ((str(t['mode']) || 'form') !== 'form') {
+    return null; // `submit`/other invocation modes are deferred (fail-closed)
+  }
+  const rawBind = t['bind'];
+  if (rawBind === undefined) {
+    return { kind: 'command', command };
+  }
+  if (typeof rawBind !== 'object' || rawBind === null || Array.isArray(rawBind)) {
+    return null;
+  }
+  const bind: Record<string, CompiledExpr> = {};
+  for (const [param, source] of Object.entries(rawBind)) {
+    if (typeof source !== 'string') {
+      return null; // a bind source must be an action-expression string
+    }
+    try {
+      bind[param] = compile(source);
+    } catch {
+      return null; // a bind expression that won't parse drops the whole action (fail-closed)
+    }
+  }
+  return { kind: 'command', command, bind };
 }
 
 /**
@@ -790,7 +830,10 @@ function menuItemLabel(target: ActionTarget, panels: Map<string, PanelModel>): s
   if (target.kind === 'openPanel') {
     return panels.get(target.panel)?.title ?? target.panel;
   }
-  return BUILTIN_ACTION_DEFAULTS[target.action]?.label ?? target.action;
+  // A lowered menu item is only ever openPanel/builtin (menuItemTarget), so this is the builtin case.
+  return target.kind === 'builtin'
+    ? (BUILTIN_ACTION_DEFAULTS[target.action]?.label ?? target.action)
+    : target.command;
 }
 
 /** Default icon for a lowered menu item lacking an explicit one: none for a panel, the builtin's glyph. */
