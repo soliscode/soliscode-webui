@@ -85,7 +85,13 @@ import { mountTableView, type TableEditingServices } from './table-view.js';
 import { createViewSelectionRegistry, type ViewSelectionRegistry } from './selection-store.js';
 import { ActionToolbar, type ScopedAction } from './action-toolbar.js';
 import { RowActionMenu, showsInRowMenu } from './row-action-menu.js';
-import { buildScopeContext, evaluateAction } from './action-context.js';
+import {
+  buildScopeContext,
+  evaluateAction,
+  selectionCount,
+  selectionRows,
+} from './action-context.js';
+import { invokeBulkPerRow } from './bulk-invoke.js';
 import { ThemeSwitcher } from './theme-switcher.js';
 import {
   createLinkCoordinator,
@@ -1246,8 +1252,25 @@ export function AppShell({
         return;
       }
       if (target.bulk === 'per-row') {
-        // B4a is plumbing only — the per-row fan-out is B4a-2. Fail closed rather than silently running
-        // the command single-target against one row's bind (the wrong semantics for a bulk action).
+        // Fan the command out over the current selection (B4a-2): one submission per selected row, with a
+        // preflight + capped concurrency + a partial-failure summary (see bulk-invoke.ts). The enablement
+        // check above (which includes the action's `selection` bounds) has already gated the row count.
+        const bulkCommand = modelRef.current.commands.get(target.command);
+        const bulkTracker = trackerRef.current;
+        if (!bulkCommand || !bulkTracker) {
+          return;
+        }
+        void invokeBulkPerRow(
+          bulkCommand,
+          target.bind,
+          ctx,
+          selectionRows(ctx),
+          selectionCount(ctx),
+          {
+            tracker: bulkTracker,
+            raise: (notification) => notificationRef.current?.center.raise(notification),
+          }
+        );
         return;
       }
       const command = modelRef.current.commands.get(target.command);

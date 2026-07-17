@@ -170,6 +170,17 @@
             "description": "Enabled when exactly one row is selected",
             "enabledWhen": "selection.count == 1",
             "target": { "openPanel": "panel.watchlist" }
+          },
+          {
+            "name": "bulk-order",
+            "label": "Order all",
+            "description": "Submit an order for each selected row (one command per row)",
+            "enabledWhen": "selection.count >= 1",
+            "target": {
+              "command": "cmd.order",
+              "bulk": "per-row",
+              "bind": { "symbol": "row.symbol", "qty": "1" }
+            }
           }
         ],
         "config": {

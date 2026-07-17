@@ -5,6 +5,8 @@ import {
   buildScopeContext,
   evaluateAction,
   selectionAllows,
+  selectionCount,
+  selectionRows,
   type SelectionSnapshot,
 } from './action-context.js';
 import type { ActionModel } from './interpreter.js';
@@ -109,3 +111,30 @@ describe('evaluateAction', () => {
 function snap(count: number): SelectionSnapshot {
   return { count, keys: [], rows: [] };
 }
+
+describe('selectionRows', () => {
+  it('returns the selection rows carried in the context', () => {
+    const rows = [{ symbol: 'AAA', key: 'AAA' }];
+    const ctx = buildScopeContext({ appId: 'a', selection: { count: 1, keys: ['AAA'], rows } });
+    expect(selectionRows(ctx)).toEqual(rows);
+  });
+
+  it('returns [] when the context carries no selection', () => {
+    expect(selectionRows(buildScopeContext({ appId: 'a' }))).toEqual([]);
+  });
+});
+
+describe('selectionCount', () => {
+  it('reports the selection count (which may exceed the resolved rows)', () => {
+    const ctx = buildScopeContext({
+      appId: 'a',
+      selection: { count: 3, keys: ['A', 'B', 'C'], rows: [{ symbol: 'A', key: 'A' }] },
+    });
+    expect(selectionCount(ctx)).toBe(3);
+    expect(selectionRows(ctx)).toHaveLength(1);
+  });
+
+  it('returns 0 when the context carries no selection', () => {
+    expect(selectionCount(buildScopeContext({ appId: 'a' }))).toBe(0);
+  });
+});

@@ -222,3 +222,52 @@ export function compileFields(declarations: ParamDeclaration[]): Map<string, Fie
   }
   return byId;
 }
+
+/** One rejected parameter: which field and why (mirrors a server `CommandFieldError`). */
+export interface ParamError {
+  field: string;
+  message: string;
+}
+
+/** The outcome of building a command's wire params from a values map. `params` holds the converted
+ *  values for the params that passed; `errors` lists any that failed. All-or-nothing callers (the bulk
+ *  fan-out) proceed only when `errors` is empty. */
+export interface BuildParamsResult {
+  params: Record<string, CommandValue>;
+  errors: ParamError[];
+}
+
+/**
+ * Build a command's wire params from a values map, validating then converting each declared param through
+ * its {@link compileField} contract — so a headless submission (e.g. the per-row bulk fan-out) can't drift
+ * from the {@link CommandForm} or the server. An absent optional param is omitted (never fabricated); an
+ * invalid or unconvertible value is collected in `errors` and left out of `params`.
+ */
+export function buildCommandParams(
+  declarations: ParamDeclaration[],
+  values: Record<string, unknown>
+): BuildParamsResult {
+  const params: Record<string, CommandValue> = {};
+  const errors: ParamError[] = [];
+  for (const declaration of declarations) {
+    const contract = compileField(declaration);
+    const value = values[declaration.id];
+    const error = contract.validate(value);
+    if (error !== undefined) {
+      errors.push({ field: declaration.id, message: error });
+      continue;
+    }
+    try {
+      const wire = contract.toWire(value);
+      if (wire !== undefined) {
+        params[declaration.id] = wire;
+      }
+    } catch (cause) {
+      errors.push({
+        field: declaration.id,
+        message: cause instanceof Error ? cause.message : 'invalid value',
+      });
+    }
+  }
+  return { params, errors };
+}
