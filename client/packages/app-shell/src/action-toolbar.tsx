@@ -6,11 +6,12 @@
  * decide what shows and what's enabled. The affordances render through the shared {@link LabeledAction}.
  */
 import { LabeledAction, type LabelStyle } from '@soliscode/components';
+import type { ExprContext } from '@soliscode/expr';
 import { useSetting, type SettingsService } from '@soliscode/settings';
 import { useCallback, useMemo, useSyncExternalStore, type ReactElement } from 'react';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
-import type { ActionModel, ActionScope, ActionTarget } from './interpreter.js';
+import type { ActionModel, ActionScope } from './interpreter.js';
 import type { SelectionStore } from './selection-store.js';
 
 /** A resolved action tagged with the scope it was declared at (from `ActionRegistry.resolveWithScope`). */
@@ -28,8 +29,8 @@ export interface ActionToolbarProps {
   /** The view's selection snapshot store — the toolbar re-renders + re-evaluates guards on a set change. */
   selectionStore: SelectionStore;
   settingsService: SettingsService;
-  /** Route an invoked action's target to a shell effect (openPanel/builtin). */
-  dispatch: (target: ActionTarget) => void;
+  /** Invoke an action against the toolbar's live context (the shell routes openPanel/builtin/command). */
+  invoke: (action: ActionModel, ctx: ExprContext) => void;
 }
 
 /** Placements that belong to some OTHER surface (a menu path, a row/context menu, the overflow). */
@@ -69,7 +70,7 @@ export function ActionToolbar({
   viewId,
   selectionStore,
   settingsService,
-  dispatch,
+  invoke,
 }: ActionToolbarProps): ReactElement | null {
   // Stable subscribe/snapshot wrappers (keyed on the store) so useSyncExternalStore doesn't re-subscribe
   // each render, and so the store methods aren't passed unbound.
@@ -102,7 +103,7 @@ export function ActionToolbar({
           description: action.description,
           disabled: !enabled,
           onInvoke: () => {
-            dispatch(action.target);
+            invoke(action, ctx);
           },
         }}
       />,

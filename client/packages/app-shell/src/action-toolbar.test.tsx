@@ -1,10 +1,10 @@
-import { compile } from '@soliscode/expr';
+import { compile, type ExprContext } from '@soliscode/expr';
 import { SettingsService } from '@soliscode/settings';
 import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ActionToolbar, type ScopedAction } from './action-toolbar.js';
-import type { ActionModel, ActionTarget } from './interpreter.js';
+import type { ActionModel } from './interpreter.js';
 import { createSelectionStore, type SelectionStore } from './selection-store.js';
 
 function settings(): SettingsService {
@@ -29,10 +29,10 @@ const model = (over: Partial<ActionModel>): ActionModel => ({
 
 function renderToolbar(
   actions: ScopedAction[],
-  opts: { store?: SelectionStore; dispatch?: (target: ActionTarget) => void } = {}
+  opts: { store?: SelectionStore; invoke?: (action: ActionModel, ctx: ExprContext) => void } = {}
 ) {
   const store = opts.store ?? createSelectionStore();
-  const dispatch = opts.dispatch ?? vi.fn();
+  const invoke = opts.invoke ?? vi.fn();
   render(
     <ActionToolbar
       actions={actions}
@@ -41,10 +41,10 @@ function renderToolbar(
       viewId="grid"
       selectionStore={store}
       settingsService={settings()}
-      dispatch={dispatch}
+      invoke={invoke}
     />
   );
-  return { store, dispatch };
+  return { store, invoke };
 }
 
 describe('ActionToolbar — placement filtering', () => {
@@ -81,7 +81,7 @@ describe('ActionToolbar — placement filtering', () => {
         viewId="grid"
         selectionStore={createSelectionStore()}
         settingsService={settings()}
-        dispatch={vi.fn()}
+        invoke={vi.fn()}
       />
     );
     expect(container.querySelector('.sc-view-toolbar')).toBeNull();
@@ -137,18 +137,12 @@ describe('ActionToolbar — guards + selection reactivity', () => {
     expect(screen.getByRole('button', { name: 'Single' })).toBeDisabled(); // count is 2
   });
 
-  it('dispatches the action target on click', () => {
-    const dispatch = vi.fn();
-    renderToolbar(
-      [
-        {
-          action: model({ id: 'go', label: 'Go', target: { kind: 'openPanel', panel: 'p' } }),
-          scope: 'view',
-        },
-      ],
-      { dispatch }
-    );
+  it('invokes the action with its context on click', () => {
+    const invoke = vi.fn();
+    const action = model({ id: 'go', label: 'Go', target: { kind: 'openPanel', panel: 'p' } });
+    renderToolbar([{ action, scope: 'view' }], { invoke });
     fireEvent.click(screen.getByRole('button', { name: 'Go' }));
-    expect(dispatch).toHaveBeenCalledWith({ kind: 'openPanel', panel: 'p' });
+    // The toolbar invokes the whole action + its built context (so the shell can route command/bind).
+    expect(invoke).toHaveBeenCalledWith(action, expect.objectContaining({ app: { id: 'app' } }));
   });
 });

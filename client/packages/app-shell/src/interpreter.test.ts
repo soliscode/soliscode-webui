@@ -216,13 +216,46 @@ describe('interpret', () => {
       expect(model2.actions.get('a1')?.icon).toEqual({ asset: 'icons/x.svg' });
     });
 
-    it('drops a command / intent target (Phase B) — fail-closed, so partial semantics never render', () => {
+    it('keeps a command target (B5a) but still drops an intent target (deferred)', () => {
       const model2 = withActions([
         { name: 'run-cmd', target: { command: 'cmd.order' } },
         { name: 'go', target: { intent: 'navigate' } },
         { name: 'keep', target: { openPanel: 'p' } },
       ]);
-      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['keep']);
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual([
+        'run-cmd',
+        'keep',
+      ]);
+      expect(model2.actions.get('run-cmd')?.target).toEqual({
+        kind: 'command',
+        command: 'cmd.order',
+      });
+    });
+
+    it('compiles a command bind (each value an action-expression) and defaults mode to form', () => {
+      const model2 = withActions([
+        {
+          name: 'amend',
+          target: { command: 'cmd.order', bind: { qty: 'row.qty', side: "'BUY'" } },
+        },
+      ]);
+      const target = model2.actions.get('amend')?.target;
+      expect(target?.kind).toBe('command');
+      if (target?.kind === 'command') {
+        expect(target.command).toBe('cmd.order');
+        expect(target.bind?.['qty']?.eval({ row: { qty: 5 } })).toBe(5);
+        expect(target.bind?.['side']?.eval({})).toBe('BUY'); // a literal is a quoted expression
+      }
+    });
+
+    it('drops a command action whose bind wont parse, a non-string bind, or a non-form mode (fail-closed)', () => {
+      const model2 = withActions([
+        { name: 'bad-bind', target: { command: 'cmd.x', bind: { qty: '1 +' } } },
+        { name: 'non-string-bind', target: { command: 'cmd.x', bind: { qty: 42 } } },
+        { name: 'submit-mode', target: { command: 'cmd.x', mode: 'submit' } },
+        { name: 'ok', target: { command: 'cmd.x' } },
+      ]);
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['ok']);
     });
 
     it('keeps actions with guards/selection, compiling enabledWhen/visibleWhen (Phase B)', () => {

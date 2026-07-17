@@ -16,7 +16,7 @@
       "client": { "actionIds": ["open-x", "app-settings"] }
     },
     {
-      "name": "command target: server accepts, Phase-A client drops",
+      "name": "command target: accepted by both — client keeps it (B5a), server accepts",
       "metadata": {
         "metadataVersion": "1.0",
         "app": { "id": "a", "version": "1" },
@@ -31,13 +31,36 @@
           }
         ],
         "actions": [
-          { "name": "run-x", "target": { "command": "cmd.x" } },
+          { "name": "run-x", "target": { "command": "cmd.x", "bind": { "qty": "row.qty" } } },
           { "name": "open-ok", "target": { "openPanel": "panel.ok" } }
         ],
         "panels": [{ "id": "panel.ok", "title": "OK", "view": { "type": "custom" } }]
       },
       "server": { "valid": true },
-      "client": { "actionIds": ["open-ok"] }
+      "client": { "actionIds": ["run-x", "open-ok"] }
+    },
+    {
+      "name": "command target with a submit mode: deferred — client drops (fail-closed)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g"
+          }
+        ],
+        "actions": [
+          { "name": "submit-x", "target": { "command": "cmd.x", "mode": "submit" } },
+          { "name": "run-x", "target": { "command": "cmd.x" } }
+        ]
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": ["run-x"] }
     },
     {
       "name": "intent target: server accepts, Phase-A client drops",

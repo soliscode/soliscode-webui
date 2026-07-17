@@ -234,6 +234,15 @@
               "description": "Enabled only when 2+ rows are selected",
               "enabledWhen": "selection.count >= 2",
               "target": { "openPanel": "panel.watchlist" }
+            },
+            {
+              "name": "row-order",
+              "label": "New order",
+              "description": "Open the order form prefilled from this row",
+              "target": {
+                "command": "cmd.order",
+                "bind": { "symbol": "row.key", "qty": "1" }
+              }
             }
           ],
           "columns": [

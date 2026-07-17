@@ -50,9 +50,11 @@ const CHROME_BUTTON_STYLE = {
 
 /** The test/panel-linking hook a lowered menu item carries, mirroring its target (`data-panel`/`data-builtin`). */
 function itemData(target: ActionTarget): Record<string, string> {
-  return target.kind === 'openPanel'
-    ? { 'data-panel': target.panel }
-    : { 'data-builtin': target.action };
+  if (target.kind === 'openPanel') {
+    return { 'data-panel': target.panel };
+  }
+  // Menu items only ever lower to openPanel/builtin (never a command target).
+  return target.kind === 'builtin' ? { 'data-builtin': target.action } : {};
 }
 
 /** Render one action through the shared primitive, dispatching its target on invoke. */
