@@ -202,6 +202,75 @@ describe('SolisGrid selection (panel linking, ADR-0016)', () => {
     container.remove();
   });
 
+  it('opens a row context menu on right-click, selecting the row without re-broadcasting (ADR-0019 B4b)', () => {
+    const onRowContextMenu = vi.fn();
+    const onSelectionChange = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, rowSource(), {
+      columns: [{ id: 'a', title: 'A' }],
+      selectionMode: 'multiple',
+      keyboardNavigation: true,
+      onRowContextMenu,
+      onSelectionChange,
+    });
+
+    const cell = container.querySelector<HTMLElement>(
+      '.sc-row[data-key="r0"] .sc-cell[data-col="a"]'
+    );
+    const event = new MouseEvent('contextmenu', {
+      bubbles: true,
+      cancelable: true,
+      clientX: 40,
+      clientY: 60,
+    });
+    cell?.dispatchEvent(event);
+
+    expect(onRowContextMenu).toHaveBeenCalledWith(
+      'r0',
+      expect.objectContaining({ key: 'r0' }),
+      40,
+      60
+    );
+    expect(event.defaultPrevented).toBe(true); // suppresses the native menu
+    expect(isSelected(container, 'r0')).toBe(true); // right-click selected the row
+    expect(onSelectionChange).not.toHaveBeenCalled(); // never re-broadcasts to panel linking
+
+    grid.destroy();
+    container.remove();
+  });
+
+  it('keeps an existing multi-selection when right-clicking a row that is already selected (bulk intent)', () => {
+    const onRowContextMenu = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, rowSource(), {
+      columns: [{ id: 'a', title: 'A' }],
+      selectionMode: 'multiple',
+      keyboardNavigation: true,
+      onRowContextMenu,
+    });
+    const cellOf = (key: string): HTMLElement | null =>
+      container.querySelector<HTMLElement>(`.sc-row[data-key="${key}"] .sc-cell`);
+    cellOf('r0')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    cellOf('r1')?.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, button: 0, ctrlKey: true })
+    );
+    expect(isSelected(container, 'r0')).toBe(true);
+    expect(isSelected(container, 'r1')).toBe(true);
+
+    // Right-click an already-selected row → the multi-set is preserved (a bulk action reads it).
+    cellOf('r1')?.dispatchEvent(
+      new MouseEvent('contextmenu', { bubbles: true, clientX: 0, clientY: 0 })
+    );
+    expect(isSelected(container, 'r0')).toBe(true);
+    expect(isSelected(container, 'r1')).toBe(true);
+    expect(onRowContextMenu).toHaveBeenCalledWith('r1', expect.anything(), 0, 0);
+
+    grid.destroy();
+    container.remove();
+  });
+
   it('applyLinkSelection selects the row WITHOUT firing onSelectionChange (loop safety)', () => {
     const onSelectionChange = vi.fn();
     const container = document.createElement('div');
