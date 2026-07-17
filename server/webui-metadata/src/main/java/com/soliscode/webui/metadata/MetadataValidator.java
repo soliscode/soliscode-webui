@@ -73,6 +73,8 @@ public final class MetadataValidator {
         private final Set<String> tableIds = new HashSet<>();
         private final Set<String> panelIds = new HashSet<>();
         private final Set<String> commandIds = new HashSet<>();
+        // Command param ids (commandId → params) for typing an action's `command`-target `bind` (ADR-0019 B5b).
+        private final Map<String, Set<String>> commandParams = new HashMap<>();
         private final Set<String> allIds = new HashSet<>();
         private final Map<String, JsonNode> virtualTables = new LinkedHashMap<>();
         // Source-table column ids (tableId → columns) for validating panel-linking field maps; and the
@@ -118,6 +120,22 @@ public final class MetadataValidator {
             collect("panels", panelIds);
             collect("commands", commandIds);
             collect("menus", new HashSet<>()); // menus get ids too (uniqueness), but aren't ref targets
+            // Index each command's declared param ids (first pass), so a scoped action's `bind` can be typed
+            // against them when the panels are validated (which runs before validateCommands).
+            for (final JsonNode command : root.path("commands")) {
+                final String id = command.path("id").asText("");
+                if (id.isEmpty()) {
+                    continue;
+                }
+                final Set<String> params = new HashSet<>();
+                for (final JsonNode param : command.path("params")) {
+                    final String paramId = param.path("id").asText("");
+                    if (!paramId.isEmpty()) {
+                        params.add(paramId);
+                    }
+                }
+                commandParams.put(id, params);
+            }
         }
 
         private void collect(final String section, final Set<String> into) {
@@ -248,6 +266,8 @@ public final class MetadataValidator {
                 } else {
                     err(base, "a panel requires a 'view' or a 'layout'");
                 }
+                // Panel-scope actions[] (ADR-0019 B5b): their own name namespace.
+                validateActionList(node.path("actions"), base + "/actions");
             });
         }
 
@@ -278,6 +298,10 @@ public final class MetadataValidator {
                 err(base, "duplicate view id within panel: " + viewId);
             }
             validateViewContent(view, base);
+            // View-scope actions[] and a table view's row-scope config.rowActions[] (ADR-0019 B5b): each is
+            // its own name namespace.
+            validateActionList(view.path("actions"), base + "/actions");
+            validateActionList(view.path("config").path("rowActions"), base + "/config/rowActions");
         }
 
         /** The content checks shared by every view, independent of its id within the panel. */
@@ -481,32 +505,51 @@ public final class MetadataValidator {
         }
 
         /**
-         * Validate top-level global `actions[]` (ADR-0019, Phase A). Each action needs a unique `name`
-         * (outside the reserved `legacy-menu:` namespace) and a `target` declaring EXACTLY ONE of
-         * `command`/`builtin`/`openPanel`/`intent`: `openPanel` must reference a known panel, `builtin`
-         * must be a supported framework builtin, `command` must reference a known command. `command`/
-         * `intent` targets and Phase-B fields (`enabledWhen`/`visibleWhen`/`selection`) are accepted (a
-         * Phase-A client drops them) — validation does not reject them.
+         * Validate the top-level global `actions[]` (ADR-0019). The panel/view/row scoped `actions[]` are
+         * validated where the panels are walked ({@link #validatePanels}); each scope is an independent
+         * name namespace (the client registry dedupes per scope, nearest-wins across the inheritance chain).
          */
         private void validateActions() {
+            validateActionList(root.path("actions"), "/actions");
+        }
+
+        /**
+         * Validate one scope's `actions[]` (ADR-0019, global/panel/view/row). Each action needs a unique
+         * `name` within the list (outside the reserved `legacy-menu:` namespace) and a `target` declaring
+         * EXACTLY ONE of `command`/`builtin`/`openPanel`/`intent`: `openPanel` → a known panel, `builtin` →
+         * a supported framework builtin, `command` → a known command whose params cover the `bind`. Phase-B
+         * fields (`enabledWhen`/`visibleWhen`/`selection`) and `intent`/`submit` mode are accepted (the
+         * client fails closed on what it can't run yet). The guard/bind EXPRESSIONS are not parse-checked
+         * server-side yet — that needs the Java expression parser (a follow-up).
+         */
+        private void validateActionList(final JsonNode actions, final String base) {
+            if (actions.isMissingNode() || actions.isNull()) {
+                return;
+            }
+            if (!actions.isArray()) {
+                err(base, "actions must be an array");
+                return;
+            }
             final Set<String> names = new HashSet<>();
-            forEach("actions", (i, node, base) -> {
+            for (int i = 0; i < actions.size(); i++) {
+                final JsonNode node = actions.get(i);
+                final String abase = base + "/" + i;
                 final JsonNode nameNode = node.path("name");
                 if (!nameNode.isTextual() || nameNode.asText().isBlank()) {
                     // A non-string / blank name is dropped by the interpreter; reject it so a document that
                     // publishes matches what the client renders.
-                    err(base + "/name", "action requires a non-empty string 'name'");
+                    err(abase + "/name", "action requires a non-empty string 'name'");
                 } else {
                     final String name = nameNode.asText();
                     if (name.startsWith(LEGACY_MENU_PREFIX)) {
-                        err(base + "/name", "action name may not use the reserved '" + LEGACY_MENU_PREFIX
+                        err(abase + "/name", "action name may not use the reserved '" + LEGACY_MENU_PREFIX
                                 + "' namespace: " + name);
                     } else if (!names.add(name)) {
-                        err(base + "/name", "duplicate action name: " + name);
+                        err(abase + "/name", "duplicate action name: " + name);
                     }
                 }
-                validateActionTarget(node.path("target"), base + "/target");
-            });
+                validateActionTarget(node.path("target"), abase + "/target");
+            }
         }
 
         private void validateActionTarget(final JsonNode target, final String base) {
@@ -545,9 +588,21 @@ public final class MetadataValidator {
                     }
                 }
                 case "command" -> {
-                    // Phase B target (accepted), but a bad command ref is still a publish-time error.
+                    // A bad command ref is a publish-time error; each `bind` key must be a real param of the
+                    // target command (ADR-0019 B5b) — a typo binds a value the form would silently ignore.
                     if (!commandIds.contains(ref)) {
                         err(base + "/command", "unknown command: " + ref);
+                    } else {
+                        final JsonNode bind = target.path("bind");
+                        if (bind.isObject()) {
+                            final Set<String> params = commandParams.getOrDefault(ref, Set.of());
+                            bind.fieldNames().forEachRemaining(param -> {
+                                if (!params.contains(param)) {
+                                    err(base + "/bind/" + param,
+                                            "bind param '" + param + "' is not a param of command " + ref);
+                                }
+                            });
+                        }
                     }
                 }
                 default -> { /* intent: Phase B — a non-empty name is enough (no reference registry yet) */ }

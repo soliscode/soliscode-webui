@@ -643,6 +643,72 @@ class MetadataValidatorTest {
                 () -> "expected an unknown chrome container to be ignored but got " + validator.validate(json));
     }
 
+    // --- Scoped actions + bind typing (ADR-0019 Phase B, B5b) ---
+
+    /** A definition with a command + a panel/view/row action set, for the scoped-action cases. */
+    private static String scoped(final String panelActions, final String viewActions,
+            final String rowActions) {
+        return """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["k"],
+                    "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "commands": [ { "id": "cmd.x", "title": "X", "source": "s", "timeoutMs": 1000,
+                    "unknownOutcomeGuidance": "g",
+                    "params": [ { "id": "symbol", "type": "string" }, { "id": "qty", "type": "int64" } ] } ],
+                  "panels": [ { "id": "p", "title": "T", "actions": [ %s ],
+                    "view": { "type": "table", "table": "t", "actions": [ %s ],
+                      "config": { "rowActions": [ %s ] } } } ] }
+                """.formatted(panelActions, viewActions, rowActions);
+    }
+
+    @Test
+    void wellFormedScopedActionsAreAccepted() {
+        final String json = scoped(
+                "{ \"name\": \"p1\", \"target\": { \"builtin\": \"settings\" } }",
+                "{ \"name\": \"v1\", \"target\": { \"openPanel\": \"p\" } }",
+                "{ \"name\": \"r1\", \"target\": { \"command\": \"cmd.x\","
+                        + " \"bind\": { \"symbol\": \"row.k\", \"qty\": \"1\" } } }");
+        assertTrue(validator.validate(json).isEmpty(),
+                () -> "expected scoped actions to be accepted but got " + validator.validate(json));
+    }
+
+    @Test
+    void aDuplicateActionNameWithinARowScopeIsRejected() {
+        assertRejected(
+                scoped("", "",
+                        "{ \"name\": \"dup\", \"target\": { \"openPanel\": \"p\" } },"
+                                + "{ \"name\": \"dup\", \"target\": { \"openPanel\": \"p\" } }"),
+                "duplicate action name: dup");
+    }
+
+    @Test
+    void aRowActionOpeningAnUnknownPanelIsRejected() {
+        assertRejected(
+                scoped("", "", "{ \"name\": \"r\", \"target\": { \"openPanel\": \"nope\" } }"),
+                "unknown panel: nope");
+    }
+
+    @Test
+    void aScopedActionCommandBindReferencingANonParamIsRejected() {
+        assertRejected(
+                scoped("", "",
+                        "{ \"name\": \"r\", \"target\": { \"command\": \"cmd.x\","
+                                + " \"bind\": { \"nope\": \"row.k\" } } }"),
+                "bind param 'nope' is not a param of command cmd.x");
+    }
+
+    @Test
+    void aSameActionNameAcrossDifferentScopesIsAllowed() {
+        // Each scope is an independent namespace (the client resolves nearest-scope-wins), so a panel and a
+        // row action may share a name.
+        final String json = scoped(
+                "{ \"name\": \"act\", \"target\": { \"builtin\": \"settings\" } }", "",
+                "{ \"name\": \"act\", \"target\": { \"openPanel\": \"p\" } }");
+        assertTrue(validator.validate(json).isEmpty(),
+                () -> "expected same-name across scopes to be accepted but got " + validator.validate(json));
+    }
+
     private void assertRejected(final String json, final String expected) {
         final List<MetadataError> errors = validator.validate(json);
         assertFalse(errors.isEmpty(), "expected validation errors");
