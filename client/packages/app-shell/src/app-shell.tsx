@@ -1320,6 +1320,9 @@ export function AppShell({
             // editing.getCommand, the form readopt — resolve against the new catalog.
             modelRef.current = next;
             setModel(next);
+            // Close any open row menu (ADR-0019 B4b): a breaking update may badge the panel + change its
+            // rows' actions, so a transient menu must never leave a stale row action clickable.
+            setRowMenu(null);
             orchestrateReadoption(prev, next);
           }
         })

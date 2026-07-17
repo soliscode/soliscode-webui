@@ -22,9 +22,10 @@ const NON_MENU_PLACEMENTS = new Set(['menu', 'toolbar', 'overflow']);
 
 /**
  * Whether an action shows in the row menu: a **row-scope** action shows unless placed elsewhere (its
- * default home, plus an explicit `context`/`row-inline`); an **inherited** view/panel/global action shows
- * ONLY with explicit `placement: "context"`, so a view-toolbar default doesn't leak into every row menu.
- * `menuLocation` and toolbar/menu/overflow never show.
+ * default home, plus an explicit `context`; `row-inline` is a TEMPORARY fallback here until inline row
+ * affordances land); an **inherited** view/panel/global action shows ONLY with explicit
+ * `placement: "context"`, so a view-toolbar default doesn't leak into every row menu. `menuLocation` and
+ * toolbar/menu/overflow never show.
  */
 export function showsInRowMenu({ action, scope }: ScopedAction): boolean {
   const placement = action.placement;
@@ -129,14 +130,10 @@ export function RowActionMenu({
   if (items.length === 0) {
     return null; // no visible row action → no menu (the native menu was already suppressed by the grid)
   }
+  // A vertical list of native buttons (each a LabeledAction) — deliberately NOT role="menu", which would
+  // require menuitem children + roving-arrow keyboard semantics we don't implement.
   return (
-    <div
-      ref={ref}
-      className="sc-row-menu"
-      role="menu"
-      data-row-menu
-      style={{ ...MENU_STYLE, left: x, top: y }}
-    >
+    <div ref={ref} className="sc-row-menu" data-row-menu style={{ ...MENU_STYLE, left: x, top: y }}>
       {items}
     </div>
   );
