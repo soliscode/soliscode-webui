@@ -78,6 +78,7 @@ import {
   type ViewAdoptResult,
 } from './panel-host.js';
 import { mountTableView, type TableEditingServices } from './table-view.js';
+import { createViewSelectionRegistry, type ViewSelectionRegistry } from './selection-store.js';
 import { ThemeSwitcher } from './theme-switcher.js';
 import {
   createLinkCoordinator,
@@ -218,7 +219,8 @@ function mountPanel(
   linkMembership: LinkMembership,
   mountPortal: MountPortal,
   liveAdopt?: LiveAdopt,
-  visibility?: PanelVisibility
+  visibility?: PanelVisibility,
+  selectionRegistry?: ViewSelectionRegistry
 ): () => void {
   const disposers: Array<() => void> = [];
   // One link coordinator per panel (ADR-0016): owns the panel's single linkBus.onContext registration
@@ -257,7 +259,8 @@ function mountPanel(
         coordinator,
         mountPortal,
         liveAdopt?.registerView,
-        visibility
+        visibility,
+        selectionRegistry
       )
     );
   };
@@ -298,7 +301,8 @@ function mountViewContent(
   coordinator: LinkCoordinator,
   mountPortal: MountPortal,
   registerView?: LiveAdopt['registerView'],
-  visibility?: PanelVisibility
+  visibility?: PanelVisibility,
+  selectionRegistry?: ViewSelectionRegistry
 ): () => void {
   // Register a mounted view's readopt (O8) keyed by viewKey when it offers one, and return a disposer
   // that unregisters, tears down its link wiring, then disposes the view.
@@ -321,7 +325,8 @@ function mountViewContent(
       host,
       editing,
       theme,
-      visibility
+      visibility,
+      selectionRegistry?.storeFor(viewKey)
     );
     // Panel linking (ADR-0016): bridge this view's user selection + filter overlay ↔ the bus per its
     // metadata `linking`.
@@ -416,6 +421,9 @@ export function AppShell({
   // registry the metadata-update orchestration reads, not reactive UI.
   const viewReadoptsRef = useRef<Map<string, (view: ViewModel) => ViewAdoptResult>>(new Map());
   const panelBadgesRef = useRef<Map<string, BadgeControl>>(new Map());
+  // Per-view selection stores (ADR-0019 Phase B, B0): a table view's grid feeds its selection set here;
+  // the action surfaces (B3) subscribe to a view's store to re-evaluate view/row action enablement.
+  const selectionRegistryRef = useRef<ViewSelectionRegistry>(createViewSelectionRegistry());
   // Panels badged for reload and NOT yet reloaded — they're running on a definition older than the
   // current model, so a later additive/unchanged delta must not clear their badge (it would falsely
   // signal "up to date"). Cleared when the panel reloads (remounts on the current model) or closes.
@@ -805,7 +813,8 @@ export function AppShell({
             linkMembership,
             mountPortal,
             liveAdopt,
-            visibility
+            visibility,
+            selectionRegistryRef.current
           ),
       });
     },
@@ -848,7 +857,8 @@ export function AppShell({
               linkMembership,
               mountPortal,
               liveAdopt,
-              visibility
+              visibility,
+              selectionRegistryRef.current
             )
         : undefined;
     },

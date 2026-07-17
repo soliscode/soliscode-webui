@@ -45,6 +45,7 @@ import type { ThemeEngine } from '@soliscode/theme';
 
 import type { ViewModel } from './interpreter.js';
 import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
+import type { SelectionStore } from './selection-store.js';
 
 /**
  * Server-side services the editable table needs, supplied by the shell as accessors (not captured
@@ -119,7 +120,8 @@ export function mountTableView(
   host?: PanelHost,
   editing?: TableEditingServices,
   theme?: ThemeEngine,
-  visibility?: GridVisibility
+  visibility?: GridVisibility,
+  selectionStore?: SelectionStore
 ): MountedView {
   if (!view.table) {
     container.textContent = `View "${view.id}" is a table view with no bound table.`;
@@ -537,6 +539,13 @@ export function mountTableView(
             host.selection.report({ rowKey, row });
           }
         : undefined,
+      // Feed the per-view selection store (ADR-0019 Phase B action enablement) — fires only on a genuine
+      // selection-set change, so it stays off the data-plane hot path.
+      onSelectionSetChange: selectionStore
+        ? (snapshot) => {
+            selectionStore.set(snapshot);
+          }
+        : undefined,
       onViewport: (first, last) => {
         channel.setViewport(first, last);
       },
@@ -642,6 +651,9 @@ export function mountTableView(
       offApply?.();
       offLinkFilter?.();
       offVisibility?.();
+      // Reset the per-view selection store so a closed/remounting view never leaves a stale selection
+      // that a B3 action surface could act on before the new grid reports (ADR-0019 Phase B).
+      selectionStore?.clear();
       grid?.destroy();
       // Cancel any pending keep-alive flush timer (a hidden table's store schedules its own setTimeout);
       // only PanelStore.dispose() clears it, so a late flush can't fire after teardown (issue #55).

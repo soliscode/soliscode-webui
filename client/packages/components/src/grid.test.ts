@@ -166,6 +166,42 @@ describe('SolisGrid selection (panel linking, ADR-0016)', () => {
     container.remove();
   });
 
+  it('emits the full selection set via onSelectionSetChange for user AND link selections (ADR-0019)', () => {
+    const onSelectionSetChange = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(container, rowSource(), {
+      columns: [{ id: 'a', title: 'A' }],
+      selectionMode: 'multiple',
+      keyboardNavigation: true,
+      onSelectionSetChange,
+    });
+
+    // A user click reports the full set (here one row).
+    container
+      .querySelector<HTMLElement>('.sc-row[data-key="r0"] .sc-cell[data-col="a"]')
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(onSelectionSetChange).toHaveBeenLastCalledWith({
+      keys: ['r0'],
+      rows: [expect.objectContaining({ key: 'r0' })],
+    });
+
+    // A link-origin selection ALSO feeds the enablement set (unlike onSelectionChange, which stays quiet).
+    grid.applyLinkSelection('r1');
+    expect(onSelectionSetChange).toHaveBeenLastCalledWith({
+      keys: ['r1'],
+      rows: [expect.objectContaining({ key: 'r1' })],
+    });
+    const calls = onSelectionSetChange.mock.calls.length;
+
+    // Re-applying the SAME selection set does not re-emit (stays off the data-plane hot path).
+    grid.applyLinkSelection('r1');
+    expect(onSelectionSetChange).toHaveBeenCalledTimes(calls);
+
+    grid.destroy();
+    container.remove();
+  });
+
   it('applyLinkSelection selects the row WITHOUT firing onSelectionChange (loop safety)', () => {
     const onSelectionChange = vi.fn();
     const container = document.createElement('div');
