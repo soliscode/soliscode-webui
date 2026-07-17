@@ -118,6 +118,18 @@ export interface SolisGridOptions {
   /** Invoked with a row's key when its row is clicked (e.g. the notification panel's row actions). */
   onRowActivate?: (key: string) => void;
   /**
+   * Invoked on a **row right-click** (ADR-0019 Phase B row actions) with the row key + loaded row and the
+   * cursor position, so the host can open a row action menu. The grid selects the row first if it isn't
+   * already selected (a single-row action acts on it; an already-selected row keeps the multi-set), and
+   * suppresses the native menu. Absent → the browser's default context menu is left alone.
+   */
+  onRowContextMenu?: (
+    rowKey: string,
+    row: PanelRow | undefined,
+    clientX: number,
+    clientY: number
+  ) => void;
+  /**
    * Invoked when the **user** changes the row selection (click or Space), with the row acted on and its
    * loaded row. The panel-linking emit path (ADR-0016) reports this as user-initiated context. A
    * link-origin selection applied via {@link SolisGrid.applyLinkSelection} deliberately does NOT fire
@@ -491,6 +503,12 @@ export class SolisGrid {
   private readonly onColumnPinChange?: (id: string, pin: 'left' | 'right' | null) => void;
   private readonly onCellEdit?: (rowKey: string, columnId: string, value: string) => void;
   private readonly onRowActivate?: (key: string) => void;
+  private readonly onRowContextMenu?: (
+    rowKey: string,
+    row: PanelRow | undefined,
+    clientX: number,
+    clientY: number
+  ) => void;
   private readonly onSelectionChange?: (rowKey: string, row: PanelRow | undefined) => void;
   private readonly onSelectionSetChange?: (snapshot: GridSelectionSnapshot) => void;
   // Signature of the last emitted selection set, so a data rebind (same keys) doesn't re-emit.
@@ -623,6 +641,7 @@ export class SolisGrid {
     this.onRowActivate = options.onRowActivate;
     this.onSelectionChange = options.onSelectionChange;
     this.onSelectionSetChange = options.onSelectionSetChange;
+    this.onRowContextMenu = options.onRowContextMenu;
     this.sortable = options.sortable ?? true;
     this.hierarchical = options.hierarchical ?? false;
     this.onToggleExpand = options.onToggleExpand;
@@ -706,6 +725,10 @@ export class SolisGrid {
       // A click on a cell sets the active cell + selection (and focuses the root so keys flow). Activation
       // (the notification panel's onRowActivate) is a separate, passive capability and stays click-driven.
       root.addEventListener('mousedown', (event) => {
+        if (event.button !== 0) {
+          return; // selection is a LEFT-button gesture; a right-click is the contextmenu listener's job,
+          // so it must not collapse a multi-selection before the row menu reads it (ADR-0019 B4b).
+        }
         const target = event.target as HTMLElement | null;
         if (target?.closest('.sc-cell-editor') || target?.closest('.sc-caret-toggle')) {
           return; // editing / expander clicks keep their own behaviour
@@ -732,6 +755,33 @@ export class SolisGrid {
           this.emitUserSelection(rowKey);
         }
         root.focus();
+      });
+    }
+    if (this.onRowContextMenu) {
+      // Row right-click → the row action menu (ADR-0019 B4b). Select the row if it isn't already part of
+      // the selection (so a single-row action acts on it); an already-selected row keeps the multi-set
+      // (bulk intent). This is LOCAL only — it updates the set via applySelection (feeding
+      // onSelectionSetChange for action enablement) and deliberately does NOT emitUserSelection (no
+      // panel-linking re-broadcast, loop safety).
+      root.addEventListener('contextmenu', (event) => {
+        const target = event.target as HTMLElement | null;
+        const rowKey = target?.closest<HTMLElement>('.sc-row[data-key]')?.dataset['key'];
+        if (rowKey === undefined) {
+          return; // not over a body row (e.g. the header has its own column-chooser menu)
+        }
+        event.preventDefault();
+        if (this.selectionMode !== 'none' && !this.selected.has(rowKey)) {
+          this.selected.clear();
+          this.selected.add(rowKey);
+          this.selectionAnchor = rowKey;
+          this.applySelection();
+        }
+        this.onRowContextMenu?.(
+          rowKey,
+          this.store.rows().find((r) => r.key === rowKey),
+          event.clientX,
+          event.clientY
+        );
       });
     }
     if (this.keyboardNav) {

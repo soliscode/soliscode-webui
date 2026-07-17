@@ -435,6 +435,7 @@ const CHROME_CONTAINERS = [
   { id: 'topbar', title: 'Top bar' },
   { id: 'menubar', title: 'Menu bar' },
   { id: 'view-toolbar', title: 'View toolbar' },
+  { id: 'row', title: 'Row menu' },
 ] as const;
 const LABEL_STYLES = ['icon', 'text', 'both'] as const;
 const FRAMEWORK_LABEL_STYLE = 'both';

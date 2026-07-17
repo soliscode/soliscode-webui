@@ -48,7 +48,8 @@ public final class MetadataValidator {
     private static final Set<String> LABEL_STYLES = Set.of("icon", "text", "both");
     // The chrome containers the framework owns (must match the interpreter's fixed set). An unknown
     // container in a `chrome` block is ignored (forward-compatible), like other additive metadata.
-    private static final Set<String> CHROME_CONTAINERS = Set.of("topbar", "menubar", "view-toolbar");
+    private static final Set<String> CHROME_CONTAINERS =
+            Set.of("topbar", "menubar", "view-toolbar", "row");
 
     public List<MetadataError> validate(final String json) {
         final JsonNode root;

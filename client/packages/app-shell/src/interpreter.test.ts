@@ -986,7 +986,7 @@ describe('interpret — chrome label-style (M6.24 #65)', () => {
     expect(decl?.values).toEqual(['icon', 'text', 'both']);
   });
 
-  it('emits chrome.menubar + chrome.view-toolbar label-style settings (all framework containers)', () => {
+  it('emits menubar/view-toolbar/row label-style settings (all framework containers)', () => {
     const model = interpret(
       JSON.stringify({
         app: { id: 'a' },
@@ -994,6 +994,7 @@ describe('interpret — chrome label-style (M6.24 #65)', () => {
           topbar: { labelStyle: 'icon' },
           menubar: { labelStyle: 'text' },
           'view-toolbar': { labelStyle: 'both' },
+          row: { labelStyle: 'icon' },
         },
       })
     );
@@ -1005,6 +1006,7 @@ describe('interpret — chrome label-style (M6.24 #65)', () => {
     expect(model.settings.find((d) => d.id === 'chrome.view-toolbar.labelStyle')?.default).toBe(
       'both'
     );
+    expect(model.settings.find((d) => d.id === 'chrome.row.labelStyle')?.default).toBe('icon');
   });
 
   it('falls back to the framework default (both) when chrome omits it or is invalid', () => {
