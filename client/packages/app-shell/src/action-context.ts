@@ -30,7 +30,7 @@ export interface ScopeContextInput {
 /**
  * Build the expression context a guard evaluates against. `row.<col>` reads the row's columns; `row.key`
  * is **reserved** and always resolves to the row's primary key. A column literally named `key` is
- * therefore shadowed in the context — the server validator rejects a `key` column in a row-action view
+ * therefore shadowed in the context — the server validator rejects any source column named `key`
  * (B5b), keeping `row.key` unambiguous.
  */
 export function buildScopeContext(input: ScopeContextInput): ExprContext {

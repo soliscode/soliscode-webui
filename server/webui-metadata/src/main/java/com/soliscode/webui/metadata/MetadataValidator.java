@@ -50,6 +50,12 @@ public final class MetadataValidator {
     // container in a `chrome` block is ignored (forward-compatible), like other additive metadata.
     private static final Set<String> CHROME_CONTAINERS =
             Set.of("topbar", "menubar", "view-toolbar", "row");
+    // `key` is reserved for the row's primary key in action expression contexts (ADR-0019): `row.key` /
+    // `selection.rows[i].key` always resolve to the RecordKey (the primary key rendered as a string), so a
+    // row field literally named `key` is shadowed. No table (source column or virtual-table output) may
+    // declare it — kept a table-level invariant so `row.key` is unambiguous over any view at any scope.
+    private static final String KEY_RESERVED =
+            "a column may not be named 'key': reserved for the row's primary key in action expressions";
 
     public List<MetadataError> validate(final String json) {
         final JsonNode root;
@@ -73,6 +79,8 @@ public final class MetadataValidator {
         private final Set<String> tableIds = new HashSet<>();
         private final Set<String> panelIds = new HashSet<>();
         private final Set<String> commandIds = new HashSet<>();
+        // Command param ids (commandId → params) for typing an action's `command`-target `bind` (ADR-0019 B5b).
+        private final Map<String, Set<String>> commandParams = new HashMap<>();
         private final Set<String> allIds = new HashSet<>();
         private final Map<String, JsonNode> virtualTables = new LinkedHashMap<>();
         // Source-table column ids (tableId → columns) for validating panel-linking field maps; and the
@@ -118,6 +126,22 @@ public final class MetadataValidator {
             collect("panels", panelIds);
             collect("commands", commandIds);
             collect("menus", new HashSet<>()); // menus get ids too (uniqueness), but aren't ref targets
+            // Index each command's declared param ids (first pass), so a scoped action's `bind` can be typed
+            // against them when the panels are validated (which runs before validateCommands).
+            for (final JsonNode command : root.path("commands")) {
+                final String id = command.path("id").asText("");
+                if (id.isEmpty()) {
+                    continue;
+                }
+                final Set<String> params = new HashSet<>();
+                for (final JsonNode param : command.path("params")) {
+                    final String paramId = param.path("id").asText("");
+                    if (!paramId.isEmpty()) {
+                        params.add(paramId);
+                    }
+                }
+                commandParams.put(id, params);
+            }
         }
 
         private void collect(final String section, final Set<String> into) {
@@ -182,6 +206,11 @@ public final class MetadataValidator {
                 }
                 colIds.add(col.path("id").asText(""));
             }
+            // No source column may be named `key` (reserved — see KEY_RESERVED); a same-named primary-key
+            // column is rejected too, since `row.key` is the RecordKey string, not the column's typed value.
+            if (colIds.contains("key")) {
+                err(base + "/columns", KEY_RESERVED);
+            }
             // Index the columns so panel-linking field maps can be validated against the bound table.
             tableColumns.put(node.path("id").asText(""), colIds);
         }
@@ -225,6 +254,31 @@ public final class MetadataValidator {
                         err(base + "/pipeline/" + j + "/" + refField, "unknown table: " + ref);
                     }
                 }
+                rejectKeyOutput(op, base + "/pipeline/" + j);
+            }
+        }
+
+        /**
+         * Reject a virtual-table pipeline op that would emit a row field named `key` (reserved — see
+         * {@link #KEY_RESERVED}). Only ops that DECLARE a new output id can introduce one: a derive column
+         * id, a join `select` output key, or an aggregate output id. Pass-through ops (filter/project, and an
+         * aggregate's `groupBy` keys) can't introduce `key`, because no upstream op is allowed to declare it.
+         */
+        private void rejectKeyOutput(final JsonNode op, final String opBase) {
+            final JsonNode deriveColumns = op.path("columns");
+            for (int k = 0; k < deriveColumns.size(); k++) {
+                if ("key".equals(deriveColumns.get(k).path("id").asText(""))) {
+                    err(opBase + "/columns/" + k + "/id", KEY_RESERVED);
+                }
+            }
+            if (op.path("select").isObject() && op.path("select").has("key")) {
+                err(opBase + "/select/key", KEY_RESERVED);
+            }
+            final JsonNode aggregates = op.path("aggregates");
+            for (int k = 0; k < aggregates.size(); k++) {
+                if ("key".equals(aggregates.get(k).path("id").asText(""))) {
+                    err(opBase + "/aggregates/" + k + "/id", KEY_RESERVED);
+                }
             }
         }
 
@@ -248,6 +302,8 @@ public final class MetadataValidator {
                 } else {
                     err(base, "a panel requires a 'view' or a 'layout'");
                 }
+                // Panel-scope actions[] (ADR-0019 B5b): their own name namespace.
+                validateActionList(node.path("actions"), base + "/actions");
             });
         }
 
@@ -278,6 +334,10 @@ public final class MetadataValidator {
                 err(base, "duplicate view id within panel: " + viewId);
             }
             validateViewContent(view, base);
+            // View-scope actions[] and a table view's row-scope config.rowActions[] (ADR-0019 B5b): each is
+            // its own name namespace.
+            validateActionList(view.path("actions"), base + "/actions");
+            validateActionList(view.path("config").path("rowActions"), base + "/config/rowActions");
         }
 
         /** The content checks shared by every view, independent of its id within the panel. */
@@ -481,32 +541,51 @@ public final class MetadataValidator {
         }
 
         /**
-         * Validate top-level global `actions[]` (ADR-0019, Phase A). Each action needs a unique `name`
-         * (outside the reserved `legacy-menu:` namespace) and a `target` declaring EXACTLY ONE of
-         * `command`/`builtin`/`openPanel`/`intent`: `openPanel` must reference a known panel, `builtin`
-         * must be a supported framework builtin, `command` must reference a known command. `command`/
-         * `intent` targets and Phase-B fields (`enabledWhen`/`visibleWhen`/`selection`) are accepted (a
-         * Phase-A client drops them) — validation does not reject them.
+         * Validate the top-level global `actions[]` (ADR-0019). The panel/view/row scoped `actions[]` are
+         * validated where the panels are walked ({@link #validatePanels}); each scope is an independent
+         * name namespace (the client registry dedupes per scope, nearest-wins across the inheritance chain).
          */
         private void validateActions() {
+            validateActionList(root.path("actions"), "/actions");
+        }
+
+        /**
+         * Validate one scope's `actions[]` (ADR-0019, global/panel/view/row). Each action needs a unique
+         * `name` within the list (outside the reserved `legacy-menu:` namespace) and a `target` declaring
+         * EXACTLY ONE of `command`/`builtin`/`openPanel`/`intent`: `openPanel` → a known panel, `builtin` →
+         * a supported framework builtin, `command` → a known command whose params cover the `bind`. Phase-B
+         * fields (`enabledWhen`/`visibleWhen`/`selection`) and `intent`/`submit` mode are accepted (the
+         * client fails closed on what it can't run yet). The guard/bind EXPRESSIONS are not parse-checked
+         * server-side yet — that needs the Java expression parser (a follow-up).
+         */
+        private void validateActionList(final JsonNode actions, final String base) {
+            if (actions.isMissingNode() || actions.isNull()) {
+                return;
+            }
+            if (!actions.isArray()) {
+                err(base, "actions must be an array");
+                return;
+            }
             final Set<String> names = new HashSet<>();
-            forEach("actions", (i, node, base) -> {
+            for (int i = 0; i < actions.size(); i++) {
+                final JsonNode node = actions.get(i);
+                final String abase = base + "/" + i;
                 final JsonNode nameNode = node.path("name");
                 if (!nameNode.isTextual() || nameNode.asText().isBlank()) {
                     // A non-string / blank name is dropped by the interpreter; reject it so a document that
                     // publishes matches what the client renders.
-                    err(base + "/name", "action requires a non-empty string 'name'");
+                    err(abase + "/name", "action requires a non-empty string 'name'");
                 } else {
                     final String name = nameNode.asText();
                     if (name.startsWith(LEGACY_MENU_PREFIX)) {
-                        err(base + "/name", "action name may not use the reserved '" + LEGACY_MENU_PREFIX
+                        err(abase + "/name", "action name may not use the reserved '" + LEGACY_MENU_PREFIX
                                 + "' namespace: " + name);
                     } else if (!names.add(name)) {
-                        err(base + "/name", "duplicate action name: " + name);
+                        err(abase + "/name", "duplicate action name: " + name);
                     }
                 }
-                validateActionTarget(node.path("target"), base + "/target");
-            });
+                validateActionTarget(node.path("target"), abase + "/target");
+            }
         }
 
         private void validateActionTarget(final JsonNode target, final String base) {
@@ -545,13 +624,41 @@ public final class MetadataValidator {
                     }
                 }
                 case "command" -> {
-                    // Phase B target (accepted), but a bad command ref is still a publish-time error.
+                    // A bad command ref is a publish-time error; a present `bind` must be an object whose
+                    // every value is an action-expression string (a non-object / non-string value fails the
+                    // interpreter's commandTarget, dropping the whole action — so it must not publish), and
+                    // each key must be a real param of the target command (ADR-0019 B5b): a typo binds a
+                    // value the form would silently ignore.
                     if (!commandIds.contains(ref)) {
                         err(base + "/command", "unknown command: " + ref);
+                    } else if (target.has("bind")) {
+                        validateCommandBind(target.path("bind"), base + "/bind", ref);
                     }
                 }
                 default -> { /* intent: Phase B — a non-empty name is enough (no reference registry yet) */ }
             }
+        }
+
+        /**
+         * Validate a command target's `bind` (ADR-0019 B5b): it must be an object, each key a real param of
+         * the target command, and each value an action-expression string. Shape/type mismatches match what
+         * the client's {@code commandTarget} drops, so publish-time accept tracks client render. The bind
+         * expression itself is not parse-checked yet (deferred B5b-2).
+         */
+        private void validateCommandBind(final JsonNode bind, final String base, final String command) {
+            if (!bind.isObject()) {
+                err(base, "bind must be an object mapping a command param to an action-expression string");
+                return;
+            }
+            final Set<String> params = commandParams.getOrDefault(command, Set.of());
+            bind.fields().forEachRemaining(entry -> {
+                final String param = entry.getKey();
+                if (!params.contains(param)) {
+                    err(base + "/" + param, "bind param '" + param + "' is not a param of command " + command);
+                } else if (!entry.getValue().isTextual()) {
+                    err(base + "/" + param, "bind param '" + param + "' must be an action-expression string");
+                }
+            });
         }
 
         /**

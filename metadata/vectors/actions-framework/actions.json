@@ -27,7 +27,8 @@
             "title": "X",
             "source": "s",
             "timeoutMs": 1000,
-            "unknownOutcomeGuidance": "g"
+            "unknownOutcomeGuidance": "g",
+            "params": [{ "id": "qty", "type": "int64" }]
           }
         ],
         "actions": [
@@ -256,6 +257,273 @@
       },
       "server": { "valid": true },
       "client": { "actionIds": [], "chrome": { "topbar": "both", "menubar": "both" } }
+    },
+    {
+      "name": "scoped: panel/view/row actions accepted by the server, kept at their scope by the client",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s",
+            "key": ["k"],
+            "columns": [{ "id": "k", "type": "string" }]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [{ "id": "symbol", "type": "string" }]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "actions": [{ "name": "p1", "target": { "builtin": "settings" } }],
+            "view": {
+              "type": "table",
+              "table": "t",
+              "actions": [{ "name": "v1", "target": { "openPanel": "p" } }],
+              "config": {
+                "rowActions": [
+                  { "name": "r1", "target": { "command": "cmd.x", "bind": { "symbol": "row.k" } } }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          { "scope": { "kind": "panel", "panelId": "p" }, "ids": ["p1"] },
+          { "scope": { "kind": "view", "panelId": "p", "viewId": "view0" }, "ids": ["v1"] },
+          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["r1"] }
+        ]
+      }
+    },
+    {
+      "name": "scoped: a row action bind naming a non-param — server rejects, client keeps (trusts binds)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s",
+            "key": ["k"],
+            "columns": [{ "id": "k", "type": "string" }]
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [{ "id": "symbol", "type": "string" }]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "rowActions": [
+                  { "name": "r", "target": { "command": "cmd.x", "bind": { "nope": "row.k" } } }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bind param 'nope' is not a param of command cmd.x"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["r"] }
+        ]
+      }
+    },
+    {
+      "name": "scoped: a duplicate name within a row scope — server rejects, client keeps first-wins",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s",
+            "key": ["k"],
+            "columns": [{ "id": "k", "type": "string" }]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "rowActions": [
+                  { "name": "dup", "label": "First", "target": { "openPanel": "p" } },
+                  { "name": "dup", "label": "Second", "target": { "openPanel": "p" } }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["duplicate action name: dup"] },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["dup"] }
+        ]
+      }
+    },
+    {
+      "name": "scoped: the same name in different scopes is independent — both accept",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s",
+            "key": ["k"],
+            "columns": [{ "id": "k", "type": "string" }]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "actions": [{ "name": "act", "target": { "builtin": "settings" } }],
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "rowActions": [{ "name": "act", "target": { "openPanel": "p" } }]
+              }
+            }
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          { "scope": { "kind": "panel", "panelId": "p" }, "ids": ["act"] },
+          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["act"] }
+        ]
+      }
+    },
+    {
+      "name": "command bind must be an object — server rejects, client drops the action",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [{ "id": "qty", "type": "int64" }]
+          }
+        ],
+        "actions": [{ "name": "bad", "target": { "command": "cmd.x", "bind": [] } }]
+      },
+      "server": { "valid": false, "errorsContain": ["bind must be an object"] },
+      "client": { "actionIds": [] }
+    },
+    {
+      "name": "command bind value must be an action-expression string — server rejects, client drops",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [{ "id": "qty", "type": "int64" }]
+          }
+        ],
+        "actions": [{ "name": "bad", "target": { "command": "cmd.x", "bind": { "qty": 42 } } }]
+      },
+      "server": { "valid": false, "errorsContain": ["must be an action-expression string"] },
+      "client": { "actionIds": [] }
+    },
+    {
+      "name": "reserved key column: a table with a row action + a 'key' column — server rejects, client trusts",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s",
+            "key": ["k"],
+            "columns": [
+              { "id": "k", "type": "string" },
+              { "id": "key", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": { "rowActions": [{ "name": "r", "target": { "openPanel": "p" } }] }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["reserved for the row's primary key"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["r"] }
+        ]
+      }
     }
   ]
 }

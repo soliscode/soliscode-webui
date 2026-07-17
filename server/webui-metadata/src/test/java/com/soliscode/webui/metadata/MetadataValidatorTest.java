@@ -643,6 +643,150 @@ class MetadataValidatorTest {
                 () -> "expected an unknown chrome container to be ignored but got " + validator.validate(json));
     }
 
+    // --- Scoped actions + bind typing (ADR-0019 Phase B, B5b) ---
+
+    /** A definition with a command + a panel/view/row action set, for the scoped-action cases. */
+    private static String scoped(final String panelActions, final String viewActions,
+            final String rowActions) {
+        return """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["k"],
+                    "columns": [ { "id": "k", "type": "string" } ] } ],
+                  "commands": [ { "id": "cmd.x", "title": "X", "source": "s", "timeoutMs": 1000,
+                    "unknownOutcomeGuidance": "g",
+                    "params": [ { "id": "symbol", "type": "string" }, { "id": "qty", "type": "int64" } ] } ],
+                  "panels": [ { "id": "p", "title": "T", "actions": [ %s ],
+                    "view": { "type": "table", "table": "t", "actions": [ %s ],
+                      "config": { "rowActions": [ %s ] } } } ] }
+                """.formatted(panelActions, viewActions, rowActions);
+    }
+
+    @Test
+    void wellFormedScopedActionsAreAccepted() {
+        final String json = scoped(
+                "{ \"name\": \"p1\", \"target\": { \"builtin\": \"settings\" } }",
+                "{ \"name\": \"v1\", \"target\": { \"openPanel\": \"p\" } }",
+                "{ \"name\": \"r1\", \"target\": { \"command\": \"cmd.x\","
+                        + " \"bind\": { \"symbol\": \"row.k\", \"qty\": \"1\" } } }");
+        assertTrue(validator.validate(json).isEmpty(),
+                () -> "expected scoped actions to be accepted but got " + validator.validate(json));
+    }
+
+    @Test
+    void aDuplicateActionNameWithinARowScopeIsRejected() {
+        assertRejected(
+                scoped("", "",
+                        "{ \"name\": \"dup\", \"target\": { \"openPanel\": \"p\" } },"
+                                + "{ \"name\": \"dup\", \"target\": { \"openPanel\": \"p\" } }"),
+                "duplicate action name: dup");
+    }
+
+    @Test
+    void aRowActionOpeningAnUnknownPanelIsRejected() {
+        assertRejected(
+                scoped("", "", "{ \"name\": \"r\", \"target\": { \"openPanel\": \"nope\" } }"),
+                "unknown panel: nope");
+    }
+
+    @Test
+    void aScopedActionCommandBindReferencingANonParamIsRejected() {
+        assertRejected(
+                scoped("", "",
+                        "{ \"name\": \"r\", \"target\": { \"command\": \"cmd.x\","
+                                + " \"bind\": { \"nope\": \"row.k\" } } }"),
+                "bind param 'nope' is not a param of command cmd.x");
+    }
+
+    @Test
+    void aCommandBindThatIsNotAnObjectIsRejected() {
+        // The interpreter's commandTarget drops a command action whose `bind` is not a plain object, so a
+        // published document must reject it too (drift parity).
+        assertRejected(
+                scoped("", "",
+                        "{ \"name\": \"r\", \"target\": { \"command\": \"cmd.x\", \"bind\": [] } }"),
+                "bind must be an object");
+    }
+
+    @Test
+    void aCommandBindWithANonStringValueIsRejected() {
+        assertRejected(
+                scoped("", "",
+                        "{ \"name\": \"r\", \"target\": { \"command\": \"cmd.x\","
+                                + " \"bind\": { \"symbol\": 42 } } }"),
+                "bind param 'symbol' must be an action-expression string");
+    }
+
+    @Test
+    void aSameActionNameAcrossDifferentScopesIsAllowed() {
+        // Each scope is an independent namespace (the client resolves nearest-scope-wins), so a panel and a
+        // row action may share a name.
+        final String json = scoped(
+                "{ \"name\": \"act\", \"target\": { \"builtin\": \"settings\" } }", "",
+                "{ \"name\": \"act\", \"target\": { \"openPanel\": \"p\" } }");
+        assertTrue(validator.validate(json).isEmpty(),
+                () -> "expected same-name across scopes to be accepted but got " + validator.validate(json));
+    }
+
+    @Test
+    void aNonPrimaryKeyColumnNamedKeyIsRejected() {
+        // `key` is reserved for the row's primary key in action expressions (ADR-0019 B5b), so a column
+        // named `key` would be shadowed — reject it at the table level.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["k"],
+                    "columns": [ { "id": "k", "type": "string" }, { "id": "key", "type": "string" } ] } ] }
+                """,
+                "reserved for the row's primary key");
+    }
+
+    @Test
+    void aColumnNamedKeyIsRejectedEvenAsTheSolePrimaryKey() {
+        // `row.key` is always the primary key rendered as a string (RecordKey), so a same-named PK column
+        // would still be shadowed (and its typed value coerced) — reject it regardless.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["key"],
+                    "columns": [ { "id": "key", "type": "int64" } ] } ] }
+                """,
+                "reserved for the row's primary key");
+    }
+
+    @Test
+    void aVirtualTableDeriveColumnNamedKeyIsRejected() {
+        // The `key` reservation extends to virtual-table outputs — a derive column id here would emit a `key`
+        // row field, shadowed by `row.key` just like a source column.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "v", "type": "virtual", "key": ["k"], "pipeline": [
+                    { "op": "derive", "columns": [ { "id": "key", "type": "string", "expr": "'x'" } ] } ] } ] }
+                """,
+                "reserved for the row's primary key");
+    }
+
+    @Test
+    void aVirtualTableJoinSelectOutputNamedKeyIsRejected() {
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "v", "type": "virtual", "key": ["k"], "pipeline": [
+                    { "op": "join", "right": "other", "on": [], "select": { "key": "foo" } } ] } ] }
+                """,
+                "reserved for the row's primary key");
+    }
+
+    @Test
+    void aVirtualTableAggregateOutputNamedKeyIsRejected() {
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "v", "type": "virtual", "key": ["k"], "pipeline": [
+                    { "op": "aggregate", "groupBy": ["k"],
+                      "aggregates": [ { "id": "key", "fn": "sum", "of": "x" } ] } ] } ] }
+                """,
+                "reserved for the row's primary key");
+    }
+
     private void assertRejected(final String json, final String expected) {
         final List<MetadataError> errors = validator.validate(json);
         assertFalse(errors.isEmpty(), "expected validation errors");

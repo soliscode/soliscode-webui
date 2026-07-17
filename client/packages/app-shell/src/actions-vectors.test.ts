@@ -11,7 +11,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { interpret } from './interpreter.js';
+import { interpret, type ActionScope } from './interpreter.js';
 
 const VECTOR_DIR = join(
   dirname(fileURLToPath(import.meta.url)),
@@ -28,6 +28,8 @@ interface ActionCase {
     menuActionIds?: string[];
     /** Optional: expected default of each `chrome.<container>.labelStyle` emitted setting. */
     chrome?: Record<string, string>;
+    /** Optional: ids the interpreter keeps at a given non-global scope (`atScope`), in order. */
+    scopedActions?: { scope: ActionScope; ids: string[] }[];
   };
 }
 
@@ -54,6 +56,14 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
           for (const [container, expected] of Object.entries(c.client.chrome)) {
             const decl = model.settings.find((s) => s.id === `chrome.${container}.labelStyle`);
             expect(decl?.default, `chrome.${container}.labelStyle default`).toBe(expected);
+          }
+        }
+        if (c.client.scopedActions !== undefined) {
+          for (const { scope, ids } of c.client.scopedActions) {
+            expect(
+              model.actions.atScope(scope).map((a) => a.id),
+              `atScope ${scope.kind}`
+            ).toEqual(ids);
           }
         }
       });
