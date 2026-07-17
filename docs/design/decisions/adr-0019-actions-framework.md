@@ -73,10 +73,21 @@
 >   **menu-only** (tagged/scoped so they never leak into panel/view/row surfaces).
 > - **Slicing** (each its own MR + Codex review): **B1** expression evaluator (`@soliscode/expr` + grammar
 >   fixture); **B2** registry scope extension + `ScopeContext`; **B0/selection-snapshot** before **B3**
->   view+panel surfaces; **B4a** list/array param type (doc 07 params are scalar today) *before* **B4b** row
->   surface + `bind` + `bulk`; **B5a** `command`-target modal host (`CommandForm`+`CommandTracker`);
->   **B5b** validator (scoped-unique names, `bind` typed vs the target command's params, guard parse-check)
->   + fixtures. `intent` targets stay deferred to the ADR-0016 Phase-2 resolver.
+>   view+panel surfaces; **B4b** row surface + `bind`; **B5a** `command`-target modal host
+>   (`CommandForm`+`CommandTracker`); **B5b** validator (scoped-unique names, `bind` typed vs the target
+>   command's params) + fixtures. `intent` targets stay deferred to the ADR-0016 Phase-2 resolver.
+> - **Amendment (2026-07-17) — B4a re-cut + array-param deferred (Codex design review, proceed-with-changes).**
+>   The wire value model (`command.proto` `map<string, FieldValue> params`; `FieldValue` is a **scalar-only**
+>   oneof — no list) can't carry a true array param, so declaring an `array`/`list` command param would be
+>   metadata the normal form + `CommandTracker` path cannot submit. Therefore **B4a delivers the bulk
+>   *per-row* foundation** (`bulk: "per-row"`: fan out one `COMMAND` per selected row — snapshot the
+>   selection at invoke, **preflight every row's binds before sending any**, one correlation + audit entry
+>   per row under a client group id, explicit partial-failure summary, no rollback/auto-retry, concurrency
+>   cap) with **command params staying scalar-only**. The true **list/array param type** (metadata + a
+>   repeatable form control + server validation) is deferred to an **explicit protocol slice** adding a
+>   `ListValue { repeated FieldValue values }` carrier + a `list_value` arm (additive minor bump, shared
+>   codec vectors) — "same `COMMAND` flow, richer value model." `bulk: "array"` is rejected/deferred until
+>   then. The guard/`bind` **expression** parse-check moves to **B5b-2** (needs a Java `@soliscode/expr` port).
 
 ## Context
 

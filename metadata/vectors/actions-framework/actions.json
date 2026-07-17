@@ -524,6 +524,52 @@
           { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["r"] }
         ]
       }
+    },
+    {
+      "name": "bulk per-row: accepted by both — client keeps the command action (B4a)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [{ "id": "symbol", "type": "string" }]
+          }
+        ],
+        "actions": [
+          {
+            "name": "bulk-x",
+            "target": { "command": "cmd.x", "bulk": "per-row", "bind": { "symbol": "row.key" } }
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": ["bulk-x"] }
+    },
+    {
+      "name": "bulk array: deferred — server rejects (no wire carrier), client drops (fail-closed)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g"
+          }
+        ],
+        "actions": [{ "name": "bulk-x", "target": { "command": "cmd.x", "bulk": "array" } }]
+      },
+      "server": { "valid": false, "errorsContain": ["bulk mode must be 'per-row'"] },
+      "client": { "actionIds": [] }
     }
   ]
 }

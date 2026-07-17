@@ -248,6 +248,33 @@ describe('interpret', () => {
       }
     });
 
+    it('parses bulk "per-row" onto a command target; drops "array"/unknown bulk (fail-closed)', () => {
+      const model2 = withActions([
+        {
+          name: 'bulk-perrow',
+          target: { command: 'cmd.x', bulk: 'per-row', bind: { qty: 'row.qty' } },
+        },
+        { name: 'bulk-array', target: { command: 'cmd.x', bulk: 'array' } },
+        { name: 'bulk-bogus', target: { command: 'cmd.x', bulk: 'nope' } },
+        { name: 'no-bulk', target: { command: 'cmd.x' } },
+      ]);
+      // `array` needs a wire list carrier (deferred) and an unknown bulk mode is invalid, so both drop.
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual([
+        'bulk-perrow',
+        'no-bulk',
+      ]);
+      const target = model2.actions.get('bulk-perrow')?.target;
+      expect(target?.kind).toBe('command');
+      if (target?.kind === 'command') {
+        expect(target.bulk).toBe('per-row');
+        expect(target.bind?.['qty']?.eval({ row: { qty: 7 } })).toBe(7);
+      }
+      const plain = model2.actions.get('no-bulk')?.target; // single-target: no bulk
+      if (plain?.kind === 'command') {
+        expect(plain.bulk).toBeUndefined();
+      }
+    });
+
     it('drops a command action whose bind wont parse, a non-string bind, or a non-form mode (fail-closed)', () => {
       const model2 = withActions([
         { name: 'bad-bind', target: { command: 'cmd.x', bind: { qty: '1 +' } } },
