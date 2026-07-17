@@ -30,7 +30,9 @@ import {
   createTelemetryCollector,
   type ConnectionClient,
   type FrameScheduler,
+  type PanelRow,
 } from '@soliscode/connection';
+import type { ExprContext } from '@soliscode/expr';
 import {
   createConnectionSettingsStore,
   createConnectionThemeStore,
@@ -79,7 +81,9 @@ import {
 } from './panel-host.js';
 import { mountTableView, type TableEditingServices } from './table-view.js';
 import { createViewSelectionRegistry, type ViewSelectionRegistry } from './selection-store.js';
-import { ActionToolbar } from './action-toolbar.js';
+import { ActionToolbar, type ScopedAction } from './action-toolbar.js';
+import { RowActionMenu, showsInRowMenu } from './row-action-menu.js';
+import { buildScopeContext, evaluateAction } from './action-context.js';
 import { ThemeSwitcher } from './theme-switcher.js';
 import {
   createLinkCoordinator,
@@ -226,7 +230,15 @@ function mountPanel(
     viewKey: string,
     view: ViewModel,
     host: HTMLElement
-  ) => { dispose: () => void }
+  ) => { dispose: () => void },
+  openRowMenu?: (
+    viewKey: string,
+    view: ViewModel,
+    rowKey: string,
+    row: PanelRow | undefined,
+    clientX: number,
+    clientY: number
+  ) => void
 ): () => void {
   const disposers: Array<() => void> = [];
   // One link coordinator per panel (ADR-0016): owns the panel's single linkBus.onContext registration
@@ -267,7 +279,8 @@ function mountPanel(
         liveAdopt?.registerView,
         visibility,
         selectionRegistry,
-        mountViewToolbar
+        mountViewToolbar,
+        openRowMenu
       )
     );
   };
@@ -314,7 +327,15 @@ function mountViewContent(
     viewKey: string,
     view: ViewModel,
     host: HTMLElement
-  ) => { dispose: () => void }
+  ) => { dispose: () => void },
+  openRowMenu?: (
+    viewKey: string,
+    view: ViewModel,
+    rowKey: string,
+    row: PanelRow | undefined,
+    clientX: number,
+    clientY: number
+  ) => void
 ): () => void {
   // Split the leaf into a view-toolbar strip (ADR-0019 Phase B) above the view content: the toolbar and
   // the imperatively-mounted grid/form/chart get SEPARATE hosts so they never fight for the same
@@ -352,7 +373,12 @@ function mountViewContent(
       editing,
       theme,
       visibility,
-      selectionRegistry?.storeFor(viewKey)
+      selectionRegistry?.storeFor(viewKey),
+      openRowMenu
+        ? (rowKey, row, clientX, clientY) => {
+            openRowMenu(viewKey, view, rowKey, row, clientX, clientY);
+          }
+        : undefined
     );
     // Panel linking (ADR-0016): bridge this view's user selection + filter overlay ↔ the bus per its
     // metadata `linking`.
@@ -833,6 +859,50 @@ export function AppShell({
     [mountPortal, settingsService]
   );
 
+  // The single open row action menu (ADR-0019 Phase B, B4b): a grid row right-click resolves the row's
+  // scoped actions + a point-in-time context (the acted row + the current selection snapshot) and, if any
+  // are visible, opens the menu at the cursor. Suppressed while the panel is badged for reload (its grid
+  // rows are stale against the live registry).
+  const [rowMenu, setRowMenu] = useState<{
+    actions: ScopedAction[];
+    ctx: ExprContext;
+    x: number;
+    y: number;
+  } | null>(null);
+  const openRowMenu = useCallback(
+    (
+      viewKey: string,
+      view: ViewModel,
+      rowKey: string,
+      row: PanelRow | undefined,
+      clientX: number,
+      clientY: number
+    ): void => {
+      const viewId = view.id;
+      const panelId = viewKey.slice(0, viewKey.length - viewId.length - 1);
+      if (pendingReloadRef.current.has(panelId)) {
+        return; // a reload-badged panel runs on a stale definition — don't act on its rows
+      }
+      const current = modelRef.current;
+      const scoped = current.actions.resolveWithScope({ kind: 'row', panelId, viewId });
+      const ctx = buildScopeContext({
+        appId: current.app.id,
+        panelId,
+        viewId,
+        selection: selectionRegistryRef.current.get(viewKey)?.snapshot(),
+        row: { columns: row?.fields ?? {}, key: rowKey },
+      });
+      // Open only when a row action is actually visible (the grid already suppressed the native menu).
+      if (
+        !scoped.filter(showsInRowMenu).some(({ action }) => evaluateAction(action, ctx).visible)
+      ) {
+        return;
+      }
+      setRowMenu({ actions: scoped, ctx, x: clientX, y: clientY });
+    },
+    []
+  );
+
   // Server-side services an editable table needs, as accessors (not captured objects) so a tracker or
   // catalog swap (connection change / live metadata update) can't go stale. Reject/timeout surface in
   // the notification panel via the center's client raise.
@@ -888,7 +958,8 @@ export function AppShell({
             liveAdopt,
             visibility,
             selectionRegistryRef.current,
-            mountViewToolbar
+            mountViewToolbar,
+            openRowMenu
           ),
       });
     },
@@ -904,6 +975,7 @@ export function AppShell({
       mountPortal,
       liveAdopt,
       mountViewToolbar,
+      openRowMenu,
     ]
   );
 
@@ -934,7 +1006,8 @@ export function AppShell({
               liveAdopt,
               visibility,
               selectionRegistryRef.current,
-              mountViewToolbar
+              mountViewToolbar,
+              openRowMenu
             )
         : undefined;
     },
@@ -950,6 +1023,7 @@ export function AppShell({
       mountPortal,
       liveAdopt,
       mountViewToolbar,
+      openRowMenu,
     ]
   );
 
@@ -1246,6 +1320,9 @@ export function AppShell({
             // editing.getCommand, the form readopt — resolve against the new catalog.
             modelRef.current = next;
             setModel(next);
+            // Close any open row menu (ADR-0019 B4b): a breaking update may badge the panel + change its
+            // rows' actions, so a transient menu must never leave a stale row action clickable.
+            setRowMenu(null);
             orchestrateReadoption(prev, next);
           }
         })
@@ -1388,6 +1465,23 @@ export function AppShell({
       {/* Form/notification panels render here (issue #49): portalled into their Dockview container's host,
           but their React fibers live under this ConfigProvider, so AntD is themed and there's one root. */}
       {[...portalMounts].map(([key, { host, node }]) => createPortal(node, host, key))}
+      {/* The row action menu (ADR-0019 B4b): a single fixed-position overlay opened at a grid row right-click. */}
+      {rowMenu !== null && (
+        <RowActionMenu
+          actions={rowMenu.actions}
+          ctx={rowMenu.ctx}
+          appId={model.app.id}
+          x={rowMenu.x}
+          y={rowMenu.y}
+          settingsService={settingsService}
+          onInvoke={(action) => {
+            dispatchAction(action.target);
+          }}
+          onDismiss={() => {
+            setRowMenu(null);
+          }}
+        />
+      )}
     </ConfigProvider>
   );
 }

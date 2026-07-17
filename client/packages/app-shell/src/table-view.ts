@@ -38,6 +38,7 @@ import {
   type CommandTracker,
   type ConnectionClient,
   type FrameScheduler,
+  type PanelRow,
   type SortSpec,
   type SubscribeSpec,
 } from '@soliscode/connection';
@@ -121,7 +122,13 @@ export function mountTableView(
   editing?: TableEditingServices,
   theme?: ThemeEngine,
   visibility?: GridVisibility,
-  selectionStore?: SelectionStore
+  selectionStore?: SelectionStore,
+  onRowContextMenu?: (
+    rowKey: string,
+    row: PanelRow | undefined,
+    clientX: number,
+    clientY: number
+  ) => void
 ): MountedView {
   if (!view.table) {
     container.textContent = `View "${view.id}" is a table view with no bound table.`;
@@ -546,6 +553,9 @@ export function mountTableView(
             selectionStore.set(snapshot);
           }
         : undefined,
+      // Row right-click → the row action menu (ADR-0019 Phase B B4b). The grid selects the row + gives
+      // its position; the shell opens the menu for this view's scope.
+      onRowContextMenu,
       onViewport: (first, last) => {
         channel.setViewport(first, last);
       },

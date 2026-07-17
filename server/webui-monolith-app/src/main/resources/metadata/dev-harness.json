@@ -220,6 +220,22 @@
           }
         ],
         "config": {
+          "rowActions": [
+            {
+              "name": "row-open-watchlist",
+              "label": "Open in Watchlist",
+              "icon": "table",
+              "description": "Open the watchlist panel",
+              "target": { "openPanel": "panel.watchlist" }
+            },
+            {
+              "name": "row-many",
+              "label": "Bulk action",
+              "description": "Enabled only when 2+ rows are selected",
+              "enabledWhen": "selection.count >= 2",
+              "target": { "openPanel": "panel.watchlist" }
+            }
+          ],
           "columns": [
             {
               "ref": "symbol",
