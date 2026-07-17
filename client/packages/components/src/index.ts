@@ -97,9 +97,12 @@ export { NotificationPanel, type NotificationPanelProps } from './notification-p
 export {
   compileField,
   compileFields,
+  buildCommandParams,
   type FieldContract,
   type ParamDeclaration,
   type ParamType,
+  type BuildParamsResult,
+  type ParamError,
 } from './field-contract.js';
 export {
   CommandForm,

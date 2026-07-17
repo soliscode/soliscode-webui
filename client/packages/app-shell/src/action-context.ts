@@ -50,6 +50,22 @@ export function buildScopeContext(input: ScopeContextInput): ExprContext {
   return ctx;
 }
 
+/**
+ * The selected rows carried in an invocation context (`selection.rows`, each row = its column values +
+ * the reserved `key`), for a per-row bulk fan-out (B4a-2). Returns `[]` when the context carries no
+ * selection (a global/menu action, or an empty selection).
+ */
+export function selectionRows(ctx: ExprContext): Record<string, unknown>[] {
+  const selection = ctx['selection'];
+  if (selection !== null && typeof selection === 'object' && 'rows' in selection) {
+    const rows = selection.rows;
+    if (Array.isArray(rows)) {
+      return rows as Record<string, unknown>[];
+    }
+  }
+  return [];
+}
+
 /** Whether a selection of `count` rows satisfies an action's `selection` requirement (undefined ⇒ always). */
 export function selectionAllows(spec: SelectionSpec | undefined, count: number): boolean {
   if (spec === undefined) {

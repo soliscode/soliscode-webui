@@ -4,7 +4,12 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
-import { compileField, type ParamDeclaration, type ParamType } from './field-contract.js';
+import {
+  buildCommandParams,
+  compileField,
+  type ParamDeclaration,
+  type ParamType,
+} from './field-contract.js';
 
 interface ParamCase {
   name: string;
@@ -108,5 +113,34 @@ describe('field contract — client-only edge cases (the server never receives t
 
   it('rejects a non-finite float64', () => {
     expect(compileField({ id: 'f', type: 'float64' }).validate(Number.NaN)).toBeDefined();
+  });
+});
+
+describe('buildCommandParams', () => {
+  const params: ParamDeclaration[] = [
+    { id: 'symbol', type: 'string', required: true },
+    { id: 'qty', type: 'int64', required: true },
+    { id: 'note', type: 'string' },
+  ];
+
+  it('converts a valid values map to wire params, omitting an absent optional param', () => {
+    const built = buildCommandParams(params, { symbol: 'AAA', qty: '5' });
+    expect(built.errors).toEqual([]);
+    expect(built.params).toEqual({
+      symbol: { t: 'string', v: 'AAA' },
+      qty: { t: 'int64', v: 5n },
+    });
+  });
+
+  it('collects a validation error for a missing required param (and leaves it out)', () => {
+    const built = buildCommandParams(params, { symbol: 'AAA' });
+    expect(built.errors).toEqual([{ field: 'qty', message: 'is required' }]);
+    expect(built.params['qty']).toBeUndefined();
+  });
+
+  it('collects a validation error for a wrong-typed value', () => {
+    const built = buildCommandParams(params, { symbol: 'AAA', qty: 'abc' });
+    expect(built.errors.map((e) => e.field)).toEqual(['qty']);
+    expect(built.params['symbol']).toEqual({ t: 'string', v: 'AAA' });
   });
 });

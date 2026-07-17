@@ -5,6 +5,7 @@ import {
   buildScopeContext,
   evaluateAction,
   selectionAllows,
+  selectionRows,
   type SelectionSnapshot,
 } from './action-context.js';
 import type { ActionModel } from './interpreter.js';
@@ -109,3 +110,15 @@ describe('evaluateAction', () => {
 function snap(count: number): SelectionSnapshot {
   return { count, keys: [], rows: [] };
 }
+
+describe('selectionRows', () => {
+  it('returns the selection rows carried in the context', () => {
+    const rows = [{ symbol: 'AAA', key: 'AAA' }];
+    const ctx = buildScopeContext({ appId: 'a', selection: { count: 1, keys: ['AAA'], rows } });
+    expect(selectionRows(ctx)).toEqual(rows);
+  });
+
+  it('returns [] when the context carries no selection', () => {
+    expect(selectionRows(buildScopeContext({ appId: 'a' }))).toEqual([]);
+  });
+});

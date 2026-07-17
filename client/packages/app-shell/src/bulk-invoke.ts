@@ -1,0 +1,150 @@
+/**
+ * Per-row bulk command fan-out (ADR-0019 Phase B, B4a-2). A `command` action with `bulk: "per-row"`,
+ * invoked against a multi-row selection, submits ONE command per selected row (each its own
+ * {@link CommandTracker} correlation + server audit entry — there is no atomic multi-row wire form yet,
+ * see the deferred array-param protocol slice). Guardrails (per the Codex design review):
+ *
+ * - **Snapshot at invoke** — the caller passes the rows captured when the action fired.
+ * - **Preflight every row before sending any** — build + validate each row's params first; if ANY row's
+ *   bind fails to resolve or a param is invalid, abort the whole group and submit nothing (no partial send).
+ * - **Capped concurrency** — a bounded worker pool, so a large selection doesn't flood the command lane.
+ * - **Explicit partial-failure summary** — one notification tallying succeeded / rejected / timed-out; no
+ *   rollback, no automatic retry.
+ */
+import {
+  buildCommandParams,
+  type ClientNotification,
+  type CommandDefinition,
+} from '@soliscode/components';
+import type { CommandState, CommandTracker, CommandValue } from '@soliscode/connection';
+import type { CompiledExpr, ExprContext } from '@soliscode/expr';
+
+/** How many per-row commands may be in flight at once (keeps a large selection off the command lane). */
+const MAX_CONCURRENCY = 8;
+
+/** The tally of a bulk fan-out's terminal outcomes. */
+export interface BulkOutcome {
+  total: number;
+  succeeded: number;
+  rejected: number;
+  timedOut: number;
+}
+
+export interface BulkInvokeDeps {
+  tracker: CommandTracker;
+  /** Raise the summary / preflight-failure notification (the shell's notification center). */
+  raise: (notification: ClientNotification) => void;
+}
+
+/**
+ * Fan a command out over `rows`, one submission per row. Returns once every submission has settled (or
+ * immediately, having raised a warning, if the preflight aborts). `bind` is evaluated per row against a
+ * `{ ...ctx, row }` context (so `row.<col>` / `row.key` read that row); the shared `selection.*` stays.
+ */
+export async function invokeBulkPerRow(
+  command: CommandDefinition,
+  bind: Record<string, CompiledExpr> | undefined,
+  ctx: ExprContext,
+  rows: Record<string, unknown>[],
+  deps: BulkInvokeDeps
+): Promise<void> {
+  if (rows.length === 0) {
+    return;
+  }
+  // Preflight: build every row's params up front. A single failure aborts the group (no partial send).
+  const perRow: Record<string, CommandValue>[] = [];
+  for (const row of rows) {
+    const values: Record<string, unknown> = {};
+    if (bind) {
+      const rowCtx: ExprContext = { ...ctx, row };
+      for (const [param, expr] of Object.entries(bind)) {
+        let value: unknown;
+        try {
+          value = expr.eval(rowCtx);
+        } catch {
+          value = undefined;
+        }
+        if (value === undefined) {
+          deps.raise(notSubmitted(command, `could not resolve '${param}' for a selected row`));
+          return;
+        }
+        values[param] = value;
+      }
+    }
+    const built = buildCommandParams(command.params, values);
+    if (built.errors.length > 0) {
+      const first = built.errors[0];
+      const detail = first
+        ? `${first.field}: ${first.message}`
+        : 'a selected row failed validation';
+      deps.raise(notSubmitted(command, detail));
+      return;
+    }
+    perRow.push(built.params);
+  }
+  deps.raise(summarize(command, await runBulk(command, deps.tracker, perRow)));
+}
+
+/** Submit each row's params through the tracker with a bounded worker pool, tallying terminal outcomes. */
+async function runBulk(
+  command: CommandDefinition,
+  tracker: CommandTracker,
+  perRow: Record<string, CommandValue>[]
+): Promise<BulkOutcome> {
+  const outcome: BulkOutcome = { total: perRow.length, succeeded: 0, rejected: 0, timedOut: 0 };
+  let next = 0;
+  const worker = async (): Promise<void> => {
+    for (let i = next++; i < perRow.length; i = next++) {
+      const params = perRow[i];
+      if (params === undefined) {
+        continue;
+      }
+      let state: CommandState;
+      try {
+        state = await tracker.submit(command.id, params, { timeoutMs: command.timeoutMs }).settled;
+      } catch {
+        outcome.timedOut += 1; // an unexpected settled rejection ⇒ unknown outcome (treated as a timeout)
+        continue;
+      }
+      if (state.phase === 'result') {
+        outcome.succeeded += 1;
+      } else if (state.phase === 'reject') {
+        outcome.rejected += 1;
+      } else {
+        outcome.timedOut += 1; // 'timeout' (server / clientDeadline / disconnected)
+      }
+    }
+  };
+  const pool = Array.from({ length: Math.min(MAX_CONCURRENCY, perRow.length) }, () => worker());
+  await Promise.all(pool);
+  return outcome;
+}
+
+/** The preflight-abort notification: nothing was submitted, and why. */
+function notSubmitted(command: CommandDefinition, reason: string): ClientNotification {
+  return {
+    severity: 'warning',
+    title: `${command.title ?? command.id}: not submitted`,
+    body: `Nothing was submitted — ${reason}.`,
+  };
+}
+
+/** The post-fan-out summary notification: how many of the group's commands each terminal outcome. */
+export function summarize(command: CommandDefinition, outcome: BulkOutcome): ClientNotification {
+  const parts = [`${String(outcome.succeeded)} succeeded`];
+  if (outcome.rejected > 0) {
+    parts.push(`${String(outcome.rejected)} rejected`);
+  }
+  if (outcome.timedOut > 0) {
+    parts.push(`${String(outcome.timedOut)} timed out`);
+  }
+  const allOk = outcome.succeeded === outcome.total;
+  const label = command.title ?? command.id;
+  return {
+    severity: allOk ? 'success' : outcome.succeeded === 0 ? 'error' : 'warning',
+    title: `${label}: ${String(outcome.succeeded)} of ${String(outcome.total)} submitted`,
+    body: allOk
+      ? `${parts.join(', ')}.`
+      : `${parts.join(', ')}. Bulk actions are not retried automatically.`,
+  };
+}
