@@ -730,29 +730,28 @@ class MetadataValidatorTest {
 
     @Test
     void aNonPrimaryKeyColumnNamedKeyIsRejected() {
-        // `key` is reserved for the row's primary key in action expressions (ADR-0019 B5b), so a non-PK
-        // column named `key` would be shadowed — reject it at the table level.
+        // `key` is reserved for the row's primary key in action expressions (ADR-0019 B5b), so a column
+        // named `key` would be shadowed — reject it at the table level.
         assertRejected("""
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "dataSources": [ { "id": "s", "plugin": "p" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["k"],
                     "columns": [ { "id": "k", "type": "string" }, { "id": "key", "type": "string" } ] } ] }
                 """,
-                "'key' is reserved for the row's primary key");
+                "reserved for the row's primary key");
     }
 
     @Test
-    void aColumnNamedKeyThatIsTheSolePrimaryKeyIsAccepted() {
-        // When the table's sole primary key IS the `key` column, `row.key` and the column coincide — no
-        // ambiguity, so it is allowed.
-        final String json = """
+    void aColumnNamedKeyIsRejectedEvenAsTheSolePrimaryKey() {
+        // `row.key` is always the primary key rendered as a string (RecordKey), so a same-named PK column
+        // would still be shadowed (and its typed value coerced) — reject it regardless.
+        assertRejected("""
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "dataSources": [ { "id": "s", "plugin": "p" } ],
                   "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["key"],
-                    "columns": [ { "id": "key", "type": "string" } ] } ] }
-                """;
-        assertTrue(validator.validate(json).isEmpty(),
-                () -> "expected a sole-PK 'key' column to be accepted but got " + validator.validate(json));
+                    "columns": [ { "id": "key", "type": "int64" } ] } ] }
+                """,
+                "reserved for the row's primary key");
     }
 
     private void assertRejected(final String json, final String expected) {

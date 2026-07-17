@@ -481,7 +481,7 @@
       "client": { "actionIds": [] }
     },
     {
-      "name": "reserved key column: a table with a row action + a non-PK 'key' column — server rejects, client trusts",
+      "name": "reserved key column: a table with a row action + a 'key' column — server rejects, client trusts",
       "metadata": {
         "metadataVersion": "1.0",
         "app": { "id": "a", "version": "1" },
@@ -512,7 +512,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": ["'key' is reserved for the row's primary key"]
+        "errorsContain": ["reserved for the row's primary key"]
       },
       "client": {
         "actionIds": [],
