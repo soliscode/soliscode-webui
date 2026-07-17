@@ -1245,6 +1245,11 @@ export function AppShell({
         dispatchAction(target);
         return;
       }
+      if (target.bulk === 'per-row') {
+        // B4a is plumbing only — the per-row fan-out is B4a-2. Fail closed rather than silently running
+        // the command single-target against one row's bind (the wrong semantics for a bulk action).
+        return;
+      }
       const command = modelRef.current.commands.get(target.command);
       const tracker = trackerRef.current;
       if (!command || !tracker) {
