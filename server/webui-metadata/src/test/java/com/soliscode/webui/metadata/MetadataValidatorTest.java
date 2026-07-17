@@ -754,6 +754,39 @@ class MetadataValidatorTest {
                 "reserved for the row's primary key");
     }
 
+    @Test
+    void aVirtualTableDeriveColumnNamedKeyIsRejected() {
+        // The `key` reservation extends to virtual-table outputs — a derive column id here would emit a `key`
+        // row field, shadowed by `row.key` just like a source column.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "v", "type": "virtual", "key": ["k"], "pipeline": [
+                    { "op": "derive", "columns": [ { "id": "key", "type": "string", "expr": "'x'" } ] } ] } ] }
+                """,
+                "reserved for the row's primary key");
+    }
+
+    @Test
+    void aVirtualTableJoinSelectOutputNamedKeyIsRejected() {
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "v", "type": "virtual", "key": ["k"], "pipeline": [
+                    { "op": "join", "right": "other", "on": [], "select": { "key": "foo" } } ] } ] }
+                """,
+                "reserved for the row's primary key");
+    }
+
+    @Test
+    void aVirtualTableAggregateOutputNamedKeyIsRejected() {
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "v", "type": "virtual", "key": ["k"], "pipeline": [
+                    { "op": "aggregate", "groupBy": ["k"],
+                      "aggregates": [ { "id": "key", "fn": "sum", "of": "x" } ] } ] } ] }
+                """,
+                "reserved for the row's primary key");
+    }
+
     private void assertRejected(final String json, final String expected) {
         final List<MetadataError> errors = validator.validate(json);
         assertFalse(errors.isEmpty(), "expected validation errors");

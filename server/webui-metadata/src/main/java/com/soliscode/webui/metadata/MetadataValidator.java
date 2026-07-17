@@ -50,6 +50,12 @@ public final class MetadataValidator {
     // container in a `chrome` block is ignored (forward-compatible), like other additive metadata.
     private static final Set<String> CHROME_CONTAINERS =
             Set.of("topbar", "menubar", "view-toolbar", "row");
+    // `key` is reserved for the row's primary key in action expression contexts (ADR-0019): `row.key` /
+    // `selection.rows[i].key` always resolve to the RecordKey (the primary key rendered as a string), so a
+    // row field literally named `key` is shadowed. No table (source column or virtual-table output) may
+    // declare it — kept a table-level invariant so `row.key` is unambiguous over any view at any scope.
+    private static final String KEY_RESERVED =
+            "a column may not be named 'key': reserved for the row's primary key in action expressions";
 
     public List<MetadataError> validate(final String json) {
         final JsonNode root;
@@ -200,15 +206,10 @@ public final class MetadataValidator {
                 }
                 colIds.add(col.path("id").asText(""));
             }
-            // `key` is reserved in the action expression context (ADR-0019): `row.key` and
-            // `selection.rows[i].key` always resolve to the row's PRIMARY key rendered as a string
-            // (RecordKey), shadowing any column literally named `key` — even a same-named primary-key column,
-            // whose typed value the string identity would coerce. A scoped action at any level
-            // (global/panel/view/row) can render over any view of this table, so this is a table-level
-            // invariant: no source column may be named `key`.
+            // No source column may be named `key` (reserved — see KEY_RESERVED); a same-named primary-key
+            // column is rejected too, since `row.key` is the RecordKey string, not the column's typed value.
             if (colIds.contains("key")) {
-                err(base + "/columns", "a source column may not be named 'key': reserved for the row's "
-                        + "primary key in action expressions");
+                err(base + "/columns", KEY_RESERVED);
             }
             // Index the columns so panel-linking field maps can be validated against the bound table.
             tableColumns.put(node.path("id").asText(""), colIds);
@@ -252,6 +253,31 @@ public final class MetadataValidator {
                     if (!ref.isEmpty() && !tableIds.contains(ref)) {
                         err(base + "/pipeline/" + j + "/" + refField, "unknown table: " + ref);
                     }
+                }
+                rejectKeyOutput(op, base + "/pipeline/" + j);
+            }
+        }
+
+        /**
+         * Reject a virtual-table pipeline op that would emit a row field named `key` (reserved — see
+         * {@link #KEY_RESERVED}). Only ops that DECLARE a new output id can introduce one: a derive column
+         * id, a join `select` output key, or an aggregate output id. Pass-through ops (filter/project, and an
+         * aggregate's `groupBy` keys) can't introduce `key`, because no upstream op is allowed to declare it.
+         */
+        private void rejectKeyOutput(final JsonNode op, final String opBase) {
+            final JsonNode deriveColumns = op.path("columns");
+            for (int k = 0; k < deriveColumns.size(); k++) {
+                if ("key".equals(deriveColumns.get(k).path("id").asText(""))) {
+                    err(opBase + "/columns/" + k + "/id", KEY_RESERVED);
+                }
+            }
+            if (op.path("select").isObject() && op.path("select").has("key")) {
+                err(opBase + "/select/key", KEY_RESERVED);
+            }
+            final JsonNode aggregates = op.path("aggregates");
+            for (int k = 0; k < aggregates.size(); k++) {
+                if ("key".equals(aggregates.get(k).path("id").asText(""))) {
+                    err(opBase + "/aggregates/" + k + "/id", KEY_RESERVED);
                 }
             }
         }
