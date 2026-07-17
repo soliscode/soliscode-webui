@@ -35,12 +35,12 @@ describe('buildScopeContext', () => {
     });
   });
 
-  it('does not let the row key shadow a real `key` column (validator forbids it — B5b)', () => {
+  it('reserves `row.key` for the primary key (a `key` column is shadowed; validator forbids it — B5b)', () => {
     const ctx = buildScopeContext({
       appId: 'a',
       row: { columns: { key: 'COLVAL' }, key: 'ROWKEY' },
     });
-    expect((ctx['row'] as Record<string, unknown>)['key']).toBe('COLVAL'); // the column keeps its value
+    expect((ctx['row'] as Record<string, unknown>)['key']).toBe('ROWKEY'); // the primary key always wins
   });
 
   it('omits absent scope levels', () => {
@@ -90,10 +90,19 @@ describe('evaluateAction', () => {
     expect(evaluateAction(action, buildScopeContext({ appId: 'a' })).enabled).toBe(false);
   });
 
-  it('factors the selection requirement into enablement when a count is given', () => {
+  it('factors the selection requirement into enablement using ctx.selection.count', () => {
     const action = base({ selection: { mode: 'multi', min: 2 } });
-    expect(evaluateAction(action, {}, 1).enabled).toBe(false);
-    expect(evaluateAction(action, {}, 2).enabled).toBe(true);
+    expect(
+      evaluateAction(action, buildScopeContext({ appId: 'a', selection: snap(1) })).enabled
+    ).toBe(false);
+    expect(
+      evaluateAction(action, buildScopeContext({ appId: 'a', selection: snap(2) })).enabled
+    ).toBe(true);
+  });
+
+  it('disables a selection-requiring action when the context carries no selection (fail-closed)', () => {
+    const action = base({ selection: { mode: 'multi', min: 1 } });
+    expect(evaluateAction(action, buildScopeContext({ appId: 'a' })).enabled).toBe(false);
   });
 });
 

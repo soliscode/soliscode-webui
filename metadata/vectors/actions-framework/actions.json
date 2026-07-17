@@ -83,6 +83,20 @@
       "client": { "actionIds": ["ok"] }
     },
     {
+      "name": "non-string guard: dropped by the client (never renders unguarded)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
+        "actions": [
+          { "name": "bad", "target": { "openPanel": "p" }, "enabledWhen": 42 },
+          { "name": "ok", "target": { "openPanel": "p" } }
+        ]
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": ["ok"] }
+    },
+    {
       "name": "unknown panel ref: server rejects, client trusts (keeps the action)",
       "metadata": {
         "metadataVersion": "1.0",

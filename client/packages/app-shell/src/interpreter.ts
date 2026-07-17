@@ -637,9 +637,19 @@ function actionTarget(value: unknown): ActionTarget | null {
   return null; // command | intent → Phase B
 }
 
-/** Compile an optional action guard (`@soliscode/expr`); throws {@link CompileError} to drop the action on a parse error. */
+/**
+ * Compile an optional action guard (`@soliscode/expr`). An absent/empty guard is undefined; a
+ * present-but-non-string value (e.g. `enabledWhen: 42`) or a source that won't parse **throws**, so
+ * `interpretAction` drops the whole action (fail-closed — a malformed guard never renders unguarded).
+ */
 function guard(value: unknown): CompiledExpr | undefined {
-  const src = str(value);
+  if (value === undefined || value === null) {
+    return undefined;
+  }
+  if (typeof value !== 'string') {
+    throw new TypeError('action guard must be a string');
+  }
+  const src = value.trim();
   return src === '' ? undefined : compile(src);
 }
 

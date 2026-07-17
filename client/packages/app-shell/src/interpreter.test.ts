@@ -258,6 +258,15 @@ describe('interpret', () => {
       expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['ok']);
     });
 
+    it('drops an action with a non-string guard (never renders unguarded)', () => {
+      const model2 = withActions([
+        { name: 'bad', target: { openPanel: 'p' }, enabledWhen: 42 },
+        { name: 'obj', target: { openPanel: 'p' }, visibleWhen: {} },
+        { name: 'ok', target: { openPanel: 'p' } },
+      ]);
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['ok']);
+    });
+
     it('drops a duplicate action name (first-wins; the client drop is defensive vs the server validator)', () => {
       const model2 = withActions([
         { name: 'dup', label: 'First', target: { openPanel: 'p1' } },

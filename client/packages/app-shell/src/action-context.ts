@@ -29,8 +29,9 @@ export interface ScopeContextInput {
 
 /**
  * Build the expression context a guard evaluates against. `row.<col>` reads the row's columns; `row.key`
- * is the primary key — a real `key` column keeps its value (so no data is silently shadowed), and the
- * server validator rejects a `key` column in a row-action view (B5b), keeping `row.key` unambiguous.
+ * is **reserved** and always resolves to the row's primary key. A column literally named `key` is
+ * therefore shadowed in the context — the server validator rejects a `key` column in a row-action view
+ * (B5b), keeping `row.key` unambiguous.
  */
 export function buildScopeContext(input: ScopeContextInput): ExprContext {
   const ctx: ExprContext = { app: { id: input.appId } };
@@ -44,8 +45,7 @@ export function buildScopeContext(input: ScopeContextInput): ExprContext {
     ctx['selection'] = input.selection;
   }
   if (input.row !== undefined) {
-    const { columns, key } = input.row;
-    ctx['row'] = 'key' in columns ? columns : { ...columns, key };
+    ctx['row'] = { ...input.row.columns, key: input.row.key };
   }
   return ctx;
 }
@@ -70,19 +70,32 @@ export function selectionAllows(spec: SelectionSpec | undefined, count: number):
   return true;
 }
 
+/** The selection count in a context (`selection.count`), or undefined when there's no selection snapshot. */
+function selectionCountOf(ctx: ExprContext): number | undefined {
+  const selection = ctx['selection'];
+  if (typeof selection === 'object' && selection !== null && !Array.isArray(selection)) {
+    const count = (selection as Record<string, unknown>)['count'];
+    return typeof count === 'number' ? count : undefined;
+  }
+  return undefined;
+}
+
 /**
  * Resolve an action's visibility + enablement against a context: `visibleWhen`/`enabledWhen` guards (a
- * missing guard defaults true; a runtime error fails closed to false), plus the `selection` requirement
- * factored into enablement when a selection snapshot is present.
+ * missing guard defaults true; a runtime error fails closed to false). When the action declares a
+ * `selection` requirement it is factored into enablement using `ctx.selection.count`; if the action needs
+ * a selection but the context carries none, the action is disabled (fail-closed).
  */
 export function evaluateAction(
   action: ActionModel,
-  ctx: ExprContext,
-  selectionCount?: number
+  ctx: ExprContext
 ): { visible: boolean; enabled: boolean } {
   const visible = action.visibleWhen ? action.visibleWhen.bool(ctx) : true;
   const guardEnabled = action.enabledWhen ? action.enabledWhen.bool(ctx) : true;
-  const selectionEnabled =
-    selectionCount === undefined ? true : selectionAllows(action.selection, selectionCount);
+  let selectionEnabled = true;
+  if (action.selection !== undefined) {
+    const count = selectionCountOf(ctx);
+    selectionEnabled = count !== undefined && selectionAllows(action.selection, count);
+  }
   return { visible, enabled: guardEnabled && selectionEnabled };
 }
