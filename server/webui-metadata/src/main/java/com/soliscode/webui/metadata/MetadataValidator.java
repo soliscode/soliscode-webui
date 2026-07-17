@@ -200,6 +200,21 @@ public final class MetadataValidator {
                 }
                 colIds.add(col.path("id").asText(""));
             }
+            // `key` is reserved in the action expression context (ADR-0019): `row.key` and
+            // `selection.rows[i].key` always resolve to the row's PRIMARY key, so a column literally named
+            // `key` is shadowed — UNLESS it IS the sole primary key, where the two coincide. A scoped action
+            // at any level (global/panel/view/row) can be rendered over any view of this table, so this is a
+            // table-level invariant, not a per-view one. Reject the ambiguous case so `row.key` is
+            // unambiguous wherever an action reads it.
+            if (colIds.contains("key")) {
+                final JsonNode keyCols = node.path("key");
+                final boolean keyIsSolePrimaryKey = keyCols.isArray() && keyCols.size() == 1
+                        && "key".equals(keyCols.get(0).asText(""));
+                if (!keyIsSolePrimaryKey) {
+                    err(base + "/columns", "a column may not be named 'key' unless it is the table's sole "
+                            + "primary key: 'key' is reserved for the row's primary key in action expressions");
+                }
+            }
             // Index the columns so panel-linking field maps can be validated against the bound table.
             tableColumns.put(node.path("id").asText(""), colIds);
         }

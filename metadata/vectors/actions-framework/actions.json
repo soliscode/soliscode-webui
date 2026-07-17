@@ -479,6 +479,45 @@
       },
       "server": { "valid": false, "errorsContain": ["must be an action-expression string"] },
       "client": { "actionIds": [] }
+    },
+    {
+      "name": "reserved key column: a table with a row action + a non-PK 'key' column — server rejects, client trusts",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s",
+            "key": ["k"],
+            "columns": [
+              { "id": "k", "type": "string" },
+              { "id": "key", "type": "string" }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": { "rowActions": [{ "name": "r", "target": { "openPanel": "p" } }] }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'key' is reserved for the row's primary key"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [{ "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["r"] }]
+      }
     }
   ]
 }
