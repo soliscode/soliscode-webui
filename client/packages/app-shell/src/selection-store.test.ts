@@ -47,6 +47,26 @@ describe('createSelectionStore', () => {
     store.set(gridSnap({ keys: ['k1'] }));
     expect(listener).toHaveBeenCalledTimes(1);
   });
+
+  it('clear() resets to empty and notifies once, but is a no-op when already empty', () => {
+    const store = createSelectionStore();
+    const listener = vi.fn();
+    store.subscribe(listener);
+    store.clear(); // already empty → no notification
+    expect(listener).not.toHaveBeenCalled();
+    store.set(gridSnap());
+    store.clear();
+    expect(store.snapshot()).toEqual({ count: 0, keys: [], rows: [] });
+    expect(listener).toHaveBeenCalledTimes(2); // one set + one clear
+  });
+
+  it('clones keys so the snapshot is immutable from the grid array', () => {
+    const store = createSelectionStore();
+    const gridKeys = ['k1', 'k2'];
+    store.set(gridSnap({ keys: gridKeys }));
+    gridKeys.push('k3'); // mutating the source array must not affect the stored snapshot
+    expect(store.snapshot().keys).toEqual(['k1', 'k2']);
+  });
 });
 
 describe('createViewSelectionRegistry', () => {

@@ -651,6 +651,9 @@ export function mountTableView(
       offApply?.();
       offLinkFilter?.();
       offVisibility?.();
+      // Reset the per-view selection store so a closed/remounting view never leaves a stale selection
+      // that a B3 action surface could act on before the new grid reports (ADR-0019 Phase B).
+      selectionStore?.clear();
       grid?.destroy();
       // Cancel any pending keep-alive flush timer (a hidden table's store schedules its own setTimeout);
       // only PanelStore.dispose() clears it, so a late flush can't fire after teardown (issue #55).

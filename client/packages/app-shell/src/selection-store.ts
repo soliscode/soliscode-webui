@@ -15,6 +15,8 @@ export interface SelectionStore {
   snapshot(): SelectionSnapshot;
   /** The grid → store push: adopt the grid's current selection set (keys + point-in-time row values). */
   set(grid: GridSelectionSnapshot): void;
+  /** Reset to the empty selection (called when the view unmounts, so a stale snapshot never lingers). */
+  clear(): void;
   /** Subscribe to selection-set changes; returns an unsubscribe. */
   subscribe(listener: () => void): () => void;
 }
@@ -22,18 +24,29 @@ export interface SelectionStore {
 export function createSelectionStore(): SelectionStore {
   let current: SelectionSnapshot = EMPTY;
   const listeners = new Set<() => void>();
+  const notify = (): void => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
   return {
     snapshot: () => current,
     set(grid) {
       current = {
         count: grid.keys.length,
-        keys: grid.keys,
+        // Clone so the snapshot is immutable from the caller's perspective (independent of the grid array).
+        keys: [...grid.keys],
         // A guard reads `selection.rows[i].<col>` — expose each row's fields + its reserved `key`.
         rows: grid.rows.map((row) => ({ ...row.fields, key: row.key })),
       };
-      for (const listener of listeners) {
-        listener();
+      notify();
+    },
+    clear() {
+      if (current === EMPTY) {
+        return; // already empty — no spurious notification
       }
+      current = EMPTY;
+      notify();
     },
     subscribe(listener) {
       listeners.add(listener);
