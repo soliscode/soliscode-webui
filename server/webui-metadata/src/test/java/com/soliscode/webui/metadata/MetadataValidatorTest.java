@@ -610,6 +610,27 @@ class MetadataValidatorTest {
     }
 
     @Test
+    void theViewToolbarChromeContainerIsValidated() {
+        // view-toolbar is a framework container (ADR-0019 Phase B): a valid labelStyle passes, an invalid
+        // one is rejected — same as topbar/menubar.
+        assertTrue(
+                validator
+                        .validate(
+                                """
+                                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                                  "chrome": { "view-toolbar": { "labelStyle": "both" } } }
+                                """)
+                        .isEmpty(),
+                "expected a valid view-toolbar labelStyle to pass");
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "chrome": { "view-toolbar": { "labelStyle": "huge" } } }
+                """,
+                "labelStyle must be one of");
+    }
+
+    @Test
     void anUnknownChromeContainerIsIgnored() {
         // Forward-compat: the framework owns the container set, so an unrecognized container (and its
         // otherwise-invalid labelStyle) is inert, not a validation error.

@@ -177,14 +177,31 @@
       }
     },
     {
-      "name": "chrome: valid per-container label styles, emitted as setting defaults",
+      "name": "chrome: valid per-container label styles (topbar/menubar/view-toolbar), emitted as setting defaults",
       "metadata": {
         "metadataVersion": "1.0",
         "app": { "id": "a", "version": "1" },
-        "chrome": { "topbar": { "labelStyle": "icon" }, "menubar": { "labelStyle": "text" } }
+        "chrome": {
+          "topbar": { "labelStyle": "icon" },
+          "menubar": { "labelStyle": "text" },
+          "view-toolbar": { "labelStyle": "both" }
+        }
       },
       "server": { "valid": true },
-      "client": { "actionIds": [], "chrome": { "topbar": "icon", "menubar": "text" } }
+      "client": {
+        "actionIds": [],
+        "chrome": { "topbar": "icon", "menubar": "text", "view-toolbar": "both" }
+      }
+    },
+    {
+      "name": "chrome: invalid labelStyle on the view-toolbar container — server rejects, client falls back",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "chrome": { "view-toolbar": { "labelStyle": "huge" } }
+      },
+      "server": { "valid": false, "errorsContain": ["labelStyle must be one of"] },
+      "client": { "actionIds": [], "chrome": { "view-toolbar": "both" } }
     },
     {
       "name": "chrome: invalid labelStyle on a known container — server rejects, client falls back to both",
