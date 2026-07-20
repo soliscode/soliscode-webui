@@ -1,7 +1,12 @@
 /**
- * Grammar vector runner: every case in `vectors/expressions.json` pins one grammar/semantics fact, so the
- * evaluator can't drift. `{value}` asserts the raw eval; `{bool}` asserts the guard coercion (incl. the
- * fail-closed runtime-error→false rule); `{parseError}` asserts `compile` throws at parse time.
+ * Grammar vector runner: every case in the shared `metadata/vectors/expr/` fixture pins one
+ * grammar/semantics fact, so the evaluator can't drift. `{value}` asserts the raw eval; `{bool}` asserts
+ * the guard coercion (incl. the fail-closed runtime-error→false rule); `{parseError}` asserts `compile`
+ * throws at parse time.
+ *
+ * The fixture is CROSS-LANGUAGE (ADR-0019 B5b-2): the Java `ExprVectorTest` reads the same file to pin
+ * the server's publish-time parse-check against this parser. Java asserts accept/reject only — `value`
+ * and `bool` are client-only expectations, since the server never evaluates a guard.
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
@@ -11,7 +16,10 @@ import { describe, expect, it } from 'vitest';
 
 import { compile, ExprParseError, type ExprContext } from './index.js';
 
-const VECTOR_DIR = join(dirname(fileURLToPath(import.meta.url)), '../vectors');
+const VECTOR_DIR = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../../../metadata/vectors/expr'
+);
 
 interface ExprCase {
   name: string;

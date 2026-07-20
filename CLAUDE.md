@@ -59,8 +59,12 @@ Run these before opening or merging an MR; **all must be green.**
   `SwpCodec` (Java) and `codec.ts` (TS). Add **shared codec vectors** under
   `protocol/swp/vectors/codec/` — they are run by both the Java `CodecVectorTest` and the TS vectors test
   to prove byte/JSON equality cross-language.
-- **Cross-language drift fixtures**: behaviour that exists in both languages (e.g. form param validation)
-  is pinned by a shared JSON fixture exercised by both sides — extend the fixture, don't fork the logic.
+- **Cross-language drift fixtures**: behaviour that exists in both languages (e.g. form param validation,
+  the `metadata/vectors/` action + action-expression fixtures) is pinned by a shared JSON fixture
+  exercised by both sides — extend the fixture, don't fork the logic. A fixture may pin a **narrower**
+  contract on one side: `metadata/vectors/expr/` pins accept/reject parity for both the TS parser and the
+  Java `webui-expr` port, but its `value`/`bool` expectations are client-only (the server parse-checks and
+  never evaluates).
 - **Kafka tests** use Testcontainers `apache/kafka:4.2.1`.
 - **Stale local repo**: after changing a module that a downstream module/test depends on, reinstall it
   first: `mvn -o install -pl <module> -DskipTests` (add `-Djacoco.skip=true` if no tests run).

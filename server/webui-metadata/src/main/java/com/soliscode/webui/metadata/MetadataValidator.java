@@ -12,6 +12,8 @@ import java.util.regex.Pattern;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.webui.expr.ExprParseException;
+import com.soliscode.webui.expr.ExprParser;
 
 /**
  * Validates an Application Definition (doc 07) at publish time, returning every precise
@@ -553,10 +555,10 @@ public final class MetadataValidator {
          * Validate one scope's `actions[]` (ADR-0019, global/panel/view/row). Each action needs a unique
          * `name` within the list (outside the reserved `legacy-menu:` namespace) and a `target` declaring
          * EXACTLY ONE of `command`/`builtin`/`openPanel`/`intent`: `openPanel` → a known panel, `builtin` →
-         * a supported framework builtin, `command` → a known command whose params cover the `bind`. Phase-B
-         * fields (`enabledWhen`/`visibleWhen`/`selection`) and `intent`/`submit` mode are accepted (the
-         * client fails closed on what it can't run yet). The guard/bind EXPRESSIONS are not parse-checked
-         * server-side yet — that needs the Java expression parser (a follow-up).
+         * a supported framework builtin, `command` → a known command whose params cover the `bind`. The
+         * guard/bind EXPRESSIONS are parse-checked with the shared action-expression grammar (B5b-2), so a
+         * document that publishes can't silently drop an action client-side. `selection` and
+         * `intent`/`submit` mode are accepted (the client fails closed on what it can't run yet).
          */
         private void validateActionList(final JsonNode actions, final String base) {
             if (actions.isMissingNode() || actions.isNull()) {
@@ -584,7 +586,39 @@ public final class MetadataValidator {
                         err(abase + "/name", "duplicate action name: " + name);
                     }
                 }
+                validateActionGuard(node, "enabledWhen", abase);
+                validateActionGuard(node, "visibleWhen", abase);
                 validateActionTarget(node.path("target"), abase + "/target");
+            }
+        }
+
+        /**
+         * Parse-check an action guard (`enabledWhen`/`visibleWhen`) with the shared action-expression
+         * grammar (ADR-0019 B5b-2), so server-valid metadata can't silently drop an action client-side.
+         *
+         * <p>Mirrors the client's guard semantics EXACTLY (see the interpreter's {@code guard}): an absent
+         * or null guard is fine; a present non-string guard is a hard drop client-side, so it is rejected
+         * here; and a string is TRIMMED, with blank meaning "no guard" rather than a parse error. That last
+         * rule is why a guard and a `bind` value are not checked by the same helper — a blank bind source
+         * IS a parse error client-side (it gets no trim/blank path).
+         */
+        private void validateActionGuard(final JsonNode action, final String field, final String base) {
+            final JsonNode guard = action.path(field);
+            if (guard.isMissingNode() || guard.isNull()) {
+                return;
+            }
+            if (!guard.isTextual()) {
+                err(base + "/" + field, field + " must be an action-expression string");
+                return;
+            }
+            final String src = guard.asText().trim();
+            if (src.isEmpty()) {
+                return; // the client treats a blank guard as absent, not as an error
+            }
+            try {
+                ExprParser.check(src);
+            } catch (final ExprParseException e) {
+                err(base + "/" + field, field + " is not a valid action expression: " + e.getMessage());
             }
         }
 
@@ -643,8 +677,8 @@ public final class MetadataValidator {
         /**
          * Validate a command target's `bind` (ADR-0019 B5b): it must be an object, each key a real param of
          * the target command, and each value an action-expression string. Shape/type mismatches match what
-         * the client's {@code commandTarget} drops, so publish-time accept tracks client render. The bind
-         * expression itself is not parse-checked yet (deferred B5b-2).
+         * the client's {@code commandTarget} drops, so publish-time accept tracks client render. Each bind
+         * source is also parse-checked as an action expression (B5b-2).
          */
         private void validateCommandBind(final JsonNode bind, final String base, final String command) {
             if (!bind.isObject()) {
@@ -658,6 +692,16 @@ public final class MetadataValidator {
                     err(base + "/" + param, "bind param '" + param + "' is not a param of command " + command);
                 } else if (!entry.getValue().isTextual()) {
                     err(base + "/" + param, "bind param '" + param + "' must be an action-expression string");
+                } else {
+                    // Parse-check the bind source (B5b-2). NB no trim/blank exemption here, unlike a guard:
+                    // the client compiles a bind source as-is, so a blank one is a parse error that drops
+                    // the whole action — publish-time accept must track that.
+                    try {
+                        ExprParser.check(entry.getValue().asText());
+                    } catch (final ExprParseException e) {
+                        err(base + "/" + param, "bind param '" + param
+                                + "' is not a valid action expression: " + e.getMessage());
+                    }
                 }
             });
         }

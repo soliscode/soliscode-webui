@@ -31,6 +31,7 @@ soliscode-webui/
 │   ├── webui-session/               # sessions, resume, subscription mgr, notification fan-out
 │   ├── webui-gateway/               # WebSocket endpoint, encoding negotiation
 │   ├── webui-command/               # command router
+│   ├── webui-expr/                  # action-expression parser (parse-check only; ADR-0019 B5b-2)
 │   ├── webui-metadata/              # app-definition model, validation, service
 │   ├── webui-repository-spi/
 │   ├── webui-repository-sql/        # standard-SQL impl (H2 + PostgreSQL), Flyway

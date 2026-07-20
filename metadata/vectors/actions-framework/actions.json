@@ -93,7 +93,7 @@
       "client": { "actionIds": ["guarded", "plain"] }
     },
     {
-      "name": "guard that will not parse: dropped by the client (fail-closed), accepted by the server",
+      "name": "guard that will not parse: dropped by the client (fail-closed), NOW rejected by the server (B5b-2)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": { "id": "a", "version": "1" },
@@ -103,11 +103,42 @@
           { "name": "ok", "target": { "openPanel": "p" }, "enabledWhen": "selection.count > 0" }
         ]
       },
-      "server": { "valid": true },
+      "server": {
+        "valid": false,
+        "errorsContain": ["enabledWhen is not a valid action expression"]
+      },
       "client": { "actionIds": ["ok"] }
     },
     {
-      "name": "non-string guard: dropped by the client (never renders unguarded)",
+      "name": "visibleWhen is parse-checked too, not just enabledWhen (B5b-2)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
+        "actions": [{ "name": "broken", "target": { "openPanel": "p" }, "visibleWhen": "has(5)" }]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["visibleWhen is not a valid action expression"]
+      },
+      "client": { "actionIds": [] }
+    },
+    {
+      "name": "blank guard: treated as ABSENT by both — the client trims to empty, the server accepts",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
+        "actions": [
+          { "name": "blank", "target": { "openPanel": "p" }, "enabledWhen": "   " },
+          { "name": "empty", "target": { "openPanel": "p" }, "visibleWhen": "" }
+        ]
+      },
+      "server": { "valid": true },
+      "client": { "actionIds": ["blank", "empty"] }
+    },
+    {
+      "name": "non-string guard: dropped by the client, NOW rejected by the server (B5b-2)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": { "id": "a", "version": "1" },
@@ -117,7 +148,10 @@
           { "name": "ok", "target": { "openPanel": "p" } }
         ]
       },
-      "server": { "valid": true },
+      "server": {
+        "valid": false,
+        "errorsContain": ["enabledWhen must be an action-expression string"]
+      },
       "client": { "actionIds": ["ok"] }
     },
     {
@@ -499,6 +533,54 @@
         "actions": [{ "name": "bad", "target": { "command": "cmd.x", "bind": { "qty": 42 } } }]
       },
       "server": { "valid": false, "errorsContain": ["must be an action-expression string"] },
+      "client": { "actionIds": [] }
+    },
+    {
+      "name": "command bind that will not parse — NOW rejected by the server (B5b-2), client drops the action",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [{ "id": "qty", "type": "int64" }]
+          }
+        ],
+        "actions": [{ "name": "bad", "target": { "command": "cmd.x", "bind": { "qty": "1 +" } } }]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bind param 'qty' is not a valid action expression"]
+      },
+      "client": { "actionIds": [] }
+    },
+    {
+      "name": "blank bind source is a parse error for BOTH — unlike a guard, a bind gets no blank/absent path",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [{ "id": "qty", "type": "int64" }]
+          }
+        ],
+        "actions": [{ "name": "bad", "target": { "command": "cmd.x", "bind": { "qty": "" } } }]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bind param 'qty' is not a valid action expression"]
+      },
       "client": { "actionIds": [] }
     },
     {

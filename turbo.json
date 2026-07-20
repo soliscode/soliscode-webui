@@ -11,6 +11,11 @@
     },
     "test": {
       "dependsOn": ["codegen"],
+      "inputs": [
+        "$TURBO_DEFAULT$",
+        "../../../metadata/vectors/**",
+        "../../../protocol/swp/vectors/**"
+      ],
       "outputs": ["coverage/**"]
     },
     "bench": {
