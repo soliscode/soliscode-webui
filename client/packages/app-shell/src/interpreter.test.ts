@@ -1046,23 +1046,36 @@ describe('interpret — chrome label-style (M6.24 #65)', () => {
     expect(decl?.values).toEqual(['icon', 'text', 'both']);
   });
 
-  it('emits menubar/view-toolbar/row label-style settings (all framework containers)', () => {
+  it('emits a label-style setting for EVERY framework container (exhaustive — pins client/server parity)', () => {
     const model = interpret(
       JSON.stringify({
         app: { id: 'a' },
         chrome: {
           topbar: { labelStyle: 'icon' },
           menubar: { labelStyle: 'text' },
+          'panel-header': { labelStyle: 'text' },
           'view-toolbar': { labelStyle: 'both' },
           row: { labelStyle: 'icon' },
         },
       })
     );
+    // Exhaustive: the emitted container set must match MetadataValidator.CHROME_CONTAINERS (Java) —
+    // a container added on one side only would otherwise pass silently here.
+    expect(model.settings.filter((d) => d.id.startsWith('chrome.')).map((d) => d.id)).toEqual([
+      'chrome.topbar.labelStyle',
+      'chrome.menubar.labelStyle',
+      'chrome.panel-header.labelStyle',
+      'chrome.view-toolbar.labelStyle',
+      'chrome.row.labelStyle',
+    ]);
     expect(model.settings.find((d) => d.id === 'chrome.menubar.labelStyle')).toMatchObject({
       type: 'enum',
       default: 'text',
       scopes: ['global', 'app'],
     });
+    expect(model.settings.find((d) => d.id === 'chrome.panel-header.labelStyle')?.default).toBe(
+      'text'
+    );
     expect(model.settings.find((d) => d.id === 'chrome.view-toolbar.labelStyle')?.default).toBe(
       'both'
     );

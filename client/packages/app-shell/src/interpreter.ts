@@ -433,11 +433,13 @@ const CHROME_SETTING_PREFIX = 'chrome.';
 
 // Chrome containers whose label-style is user-customizable (ADR-0019). Each emits a
 // `chrome.<id>.labelStyle` setting the surface reads: `topbar` (Themes/Settings), `menubar` (the menu +
-// lowered actions), `view-toolbar` (B3), and `row` (the row action menu; its surface lands in B4b-2, so
-// this setting is registered but has no live consumer yet).
+// lowered actions), `panel-header` (B3c), `view-toolbar` (B3), and `row` (the row action menu, B4b-2).
+// MUST stay in step with the server validator's CHROME_CONTAINERS (MetadataValidator.java) — the shared
+// `metadata/vectors/actions-framework/` fixtures pin both sides.
 const CHROME_CONTAINERS = [
   { id: 'topbar', title: 'Top bar' },
   { id: 'menubar', title: 'Menu bar' },
+  { id: 'panel-header', title: 'Panel header' },
   { id: 'view-toolbar', title: 'View toolbar' },
   { id: 'row', title: 'Row menu' },
 ] as const;

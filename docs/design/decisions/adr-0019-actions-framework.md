@@ -92,6 +92,22 @@
 >   `list_value` arm (additive minor bump, shared codec vectors) — "same `COMMAND` flow, richer value
 >   model." `bulk: "array"` is rejected/deferred until then. The guard/`bind` **expression** parse-check
 >   moves to **B5b-2** (needs a Java `@soliscode/expr` port).
+> - **Amendment (2026-07-20) — B3c panel-header placement + overflow deferred (Codex design review,
+>   proceed-with-changes).** The `panel-header` container renders as a **panel-level content toolbar** —
+>   a `.sc-panel-header` strip at the top of the panel body, above its view layout — **not** as chrome
+>   inside the Dockview tab and **not** via a group `rightHeaderActionsComponent`. Rationale: a tab is
+>   cramped and drag-sensitive (the ADR-0016 link control already fights pointer propagation there), and
+>   a Dockview **group hosts N tabbed panels**, so a group-level surface would show the wrong panel's
+>   actions; mounting in app-shell also keeps `@soliscode/layout` free of the action registry. True
+>   Dockview-header integration is **deferred**, not rejected — it needs a per-panel header seam the
+>   layout package does not expose today. The **overflow menu is likewise deferred**: this slice renders
+>   every visible panel action inline and *filters out* `placement: "overflow"` rather than silently
+>   rendering it inline, so overflow-placed actions stay unrendered until the menu lands.
+> - **Panel scope stays selection-less.** A panel action's context is `{ app, panel }` — per the scope
+>   table, panel actions receive "the panel". It deliberately does **not** borrow the "active view's"
+>   selection: a split panel hosts several views and the selection registry is keyed per **view**, so
+>   there is no single selection to read. A panel-scope guard referencing `selection.*` therefore fails
+>   closed (hidden/disabled), as does a `selection` requirement declared at panel scope.
 
 ## Context
 

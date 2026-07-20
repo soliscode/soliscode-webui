@@ -263,7 +263,10 @@ action client-side).
   is the later target, once the action schema grows explicit ordering/grouping (see Migration).
 - **Panel header** (panel) — `primary` actions as toolbar buttons, the rest in the header overflow
   menu, beside the framework built-ins (close/float/move-to-window) the layout manager already
-  renders.
+  renders. **As built (B3c, see the ADR's 2026-07-20 amendment)** this is a panel-level *content*
+  toolbar — a `.sc-panel-header` strip at the top of the panel body, above its view layout — **not**
+  chrome inside the Dockview tab, and the **overflow menu is deferred**: every visible panel action
+  renders inline and `placement: "overflow"` is filtered out (not silently rendered inline).
 - **View toolbar / context menu** (view) — selection-aware; an action with `selection.min` is
   disabled until the selection satisfies it.
 - **Row** (row) — `rowActions[]` as the right-click context menu and, for `primary` ones, inline
@@ -275,7 +278,9 @@ action client-side).
 - **app-shell** — interprets `actions[]` into the registry; renders the global menu bar; owns the
   built-in function map and `ACTION_LOG` capture (doc 10).
 - **layout-manager** — supplies `ActionContext` from the panel host (`panelId`, `viewId`,
-  `SelectionApi` snapshot, the hovered/target row) and renders panel-header + row surfaces.
+  `SelectionApi` snapshot, the hovered/target row). It does **not** render the action surfaces: as
+  built, the panel-header strip and the row menu are mounted by app-shell (`PanelHeaderBar`,
+  `RowActionMenu`), keeping `@soliscode/layout` free of the action registry.
 - **forms-engine** — renders prefilled command forms for `mode: "form"`.
 - **data-layer** — `CommandTracker` executes command targets and reports lifecycle.
 - **notification-center** — the server-originated `NOTIFICATION` wire payload (doc 08) is

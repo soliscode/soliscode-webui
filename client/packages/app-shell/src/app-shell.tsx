@@ -84,6 +84,7 @@ import {
 import { mountTableView, type TableEditingServices } from './table-view.js';
 import { createViewSelectionRegistry, type ViewSelectionRegistry } from './selection-store.js';
 import { ActionToolbar, type ScopedAction } from './action-toolbar.js';
+import { PanelHeaderBar } from './panel-header-bar.js';
 import { RowActionMenu, showsInRowMenu } from './row-action-menu.js';
 import {
   buildScopeContext,
@@ -234,6 +235,7 @@ function mountPanel(
   liveAdopt?: LiveAdopt,
   visibility?: PanelVisibility,
   selectionRegistry?: ViewSelectionRegistry,
+  mountPanelHeader?: (panel: PanelModel, host: HTMLElement) => { dispose: () => void },
   mountViewToolbar?: (
     viewKey: string,
     view: ViewModel,
@@ -304,12 +306,20 @@ function mountPanel(
     container.appendChild(badge.element);
     unregisterBadge = liveAdopt.registerBadge(panel.id, badge.control);
   }
+  // The panel-header surface (ADR-0019 Phase B, B3c): its own host above the panel's view layout, so the
+  // strip and the layout never fight for one container. Appended AFTER the reload badge (the badge stays
+  // the topmost banner) and before the layout renders. The host stays empty until visible actions render.
+  const headerHost = document.createElement('div');
+  headerHost.style.flex = 'none';
+  container.appendChild(headerHost);
+  const header = mountPanelHeader?.(panel, headerHost);
   render(panel.layout, container);
   return () => {
     unregisterBadge?.();
     for (const dispose of disposers) {
       dispose();
     }
+    header?.dispose();
     coordinator.dispose();
     container.replaceChildren();
   };
@@ -829,6 +839,41 @@ export function AppShell({
     [mountPortal]
   );
 
+  // Mount a panel's header surface (ADR-0019 Phase B, B3c): render the PanelHeaderBar for the panel's
+  // scope through the portal seam (themed, hooks). Unlike the view toolbar it has no selection store to
+  // watch — a panel-scope context is `{ app, panel }` — so it repaints only on a METADATA_UPDATE (the
+  // re-render fn registered here). Reads modelRef so it never captures a stale registry.
+  const mountPanelHeader = useCallback(
+    (panel: PanelModel, host: HTMLElement): { dispose: () => void } => {
+      const panelId = panel.id;
+      const portal = mountPortal(`${panelId}:panel-header`, host);
+      const render = (): void => {
+        const current = modelRef.current;
+        portal.render(
+          <PanelHeaderBar
+            actions={current.actions.resolveWithScope({ kind: 'panel', panelId })}
+            appId={current.app.id}
+            panelId={panelId}
+            settingsService={settingsService}
+            invoke={(action, ctx) => {
+              invokeActionRef.current(action, ctx);
+            }}
+          />
+        );
+      };
+      render();
+      const rerenders = toolbarRerendersRef.current;
+      rerenders.add(render);
+      return {
+        dispose: () => {
+          rerenders.delete(render);
+          portal.dispose();
+        },
+      };
+    },
+    [mountPortal, settingsService]
+  );
+
   // Mount a view's action toolbar (ADR-0019 Phase B, B3b): render the ActionToolbar for the view's scope
   // through the portal seam (themed, hooks). The toolbar re-renders on selection change (its own store
   // subscription) and on a METADATA_UPDATE (the re-render fn registered here, fired by the effect below on
@@ -974,6 +1019,7 @@ export function AppShell({
             liveAdopt,
             visibility,
             selectionRegistryRef.current,
+            mountPanelHeader,
             mountViewToolbar,
             openRowMenu
           ),
@@ -990,6 +1036,7 @@ export function AppShell({
       linkMembership,
       mountPortal,
       liveAdopt,
+      mountPanelHeader,
       mountViewToolbar,
       openRowMenu,
     ]
@@ -1022,6 +1069,7 @@ export function AppShell({
               liveAdopt,
               visibility,
               selectionRegistryRef.current,
+              mountPanelHeader,
               mountViewToolbar,
               openRowMenu
             )
@@ -1038,6 +1086,7 @@ export function AppShell({
       linkMembership,
       mountPortal,
       liveAdopt,
+      mountPanelHeader,
       mountViewToolbar,
       openRowMenu,
     ]
