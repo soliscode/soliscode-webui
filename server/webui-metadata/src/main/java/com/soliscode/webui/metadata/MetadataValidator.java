@@ -49,7 +49,7 @@ public final class MetadataValidator {
     // The chrome containers the framework owns (must match the interpreter's fixed set). An unknown
     // container in a `chrome` block is ignored (forward-compatible), like other additive metadata.
     private static final Set<String> CHROME_CONTAINERS =
-            Set.of("topbar", "menubar", "view-toolbar", "row");
+            Set.of("topbar", "menubar", "panel-header", "view-toolbar", "row");
     // `key` is reserved for the row's primary key in action expression contexts (ADR-0019): `row.key` /
     // `selection.rows[i].key` always resolve to the RecordKey (the primary key rendered as a string), so a
     // row field literally named `key` is shadowed. No table (source column or virtual-table output) may

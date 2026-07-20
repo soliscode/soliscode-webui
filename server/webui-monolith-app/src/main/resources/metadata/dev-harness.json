@@ -200,6 +200,35 @@
     {
       "id": "panel.prices",
       "title": "Prices",
+      "actions": [
+        {
+          "name": "panel-open-order",
+          "label": "New order",
+          "icon": "table",
+          "description": "Open the order panel",
+          "target": { "openPanel": "panel.order" }
+        },
+        {
+          "name": "panel-settings",
+          "label": "Settings",
+          "description": "Open the settings dialog",
+          "target": { "builtin": "settings" }
+        },
+        {
+          "name": "panel-scoped-guard",
+          "label": "Prices only",
+          "description": "visibleWhen gates on the panel context (panel.id)",
+          "visibleWhen": "panel.id == \"panel.prices\"",
+          "target": { "openPanel": "panel.watchlist" }
+        },
+        {
+          "name": "panel-needs-selection",
+          "label": "Needs a row",
+          "description": "Always disabled: a panel context carries no selection (fails closed)",
+          "enabledWhen": "selection.count == 1",
+          "target": { "openPanel": "panel.watchlist" }
+        }
+      ],
       "view": {
         "type": "table",
         "table": "prices",
