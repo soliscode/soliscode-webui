@@ -258,14 +258,24 @@ Actions are the scoped affordance layer over commands ([actions-framework.md](..
 Scope is **positional**: top-level `actions[]` (global), a panel's `actions[]`, a view's `actions[]`,
 a table view's `config.rowActions[]` (row). Every action carries `{ name, label, icon?, description? }`
 (`description` is a hover tooltip) plus `menuLocation?`/`placement?`/`primary?` and a presence-
-discriminated `target` (`command`/`builtin`/`openPanel`/`intent`). **Phase A** interprets only the
-**global** `actions[]` and the `builtin`/`openPanel` targets; a `command` or `intent` target (there is
-no chrome command-form host yet), an action using `enabledWhen`/`visibleWhen`/`selection`, a panel/view/
-row scope, or a `row.*`/`selection.*` bind is Phase B and is dropped by a Phase-A client (validation
-accepts it). Duplicate action `name`s are a **validation error**; a Phase-A client also drops a duplicate
-defensively (first-wins). `menus[]` remains valid — its actionable items lower into generated global
-actions under a reserved `legacy-menu:` id namespace (separators/order preserved) and render through one
-action-derived menu tree.
+discriminated `target` (`command`/`builtin`/`openPanel`/`intent`). Phases A and B are both **complete**:
+all four scopes are interpreted and surfaced (global → menu bar/top bar, panel → panel header, view →
+view toolbar, row → row context menu), as are the `builtin`/`openPanel`/`command` targets — the last via
+a command-form modal host prefilled from the action's `bind`. `enabledWhen`/`visibleWhen`/`selection` and
+`row.*`/`selection.*` binds are live. Only an **`intent`** target remains deferred (to the ADR-0016
+Phase-2 intent resolver) and is dropped by the client, as is `bulk: "array"` (it needs a wire list
+carrier that does not exist yet — see ADR-0019's 2026-07-17 amendment).
+
+**Guards and binds are parse-checked at publish** (ADR-0019 B5b-2): `enabledWhen`/`visibleWhen` at every
+scope, plus every `bind` source, must parse as an action expression or the document is rejected — so
+server-valid metadata cannot silently drop an action client-side. Two semantics to know, because they are
+deliberately **not** symmetric: a guard is trimmed and a blank one means *absent*, while a blank `bind`
+source is a parse **error**.
+
+Duplicate action `name`s are a **validation error**; the client also drops a duplicate defensively
+(first-wins). `menus[]` remains valid — its actionable items lower into generated global actions under a
+reserved `legacy-menu:` id namespace (separators/order preserved) and render through one action-derived
+menu tree.
 
 ```json
 "actions": [
@@ -281,7 +291,9 @@ action-derived menu tree.
 ```
 
 `chrome.<container>.labelStyle` (`icon` | `text` | `both`) sets each UI container's **default** label
-style; the framework owns the canonical container set (Phase A `topbar`, `menubar`) and **emits a
+style; the framework owns the canonical container set — `topbar`, `menubar`, `panel-header`,
+`view-toolbar`, `row` (this set is fixed in BOTH the client interpreter and the server validator; an
+unknown container is ignored, forward-compatibly) — and **emits a
 `chrome.<container>.labelStyle` setting** (enum, `[global, app]` scope) so the value resolves
 **user-setting → this app default → framework default**. `chrome.*` setting ids are reserved (app
 `settings[]` may not declare them). Icons resolve through the built-in inline-SVG registry (no
