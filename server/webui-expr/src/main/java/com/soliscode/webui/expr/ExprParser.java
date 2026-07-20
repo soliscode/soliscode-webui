@@ -99,6 +99,32 @@ public final class ExprParser {
         }
     }
 
+    /**
+     * Whether {@code source} is blank <em>as JavaScript would judge it</em> — i.e. whether
+     * {@code source.trim()} would be empty in the client. Callers that treat a blank expression as
+     * "absent" (an action guard does; a {@code bind} source does NOT) must use this rather than
+     * {@link String#trim} or {@link String#isBlank}, because all three disagree:
+     *
+     * <ul>
+     *   <li>Java {@code trim()} strips everything {@code <= U+0020} — including U+001C–U+001F, which JS
+     *       does NOT trim. Using it would accept a guard of {@code ""} as absent while the client
+     *       fails to parse it and drops the action — the exact silent-drop this parse-check exists to
+     *       prevent.</li>
+     *   <li>Java {@code trim()} does NOT strip NBSP (U+00A0), NNBSP (U+202F) or the BOM (U+FEFF), which
+     *       JS does. Using it would reject a whitespace-only guard the client happily treats as absent.</li>
+     *   <li>{@link String#isBlank} uses {@link Character#isWhitespace}, which disagrees with JS in both
+     *       directions for the same characters.</li>
+     * </ul>
+     */
+    public static boolean isBlank(final String source) {
+        for (int i = 0; i < source.length(); i += 1) {
+            if (!isEcmaSpace(source.charAt(i))) {
+                return false;
+            }
+        }
+        return true;
+    }
+
     private enum TokenType { NUM, STR, IDENT, OP, EOF }
 
     private record Token(TokenType type, String value, int pos) { }
