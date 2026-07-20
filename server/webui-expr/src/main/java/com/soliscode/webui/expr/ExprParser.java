@@ -100,29 +100,38 @@ public final class ExprParser {
     }
 
     /**
-     * Whether {@code source} is blank <em>as JavaScript would judge it</em> — i.e. whether
-     * {@code source.trim()} would be empty in the client. Callers that treat a blank expression as
-     * "absent" (an action guard does; a {@code bind} source does NOT) must use this rather than
-     * {@link String#trim} or {@link String#isBlank}, because all three disagree:
+     * Trim {@code source} exactly as JavaScript's {@code String.prototype.trim()} would — stripping the
+     * ECMAScript whitespace set, no more and no less.
+     *
+     * <p>A caller normalizing an expression before {@link #check} <strong>must</strong> use this rather
+     * than {@link String#trim} or {@link String#strip}, because all three disagree:
      *
      * <ul>
-     *   <li>Java {@code trim()} strips everything {@code <= U+0020} — including U+001C–U+001F, which JS
-     *       does NOT trim. Using it would accept a guard of {@code ""} as absent while the client
-     *       fails to parse it and drops the action — the exact silent-drop this parse-check exists to
-     *       prevent.</li>
+     *   <li>Java {@code trim()} strips everything {@code <= U+0020} — including U+001C-U+001F, which JS
+     *       does NOT trim. A guard of only those would look blank (so "absent", accepted) here while the
+     *       client fails to parse it and DROPS the action — the exact silent client-side drop this
+     *       parse-check exists to prevent.</li>
      *   <li>Java {@code trim()} does NOT strip NBSP (U+00A0), NNBSP (U+202F) or the BOM (U+FEFF), which
-     *       JS does. Using it would reject a whitespace-only guard the client happily treats as absent.</li>
-     *   <li>{@link String#isBlank} uses {@link Character#isWhitespace}, which disagrees with JS in both
-     *       directions for the same characters.</li>
+     *       JS does — so a whitespace-only guard the client treats as absent would be rejected here.</li>
+     *   <li>{@link String#strip}/{@link String#isBlank} use {@link Character#isWhitespace}, which
+     *       disagrees with JS on those same characters in both directions.</li>
      * </ul>
+     *
+     * <p>Trimming is <em>not</em> redundant with the tokenizer's whitespace skipping: {@link #check}
+     * enforces the source-length cap BEFORE tokenizing, so leading/trailing padding counts against it.
+     * A caller mirroring a client "trim then compile" path must therefore trim first, or it will reject
+     * padded sources the client accepts.
      */
-    public static boolean isBlank(final String source) {
-        for (int i = 0; i < source.length(); i += 1) {
-            if (!isEcmaSpace(source.charAt(i))) {
-                return false;
-            }
+    public static String trim(final String source) {
+        int start = 0;
+        int end = source.length();
+        while (start < end && isEcmaSpace(source.charAt(start))) {
+            start += 1;
         }
-        return true;
+        while (end > start && isEcmaSpace(source.charAt(end - 1))) {
+            end -= 1;
+        }
+        return source.substring(start, end);
     }
 
     private enum TokenType { NUM, STR, IDENT, OP, EOF }

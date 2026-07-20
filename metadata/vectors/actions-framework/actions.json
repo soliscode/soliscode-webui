@@ -413,6 +413,40 @@
       }
     },
     {
+      "name": "guard padded past the 2000-char cap: the client trims BEFORE compiling, so the server must trim before its length check too",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "padded",
+            "target": {
+              "openPanel": "p"
+            },
+            "enabledWhen": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 true"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["padded"]
+      }
+    },
+    {
       "name": "non-string guard: dropped by the client, NOW rejected by the server (B5b-2)",
       "metadata": {
         "metadataVersion": "1.0",

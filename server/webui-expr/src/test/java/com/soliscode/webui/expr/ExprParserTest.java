@@ -55,43 +55,60 @@ class ExprParserTest {
     }
 
     /**
-     * {@link ExprParser#isBlank} must judge blankness the way JS {@code trim()} does. Java's own
-     * {@code trim()}/{@code isBlank()} disagree with JS in OPPOSITE directions, and a caller that treats
-     * blank as "absent" (an action guard) would drift either loose or strict depending on which it used.
+     * {@link ExprParser#trim} must strip exactly what JS {@code trim()} strips. Java's own
+     * {@code trim()}/{@code strip()} disagree with JS in OPPOSITE directions, and a caller that treats a
+     * blank guard as "absent" would drift either loose or strict depending on which it used.
      */
     @Nested
-    class BlankJudgedAsJavaScriptWould {
+    class TrimmedAsJavaScriptWould {
 
         @Test
-        void treatsTheEcmascriptWhitespaceSetAsBlankUnlikeJavaTrim() {
-            // NBSP / NNBSP / BOM: JS trims these to empty, Java's trim() does NOT. A guard of just these
-            // is "absent" to the client, so it must be blank here too or valid metadata gets rejected.
-            for (final String s : new String[] {" ", " ", "﻿", " ", "　",
-                                                " ", " ", " ", " "}) {
-                assertTrue(ExprParser.isBlank(s), "expected blank: U+" + Integer.toHexString(s.charAt(0)));
+        void stripsTheEcmascriptWhitespaceSetUnlikeJavaTrim() {
+            // NBSP / NNBSP / BOM / the Zs run: JS strips these, Java's trim() does NOT. A guard of only
+            // these is "absent" to the client, so it must trim to empty here or valid metadata is rejected.
+            for (final int cp : new int[] {0xa0, 0x202f, 0xfeff, 0x1680, 0x2000, 0x2009, 0x205f, 0x3000,
+                                           0x2028, 0x2029}) {
+                final String s = String.valueOf((char) cp);
+                assertTrue(ExprParser.trim(s).isEmpty(),
+                        "expected trimmed away: U+" + Integer.toHexString(cp));
                 assertFalse(s.trim().isEmpty(), "precondition: Java trim() does not strip this");
             }
         }
 
         @Test
-        void doesNotTreatTheFileSeparatorControlsAsBlankUnlikeJavaTrim() {
-            // U+001C–U+001F: Java's trim() strips these, JS does NOT — the client fails to parse such a
-            // guard and DROPS the action, so treating them as blank here would be a silent-drop divergence.
-            for (char ch = ''; ch <= ''; ch += 1) {
-                final String s = String.valueOf(ch);
-                assertFalse(ExprParser.isBlank(s), "expected NOT blank: U+" + Integer.toHexString(ch));
+        void doesNotStripTheFileSeparatorControlsUnlikeJavaTrim() {
+            // U+001C-U+001F: Java's trim() strips these, JS does NOT — the client fails to parse such a
+            // guard and DROPS the action, so trimming them away here would be a silent-drop divergence.
+            for (int cp = 0x1c; cp <= 0x1f; cp += 1) {
+                final String s = String.valueOf((char) cp);
+                assertFalse(ExprParser.trim(s).isEmpty(),
+                        "expected NOT trimmed: U+" + Integer.toHexString(cp));
                 assertTrue(s.trim().isEmpty(), "precondition: Java trim() strips this");
                 rejects(s); // and it does not parse, so the guard is an error rather than "absent"
             }
         }
 
         @Test
-        void emptyAndOrdinaryWhitespaceAreBlank() {
-            assertTrue(ExprParser.isBlank(""));
-            assertTrue(ExprParser.isBlank("   "));
-            assertTrue(ExprParser.isBlank("\t\n\r "));
-            assertFalse(ExprParser.isBlank("a"));
-            assertFalse(ExprParser.isBlank(" a "));
+        void trimsBothEndsAndLeavesTheInteriorAlone() {
+            assertEquals("", ExprParser.trim(""));
+            assertEquals("", ExprParser.trim("   "));
+            assertEquals("", ExprParser.trim("\t\n\r "));
+            assertEquals("a", ExprParser.trim("  a  "));
+            assertEquals("a + b", ExprParser.trim(" a + b "));
+            assertEquals("a", ExprParser.trim("a"));
+        }
+
+        /**
+         * The length cap is enforced BEFORE tokenizing, so padding counts against it. A caller mirroring
+         * the client's "trim then compile" must trim FIRST — otherwise a padded-but-short guard that the
+         * client accepts is rejected here for length. (This is the divergence the first fix missed.)
+         */
+        @Test
+        void paddingCountsAgainstTheLengthCapUntilItIsTrimmed() {
+            final String padded = " ".repeat(2001) + "true";
+            rejects(padded);                                   // raw: over the 2000-char cap
+            accepts(ExprParser.trim(padded));                  // trimmed: a fine 4-char expression
+            assertEquals("true", ExprParser.trim(padded));
         }
     }
 

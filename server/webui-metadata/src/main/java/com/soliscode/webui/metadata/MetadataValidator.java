@@ -611,12 +611,15 @@ public final class MetadataValidator {
                 err(base + "/" + field, field + " must be an action-expression string");
                 return;
             }
-            final String src = guard.asText();
-            // Blank ⇒ absent, judged the way JS `trim()` would (ExprParser.isBlank). NOT Java `trim()` /
-            // `isBlank()`: both disagree with JS about U+001C–U+001F and about NBSP/NNBSP/BOM, in OPPOSITE
-            // directions, so either would drift from the client in one direction or the other.
-            if (ExprParser.isBlank(src)) {
-                return;
+            // Mirror the client's `const src = value.trim(); src === '' ? undefined : compile(src)`
+            // EXACTLY. ExprParser.trim, not Java `trim()`/`strip()`: those disagree with JS about
+            // U+001C-U+001F and about NBSP/NNBSP/BOM, in OPPOSITE directions. And the trim must happen
+            // BEFORE the check, not just for the blank test — `check` enforces the source-length cap
+            // before tokenizing, so a padded-but-short expression the client accepts would otherwise be
+            // rejected here for length.
+            final String src = ExprParser.trim(guard.asText());
+            if (src.isEmpty()) {
+                return; // blank ⇒ the client treats the guard as absent, not as an error
             }
             try {
                 ExprParser.check(src);
