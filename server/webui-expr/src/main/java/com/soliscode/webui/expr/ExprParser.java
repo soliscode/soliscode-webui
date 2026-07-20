@@ -1,0 +1,439 @@
+package com.soliscode.webui.expr;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+/**
+ * The action-expression parser (ADR-0019 Phase B, B5b-2): a Java port of the {@code @soliscode/expr}
+ * hand-written tokenizer + precedence-climbing parser, used to <strong>parse-check</strong>
+ * {@code enabledWhen}/{@code visibleWhen} guards and {@code bind} sources at metadata publish time.
+ *
+ * <p><strong>Parse-only.</strong> Evaluation stays client-side (ADR-0019: the guards are evaluated by the
+ * client, and a runtime error fails closed). The server's obligation is publish-time accept/reject parity
+ * so server-valid metadata can't silently drop an action client-side — it never needs a value, so there is
+ * no evaluator, no context, and no AST exposed here. This is the bespoke action-expression subset, NOT the
+ * server virtual-table CEL language.
+ *
+ * <p>Parity with the TypeScript parser is pinned by the shared fixture at
+ * {@code metadata/vectors/expr/expressions.json}, exercised by both sides. Three places where a naive port
+ * would silently diverge, and how this handles them:
+ * <ul>
+ *   <li><b>Whitespace</b> — the TS tokenizer skips ECMAScript {@code \s}, which is NOT the same set as
+ *       {@link Character#isWhitespace} (that excludes NBSP/BOM and includes the file/group separators).
+ *       {@link #isEcmaSpace} spells out the ECMAScript set instead.</li>
+ *   <li><b>Numeric literals</b> — the scanner accepts a run of {@code [0-9.]} with at most one {@code .},
+ *       so {@code .5} and {@code 1.} are both valid (JS {@code Number} parses both). Only validity matters
+ *       here, never the value, so no numeric conversion is performed at all.</li>
+ *   <li><b>String escapes</b> — only {@code \n} and {@code \t} are special; every other escape drops the
+ *       backslash and keeps the next character literally (so {@code \"} keeps the string open). Escape
+ *       handling decides where a string ENDS, so it changes accept/reject and must match exactly.</li>
+ * </ul>
+ */
+public final class ExprParser {
+
+    /** The built-in functions the grammar recognizes; anything else is a parse error (a metadata typo). */
+    private static final Set<String> FUNCTIONS = Set.of("size", "has");
+
+    // Bounds on metadata-authored source, so a pathological expression can't exhaust the stack/CPU: a
+    // guard is a short predicate, never a program. Both must match the TS parser's bounds.
+    private static final int MAX_SOURCE_LENGTH = 2000;
+    private static final int MAX_DEPTH = 256;
+
+    // Multi-character operators first so the scanner is greedy (`==` before `=`, `<=` before `<`).
+    private static final List<String> OPERATORS = List.of(
+            "==", "!=", "<=", ">=", "&&", "||",
+            "(", ")", "[", "]", ".", ",", "!", "<", ">", "+", "-", "*", "/", "%");
+
+    // Binary operators by precedence (lowest binds loosest). `in` is a keyword operator (an `ident` token).
+    private static final List<List<String>> BINARY_LEVELS = List.of(
+            List.of("||"),
+            List.of("&&"),
+            List.of("==", "!="),
+            List.of("<", "<=", ">", ">=", "in"),
+            List.of("+", "-"),
+            List.of("*", "/", "%"));
+
+    private final List<Token> tokens;
+    private int pos;
+    private int depth;
+
+    private ExprParser(final List<Token> toks) {
+        this.tokens = toks;
+    }
+
+    /**
+     * Parse-check an action-expression source. Returns normally when the source is well-formed; throws
+     * {@link ExprParseException} otherwise. Nothing is returned because the server never evaluates.
+     *
+     * @param source the raw expression text, exactly as authored in the metadata
+     * @throws ExprParseException if the source is not a well-formed action expression
+     */
+    public static void check(final String source) {
+        final ExprParser parser = new ExprParser(tokenize(source));
+        parser.expression(0);
+        final Token tok = parser.peek();
+        if (tok.type != TokenType.EOF) {
+            throw new ExprParseException("unexpected \"" + tok.value + "\"", tok.pos);
+        }
+    }
+
+    /**
+     * The AST node kind each parse step WOULD produce. The TS parser builds a real tree and branches on
+     * {@code node.kind}; parse-checking needs no tree, but it needs that same discriminant — {@code has()}
+     * accepts only a member/index argument. Returning the kind keeps that check structurally identical
+     * instead of re-deriving it from the token span (which mis-handles e.g. {@code has(size(a).b)}).
+     */
+    private enum Kind { LITERAL, IDENT, MEMBER, INDEX, CALL, LIST, UNARY, BINARY }
+
+    /**
+     * Whether {@code source} parses. Convenience for callers that only branch on validity; prefer
+     * {@link #check} where the position/message is wanted for a diagnostic.
+     */
+    public static boolean isValid(final String source) {
+        try {
+            check(source);
+            return true;
+        } catch (final ExprParseException e) {
+            return false;
+        }
+    }
+
+    /**
+     * Trim {@code source} exactly as JavaScript's {@code String.prototype.trim()} would — stripping the
+     * ECMAScript whitespace set, no more and no less.
+     *
+     * <p>A caller normalizing an expression before {@link #check} <strong>must</strong> use this rather
+     * than {@link String#trim} or {@link String#strip}, because all three disagree:
+     *
+     * <ul>
+     *   <li>Java {@code trim()} strips everything {@code <= U+0020} — including U+001C-U+001F, which JS
+     *       does NOT trim. A guard of only those would look blank (so "absent", accepted) here while the
+     *       client fails to parse it and DROPS the action — the exact silent client-side drop this
+     *       parse-check exists to prevent.</li>
+     *   <li>Java {@code trim()} does NOT strip NBSP (U+00A0), NNBSP (U+202F) or the BOM (U+FEFF), which
+     *       JS does — so a whitespace-only guard the client treats as absent would be rejected here.</li>
+     *   <li>{@link String#strip}/{@link String#isBlank} use {@link Character#isWhitespace}, which
+     *       disagrees with JS on those same characters in both directions.</li>
+     * </ul>
+     *
+     * <p>Trimming is <em>not</em> redundant with the tokenizer's whitespace skipping: {@link #check}
+     * enforces the source-length cap BEFORE tokenizing, so leading/trailing padding counts against it.
+     * A caller mirroring a client "trim then compile" path must therefore trim first, or it will reject
+     * padded sources the client accepts.
+     */
+    public static String trim(final String source) {
+        int start = 0;
+        int end = source.length();
+        while (start < end && isEcmaSpace(source.charAt(start))) {
+            start += 1;
+        }
+        while (end > start && isEcmaSpace(source.charAt(end - 1))) {
+            end -= 1;
+        }
+        return source.substring(start, end);
+    }
+
+    private enum TokenType { NUM, STR, IDENT, OP, EOF }
+
+    private record Token(TokenType type, String value, int pos) { }
+
+    /**
+     * ECMAScript {@code \s}: the Unicode space separators plus the ASCII whitespace controls, LS/PS, and
+     * the BOM. Spelled out rather than delegating to {@link Character#isWhitespace}, which disagrees on
+     * NBSP (U+00A0), NNBSP (U+202F), and the BOM (U+FEFF) — all of which JS treats as whitespace — and
+     * which conversely treats U+001C–U+001F as whitespace where JS does not.
+     */
+    private static boolean isEcmaSpace(final char ch) {
+        return switch (ch) {
+            case '\t', '\n', '', '\f', '\r', ' ', ' ', ' ', ' ', ' ',
+                 ' ', ' ', '　', '﻿' -> true;
+            default -> ch >= ' ' && ch <= ' ';
+        };
+    }
+
+    private static boolean isDigit(final char ch) {
+        return ch >= '0' && ch <= '9';
+    }
+
+    private static boolean isIdentStart(final char ch) {
+        return ch == '_' || (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+    }
+
+    private static boolean isIdentPart(final char ch) {
+        return isIdentStart(ch) || isDigit(ch);
+    }
+
+    private static List<Token> tokenize(final String src) {
+        if (src.length() > MAX_SOURCE_LENGTH) {
+            throw new ExprParseException("expression exceeds " + MAX_SOURCE_LENGTH + " characters", 0);
+        }
+        final List<Token> out = new ArrayList<>();
+        int i = 0;
+        while (i < src.length()) {
+            final char ch = src.charAt(i);
+            if (isEcmaSpace(ch)) {
+                i += 1;
+                continue;
+            }
+            // A number starts at a digit, or at a `.` immediately followed by a digit (so `.5` scans as a
+            // number while a bare `.` scans as the member operator).
+            if (isDigit(ch) || (ch == '.' && i + 1 < src.length() && isDigit(src.charAt(i + 1)))) {
+                final int start = i;
+                int dots = 0;
+                while (i < src.length() && (isDigit(src.charAt(i)) || src.charAt(i) == '.')) {
+                    if (src.charAt(i) == '.') {
+                        dots += 1;
+                    }
+                    i += 1;
+                }
+                final String value = src.substring(start, i);
+                if (dots > 1) {
+                    throw new ExprParseException("invalid number \"" + value + "\"", start);
+                }
+                // Validity only — the server never needs the numeric value, so no conversion is done
+                // (which also sidesteps any JS `Number` vs Java parsing divergence).
+                out.add(new Token(TokenType.NUM, value, start));
+                continue;
+            }
+            if (ch == '"' || ch == '\'') {
+                i = scanString(src, i, out);
+                continue;
+            }
+            if (isIdentStart(ch)) {
+                final int start = i;
+                while (i < src.length() && isIdentPart(src.charAt(i))) {
+                    i += 1;
+                }
+                out.add(new Token(TokenType.IDENT, src.substring(start, i), start));
+                continue;
+            }
+            final String op = matchOperator(src, i);
+            if (op == null) {
+                throw new ExprParseException("unexpected character \"" + ch + "\"", i);
+            }
+            out.add(new Token(TokenType.OP, op, i));
+            i += op.length();
+        }
+        out.add(new Token(TokenType.EOF, "", src.length()));
+        return out;
+    }
+
+    /**
+     * Scan a quoted string starting at {@code start}, appending its token; returns the index just past the
+     * closing quote. Only {@code \n}/{@code \t} are special — every other escape yields the escaped
+     * character literally, and a trailing backslash consumes past the end so the string is unterminated.
+     */
+    private static int scanString(final String src, final int start, final List<Token> out) {
+        final char quote = src.charAt(start);
+        final StringBuilder value = new StringBuilder();
+        int i = start + 1;
+        while (i < src.length() && src.charAt(i) != quote) {
+            if (src.charAt(i) == '\\') {
+                final char next = i + 1 < src.length() ? src.charAt(i + 1) : '\0';
+                if (i + 1 < src.length()) {
+                    value.append(switch (next) {
+                        case 'n' -> '\n';
+                        case 't' -> '\t';
+                        default -> next;
+                    });
+                }
+                i += 2;
+                continue;
+            }
+            value.append(src.charAt(i));
+            i += 1;
+        }
+        if (i >= src.length()) {
+            throw new ExprParseException("unterminated string", start);
+        }
+        i += 1; // closing quote
+        out.add(new Token(TokenType.STR, value.toString(), start));
+        return i;
+    }
+
+    /** The longest operator matching at {@code i} (the table is ordered multi-char first), or null. */
+    private static String matchOperator(final String src, final int i) {
+        for (final String op : OPERATORS) {
+            if (src.startsWith(op, i)) {
+                return op;
+            }
+        }
+        return null;
+    }
+
+    private Token peek() {
+        return pos < tokens.size() ? tokens.get(pos) : new Token(TokenType.EOF, "", -1);
+    }
+
+    private Token next() {
+        final Token tok = peek();
+        pos += 1;
+        return tok;
+    }
+
+    private boolean isOp(final String value) {
+        final Token tok = peek();
+        return tok.type == TokenType.OP && tok.value.equals(value);
+    }
+
+    /** True when the cursor is on the binary operator {@code op} (an OP token, or the `in` keyword ident). */
+    private boolean isBinary(final String op) {
+        final Token tok = peek();
+        return "in".equals(op)
+                ? tok.type == TokenType.IDENT && "in".equals(tok.value)
+                : tok.type == TokenType.OP && tok.value.equals(op);
+    }
+
+    /**
+     * Precedence-climbing descent. Bounds recursion depth (nested groups/lists/operators) so a pathological
+     * expression can't overflow the stack. Every descent counts — including the per-precedence-level ones,
+     * so a trivial expression already costs one frame per level — and the decrement restores it for sibling
+     * parses. Counted exactly as the TS parser does, so a borderline source lands the same way on both.
+     */
+    private Kind expression(final int level) {
+        depth += 1;
+        if (depth > MAX_DEPTH) {
+            throw new ExprParseException("expression is too deeply nested", peek().pos);
+        }
+        try {
+            if (level >= BINARY_LEVELS.size()) {
+                return unary();
+            }
+            Kind kind = expression(level + 1);
+            final List<String> ops = BINARY_LEVELS.get(level);
+            for (;;) {
+                String matched = null;
+                for (final String op : ops) {
+                    if (isBinary(op)) {
+                        matched = op;
+                        break;
+                    }
+                }
+                if (matched == null) {
+                    return kind;
+                }
+                next();
+                expression(level + 1);
+                kind = Kind.BINARY;
+            }
+        } finally {
+            depth -= 1;
+        }
+    }
+
+    private Kind unary() {
+        if (isOp("!") || isOp("-")) {
+            next();
+            unary();
+            return Kind.UNARY;
+        }
+        return postfix();
+    }
+
+    private Kind postfix() {
+        Kind kind = primary();
+        for (;;) {
+            if (isOp(".")) {
+                next();
+                final Token prop = next();
+                if (prop.type != TokenType.IDENT) {
+                    throw new ExprParseException("expected a property name after \".\"", prop.pos);
+                }
+                kind = Kind.MEMBER;
+            } else if (isOp("[")) {
+                next();
+                expression(0);
+                expect("]");
+                kind = Kind.INDEX;
+            } else {
+                return kind;
+            }
+        }
+    }
+
+    private Kind primary() {
+        final Token tok = next();
+        if (tok.type == TokenType.NUM || tok.type == TokenType.STR) {
+            return Kind.LITERAL;
+        }
+        if (tok.type == TokenType.OP && "(".equals(tok.value)) {
+            // A group produces no node of its own: the TS parser returns the INNER node, so `has((a.b))`
+            // sees a member argument and is accepted. Propagate the inner kind to match.
+            final Kind inner = expression(0);
+            expect(")");
+            return inner;
+        }
+        if (tok.type == TokenType.OP && "[".equals(tok.value)) {
+            list();
+            return Kind.LIST;
+        }
+        if (tok.type == TokenType.IDENT) {
+            if (isOp("(")) {
+                call(tok.value, tok.pos);
+                return Kind.CALL;
+            }
+            // `true`/`false`/`null` are keyword literals, any other ident is a context reference; both are
+            // terminal here, so nothing further to parse.
+            return "true".equals(tok.value) || "false".equals(tok.value) || "null".equals(tok.value)
+                    ? Kind.LITERAL
+                    : Kind.IDENT;
+        }
+        throw new ExprParseException(
+                "unexpected \"" + (tok.value.isEmpty() ? "end of input" : tok.value) + "\"", tok.pos);
+    }
+
+    private void list() {
+        if (!isOp("]")) {
+            do {
+                expression(0);
+            } while (consume(","));
+        }
+        expect("]");
+    }
+
+    private void call(final String name, final int namePos) {
+        if (!FUNCTIONS.contains(name)) {
+            throw new ExprParseException("unknown function \"" + name + "\"", namePos);
+        }
+        expect("(");
+        int args = 0;
+        Kind firstArg = null;
+        if (!isOp(")")) {
+            do {
+                final Kind kind = expression(0);
+                if (args == 0) {
+                    firstArg = kind;
+                }
+                args += 1;
+            } while (consume(","));
+        }
+        expect(")");
+        if (args != 1) {
+            throw new ExprParseException(name + "() takes exactly one argument", namePos);
+        }
+        // `has(x)` tests member/index PRESENCE, so its argument must be a member/index expression — a
+        // resolved value can't distinguish "missing" from "present but null".
+        if ("has".equals(name) && firstArg != Kind.MEMBER && firstArg != Kind.INDEX) {
+            throw new ExprParseException(
+                    "has() requires a member or index expression, e.g. has(row.qty)", namePos);
+        }
+    }
+
+    private boolean consume(final String op) {
+        if (isOp(op)) {
+            next();
+            return true;
+        }
+        return false;
+    }
+
+    private void expect(final String op) {
+        final Token tok = next();
+        if (tok.type != TokenType.OP || !tok.value.equals(op)) {
+            throw new ExprParseException(
+                    "expected \"" + op + "\" but found \""
+                            + (tok.value.isEmpty() ? "end of input" : tok.value) + "\"", tok.pos);
+        }
+    }
+}

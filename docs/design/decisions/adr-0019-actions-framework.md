@@ -103,6 +103,23 @@
 >   layout package does not expose today. The **overflow menu is likewise deferred**: this slice renders
 >   every visible panel action inline and *filters out* `placement: "overflow"` rather than silently
 >   rendering it inline, so overflow-placed actions stay unrendered until the menu lands.
+> - **Amendment (2026-07-20) — B5b-2 landed: the server parse-check (Codex design review,
+>   proceed-with-changes).** `server/webui-expr` is a Java port of the `@soliscode/expr` tokenizer +
+>   parser, and `MetadataValidator` now parse-checks `enabledWhen`/`visibleWhen` at **every** scope plus
+>   **every `bind` source**. Decisions: **parse-only** — no evaluator is ported, because the server's
+>   obligation is publish-time accept/reject parity, not runtime truth (evaluation stays client-side), so
+>   there is no context, no AST exposed, and the fixture's `value`/`bool` expectations remain
+>   client-only. A **parse failure rejects the whole document**, matching the existing publish contract
+>   (any `MetadataError` aborts publish) — the client's per-action drop is defensive runtime behaviour,
+>   not a server partial-publish model. Error **wording and positions are NOT pinned** across languages
+>   (accept/reject parity is the contract, so diagnostics can improve independently); positions are
+>   UTF-16 offsets to match JS string indexing. The grammar fixture MOVED from the client package to
+>   `metadata/vectors/expr/` and is now run by both sides. **Non-string guards are rejected too**, not
+>   just unparseable ones — the client drops those actions, so two existing drift vectors flipped from
+>   `server: valid` to invalid. The server mirrors the client's guard/`bind` **asymmetry** exactly: a
+>   guard is trimmed and blank means *absent*, while a blank `bind` source is a parse error on both
+>   sides. `webui-expr` is scoped as the *action-expression* parser — explicitly **not** infrastructure
+>   for the server virtual-table CEL language, which is a different, unrelated grammar.
 > - **Panel scope stays selection-less.** A panel action's context is `{ app, panel }` — per the scope
 >   table, panel actions receive "the panel". It deliberately does **not** borrow the "active view's"
 >   selection: a split panel hosts several views and the selection registry is keyed per **view**, so

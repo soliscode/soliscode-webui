@@ -38,6 +38,7 @@
     <module>server/webui-plugin-host</module>
     <module>server/webui-view-engine</module>
     <module>server/webui-conflation</module>
+    <module>server/webui-expr</module>
     <module>server/webui-metadata</module>
     <module>server/webui-command</module>
     <module>server/webui-workspace</module>

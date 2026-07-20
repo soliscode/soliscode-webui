@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<project xmlns="http://maven.apache.org/POM/4.0.0"
+         xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"
+         xsi:schemaLocation="http://maven.apache.org/POM/4.0.0 https://maven.apache.org/xsd/maven-4.0.0.xsd">
+  <modelVersion>4.0.0</modelVersion>
+
+  <parent>
+    <groupId>com.soliscode.webui</groupId>
+    <artifactId>webui-parent</artifactId>
+    <version>0.1.0-SNAPSHOT</version>
+    <relativePath>../../pom.xml</relativePath>
+  </parent>
+
+  <artifactId>webui-expr</artifactId>
+
+  <name>SolisCode WebUI — Action Expressions</name>
+  <description>The action-expression parser (ADR-0019 Phase B): a Java port of the `@soliscode/expr`
+    tokenizer + parser, used to PARSE-CHECK `enabledWhen`/`visibleWhen` guards and `bind` sources at
+    metadata publish time so server-valid metadata can't silently drop an action client-side.
+    Parse-only — evaluation stays client-side. This is the bespoke action-expression subset, NOT the
+    server virtual-table CEL language. Dependencies: JDK only.</description>
+
+  <properties>
+    <!-- A hand-written tokenizer/parser is dense branching whose whole contract is which sources it
+         accepts: hold it to the same branch bar as the protocol/conflation/view-engine modules. -->
+    <jacoco.branch.min>0.90</jacoco.branch.min>
+  </properties>
+
+  <dependencies>
+    <dependency>
+      <groupId>org.junit.jupiter</groupId>
+      <artifactId>junit-jupiter</artifactId>
+      <scope>test</scope>
+    </dependency>
+    <dependency>
+      <groupId>com.fasterxml.jackson.core</groupId>
+      <artifactId>jackson-databind</artifactId>
+      <scope>test</scope>
+    </dependency>
+  </dependencies>
+</project>

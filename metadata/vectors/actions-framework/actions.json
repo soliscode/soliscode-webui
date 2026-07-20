@@ -5,22 +5,58 @@
       "name": "openPanel + builtin accepted and kept by both",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "panels": [{ "id": "panel.x", "title": "X", "view": { "type": "custom" } }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
         "actions": [
-          { "name": "open-x", "label": "X", "icon": "table", "target": { "openPanel": "panel.x" } },
-          { "name": "app-settings", "label": "Settings", "target": { "builtin": "settings" } }
+          {
+            "name": "open-x",
+            "label": "X",
+            "icon": "table",
+            "target": {
+              "openPanel": "panel.x"
+            }
+          },
+          {
+            "name": "app-settings",
+            "label": "Settings",
+            "target": {
+              "builtin": "settings"
+            }
+          }
         ]
       },
-      "server": { "valid": true },
-      "client": { "actionIds": ["open-x", "app-settings"] }
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["open-x", "app-settings"]
+      }
     },
     {
       "name": "command target: accepted by both — client keeps it (B5a), server accepts",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
         "commands": [
           {
             "id": "cmd.x",
@@ -28,24 +64,62 @@
             "source": "s",
             "timeoutMs": 1000,
             "unknownOutcomeGuidance": "g",
-            "params": [{ "id": "qty", "type": "int64" }]
+            "params": [
+              {
+                "id": "qty",
+                "type": "int64"
+              }
+            ]
           }
         ],
         "actions": [
-          { "name": "run-x", "target": { "command": "cmd.x", "bind": { "qty": "row.qty" } } },
-          { "name": "open-ok", "target": { "openPanel": "panel.ok" } }
+          {
+            "name": "run-x",
+            "target": {
+              "command": "cmd.x",
+              "bind": {
+                "qty": "row.qty"
+              }
+            }
+          },
+          {
+            "name": "open-ok",
+            "target": {
+              "openPanel": "panel.ok"
+            }
+          }
         ],
-        "panels": [{ "id": "panel.ok", "title": "OK", "view": { "type": "custom" } }]
+        "panels": [
+          {
+            "id": "panel.ok",
+            "title": "OK",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ]
       },
-      "server": { "valid": true },
-      "client": { "actionIds": ["run-x", "open-ok"] }
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["run-x", "open-ok"]
+      }
     },
     {
       "name": "command target with a submit mode: deferred — client drops (fail-closed)",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
         "commands": [
           {
             "id": "cmd.x",
@@ -56,145 +130,564 @@
           }
         ],
         "actions": [
-          { "name": "submit-x", "target": { "command": "cmd.x", "mode": "submit" } },
-          { "name": "run-x", "target": { "command": "cmd.x" } }
+          {
+            "name": "submit-x",
+            "target": {
+              "command": "cmd.x",
+              "mode": "submit"
+            }
+          },
+          {
+            "name": "run-x",
+            "target": {
+              "command": "cmd.x"
+            }
+          }
         ]
       },
-      "server": { "valid": true },
-      "client": { "actionIds": ["run-x"] }
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["run-x"]
+      }
     },
     {
       "name": "intent target: server accepts, Phase-A client drops",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "actions": [{ "name": "go", "target": { "intent": "navigate" } }]
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "go",
+            "target": {
+              "intent": "navigate"
+            }
+          }
+        ]
       },
-      "server": { "valid": true },
-      "client": { "actionIds": [] }
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
     },
     {
       "name": "guard + selection: server accepts, client keeps (compiles the guard) — Phase B",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
         "actions": [
           {
             "name": "guarded",
-            "target": { "openPanel": "p" },
+            "target": {
+              "openPanel": "p"
+            },
             "enabledWhen": "selection.count > 0",
-            "selection": { "min": 1 }
+            "selection": {
+              "min": 1
+            }
           },
-          { "name": "plain", "target": { "openPanel": "p" } }
+          {
+            "name": "plain",
+            "target": {
+              "openPanel": "p"
+            }
+          }
         ]
       },
-      "server": { "valid": true },
-      "client": { "actionIds": ["guarded", "plain"] }
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["guarded", "plain"]
+      }
     },
     {
-      "name": "guard that will not parse: dropped by the client (fail-closed), accepted by the server",
+      "name": "guard that will not parse: dropped by the client (fail-closed), NOW rejected by the server (B5b-2)",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
         "actions": [
-          { "name": "broken", "target": { "openPanel": "p" }, "enabledWhen": "1 +" },
-          { "name": "ok", "target": { "openPanel": "p" }, "enabledWhen": "selection.count > 0" }
+          {
+            "name": "broken",
+            "target": {
+              "openPanel": "p"
+            },
+            "enabledWhen": "1 +"
+          },
+          {
+            "name": "ok",
+            "target": {
+              "openPanel": "p"
+            },
+            "enabledWhen": "selection.count > 0"
+          }
         ]
       },
-      "server": { "valid": true },
-      "client": { "actionIds": ["ok"] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["enabledWhen is not a valid action expression"]
+      },
+      "client": {
+        "actionIds": ["ok"]
+      }
     },
     {
-      "name": "non-string guard: dropped by the client (never renders unguarded)",
+      "name": "visibleWhen is parse-checked too, not just enabledWhen (B5b-2)",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
         "actions": [
-          { "name": "bad", "target": { "openPanel": "p" }, "enabledWhen": 42 },
-          { "name": "ok", "target": { "openPanel": "p" } }
+          {
+            "name": "broken",
+            "target": {
+              "openPanel": "p"
+            },
+            "visibleWhen": "has(5)"
+          }
         ]
       },
-      "server": { "valid": true },
-      "client": { "actionIds": ["ok"] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["visibleWhen is not a valid action expression"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "blank guard: treated as ABSENT by both — the client trims to empty, the server accepts",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "blank",
+            "target": {
+              "openPanel": "p"
+            },
+            "enabledWhen": "   "
+          },
+          {
+            "name": "empty",
+            "target": {
+              "openPanel": "p"
+            },
+            "visibleWhen": ""
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["blank", "empty"]
+      }
+    },
+    {
+      "name": "guard of only JS-whitespace (NBSP): blank to BOTH — the client trims it away, the server accepts",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "nbsp",
+            "target": {
+              "openPanel": "p"
+            },
+            "enabledWhen": " "
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["nbsp"]
+      }
+    },
+    {
+      "name": "guard of only U+001C: NOT blank to either — JS does not trim it, so both reject/drop (Java trim() would have)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "fs",
+            "target": {
+              "openPanel": "p"
+            },
+            "enabledWhen": "\u001c"
+          },
+          {
+            "name": "ok",
+            "target": {
+              "openPanel": "p"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["enabledWhen is not a valid action expression"]
+      },
+      "client": {
+        "actionIds": ["ok"]
+      }
+    },
+    {
+      "name": "guard padded past the 2000-char cap: the client trims BEFORE compiling, so the server must trim before its length check too",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "padded",
+            "target": {
+              "openPanel": "p"
+            },
+            "enabledWhen": "                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 true"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["padded"]
+      }
+    },
+    {
+      "name": "non-string guard: dropped by the client, NOW rejected by the server (B5b-2)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "bad",
+            "target": {
+              "openPanel": "p"
+            },
+            "enabledWhen": 42
+          },
+          {
+            "name": "ok",
+            "target": {
+              "openPanel": "p"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["enabledWhen must be an action-expression string"]
+      },
+      "client": {
+        "actionIds": ["ok"]
+      }
     },
     {
       "name": "unknown panel ref: server rejects, client trusts (keeps the action)",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "actions": [{ "name": "open-nope", "target": { "openPanel": "panel.nope" } }]
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "open-nope",
+            "target": {
+              "openPanel": "panel.nope"
+            }
+          }
+        ]
       },
-      "server": { "valid": false, "errorsContain": ["unknown panel: panel.nope"] },
-      "client": { "actionIds": ["open-nope"] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown panel: panel.nope"]
+      },
+      "client": {
+        "actionIds": ["open-nope"]
+      }
     },
     {
       "name": "duplicate name: server rejects, client keeps first-wins",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
         "actions": [
-          { "name": "dup", "label": "First", "target": { "openPanel": "p" } },
-          { "name": "dup", "label": "Second", "target": { "openPanel": "p" } }
+          {
+            "name": "dup",
+            "label": "First",
+            "target": {
+              "openPanel": "p"
+            }
+          },
+          {
+            "name": "dup",
+            "label": "Second",
+            "target": {
+              "openPanel": "p"
+            }
+          }
         ]
       },
-      "server": { "valid": false, "errorsContain": ["duplicate action name: dup"] },
-      "client": { "actionIds": ["dup"] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["duplicate action name: dup"]
+      },
+      "client": {
+        "actionIds": ["dup"]
+      }
     },
     {
       "name": "reserved legacy-menu: namespace: both drop",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
-        "actions": [{ "name": "legacy-menu:m:0", "target": { "openPanel": "p" } }]
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "legacy-menu:m:0",
+            "target": {
+              "openPanel": "p"
+            }
+          }
+        ]
       },
-      "server": { "valid": false, "errorsContain": ["reserved 'legacy-menu:' namespace"] },
-      "client": { "actionIds": [] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["reserved 'legacy-menu:' namespace"]
+      },
+      "client": {
+        "actionIds": []
+      }
     },
     {
       "name": "unsupported builtin: both drop",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "actions": [{ "name": "x", "target": { "builtin": "frobnicate" } }]
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "x",
+            "target": {
+              "builtin": "frobnicate"
+            }
+          }
+        ]
       },
-      "server": { "valid": false, "errorsContain": ["unsupported builtin: frobnicate"] },
-      "client": { "actionIds": [] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["unsupported builtin: frobnicate"]
+      },
+      "client": {
+        "actionIds": []
+      }
     },
     {
       "name": "multi-target: both fail closed",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "panels": [{ "id": "p", "title": "T", "view": { "type": "custom" } }],
-        "actions": [{ "name": "x", "target": { "openPanel": "p", "command": "cmd.y" } }]
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "x",
+            "target": {
+              "openPanel": "p",
+              "command": "cmd.y"
+            }
+          }
+        ]
       },
-      "server": { "valid": false, "errorsContain": ["exactly one of"] },
-      "client": { "actionIds": [] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["exactly one of"]
+      },
+      "client": {
+        "actionIds": []
+      }
     },
     {
       "name": "menus[] lowering: server valid, client lowers actionable items (separators skipped)",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "panels": [{ "id": "panel.w", "title": "Watch", "view": { "type": "custom" } }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.w",
+            "title": "Watch",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
         "menus": [
           {
             "id": "menu.m",
             "title": "M",
             "items": [
-              { "type": "open-panel", "panel": "panel.w" },
-              { "type": "separator" },
-              { "type": "builtin", "action": "settings" }
+              {
+                "type": "open-panel",
+                "panel": "panel.w"
+              },
+              {
+                "type": "separator"
+              },
+              {
+                "type": "builtin",
+                "action": "settings"
+              }
             ]
           }
         ]
       },
-      "server": { "valid": true },
+      "server": {
+        "valid": true
+      },
       "client": {
         "actionIds": [],
         "menuActionIds": ["legacy-menu:menu.m:0", "legacy-menu:menu.m:2"]
@@ -204,16 +697,31 @@
       "name": "chrome: valid per-container label styles (every framework container), emitted as setting defaults",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "chrome": {
-          "topbar": { "labelStyle": "icon" },
-          "menubar": { "labelStyle": "text" },
-          "panel-header": { "labelStyle": "icon" },
-          "view-toolbar": { "labelStyle": "both" },
-          "row": { "labelStyle": "text" }
+          "topbar": {
+            "labelStyle": "icon"
+          },
+          "menubar": {
+            "labelStyle": "text"
+          },
+          "panel-header": {
+            "labelStyle": "icon"
+          },
+          "view-toolbar": {
+            "labelStyle": "both"
+          },
+          "row": {
+            "labelStyle": "text"
+          }
         }
       },
-      "server": { "valid": true },
+      "server": {
+        "valid": true
+      },
       "client": {
         "actionIds": [],
         "chrome": {
@@ -229,65 +737,154 @@
       "name": "chrome: invalid labelStyle on the panel-header container — server rejects, client falls back",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "chrome": { "panel-header": { "labelStyle": "picture" } }
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "chrome": {
+          "panel-header": {
+            "labelStyle": "picture"
+          }
+        }
       },
-      "server": { "valid": false, "errorsContain": ["labelStyle must be one of"] },
-      "client": { "actionIds": [], "chrome": { "panel-header": "both" } }
+      "server": {
+        "valid": false,
+        "errorsContain": ["labelStyle must be one of"]
+      },
+      "client": {
+        "actionIds": [],
+        "chrome": {
+          "panel-header": "both"
+        }
+      }
     },
     {
       "name": "chrome: invalid labelStyle on the view-toolbar container — server rejects, client falls back",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "chrome": { "view-toolbar": { "labelStyle": "huge" } }
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "chrome": {
+          "view-toolbar": {
+            "labelStyle": "huge"
+          }
+        }
       },
-      "server": { "valid": false, "errorsContain": ["labelStyle must be one of"] },
-      "client": { "actionIds": [], "chrome": { "view-toolbar": "both" } }
+      "server": {
+        "valid": false,
+        "errorsContain": ["labelStyle must be one of"]
+      },
+      "client": {
+        "actionIds": [],
+        "chrome": {
+          "view-toolbar": "both"
+        }
+      }
     },
     {
       "name": "chrome: invalid labelStyle on the row container — server rejects, client falls back",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "chrome": { "row": { "labelStyle": "huge" } }
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "chrome": {
+          "row": {
+            "labelStyle": "huge"
+          }
+        }
       },
-      "server": { "valid": false, "errorsContain": ["labelStyle must be one of"] },
-      "client": { "actionIds": [], "chrome": { "row": "both" } }
+      "server": {
+        "valid": false,
+        "errorsContain": ["labelStyle must be one of"]
+      },
+      "client": {
+        "actionIds": [],
+        "chrome": {
+          "row": "both"
+        }
+      }
     },
     {
       "name": "chrome: invalid labelStyle on a known container — server rejects, client falls back to both",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "chrome": { "topbar": { "labelStyle": "huge" } }
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "chrome": {
+          "topbar": {
+            "labelStyle": "huge"
+          }
+        }
       },
-      "server": { "valid": false, "errorsContain": ["labelStyle must be one of"] },
-      "client": { "actionIds": [], "chrome": { "topbar": "both", "menubar": "both" } }
+      "server": {
+        "valid": false,
+        "errorsContain": ["labelStyle must be one of"]
+      },
+      "client": {
+        "actionIds": [],
+        "chrome": {
+          "topbar": "both",
+          "menubar": "both"
+        }
+      }
     },
     {
       "name": "chrome: unknown container ignored by both",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "chrome": { "future-toolbar": { "labelStyle": "new-style" } }
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "chrome": {
+          "future-toolbar": {
+            "labelStyle": "new-style"
+          }
+        }
       },
-      "server": { "valid": true },
-      "client": { "actionIds": [], "chrome": { "topbar": "both", "menubar": "both" } }
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "chrome": {
+          "topbar": "both",
+          "menubar": "both"
+        }
+      }
     },
     {
       "name": "scoped: panel/view/row actions accepted by the server, kept at their scope by the client",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
         "tables": [
           {
             "id": "t",
             "type": "source",
             "source": "s",
             "key": ["k"],
-            "columns": [{ "id": "k", "type": "string" }]
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ],
         "commands": [
@@ -297,34 +894,83 @@
             "source": "s",
             "timeoutMs": 1000,
             "unknownOutcomeGuidance": "g",
-            "params": [{ "id": "symbol", "type": "string" }]
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string"
+              }
+            ]
           }
         ],
         "panels": [
           {
             "id": "p",
             "title": "T",
-            "actions": [{ "name": "p1", "target": { "builtin": "settings" } }],
+            "actions": [
+              {
+                "name": "p1",
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
             "view": {
               "type": "table",
               "table": "t",
-              "actions": [{ "name": "v1", "target": { "openPanel": "p" } }],
+              "actions": [
+                {
+                  "name": "v1",
+                  "target": {
+                    "openPanel": "p"
+                  }
+                }
+              ],
               "config": {
                 "rowActions": [
-                  { "name": "r1", "target": { "command": "cmd.x", "bind": { "symbol": "row.k" } } }
+                  {
+                    "name": "r1",
+                    "target": {
+                      "command": "cmd.x",
+                      "bind": {
+                        "symbol": "row.k"
+                      }
+                    }
+                  }
                 ]
               }
             }
           }
         ]
       },
-      "server": { "valid": true },
+      "server": {
+        "valid": true
+      },
       "client": {
         "actionIds": [],
         "scopedActions": [
-          { "scope": { "kind": "panel", "panelId": "p" }, "ids": ["p1"] },
-          { "scope": { "kind": "view", "panelId": "p", "viewId": "view0" }, "ids": ["v1"] },
-          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["r1"] }
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "p"
+            },
+            "ids": ["p1"]
+          },
+          {
+            "scope": {
+              "kind": "view",
+              "panelId": "p",
+              "viewId": "view0"
+            },
+            "ids": ["v1"]
+          },
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "p",
+              "viewId": "view0"
+            },
+            "ids": ["r1"]
+          }
         ]
       }
     },
@@ -332,15 +978,28 @@
       "name": "scoped: a row action bind naming a non-param — server rejects, client keeps (trusts binds)",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
         "tables": [
           {
             "id": "t",
             "type": "source",
             "source": "s",
             "key": ["k"],
-            "columns": [{ "id": "k", "type": "string" }]
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ],
         "commands": [
@@ -350,7 +1009,12 @@
             "source": "s",
             "timeoutMs": 1000,
             "unknownOutcomeGuidance": "g",
-            "params": [{ "id": "symbol", "type": "string" }]
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string"
+              }
+            ]
           }
         ],
         "panels": [
@@ -362,7 +1026,15 @@
               "table": "t",
               "config": {
                 "rowActions": [
-                  { "name": "r", "target": { "command": "cmd.x", "bind": { "nope": "row.k" } } }
+                  {
+                    "name": "r",
+                    "target": {
+                      "command": "cmd.x",
+                      "bind": {
+                        "nope": "row.k"
+                      }
+                    }
+                  }
                 ]
               }
             }
@@ -376,7 +1048,14 @@
       "client": {
         "actionIds": [],
         "scopedActions": [
-          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["r"] }
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "p",
+              "viewId": "view0"
+            },
+            "ids": ["r"]
+          }
         ]
       }
     },
@@ -384,15 +1063,28 @@
       "name": "scoped: a duplicate name within a row scope — server rejects, client keeps first-wins",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
         "tables": [
           {
             "id": "t",
             "type": "source",
             "source": "s",
             "key": ["k"],
-            "columns": [{ "id": "k", "type": "string" }]
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
           }
         ],
         "panels": [
@@ -404,19 +1096,41 @@
               "table": "t",
               "config": {
                 "rowActions": [
-                  { "name": "dup", "label": "First", "target": { "openPanel": "p" } },
-                  { "name": "dup", "label": "Second", "target": { "openPanel": "p" } }
+                  {
+                    "name": "dup",
+                    "label": "First",
+                    "target": {
+                      "openPanel": "p"
+                    }
+                  },
+                  {
+                    "name": "dup",
+                    "label": "Second",
+                    "target": {
+                      "openPanel": "p"
+                    }
+                  }
                 ]
               }
             }
           }
         ]
       },
-      "server": { "valid": false, "errorsContain": ["duplicate action name: dup"] },
+      "server": {
+        "valid": false,
+        "errorsContain": ["duplicate action name: dup"]
+      },
       "client": {
         "actionIds": [],
         "scopedActions": [
-          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["dup"] }
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "p",
+              "viewId": "view0"
+            },
+            "ids": ["dup"]
+          }
         ]
       }
     },
@@ -424,89 +1138,16 @@
       "name": "scoped: the same name in different scopes is independent — both accept",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "dataSources": [{ "id": "s", "plugin": "p" }],
-        "tables": [
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
           {
-            "id": "t",
-            "type": "source",
-            "source": "s",
-            "key": ["k"],
-            "columns": [{ "id": "k", "type": "string" }]
+            "id": "s",
+            "plugin": "p"
           }
         ],
-        "panels": [
-          {
-            "id": "p",
-            "title": "T",
-            "actions": [{ "name": "act", "target": { "builtin": "settings" } }],
-            "view": {
-              "type": "table",
-              "table": "t",
-              "config": {
-                "rowActions": [{ "name": "act", "target": { "openPanel": "p" } }]
-              }
-            }
-          }
-        ]
-      },
-      "server": { "valid": true },
-      "client": {
-        "actionIds": [],
-        "scopedActions": [
-          { "scope": { "kind": "panel", "panelId": "p" }, "ids": ["act"] },
-          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["act"] }
-        ]
-      }
-    },
-    {
-      "name": "command bind must be an object — server rejects, client drops the action",
-      "metadata": {
-        "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "dataSources": [{ "id": "s", "plugin": "p" }],
-        "commands": [
-          {
-            "id": "cmd.x",
-            "title": "X",
-            "source": "s",
-            "timeoutMs": 1000,
-            "unknownOutcomeGuidance": "g",
-            "params": [{ "id": "qty", "type": "int64" }]
-          }
-        ],
-        "actions": [{ "name": "bad", "target": { "command": "cmd.x", "bind": [] } }]
-      },
-      "server": { "valid": false, "errorsContain": ["bind must be an object"] },
-      "client": { "actionIds": [] }
-    },
-    {
-      "name": "command bind value must be an action-expression string — server rejects, client drops",
-      "metadata": {
-        "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "dataSources": [{ "id": "s", "plugin": "p" }],
-        "commands": [
-          {
-            "id": "cmd.x",
-            "title": "X",
-            "source": "s",
-            "timeoutMs": 1000,
-            "unknownOutcomeGuidance": "g",
-            "params": [{ "id": "qty", "type": "int64" }]
-          }
-        ],
-        "actions": [{ "name": "bad", "target": { "command": "cmd.x", "bind": { "qty": 42 } } }]
-      },
-      "server": { "valid": false, "errorsContain": ["must be an action-expression string"] },
-      "client": { "actionIds": [] }
-    },
-    {
-      "name": "reserved key column: a table with a row action + a 'key' column — server rejects, client trusts",
-      "metadata": {
-        "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "dataSources": [{ "id": "s", "plugin": "p" }],
         "tables": [
           {
             "id": "t",
@@ -514,8 +1155,289 @@
             "source": "s",
             "key": ["k"],
             "columns": [
-              { "id": "k", "type": "string" },
-              { "id": "key", "type": "string" }
+              {
+                "id": "k",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "actions": [
+              {
+                "name": "act",
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "type": "table",
+              "table": "t",
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "act",
+                    "target": {
+                      "openPanel": "p"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "p"
+            },
+            "ids": ["act"]
+          },
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "p",
+              "viewId": "view0"
+            },
+            "ids": ["act"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "command bind must be an object — server rejects, client drops the action",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "qty",
+                "type": "int64"
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "name": "bad",
+            "target": {
+              "command": "cmd.x",
+              "bind": []
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bind must be an object"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "command bind value must be an action-expression string — server rejects, client drops",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "qty",
+                "type": "int64"
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "name": "bad",
+            "target": {
+              "command": "cmd.x",
+              "bind": {
+                "qty": 42
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be an action-expression string"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "command bind that will not parse — NOW rejected by the server (B5b-2), client drops the action",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "qty",
+                "type": "int64"
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "name": "bad",
+            "target": {
+              "command": "cmd.x",
+              "bind": {
+                "qty": "1 +"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bind param 'qty' is not a valid action expression"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "blank bind source is a parse error for BOTH — unlike a guard, a bind gets no blank/absent path",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "qty",
+                "type": "int64"
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "name": "bad",
+            "target": {
+              "command": "cmd.x",
+              "bind": {
+                "qty": ""
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bind param 'qty' is not a valid action expression"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "reserved key column: a table with a row action + a 'key' column — server rejects, client trusts",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "source": "s",
+            "key": ["k"],
+            "columns": [
+              {
+                "id": "k",
+                "type": "string"
+              },
+              {
+                "id": "key",
+                "type": "string"
+              }
             ]
           }
         ],
@@ -526,7 +1448,16 @@
             "view": {
               "type": "table",
               "table": "t",
-              "config": { "rowActions": [{ "name": "r", "target": { "openPanel": "p" } }] }
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "r",
+                    "target": {
+                      "openPanel": "p"
+                    }
+                  }
+                ]
+              }
             }
           }
         ]
@@ -538,7 +1469,14 @@
       "client": {
         "actionIds": [],
         "scopedActions": [
-          { "scope": { "kind": "row", "panelId": "p", "viewId": "view0" }, "ids": ["r"] }
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "p",
+              "viewId": "view0"
+            },
+            "ids": ["r"]
+          }
         ]
       }
     },
@@ -546,8 +1484,16 @@
       "name": "bulk per-row: accepted by both — client keeps the command action (B4a)",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
         "commands": [
           {
             "id": "cmd.x",
@@ -555,25 +1501,48 @@
             "source": "s",
             "timeoutMs": 1000,
             "unknownOutcomeGuidance": "g",
-            "params": [{ "id": "symbol", "type": "string" }]
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string"
+              }
+            ]
           }
         ],
         "actions": [
           {
             "name": "bulk-x",
-            "target": { "command": "cmd.x", "bulk": "per-row", "bind": { "symbol": "row.key" } }
+            "target": {
+              "command": "cmd.x",
+              "bulk": "per-row",
+              "bind": {
+                "symbol": "row.key"
+              }
+            }
           }
         ]
       },
-      "server": { "valid": true },
-      "client": { "actionIds": ["bulk-x"] }
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["bulk-x"]
+      }
     },
     {
       "name": "bulk array: deferred — server rejects (no wire carrier), client drops (fail-closed)",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
-        "dataSources": [{ "id": "s", "plugin": "p" }],
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
         "commands": [
           {
             "id": "cmd.x",
@@ -583,10 +1552,23 @@
             "unknownOutcomeGuidance": "g"
           }
         ],
-        "actions": [{ "name": "bulk-x", "target": { "command": "cmd.x", "bulk": "array" } }]
+        "actions": [
+          {
+            "name": "bulk-x",
+            "target": {
+              "command": "cmd.x",
+              "bulk": "array"
+            }
+          }
+        ]
       },
-      "server": { "valid": false, "errorsContain": ["bulk mode must be 'per-row'"] },
-      "client": { "actionIds": [] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["bulk mode must be 'per-row'"]
+      },
+      "client": {
+        "actionIds": []
+      }
     }
   ]
 }

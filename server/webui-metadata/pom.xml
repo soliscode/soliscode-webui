@@ -20,6 +20,12 @@
 
   <dependencies>
     <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-expr</artifactId>
+      <version>${project.version}</version>
+    </dependency>
+
+    <dependency>
       <groupId>com.fasterxml.jackson.core</groupId>
       <artifactId>jackson-databind</artifactId>
     </dependency>

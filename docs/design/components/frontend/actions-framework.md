@@ -232,8 +232,16 @@ by scope: at **row** scope `row.<col>` resolves the row's fields via a defined b
 is resolver-defined so a real `key` column can't collide); `selection.count` / `selection.keys` /
 `selection.rows` are available at **view** scope, and `panel.id` (extensible) at **panel** scope. The
 context shape and the `bind` grammar are a doc 07 fold-in obligation, alongside the `MetadataValidator`
-checks (and a server-side **parse-check** of guards, so server-valid metadata can't silently drop an
-action client-side).
+checks.
+
+The server-side **parse-check** is **implemented** (B5b-2): `webui-expr` is a Java port of this parser
+(**parse-only** — evaluation stays client-side), and `MetadataValidator` parse-checks `enabledWhen` /
+`visibleWhen` at every scope plus every `bind` source, so server-valid metadata can no longer silently
+drop an action client-side. Parity is pinned by the shared fixture at `metadata/vectors/expr/`, run by
+both languages; the contract is **accept/reject parity only** — `value`/`bool` expectations stay
+client-only, and error wording is deliberately not pinned. Two client semantics the server mirrors
+exactly: a guard is **trimmed** and a blank one means *absent* (not an error), while a `bind` source
+gets no such path — a blank bind **is** a parse error on both sides.
 
 **Invocation (`invoke`).** Re-checks authz + enablement, binds `ctx` → params, then dispatches by
 `target.kind`:
