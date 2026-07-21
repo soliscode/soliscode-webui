@@ -1,5 +1,6 @@
 package com.soliscode.webui.audit;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -74,6 +75,8 @@ class AsyncAuditSinkTest {
     private static double dropped(final SimpleMeterRegistry registry) {
         return registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_OVERFLOW).count()
                 + registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SINK_ERROR)
+                        .count()
+                + registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SHUTDOWN)
                         .count();
     }
 
@@ -145,5 +148,79 @@ class AsyncAuditSinkTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new AsyncAuditSink(new RecordingSink(), registry, 0, 500, 200));
+    }
+
+    // ── #82: close() must not strand an event that raced it ──────────────────────────────────────
+
+    /**
+     * A writer racing close() must never leave an event stranded in the buffer: previously `write()`
+     * offered regardless of lifecycle, so an offer landing after the drainer's final pass was neither
+     * written nor drop-counted — offered, and then silently gone. The drainer now owns the quiescence
+     * condition, so an in-flight write is still collected.
+     */
+    @Test
+    void doesNotStrandEventsOfferedWhileCloseIsRunning_Q4() throws Exception {
+        for (int attempt = 0; attempt < 25; attempt++) {   // repeat: this is a timing race
+            final RecordingSink delegate = new RecordingSink();
+            final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+            final int perWriter = 20;
+            final int writers = 4;
+            final CountDownLatch start = new CountDownLatch(1);
+            final AtomicInteger offered = new AtomicInteger();
+            final List<Thread> threads = new ArrayList<>();
+            final AsyncAuditSink sink = new AsyncAuditSink(delegate, registry, 4096, 64, 5);
+            for (int w = 0; w < writers; w++) {
+                final Thread t = Thread.ofVirtual().unstarted(() -> {
+                    try {
+                        start.await();
+                    } catch (final InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    for (int i = 0; i < perWriter; i++) {
+                        sink.write(List.of(event(i)));
+                        offered.incrementAndGet();
+                    }
+                });
+                threads.add(t);
+                t.start();
+            }
+            start.countDown();
+            Thread.ofVirtual().start(sink::close).join();   // close concurrently with the writers
+            for (final Thread t : threads) {
+                t.join();
+            }
+            assertEquals(offered.get(), delegate.written.size() + (int) dropped(registry),
+                    "Q4: every offered event must be either written or drop-counted, attempt " + attempt);
+        }
+    }
+
+    /** A write that arrives after close is counted as a shutdown drop, not silently swallowed. */
+    @Test
+    void countsAWriteThatArrivesAfterCloseAsAShutdownDrop() {
+        final RecordingSink delegate = new RecordingSink();
+        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        final AsyncAuditSink sink = new AsyncAuditSink(delegate, registry, 64, 8, 5);
+        sink.close();
+
+        sink.write(List.of(event(1), event(2)));
+
+        assertEquals(2.0,
+                registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SHUTDOWN).count(),
+                "a post-close write is dropped, and counted so the loss is observable");
+        assertTrue(delegate.written.isEmpty(), "nothing reaches the delegate after close");
+    }
+
+    /** Everything buffered before close is still flushed — close stays graceful, not lossy. */
+    @Test
+    void flushesEverythingBufferedBeforeClose() {
+        final RecordingSink delegate = new RecordingSink();
+        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        final int total = 500;
+        try (AsyncAuditSink sink = new AsyncAuditSink(delegate, registry, 4096, 64, 5)) {
+            sink.write(IntStream.range(0, total).mapToObj(AsyncAuditSinkTest::event).toList());
+        }   // close() drains
+        assertEquals(total, delegate.written.size(), "a graceful close loses nothing");
+        assertEquals(0.0, dropped(registry), "and drops nothing");
     }
 }

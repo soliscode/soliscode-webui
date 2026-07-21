@@ -98,7 +98,11 @@ retention; indexes on `(server_ts)`, `(user_id, server_ts)`, `(session_id)`.
 enqueue into a bounded MPSC buffer (default 64k events); a drainer virtual thread batches
 (≤ 500 events or 200 ms, whichever first) into multi-row inserts. **Overflow policy (Q4)**: when
 the buffer is full, events are counted into `audit.dropped{reason=overflow}` and an alert fires —
-loss is bounded and observable, never silent, and never backpressures the data path. Sink write
+loss is bounded and observable, never silent, and never backpressures the data path. On **close** the
+drainer owns quiescence (it exits only once closed, no writer is mid-offer, and the buffer is empty), so
+a write that races the close is still collected rather than stranded; a write arriving *after* close has
+nowhere durable to go and is counted as `audit.dropped{reason=shutdown}` — a graceful-stop artefact,
+alerted at warning rather than paging like an overflow. Sink write
 failures retry with backoff while the buffer absorbs; sustained failure escalates to the
 overflow policy.
 

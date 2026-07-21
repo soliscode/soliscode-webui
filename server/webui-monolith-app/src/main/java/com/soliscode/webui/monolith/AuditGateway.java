@@ -3,6 +3,7 @@ package com.soliscode.webui.monolith;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.TimeUnit;
 
@@ -65,6 +66,17 @@ public final class AuditGateway implements CommandAudit {
     private static final int MAX_APP_ID = 128;
 
     /**
+     * Action ids the SERVER originates. A client must never be able to write one through {@code
+     * ACTION_LOG}, or a forged row would be indistinguishable from a real session-lifecycle record —
+     * which is the whole point of moving these server-side (#84). Client events naming one of these are
+     * dropped at ingest.
+     *
+     * <p>This is a targeted denylist, not the full ACTION_LOG allow-list that #85 tracks; it closes the
+     * forgery hole this change would otherwise open, without waiting for the broader catalog work.
+     */
+    private static final Set<String> SERVER_ORIGINATED_ACTIONS = Set.of("session.start", "session.end");
+
+    /**
      * The ALLOWED client metric names → meter kind (doc 10 §Client). A fixed catalog: any other name is
      * dropped + counted, so untrusted client input can't grow the registry without bound (cardinality
      * DoS). Client-supplied tags are NOT applied for the same reason — only {@code origin=client} (the
@@ -105,6 +117,55 @@ public final class AuditGateway implements CommandAudit {
 
     private static long nowMicros() {
         return System.currentTimeMillis() * 1000L;
+    }
+
+    // ── Server-originated session lifecycle (doc 10 §server-originated; sync/durable path) ─────────
+
+    /**
+     * Audit a session start, synchronously and durably. Server-originated on purpose (#84): the client
+     * used to report {@code auth.login} over the async telemetry lane BEFORE it had a session — so the
+     * event had no subject to attribute it to, no socket to travel on, and was routinely lost to the
+     * page teardown that follows a login redirect. Here every field is server-derived and the write is
+     * durable before the handshake proceeds, matching repository-and-audit.md's sync-path contract for
+     * login/logout.
+     *
+     * <p>Best effort by design: a failure to audit must not deny the user a session. It is logged and
+     * counted rather than thrown, so an audit outage degrades observably instead of blocking logins.
+     */
+    public void recordSessionStart(final String sessionId, final String userId, final String appId) {
+        recordSessionEvent(sessionId, userId, appId, "session.start", "{}");
+    }
+
+    /** Audit a session end with its cause ({@code bye}, a client-supplied BYE reason, …). See above. */
+    public void recordSessionEnd(final String sessionId, final String userId, final String appId,
+            final String reason) {
+        recordSessionEvent(sessionId, userId, appId, "session.end",
+                "{\"reason\":\"" + jsonEscape(truncate(reason, MAX_ACTION)) + "\"}");
+    }
+
+    private void recordSessionEvent(final String sessionId, final String userId, final String appId,
+            final String action, final String detail) {
+        final AuditEvent event = new AuditEvent(UUID.randomUUID(), nowMicros(), nowMicros(), userId,
+                sessionId, truncate(appId, MAX_APP_ID), action, AuditSeverity.INFO, detail);
+        try {
+            auditSink.writeSync(event);
+        } catch (final RuntimeException sync) {
+            // Never fail a login/logout because auditing failed; degrade to the async path, and if that
+            // also fails, count it so the loss stays observable (Q4) rather than silent.
+            log.warn("{} audit sync write failed; degrading to async", action, sync);
+            try {
+                auditSink.write(List.of(event));
+            } catch (final RuntimeException async) {
+                log.error("{} audit dropped: both sync and async writes failed", action, async);
+                registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SINK_ERROR)
+                        .increment();
+            }
+        }
+    }
+
+    /** Minimal JSON string escaping for a reason we embed in the detail document. */
+    private static String jsonEscape(final String s) {
+        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ");
     }
 
     // ── CommandAudit bridge (security-critical sync path; preserves the ACK-gating disposition) ────
@@ -175,6 +236,13 @@ public final class AuditGateway implements CommandAudit {
         final long serverTs = nowMicros();
         final List<AuditEvent> batch = new ArrayList<>(events.size());
         for (final ActionEvent e : events) {
+            if (SERVER_ORIGINATED_ACTIONS.contains(e.getAction())) {
+                // A client claiming a server-originated action id is either broken or forging. Drop it
+                // rather than storing a row indistinguishable from the server's own.
+                log.warn("dropped a client ACTION_LOG event claiming the server-originated id '{}'",
+                        e.getAction());
+                continue;
+            }
             // Truncate untrusted action/detail to the column bounds so one over-length client event can't
             // make the whole batch insert fail (and drop the good rows with it).
             batch.add(new AuditEvent(

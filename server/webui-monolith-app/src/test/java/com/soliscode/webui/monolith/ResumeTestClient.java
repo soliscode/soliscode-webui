@@ -19,6 +19,7 @@ import jakarta.websocket.Session;
 
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.Bye;
 import com.soliscode.webui.protocol.v1.ClientInfo;
 import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.MetadataGet;
@@ -101,6 +102,11 @@ final class ResumeTestClient extends Endpoint {
             hello.setResume(resume);
         }
         send(SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, hello.build()));
+    }
+
+    /** Sends a graceful BYE with a reason; the server audits the session end with it (#84). */
+    void bye(final String reason) throws Exception {
+        send(SwpFrame.of(2, MsgType.MSG_TYPE_BYE, Bye.newBuilder().setReason(reason).build()));
     }
 
     /** Requests metadata for an app (empty appId ⇒ the HELLO app); etag enables not-modified. */

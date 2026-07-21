@@ -163,4 +163,59 @@ class AuditGatewayTest {
                                 Metrics.REASON_UNKNOWN_NAME)
                         .count());
     }
+
+    // ── #84: session lifecycle is SERVER-originated and durable ──────────────────────────────────
+
+    @Test
+    void recordsSessionStartDurablyOnTheSyncPath() {
+        gateway.recordSessionStart("s-1", "u-1", "app");
+
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'session.start'", Integer.class),
+                "a session start is durable before the handshake proceeds");
+        assertEquals("u-1", jdbc.queryForObject(
+                "SELECT user_id FROM audit_event WHERE action = 'session.start'", String.class),
+                "attributed to the authenticated subject, not a client-supplied value");
+    }
+
+    @Test
+    void recordsSessionEndWithItsReason() {
+        gateway.recordSessionEnd("s-1", "u-1", "app", "logout");
+
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'session.end'", Integer.class));
+        final String detail = jdbc.queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = 'session.end'", String.class);
+        assertTrue(detail != null && detail.contains("logout"), "the end reason is captured: " + detail);
+    }
+
+    /** A quoted/newline-bearing reason must not break the detail document. */
+    @Test
+    void escapesAHostileSessionEndReason() {
+        gateway.recordSessionEnd("s-1", "u-1", "app", "bad\"reason\nwith\\breaks");
+
+        final String detail = jdbc.queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = 'session.end'", String.class);
+        assertTrue(detail != null && detail.startsWith("{") && detail.endsWith("}"),
+                "detail stays a well-formed JSON object: " + detail);
+    }
+
+    /**
+     * A client must not be able to forge a session-lifecycle row through ACTION_LOG — otherwise moving
+     * these server-side buys nothing, because a forged row would be indistinguishable from a real one.
+     */
+    @Test
+    void dropsClientActionLogEventsClaimingAServerOriginatedActionId() {
+        gateway.recordActions("s-1", "u-1", "app", List.of(
+                ActionEvent.newBuilder().setAction("session.start").setTsMicros(1).build(),
+                ActionEvent.newBuilder().setAction("session.end").setTsMicros(2).build(),
+                ActionEvent.newBuilder().setAction("panel.open").setTsMicros(3).build()));
+
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action IN ('session.start', 'session.end')",
+                Integer.class), "a client may not write server-originated action ids");
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'panel.open'", Integer.class),
+                "legitimate client actions in the same batch are still recorded");
+    }
 }

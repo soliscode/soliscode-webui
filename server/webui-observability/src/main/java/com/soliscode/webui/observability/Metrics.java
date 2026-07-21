@@ -47,6 +47,13 @@ public final class Metrics {
     public static final String TAG_REASON = "reason";
     public static final String REASON_OVERFLOW = "overflow";
     public static final String REASON_SINK_ERROR = "sink_error";
+    /**
+     * An event offered after the sink was closed, so there was no longer anywhere durable to put it.
+     * Kept observable for the Q4 invariant (written + dropped == offered), but it is a SHUTDOWN artefact,
+     * not a capacity or backend failure — the alert rules treat it separately so a graceful stop does not
+     * page like an overflow.
+     */
+    public static final String REASON_SHUTDOWN = "shutdown";
 
     /** Command-submission audit fell back from the sync (durable) path, tagged by {@link #TAG_DISPOSITION}. */
     public static final String AUDIT_COMMAND_FALLBACK = "audit.command.fallback";

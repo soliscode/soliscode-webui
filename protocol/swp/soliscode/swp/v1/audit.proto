@@ -20,10 +20,12 @@ message ActionEvent {
   int64 ts_micros = 1;
   // Originating window (multi-window app); empty if unknown.
   string window_id = 2;
-  // Originating panel; empty for window/session-scoped actions (login, workspace load).
+  // Originating panel; empty for window-scoped actions (e.g. workspace load).
   string panel_id = 3;
   // Semantic action key, e.g. "panel.open", "view.open", "command.submit", "workspace.save",
-  // "settings.change", "auth.login", "link.link" (doc 10).
+  // "settings.change", "link.link" (doc 10). Session lifecycle ("session.start"/"session.end") is
+  // SERVER-originated and reserved: the server records it from the authenticated handshake and BYE,
+  // and drops any client event claiming those ids.
   string action = 4;
   // Action-specific context as a JSON object string (stored as audit_event.detail_json). Already
   // redacted of sensitive values at capture (doc 09); empty when there is no detail.
