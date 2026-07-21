@@ -339,6 +339,13 @@ public final class SwpEndpoint {
      * than fall back to the client label — an unscoped write is worse than a refused one.
      */
     private String trustedAppId() {
+        if (metadata == null) {
+            // The field is captured at onOpen, where the service may not have published yet — and it was
+            // never re-read, so a client that connected during startup would keep a null reference for the
+            // WHOLE connection and be refused theme/settings access until it happened to reconnect.
+            // Re-resolve here so a blank trusted id is genuinely transient rather than sticky.
+            this.metadata = MetadataService.instance();
+        }
         return metadata == null ? "" : metadata.activeAppId();
     }
 
@@ -464,8 +471,12 @@ public final class SwpEndpoint {
             // client sees a failure it can retry. (The MetadataService init reorder makes this unlikely,
             // but "unlikely" is not "impossible", and the silent-loss mode is the bad one.)
             if (trustedAppId().isBlank()) {
+                // Correlated so the failure is attributable to this request. NB the worker resolves WS
+                // requests only on WS_RESULT today, so this currently surfaces as the request's timeout
+                // rather than an immediate rejection (tracked separately) — still preferable to a
+                // successful-looking empty list, which loadUserThemes() would latch as "no themes".
                 log.warn("WS_LIST theme refused: no active app id yet");
-                session.send(0, MsgType.MSG_TYPE_ERROR,
+                session.send(0, MsgType.MSG_TYPE_ERROR, frame.correlation(),
                         error(ErrorCode.ERROR_CODE_INTERNAL, "theme storage unavailable"));
                 return;
             }
