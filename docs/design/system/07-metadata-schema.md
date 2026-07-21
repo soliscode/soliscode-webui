@@ -262,9 +262,10 @@ discriminated `target` (`command`/`builtin`/`openPanel`/`intent`). Phases A and 
 all four scopes are interpreted and surfaced (global → menu bar/top bar, panel → panel header, view →
 view toolbar, row → row context menu), as are the `builtin`/`openPanel`/`command` targets — the last via
 a command-form modal host prefilled from the action's `bind`. `enabledWhen`/`visibleWhen`/`selection` and
-`row.*`/`selection.*` binds are live. Only an **`intent`** target remains deferred (to the ADR-0016
-Phase-2 intent resolver) and is dropped by the client, as is `bulk: "array"` (it needs a wire list
-carrier that does not exist yet — see ADR-0019's 2026-07-17 amendment).
+`row.*`/`selection.*` binds are live. Two things remain deferred, and they fail differently: an
+**`intent`** target (awaiting the ADR-0016 Phase-2 intent resolver) is **accepted by validation but
+dropped by the client**, whereas **`bulk: "array"`** is a **validation error** — only `bulk: "per-row"`
+is allowed until the wire list carrier lands (ADR-0019's 2026-07-17 amendment).
 
 **Guards and binds are parse-checked at publish** (ADR-0019 B5b-2): `enabledWhen`/`visibleWhen` at every
 scope, plus every `bind` source, must parse as an action expression or the document is rejected — so
