@@ -7,7 +7,7 @@ option java_multiple_files = true;
 
 // User-action audit (doc 10 §User-action audit; M6.24). The app shell instruments semantic actions
 // — panel open/close/move, view open, subscribe params changed, command submitted, settings changed,
-// workspace saved/loaded, login/logout, notification interactions, panel link/unlink, theme CRUD —
+// workspace saved/loaded, notification interactions, panel link/unlink, theme CRUD —
 // and ships them batched in a MSG_TYPE_ACTION_LOG frame (C→S, lowest-priority lane, ≤ 1 batch/s). The
 // server enriches each event (session id, user id, roles, client IP, server receive time, app/version)
 // and writes to the AuditSink. Sensitive command params (metadata-marked) are redacted AT CAPTURE.

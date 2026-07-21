@@ -133,14 +133,18 @@ public final class AuditGateway implements CommandAudit {
      * counted rather than thrown, so an audit outage degrades observably instead of blocking logins.
      */
     public void recordSessionStart(final String sessionId, final String userId, final String appId) {
-        recordSessionEvent(sessionId, userId, appId, "session.start", "{}");
+        recordSessionEvent(sessionId, userId, appId, "session.start", mapper.createObjectNode().toString());
     }
 
     /** Audit a session end with its cause ({@code bye}, a client-supplied BYE reason, …). See above. */
     public void recordSessionEnd(final String sessionId, final String userId, final String appId,
             final String reason) {
-        recordSessionEvent(sessionId, userId, appId, "session.end",
-                "{\"reason\":\"" + jsonEscape(truncate(reason, MAX_ACTION)) + "\"}");
+        // Built through Jackson like every other detail document here — the reason is client-supplied, and
+        // hand-rolled escaping would have to get control characters (\t, \b, \f, U+0000–U+001F) right to
+        // avoid emitting invalid JSON. Let the mapper do it.
+        final ObjectNode node = mapper.createObjectNode();
+        node.put("reason", truncate(reason, MAX_ACTION));
+        recordSessionEvent(sessionId, userId, appId, "session.end", node.toString());
     }
 
     private void recordSessionEvent(final String sessionId, final String userId, final String appId,
@@ -155,17 +159,17 @@ public final class AuditGateway implements CommandAudit {
             log.warn("{} audit sync write failed; degrading to async", action, sync);
             try {
                 auditSink.write(List.of(event));
+                // Make the degrade VISIBLE, not just logged: these events are specified as durable before
+                // the handshake/BYE proceeds, so silently falling back to the async path is exactly the
+                // kind of drift that should show up on a dashboard (mirrors the command fallback meter).
+                registry.counter(Metrics.AUDIT_SESSION_FALLBACK, Metrics.TAG_DISPOSITION,
+                        Metrics.DISPOSITION_DEGRADED).increment();
             } catch (final RuntimeException async) {
                 log.error("{} audit dropped: both sync and async writes failed", action, async);
                 registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SINK_ERROR)
                         .increment();
             }
         }
-    }
-
-    /** Minimal JSON string escaping for a reason we embed in the detail document. */
-    private static String jsonEscape(final String s) {
-        return s.replace("\\", "\\\\").replace("\"", "\\\"").replace("\n", " ").replace("\r", " ");
     }
 
     // ── CommandAudit bridge (security-critical sync path; preserves the ACK-gating disposition) ────

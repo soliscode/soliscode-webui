@@ -91,6 +91,13 @@ groups:
         annotations:
           summary: 'Command audit fell back from the durable (sync) path'
           description: 'audit_command_fallback_total{disposition="degraded"} on {{ $labels.instance }} — security-critical command audit could not write synchronously and was queued async.'
+      - alert: SwpAuditSessionDegraded
+        expr: increase(audit_session_fallback_total{disposition="degraded"}[5m]) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Session-lifecycle audit fell back from the durable (sync) path'
+          description: 'audit_session_fallback_total{disposition="degraded"} on {{ $labels.instance }} — session.start/session.end could not write synchronously and was queued async, so login/logout is no longer durable-before-proceeding.'
       - alert: SwpAuditCommandDropped
         expr: increase(audit_command_fallback_total{disposition="dropped"}[5m]) > 0
         for: 0m

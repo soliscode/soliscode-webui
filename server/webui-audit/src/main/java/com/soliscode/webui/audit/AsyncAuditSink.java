@@ -105,10 +105,20 @@ public final class AsyncAuditSink implements AuditSink, AutoCloseable {
                 droppedShutdown.increment(batch.size());
                 return;
             }
+            int i = 0;
             for (final AuditEvent event : batch) {
+                if (closed) {
+                    // Re-checked PER EVENT, not once per call: a large or stalled batch could otherwise
+                    // keep offering long after close() — past the drainer's final drain and past its join
+                    // timeout — leaving accepted entries neither written nor counted. Stop here and count
+                    // the remainder, so the Q4 invariant holds however slow the producer is.
+                    droppedShutdown.increment(batch.size() - i);
+                    return;
+                }
                 if (!buffer.offer(event)) {
                     droppedOverflow.increment();
                 }
+                i += 1;
             }
         } finally {
             inFlight.decrementAndGet();

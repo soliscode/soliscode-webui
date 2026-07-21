@@ -223,4 +223,25 @@ class AsyncAuditSinkTest {
         assertEquals(total, delegate.written.size(), "a graceful close loses nothing");
         assertEquals(0.0, dropped(registry), "and drops nothing");
     }
+
+    /**
+     * A LARGE batch must stop offering once close() lands, not run to completion. `write()` re-checks
+     * `closed` per event precisely so a slow or huge producer cannot keep filling the queue past the
+     * drainer's final drain (and past its join timeout), which would strand entries uncounted.
+     */
+    @Test
+    void aLargeBatchStopsOfferingOnceClosed_Q4() throws Exception {
+        final RecordingSink delegate = new RecordingSink();
+        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        final int total = 200_000;                       // big enough to still be looping when close lands
+        final AsyncAuditSink sink = new AsyncAuditSink(delegate, registry, 4096, 64, 5);
+        final List<AuditEvent> big = IntStream.range(0, total).mapToObj(AsyncAuditSinkTest::event).toList();
+
+        final Thread writer = Thread.ofVirtual().start(() -> sink.write(big));
+        sink.close();                                    // races the in-progress batch
+        writer.join();
+
+        assertEquals(total, delegate.written.size() + (int) dropped(registry),
+                "Q4: every event in the batch is either written or drop-counted");
+    }
 }

@@ -59,6 +59,13 @@ public final class Metrics {
     public static final String AUDIT_COMMAND_FALLBACK = "audit.command.fallback";
     public static final String TAG_DISPOSITION = "disposition";
     public static final String DISPOSITION_DEGRADED = "degraded";
+    /**
+     * Session-lifecycle audit ({@code session.start}/{@code session.end}) fell back from the sync
+     * (durable) path, tagged by {@link #TAG_DISPOSITION}. Mirrors {@link #AUDIT_COMMAND_FALLBACK}: these
+     * events are specified as durable-before-proceeding, so a silent degrade to the async path must still
+     * be visible in Prometheus and not only in a log line.
+     */
+    public static final String AUDIT_SESSION_FALLBACK = "audit.session.fallback";
     public static final String DISPOSITION_DROPPED = "dropped";
 
     // ── Client telemetry ingest (doc 10 §Client; aggregated server-side from CLIENT_METRICS) ─────

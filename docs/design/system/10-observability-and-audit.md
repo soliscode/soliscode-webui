@@ -76,7 +76,7 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
 
 - **Client capture**: the app shell instruments semantic actions — panel open/close/move, view
   open, subscribe parameters changed (sort/filter), command submitted, settings changed,
-  workspace saved/loaded, login/logout, notification interactions, **panel link/unlink**
+  workspace saved/loaded, notification interactions, **panel link/unlink**
   (`detail: {channel}`, ADR-0016), **theme create/copy/save/delete/select** (`detail: {themeId}`,
   ADR-0017). Context-driven re-subscribes are *not* user actions (they are link reactions, not user
   intent) — only the explicit link/unlink is audited. Events are `{ts, windowId, panelId, action,
