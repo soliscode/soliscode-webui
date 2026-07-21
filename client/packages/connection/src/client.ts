@@ -221,6 +221,14 @@ export interface ConnectionOptions {
   oidc?: OidcConfig;
   /** Dev-mode access token sent in HELLO when `oidc` is absent (default `dev`). */
   devToken?: string;
+  /**
+   * Diagnostic label for THIS client build, sent as HELLO `client.app` (default `unknown`).
+   *
+   * NON-AUTHORITATIVE: the server scopes audit rows and per-app storage by its own active app id, never
+   * by this. It was previously hard-coded to `dev-harness`, which silently mis-attributed every audit
+   * row; it is a support/diagnostic aid only, so setting it wrong cannot affect server-side scoping.
+   */
+  clientApp?: string;
   storage?: Storage;
   location?: BrowserLocation;
   history?: BrowserHistory;
@@ -368,7 +376,13 @@ export function createConnectionClient(
   // The worker takes OIDC endpoints from its own build-time options, never from this message — so
   // `start` carries only the connect URL (origin-checked worker-side), an optional dev token, and this
   // window's link identity (bound per-port worker-side for panel-linking member keying, issue #58).
-  send({ type: 'start', url: opts.url, devToken: opts.devToken, windowId });
+  send({
+    type: 'start',
+    url: opts.url,
+    devToken: opts.devToken,
+    windowId,
+    clientApp: opts.clientApp,
+  });
   if (oidc) {
     consumeRedirect();
   }

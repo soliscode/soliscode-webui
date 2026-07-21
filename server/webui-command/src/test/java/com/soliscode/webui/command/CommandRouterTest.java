@@ -1,6 +1,7 @@
 package com.soliscode.webui.command;
 
 import java.time.Duration;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -67,6 +68,85 @@ class CommandRouterTest {
         client.reply(new CommandReply.Result(client.lastRouteId(), FieldMap.builder().string("id", "O-1").build()));
         assertInstanceOf(CommandEvent.Result.class, outbound.events.get(1));
         assertEquals(2, outbound.events.size(), "exactly ACK + RESULT");
+    }
+
+    // ── #81: the ACK gates on the audit DISPOSITION, not merely on audit completion ──────────────
+
+    /**
+     * A DROPPED submission audit (both the sync and the async write failed) must NOT be ACKed: the
+     * command was handed off concurrently so it may have executed, but reporting success for an action
+     * with no durable record is the compliance hole. The honest terminal is "unknown outcome".
+     */
+    @Test
+    void doesNotAckWhenTheSubmissionAuditWasDropped() {
+        final RecordingAudit audit = new RecordingAudit(CommandAudit.Disposition.DROPPED, false);
+        try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL, audit,
+                scheduler, 256, Runnable::run)) {
+            router.submit(ctx(Set.of("trader")), validFrame());
+
+            assertEquals(1, client.sent.size(), "the command was still handed off (audit runs concurrently)");
+            assertTrue(outbound.events.stream().noneMatch(e -> e instanceof CommandEvent.Ack),
+                    "a dropped audit must never ACK");
+            assertEquals(1, outbound.events.size(), "exactly one terminal event");
+            assertInstanceOf(CommandEvent.Timeout.class, outbound.events.get(0),
+                    "terminates as an unknown outcome, which the client renders via unknownOutcomeGuidance");
+            assertTrue(audit.outcomes.contains(CommandRouter.OUTCOME_AUDIT_DROPPED),
+                    "the outcome is tagged AUDIT_DROPPED so it is distinguishable from a real timeout");
+        }
+    }
+
+    /** A late reply after an audit-dropped termination is ignored — exactly one terminal event. */
+    @Test
+    void ignoresAReplyThatArrivesAfterAnAuditDroppedTermination() {
+        final RecordingAudit audit = new RecordingAudit(CommandAudit.Disposition.DROPPED, false);
+        try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL, audit,
+                scheduler, 256, Runnable::run)) {
+            router.submit(ctx(Set.of("trader")), validFrame());
+            client.reply(new CommandReply.Result(client.lastRouteId(),
+                    FieldMap.builder().string("id", "O-1").build()));
+
+            assertEquals(1, outbound.events.size(), "the late reply is dropped after the terminal");
+            assertInstanceOf(CommandEvent.Timeout.class, outbound.events.get(0));
+        }
+    }
+
+    /** DEGRADED (the async fallback succeeded) still ACKs — the event is queued, the loss bounded. */
+    @Test
+    void stillAcksWhenTheAuditDegradedToAsync() {
+        final RecordingAudit audit = new RecordingAudit(CommandAudit.Disposition.DEGRADED, false);
+        try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL, audit,
+                scheduler, 256, Runnable::run)) {
+            router.submit(ctx(Set.of("trader")), validFrame());
+            assertInstanceOf(CommandEvent.Ack.class, outbound.events.get(0), "DEGRADED is still durable");
+        }
+    }
+
+    /** An audit implementation that THROWS is treated as a drop, not as "audited". */
+    @Test
+    void treatsAThrowingAuditAsDropped() {
+        final RecordingAudit audit = new RecordingAudit(CommandAudit.Disposition.DURABLE, true);
+        try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL, audit,
+                scheduler, 256, Runnable::run)) {
+            router.submit(ctx(Set.of("trader")), validFrame());
+            assertTrue(outbound.events.stream().noneMatch(e -> e instanceof CommandEvent.Ack),
+                    "a throwing audit must fail closed, not ACK");
+        }
+    }
+
+    /** A hand-off FAILURE still terminates as ROUTING_UNAVAILABLE, even when the audit was dropped. */
+    @Test
+    void handoffFailureStillWinsOverAnAuditDrop() {
+        final RecordingAudit audit = new RecordingAudit(CommandAudit.Disposition.DROPPED, false);
+        client.failSend = true;
+        try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL, audit,
+                scheduler, 256, Runnable::run)) {
+            router.submit(ctx(Set.of("trader")), validFrame());
+            final CommandEvent.Reject reject = outbound.events.stream()
+                    .filter(CommandEvent.Reject.class::isInstance).map(CommandEvent.Reject.class::cast)
+                    .findFirst().orElseThrow();
+            assertEquals(CommandRouter.ROUTING_UNAVAILABLE, reject.code(),
+                    "a routing failure is a definite non-execution and outranks the audit drop");
+        }
     }
 
     @Test
@@ -288,13 +368,31 @@ class CommandRouterTest {
     }
 
     private static final class RecordingAudit implements CommandAudit {
+
+        private final Disposition disposition;
+        private final boolean throwOnCapture;
+        private final List<String> outcomes = new ArrayList<>();
+
+        RecordingAudit() {
+            this(Disposition.DURABLE, false);
+        }
+
+        RecordingAudit(final Disposition submissionDisposition, final boolean shouldThrow) {
+            this.disposition = submissionDisposition;
+            this.throwOnCapture = shouldThrow;
+        }
+
         @Override
         public Disposition captureSubmission(final Submission submission) {
-            return Disposition.DURABLE;
+            if (throwOnCapture) {
+                throw new IllegalStateException("audit backend down");
+            }
+            return disposition;
         }
 
         @Override
         public void recordOutcome(final Outcome outcome) {
+            outcomes.add(outcome.result());
         }
     }
 }

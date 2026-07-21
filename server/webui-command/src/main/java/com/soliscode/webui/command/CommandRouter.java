@@ -1,5 +1,6 @@
 package com.soliscode.webui.command;
 
+import java.lang.System.Logger.Level;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -40,7 +41,13 @@ public final class CommandRouter implements AutoCloseable {
     static final String FORBIDDEN = "FORBIDDEN";
     static final String VALIDATION = "VALIDATION";
     static final String ROUTING_UNAVAILABLE = "ROUTING_UNAVAILABLE";
+    // Outcome recorded when a command is terminated because its submission audit could not be written at
+    // all. Distinct from TIMEOUT (which it reuses on the wire) so the audit trail can tell "we lost the
+    // record" from "the adapter did not answer" — the client renders both as an unknown outcome.
+    static final String OUTCOME_AUDIT_DROPPED = "AUDIT_DROPPED";
     static final String PROTOCOL_VIOLATION = "PROTOCOL_VIOLATION";
+
+    private static final System.Logger LOG = System.getLogger(CommandRouter.class.getName());
 
     private final AtomicReference<CommandCatalog> catalog;
     private final CommandClient client;
@@ -143,8 +150,17 @@ public final class CommandRouter implements AutoCloseable {
         final CommandAudit.Submission submission = new CommandAudit.Submission(ctx.sessionId(), ctx.userId(),
                 ctx.appId(), frame.commandId(), routeId, redact(frame.params(), command.sensitiveParamIds()));
         auditExecutor.execute(() -> {       // audit concurrently with the hand-off; ACK gates on both
-            audit.captureSubmission(submission);
-            run(fresh, fresh.onAuditDone());
+            // The DISPOSITION matters, not just completion: a DROPPED submission audit must not ACK.
+            CommandAudit.Disposition disposition;
+            try {
+                disposition = audit.captureSubmission(submission);
+            } catch (final RuntimeException e) {
+                // An audit implementation that throws instead of returning a disposition is, for our
+                // purposes, a drop — fail closed rather than treating the throw as "audited".
+                LOG.log(Level.ERROR, "command audit threw; treating as DROPPED", e);
+                disposition = CommandAudit.Disposition.DROPPED;
+            }
+            run(fresh, fresh.onAuditDone(disposition));
         });
         final CommandEnvelope envelope = new CommandEnvelope(frame.commandId(), command.sourceId(), routeId,
                 frame.correlation(), ctx.sessionId(), frame.params(), ctx.traceContext(),
@@ -293,6 +309,7 @@ public final class CommandRouter implements AutoCloseable {
         private final long timeoutMs;
 
         private boolean auditDone;
+        private CommandAudit.Disposition auditDisposition;
         private boolean handoffDone;
         private boolean acked;
         private boolean terminal;
@@ -309,8 +326,9 @@ public final class CommandRouter implements AutoCloseable {
             this.timeoutMs = timeout;
         }
 
-        synchronized Action onAuditDone() {
+        synchronized Action onAuditDone(final CommandAudit.Disposition disposition) {
             auditDone = true;
+            auditDisposition = disposition;
             return maybeAck();
         }
 
@@ -330,6 +348,19 @@ public final class CommandRouter implements AutoCloseable {
         private Action maybeAck() {
             if (acked || terminal || !auditDone || !handoffDone) {
                 return null;
+            }
+            // Fail closed on the ACK when the submission audit was DROPPED (both the sync and the async
+            // write failed). The command was handed off concurrently with the audit, so it may well have
+            // executed — claiming failure would be a lie, but ACKing it would report success for an action
+            // with NO durable record, which is exactly the compliance hole the disposition bridge exists to
+            // close. "Unknown outcome" is the honest state, and the client already renders the command's
+            // `unknownOutcomeGuidance` for a Timeout event. The server-side outcome is tagged AUDIT_DROPPED
+            // so the audit trail (and the audit.dropped CRITICAL alert) can tell this from a real timeout.
+            // DEGRADED still ACKs: the async write succeeded, so the event is queued and the loss is
+            // bounded + counted. A handoff FAILURE has already terminated as ROUTING_UNAVAILABLE above.
+            if (auditDisposition == CommandAudit.Disposition.DROPPED) {
+                bufferedReply = null;   // a reply that beat the gate is moot — we are terminating unknown
+                return terminate(new CommandEvent.Timeout(correlation, timeoutMs), OUTCOME_AUDIT_DROPPED);
             }
             acked = true;
             final CommandEvent ack = new CommandEvent.Ack(correlation, System.currentTimeMillis() * 1_000);

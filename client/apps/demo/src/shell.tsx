@@ -30,7 +30,7 @@ const worker = new SharedWorker(new URL('./swp.worker.ts', import.meta.url), {
 const wsScheme = location.protocol === 'https:' ? 'wss' : 'ws';
 const wsUrl = `${wsScheme}://${location.hostname}:8080/swp`;
 const oidc = readOidcConfig();
-const client = createConnectionClient(worker, { url: wsUrl, oidc });
+const client = createConnectionClient(worker, { url: wsUrl, oidc, clientApp: 'demo' });
 
 client.onStatus((status) => {
   if (stateEl) {

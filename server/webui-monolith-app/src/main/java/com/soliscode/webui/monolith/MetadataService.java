@@ -53,8 +53,11 @@ public final class MetadataService {
     @PostConstruct
     synchronized void publishBundled() {
         final AppDefinition published = repository.publish(read(bundledPath));
-        instance = this;
+        // Set the active app id BEFORE publishing `instance`: audit and theme scoping now derive their
+        // app id from activeAppId(), and a caller that saw a non-null instance with a still-blank id would
+        // silently fall back to an untrusted/blank scope. Publish the fully-initialized object or nothing.
         this.activeAppId = published.appId();
+        instance = this;
         activateCommands(published);
         log.info("metadata published: app={} version={} etag={}",
                 published.appId(), published.version(), published.etag());
@@ -128,6 +131,11 @@ public final class MetadataService {
         // synchronized (with subscribe/publishBundled) so concurrent republishes activate + notify listeners
         // in a single serialized order — the host never reconciles to an older definition after a newer one.
         final AppDefinition published = repository.publish(json);
+        // Keep the active id in step with what was just published. Audit rows and per-app theme/settings
+        // scoping are derived from activeAppId(), so a republish under a different app id would otherwise
+        // leave every subsequent write attributed to the PREVIOUS app. Set before notifying, so a listener
+        // (or a command routed off the back of the notification) already sees the new id.
+        this.activeAppId = published.appId();
         // Reconcile data sources BEFORE recompiling commands and telling clients, so a command routed after
         // the update doesn't briefly target a not-yet-started source (O7).
         notifyListeners(published);

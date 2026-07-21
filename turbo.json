@@ -26,7 +26,7 @@
       "dependsOn": ["^build", "codegen"]
     },
     "lint": {
-      "inputs": ["src/**", "../../../eslint.config.mjs"]
+      "inputs": ["src/**", "e2e/**", "*.config.ts", "*.config.mjs", "../../../eslint.config.mjs"]
     }
   }
 }

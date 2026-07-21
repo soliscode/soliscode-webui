@@ -22,7 +22,7 @@ const worker = new SharedWorker(new URL('./swp.worker.ts', import.meta.url), {
 
 const wsUrl = `ws://${location.hostname}:8080/swp`;
 const oidc = readOidcConfig();
-const client = createConnectionClient(worker, { url: wsUrl, oidc });
+const client = createConnectionClient(worker, { url: wsUrl, oidc, clientApp: 'dev-harness' });
 
 client.onStatus((status) => {
   if (stateEl) {
