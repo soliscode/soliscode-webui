@@ -225,9 +225,15 @@ class AsyncAuditSinkTest {
     }
 
     /**
-     * A LARGE batch must stop offering once close() lands, not run to completion. `write()` re-checks
-     * `closed` per event precisely so a slow or huge producer cannot keep filling the queue past the
-     * drainer's final drain (and past its join timeout), which would strand entries uncounted.
+     * A large batch racing close() still satisfies the Q4 invariant.
+     *
+     * <p><strong>What this does NOT prove:</strong> the per-event {@code closed} re-check in
+     * {@code write()}. That check guards a narrower case — a writer holding {@code inFlight} past
+     * close()'s 5s join, after which the drainer is interrupted and later offers could strand. Here the
+     * writer holds {@code inFlight} for the whole batch, so the drainer keeps draining until it finishes
+     * and the invariant holds with or without the re-check (verified by disabling it: this test still
+     * passes). Reproducing the real edge needs a producer stalled beyond the join timeout, which is not
+     * worth a >5s test; the re-check is defence in depth, correct by inspection, not pinned here.
      */
     @Test
     void aLargeBatchStopsOfferingOnceClosed_Q4() throws Exception {
@@ -238,9 +244,15 @@ class AsyncAuditSinkTest {
         final List<AuditEvent> big = IntStream.range(0, total).mapToObj(AsyncAuditSinkTest::event).toList();
 
         final Thread writer = Thread.ofVirtual().start(() -> sink.write(big));
-        sink.close();                                    // races the in-progress batch
+        // Wait until the batch is genuinely IN PROGRESS before closing. Without this the close wins the
+        // race outright, every event is shutdown-dropped, and the invariant holds vacuously (0 written +
+        // 200k dropped) — which would exercise nothing the simple post-close test does not already cover.
+        awaitUntil(() -> !delegate.written.isEmpty(), 5_000);
+        sink.close();                                    // now lands mid-batch
         writer.join();
 
+        assertTrue(delegate.written.size() > 0, "precondition: close landed mid-batch, not before it");
+        assertTrue(delegate.written.size() < total, "precondition: close did cut the batch short");
         assertEquals(total, delegate.written.size() + (int) dropped(registry),
                 "Q4: every event in the batch is either written or drop-counted");
     }
