@@ -1,7 +1,9 @@
 package com.soliscode.webui.monolith;
 
 import java.io.IOException;
+import java.net.URLEncoder;
 import java.nio.ByteBuffer;
+import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -340,6 +342,34 @@ public final class SwpEndpoint {
         return metadata == null ? "" : metadata.activeAppId();
     }
 
+    /**
+     * Whether a settings scope-path id is one this session may address.
+     *
+     * <p>Settings persist one document per scope path — {@code global} or {@code app:<appId>}. The id is
+     * client-supplied, so without this check a client could read, overwrite, or delete {@code app:anything}
+     * within its own subject, and a LIST would return every app's settings for that user. Only the
+     * server's ACTIVE app is addressable, for the same reason theme storage is scoped by
+     * {@link #trustedAppId()}: the client does not get to choose which app's state it touches.
+     *
+     * <p>Cross-USER isolation is separately guaranteed by {@code session.subject()}; this is the
+     * cross-APP boundary.
+     */
+    private boolean isAddressableSettingsScope(final String id) {
+        if ("global".equals(id)) {
+            return true;
+        }
+        final String app = trustedAppId();
+        if (app.isBlank()) {
+            return false;   // no trusted app ⇒ only `global` is addressable (handled above)
+        }
+        // The client encodes the id with encodeURIComponent; URLEncoder is form-encoding and differs for a
+        // few characters, so accept BOTH forms rather than locking out a legitimate id on an encoding
+        // mismatch. App ids are a restricted charset anyway, so in practice these coincide.
+        final String raw = "app:" + app;
+        final String encoded = "app:" + URLEncoder.encode(app, StandardCharsets.UTF_8);
+        return raw.equals(id) || encoded.equals(id);
+    }
+
     /** METADATA_GET → METADATA (doc 08): the active Application Definition, ETag-cached. */
     private void onMetadataGet(final SwpFrame frame) {
         final MetadataGet get = frame.payload() instanceof final MetadataGet g
@@ -379,7 +409,8 @@ public final class SwpEndpoint {
         } else if (themes != null && THEME_RESOURCE.equals(get.getResource()) && !trustedAppId().isBlank()) {
             themes.get(session.subject(), trustedAppId(), get.getId())
                     .ifPresent(theme -> reply.addEntries(entry(theme, true)));
-        } else if (settings != null && SETTINGS_RESOURCE.equals(get.getResource())) {
+        } else if (settings != null && SETTINGS_RESOURCE.equals(get.getResource())
+                && isAddressableSettingsScope(get.getId())) {
             settings.get(session.subject(), get.getId())
                     .ifPresent(doc -> reply.addEntries(entry(doc, true)));
         }
@@ -406,7 +437,7 @@ public final class SwpEndpoint {
                     .ifPresentOrElse(stored -> reply.addEntries(entry(stored, true)),
                             () -> log.debug("WS_PUT theme rejected (resource limit) for id {}", put.getId()));
         } else if (settings != null && SETTINGS_RESOURCE.equals(put.getResource())
-                && !put.getId().isBlank()) {
+                && !put.getId().isBlank() && isAddressableSettingsScope(put.getId())) {
             // owner = session.subject() is the tenancy invariant (server-derived); the client document
             // (a {settingId: value} map for one scope path) is stored verbatim and never parsed here.
             settings.put(session.subject(),
@@ -426,7 +457,18 @@ public final class SwpEndpoint {
             for (final Workspace workspace : workspaces.list(session.subject())) {
                 reply.addEntries(entry(workspace, false));
             }
-        } else if (themes != null && THEME_RESOURCE.equals(list.getResource()) && !trustedAppId().isBlank()) {
+        } else if (themes != null && THEME_RESOURCE.equals(list.getResource())) {
+            // A blank trusted app id must NOT resolve as a successful empty list: the client's
+            // loadUserThemes() treats an empty result as "no saved themes", marks itself loaded, and never
+            // retries — hiding the user's themes for the whole session. Refuse the frame instead so the
+            // client sees a failure it can retry. (The MetadataService init reorder makes this unlikely,
+            // but "unlikely" is not "impossible", and the silent-loss mode is the bad one.)
+            if (trustedAppId().isBlank()) {
+                log.warn("WS_LIST theme refused: no active app id yet");
+                session.send(0, MsgType.MSG_TYPE_ERROR,
+                        error(ErrorCode.ERROR_CODE_INTERNAL, "theme storage unavailable"));
+                return;
+            }
             // Themes are few + small, so the listing carries the full document — the client theme store
             // needs the complete definitions to populate the picker (theme-engine.md).
             for (final ThemeDoc theme : themes.list(session.subject(), trustedAppId())) {
@@ -436,7 +478,11 @@ public final class SwpEndpoint {
             // Settings documents are few (global + one per app) + small, so the listing carries the full
             // body — the client hydrates its whole settings cascade from this one round trip at login.
             for (final SettingDoc doc : settings.list(session.subject())) {
-                reply.addEntries(entry(doc, true));
+                // Filter to the scopes this session may address: a stored document for some OTHER app
+                // (e.g. written before this boundary existed) must not leak into the cascade.
+                if (isAddressableSettingsScope(doc.id())) {
+                    reply.addEntries(entry(doc, true));
+                }
             }
         }
         session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());
@@ -450,7 +496,8 @@ public final class SwpEndpoint {
             workspaces.delete(session.subject(), del.getId()); // idempotent; empty result either way
         } else if (themes != null && THEME_RESOURCE.equals(del.getResource()) && !trustedAppId().isBlank()) {
             themes.delete(session.subject(), trustedAppId(), del.getId()); // idempotent
-        } else if (settings != null && SETTINGS_RESOURCE.equals(del.getResource())) {
+        } else if (settings != null && SETTINGS_RESOURCE.equals(del.getResource())
+                && isAddressableSettingsScope(del.getId())) {
             settings.delete(session.subject(), del.getId()); // idempotent
         }
         session.send(0, MsgType.MSG_TYPE_WS_RESULT, frame.correlation(), reply.build());

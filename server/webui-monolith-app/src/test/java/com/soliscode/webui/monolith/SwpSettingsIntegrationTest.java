@@ -67,8 +67,11 @@ class SwpSettingsIntegrationTest {
             final WsResult rePut = (WsResult) client.await(MsgType.MSG_TYPE_WS_RESULT, 5_000).payload();
             assertEquals(2, rePut.getEntries(0).getRevision());
 
-            // A second scope path (app-scoped) coexists under the same owner.
-            client.wsPut("settings", "app:market-app", "", "{\"blotter.rows\":40}", 4);
+            // A second scope path (app-scoped) coexists under the same owner. It must be the ACTIVE
+            // app's scope — the server only honours `global` and `app:<activeAppId>`, so the previous
+            // `app:market-app` here is now (correctly) refused: under the `dev` profile the active app is
+            // `dev-harness`, and a client does not get to address another app's settings.
+            client.wsPut("settings", "app:dev-harness", "", "{\"blotter.rows\":40}", 4);
             assertNotNull(client.await(MsgType.MSG_TYPE_WS_RESULT, 5_000), "no WS_RESULT for app PUT");
 
             // LIST → both scope paths, EACH carrying its full document (the client needs the bodies).
@@ -91,4 +94,42 @@ class SwpSettingsIntegrationTest {
             client.close();
         }
     }
+
+    /**
+     * The settings scope path is a CLIENT-supplied id, so the server must only honour the scopes this
+     * session may address: {@code global} and the ACTIVE app. Without this a client could read, overwrite
+     * or delete another app's settings within its own subject, and a LIST would return every app's
+     * documents for that user (sweep finding on #87's boundary).
+     *
+     * <p>That {@code global} stays addressable is already proven end-to-end by
+     * {@link #savesListsAndDeletesUserSettingsOverTheWire} above — deliberately not re-asserted here,
+     * because dev mode authenticates every session as the SAME synthetic principal, so a second write to
+     * {@code global} would bump the revision that test pins.
+     */
+    @Test
+    void refusesASettingsScopePathForAnAppThisSessionMayNotAddress() throws Exception {
+        final ResumeTestClient client = ResumeTestClient.connect(port);
+        try {
+            client.hello(null);
+            assertNotNull(client.await(MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+
+            // A PUT into some OTHER app's scope path must not store anything.
+            client.wsPut("settings", "app:some-other-app", "", "{\"a\":1}", 7);
+            final SwpFrame putReply = client.await(MsgType.MSG_TYPE_WS_RESULT, 5_000);
+            assertNotNull(putReply, "no WS_RESULT for the refused PUT");
+            assertEquals(7, putReply.correlation(), "correlation echoed");
+            assertTrue(((WsResult) putReply.payload()).getEntriesList().isEmpty(),
+                    "a non-addressable scope path must store nothing");
+
+            // ...and a GET of it must return nothing, whether or not anything was ever stored there.
+            client.wsGet("settings", "app:some-other-app", 8);
+            final SwpFrame getReply = client.await(MsgType.MSG_TYPE_WS_RESULT, 5_000);
+            assertNotNull(getReply, "no WS_RESULT for the refused GET");
+            assertTrue(((WsResult) getReply.payload()).getEntriesList().isEmpty(),
+                    "a non-addressable scope path must never be readable");
+        } finally {
+            client.close();
+        }
+    }
+
 }
