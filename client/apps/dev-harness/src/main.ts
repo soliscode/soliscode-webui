@@ -25,7 +25,7 @@ const wsUrl = `ws://${location.hostname}:8080/swp`;
 // the token exchange happens in the worker with the worker's own copy.
 const oidc = readOidcConfig();
 
-const client = createConnectionClient(worker, { url: wsUrl, oidc });
+const client = createConnectionClient(worker, { url: wsUrl, oidc, clientApp: 'dev-harness' });
 
 // Diagnostic hook for the kill-and-resume e2e (L9): drop the worker's socket to force a
 // reconnect + resume. The dev-harness is a test app, so a window hook is fine here.

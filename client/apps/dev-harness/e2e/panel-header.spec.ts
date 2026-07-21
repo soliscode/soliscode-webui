@@ -25,9 +25,10 @@ test('panel header renders panel-scope actions over a selection-less panel conte
   const toolbarBox = await page
     .locator('.sc-view-toolbar[data-view-toolbar="panel.prices/view0"]')
     .boundingBox();
-  expect(headerBox).not.toBeNull();
-  expect(toolbarBox).not.toBeNull();
-  expect(headerBox!.y).toBeLessThan(toolbarBox!.y);
+  if (headerBox === null || toolbarBox === null) {
+    throw new Error('expected both the panel header and the view toolbar to be laid out');
+  }
+  expect(headerBox.y).toBeLessThan(toolbarBox.y);
 
   // A guard evaluated against the panel context (panel.id) keeps the action visible here.
   await expect(header.locator('[data-action="panel-scoped-guard"]')).toBeVisible();

@@ -58,6 +58,11 @@ public final class AuditGateway implements CommandAudit {
     /** audit_event column bounds (V1__audit_event.sql) — over-length client input is truncated, not dropped. */
     private static final int MAX_ACTION = 128;
     private static final int MAX_DETAIL = 8192;
+    // audit_event.app_id is VARCHAR(128) (V1__audit_event.sql). The app id is now server-derived rather
+    // than taken from the client's HELLO label, so an over-length value should be impossible — but an
+    // audit row must never be lost to a column-width violation, so bound it here regardless. Defence in
+    // depth: this is the last point before the value reaches SQL.
+    private static final int MAX_APP_ID = 128;
 
     /**
      * The ALLOWED client metric names → meter kind (doc 10 §Client). A fixed catalog: any other name is
@@ -108,7 +113,8 @@ public final class AuditGateway implements CommandAudit {
     public Disposition captureSubmission(final Submission submission) {
         final AuditEvent event = new AuditEvent(
                 UUID.randomUUID(), nowMicros(), nowMicros(), submission.userId(), submission.sessionId(),
-                submission.appId(), "command.submit", AuditSeverity.INFO, commandDetail(submission));
+                truncate(submission.appId(), MAX_APP_ID), "command.submit", AuditSeverity.INFO,
+                commandDetail(submission));
         try {
             auditSink.writeSync(event);
             return Disposition.DURABLE;
@@ -172,7 +178,8 @@ public final class AuditGateway implements CommandAudit {
             // Truncate untrusted action/detail to the column bounds so one over-length client event can't
             // make the whole batch insert fail (and drop the good rows with it).
             batch.add(new AuditEvent(
-                    UUID.randomUUID(), e.getTsMicros(), serverTs, userId, sessionId, appId,
+                    UUID.randomUUID(), e.getTsMicros(), serverTs, userId, sessionId,
+                    truncate(appId, MAX_APP_ID),
                     truncate(e.getAction(), MAX_ACTION), AuditSeverity.INFO,
                     truncate(actionDetail(e), MAX_DETAIL)));
         }

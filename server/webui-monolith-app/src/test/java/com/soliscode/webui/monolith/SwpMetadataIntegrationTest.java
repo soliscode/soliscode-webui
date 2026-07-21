@@ -31,7 +31,10 @@ class SwpMetadataIntegrationTest {
             client.hello(null);
             assertNotNull(client.await(MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
 
-            // Empty appId ⇒ the server uses the HELLO client app ("dev-harness").
+            // Empty appId ⇒ the server's ACTIVE (profile-selected) definition — NOT the HELLO client
+            // label. Here they coincide ("dev-harness" is both the bundled app and the client label),
+            // so this asserts the server-derived value; DemoProfileIntegrationTest pins the case where
+            // they differ (active = "demo").
             client.metadataGet("", "", 42);
             final SwpFrame first = client.await(MsgType.MSG_TYPE_METADATA, 5_000);
             assertNotNull(first, "no METADATA");

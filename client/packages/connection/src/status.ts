@@ -110,7 +110,7 @@ export type PortRequest =
   // `windowId` is this window's stable per-load identity (ADR-0016, issue #58): the worker binds it to the
   // connecting port so panel-linking members are keyed by (windowId, panelId) — two windows opening the same
   // panel id are distinct members, not a last-writer-wins collision. Optional for old-client/new-worker skew.
-  | { type: 'start'; url: string; devToken?: string; windowId?: string }
+  | { type: 'start'; url: string; devToken?: string; windowId?: string; clientApp?: string }
   | { type: 'authExchange'; code: string; verifier: string }
   | { type: 'logout' }
   | { type: 'subscribe'; subId: number; spec: SubscribeSpec }

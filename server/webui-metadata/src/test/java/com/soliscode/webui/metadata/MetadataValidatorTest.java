@@ -820,4 +820,25 @@ class MetadataValidatorTest {
         assertTrue(errors.stream().anyMatch(e -> e.message().contains(expected)),
                 () -> "expected an error containing \"" + expected + "\" but got " + errors);
     }
+
+    @Test
+    void rejectsAnOverlongIdSoEveryPublishableIdCanBeAudited() {
+        // The id regex is unbounded, so without a length check an arbitrarily long app id publishes and
+        // then fails downstream at audit_event.app_id VARCHAR(128) — losing the audit row instead of
+        // rejecting the document (sweep finding #83).
+        final String tooLong = "a".repeat(129);
+        final List<MetadataError> errors = new MetadataValidator().validate("""
+                { "metadataVersion": "1.0", "app": { "id": "%s", "version": "1" } }
+                """.formatted(tooLong));
+        assertTrue(errors.stream().anyMatch(e -> e.message().contains("exceeds 128 characters")),
+                "an over-length app id must be rejected at publish: " + errors);
+    }
+
+    @Test
+    void acceptsAnIdAtExactlyTheLengthBound() {
+        final List<MetadataError> errors = new MetadataValidator().validate("""
+                { "metadataVersion": "1.0", "app": { "id": "%s", "version": "1" } }
+                """.formatted("a".repeat(128)));
+        assertTrue(errors.isEmpty(), "128 characters is allowed (the column width): " + errors);
+    }
 }

@@ -53,8 +53,11 @@ public final class MetadataService {
     @PostConstruct
     synchronized void publishBundled() {
         final AppDefinition published = repository.publish(read(bundledPath));
-        instance = this;
+        // Set the active app id BEFORE publishing `instance`: audit and theme scoping now derive their
+        // app id from activeAppId(), and a caller that saw a non-null instance with a still-blank id would
+        // silently fall back to an untrusted/blank scope. Publish the fully-initialized object or nothing.
         this.activeAppId = published.appId();
+        instance = this;
         activateCommands(published);
         log.info("metadata published: app={} version={} etag={}",
                 published.appId(), published.version(), published.etag());

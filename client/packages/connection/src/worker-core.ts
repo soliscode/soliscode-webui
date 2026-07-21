@@ -233,6 +233,10 @@ export function runConnectionWorker(
   // Auth custody state (doc 09). Tokens never leave this scope.
   let url: string | undefined;
   let devToken: string | undefined;
+  // Diagnostic-only label for this client build (HELLO `client.app`). The server does NOT scope any
+  // state by it — it derives the app id from its own active definition — so a wrong value here is a
+  // reporting nuisance, not a trust issue. Previously hard-coded to 'dev-harness' for every app.
+  let clientApp = 'unknown';
   let tokens: TokenSet | undefined;
   let auth: AuthMessage = { kind: 'auth', state: 'unauthenticated' };
   let refreshTimer: ReturnType<typeof setTimeout> | undefined;
@@ -801,7 +805,7 @@ export function runConnectionWorker(
           payload: create(HelloSchema, {
             token: tokens?.accessToken ?? devToken ?? 'dev',
             proto: { major: PROTOCOL_VERSION_MAJOR, minor: PROTOCOL_VERSION_MINOR },
-            client: { app: 'dev-harness', ver: '0.1.0' },
+            client: { app: clientApp, ver: '0.1.0' },
             resume: resumePayload(),
           }),
         })
@@ -1056,6 +1060,7 @@ export function runConnectionWorker(
       case 'start':
         url = request.url;
         devToken = request.devToken;
+        clientApp = request.clientApp ?? clientApp;
         if (request.windowId !== undefined) {
           // Bind this window's identity for link keying (#58). If a link op raced before `start` (a
           // synthetic fallback id was bound + members created under it) or the window re-identifies,
