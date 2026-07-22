@@ -372,6 +372,30 @@ describe('PanelStore.setKeepAlive', () => {
     }
   });
 
+  it('runs an armed repoint clear across a hidden readopt with no delta — #79 (not just plain pending)', () => {
+    vi.useFakeTimers();
+    try {
+      const { raf, run } = fakeRaf();
+      const store = new PanelStore(raf);
+      store.applySnapshot([row(0, 'a', { p: '1' }), row(1, 'b', { p: '2' })], 2);
+      run();
+      expect(store.rows().map((r) => r.key)).toEqual(['a', 'b']);
+
+      store.setKeepAlive(true);
+      store.repoint(); // arm a scope-clear (link resubscribe) while hidden — repointPending, not a delta
+
+      store.dispose(); // readopt: the armed repoint must not be stranded
+
+      store.onChange(() => undefined);
+      store.setKeepAlive(true); // still hidden
+      // No delta. The re-armed keep-alive timer must still fire the epoch/scope clear.
+      vi.advanceTimersByTime(1000);
+      expect(store.rows()).toEqual([]); // prior scope dropped — the armed repoint executed
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('stays schedulable after dispose-then-reuse while hidden (does not freeze) — #79', () => {
     vi.useFakeTimers();
     try {
