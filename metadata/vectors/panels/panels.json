@@ -1,0 +1,99 @@
+{
+  "description": "Panel / layout / view-id validation — cross-language drift pin (#72, #73). Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`) and the TS app-shell interpreter (asserting `client`, walked from the first panel's layout). These pin the server-accept/client-break divergences the server now REJECTS: where the client silently defaults a non-string view id (colliding), coerces a bad split direction to `column`, or coerces / passes through a bad size, the server rejects at publish while the client's fail-safe stays as defense in depth. The structural bounds (layout depth / node count) are server-only — no interesting client divergence, and awkward as static JSON — so they live in MetadataValidatorTest.",
+  "cases": [
+    {
+      "name": "non-string view id: server rejects, client defaults it to a COLLIDING positional id (#72)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                { "view": { "id": 123, "type": "custom" } },
+                { "view": { "id": "view0", "type": "custom" } }
+              ]
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["view id must be a string"] },
+      "client": { "viewIds": ["view0", "view0"] }
+    },
+    {
+      "name": "invalid split direction: server rejects, client silently coerces to 'column' (#73)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "direction": "horizontal",
+              "children": [{ "view": { "id": "v", "type": "custom" } }]
+            }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["direction must be 'row' or 'column'"] },
+      "client": { "directions": ["column"], "viewIds": ["v"] }
+    },
+    {
+      "name": "size 0: server rejects, client passes it straight into CSS flex (a collapsed pane) (#73)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": { "children": [{ "size": 0, "view": { "id": "v", "type": "custom" } }] }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["child size must be a positive number"] },
+      "client": { "sizes": [0] }
+    },
+    {
+      "name": "non-numeric size: server rejects, client coerces the string to 1 (#73)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": { "children": [{ "size": "3", "view": { "id": "v", "type": "custom" } }] }
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["child size must be a positive number"] },
+      "client": { "sizes": [1] }
+    },
+    {
+      "name": "valid layout: both accept — explicit ids, a real direction and positive sizes",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "direction": "row",
+              "children": [
+                { "size": 2, "view": { "id": "quotes", "type": "custom" } },
+                { "size": 1, "view": { "id": "detail", "type": "custom" } }
+              ]
+            }
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": { "viewIds": ["quotes", "detail"], "directions": ["row"], "sizes": [2, 1] }
+    }
+  ]
+}

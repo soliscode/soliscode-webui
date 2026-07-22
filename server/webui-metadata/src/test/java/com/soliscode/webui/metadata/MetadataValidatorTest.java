@@ -174,6 +174,143 @@ class MetadataValidatorTest {
                 "duplicate view id within panel: dup");
     }
 
+    // ── #72: a non-string / invalid view id is a server-accept/client-break divergence ──────────────
+
+    @Test
+    void aNonStringViewIdIsRejected() {
+        // `id: 123` publishes today (Jackson coerces it to "123") but the client's str() defaults it to a
+        // positional id — so it can silently collide with another view. Reject it at publish.
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "layout": { "children": [
+                    { "view": { "id": 123, "type": "custom" } },
+                    { "view": { "id": "view0", "type": "custom" } } ] } } ] }
+                """,
+                "view id must be a string");
+    }
+
+    @Test
+    void aViewIdWithInvalidCharactersIsRejected() {
+        // A '/' would break the `<panelId>/<viewId>` key the client derives by string slicing.
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T",
+                    "view": { "id": "a/b", "type": "custom" } } ] }
+                """,
+                "view id is not a valid namespaced identifier");
+    }
+
+    @Test
+    void anExplicitIdCollidingWithAPositionalDefaultIsStillRejected() {
+        // The pre-existing uniqueness pass covers this (both sides compute the same positional default):
+        // an explicit "view0" plus a defaulted (missing-id) leaf both resolve to view0.
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "layout": { "children": [
+                    { "view": { "id": "view0", "type": "custom" } },
+                    { "view": { "type": "custom" } } ] } } ] }
+                """,
+                "duplicate view id within panel: view0");
+    }
+
+    @Test
+    void anExplicitEmptyViewIdIsTreatedAsOmitted() {
+        // "" is treated as omitted (positional), matching the client — accepted when it doesn't collide.
+        assertValid("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "layout": { "children": [
+                    { "view": { "id": "", "type": "custom" } },
+                    { "view": { "id": "", "type": "custom" } } ] } } ] }
+                """);
+    }
+
+    // ── #73: split-tree bounds + direction / size ───────────────────────────────────────────────────
+
+    @Test
+    void anInvalidSplitDirectionIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "layout": {
+                    "direction": "horizontal", "children": [
+                    { "view": { "type": "custom" } } ] } } ] }
+                """,
+                "split direction must be 'row' or 'column'");
+    }
+
+    @Test
+    void bothValidDirectionsAreAccepted() {
+        assertValid("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "layout": {
+                    "direction": "row", "children": [
+                    { "size": 2, "view": { "type": "custom" } },
+                    { "size": 1, "children": [ { "view": { "type": "custom" } } ], "direction": "column" }
+                    ] } } ] }
+                """);
+    }
+
+    @Test
+    void aNonPositiveChildSizeIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "layout": { "children": [
+                    { "size": 0, "view": { "type": "custom" } } ] } } ] }
+                """,
+                "child size must be a positive number");
+    }
+
+    @Test
+    void aNonNumericChildSizeIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "layout": { "children": [
+                    { "size": "3", "view": { "type": "custom" } } ] } } ] }
+                """,
+                "child size must be a positive number");
+    }
+
+    @Test
+    void aLayoutNestedTooDeeplyIsRejected() {
+        assertRejected(nestedLayout(40), "nested too deeply");
+    }
+
+    @Test
+    void aLayoutAtTheDepthBoundIsAccepted() {
+        assertValid(nestedLayout(30)); // < the 32 cap, comfortably
+    }
+
+    @Test
+    void aLayoutWithTooManyNodesIsRejected() {
+        final StringBuilder children = new StringBuilder();
+        for (int i = 0; i < 300; i++) { // > the 256-node cap, all as siblings (fanout, not depth)
+            children.append(i == 0 ? "" : ",").append("{ \"view\": { \"type\": \"custom\" } }");
+        }
+        assertRejected(
+                "{ \"metadataVersion\": \"1.0\", \"app\": { \"id\": \"a\", \"version\": \"1\" },"
+                        + " \"panels\": [ { \"id\": \"p\", \"title\": \"T\", \"layout\": { \"children\": ["
+                        + children + "] } } ] }",
+                "too many nodes");
+    }
+
+    /** A panel whose layout is {@code depth} nested single-child splits ending in a custom view leaf. */
+    private static String nestedLayout(final int depth) {
+        final StringBuilder open = new StringBuilder();
+        final StringBuilder close = new StringBuilder();
+        for (int i = 0; i < depth; i++) {
+            open.append("{ \"children\": [ ");
+            close.append(" ] }");
+        }
+        return "{ \"metadataVersion\": \"1.0\", \"app\": { \"id\": \"a\", \"version\": \"1\" },"
+                + " \"panels\": [ { \"id\": \"p\", \"title\": \"T\", \"layout\": "
+                + open + "{ \"view\": { \"type\": \"custom\" } }" + close + " } ] }";
+    }
+
     /** A chart-view definition over a valid table `t` (columns ts/px), with the given `config` body. */
     private static String chartDef(final String config) {
         return """
@@ -819,6 +956,11 @@ class MetadataValidatorTest {
         assertFalse(errors.isEmpty(), "expected validation errors");
         assertTrue(errors.stream().anyMatch(e -> e.message().contains(expected)),
                 () -> "expected an error containing \"" + expected + "\" but got " + errors);
+    }
+
+    private void assertValid(final String json) {
+        final List<MetadataError> errors = validator.validate(json);
+        assertTrue(errors.isEmpty(), () -> "expected valid metadata but got " + errors);
     }
 
     @Test
