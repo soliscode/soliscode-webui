@@ -330,10 +330,11 @@ describe('PanelStore.setKeepAlive', () => {
       store.setKeepAlive(true);
       store.applyDelta(delta({ upserts: [row(0, 'a', { p: '1' })], totalRows: 1 }));
 
-      store.dispose(); // drains the pending delta into byKey; resets scheduling state
+      store.dispose(); // resets scheduling; leaves the pending delta intact (NOT drained into byKey)
 
-      // The pending delta was not stranded — it settled into the store's rows.
-      expect(store.rows()[0]?.fields.p).toBe('1');
+      // dispose does not drain: the pending upsert is deferred, not applied to byKey here (draining would
+      // bypass the series feed pumps that enforce append ordering, #80).
+      expect(store.rows()).toEqual([]);
 
       // Re-subscribe the reused store (what the readopt does), still hidden.
       let notifications = 0;
@@ -342,12 +343,16 @@ describe('PanelStore.setKeepAlive', () => {
       });
       store.setKeepAlive(true); // re-establishes keep-alive on the reset store (was a stale-value no-op)
 
-      // A new delta must schedule a keep-alive flush again — the freeze was that it never did.
-      store.applyDelta(delta({ patches: [row(0, 'a', { p: '2' })], totalRows: 1 }));
+      // A new delta must schedule a keep-alive flush again — the freeze was that it never did — and the
+      // pre-dispose pending upsert flushes WITH it (not stranded), through the rebuilt pump.
+      store.applyDelta(delta({ upserts: [row(1, 'b', { p: '2' })], totalRows: 2 }));
       expect(notifications).toBe(0); // still within the ~1 Hz window
       vi.advanceTimersByTime(1000);
       expect(notifications).toBe(1); // flushed — the store is alive, not frozen
-      expect(store.rows()[0]?.fields.p).toBe('2');
+      expect(store.rows().map((r) => [r.key, r.fields.p])).toEqual([
+        ['a', '1'], // the pre-dispose pending upsert was not lost
+        ['b', '2'],
+      ]);
 
       // And it still reverts to the per-frame cadence when shown.
       store.setKeepAlive(false);
@@ -377,6 +382,52 @@ describe('PanelStore.setKeepAlive', () => {
 
       vi.advanceTimersByTime(1000);
       expect(buf.renderData()).toEqual([{ x: 3, y: 30 }]); // one point (latest), not three
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('re-seeds an append series from committed state after dispose, without regressing to a pending older point — #79/#80', () => {
+    vi.useFakeTimers();
+    try {
+      const { raf, run } = fakeRaf();
+      const store = new PanelStore(raf);
+      const first = store.series({
+        xColumn: 'ts',
+        yColumn: 'px',
+        keyFilter: 'a',
+        mode: 'append',
+        depth: 100,
+      });
+
+      // Live series reaches x=2 (committed), then a hidden keep-alive patch regresses the row to an OLDER
+      // x=1 and is left PENDING (uncommitted).
+      store.applyDelta(delta({ upserts: [row(0, 'a', { ts: 1, px: 10 })], totalRows: 1 }));
+      run();
+      store.applyDelta(delta({ patches: [row(0, 'a', { ts: 2, px: 20 })], totalRows: 1 }));
+      run();
+      expect(first.buffer.renderData()).toEqual([
+        { x: 1, y: 10 },
+        { x: 2, y: 20 },
+      ]);
+      store.setKeepAlive(true);
+      store.applyDelta(delta({ patches: [row(0, 'a', { ts: 1, px: 99 })], totalRows: 1 })); // older x, pending
+
+      // Readopt: dispose the store + its buffer, then re-subscribe a fresh feed (same store).
+      first.dispose();
+      store.dispose();
+      const second = store.series({
+        xColumn: 'ts',
+        yColumn: 'px',
+        keyFilter: 'a',
+        mode: 'append',
+        depth: 100,
+      });
+
+      // The fresh buffer seeded from COMMITTED byKey (ts=2) — NOT the pending regressed ts=1. If dispose
+      // had drained the pending patch into byKey (bypassing the buffer's #80 ordering), this would seed
+      // at x=1 and the drop would be uncounted — the exact regression the review caught.
+      expect(second.buffer.renderData()).toEqual([{ x: 2, y: 20 }]);
     } finally {
       vi.useRealTimers();
     }

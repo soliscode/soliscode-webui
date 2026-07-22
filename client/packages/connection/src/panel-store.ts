@@ -69,6 +69,8 @@ export class PanelStore {
   private readonly statusListeners = new Set<() => void>();
   /** Live series buffers (charts) — cleared on a re-snapshot swap so no points cross the epoch boundary. */
   private readonly buffers = new Set<SeriesBuffer>();
+  /** Out-of-order drops from buffers no longer live (evicted / disposed), so the rollup stays monotonic. */
+  private outOfOrderDropsClosed = 0;
   private readonly raf: Raf;
   private rowTotal = 0;
   private scheduled = false;
@@ -156,13 +158,15 @@ export class PanelStore {
   }
 
   /**
-   * Total append-mode points this store's live series buffers have ignored for arriving out of order
-   * (charts.md). Normally zero; a nonzero, growing value means an upstream feed is delivering a series
-   * non-monotonically. Exposed as the natural aggregation point for a future `client.chart.*` metric —
-   * the loss is counted here rather than dropped silently.
+   * Store-LIFETIME total of append-mode points ignored for arriving out of order across all of this
+   * store's series buffers, live and already-evicted (charts.md). Monotonic — a buffer's count is folded
+   * into {@link outOfOrderDropsClosed} when it is disposed/evicted or on store dispose, so a config-change
+   * readopt (which disposes the store's buffers) does not reset it. Normally zero; a nonzero, growing
+   * value means an upstream feed is delivering a series non-monotonically. The natural aggregation point
+   * for a future `client.chart.*` metric — the loss is counted here rather than dropped silently.
    */
   outOfOrderDrops(): number {
-    let total = 0;
+    let total = this.outOfOrderDropsClosed;
     for (const buffer of this.buffers) {
       total += buffer.outOfOrderDrops;
     }
@@ -279,6 +283,7 @@ export class PanelStore {
       buffer,
       dispose: () => {
         off();
+        this.outOfOrderDropsClosed += buffer.outOfOrderDrops; // preserve its count past eviction
         this.buffers.delete(buffer);
       },
     };
@@ -312,27 +317,33 @@ export class PanelStore {
    * Detach all consumers and return the store to a clean, REUSABLE state.
    *
    * <p>Not just an unmount teardown: `SolisChart` disposes then re-subscribes the SAME store on every
-   * additive readopt (a config change — new series/axis/colours), so dispose() must leave the store in
-   * the state a fresh one would be in, or the reused store misbehaves (#79):
-   * - It drains any pending / committed re-snapshot / repoint work into `byKey` FIRST (listeners are
-   *   cleared just above, so this settles the data without notifying anyone — the buffers are torn down
-   *   below and a re-subscribed feed re-seeds from `byKey`). Without this, a keep-alive batch pending when
-   *   the panel was hidden would be stranded until an indefinitely-delayed next delta, leaving the
-   *   re-adopted chart stale.
-   * - It resets the SCHEDULING state to constructed values. A leftover `scheduled = true` made
-   *   `schedule()` a permanent no-op; a leftover `keepAlive = true` made the re-init's `setKeepAlive(true)`
-   *   early-return on the stale value — so a chart hidden across a readopt froze forever.
+   * additive readopt (a config change — new series/axis/colours), so dispose() must leave the store
+   * schedulable again — a leftover `scheduled = true` made `schedule()` a permanent no-op, and a leftover
+   * `keepAlive = true` made the re-init's `setKeepAlive(true)` early-return on the stale value, so a chart
+   * hidden across the readopt froze forever (#79).
+   *
+   * <p>It deliberately does NOT drain pending work into `byKey`. Draining would bypass the series feed
+   * pumps (the `onChange` listeners cleared here), which is where append-mode ordering lives (an older-x
+   * point is ignored, #80) — so a pending older-x patch drained straight into `byKey` would regress a
+   * re-seeded append series and go uncounted. Pending is left intact instead: a re-subscribed feed seeds
+   * from the committed `byKey`, and the next flush applies the pending batch THROUGH the rebuilt pump
+   * (coalesced + ordered correctly). Uncommitted work on a truly dead feed is at most ~1 s of staleness,
+   * never corruption.
    */
   dispose(): void {
     if (this.keepAliveTimer !== undefined) {
       clearTimeout(this.keepAliveTimer);
       this.keepAliveTimer = undefined;
     }
+    // Fold the live buffers' out-of-order counts into the store-lifetime total before dropping them, so
+    // the rollup below survives dispose/readopt rather than resetting to zero on every config change.
+    for (const buffer of this.buffers) {
+      this.outOfOrderDropsClosed += buffer.outOfOrderDrops;
+    }
     this.listeners.clear();
     this.statusListeners.clear();
-    this.flush(); // drains pending into byKey; notifies nobody (listeners cleared); sets scheduled = false
     this.buffers.clear();
-    this.scheduled = false; // flush() already cleared it; explicit so the reusable-state contract is local
+    this.scheduled = false;
     this.keepAlive = false;
   }
 
