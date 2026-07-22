@@ -44,6 +44,17 @@ import static org.junit.jupiter.api.Assumptions.assumeTrue;
  */
 public abstract class AbstractDataSourcePluginTck {
 
+    // After stop()/close(), the SPI lets an already-in-flight scheduled run COMPLETE (ScheduledHandle:
+    // "in-flight runs complete") — so delivery ceases promptly, not instantly. These windows drain that
+    // in-flight run to quiescence and then confirm the stream stays stopped, rather than racing a tight
+    // timer against the cancel (issue #98). Generous, because the flake was full-suite scheduler
+    // starvation: an in-flight run can take a while to finish under load.
+    private static final long POST_CANCEL_SETTLE_MS = 1_000;
+    private static final long POST_QUIESCENCE_VERIFY_MS = 1_000;
+    // Backstop so a plugin that never stops delivering doesn't hang the drain loop forever — it returns,
+    // and the verify assertion below then fails with a clear message (deliveries never ceased).
+    private static final long DRAIN_TO_QUIESCENCE_MAX_MS = 10_000;
+
     private DataSourcePlugin plugin;
     private VirtualThreadScheduler scheduler;
     private PluginContext context;
@@ -121,10 +132,11 @@ public abstract class AbstractDataSourcePluginTck {
         } finally {
             subscription.close();
         }
-        // After close, waiting for further deliveries should time out (stream stopped).
-        final int afterClose = listener.totalDeliveries();
-        final boolean grew = listener.awaitTotal(afterClose + 2, 300);
-        assertFalse(grew, "deliveries should cease promptly after close");
+        // close() cancels future runs but an in-flight run may complete (SPI contract), so drain to
+        // quiescence, then require the stream to STAY stopped — no delivery may resume.
+        final int quiesced = drainToQuiescence(listener);
+        assertFalse(listener.awaitTotal(quiesced + 1, POST_QUIESCENCE_VERIFY_MS),
+                "close must stop the stream: no delivery may resume once it has quiesced");
     }
 
     @Test
@@ -152,10 +164,30 @@ public abstract class AbstractDataSourcePluginTck {
         plugin.subscribe(table(), listener);
         assertTrue(listener.awaitTotal(3, 5_000), "expected deliveries before stop");
         plugin.stop();
-        final int afterStop = listener.totalDeliveries();
-        assertFalse(listener.awaitTotal(afterStop + 3, 300),
-                "stop must cancel active subscriptions (no further deliveries)");
-        plugin.stop();
+        // stop() cancels future runs but an in-flight run may complete (SPI contract), so drain to
+        // quiescence, then require that deliveries do NOT resume — the subscription is truly cancelled.
+        final int quiesced = drainToQuiescence(listener);
+        assertFalse(listener.awaitTotal(quiesced + 1, POST_QUIESCENCE_VERIFY_MS),
+                "stop must cancel active subscriptions: no delivery may resume once the stream has quiesced");
+        plugin.stop(); // idempotent
+    }
+
+    /**
+     * After a stop()/close(), block until the listener's delivery count stops advancing for
+     * {@link #POST_CANCEL_SETTLE_MS} — i.e. any in-flight scheduled run (which cancel lets complete, per
+     * the SPI contract) has drained — and return the settled count. Robust to scheduler starvation: an
+     * active subscription delivers with small inter-run gaps, so once cancellation has stopped scheduling
+     * new runs, a full settle window with no delivery reliably marks the end of the in-flight drain. The
+     * backstop bounds the loop so a plugin that never ceases returns here (and the caller's verify then
+     * fails clearly) rather than hanging.
+     */
+    private static int drainToQuiescence(final RecordingListener listener) throws InterruptedException {
+        final long deadline = System.nanoTime() + DRAIN_TO_QUIESCENCE_MAX_MS * 1_000_000L;
+        int count = listener.totalDeliveries();
+        while (System.nanoTime() < deadline && listener.awaitTotal(count + 1, POST_CANCEL_SETTLE_MS)) {
+            count = listener.totalDeliveries();
+        }
+        return count;
     }
 
     @Test

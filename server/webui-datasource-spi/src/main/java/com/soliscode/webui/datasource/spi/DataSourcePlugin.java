@@ -17,13 +17,26 @@ public interface DataSourcePlugin {
 
     PluginDescriptor descriptor();
 
-    /** Called once before {@link #start()} with host services; the context is valid until stop. */
+    /**
+     * Called once before {@link #start()} with host services. The context is valid from this call until
+     * {@link #stop()} is invoked; the plugin must not use it from a callback that could still run after
+     * stop() (an in-flight run delivers to its listener, not the context).
+     */
     void init(PluginContext ctx);
 
     /** Begins serving; after this the host may invoke declared capabilities. */
     void start();
 
-    /** Stops serving and releases resources. Idempotent; the host enforces a deadline. */
+    /**
+     * Stops serving and releases resources. Idempotent; the host enforces a deadline.
+     *
+     * <p>stop() cancels future work and must cease delivery <em>promptly</em>, but need not be
+     * synchronous with respect to an <em>already in-flight</em> callback: a scheduled run that has begun
+     * may complete after stop() returns (see {@link ScheduledHandle#cancel()}). This is deliberate — the
+     * host runs stop() fire-and-forget so a wedged plugin can't stall supervision, and uses listener
+     * fencing as the strict cutoff. A caller that needs "no callback after this point" must fence the
+     * listener, not rely on stop() alone.
+     */
     void stop();
 
     /** Cheap, non-blocking health for host polling; safe to call concurrently with anything. */
