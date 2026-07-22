@@ -17,7 +17,11 @@ public interface DataSourcePlugin {
 
     PluginDescriptor descriptor();
 
-    /** Called once before {@link #start()} with host services; the context is valid until stop. */
+    /**
+     * Called once before {@link #start()} with host services. The context is valid from this call until
+     * {@link #stop()} is invoked; the plugin must not use it from a callback that could still run after
+     * stop() (an in-flight run delivers to its listener, not the context).
+     */
     void init(PluginContext ctx);
 
     /** Begins serving; after this the host may invoke declared capabilities. */

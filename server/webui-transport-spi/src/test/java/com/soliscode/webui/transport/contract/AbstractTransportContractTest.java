@@ -126,8 +126,9 @@ public abstract class AbstractTransportContractTest {
                 final long budget = Math.min(DRAIN_QUIESCENCE_NANOS, totalDeadline - System.nanoTime());
                 final Delivery d = budget > 0 ? deliveries.poll(budget, TimeUnit.NANOSECONDS) : null;
                 assertNotNull(d, "expected " + count + " deliveries, got " + out.size()
-                        + " (no delivery within the 30s quiescence window, or the 120s total budget"
-                        + " was exhausted — the stream stalled, not a contract failure)");
+                        + " (no delivery within the " + (DRAIN_QUIESCENCE_NANOS / 1_000_000_000L)
+                        + "s quiescence window, or the " + (DRAIN_TOTAL_NANOS / 1_000_000_000L)
+                        + "s total budget was exhausted — the stream stalled, not a contract failure)");
                 out.add(d);
             }
             return out;
