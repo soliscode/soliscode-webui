@@ -299,7 +299,7 @@ describe('PanelStore.setKeepAlive', () => {
     }
   });
 
-  it('cancels a pending keep-alive flush on dispose', () => {
+  it('a pending keep-alive flush after dispose reaches no detached listener', () => {
     vi.useFakeTimers();
     try {
       const { raf } = fakeRaf();
@@ -312,8 +312,61 @@ describe('PanelStore.setKeepAlive', () => {
       store.applyDelta(delta({ upserts: [row(0, 'a')], totalRows: 1 }));
 
       store.dispose();
+      // dispose re-arms the pending batch (so a REUSED store still flushes it — #79), but it detached
+      // the listener, so when that flush runs it notifies nobody. A true unmount thus reaches no consumer.
       vi.advanceTimersByTime(1000);
-      expect(notifications).toBe(0); // timer cancelled
+      expect(notifications).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('flushes an armed batch after a hidden readopt even with NO further delta — #79', () => {
+    vi.useFakeTimers();
+    try {
+      const { raf } = fakeRaf();
+      const store = new PanelStore(raf);
+      store.setKeepAlive(true);
+      store.applyDelta(delta({ upserts: [row(0, 'a', { p: '1' })], totalRows: 1 })); // pending while hidden
+
+      store.dispose(); // readopt disposes + re-subscribes the same store; the batch stays armed
+
+      // Re-subscribe, STILL hidden, and — critically — send no further delta.
+      let notifications = 0;
+      store.onChange(() => {
+        notifications += 1;
+      });
+      store.setKeepAlive(true);
+
+      // The re-armed keep-alive timer must still fire and flush the pre-dispose batch through the rebuilt
+      // pump. The old no-drain-only fix stranded it here (no timer, no next delta) → stale forever.
+      vi.advanceTimersByTime(1000);
+      expect(notifications).toBe(1);
+      expect(store.rows()[0]?.fields.p).toBe('1');
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('flushes an armed batch when a hidden readopt then becomes visible with no delta — #79', () => {
+    vi.useFakeTimers();
+    try {
+      const { raf } = fakeRaf();
+      const store = new PanelStore(raf);
+      store.setKeepAlive(true);
+      store.applyDelta(delta({ upserts: [row(0, 'a', { p: '1' })], totalRows: 1 }));
+
+      store.dispose();
+
+      let notifications = 0;
+      store.onChange(() => {
+        notifications += 1;
+      });
+      // Re-adopt is now VISIBLE: the existing setKeepAlive(false) path must find the re-armed timer and
+      // flush the batch immediately, rather than skipping the flush because "there was no timer".
+      store.setKeepAlive(false);
+      expect(notifications).toBe(1);
+      expect(store.rows()[0]?.fields.p).toBe('1');
     } finally {
       vi.useRealTimers();
     }

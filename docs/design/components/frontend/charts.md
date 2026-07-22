@@ -144,9 +144,12 @@ changes also update the buffer's downsample budget. Resize is skipped while the 
   genuinely out-of-order-but-valid feed needs it.
 - Store reuse across an additive readopt: a chart config change (new series/axis/colours) disposes and
   re-subscribes the **same** `PanelStore`, so `PanelStore.dispose()` returns the store to a clean,
-  reusable state — draining any pending (incl. hidden keep-alive) batch into its rows and resetting the
-  scheduling flags — rather than only tearing down. A stale `scheduled`/`keepAlive` otherwise froze a
-  chart that was hidden across the readopt (data-layer.md §keep-alive).
+  reusable state rather than only tearing down. It resets the scheduling flags — a stale
+  `scheduled`/`keepAlive` otherwise froze a chart hidden across the readopt — and **re-arms** any still-
+  pending batch (or committed re-snapshot/repoint) so the reused store always flushes it. Crucially it
+  does **not** drain into `byKey`: the re-arm is async, so the flush runs after the readopt re-subscribes
+  and flows **through** the rebuilt series pump (applying the append-ordering rule above), rather than
+  bypassing it and re-seeding a regressed point (data-layer.md §keep-alive).
 - WebGL/canvas context loss: ECharts re-init on `contextlost`-equivalent error, restore from
   view state; counted in error telemetry.
 - Misconfigured binding (unknown column): panel renders error state at mount, never throws into

@@ -283,8 +283,11 @@ export class PanelStore {
       buffer,
       dispose: () => {
         off();
-        this.outOfOrderDropsClosed += buffer.outOfOrderDrops; // preserve its count past eviction
-        this.buffers.delete(buffer);
+        // Fold the count only when THIS call removes the buffer from the live set, so it is folded
+        // exactly once whether the per-feed dispose or store dispose() gets there first (no double-count).
+        if (this.buffers.delete(buffer)) {
+          this.outOfOrderDropsClosed += buffer.outOfOrderDrops;
+        }
       },
     };
   }
@@ -325,10 +328,14 @@ export class PanelStore {
    * <p>It deliberately does NOT drain pending work into `byKey`. Draining would bypass the series feed
    * pumps (the `onChange` listeners cleared here), which is where append-mode ordering lives (an older-x
    * point is ignored, #80) — so a pending older-x patch drained straight into `byKey` would regress a
-   * re-seeded append series and go uncounted. Pending is left intact instead: a re-subscribed feed seeds
-   * from the committed `byKey`, and the next flush applies the pending batch THROUGH the rebuilt pump
-   * (coalesced + ordered correctly). Uncommitted work on a truly dead feed is at most ~1 s of staleness,
-   * never corruption.
+   * re-seeded append series and go uncounted. Pending is left intact instead and RE-ARMED: with work
+   * still armed, {@link schedule} arms a fresh timer/rAF, so a reused store always flushes it. Because
+   * the reschedule is async, it runs AFTER a readopt has synchronously re-subscribed — so the batch flows
+   * through the rebuilt pump (correctly ordered, #80), not around it. Re-arming (rather than only
+   * resetting the flags) closes the gap where a hidden readopt on a quiet feed would otherwise strand a
+   * pending batch or an armed epoch swap until an indefinitely-delayed next delta. A stale
+   * `scheduled = true` with no live timer (the old freeze) can't occur: `scheduled` is reset first, then
+   * re-armed only alongside a live timer/rAF.
    */
   dispose(): void {
     if (this.keepAliveTimer !== undefined) {
@@ -344,7 +351,17 @@ export class PanelStore {
     this.statusListeners.clear();
     this.buffers.clear();
     this.scheduled = false;
-    this.keepAlive = false;
+    // keepAlive is left as-is so the re-arm uses the correct cadence (the keep-alive timer while hidden —
+    // which fires even in a backgrounded tab — vs the rAF while visible), and so the readopt's own
+    // setKeepAlive() call reconciles it. schedule() then re-arms only when work is actually pending.
+    if (this.hasPendingWork()) {
+      this.schedule();
+    }
+  }
+
+  /** Whether any work is armed for the next flush: buffered deltas, or a committed re-snapshot / repoint. */
+  private hasPendingWork(): boolean {
+    return this.pending.length > 0 || this.resetPending || this.repointPending;
   }
 
   private notifyStatus(): void {
