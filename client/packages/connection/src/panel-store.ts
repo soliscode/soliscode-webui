@@ -69,6 +69,8 @@ export class PanelStore {
   private readonly statusListeners = new Set<() => void>();
   /** Live series buffers (charts) — cleared on a re-snapshot swap so no points cross the epoch boundary. */
   private readonly buffers = new Set<SeriesBuffer>();
+  /** Out-of-order drops from buffers no longer live (evicted / disposed), so the rollup stays monotonic. */
+  private outOfOrderDropsClosed = 0;
   private readonly raf: Raf;
   private rowTotal = 0;
   private scheduled = false;
@@ -153,6 +155,22 @@ export class PanelStore {
     return () => {
       this.statusListeners.delete(cb);
     };
+  }
+
+  /**
+   * Store-LIFETIME total of append-mode points ignored for arriving out of order across all of this
+   * store's series buffers, live and already-evicted (charts.md). Monotonic — a buffer's count is folded
+   * into {@link outOfOrderDropsClosed} when it is disposed/evicted or on store dispose, so a config-change
+   * readopt (which disposes the store's buffers) does not reset it. Normally zero; a nonzero, growing
+   * value means an upstream feed is delivering a series non-monotonically. The natural aggregation point
+   * for a future `client.chart.*` metric — the loss is counted here rather than dropped silently.
+   */
+  outOfOrderDrops(): number {
+    let total = this.outOfOrderDropsClosed;
+    for (const buffer of this.buffers) {
+      total += buffer.outOfOrderDrops;
+    }
+    return total;
   }
 
   /**
@@ -265,7 +283,11 @@ export class PanelStore {
       buffer,
       dispose: () => {
         off();
-        this.buffers.delete(buffer);
+        // Fold the count only when THIS call removes the buffer from the live set, so it is folded
+        // exactly once whether the per-feed dispose or store dispose() gets there first (no double-count).
+        if (this.buffers.delete(buffer)) {
+          this.outOfOrderDropsClosed += buffer.outOfOrderDrops;
+        }
       },
     };
   }
@@ -294,15 +316,52 @@ export class PanelStore {
     }
   }
 
-  /** Stop all listeners/feeds (charts/grids call this on unmount). */
+  /**
+   * Detach all consumers and return the store to a clean, REUSABLE state.
+   *
+   * <p>Not just an unmount teardown: `SolisChart` disposes then re-subscribes the SAME store on every
+   * additive readopt (a config change — new series/axis/colours), so dispose() must leave the store
+   * schedulable again — a leftover `scheduled = true` made `schedule()` a permanent no-op, and a leftover
+   * `keepAlive = true` made the re-init's `setKeepAlive(true)` early-return on the stale value, so a chart
+   * hidden across the readopt froze forever (#79).
+   *
+   * <p>It deliberately does NOT drain pending work into `byKey`. Draining would bypass the series feed
+   * pumps (the `onChange` listeners cleared here), which is where append-mode ordering lives (an older-x
+   * point is ignored, #80) — so a pending older-x patch drained straight into `byKey` would regress a
+   * re-seeded append series and go uncounted. Pending is left intact instead and RE-ARMED: with work
+   * still armed, {@link schedule} arms a fresh timer/rAF, so a reused store always flushes it. Because
+   * the reschedule is async, it runs AFTER a readopt has synchronously re-subscribed — so the batch flows
+   * through the rebuilt pump (correctly ordered, #80), not around it. Re-arming (rather than only
+   * resetting the flags) closes the gap where a hidden readopt on a quiet feed would otherwise strand a
+   * pending batch or an armed epoch swap until an indefinitely-delayed next delta. A stale
+   * `scheduled = true` with no live timer (the old freeze) can't occur: `scheduled` is reset first, then
+   * re-armed only alongside a live timer/rAF.
+   */
   dispose(): void {
     if (this.keepAliveTimer !== undefined) {
       clearTimeout(this.keepAliveTimer);
       this.keepAliveTimer = undefined;
     }
+    // Fold the live buffers' out-of-order counts into the store-lifetime total before dropping them, so
+    // the rollup below survives dispose/readopt rather than resetting to zero on every config change.
+    for (const buffer of this.buffers) {
+      this.outOfOrderDropsClosed += buffer.outOfOrderDrops;
+    }
     this.listeners.clear();
     this.statusListeners.clear();
     this.buffers.clear();
+    this.scheduled = false;
+    // keepAlive is left as-is so the re-arm uses the correct cadence (the keep-alive timer while hidden —
+    // which fires even in a backgrounded tab — vs the rAF while visible), and so the readopt's own
+    // setKeepAlive() call reconciles it. schedule() then re-arms only when work is actually pending.
+    if (this.hasPendingWork()) {
+      this.schedule();
+    }
+  }
+
+  /** Whether any work is armed for the next flush: buffered deltas, or a committed re-snapshot / repoint. */
+  private hasPendingWork(): boolean {
+    return this.pending.length > 0 || this.resetPending || this.repointPending;
   }
 
   private notifyStatus(): void {

@@ -133,6 +133,23 @@ changes also update the buffer's downsample budget. Resize is skipped while the 
   swap). A `seriesKey` fan-out then reconciles on the next notify (departed keys evicted, new keys added).
 - Buffer overflow vs `historyDepth`: ring buffer drops oldest raw points (by design); zoom
   beyond retention shows a truncation hint.
+- Out-of-order points in an **append** series: append mode's contract is a **monotonic time series**.
+  A point at the same `x` as the newest replaces its value (last-writer-wins); a point at an **older**
+  `x` is **out of contract and dropped** — not applied — so it can neither clobber the newest point nor
+  regress the axis (both of which the earlier `x <= last.x` behavior did), and the ascending-x invariant
+  LTTB requires is preserved. Dropped points are **counted** (`SeriesBuffer.outOfOrderDrops`, rolled up
+  by `PanelStore.outOfOrderDrops()`), so a non-monotonic feed is observable rather than silently lossy;
+  surfacing that count as a `client.chart.*` metric is a follow-up. Ordered *insertion* (preserving an
+  out-of-order observation) is a different contract — mutable history / backfill — deferred until a
+  genuinely out-of-order-but-valid feed needs it.
+- Store reuse across an additive readopt: a chart config change (new series/axis/colours) disposes and
+  re-subscribes the **same** `PanelStore`, so `PanelStore.dispose()` returns the store to a clean,
+  reusable state rather than only tearing down. It resets the scheduling flags — a stale
+  `scheduled`/`keepAlive` otherwise froze a chart hidden across the readopt — and **re-arms** any still-
+  pending batch (or committed re-snapshot/repoint) so the reused store always flushes it. Crucially it
+  does **not** drain into `byKey`: the re-arm is async, so the flush runs after the readopt re-subscribes
+  and flows **through** the rebuilt series pump (applying the append-ordering rule above), rather than
+  bypassing it and re-seeding a regressed point (data-layer.md §keep-alive).
 - WebGL/canvas context loss: ECharts re-init on `contextlost`-equivalent error, restore from
   view state; counted in error telemetry.
 - Misconfigured binding (unknown column): panel renders error state at mount, never throws into
