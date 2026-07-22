@@ -276,6 +276,19 @@ class MetadataValidatorTest {
     }
 
     @Test
+    void nullDirectionAndSizeAreTreatedAsOmitted() {
+        // A null scalar is "no value", which the client defaults (direction → column, size → 1) — same as
+        // omission — so only a meaningful-but-wrong value is rejected, matching how a null view id is
+        // treated as omitted. Accepted, not rejected.
+        assertValid("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "layout": {
+                    "direction": null, "children": [
+                    { "size": null, "view": { "type": "custom" } } ] } } ] }
+                """);
+    }
+
+    @Test
     void aLayoutNestedTooDeeplyIsRejected() {
         assertRejected(nestedLayout(40), "nested too deeply");
     }

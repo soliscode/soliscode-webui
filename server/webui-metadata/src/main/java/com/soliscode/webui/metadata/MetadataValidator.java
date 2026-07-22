@@ -360,22 +360,28 @@ public final class MetadataValidator {
             return true;
         }
 
-        /** A split's `direction`, when present, must be exactly `row` or `column` (else the client would
-         *  silently coerce a typo to `column`). Absent is fine — the client defaults to `column`. */
+        /** A split's `direction`, when present with a non-null value, must be exactly `row` or `column`
+         *  (else the client would silently coerce a typo to `column`). Absent OR null is fine — both mean
+         *  "default", which the client renders as `column`; only a meaningful-but-wrong value is rejected,
+         *  matching how {@link #optionalViewId} treats a null id as omitted. */
         private void validateDirection(final JsonNode split, final String base) {
             final JsonNode direction = split.path("direction");
-            if (!direction.isMissingNode() && !LAYOUT_DIRECTIONS.contains(direction.asText(""))) {
+            if (direction.isMissingNode() || direction.isNull()) {
+                return;
+            }
+            if (!LAYOUT_DIRECTIONS.contains(direction.asText(""))) {
                 err(base + "/direction", "split direction must be 'row' or 'column'");
             }
         }
 
-        /** A child's `size` (its flex weight), when present, must be a positive finite number — the client
-         *  emits it straight into CSS flex, and defaults a non-number to 1, so 0/negative/string slips
-         *  through as a collapsed or broken pane. Absent is fine — the client defaults to 1. Validated only
-         *  at child positions, since the renderer reads `size` only there. */
+        /** A child's `size` (its flex weight), when present with a non-null value, must be a positive
+         *  finite number — the client emits it straight into CSS flex, and defaults a non-number to 1, so
+         *  0/negative/string slips through as a collapsed or broken pane. Absent OR null is fine — both
+         *  mean "default" (the client uses 1). Validated only at child positions, since the renderer reads
+         *  `size` only there. */
         private void validateSize(final JsonNode child, final String base) {
             final JsonNode size = child.path("size");
-            if (size.isMissingNode()) {
+            if (size.isMissingNode() || size.isNull()) {
                 return;
             }
             if (!size.isNumber() || !Double.isFinite(size.asDouble()) || size.asDouble() <= 0) {
