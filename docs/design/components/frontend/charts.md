@@ -133,6 +133,20 @@ changes also update the buffer's downsample budget. Resize is skipped while the 
   swap). A `seriesKey` fan-out then reconciles on the next notify (departed keys evicted, new keys added).
 - Buffer overflow vs `historyDepth`: ring buffer drops oldest raw points (by design); zoom
   beyond retention shows a truncation hint.
+- Out-of-order points in an **append** series: append mode's contract is a **monotonic time series**.
+  A point at the same `x` as the newest replaces its value (last-writer-wins); a point at an **older**
+  `x` is **out of contract and dropped** — not applied — so it can neither clobber the newest point nor
+  regress the axis (both of which the earlier `x <= last.x` behavior did), and the ascending-x invariant
+  LTTB requires is preserved. Dropped points are **counted** (`SeriesBuffer.outOfOrderDrops`, rolled up
+  by `PanelStore.outOfOrderDrops()`), so a non-monotonic feed is observable rather than silently lossy;
+  surfacing that count as a `client.chart.*` metric is a follow-up. Ordered *insertion* (preserving an
+  out-of-order observation) is a different contract — mutable history / backfill — deferred until a
+  genuinely out-of-order-but-valid feed needs it.
+- Store reuse across an additive readopt: a chart config change (new series/axis/colours) disposes and
+  re-subscribes the **same** `PanelStore`, so `PanelStore.dispose()` returns the store to a clean,
+  reusable state — draining any pending (incl. hidden keep-alive) batch into its rows and resetting the
+  scheduling flags — rather than only tearing down. A stale `scheduled`/`keepAlive` otherwise froze a
+  chart that was hidden across the readopt (data-layer.md §keep-alive).
 - WebGL/canvas context loss: ECharts re-init on `contextlost`-equivalent error, restore from
   view state; counted in error telemetry.
 - Misconfigured binding (unknown column): panel renders error state at mount, never throws into

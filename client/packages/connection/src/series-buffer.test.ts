@@ -48,16 +48,40 @@ describe('SeriesBuffer — append (time series)', () => {
     expect(new Set(xs).size).toBe(xs.length);
   });
 
-  it('replaces the last point on a same/out-of-order x rather than regressing the axis', () => {
+  it('replaces the last point on a SAME x (last-writer-wins) without adding a duplicate', () => {
     const buf = new SeriesBuffer({ historyDepth: 10 });
     buf.push(1, 10);
     buf.push(2, 20);
-    buf.push(2, 25); // same x → replace
-    buf.push(1, 99); // out-of-order x → replace last
+    buf.push(2, 25); // same x → replace the value in place
     expect(buf.renderData()).toEqual([
       { x: 1, y: 10 },
-      { x: 1, y: 99 },
+      { x: 2, y: 25 },
     ]);
+  });
+
+  it('IGNORES an older x rather than overwriting the newest point (#80), and counts the drop', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    buf.push(1, 10);
+    buf.push(2, 20);
+    buf.push(1, 99); // OLDER x → out of contract for a monotonic series → dropped, not applied
+    // The newest point (x:2) survives intact, the axis does not regress, and no duplicate x appears —
+    // the old behavior produced [{x:1,y:10},{x:1,y:99}], destroying the latest value.
+    expect(buf.renderData()).toEqual([
+      { x: 1, y: 10 },
+      { x: 2, y: 20 },
+    ]);
+    expect(buf.outOfOrderDrops).toBe(1);
+  });
+
+  it('does not mark the buffer dirty when an older point is ignored (nothing changed)', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    buf.push(1, 10);
+    buf.push(2, 20);
+    buf.renderData(); // clears the dirty flag
+    expect(buf.dirty).toBe(false);
+    buf.push(1, 99); // ignored → no state change → stays clean
+    expect(buf.dirty).toBe(false);
+    expect(buf.outOfOrderDrops).toBe(1);
   });
 
   it('downsamples to the budget when raw exceeds it (LTTB)', () => {

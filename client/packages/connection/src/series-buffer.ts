@@ -107,6 +107,8 @@ export class SeriesBuffer {
   private budget: number;
   private range: SeriesRange | undefined;
   private dirtyFlag = true;
+  /** Count of append-mode points ignored for arriving with an older x than the newest retained point. */
+  private outOfOrderDropped = 0;
 
   constructor(opts: SeriesBufferOptions) {
     this.cap = Math.max(1, Math.floor(opts.historyDepth));
@@ -126,10 +128,21 @@ export class SeriesBuffer {
       this.keyed.set(x, y);
     } else {
       const last = this.points[this.points.length - 1];
-      if (last !== undefined && x <= last.x) {
-        // Same or out-of-order timestamp: replace the last point rather than regress the axis.
-        last.x = x;
+      if (last !== undefined && x === last.x) {
+        // Same timestamp re-emitted → last-writer-wins: replace the last point's value in place.
         last.y = y;
+      } else if (last !== undefined && x < last.x) {
+        // OLDER timestamp. Append mode's contract is a monotonic time series (see the file header), so an
+        // out-of-order point is out-of-contract. IGNORE it rather than overwrite the newest point:
+        // overwriting destroyed the true latest value AND still regressed the axis (the very thing the old
+        // `x <= last.x` guard's comment claimed to prevent), and LTTB downstream then preserved the stale
+        // tail as the series' last point. Ignoring keeps the newest point and the ascending-x invariant
+        // LTTB requires. The drop is COUNTED (never silent) — a nonzero count means the feed is delivering
+        // out of order, which a live financial chart's owner should be able to see. Ordered insertion
+        // (preserving the observation) is a different contract — mutable history/backfill — deferred to a
+        // follow-up if a genuinely out-of-order-but-valid feed needs it (charts.md).
+        this.outOfOrderDropped += 1;
+        return; // no data changed → do NOT mark dirty
       } else {
         this.points.push({ x, y });
         // Lazy trim with 25% slack so steady-state appends stay amortized O(1).
@@ -167,6 +180,16 @@ export class SeriesBuffer {
   /** True since the last `renderData` if points changed or the window moved. */
   get dirty(): boolean {
     return this.dirtyFlag;
+  }
+
+  /**
+   * How many append-mode points this buffer has ignored for arriving out of order (an x older than the
+   * newest retained point). Monotonic. Zero in the normal monotonic case; a nonzero value means the feed
+   * is delivering out of order — surfaced here so the loss is observable rather than silent (a store-level
+   * rollup exposes it to a future client metric; see {@link SeriesBuffer} docs).
+   */
+  get outOfOrderDrops(): number {
+    return this.outOfOrderDropped;
   }
 
   /**

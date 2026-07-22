@@ -319,6 +319,43 @@ describe('PanelStore.setKeepAlive', () => {
     }
   });
 
+  it('stays schedulable after dispose-then-reuse while hidden (does not freeze) — #79', () => {
+    vi.useFakeTimers();
+    try {
+      const { raf } = fakeRaf();
+      const store = new PanelStore(raf);
+      // Hidden keep-alive with a delta pending — the state a chart is in when a config change (readopt)
+      // disposes + re-subscribes the SAME store. Old dispose() left scheduled/keepAlive set, so schedule()
+      // no-op'd forever and setKeepAlive(true) early-returned: the chart froze permanently.
+      store.setKeepAlive(true);
+      store.applyDelta(delta({ upserts: [row(0, 'a', { p: '1' })], totalRows: 1 }));
+
+      store.dispose(); // drains the pending delta into byKey; resets scheduling state
+
+      // The pending delta was not stranded — it settled into the store's rows.
+      expect(store.rows()[0]?.fields.p).toBe('1');
+
+      // Re-subscribe the reused store (what the readopt does), still hidden.
+      let notifications = 0;
+      store.onChange(() => {
+        notifications += 1;
+      });
+      store.setKeepAlive(true); // re-establishes keep-alive on the reset store (was a stale-value no-op)
+
+      // A new delta must schedule a keep-alive flush again — the freeze was that it never did.
+      store.applyDelta(delta({ patches: [row(0, 'a', { p: '2' })], totalRows: 1 }));
+      expect(notifications).toBe(0); // still within the ~1 Hz window
+      vi.advanceTimersByTime(1000);
+      expect(notifications).toBe(1); // flushed — the store is alive, not frozen
+      expect(store.rows()[0]?.fields.p).toBe('2');
+
+      // And it still reverts to the per-frame cadence when shown.
+      store.setKeepAlive(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it('coarsens an append series to one point per keep-alive flush while hidden', () => {
     vi.useFakeTimers();
     try {

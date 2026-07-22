@@ -156,6 +156,20 @@ export class PanelStore {
   }
 
   /**
+   * Total append-mode points this store's live series buffers have ignored for arriving out of order
+   * (charts.md). Normally zero; a nonzero, growing value means an upstream feed is delivering a series
+   * non-monotonically. Exposed as the natural aggregation point for a future `client.chart.*` metric —
+   * the loss is counted here rather than dropped silently.
+   */
+  outOfOrderDrops(): number {
+    let total = 0;
+    for (const buffer of this.buffers) {
+      total += buffer.outOfOrderDrops;
+    }
+    return total;
+  }
+
+  /**
    * ARM a gap re-snapshot (data-layer.md failure modes): the worker is re-SUBSCRIBING this stream after
    * a gap / non-resumed reconnect. Drop any unflushed pre-gap deltas (they're stale-epoch) and enter
    * `gap_recovering` — but keep the current rows rendered (no flush scheduled here). The swap is deferred
@@ -294,7 +308,21 @@ export class PanelStore {
     }
   }
 
-  /** Stop all listeners/feeds (charts/grids call this on unmount). */
+  /**
+   * Detach all consumers and return the store to a clean, REUSABLE state.
+   *
+   * <p>Not just an unmount teardown: `SolisChart` disposes then re-subscribes the SAME store on every
+   * additive readopt (a config change — new series/axis/colours), so dispose() must leave the store in
+   * the state a fresh one would be in, or the reused store misbehaves (#79):
+   * - It drains any pending / committed re-snapshot / repoint work into `byKey` FIRST (listeners are
+   *   cleared just above, so this settles the data without notifying anyone — the buffers are torn down
+   *   below and a re-subscribed feed re-seeds from `byKey`). Without this, a keep-alive batch pending when
+   *   the panel was hidden would be stranded until an indefinitely-delayed next delta, leaving the
+   *   re-adopted chart stale.
+   * - It resets the SCHEDULING state to constructed values. A leftover `scheduled = true` made
+   *   `schedule()` a permanent no-op; a leftover `keepAlive = true` made the re-init's `setKeepAlive(true)`
+   *   early-return on the stale value — so a chart hidden across a readopt froze forever.
+   */
   dispose(): void {
     if (this.keepAliveTimer !== undefined) {
       clearTimeout(this.keepAliveTimer);
@@ -302,7 +330,10 @@ export class PanelStore {
     }
     this.listeners.clear();
     this.statusListeners.clear();
+    this.flush(); // drains pending into byKey; notifies nobody (listeners cleared); sets scheduled = false
     this.buffers.clear();
+    this.scheduled = false; // flush() already cleared it; explicit so the reusable-state contract is local
+    this.keepAlive = false;
   }
 
   private notifyStatus(): void {
