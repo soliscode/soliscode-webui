@@ -40,14 +40,15 @@ client.onStatus((status) => {
 
 if (loginBtn) {
   loginBtn.onclick = (): void => {
-    // Recorded pre-connect; the worker buffers it and flushes once the session is up (doc 10).
-    client.recordAction('auth.login');
+    // NB no client-side login audit: the SERVER records `session.start` once the handshake
+    // authenticates (#84). A client-reported login had no session to attribute it to and rode the
+    // async telemetry lane, which the login redirect tears down before it can flush.
     void client.login();
   };
 }
 if (logoutBtn) {
   logoutBtn.onclick = (): void => {
-    client.recordAction('auth.logout');
+    // NB no client-side logout audit — the server records `session.end` on BYE (#84).
     client.logout();
   };
 }

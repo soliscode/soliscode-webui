@@ -47,11 +47,25 @@ public final class Metrics {
     public static final String TAG_REASON = "reason";
     public static final String REASON_OVERFLOW = "overflow";
     public static final String REASON_SINK_ERROR = "sink_error";
+    /**
+     * An event offered after the sink was closed, so there was no longer anywhere durable to put it.
+     * Kept observable for the Q4 invariant (written + dropped == offered), but it is a SHUTDOWN artefact,
+     * not a capacity or backend failure — the alert rules treat it separately so a graceful stop does not
+     * page like an overflow.
+     */
+    public static final String REASON_SHUTDOWN = "shutdown";
 
     /** Command-submission audit fell back from the sync (durable) path, tagged by {@link #TAG_DISPOSITION}. */
     public static final String AUDIT_COMMAND_FALLBACK = "audit.command.fallback";
     public static final String TAG_DISPOSITION = "disposition";
     public static final String DISPOSITION_DEGRADED = "degraded";
+    /**
+     * Session-lifecycle audit ({@code session.start}/{@code session.end}) fell back from the sync
+     * (durable) path, tagged by {@link #TAG_DISPOSITION}. Mirrors {@link #AUDIT_COMMAND_FALLBACK}: these
+     * events are specified as durable-before-proceeding, so a silent degrade to the async path must still
+     * be visible in Prometheus and not only in a log line.
+     */
+    public static final String AUDIT_SESSION_FALLBACK = "audit.session.fallback";
     public static final String DISPOSITION_DROPPED = "dropped";
 
     // ── Client telemetry ingest (doc 10 §Client; aggregated server-side from CLIENT_METRICS) ─────

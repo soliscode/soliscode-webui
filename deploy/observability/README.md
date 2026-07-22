@@ -46,7 +46,9 @@ full set under the standard load model.
 
 **Live today (M6.24):** `swp_sessions_active`, `swp_subscriptions_active`, `swp_subscriptions_rows`
 (gauges); `swp_frames_out_total{lane}` (counter); the audit pipeline
-(`audit_dropped_total{reason}`, `audit_buffer_depth`, `audit_command_fallback_total{disposition}`,
+(`audit_dropped_total{reason}` — incl. `reason=shutdown`, alerted at warning rather than paging,
+`audit_buffer_depth`, `audit_command_fallback_total{disposition}`,
+`audit_session_fallback_total{disposition}`,
 `audit_sync_write_latency_seconds_*`, `audit_batch_write_latency_seconds_*`); the aggregated client
 fleet (`client_long_frames_total`, `client_ws_reconnects_total`, `client_resume_duration_seconds_*`,
 `client_panel_count_*`, `client_metrics_dropped_total{reason}`, all tagged `origin=client`); plus

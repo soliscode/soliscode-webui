@@ -76,7 +76,7 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
 
 - **Client capture**: the app shell instruments semantic actions — panel open/close/move, view
   open, subscribe parameters changed (sort/filter), command submitted, settings changed,
-  workspace saved/loaded, login/logout, notification interactions, **panel link/unlink**
+  workspace saved/loaded, notification interactions, **panel link/unlink**
   (`detail: {channel}`, ADR-0016), **theme create/copy/save/delete/select** (`detail: {themeId}`,
   ADR-0017). Context-driven re-subscribes are *not* user actions (they are link reactions, not user
   intent) — only the explicit link/unlink is audited. Events are `{ts, windowId, panelId, action,
@@ -85,6 +85,13 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
 - **Server enrichment**: session id, user id, roles, client IP, server receive time, app/version.
   Server-originated audit events (auth, authorization denials, command routing with outcome,
   metadata publishes, rate-limit hits) join the same stream.
+- **Session lifecycle is server-originated, not client-reported.** `session.start` is written on the
+  authenticated handshake and `session.end` on BYE (`detail: {reason}`), both on the **sync/durable**
+  path. They are deliberately NOT client actions: a client-reported login is recorded *before* a session
+  exists (so there is no subject to attribute it to) and rides the lowest-priority telemetry lane, which
+  the login redirect — or the tab close that follows a logout — tears down before it can flush. Those ids
+  are **reserved**: a client `ACTION_LOG` event claiming `session.start`/`session.end` is dropped at
+  ingest, so a forged row cannot be mistaken for a real one.
 - **Storage**: `AuditSink` SPI (doc 06). MVP: SQL sink — single append-only table
   `audit_event(id, ts, server_ts, user_id, session_id, app_id, action, severity, detail_json)`,
   time-partitioned (declarative partitioning on PostgreSQL; plain table on H2), with retention

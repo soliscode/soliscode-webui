@@ -55,13 +55,28 @@ groups:
   # ── Audit pipeline (doc 03 Q4 — loss bounded AND observable) ──────────────────────────── [LIVE]
   - name: swp-audit
     rules:
+      # Capacity/backend loss — the sink is overflowing or erroring while the service is RUNNING. Pages.
+      # `reason=shutdown` is excluded deliberately: it is a graceful-stop artefact (an event offered after
+      # close, when there is no longer a drainer), not a failure of the running system. It is still
+      # counted for Q4 and alerted below at warning, so the loss stays observable without paging on
+      # every deploy/restart that happens to race a writer.
       - alert: SwpAuditEventsDropped
-        expr: increase(audit_dropped_total[5m]) > 0
+        expr: increase(audit_dropped_total{reason!="shutdown"}[5m]) > 0
         for: 0m
         labels: { severity: critical }
         annotations:
           summary: 'Audit events are being dropped (Q4 violation)'
           description: 'audit_dropped_total{reason={{ $labels.reason }}} rose by {{ $value | printf "%.0f" }} in 5m on {{ $labels.instance }}. Q4: audit loss must be bounded AND observable — the sink is overflowing or erroring.'
+      # Shutdown loss: expected to be zero or near-zero. A sustained non-zero rate means writers are
+      # still producing well after close — i.e. shutdown ordering is wrong somewhere, worth looking at,
+      # but not worth waking someone.
+      - alert: SwpAuditEventsDroppedAtShutdown
+        expr: increase(audit_dropped_total{reason="shutdown"}[1h]) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Audit events dropped during shutdown'
+          description: 'audit_dropped_total{reason="shutdown"} rose by {{ $value | printf "%.0f" }} in 1h on {{ $labels.instance }}. Events were offered after the audit sink closed. Bounded + counted (Q4 holds), but check that shutdown ordering stops producers before the sink.'
       - alert: SwpAuditBufferFilling
         expr: audit_buffer_depth > 48000
         for: 2m
@@ -76,6 +91,13 @@ groups:
         annotations:
           summary: 'Command audit fell back from the durable (sync) path'
           description: 'audit_command_fallback_total{disposition="degraded"} on {{ $labels.instance }} — security-critical command audit could not write synchronously and was queued async.'
+      - alert: SwpAuditSessionDegraded
+        expr: increase(audit_session_fallback_total{disposition="degraded"}[5m]) > 0
+        for: 0m
+        labels: { severity: warning }
+        annotations:
+          summary: 'Session-lifecycle audit fell back from the durable (sync) path'
+          description: 'audit_session_fallback_total{disposition="degraded"} on {{ $labels.instance }} — session.start/session.end could not write synchronously and was queued async, so login/logout is no longer durable-before-proceeding.'
       - alert: SwpAuditCommandDropped
         expr: increase(audit_command_fallback_total{disposition="dropped"}[5m]) > 0
         for: 0m

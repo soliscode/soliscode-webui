@@ -91,9 +91,12 @@ priority lane, ≤ 1 batch/s, bounded local ring with loss-on-crash accepted —
 - **ACTION_LOG capture points** (semantic, per doc 10): panel open/close/move (layout hooks +
   catalog/menu), sort/filter/expand changes (`SUBSCRIBE_UPDATE` interception),
   command submitted (CommandTracker, params minus `sensitive` fields), settings changed
-  (settings bus), workspace saved/loaded, login/logout, notification interactions, panel
+  (settings bus), workspace saved/loaded, notification interactions, panel
   link/unlink (panel-linking.md), theme create/copy/save/select (theme-engine.md). Events are
-  `{ts, windowId, panelId, action, detail}`.
+  `{ts, windowId, panelId, action, detail}`. **Login/logout are NOT captured here** — session
+  lifecycle is server-originated (`session.start`/`session.end`, doc 10): a client-reported login has
+  no session to attribute it to and rides a lane the login redirect tears down. Those ids are reserved
+  and dropped at ingest.
 - **CLIENT_METRICS**: frame drops and Long Animation Frames (scheduler), apply-latency
   histograms (data layer), input latency (PerformanceEventTiming), freshness probes, memory
   estimate, panel/row counts, reconnect/resume durations, restore timings (L7/L8) — the doc 10

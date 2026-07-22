@@ -1,5 +1,6 @@
 package com.soliscode.webui.audit;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -74,6 +75,8 @@ class AsyncAuditSinkTest {
     private static double dropped(final SimpleMeterRegistry registry) {
         return registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_OVERFLOW).count()
                 + registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SINK_ERROR)
+                        .count()
+                + registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SHUTDOWN)
                         .count();
     }
 
@@ -145,5 +148,112 @@ class AsyncAuditSinkTest {
         assertThrows(
                 IllegalArgumentException.class,
                 () -> new AsyncAuditSink(new RecordingSink(), registry, 0, 500, 200));
+    }
+
+    // ── #82: close() must not strand an event that raced it ──────────────────────────────────────
+
+    /**
+     * A writer racing close() must never leave an event stranded in the buffer: previously `write()`
+     * offered regardless of lifecycle, so an offer landing after the drainer's final pass was neither
+     * written nor drop-counted — offered, and then silently gone. The drainer now owns the quiescence
+     * condition, so an in-flight write is still collected.
+     */
+    @Test
+    void doesNotStrandEventsOfferedWhileCloseIsRunning_Q4() throws Exception {
+        for (int attempt = 0; attempt < 25; attempt++) {   // repeat: this is a timing race
+            final RecordingSink delegate = new RecordingSink();
+            final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+            final int perWriter = 20;
+            final int writers = 4;
+            final CountDownLatch start = new CountDownLatch(1);
+            final AtomicInteger offered = new AtomicInteger();
+            final List<Thread> threads = new ArrayList<>();
+            final AsyncAuditSink sink = new AsyncAuditSink(delegate, registry, 4096, 64, 5);
+            for (int w = 0; w < writers; w++) {
+                final Thread t = Thread.ofVirtual().unstarted(() -> {
+                    try {
+                        start.await();
+                    } catch (final InterruptedException e) {
+                        Thread.currentThread().interrupt();
+                        return;
+                    }
+                    for (int i = 0; i < perWriter; i++) {
+                        sink.write(List.of(event(i)));
+                        offered.incrementAndGet();
+                    }
+                });
+                threads.add(t);
+                t.start();
+            }
+            start.countDown();
+            Thread.ofVirtual().start(sink::close).join();   // close concurrently with the writers
+            for (final Thread t : threads) {
+                t.join();
+            }
+            assertEquals(offered.get(), delegate.written.size() + (int) dropped(registry),
+                    "Q4: every offered event must be either written or drop-counted, attempt " + attempt);
+        }
+    }
+
+    /** A write that arrives after close is counted as a shutdown drop, not silently swallowed. */
+    @Test
+    void countsAWriteThatArrivesAfterCloseAsAShutdownDrop() {
+        final RecordingSink delegate = new RecordingSink();
+        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        final AsyncAuditSink sink = new AsyncAuditSink(delegate, registry, 64, 8, 5);
+        sink.close();
+
+        sink.write(List.of(event(1), event(2)));
+
+        assertEquals(2.0,
+                registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SHUTDOWN).count(),
+                "a post-close write is dropped, and counted so the loss is observable");
+        assertTrue(delegate.written.isEmpty(), "nothing reaches the delegate after close");
+    }
+
+    /** Everything buffered before close is still flushed — close stays graceful, not lossy. */
+    @Test
+    void flushesEverythingBufferedBeforeClose() {
+        final RecordingSink delegate = new RecordingSink();
+        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        final int total = 500;
+        try (AsyncAuditSink sink = new AsyncAuditSink(delegate, registry, 4096, 64, 5)) {
+            sink.write(IntStream.range(0, total).mapToObj(AsyncAuditSinkTest::event).toList());
+        }   // close() drains
+        assertEquals(total, delegate.written.size(), "a graceful close loses nothing");
+        assertEquals(0.0, dropped(registry), "and drops nothing");
+    }
+
+    /**
+     * A large batch racing close() still satisfies the Q4 invariant.
+     *
+     * <p><strong>What this does NOT prove:</strong> the per-event {@code closed} re-check in
+     * {@code write()}. That check guards a narrower case — a writer holding {@code inFlight} past
+     * close()'s 5s join, after which the drainer is interrupted and later offers could strand. Here the
+     * writer holds {@code inFlight} for the whole batch, so the drainer keeps draining until it finishes
+     * and the invariant holds with or without the re-check (verified by disabling it: this test still
+     * passes). Reproducing the real edge needs a producer stalled beyond the join timeout, which is not
+     * worth a >5s test; the re-check is defence in depth, correct by inspection, not pinned here.
+     */
+    @Test
+    void aLargeBatchStopsOfferingOnceClosed_Q4() throws Exception {
+        final RecordingSink delegate = new RecordingSink();
+        final SimpleMeterRegistry registry = new SimpleMeterRegistry();
+        final int total = 200_000;                       // big enough to still be looping when close lands
+        final AsyncAuditSink sink = new AsyncAuditSink(delegate, registry, 4096, 64, 5);
+        final List<AuditEvent> big = IntStream.range(0, total).mapToObj(AsyncAuditSinkTest::event).toList();
+
+        final Thread writer = Thread.ofVirtual().start(() -> sink.write(big));
+        // Wait until the batch is genuinely IN PROGRESS before closing. Without this the close wins the
+        // race outright, every event is shutdown-dropped, and the invariant holds vacuously (0 written +
+        // 200k dropped) — which would exercise nothing the simple post-close test does not already cover.
+        awaitUntil(() -> !delegate.written.isEmpty(), 5_000);
+        sink.close();                                    // now lands mid-batch
+        writer.join();
+
+        assertTrue(delegate.written.size() > 0, "precondition: close landed mid-batch, not before it");
+        assertTrue(delegate.written.size() < total, "precondition: close did cut the batch short");
+        assertEquals(total, delegate.written.size() + (int) dropped(registry),
+                "Q4: every event in the batch is either written or drop-counted");
     }
 }

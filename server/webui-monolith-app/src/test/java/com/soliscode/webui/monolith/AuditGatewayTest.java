@@ -163,4 +163,93 @@ class AuditGatewayTest {
                                 Metrics.REASON_UNKNOWN_NAME)
                         .count());
     }
+
+    // ── #84: session lifecycle is SERVER-originated and durable ──────────────────────────────────
+
+    @Test
+    void recordsSessionStartDurablyOnTheSyncPath() {
+        gateway.recordSessionStart("s-1", "u-1", "app");
+
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'session.start'", Integer.class),
+                "a session start is durable before the handshake proceeds");
+        assertEquals("u-1", jdbc.queryForObject(
+                "SELECT user_id FROM audit_event WHERE action = 'session.start'", String.class),
+                "attributed to the authenticated subject, not a client-supplied value");
+    }
+
+    @Test
+    void recordsSessionEndWithItsReason() {
+        gateway.recordSessionEnd("s-1", "u-1", "app", "logout");
+
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'session.end'", Integer.class));
+        final String detail = jdbc.queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = 'session.end'", String.class);
+        assertTrue(detail != null && detail.contains("logout"), "the end reason is captured: " + detail);
+    }
+
+    /**
+     * The BYE reason is client-supplied, so the detail document must survive quotes, newlines,
+     * backslashes AND control characters — the ones hand-rolled escaping typically misses.
+     */
+    @Test
+    void escapesAHostileSessionEndReason() throws Exception {
+        final String hostile = "bad\"reason\nwith\\breaks\tand\u0007control\u0000chars";
+        gateway.recordSessionEnd("s-1", "u-1", "app", hostile);
+
+        final String detail = jdbc.queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = 'session.end'", String.class);
+        // Must actually PARSE, not merely look brace-wrapped — and round-trip the reason intact.
+        final var parsed = new com.fasterxml.jackson.databind.ObjectMapper().readTree(detail);
+        assertEquals(hostile, parsed.get("reason").asText(),
+                "the reason round-trips through a well-formed detail document");
+    }
+
+    /**
+     * A client must not be able to forge a session-lifecycle row through ACTION_LOG — otherwise moving
+     * these server-side buys nothing, because a forged row would be indistinguishable from a real one.
+     */
+    @Test
+    void dropsClientActionLogEventsClaimingAServerOriginatedActionId() {
+        gateway.recordActions("s-1", "u-1", "app", List.of(
+                ActionEvent.newBuilder().setAction("session.start").setTsMicros(1).build(),
+                ActionEvent.newBuilder().setAction("session.end").setTsMicros(2).build(),
+                ActionEvent.newBuilder().setAction("panel.open").setTsMicros(3).build()));
+
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action IN ('session.start', 'session.end')",
+                Integer.class), "a client may not write server-originated action ids");
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'panel.open'", Integer.class),
+                "legitimate client actions in the same batch are still recorded");
+    }
+
+    /**
+     * A lifecycle audit that degrades from the sync (durable) path to async must be VISIBLE in metrics,
+     * not just a log line — these events are specified as durable before the handshake/BYE proceeds, so a
+     * silent degrade is exactly the drift that should surface on a dashboard.
+     */
+    @Test
+    void countsALifecycleAuditThatDegradesToTheAsyncPath() {
+        final AuditSink failsSync = new AuditSink() {
+            @Override
+            public void write(final List<AuditEvent> batch) {
+                // async path succeeds
+            }
+
+            @Override
+            public void writeSync(final AuditEvent event) {
+                throw new IllegalStateException("sync sink unavailable");
+            }
+        };
+        final SimpleMeterRegistry reg = new SimpleMeterRegistry();
+        final AuditGateway degraded = new AuditGateway(failsSync, reg);
+
+        degraded.recordSessionStart("s-1", "u-1", "app");
+
+        assertEquals(1.0, reg.counter(Metrics.AUDIT_SESSION_FALLBACK, Metrics.TAG_DISPOSITION,
+                        Metrics.DISPOSITION_DEGRADED).count(),
+                "a degrade off the durable path must be observable, not only logged");
+    }
 }

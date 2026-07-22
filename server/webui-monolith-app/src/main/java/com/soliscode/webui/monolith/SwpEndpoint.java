@@ -29,6 +29,7 @@ import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.ActionLog;
+import com.soliscode.webui.protocol.v1.Bye;
 import com.soliscode.webui.protocol.v1.ClientMetrics;
 import com.soliscode.webui.protocol.v1.Command;
 import com.soliscode.webui.protocol.v1.CommandAck;
@@ -152,7 +153,7 @@ public final class SwpEndpoint {
         switch (frame.type()) {
             case MSG_TYPE_PING -> session.send(0, MsgType.MSG_TYPE_PONG, pong(frame));
             case MSG_TYPE_TOKEN_REFRESH -> onTokenRefresh(src, frame);
-            case MSG_TYPE_BYE -> onBye(src);
+            case MSG_TYPE_BYE -> onBye(src, frame.payload() instanceof final Bye bye ? bye.getReason() : "");
             case MSG_TYPE_SUBSCRIBE -> {
                 final Subscribe sub = (Subscribe) frame.payload();
                 session.runIfCurrent(src, () -> session.onSubscribe(frame.subId(), sub));
@@ -297,6 +298,16 @@ public final class SwpEndpoint {
         }
         this.session = sessions.create(socket, principal, backend);
         this.handshaken = true;
+        // Server-originated session-start audit (#84). Recorded HERE — after authentication, where the
+        // subject, session id and app id are all known and server-derived — rather than relying on the
+        // client to report its own login over the lowest-priority telemetry lane, which cannot survive
+        // the page teardown that immediately follows a login redirect. Doc 10 lists auth among the
+        // server-originated events, and repository-and-audit.md puts login/logout on the SYNC (durable)
+        // path, which is what recordSessionStart uses.
+        final AuditGateway startGateway = AuditGateway.instance();
+        if (startGateway != null) {
+            startGateway.recordSessionStart(session.sessionId(), principal.subject(), trustedAppId());
+        }
         // The client label is diagnostic only (which client build connected) — server-side state is scoped
         // by trustedAppId(), never by this. Logged so the distinction is visible when they disagree.
         log.debug("SWP handshake complete: clientLabel={} trustedApp={}", clientApp, trustedAppId());
@@ -550,10 +561,17 @@ public final class SwpEndpoint {
         return entry.build();
     }
 
-    private void onBye(final Session src) {
+    private void onBye(final Session src, final String reason) {
         // End only if this socket still owns the session (atomic wrt a concurrent reconnect rebind);
         // an old socket's stray BYE must not tear down the session a newer socket just resumed.
         if (session != null && session.endIfCurrent(src)) {
+            // Audit the session end HERE, where endIfCurrent has won — not in @OnClose, which only
+            // detaches for the resume window and would fire on every transient disconnect (#84).
+            final AuditGateway gateway = AuditGateway.instance();
+            if (gateway != null && principal != null) {
+                gateway.recordSessionEnd(session.sessionId(), principal.subject(), trustedAppId(),
+                        reason.isBlank() ? "bye" : reason);
+            }
             sessions.unregister(session);
         }
         close(src, CLOSE_NORMAL, "bye");

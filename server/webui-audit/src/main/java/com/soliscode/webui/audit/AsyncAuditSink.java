@@ -6,6 +6,7 @@ import java.util.List;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.locks.LockSupport;
 
 import com.soliscode.webui.observability.Metrics;
@@ -45,10 +46,16 @@ public final class AsyncAuditSink implements AuditSink, AutoCloseable {
     private final long maxWaitMs;
     private final Counter droppedOverflow;
     private final Counter droppedSinkError;
+    private final Counter droppedShutdown;
     private final Timer batchWriteLatency;
     private final Timer syncWriteLatency;
     private final Thread drainer;
-    private volatile boolean running = true;
+    // Lifecycle gate (Q4). `closed` is flipped by close(); `inFlight` counts write() calls that have
+    // joined but not yet finished offering. A writer increments BEFORE re-checking `closed`, so a writer
+    // that gets past the check is guaranteed to be observed by the drainer's exit condition — which is why
+    // the drainer, not close(), owns quiescence and no spin-wait is needed anywhere.
+    private volatile boolean closed;
+    private final AtomicInteger inFlight = new AtomicInteger();
 
     public AsyncAuditSink(final AuditSink durableDelegate, final MeterRegistry registry) {
         this(durableDelegate, registry, DEFAULT_CAPACITY, DEFAULT_MAX_BATCH, DEFAULT_MAX_WAIT_MS);
@@ -73,6 +80,8 @@ public final class AsyncAuditSink implements AuditSink, AutoCloseable {
                 registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_OVERFLOW);
         this.droppedSinkError =
                 registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SINK_ERROR);
+        this.droppedShutdown =
+                registry.counter(Metrics.AUDIT_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SHUTDOWN);
         this.batchWriteLatency = registry.timer(Metrics.AUDIT_BATCH_WRITE_LATENCY);
         this.syncWriteLatency = registry.timer(Metrics.AUDIT_SYNC_WRITE_LATENCY);
         Gauge.builder(Metrics.AUDIT_BUFFER_DEPTH, buffer, BlockingQueue::size).register(registry);
@@ -81,10 +90,38 @@ public final class AsyncAuditSink implements AuditSink, AutoCloseable {
 
     @Override
     public void write(final List<AuditEvent> batch) {
-        for (final AuditEvent event : batch) {
-            if (!buffer.offer(event)) {
-                droppedOverflow.increment();
+        if (batch.isEmpty()) {
+            return;
+        }
+        // Register BEFORE re-checking `closed`. That ordering is what makes the gate sound: a writer that
+        // passes the re-check is already visible in `inFlight`, so the drainer cannot conclude quiescence
+        // and exit while this offer is still to come. Registering once per call (not per event) keeps the
+        // hot path to a single increment/decrement pair.
+        inFlight.incrementAndGet();
+        try {
+            if (closed) {
+                // The sink is shutting down: there is no longer a drainer to take these. Count them so the
+                // loss stays observable (Q4) rather than vanishing into a queue nobody will read.
+                droppedShutdown.increment(batch.size());
+                return;
             }
+            int i = 0;
+            for (final AuditEvent event : batch) {
+                if (closed) {
+                    // Re-checked PER EVENT, not once per call: a large or stalled batch could otherwise
+                    // keep offering long after close() — past the drainer's final drain and past its join
+                    // timeout — leaving accepted entries neither written nor counted. Stop here and count
+                    // the remainder, so the Q4 invariant holds however slow the producer is.
+                    droppedShutdown.increment(batch.size() - i);
+                    return;
+                }
+                if (!buffer.offer(event)) {
+                    droppedOverflow.increment();
+                }
+                i += 1;
+            }
+        } finally {
+            inFlight.decrementAndGet();
         }
     }
 
@@ -94,14 +131,19 @@ public final class AsyncAuditSink implements AuditSink, AutoCloseable {
     }
 
     /**
-     * Stop the drainer and flush whatever remains so a clean shutdown loses nothing. Graceful: clearing
-     * {@code running} lets the drainer fall out of its poll within {@code maxWaitMs} and drain the buffer
+     * Stop the drainer and flush whatever remains so a clean shutdown loses nothing. Graceful: setting
+     * {@code closed} lets the drainer fall out of its poll within {@code maxWaitMs} and drain the buffer
      * itself — NO interrupt for a healthy drainer (an interrupt mid-write could abort an in-flight batch).
      * Only a drainer still alive after the grace period (stuck in a hung sink write) is interrupted.
+     *
+     * <p>close() deliberately does NOT wait on {@code inFlight} itself: the drainer's exit condition
+     * already covers a writer that raced the close, so there is no spin here. A write that arrives after
+     * {@code closed} is set has nowhere durable to go and is counted as
+     * {@code audit.dropped{reason=shutdown}} — bounded and observable, never silent.
      */
     @Override
     public void close() {
-        running = false;
+        closed = true;
         try {
             drainer.join(Duration.ofSeconds(5));
             if (drainer.isAlive()) {
@@ -115,7 +157,10 @@ public final class AsyncAuditSink implements AuditSink, AutoCloseable {
 
     private void drainLoop() {
         final List<AuditEvent> batch = new ArrayList<>(maxBatch);
-        while (running) {
+        // Keep draining until the sink is closed AND no writer is mid-offer AND the buffer is empty.
+        // Owning the quiescence condition here (rather than having close() spin on `inFlight`) means a
+        // write that raced close is still collected: the loop simply does not exit while it is in flight.
+        while (!closed || inFlight.get() > 0 || !buffer.isEmpty()) {
             try {
                 final AuditEvent first = buffer.poll(maxWaitMs, TimeUnit.MILLISECONDS);
                 if (first == null) {
@@ -136,7 +181,7 @@ public final class AsyncAuditSink implements AuditSink, AutoCloseable {
                 batch.clear();
             }
         }
-        // Shutdown: drain whatever is still buffered (running went false, or we were interrupted).
+        // Shutdown: drain whatever is still buffered (we were closed, or interrupted mid-poll).
         buffer.drainTo(batch);
         if (!batch.isEmpty()) {
             flush(batch);
