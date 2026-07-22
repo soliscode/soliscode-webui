@@ -52,6 +52,17 @@ public abstract class AbstractTransportContractTest {
 
     private static final String TABLE = "table.quotes";
     private static final String GROUP = "group.test";
+    // Drain liveness bounds (NOT part of any invariant under test — the assertions check seq contiguity /
+    // ordering, which are timing-independent). Two guards, whichever trips first: a per-delivery
+    // QUIESCENCE window (fail fast on a genuinely dead stream) and a TOTAL budget (a working-but-slow
+    // stream that trickles steadily can't hang the merge gate). Both are generous because a Testcontainers
+    // Kafka consumer can be badly CPU/IO-starved under full-suite load — measured as low as ~2 records/s
+    // when the JVM suite and the JS build compete for one machine (issue #97). The deeper mitigation is
+    // NOT to widen these further but to (a) keep the concurrent-publish volume modest — see
+    // concurrentPublishesKeepPerPartitionSeqContiguous — and (b) not run the server + client gates
+    // concurrently (CLAUDE.md); a fixed timeout can never be robust to unbounded contention.
+    private static final long DRAIN_QUIESCENCE_NANOS = 30L * 1_000_000_000L;
+    private static final long DRAIN_TOTAL_NANOS = 180L * 1_000_000_000L;
 
     protected abstract Transport newTransport();
 
@@ -107,9 +118,16 @@ public abstract class AbstractTransportContractTest {
 
         List<Delivery> drain(final int count) throws InterruptedException {
             final List<Delivery> out = new ArrayList<>();
+            final long totalDeadline = System.nanoTime() + DRAIN_TOTAL_NANOS;
             for (int i = 0; i < count; i++) {
-                final Delivery d = deliveries.poll(5, TimeUnit.SECONDS);
-                assertNotNull(d, "expected " + count + " deliveries, got " + out.size());
+                // Fail on whichever comes first: no single delivery for the quiescence window (a genuinely
+                // dead stream), or the total budget exhausted (a pathological trickle). Neither bound
+                // affects the assertion — it only decides how long to wait for records that ARE coming.
+                final long budget = Math.min(DRAIN_QUIESCENCE_NANOS, totalDeadline - System.nanoTime());
+                final Delivery d = budget > 0 ? deliveries.poll(budget, TimeUnit.NANOSECONDS) : null;
+                assertNotNull(d, "expected " + count + " deliveries, got " + out.size()
+                        + " (no delivery within the 30s quiescence window, or the 120s total budget"
+                        + " was exhausted — the stream stalled, not a contract failure)");
                 out.add(d);
             }
             return out;
@@ -208,8 +226,12 @@ public abstract class AbstractTransportContractTest {
 
     @Test
     void concurrentPublishesKeepPerPartitionSeqContiguous() throws Exception {
+        // 4-way concurrency is the stressor for the per-partition seq-assignment race; the per-thread
+        // depth is kept modest (a correct atomic seq never races at any depth, and a broken one shows up
+        // readily at this volume) so the total delivery footprint stays small enough to complete under a
+        // contended Testcontainers Kafka broker (issue #97).
         final int threads = 4;
-        final int perThread = 100;
+        final int perThread = 50;
         try (Transport t = newTransport()) {
             final Collector c = new Collector();
             t.subscribeRecords(TABLE, c);

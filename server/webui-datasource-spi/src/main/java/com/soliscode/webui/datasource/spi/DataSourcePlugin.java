@@ -23,7 +23,16 @@ public interface DataSourcePlugin {
     /** Begins serving; after this the host may invoke declared capabilities. */
     void start();
 
-    /** Stops serving and releases resources. Idempotent; the host enforces a deadline. */
+    /**
+     * Stops serving and releases resources. Idempotent; the host enforces a deadline.
+     *
+     * <p>stop() cancels future work and must cease delivery <em>promptly</em>, but need not be
+     * synchronous with respect to an <em>already in-flight</em> callback: a scheduled run that has begun
+     * may complete after stop() returns (see {@link ScheduledHandle#cancel()}). This is deliberate — the
+     * host runs stop() fire-and-forget so a wedged plugin can't stall supervision, and uses listener
+     * fencing as the strict cutoff. A caller that needs "no callback after this point" must fence the
+     * listener, not rely on stop() alone.
+     */
     void stop();
 
     /** Cheap, non-blocking health for host polling; safe to call concurrently with anything. */
