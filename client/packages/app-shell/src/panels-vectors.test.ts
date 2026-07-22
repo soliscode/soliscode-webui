@@ -1,0 +1,85 @@
+/**
+ * The TS half of the panel / layout / view-id cross-language contract (#72, #73): every case in
+ * `metadata/vectors/panels/` is fed to {@link interpret}, and the FIRST panel's interpreted layout is
+ * walked to assert the shared `client` expectation — the fail-safe result the interpreter produces where
+ * the server now REJECTS. The Java `PanelsVectorTest` runs the SAME cases against their `server`
+ * expectation; neither side may drift from the corpus.
+ *
+ * This pins the divergences: a non-string view id the client silently defaults into a COLLIDING
+ * positional id, a bad split direction it coerces to `column`, and a bad `size` it passes through (0) or
+ * coerces (a string → 1). The server rejects each at publish; the client's coercion stays as defense.
+ */
+import { readFileSync, readdirSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+import { describe, expect, it } from 'vitest';
+
+import { interpret, type LayoutNode } from './interpreter.js';
+
+const VECTOR_DIR = join(
+  dirname(fileURLToPath(import.meta.url)),
+  '../../../../metadata/vectors/panels'
+);
+
+interface PanelCase {
+  name: string;
+  metadata: Record<string, unknown>;
+  client: {
+    /** Leaf view ids in depth-first order (shows a defaulted-id collision as a repeated id). */
+    viewIds?: string[];
+    /** Split directions in depth-first order (a coerced typo shows as `column`). */
+    directions?: string[];
+    /** Child sizes in depth-first, child order (a passed-through 0 or a coerced string → 1). */
+    sizes?: number[];
+  };
+}
+
+interface VectorFile {
+  cases: PanelCase[];
+}
+
+interface Walked {
+  viewIds: string[];
+  directions: string[];
+  sizes: number[];
+}
+
+function walk(node: LayoutNode, out: Walked): void {
+  if (node.kind === 'view') {
+    out.viewIds.push(node.view.id);
+    return;
+  }
+  out.directions.push(node.direction);
+  for (const child of node.children) {
+    out.sizes.push(child.size);
+    walk(child.node, out);
+  }
+}
+
+for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
+  const doc = JSON.parse(readFileSync(join(VECTOR_DIR, file), 'utf8')) as VectorFile;
+
+  describe(`panels vectors: ${file}`, () => {
+    for (const c of doc.cases) {
+      it(c.name, () => {
+        const model = interpret(JSON.stringify(c.metadata));
+        const panel = [...model.panels.values()][0];
+        expect(panel, 'the case must declare at least one panel').toBeDefined();
+        const out: Walked = { viewIds: [], directions: [], sizes: [] };
+        if (panel !== undefined) {
+          walk(panel.layout, out);
+        }
+        if (c.client.viewIds !== undefined) {
+          expect(out.viewIds, 'viewIds').toEqual(c.client.viewIds);
+        }
+        if (c.client.directions !== undefined) {
+          expect(out.directions, 'directions').toEqual(c.client.directions);
+        }
+        if (c.client.sizes !== undefined) {
+          expect(out.sizes, 'sizes').toEqual(c.client.sizes);
+        }
+      });
+    }
+  });
+}

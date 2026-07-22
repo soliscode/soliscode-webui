@@ -55,6 +55,14 @@ public final class MetadataValidator {
     // container in a `chrome` block is ignored (forward-compatible), like other additive metadata.
     private static final Set<String> CHROME_CONTAINERS =
             Set.of("topbar", "menubar", "panel-header", "view-toolbar", "row");
+    // Per-panel layout-tree pathology bounds (#73): well above any real UI (a panel nests a handful of
+    // splits over a handful of views) and far below the depth/breadth that would stack-overflow or wedge
+    // either the validator or the client interpreter/mount. A layout past either bound is rejected at
+    // publish so a deeply-nested / massively-fanned tree can't reach the recursive client paths.
+    private static final int MAX_LAYOUT_DEPTH = 32;
+    private static final int MAX_LAYOUT_NODES = 256;
+    // A split node's flex direction; anything else is a typo the client would silently coerce to 'column'.
+    private static final Set<String> LAYOUT_DIRECTIONS = Set.of("row", "column");
     // `key` is reserved for the row's primary key in action expression contexts (ADR-0019): `row.key` /
     // `selection.rows[i].key` always resolve to the RecordKey (the primary key rendered as a string), so a
     // row field literally named `key` is shadowed. No table (source column or virtual-table output) may
@@ -298,10 +306,11 @@ public final class MetadataValidator {
                 // so per-view workspace state keyed `<panelId>/<viewId>` never collides (doc 07).
                 final Set<String> viewIds = new HashSet<>();
                 final int[] nextLeaf = {0};
+                final int[] nodeCount = {0}; // total layout nodes visited in this panel (depth + fanout cap)
                 if (node.has("layout") && node.has("view")) {
                     err(base, "a panel declares exactly one of 'view' or 'layout', not both");
                 } else if (node.has("layout")) {
-                    validateLayout(node.path("layout"), base + "/layout", viewIds, nextLeaf);
+                    validateLayout(node.path("layout"), base + "/layout", viewIds, nextLeaf, nodeCount, 1);
                 } else if (node.has("view")) {
                     validateView(node.path("view"), base + "/view", viewIds, nextLeaf);
                 } else {
@@ -312,28 +321,78 @@ public final class MetadataValidator {
             });
         }
 
-        /** A layout node is a split (has a `children` array) or a leaf (has a `view`). Recurses. */
-        private void validateLayout(final JsonNode node, final String base, final Set<String> viewIds,
-                final int[] nextLeaf) {
+        /**
+         * A layout node is a split (a `children` array) or a leaf (a `view`). Recurses, bounded by
+         * {@link #MAX_LAYOUT_DEPTH} / {@link #MAX_LAYOUT_NODES} (#73). Returns {@code false} once either
+         * bound is blown: the caller must then STOP — this short-circuits the whole traversal (one error,
+         * bounded work) so a massively-fanned or deeply-nested tree can't force the validator to walk it
+         * all, and can never reach the client's unbounded interpret/mount recursion.
+         */
+        private boolean validateLayout(final JsonNode node, final String base, final Set<String> viewIds,
+                final int[] nextLeaf, final int[] nodeCount, final int depth) {
+            if (++nodeCount[0] > MAX_LAYOUT_NODES) {
+                err(base, "layout has too many nodes (limit " + MAX_LAYOUT_NODES + ")");
+                return false;
+            }
+            if (depth > MAX_LAYOUT_DEPTH) {
+                err(base, "layout is nested too deeply (limit " + MAX_LAYOUT_DEPTH + ")");
+                return false;
+            }
             if (node.path("children").isArray()) {
+                validateDirection(node, base);
                 final JsonNode children = node.path("children");
                 if (children.isEmpty()) {
                     err(base + "/children", "a split requires at least one child");
                 }
                 for (int j = 0; j < children.size(); j++) {
-                    validateLayout(children.get(j), base + "/children/" + j, viewIds, nextLeaf);
+                    final JsonNode child = children.get(j);
+                    validateSize(child, base + "/children/" + j);
+                    if (!validateLayout(child, base + "/children/" + j, viewIds, nextLeaf, nodeCount,
+                            depth + 1)) {
+                        return false; // budget blown downstream — abort the whole traversal
+                    }
                 }
             } else if (node.has("view")) {
                 validateView(node.path("view"), base + "/view", viewIds, nextLeaf);
             } else {
                 err(base, "a layout node requires 'children' (a split) or a 'view' (a leaf)");
             }
+            return true;
+        }
+
+        /** A split's `direction`, when present with a non-null value, must be exactly `row` or `column`
+         *  (else the client would silently coerce a typo to `column`). Absent OR null is fine — both mean
+         *  "default", which the client renders as `column`; only a meaningful-but-wrong value is rejected,
+         *  matching how {@link #optionalViewId} treats a null id as omitted. */
+        private void validateDirection(final JsonNode split, final String base) {
+            final JsonNode direction = split.path("direction");
+            if (direction.isMissingNode() || direction.isNull()) {
+                return;
+            }
+            if (!LAYOUT_DIRECTIONS.contains(direction.asText(""))) {
+                err(base + "/direction", "split direction must be 'row' or 'column'");
+            }
+        }
+
+        /** A child's `size` (its flex weight), when present with a non-null value, must be a positive
+         *  finite number — the client emits it straight into CSS flex, and defaults a non-number to 1, so
+         *  0/negative/string slips through as a collapsed or broken pane. Absent OR null is fine — both
+         *  mean "default" (the client uses 1). Validated only at child positions, since the renderer reads
+         *  `size` only there. */
+        private void validateSize(final JsonNode child, final String base) {
+            final JsonNode size = child.path("size");
+            if (size.isMissingNode() || size.isNull()) {
+                return;
+            }
+            if (!size.isNumber() || !Double.isFinite(size.asDouble()) || size.asDouble() <= 0) {
+                err(base + "/size", "child size must be a positive number");
+            }
         }
 
         /** A view (a content widget): a known type, a valid table (table views) + command (form views). */
         private void validateView(final JsonNode view, final String base, final Set<String> viewIds,
                 final int[] nextLeaf) {
-            final String explicitId = view.path("id").asText("");
+            final String explicitId = optionalViewId(view, base);
             final String viewId = explicitId.isEmpty() ? "view" + nextLeaf[0]++ : explicitId;
             if (!viewIds.add(viewId)) {
                 err(base, "duplicate view id within panel: " + viewId);
@@ -343,6 +402,39 @@ public final class MetadataValidator {
             // its own name namespace.
             validateActionList(view.path("actions"), base + "/actions");
             validateActionList(view.path("config").path("rowActions"), base + "/config/rowActions");
+        }
+
+        /**
+         * A view's OPTIONAL id (#72). Returns the explicit id when it is a valid non-empty string, or
+         * {@code ""} to signal "use the positional default" (the empty case the caller keys off).
+         *
+         * <p>Mirrors the client (`str(v['id']) || viewN`), which honours ONLY a non-empty string and
+         * defaults everything else — but where the client silently DEFAULTS a non-string id (so `id: 123`
+         * quietly becomes `view0` and can collide with another view), the server REJECTS it at publish.
+         * Non-string and empty recover to the positional default (the cases the client also defaults, so
+         * the positional numbering stays aligned and the uniqueness pass still catches any collision); an
+         * invalid-but-string id keeps the string as the uniqueness key so a bad id doesn't spawn a noisy
+         * secondary "duplicate view0" error for a value the client would actually use as-is.
+         */
+        private String optionalViewId(final JsonNode view, final String base) {
+            final JsonNode idNode = view.path("id");
+            if (idNode.isMissingNode() || idNode.isNull()) {
+                return ""; // omitted → positional default
+            }
+            if (!idNode.isTextual()) {
+                err(base + "/id", "view id must be a string");
+                return ""; // the client coerces a non-string to '' and defaults it — recover the same way
+            }
+            final String id = idNode.asText();
+            if (id.isEmpty()) {
+                return ""; // explicit "" is treated as omitted, like the client
+            }
+            if (id.length() > MAX_ID_LENGTH) {
+                err(base + "/id", "view id exceeds " + MAX_ID_LENGTH + " characters");
+            } else if (!ID.matcher(id).matches()) {
+                err(base + "/id", "view id is not a valid namespaced identifier: " + id);
+            }
+            return id; // keep the (possibly invalid) string as the uniqueness key — the client uses it as-is
         }
 
         /** The content checks shared by every view, independent of its id within the panel. */
