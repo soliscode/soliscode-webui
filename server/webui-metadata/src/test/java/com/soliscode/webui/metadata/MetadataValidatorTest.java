@@ -1092,19 +1092,41 @@ class MetadataValidatorTest {
     }
 
     @Test
-    void acceptsADensitySkipAColorThemeWithNoOverlayAndIgnoresNonStringTokenValues() {
-        // A density theme isn't color-graph-checked; a color theme may omit `tokens`; a non-string token
-        // value is ignored (the base value stands) — none of these is a token-reference error. This also
-        // exercises the series + ref.ramps overlay paths.
+    void acceptsAValidDensityAColorWithNoOverlayRefSeriesRampsAndNonStringValues() {
+        // A valid density theme; a color theme may omit `tokens`; a non-string token value is dropped (the
+        // base value stands); ref.series + ref.ramps overlay cleanly — none is a token-reference error.
         assertValid("""
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "themes": [
                     { "id": "density.tight", "kind": "density", "tokens": { "--sc-row-height": "20px" } },
                     { "id": "theme.bare", "kind": "color", "mode": "dark" },
                     { "id": "theme.series", "kind": "color", "mode": "light",
-                      "tokens": { "series": ["#111111", "#222222"],
-                                  "ref": { "ramps": { "--sc-ref-brand-500": "#333333" } },
+                      "tokens": { "ref": { "series": ["#111111", "#222222"],
+                                           "ramps": { "--sc-ref-brand-500": "#333333" } },
                                   "semantic": { "--sc-color-primary": 123 } } } ] }
                 """);
+    }
+
+    @Test
+    void rejectsACyclicDensityToken() {
+        // Density tokens are folded into the same flattened merged map, so a self-referential one crashes
+        // the client at recompute just like a color cycle — the publish check must catch density too (#88).
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [ { "id": "density.cyclic", "kind": "density",
+                    "tokens": { "--sc-row-height": "var(--sc-row-height)" } } ] }
+                """, "cycle in theme token references");
+    }
+
+    @Test
+    void rejectsAnAliasedOldKeyThatFormsAThroughBaseCycle() {
+        // The client aliases pre-ADR-0020 keys at load, so `--sc-color-bg` becomes `--sc-color-bg-base` —
+        // which, pointing at the component token that aliases back to bg-base, is a through-base cycle. The
+        // server must alias too or it would MISS this (the raw key `--sc-color-bg` isn't in the base).
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [ { "id": "theme.aliascycle", "kind": "color", "mode": "light",
+                    "tokens": { "semantic": { "--sc-color-bg": "var(--sc-table-header-bg)" } } } ] }
+                """, "cycle in theme token references");
     }
 }

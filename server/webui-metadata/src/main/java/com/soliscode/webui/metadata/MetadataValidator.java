@@ -76,11 +76,30 @@ public final class MetadataValidator {
     // A `var(--sc-…)` reference inside a theme token value — matches the client resolver's regex exactly
     // (resolve.ts: no whitespace inside `var(...)`), so the two languages agree on what is a reference.
     private static final Pattern VAR_REF = Pattern.compile("var\\((--sc-[a-z0-9-]+)\\)");
-    // The built-in raw merged token base per color mode (var() chains preserved), an app theme's overlay is
-    // resolved on top of. A checked-in copy of the TS built-ins (client generates it), kept in sync by the
-    // theme package's token-base-drift.test.ts, so the server validates against the same base the client
-    // resolves against (#88).
-    private static final Map<String, Map<String, String>> TOKEN_BASE = loadTokenBase();
+    // The built-in raw merged token base per color mode (var() chains preserved) that an app theme's overlay
+    // is resolved on top of, plus the pre-ADR-0020 token aliases the client applies at load. A checked-in
+    // copy of the TS built-ins + alias map (client generates it), kept in sync by the theme package's
+    // token-base-drift.test.ts, so the server normalizes + resolves an app theme exactly as the client does
+    // (#88).
+    private static final Map<String, Map<String, String>> TOKEN_BASE;
+    private static final Map<String, String> TOKEN_ALIASES;
+
+    static {
+        try (InputStream in = MetadataValidator.class.getResourceAsStream("/theme/token-base-v1.json")) {
+            if (in == null) {
+                throw new IllegalStateException("missing bundled theme token base: /theme/token-base-v1.json");
+            }
+            final JsonNode doc = MAPPER.readTree(in);
+            final Map<String, Map<String, String>> base = new HashMap<>();
+            for (final String mode : List.of("light", "dark")) {
+                base.put(mode, readStringMap(doc.path(mode)));
+            }
+            TOKEN_BASE = Map.copyOf(base);
+            TOKEN_ALIASES = readStringMap(doc.path("aliases"));
+        } catch (final IOException e) {
+            throw new IllegalStateException("cannot read theme token base", e);
+        }
+    }
 
     public List<MetadataError> validate(final String json) {
         final JsonNode root;
@@ -95,25 +114,13 @@ public final class MetadataValidator {
         return new Context(root).validate();
     }
 
-    /** Load the built-in raw merged token base (classpath resource) into `mode → (token → value)`. */
-    private static Map<String, Map<String, String>> loadTokenBase() {
-        try (InputStream in = MetadataValidator.class.getResourceAsStream("/theme/token-base-v1.json")) {
-            if (in == null) {
-                throw new IllegalStateException("missing bundled theme token base: /theme/token-base-v1.json");
-            }
-            final JsonNode doc = MAPPER.readTree(in);
-            final Map<String, Map<String, String>> base = new HashMap<>();
-            for (final String mode : List.of("light", "dark")) {
-                final Map<String, String> tokens = new HashMap<>();
-                for (final Map.Entry<String, JsonNode> field : doc.path(mode).properties()) {
-                    tokens.put(field.getKey(), field.getValue().asText(""));
-                }
-                base.put(mode, Map.copyOf(tokens));
-            }
-            return Map.copyOf(base);
-        } catch (final IOException e) {
-            throw new IllegalStateException("cannot read theme token base", e);
+    /** Read an object node's string fields into an immutable `key → value` map. */
+    private static Map<String, String> readStringMap(final JsonNode node) {
+        final Map<String, String> map = new HashMap<>();
+        for (final Map.Entry<String, JsonNode> field : node.properties()) {
+            map.put(field.getKey(), field.getValue().asText(""));
         }
+        return Map.copyOf(map);
     }
 
     /** Per-document validation state: collected ids (for reference + uniqueness checks) + errors. */
@@ -914,9 +921,10 @@ public final class MetadataValidator {
          * unresolvable one bricks the app for every user. Reject at publish the two failure modes the
          * client cannot render: a token-reference CYCLE (the client resolver throws — a boot crash) and an
          * UNRESOLVED reference (the client tolerates it as '' at runtime, but doc 07 requires references to
-         * resolve). The theme's overlay is merged onto the built-in base of its mode exactly as the client
-         * resolver does (#88). Tier-name matching, axis-sharing and the WCAG AA contrast lint (doc 07) are a
-         * follow-up — this is the reference-graph check, not the full theme contract.
+         * resolve). The theme is normalized and merged onto the built-in base EXACTLY as the client does
+         * (alias.ts key/ref aliasing, interpreter.ts empty-drop + ref.series, resolve.ts merge order), so
+         * the two languages agree on the actual token graph (#88). Tier-name matching, axis-sharing and the
+         * WCAG AA contrast lint (doc 07) are a follow-up — this is the reference-graph check.
          */
         private void validateThemes() {
             forEach("themes", (index, theme, base) -> {
@@ -924,18 +932,39 @@ public final class MetadataValidator {
                     err(base, "theme must be an object");
                     return;
                 }
-                // Only color themes carry the var()-referenced token graph; a density theme is a flat map.
-                if (!"density".equals(theme.path("kind").asText("color"))) {
-                    validateColorTheme(theme, base);
+                // Density tokens are folded into the same merged map the client flattens (mode-agnostic), so
+                // a cyclic density token (e.g. --sc-row-height: var(--sc-row-height)) is a boot crash too —
+                // check it against a base like any color theme, just with the flat, un-aliased token map.
+                final Map<String, String> merged;
+                if ("density".equals(theme.path("kind").asText("color"))) {
+                    merged = new HashMap<>(TOKEN_BASE.get("light"));
+                    overlayFlat(merged, theme.path("tokens"));
+                } else {
+                    merged = mergedColorTokens(theme);
                 }
+                checkTokenGraph(merged, base);
             });
         }
 
-        private void validateColorTheme(final JsonNode theme, final String base) {
+        /**
+         * The merged token map for a color theme, normalized like the client: base of the theme's mode, then
+         * ref.ramps, then ref.series → `--sc-ref-series-N`, then aliased semantic, then aliased component.
+         * Empty/non-string values are dropped (interpreter.ts strRecord); series comes from `ref.series`
+         * ONLY — the client's interpretThemes ignores a top-level `tokens.series`; and seeds are NOT
+         * expanded to ramps (the runtime merge doesn't — oklch generation is save-time only).
+         */
+        private Map<String, String> mergedColorTokens(final JsonNode theme) {
             final String mode = "dark".equals(theme.path("mode").asText("light")) ? "dark" : "light";
             final Map<String, String> merged = new HashMap<>(TOKEN_BASE.get(mode));
-            overlayThemeTokens(merged, theme.path("tokens"));
+            final JsonNode tokens = theme.path("tokens");
+            overlayFlat(merged, tokens.path("ref").path("ramps"));
+            overlaySeries(merged, tokens.path("ref").path("series"));
+            overlayAliased(merged, tokens.path("semantic"));
+            overlayAliased(merged, tokens.path("component"));
+            return merged;
+        }
 
+        private void checkTokenGraph(final Map<String, String> merged, final String base) {
             // Cycle: a token whose var() chain revisits an in-progress node (mirrors the client throw).
             final Set<String> visiting = new HashSet<>();
             final Set<String> done = new HashSet<>();
@@ -959,28 +988,60 @@ public final class MetadataValidator {
             }
         }
 
-        /**
-         * Overlay a theme's tokens onto the base in the SAME order as the client resolver's applyColorTiers
-         * (resolve.ts): ref.ramps, then series → `--sc-ref-series-N`, then semantic, then component. Seeds
-         * are intentionally NOT expanded to ramps — the client's runtime merge doesn't either (oklch ramp
-         * generation happens only when saving a user draft, never for app themes), so the server agrees.
-         */
-        private void overlayThemeTokens(final Map<String, String> merged, final JsonNode tokens) {
-            if (!tokens.isObject()) {
+        /** Overlay string, non-empty fields verbatim (no aliasing) — for ref.ramps and a density flat map. */
+        private static void overlayFlat(final Map<String, String> merged, final JsonNode obj) {
+            if (!obj.isObject()) {
                 return;
             }
-            putStringFields(merged, tokens.path("ref").path("ramps"));
-            final JsonNode series =
-                    tokens.path("series").isArray() ? tokens.path("series") : tokens.path("ref").path("series");
-            if (series.isArray()) {
-                for (int i = 0; i < series.size(); i++) {
-                    if (series.get(i).isTextual()) {
-                        merged.put("--sc-ref-series-" + (i + 1), series.get(i).asText());
-                    }
+            for (final Map.Entry<String, JsonNode> field : obj.properties()) {
+                final JsonNode value = field.getValue();
+                if (value.isTextual() && !value.asText().isEmpty()) {
+                    merged.put(field.getKey(), value.asText());
                 }
             }
-            putStringFields(merged, tokens.path("semantic"));
-            putStringFields(merged, tokens.path("component"));
+        }
+
+        /** Overlay semantic/component: alias the KEY and any var() refs in the VALUE (alias.ts), drop empties. */
+        private static void overlayAliased(final Map<String, String> merged, final JsonNode obj) {
+            if (!obj.isObject()) {
+                return;
+            }
+            for (final Map.Entry<String, JsonNode> field : obj.properties()) {
+                final JsonNode value = field.getValue();
+                if (value.isTextual() && !value.asText().isEmpty()) {
+                    merged.put(alias(field.getKey()), aliasRefs(value.asText()));
+                }
+            }
+        }
+
+        /** Expand a filtered (non-empty string) ref.series list to `--sc-ref-series-N` (applyColorTiers). */
+        private static void overlaySeries(final Map<String, String> merged, final JsonNode series) {
+            if (!series.isArray()) {
+                return;
+            }
+            int index = 0;
+            for (final JsonNode entry : series) {
+                if (entry.isTextual() && !entry.asText().isEmpty()) {
+                    index++;
+                    merged.put("--sc-ref-series-" + index, entry.asText());
+                }
+            }
+        }
+
+        /** The new anchor name for a (possibly pre-ADR-0020) token key — a no-op for new-vocabulary keys. */
+        private static String alias(final String key) {
+            return TOKEN_ALIASES.getOrDefault(key, key);
+        }
+
+        /** Rewrite any `var(--old)` references in a token value to their aliased anchor (alias.ts aliasValue). */
+        private static String aliasRefs(final String value) {
+            final Matcher matcher = VAR_REF.matcher(value);
+            final StringBuilder out = new StringBuilder();
+            while (matcher.find()) {
+                matcher.appendReplacement(out, Matcher.quoteReplacement("var(" + alias(matcher.group(1)) + ")"));
+            }
+            matcher.appendTail(out);
+            return out.toString();
         }
 
         private boolean hasTokenCycle(final String name, final Map<String, String> tokens,
@@ -1111,18 +1172,6 @@ public final class MetadataValidator {
                 refs.add(matcher.group(1));
             }
             return refs;
-        }
-
-        /** Copy an object node's string-valued fields into `into` (last wins), skipping non-string values. */
-        private static void putStringFields(final Map<String, String> into, final JsonNode obj) {
-            if (!obj.isObject()) {
-                return;
-            }
-            for (final Map.Entry<String, JsonNode> field : obj.properties()) {
-                if (field.getValue().isTextual()) {
-                    into.put(field.getKey(), field.getValue().asText());
-                }
-            }
         }
 
         private void err(final String path, final String message) {

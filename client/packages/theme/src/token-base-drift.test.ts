@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import { describe, expect, it } from 'vitest';
 
+import { TOKEN_ALIASES } from './alias.js';
 import { DENSITY_NORMAL, THEME_DARK, THEME_LIGHT } from './built-in-themes.js';
 import { mergeTokens } from './resolve.js';
 
@@ -19,6 +20,7 @@ const RESOURCE = join(
 
 describe('theme token-base resource drift (#88)', () => {
   const doc = JSON.parse(readFileSync(RESOURCE, 'utf8')) as {
+    aliases: Record<string, string>;
     light: Record<string, string>;
     dark: Record<string, string>;
   };
@@ -29,5 +31,9 @@ describe('theme token-base resource drift (#88)', () => {
 
   it('dark base matches mergeTokens(THEME_DARK, DENSITY_NORMAL) exactly', () => {
     expect(doc.dark).toEqual(mergeTokens(THEME_DARK, DENSITY_NORMAL));
+  });
+
+  it('alias map matches TOKEN_ALIASES exactly (the server aliases app themes the same way)', () => {
+    expect(doc.aliases).toEqual({ ...TOKEN_ALIASES });
   });
 });

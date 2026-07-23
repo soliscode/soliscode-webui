@@ -1,5 +1,16 @@
 {
-  "description": "Built-in raw merged token base (var() chains preserved) per color mode = anchors + component aliases + series + normal density. Generated from client/packages/theme built-in-themes.ts via mergeTokens(THEME_<MODE>, DENSITY_NORMAL). Pinned by theme package token-base-drift.test.ts; regenerate if built-ins change. The server MetadataValidator overlays an app theme onto this base to detect token-reference cycles + unresolved refs (#88).",
+  "description": "Built-in raw merged token base (var() chains preserved) per color mode = anchors + component aliases + series + normal density, plus the pre-ADR-0020 token aliases the client applies at load (aliasColorTheme). Generated from client/packages/theme built-in-themes.ts + alias.ts via mergeTokens(THEME_<MODE>, DENSITY_NORMAL). Pinned by the theme package token-base-drift.test.ts; regenerate if the built-ins or aliases change. The server MetadataValidator overlays an app theme (normalized the same way the client does: aliased keys/refs, empties dropped, series from ref.series) onto this base to detect token-reference cycles + unresolved refs (#88).",
+  "aliases": {
+    "--sc-color-bg": "--sc-color-bg-base",
+    "--sc-color-negative": "--sc-color-error",
+    "--sc-color-positive": "--sc-color-success",
+    "--sc-color-surface": "--sc-color-bg-surface",
+    "--sc-color-text-muted": "--sc-color-text-secondary",
+    "--sc-sev-error": "--sc-color-error",
+    "--sc-sev-info": "--sc-color-info",
+    "--sc-sev-success": "--sc-color-success",
+    "--sc-sev-warning": "--sc-color-warning"
+  },
   "light": {
     "--sc-chart-axis-label": "var(--sc-color-text-secondary)",
     "--sc-chart-axis-line": "var(--sc-color-border)",

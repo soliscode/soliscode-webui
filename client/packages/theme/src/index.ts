@@ -21,6 +21,9 @@ export {
   DEFAULT_DENSITY,
 } from './built-in-themes.js';
 export { mergeTokens, flattenTokens, resolveTokens } from './resolve.js';
+// TOKEN_ALIASES is exported so the token-base resource generator (see token-base-v1.json `description`)
+// can emit the alias map the server MetadataValidator uses; the drift test keeps the two in sync (#88).
+export { TOKEN_ALIASES } from './alias.js';
 export {
   generateRamp,
   hexToOklch,

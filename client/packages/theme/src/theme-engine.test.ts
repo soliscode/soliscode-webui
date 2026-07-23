@@ -104,6 +104,32 @@ describe('ThemeEngine', () => {
     expect(engine.tokens()['--sc-color-bg-base']).toBe('#f5f5f5');
   });
 
+  it('skips a cyclic DENSITY theme too (its tokens are in the flattened merged map) (#88)', () => {
+    const engine = new ThemeEngine();
+    // A self-referential density token is folded into the merged map and would throw at recompute just
+    // like a color cycle — the guard must cover density themes, not only color ones.
+    const skipped = engine.registerThemes([
+      {
+        id: 'density.cyclic',
+        kind: 'density',
+        provenance: 'app',
+        tokens: { '--sc-row-height': 'var(--sc-row-height)' },
+      },
+      {
+        id: 'density.ok',
+        kind: 'density',
+        provenance: 'app',
+        tokens: { '--sc-row-height': '30px' },
+      },
+    ]);
+    expect(skipped.map((s) => s.id)).toEqual(['density.cyclic']);
+    expect(engine.list('density').some((t) => t.id === 'density.cyclic')).toBe(false);
+    expect(engine.list('density').some((t) => t.id === 'density.ok')).toBe(true);
+    expect(() => {
+      engine.setDensity('density.cyclic');
+    }).not.toThrow();
+  });
+
   it('falls back to a built-in default when the selected theme is unknown (keeps the preference)', () => {
     const engine = new ThemeEngine();
     engine.setColorTheme('theme.does-not-exist');

@@ -98,6 +98,20 @@ function colorThemeError(theme: ColorThemeDefinition): string | undefined {
   }
 }
 
+/**
+ * The reason a density theme cannot be safely registered, or `undefined` if it resolves. Density tokens
+ * are part of the flattened merged map (mergeTokens folds them in), so a cyclic density token throws just
+ * like a color one — trial-flatten it against the built-in light base to catch that before committing.
+ */
+function densityThemeError(theme: DensityThemeDefinition): string | undefined {
+  try {
+    flattenTokens(mergeTokens(THEME_LIGHT, theme));
+    return undefined;
+  } catch (e) {
+    return e instanceof Error ? e.message : 'unresolvable theme';
+  }
+}
+
 /** The outcome of validating a draft at save time (theme-engine.md): hard errors block; warnings don't. */
 export interface ThemeValidation {
   ok: boolean;
@@ -152,11 +166,13 @@ export class ThemeEngine {
    *
    * **Fail-closed (#88):** an app theme carrying a token-reference cycle would throw when its merged map
    * is flattened — at construction if it's the active theme, or on a later switch to it — taking down the
-   * whole shell. Registration is therefore **transactional**: each color theme's merged map is trial-
-   * flattened BEFORE it is committed to the map, and a cyclic one is skipped (never registered, so it also
-   * can't be selected later) rather than registered-then-crashed. The skipped themes are returned so the
-   * caller can surface a diagnostic. This is defence-in-depth behind the server publish-time check
-   * (MetadataValidator) — a bad theme should never publish, but a slip must not brick the client.
+   * whole shell. Registration is therefore **transactional**: each theme's merged map is trial-flattened
+   * BEFORE it is committed to the map, and a cyclic one is skipped (never registered, so it also can't be
+   * selected later) rather than registered-then-crashed. Density themes get the same guard — their tokens
+   * are part of the flattened merged map too, so a cyclic `--sc-row-height: var(--sc-row-height)` would
+   * crash recompute just as a color cycle would. The skipped themes are returned so the caller can surface
+   * a diagnostic. This is defence-in-depth behind the server publish-time check (MetadataValidator) — a
+   * bad theme should never publish, but a slip must not brick the client.
    */
   registerThemes(themes: readonly ThemeDefinition[]): SkippedTheme[] {
     const skipped: SkippedTheme[] = [];
@@ -172,6 +188,11 @@ export class ThemeEngine {
         }
         this.colorThemes.set(theme.id, aliased);
       } else {
+        const reason = densityThemeError(theme);
+        if (reason !== undefined) {
+          skipped.push({ id: theme.id, reason });
+          continue;
+        }
         this.densityThemes.set(theme.id, theme);
       }
     }
