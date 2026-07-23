@@ -448,4 +448,87 @@ describe('mountTableView panel linking (ADR-0016)', () => {
     expect(h.updateFilterCalls.at(-1)).toContain('LINKVAL');
     dispose();
   });
+
+  it('replays a retained link overlay AFTER restoring the persisted user filter, not before (#77)', () => {
+    const setViewState = vi.fn();
+    const link = createPanelLinkOverlay();
+    // A link context is already retained on the channel BEFORE this panel mounts (the cross-window race:
+    // another window emitted while this one was loading). The overlay replays it on registration.
+    link.applyFilter([{ column: 'symbol', op: 'eq', values: ['LINKVAL'] }]);
+    const host: PanelHost = {
+      // The user's OWN filter, persisted from a prior session — it must survive the mount.
+      initialViewState: {
+        filter: { clauses: [{ column: 'symbol', op: 'eq', values: ['SAVED'] }] },
+      },
+      setViewState,
+      selection: createPanelSelection(),
+      link,
+    };
+    const h = makeHarness();
+    const { dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler(),
+      host
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+
+    // The retained overlay replays on registration — but the listener registers AFTER the persisted-filter
+    // restore, so the replay runs against the restored user filter, not an empty one. If it ran first
+    // (the #77 bug) the restore's rebuild would have already persisted an empty filter and lost SAVED.
+    const persisted = JSON.stringify(setViewState.mock.calls.at(-1)?.[0] ?? {});
+    expect(persisted).toContain('SAVED'); // the user's saved filter survived the retained replay
+    expect(persisted).not.toContain('LINKVAL'); // …and the link overlay never entered user state
+    // The wire carries the saved user filter ANDed with the retained link overlay.
+    expect(h.updateFilterCalls.at(-1)).toContain('SAVED');
+    expect(h.updateFilterCalls.at(-1)).toContain('LINKVAL');
+    dispose();
+  });
+
+  it('reverts to the correct user floor when a link change lands between a user edit and its reject (#74)', () => {
+    const setViewState = vi.fn();
+    const link = createPanelLinkOverlay();
+    const host: PanelHost = {
+      initialViewState: undefined,
+      setViewState,
+      selection: createPanelSelection(),
+      link,
+    };
+    const h = makeHarness();
+    const { dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler(),
+      host
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+
+    const typeFilter = (value: string): void => {
+      const el = container.querySelector<HTMLInputElement>('.sc-filter-row [data-col="symbol"]');
+      if (el) {
+        el.value = value;
+        el.dispatchEvent(new Event('input'));
+      }
+      vi.advanceTimersByTime(300);
+    };
+
+    link.applyFilter([{ column: 'symbol', op: 'eq', values: ['L1VAL'] }]); // link L1 active
+    typeFilter('AAP'); // user filter A committed (the last GOOD user state → the rollback floor)
+    typeFilter('MSF'); // user edits to B (pending); the floor snapshot must remain A
+    link.applyFilter([{ column: 'symbol', op: 'eq', values: ['L2VAL'] }]); // link swaps to L2 — NOT a user edit
+    h.emitReject({ code: 4, message: 'invalid filter', terminal: false }); // B+L2 rejected
+
+    // The link-only change must not have advanced the user rollback floor: the revert lands on A (AAP),
+    // recomputed against the CURRENT link L2 — not dropped to empty (which is what happened when a link
+    // change corrupted the floor so the resend equalled the rejected filter and tripped the loop-guard).
+    const persisted = JSON.stringify(setViewState.mock.calls.at(-1)?.[0] ?? {});
+    expect(persisted).toContain('AAP'); // reverted to the correct user floor…
+    expect(persisted).not.toContain('MSF'); // …not the rejected edit…
+    expect(persisted).not.toContain('L2VAL'); // …and never the link overlay
+    expect(h.updateFilterCalls.at(-1)).toContain('AAP'); // wire resends the reverted user floor…
+    expect(h.updateFilterCalls.at(-1)).toContain('L2VAL'); // …ANDed with the current link overlay
+    dispose();
+  });
 });

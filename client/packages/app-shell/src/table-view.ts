@@ -485,10 +485,17 @@ export function mountTableView(
 
     // Persist the user's OWN filter/search (never the combined), send the effective combined, and record
     // both the combined (for the reject comparison) and the user state (for a clean rollback).
-    const rebuildAndApply = (): void => {
+    //
+    // `fromUserEdit` advances the rollback floor (`pendingRevert*`) ONLY for an actual user edit. A
+    // link-only overlay change (host-driven, the user state unchanged) must NOT touch the floor: otherwise
+    // a reject after an intervening link change would revert to the wrong user filter, or trip the
+    // loop-guard and drop both the user state and the link (#74 High).
+    const rebuildAndApply = (fromUserEdit: boolean): void => {
       const combined = buildCombined(columnFilter, searchQuery, linkFilter);
-      pendingRevertUser = committedUserFilter;
-      pendingRevertSearch = committedSearch;
+      if (fromUserEdit) {
+        pendingRevertUser = committedUserFilter;
+        pendingRevertSearch = committedSearch;
+      }
       committedFilter = combined;
       committedUserFilter = { clauses: [...columnFilter.clauses] }; // clone — not an alias of columnFilter
       committedSearch = searchQuery;
@@ -503,18 +510,12 @@ export function mountTableView(
     };
     const onColumnFilter = (filter: GridFilter): void => {
       columnFilter = filter;
-      rebuildAndApply();
+      rebuildAndApply(true);
     };
     const onSearch = (query: string): void => {
       searchQuery = query;
-      rebuildAndApply();
+      rebuildAndApply(true);
     };
-    // Panel linking (ADR-0016): apply a link filter overlay (AND with the user filter) or clear it on
-    // unlink. Re-applies through the same path as a user filter edit, so it composes + reverts cleanly.
-    offLinkFilter = host?.link.onApplyFilter((clauses) => {
-      linkFilter = clauses ?? [];
-      rebuildAndApply();
-    });
     // Persist viewState, re-resolve, and rebuild the grid — the shared tail of every column-layout op.
     const applyLayoutChange = (): void => {
       host?.setViewState(viewState);
@@ -630,9 +631,18 @@ export function mountTableView(
       grid.setFilter(columnFilter);
       grid.setSearch(searchQuery);
       if (columnFilter.clauses.length > 0 || searchQuery !== '') {
-        rebuildAndApply();
+        rebuildAndApply(true);
       }
     }
+    // Panel linking (ADR-0016): apply a link filter overlay (AND with the user filter) or clear it on
+    // unlink. Registered AFTER the persisted filter/search restore above (#77 High): the overlay retains
+    // and REPLAYS its latest value on registration, so registering earlier would fire rebuildAndApply with
+    // an empty (not-yet-restored) user filter and clobber the persisted one. A link change is NOT a user
+    // edit, so it doesn't advance the rollback floor.
+    offLinkFilter = host?.link.onApplyFilter((clauses) => {
+      linkFilter = clauses ?? [];
+      rebuildAndApply(false);
+    });
   });
   const offReject = channel.onReject((rejection) => {
     // A non-terminal reject is a rejected SUBSCRIBE_UPDATE (the live stream stays) — in practice an
