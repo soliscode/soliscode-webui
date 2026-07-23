@@ -20,7 +20,7 @@ const FIXTURE = join(
 
 interface ThemeCase {
   name: string;
-  theme: { id: string; [k: string]: unknown };
+  theme: { id: string; kind?: string; [k: string]: unknown };
   client: { throws?: boolean; resolvesEmpty?: string[] };
 }
 
@@ -53,10 +53,15 @@ describe('theme validation cross-language vectors — real client pipeline (#88)
       expect(skipped).toBe(false); // valid OR unresolved-but-tolerated → registered
       const resolvesEmpty = testCase.client.resolvesEmpty ?? [];
       if (resolvesEmpty.length > 0) {
-        engine.setColorTheme(id); // a dangling ref flattens to '' — tolerated at runtime, not skipped
+        // Select the theme on its own axis so its (tolerated) dangling ref is in the active flattened map.
+        if (testCase.theme.kind === 'density') {
+          engine.setDensity(id);
+        } else {
+          engine.setColorTheme(id);
+        }
         const tokens = engine.tokens() as Record<string, string>;
         for (const token of resolvesEmpty) {
-          expect(tokens[token]).toBe('');
+          expect(tokens[token]).toBe(''); // a dangling ref flattens to '' — tolerated, not skipped
         }
       }
     });

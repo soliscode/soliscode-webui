@@ -274,8 +274,19 @@ export class ThemeEngine {
       this.densityThemes.get(this.densityId) ??
       this.densityThemes.get(DEFAULT_DENSITY) ??
       DENSITY_NORMAL;
-    this.merged = mergeTokens(color, density);
-    this.concrete = flattenTokens(this.merged);
+    const candidate = mergeTokens(color, density);
+    try {
+      this.concrete = flattenTokens(candidate);
+      this.merged = candidate;
+    } catch {
+      // The ACTIVE (color, density) PAIR cycles. The per-theme registration guard trial-flattens each
+      // theme against the DEFAULT partner, so it can't see a CROSS-AXIS cycle — a color token and a density
+      // token that reference each other only cycle once that specific pair is selected. Fall back to the
+      // built-in base so the shell renders (degraded) instead of throwing at boot/switch; the server
+      // rejects such pairs at publish (#88). Both maps come from a known cycle-free pair, so this can't throw.
+      this.merged = mergeTokens(THEME_LIGHT, DENSITY_NORMAL);
+      this.concrete = flattenTokens(this.merged);
+    }
   }
 
   // NOTE: writes the current keys but does not remove keys absent from the new theme. Harmless while

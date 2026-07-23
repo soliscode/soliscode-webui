@@ -1119,6 +1119,34 @@ class MetadataValidatorTest {
     }
 
     @Test
+    void rejectsACrossAxisColorDensityCycle() {
+        // A color token and a density token that reference each other each RESOLVE against the default
+        // partner (isolated-clean), but the pair cycles once selected together — the runtime flattens both
+        // axes as one map. The cross-axis pass must reject it even though neither theme cycles alone (#88).
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [
+                    { "id": "theme.cross", "kind": "color", "mode": "light",
+                      "tokens": { "semantic": { "--sc-color-bg-base": "var(--sc-row-height)" } } },
+                    { "id": "density.cross", "kind": "density",
+                      "tokens": { "--sc-row-height": "var(--sc-color-bg-base)" } } ] }
+                """, "across the color+density pair");
+    }
+
+    @Test
+    void acceptsAOneWayCrossAxisReferenceThatDoesNotCloseALoop() {
+        // A one-directional cross-axis ref is nonsensical but NOT a cycle — the pair check must not
+        // over-report (a cycle needs the density to reference back).
+        assertValid("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [
+                    { "id": "theme.oneway", "kind": "color", "mode": "light",
+                      "tokens": { "semantic": { "--sc-color-primary": "var(--sc-row-height)" } } },
+                    { "id": "density.plain", "kind": "density", "tokens": { "--sc-row-height": "20px" } } ] }
+                """);
+    }
+
+    @Test
     void rejectsAnAliasedOldKeyThatFormsAThroughBaseCycle() {
         // The client aliases pre-ADR-0020 keys at load, so `--sc-color-bg` becomes `--sc-color-bg-base` —
         // which, pointing at the component token that aliases back to bg-base, is a through-base cycle. The

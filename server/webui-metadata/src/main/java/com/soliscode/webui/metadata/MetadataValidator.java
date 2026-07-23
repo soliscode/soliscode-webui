@@ -927,6 +927,10 @@ public final class MetadataValidator {
          * WCAG AA contrast lint (doc 07) are a follow-up — this is the reference-graph check.
          */
         private void validateThemes() {
+            // Collect the app themes that pass their ISOLATED check so the cross-axis pass below can pair
+            // them (a theme that's already cyclic on its own is reported once here, not again per pair).
+            final List<JsonNode> cleanColors = new ArrayList<>();
+            final List<JsonNode> cleanDensities = new ArrayList<>();
             forEach("themes", (index, theme, base) -> {
                 if (!theme.isObject()) {
                     err(base, "theme must be an object");
@@ -935,15 +939,39 @@ public final class MetadataValidator {
                 // Density tokens are folded into the same merged map the client flattens (mode-agnostic), so
                 // a cyclic density token (e.g. --sc-row-height: var(--sc-row-height)) is a boot crash too —
                 // check it against a base like any color theme, just with the flat, un-aliased token map.
+                final boolean density = "density".equals(theme.path("kind").asText("color"));
                 final Map<String, String> merged;
-                if ("density".equals(theme.path("kind").asText("color"))) {
+                if (density) {
                     merged = new HashMap<>(TOKEN_BASE.get("light"));
                     overlayFlat(merged, theme.path("tokens"));
                 } else {
                     merged = mergedColorTokens(theme);
                 }
-                checkTokenGraph(merged, base);
+                if (checkTokenGraph(merged, base)) {
+                    (density ? cleanDensities : cleanColors).add(theme);
+                }
             });
+            validateCrossAxisPairs(cleanColors, cleanDensities);
+        }
+
+        /**
+         * A color token and a density token that reference each other pass their ISOLATED checks (each
+         * resolves against the default partner) but cycle once that pair is the active selection — the
+         * runtime flattens the two axes together. Built-ins carry no cross-axis edges, so only an
+         * app-color × app-density pair can close such a loop; flatten each pair and reject a cycle (#88).
+         */
+        private void validateCrossAxisPairs(final List<JsonNode> colors, final List<JsonNode> densities) {
+            for (final JsonNode color : colors) {
+                final Map<String, String> colorMerged = mergedColorTokens(color);
+                for (final JsonNode density : densities) {
+                    final Map<String, String> merged = new HashMap<>(colorMerged);
+                    overlayFlat(merged, density.path("tokens"));
+                    if (hasAnyCycle(merged)) {
+                        err("/themes", "cycle in theme token references across the color+density pair '"
+                                + color.path("id").asText("") + "' + '" + density.path("id").asText("") + "'");
+                    }
+                }
+            }
         }
 
         /**
@@ -964,17 +992,19 @@ public final class MetadataValidator {
             return merged;
         }
 
-        private void checkTokenGraph(final Map<String, String> merged, final String base) {
+        /** Report a token-reference cycle + any unresolved refs; return true if there was NO cycle. */
+        private boolean checkTokenGraph(final Map<String, String> merged, final String base) {
             // Cycle: a token whose var() chain revisits an in-progress node (mirrors the client throw).
             final Set<String> visiting = new HashSet<>();
             final Set<String> done = new HashSet<>();
             for (final String name : merged.keySet()) {
                 if (hasTokenCycle(name, merged, visiting, done)) {
                     err(base, "cycle in theme token references involving: " + name);
-                    return; // one cycle report is enough; a broken graph would spam spurious unresolved refs
+                    return false; // one cycle report is enough; a broken graph would spam unresolved refs
                 }
             }
             // Unresolved: a var(--sc-x) whose target isn't in the merged map (the client renders it as '').
+            // A dangling ref is a leaf, never part of a cycle, so the theme is still safe to cross-pair.
             final Set<String> missing = new TreeSet<>();
             for (final String value : merged.values()) {
                 for (final String ref : tokenRefs(value)) {
@@ -986,6 +1016,19 @@ public final class MetadataValidator {
             for (final String ref : missing) {
                 err(base, "theme references unknown token: " + ref);
             }
+            return true;
+        }
+
+        /** Whether any token in the merged map is on a var()-reference cycle (used for cross-axis pairs). */
+        private static boolean hasAnyCycle(final Map<String, String> merged) {
+            final Set<String> visiting = new HashSet<>();
+            final Set<String> done = new HashSet<>();
+            for (final String name : merged.keySet()) {
+                if (hasTokenCycle(name, merged, visiting, done)) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /** Overlay string, non-empty fields verbatim (no aliasing) — for ref.ramps and a density flat map. */
@@ -1044,7 +1087,7 @@ public final class MetadataValidator {
             return out.toString();
         }
 
-        private boolean hasTokenCycle(final String name, final Map<String, String> tokens,
+        private static boolean hasTokenCycle(final String name, final Map<String, String> tokens,
                 final Set<String> visiting, final Set<String> done) {
             if (done.contains(name)) {
                 return false;
