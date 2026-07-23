@@ -524,22 +524,49 @@ public final class MetadataValidator {
                 // emit maps context-path ← column (value is the column); consume maps column ←
                 // context-path (key is the column).
                 for (final Map.Entry<String, JsonNode> entry : fields.properties()) {
+                    final String key = entry.getKey();
+                    // Reject an unusable KEY (#76), the sibling of the empty-VALUE check below. For EMIT the
+                    // key is a context PATH fed to setPath, which no-ops it when no dotted segment is
+                    // non-empty ("", ".", ".."), silently dropping the field from the broadcast context. For
+                    // CONSUME the key is a COLUMN; an empty one is only caught below for a STATIC table (as
+                    // "column not found") and slips through for a virtual one, where it would become an
+                    // empty filter/column target rather than being dropped — reject it either way.
+                    if (isEmit ? isEmptyContextPath(key) : key.isEmpty()) {
+                        err(rbase + "/fields", isEmit
+                                ? "an emit context-path key must have a non-empty segment"
+                                : "a consume column key must be a non-empty string");
+                        continue;
+                    }
                     final String value = entry.getValue().asText("");
                     // Reject an empty mapping value — the client's lenient parse drops such an entry, so
                     // accepting it here would let a server-valid doc be silently altered at runtime.
                     if (value.isEmpty()) {
                         err(rbase + "/fields",
-                                "the mapping for '" + entry.getKey() + "' must be a non-empty string");
+                                "the mapping for '" + key + "' must be a non-empty string");
                         continue;
                     }
                     // null columns ⇒ the table is virtual or unknown (no static schema) — skip existence.
-                    final String column = isEmit ? value : entry.getKey();
+                    final String column = isEmit ? value : key;
                     if (columns != null && !columns.contains(column)) {
                         err(rbase + "/fields",
                                 "column '" + column + "' not found on table '" + table + "'");
                     }
                 }
             }
+        }
+
+        /**
+         * Whether an emit field-map KEY (a context path) would no-op in the client's {@code setPath}, which
+         * splits on {@code '.'} and drops empty segments — so {@code ""}, {@code "."}, {@code ".."} all
+         * resolve to no path. Mirrors {@code path.split('.').filter(p => p !== '')} being empty.
+         */
+        private static boolean isEmptyContextPath(final String key) {
+            for (final String segment : key.split("\\.", -1)) {
+                if (!segment.isEmpty()) {
+                    return false;
+                }
+            }
+            return true;
         }
 
         /**
