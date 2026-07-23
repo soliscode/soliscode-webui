@@ -1602,6 +1602,14 @@ export function AppShell({
               engine={engine}
               onAction={(action, detail) => {
                 connection.recordAction(action, { detail });
+                // saveTheme/deleteTheme switch the active color THROUGH the engine directly (not the
+                // switcher), so they'd bypass the persisted selection. Reconcile theme.color with the
+                // engine's now-active color — a saved/selected user theme (or the post-delete fallback)
+                // must survive a reload like a switcher pick does (#89). The apply-effect above mirrors
+                // it to the fast-path cache.
+                if (action === 'theme.save' || action === 'theme.delete') {
+                  void chromeAccessor.set('theme.color', engine.current().color, 'global');
+                }
               }}
             />
           </Modal>

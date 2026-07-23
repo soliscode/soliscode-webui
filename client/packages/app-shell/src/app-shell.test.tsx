@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type {
   ConnectionClient,
   MetadataUpdateMessage,
@@ -8,7 +8,7 @@ import type {
   SubscriptionChannel,
 } from '@soliscode/connection';
 import type { ToastNotifier, ToastView } from '@soliscode/components';
-import { describe, expect, it, vi } from 'vitest';
+import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppShell } from './app-shell.js';
 import { interpret } from './interpreter.js';
@@ -174,6 +174,15 @@ function makeConnection(
   const saves: SavedWorkspace[] = [];
   const recordedActions: { action: string; panelId?: string; detail?: Record<string, unknown> }[] =
     [];
+  // One in-memory store PER resource kind, SHARED across resources(kind) calls — so a second AppShell
+  // mount (a "reload") sees what a prior one persisted (settings/theme survive a reload, #89).
+  const resourceStores = new Map<
+    string,
+    Map<
+      string,
+      { id: string; name: string; document: string; revision: number; modifiedMs: number }
+    >
+  >();
   let loads = 0;
   let definition = '';
 
@@ -220,28 +229,30 @@ function makeConnection(
       list: () => Promise.resolve([]),
       remove: () => Promise.resolve(),
     },
-    resources: () => {
-      // A shared in-memory store per resource kind so save → list round-trips (the theme editor uses it).
-      const store = new Map<
-        string,
-        { id: string; name: string; document: string; revision: number; modifiedMs: number }
-      >();
+    resources: (kind: string) => {
+      // The store for this kind, shared across calls (the theme editor + settings persistence use it).
+      let store = resourceStores.get(kind);
+      if (store === undefined) {
+        store = new Map();
+        resourceStores.set(kind, store);
+      }
+      const forKind = store;
       return {
         save: (id, name, document) => {
           const entry = {
             id,
             name,
             document,
-            revision: (store.get(id)?.revision ?? 0) + 1,
+            revision: (forKind.get(id)?.revision ?? 0) + 1,
             modifiedMs: 1,
           };
-          store.set(id, entry);
+          forKind.set(id, entry);
           return Promise.resolve(entry);
         },
-        load: (id) => Promise.resolve(store.get(id)),
-        list: () => Promise.resolve([...store.values()]),
+        load: (id) => Promise.resolve(forKind.get(id)),
+        list: () => Promise.resolve([...forKind.values()]),
         remove: (id) => {
-          store.delete(id);
+          forKind.delete(id);
           return Promise.resolve();
         },
       };
@@ -331,6 +342,12 @@ function flushMicrotasks(): Promise<void> {
 }
 
 describe('AppShell', () => {
+  // The theme engine seeds its selection from a localStorage fast-path (#89); clear it so each test starts
+  // from the app default rather than inheriting a prior test's persisted pick.
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
   it('renders the menu bar and view catalog from the model', () => {
     const { client } = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={client} />);
@@ -359,6 +376,83 @@ describe('AppShell', () => {
     expect(screen.getByText('light')).toBeInTheDocument(); // built-in color options
     expect(screen.getByText('dark')).toBeInTheDocument();
     expect(screen.getByText('compact')).toBeInTheDocument(); // built-in density option
+  });
+
+  const bgBase = (): string =>
+    document.documentElement.style.getPropertyValue('--sc-color-bg-base');
+
+  it('switches the theme through the persisted setting: a switcher pick applies to :root (#89)', async () => {
+    const { client } = makeConnection();
+    document.documentElement.removeAttribute('style');
+    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    await waitFor(() => {
+      expect(bgBase()).toBe('#f5f5f5');
+    }); // default light after boot
+    // The switcher no longer mutates the engine directly (#89) — it writes theme.color and a shell
+    // apply-effect applies it. A pick must still repaint :root, proving the single-authority wiring works.
+    fireEvent.click(screen.getByText('dark', { exact: true }));
+    await waitFor(() => {
+      expect(bgBase()).toBe('#141414');
+    });
+  });
+
+  it('restores the theme from the SERVER setting across a reload, not just the localStorage cache (#89)', async () => {
+    const { client } = makeConnection();
+    document.documentElement.removeAttribute('style');
+    const first = render(<AppShell model={interpret(METADATA)} connection={client} />);
+    await waitFor(() => {
+      expect(bgBase()).toBe('#f5f5f5');
+    });
+    fireEvent.click(screen.getByText('dark', { exact: true }));
+    await waitFor(() => {
+      expect(bgBase()).toBe('#141414');
+    });
+    // The global setting write is debounced (connection-settings-store, 500 ms) — let it flush to the
+    // shared store before the reload, otherwise there's nothing durable to restore.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    first.unmount();
+
+    // Drop the localStorage fast-path so the SECOND mount (a "reload") must restore from the persisted
+    // SERVER setting alone — proving durability, not just the per-device cache.
+    localStorage.clear();
+    document.documentElement.removeAttribute('style');
+    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    await waitFor(() => {
+      expect(bgBase()).toBe('#141414'); // the global theme.color loaded + applied — survived the reload
+    });
+  });
+
+  it('persists a theme SAVED via the editor across a reload (reconciles theme.color) (#89)', async () => {
+    const { client } = makeConnection();
+    document.documentElement.removeAttribute('style');
+    const first = render(<AppShell model={interpret(METADATA)} connection={client} />);
+    await waitFor(() => {
+      expect(bgBase()).toBe('#f5f5f5');
+    });
+
+    // Open the theme editor, copy the built-in DARK theme, and save it. saveTheme switches the engine to
+    // the owned copy AND the shell reconciles theme.color to it (the editor bypasses the switcher).
+    fireEvent.click(document.querySelector('[data-action="themes"]') as HTMLElement);
+    const darkRow = await screen.findByText('theme.dark');
+    fireEvent.click(
+      within(darkRow.closest('.ant-list-item') as HTMLElement).getByRole('button', { name: 'Copy' })
+    );
+    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+    await waitFor(() => {
+      expect(bgBase()).toBe('#141414'); // live-switched to the saved (dark-derived) copy
+    });
+    // Let the debounced theme.color reconcile write flush to the shared settings store before the reload.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    first.unmount();
+
+    // Reload WITHOUT the cache: the saved user theme is re-fetched (loadUserThemes) and theme.color — which
+    // the editor reconcile persisted — re-selects it, so the editor pick survives the reload too.
+    localStorage.clear();
+    document.documentElement.removeAttribute('style');
+    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    await waitFor(() => {
+      expect(bgBase()).toBe('#141414');
+    });
   });
 
   it('opens a table view: subscribes with the view spec and builds the grid from its columns', async () => {
