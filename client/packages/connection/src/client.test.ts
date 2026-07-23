@@ -12,6 +12,7 @@ import type {
   PortRequest,
   SubMessage,
   WsResultMessage,
+  WsErrorMessage,
 } from './status.js';
 
 // Fake SharedWorker/MessagePort — the window client is pure message-passing, no browser needed.
@@ -292,6 +293,26 @@ describe('createConnectionClient', () => {
     const all = await listPromise;
     expect(all.map((t) => t.id)).toEqual(['sunset']);
     expect(all[0]?.document).toContain('color');
+  });
+
+  it('rejects the WS request promise on a wsError, not a hang or an empty resolve (#96)', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const listPromise = client.resources('theme').list();
+    const req = sent.find(
+      (m): m is Extract<PortRequest, { type: 'wsRequest' }> =>
+        (m as PortRequest).type === 'wsRequest' && (m as { op: string }).op === 'list'
+    );
+    // The worker routes a correlated server ERROR (or a disconnect drain) as a wsError — the request must
+    // REJECT with the diagnostic, so loadUserThemes() sees a failure to retry rather than latching an empty
+    // list as "no themes".
+    emit({
+      kind: 'wsError',
+      correlation: req?.correlation ?? -1,
+      code: 4,
+      message: 'theme storage unavailable',
+    } satisfies WsErrorMessage);
+    await expect(listPromise).rejects.toThrow('theme storage unavailable');
   });
 
   it('workspaces.save resolves undefined when the server returns no entry (rejected)', async () => {

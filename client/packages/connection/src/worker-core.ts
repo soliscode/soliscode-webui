@@ -94,6 +94,12 @@ const METADATA_REPLY_TIMEOUT_MS = 20_000;
 /** Drop a WS routing entry if no WS_RESULT arrives in this long (bounds the worker-side map). */
 const WS_REPLY_TIMEOUT_MS = 20_000;
 /**
+ * Drop a QUEUED-but-unsent WS request (buffered during a disconnect) after this long, rejecting it (#96).
+ * Kept at/under the window's own request timeout (client.ts METADATA_TIMEOUT_MS) so a slow reconnect can't
+ * flush a WS_PUT/WS_DELETE the caller already gave up on — a mutation after perceived failure (Codex).
+ */
+const WS_QUEUE_TIMEOUT_MS = 15_000;
+/**
  * Margin added beyond a command's own deadline before the worker drops its route as a memory-safety
  * backstop (used only if neither a terminal nor a {@code commandRelease} arrives). The user-visible
  * timeout is the tracker's; this must always exceed it, so it is derived from the command's timeoutMs.
@@ -223,7 +229,15 @@ export function runConnectionWorker(
   // backstop bounds the map if neither a terminal nor a release ever arrives.
   const commandPorts = new Map<string, { port: MessagePort; correlation: number }>();
   let commandSeq = 0n;
-  const pending: Array<{ port: MessagePort; request: PortRequest }> = [];
+  // A queued (buffered-during-disconnect) request. For a WS_* request, `timer` bounds its lifetime and
+  // `expiresAt` is the ABSOLUTE deadline flushPending re-checks — so a reconnect that settles after the
+  // deadline but before the timer task runs still can't stale-send it (#96).
+  const pending: Array<{
+    port: MessagePort;
+    request: PortRequest;
+    timer?: ReturnType<typeof setTimeout>;
+    expiresAt?: number;
+  }> = [];
   let socket: WebSocket | undefined;
   let status: ConnStatus = { state: 'disconnected' };
   let seq = 0n;
@@ -459,7 +473,27 @@ export function runConnectionWorker(
   // Flush subscription requests buffered before the handshake (or while reconnecting), in order.
   const flushPending = (): void => {
     const queued = pending.splice(0);
+    const now = Date.now();
     for (const item of queued) {
+      if (item.timer !== undefined) {
+        clearTimeout(item.timer); // we own this entry now — its queue timer no longer applies
+      }
+      // Re-check the absolute deadline BEFORE sending: a reconnect can settle after the caller's queue
+      // timeout elapsed but before the timer task ran (delayed timer / same-tick WELCOME), and flushing
+      // then would stale-send a WS_PUT/WS_DELETE the caller already gave up on (#96).
+      if (
+        item.expiresAt !== undefined &&
+        now >= item.expiresAt &&
+        item.request.type === 'wsRequest'
+      ) {
+        item.port.postMessage({
+          kind: 'wsError',
+          correlation: item.request.correlation,
+          code: ErrorCode.UNSPECIFIED,
+          message: 'request abandoned before send',
+        });
+        continue;
+      }
       processRequest(item.port, item.request);
     }
   };
@@ -532,8 +566,23 @@ export function runConnectionWorker(
     confirmedSubs.clear();
     subPorts.clear();
     metadataPorts.clear(); // abandon in-flight metadata requests (windows time out)
-    wsPorts.clear(); // likewise for in-flight WS_* requests
     failAllCommands(); // in-flight commands get an unknown-outcome terminal (never resent)
+    failAllWsRequests(); // reject in-flight WS_* requests (#96) rather than leave them to time out
+    // Also reject WS_* requests still QUEUED (never sent — buffered before the socket was ready): on an
+    // expiry/logout they'll never be sent, so fail them fast too instead of leaving the promise to time out.
+    for (const item of pending) {
+      if (item.timer !== undefined) {
+        clearTimeout(item.timer); // superseded by this drain — don't let the queue deadline fire later
+      }
+      if (item.request.type === 'wsRequest') {
+        item.port.postMessage({
+          kind: 'wsError',
+          correlation: item.request.correlation,
+          code: ErrorCode.UNSPECIFIED,
+          message: 'session ended',
+        });
+      }
+    }
     pending.length = 0;
   };
 
@@ -544,6 +593,22 @@ export function runConnectionWorker(
       port.postMessage({ kind: 'commandDisconnected', correlation });
     }
     commandPorts.clear();
+  };
+
+  // Reject every in-flight (already-sent) WS_* request — a WS_* op is one-shot and does NOT resume across a
+  // reconnect (the resume path replays subscription streams, not sub-0 control replies), so a dropped
+  // WS_GET/PUT/LIST/DELETE has an unknown outcome like a command. Rejecting lets the caller fail fast rather
+  // than leak until its 15s timeout (#96). Was a silent wsPorts.clear() before.
+  const failAllWsRequests = (): void => {
+    for (const { port, correlation } of wsPorts.values()) {
+      port.postMessage({
+        kind: 'wsError',
+        correlation,
+        code: ErrorCode.UNSPECIFIED,
+        message: 'connection lost',
+      });
+    }
+    wsPorts.clear();
   };
 
   const onMessage = (event: MessageEvent): void => {
@@ -773,6 +838,21 @@ export function runConnectionWorker(
         break;
       case MsgType.ERROR: {
         const err = frame.payload as SwpError | undefined;
+        // Route a correlated ERROR to its pending WS_* request so the caller fails fast instead of waiting
+        // out its timeout (#96): the resource protocol's failure channel IS a correlated ERROR frame (there
+        // is no success/failure discriminator on WS_RESULT). Reject THIS request first, then still run the
+        // auth-expire below for an UNAUTHENTICATED/TOKEN_EXPIRED code. A session-level error carries
+        // correlation 0 (WS wire correlations start at 1), so it never matches a WS entry.
+        const wsEntry = wsPorts.get(Number(frame.correlation));
+        if (wsEntry) {
+          wsPorts.delete(Number(frame.correlation)); // one terminal per request — first wins
+          wsEntry.port.postMessage({
+            kind: 'wsError',
+            correlation: wsEntry.correlation,
+            code: err?.code ?? ErrorCode.UNSPECIFIED,
+            message: err?.message ?? '',
+          });
+        }
         if (err?.code === ErrorCode.UNAUTHENTICATED || err?.code === ErrorCode.TOKEN_EXPIRED) {
           expire('expired', err.message || undefined);
         }
@@ -823,8 +903,11 @@ export function runConnectionWorker(
       // Keep subPorts/subscriptions/lastSeq so a reconnect can resume + route replayed frames.
       // Show the data as stale meanwhile, and reconnect (with backoff) while we still want to be.
       markAllSubs('stale');
-      // Commands, unlike subscriptions, do not resume — a mid-flight command is reported unknown-outcome.
+      // Commands + in-flight WS_* requests, unlike subscriptions, do not resume — a mid-flight command is
+      // reported unknown-outcome, an in-flight WS_* request rejects (#96). Queued-but-unsent WS_* requests
+      // are KEPT for the reconnect: a transient drop shouldn't fail a request that never went out.
       failAllCommands();
+      failAllWsRequests();
       if (wantConnected) {
         scheduleReconnect();
       }
@@ -1153,7 +1236,37 @@ export function runConnectionWorker(
     if (ready) {
       processRequest(port, request);
     } else {
-      pending.push({ port, request });
+      const entry: {
+        port: MessagePort;
+        request: PortRequest;
+        timer?: ReturnType<typeof setTimeout>;
+        expiresAt?: number;
+      } = {
+        port,
+        request,
+      };
+      if (request.type === 'wsRequest') {
+        // Bound a queued WS_* request's lifetime so a slow reconnect can't flush it AFTER the caller's own
+        // timeout — a WS_PUT/WS_DELETE would otherwise mutate server state after perceived failure (#96).
+        // Two guards: an absolute `expiresAt` flushPending re-checks (a reconnect settling after the
+        // deadline but before the timer task runs still won't stale-send), and the timer for prompt
+        // rejection when no reconnect comes. Both are idempotent (the entry is removed first).
+        const { correlation } = request;
+        entry.expiresAt = Date.now() + WS_QUEUE_TIMEOUT_MS;
+        entry.timer = setTimeout(() => {
+          const index = pending.indexOf(entry);
+          if (index >= 0) {
+            pending.splice(index, 1);
+            port.postMessage({
+              kind: 'wsError',
+              correlation,
+              code: ErrorCode.UNSPECIFIED,
+              message: 'request abandoned before send',
+            });
+          }
+        }, WS_QUEUE_TIMEOUT_MS);
+      }
+      pending.push(entry);
     }
   };
 
