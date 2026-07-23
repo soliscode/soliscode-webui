@@ -41,9 +41,14 @@
 >   `name` is dropped first-wins (the server validator rejects it). **Phase B**: panel/view/row scopes +
 >   surfaces + `command`/`intent` targets (a `CommandForm`+`CommandTracker` modal host) + the client
 >   action-expression evaluator + selection-aware enablement + `bind`/`bulk`.
-> - **`requiredRoles` hiding is deferred.** Current metadata delivery is not role-filtered in code and
->   the client has no role state wired for hiding, so action `requiredRoles` is parsed but not enforced
->   client-side until a dedicated slice lands server filtering / client role state.
+> - **`requiredRoles` hiding — landed via server-side entitlement filtering (#68).** Rather than wire
+>   client role state (contradicted by the token-custody model — only the coarse `AuthState` crosses to
+>   windows), the server `filteredFor`-prunes the DELIVERED metadata to what the session's roles entitle
+>   (panels, actions at every scope, command-target actions gated by the target command's roles, menu
+>   refs), so a non-permitted affordance is simply ABSENT and the client renders what it receives (no
+>   client role state, no security theatre). `ActionModel.requiredRoles` is now parsed/carried as a hint
+>   only. See metadata-service.md (`MetadataFilter`); tables/commands existence-stripping + open-panel
+>   downgrade reauth remain deferred follow-ups.
 > - **Cross-language fixtures** live at the repo-root `metadata/vectors/actions-framework/`, read by
 >   both the Java `MetadataValidator` tests and the TS interpreter tests (pinning the drift rule).
 >

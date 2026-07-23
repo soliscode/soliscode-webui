@@ -32,6 +32,9 @@ message Metadata {
 // none) — never this update's etag, which is the new target the fetch is meant to return (presenting
 // it would wrongly get not_modified). The version/etag here let the client skip the fetch if it
 // already holds that exact version. A future minor may add a breaking-change summary.
+// Also used as a same-version NUDGE to a single session whose role set changed on TOKEN_REFRESH (#68):
+// its entitlement-filtered document may now differ, so it must re-fetch. For that nudge the etag is the
+// UNFILTERED content tag and is advisory only — the client's re-fetch uses its own cached FILTERED etag.
 message MetadataUpdate {
   string app_id = 1;
   string version = 2;

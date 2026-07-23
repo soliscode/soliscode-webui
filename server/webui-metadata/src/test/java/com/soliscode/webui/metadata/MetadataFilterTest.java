@@ -1,0 +1,168 @@
+package com.soliscode.webui.metadata;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Entitlement-filtered metadata delivery (#68): {@link MetadataFilter} prunes affordances by session roles. */
+class MetadataFilterTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static JsonNode filter(final String json, final Set<String> roles) {
+        try {
+            return MAPPER.readTree(MetadataFilter.filter(json, roles));
+        } catch (final Exception e) {
+            throw new RuntimeException(e);
+        }
+    }
+
+    private static List<String> ids(final JsonNode array) {
+        final List<String> out = new ArrayList<>();
+        array.forEach(n -> out.add(n.path("id").asText(n.path("name").asText(""))));
+        return out;
+    }
+
+    private static List<String> names(final JsonNode array) {
+        final List<String> out = new ArrayList<>();
+        array.forEach(n -> out.add(n.path("name").asText("")));
+        return out;
+    }
+
+    @Test
+    void prunesPanelsAndActionsBySessionRoles() {
+        final String json =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [
+                    { "id": "panel.open", "title": "Open", "view": { "type": "custom" } },
+                    { "id": "panel.gated", "title": "Gated", "requiredRoles": ["trader"],
+                      "view": { "type": "custom" } } ],
+                  "actions": [
+                    { "name": "a-open", "target": { "openPanel": "panel.open" } },
+                    { "name": "a-gated-action", "requiredRoles": ["trader"],
+                      "target": { "openPanel": "panel.open" } },
+                    { "name": "a-to-gated-panel", "target": { "openPanel": "panel.gated" } } ] }
+                """;
+
+        // A no-role user: the gated panel + the role-gated action + the action that only targets the gated
+        // panel all disappear; the plain panel + its action survive.
+        final JsonNode noRole = filter(json, Set.of());
+        assertEquals(List.of("panel.open"), ids(noRole.path("panels")));
+        assertEquals(List.of("a-open"), names(noRole.path("actions")));
+
+        // A trader sees everything.
+        final JsonNode trader = filter(json, Set.of("trader"));
+        assertEquals(List.of("panel.open", "panel.gated"), ids(trader.path("panels")));
+        assertEquals(
+                List.of("a-open", "a-gated-action", "a-to-gated-panel"), names(trader.path("actions")));
+    }
+
+    @Test
+    void hidesACommandTargetActionWhenTheTargetCommandIsRoleGated() {
+        final String json =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "commands": [ { "id": "cmd.trade", "title": "Trade", "source": "s", "timeoutMs": 1000,
+                    "unknownOutcomeGuidance": "g", "requiredRoles": ["trader"] } ],
+                  "actions": [ { "name": "do-trade", "target": { "command": "cmd.trade" } } ] }
+                """;
+        // No role → the command is forbidden → its action is hidden (no forbidden button).
+        assertEquals(List.of(), names(filter(json, Set.of()).path("actions")));
+        assertEquals(List.of("do-trade"), names(filter(json, Set.of("trader")).path("actions")));
+    }
+
+    @Test
+    void hidesAnIntentActionWhenNoSurvivingPanelHandlesIt() {
+        final String json =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "panel.chart", "title": "Chart", "requiredRoles": ["trader"],
+                    "intents": ["ViewChart"], "view": { "type": "custom" } } ],
+                  "actions": [ { "name": "chart", "target": { "intent": "ViewChart" } } ] }
+                """;
+        // No role → the only handler panel is pruned → the intent has no handler → the action is hidden.
+        assertEquals(List.of(), names(filter(json, Set.of()).path("actions")));
+        assertEquals(List.of("chart"), names(filter(json, Set.of("trader")).path("actions")));
+    }
+
+    @Test
+    void dropsMenuItemsForPrunedPanelsAndCollapsesEmptyMenus() {
+        final String json =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [
+                    { "id": "panel.open", "title": "Open", "view": { "type": "custom" } },
+                    { "id": "panel.gated", "title": "Gated", "requiredRoles": ["trader"],
+                      "view": { "type": "custom" } } ],
+                  "menus": [
+                    { "id": "m1", "title": "M1", "items": [
+                      { "type": "open-panel", "panel": "panel.open" },
+                      { "type": "separator" },
+                      { "type": "open-panel", "panel": "panel.gated" } ] },
+                    { "id": "m2", "title": "M2", "items": [
+                      { "type": "open-panel", "panel": "panel.gated" } ] } ] }
+                """;
+        final JsonNode noRole = filter(json, Set.of());
+        final JsonNode menus = noRole.path("menus");
+        // m2 (only a pruned-panel item) is dropped entirely; m1 keeps only the open item + drops the now-
+        // trailing separator.
+        assertEquals(List.of("m1"), ids(menus));
+        assertEquals(1, menus.get(0).path("items").size());
+        assertEquals("open-panel", menus.get(0).path("items").get(0).path("type").asText());
+    }
+
+    @Test
+    void anAppGateYieldsAMinimalDocForAnUnentitledUser() {
+        final String json =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1", "requiredRoles": ["admin"] },
+                  "panels": [ { "id": "p", "title": "P", "view": { "type": "custom" } } ],
+                  "actions": [ { "name": "x", "target": { "builtin": "settings" } } ] }
+                """;
+        final JsonNode gated = filter(json, Set.of());
+        assertEquals(0, gated.path("panels").size());
+        assertEquals(0, gated.path("actions").size());
+        assertEquals("a", gated.path("app").path("id").asText()); // still interpreter-valid
+        // An admin sees the full app.
+        assertEquals(1, filter(json, Set.of("admin")).path("panels").size());
+    }
+
+    @Test
+    void etagVariesByRoleSetButIsStableForTheSameRoles() {
+        final String json =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "P", "requiredRoles": ["trader"],
+                    "view": { "type": "custom" } } ] }
+                """;
+        final String noRole = MetadataFilter.filter(json, Set.of());
+        final String trader = MetadataFilter.filter(json, Set.of("trader"));
+        assertNotEquals(MetadataFilter.etag(noRole, Set.of()), MetadataFilter.etag(trader, Set.of("trader")));
+        assertEquals(MetadataFilter.etag(trader, Set.of("trader")), MetadataFilter.etag(trader, Set.of("trader")));
+        // Role-set order/dupes don't matter.
+        assertEquals(MetadataFilter.etag(trader, Set.of("trader")),
+                MetadataFilter.etag(trader, new java.util.TreeSet<>(Set.of("trader"))));
+    }
+
+    @Test
+    void permittedIsEmptyMeansEveryoneAndIntersectionOtherwise() {
+        assertTrue(MetadataFilter.permitted(MAPPER.createObjectNode(), Set.of()));
+        assertTrue(MetadataFilter.permitted(
+                MAPPER.createObjectNode().set("requiredRoles", MAPPER.createArrayNode()), Set.of()));
+        final var gated = MAPPER.createObjectNode();
+        gated.putArray("requiredRoles").add("trader");
+        assertFalse(MetadataFilter.permitted(gated, Set.of("viewer")));
+        assertTrue(MetadataFilter.permitted(gated, Set.of("viewer", "trader")));
+    }
+}

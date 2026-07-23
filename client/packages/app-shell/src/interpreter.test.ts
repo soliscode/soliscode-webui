@@ -263,6 +263,19 @@ describe('interpret', () => {
       expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['ok']);
     });
 
+    it('carries requiredRoles on an action as a hide hint, absent when undeclared (#68)', () => {
+      const model2 = withActions([
+        { name: 'gated', requiredRoles: ['trader'], target: { builtin: 'settings' } },
+        { name: 'plain', target: { builtin: 'settings' } },
+        { name: 'bad-roles', requiredRoles: 'trader', target: { builtin: 'settings' } },
+      ]);
+      expect(model2.actions.get('gated')?.requiredRoles).toEqual(['trader']);
+      expect(model2.actions.get('plain')?.requiredRoles).toBeUndefined();
+      // A non-array requiredRoles is ignored (no hint), the action still kept — matching the server's
+      // reject/client-keep divergence pinned by the drift fixture.
+      expect(model2.actions.get('bad-roles')?.requiredRoles).toBeUndefined();
+    });
+
     it('compiles a command bind (each value an action-expression) and defaults mode to form', () => {
       const model2 = withActions([
         {

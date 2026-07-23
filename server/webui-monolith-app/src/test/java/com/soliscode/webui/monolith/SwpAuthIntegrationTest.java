@@ -222,4 +222,24 @@ class SwpAuthIntegrationTest {
             badSession.close();
         }
     }
+
+    @Test
+    void aRoleChangeOnTokenRefreshNudgesAMetadataReFetch() throws Exception {
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            hello(session, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+            // Refresh with a DIFFERENT role set → the session's entitlement-filtered metadata may now differ,
+            // so the server pushes a same-version METADATA_UPDATE nudge to re-fetch (#68).
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_TOKEN_REFRESH, 0, 0,
+                    TokenRefresh.newBuilder()
+                            .setToken(token(List.of("viewer"), Instant.now().plus(Duration.ofMinutes(10))))
+                            .build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_METADATA_UPDATE, 5_000),
+                    "a role-set change should nudge a metadata re-fetch");
+        } finally {
+            session.close();
+        }
+    }
 }

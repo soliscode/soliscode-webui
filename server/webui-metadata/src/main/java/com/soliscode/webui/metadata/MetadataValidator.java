@@ -778,6 +778,9 @@ public final class MetadataValidator {
                 validateActionGuard(node, "enabledWhen", abase);
                 validateActionGuard(node, "visibleWhen", abase);
                 validateActionTarget(node.path("target"), abase + "/target");
+                // An action may carry `requiredRoles` (a client-side hide hint; the server entitlement-filters
+                // delivery on it, #68) — validated as an array of role strings, like app/panel/command.
+                requireRoles(abase, node);
             }
         }
 

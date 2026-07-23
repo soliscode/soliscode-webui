@@ -1,0 +1,298 @@
+package com.soliscode.webui.metadata;
+
+import java.nio.charset.StandardCharsets;
+import java.security.MessageDigest;
+import java.security.NoSuchAlgorithmException;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.HashSet;
+import java.util.List;
+import java.util.Set;
+import java.util.TreeSet;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
+import com.fasterxml.jackson.databind.node.ObjectNode;
+
+/**
+ * Entitlement-filtered metadata delivery (doc 09 / metadata-service.md §{@code filteredFor}, #68). A masked
+ * traversal of a compiled Application Definition that prunes the UI AFFORDANCES a session's roles do not
+ * entitle — panels, actions (at every scope), menu items, and command-target actions whose target command is
+ * itself role-gated — so the client hides them simply because they are absent (no client role state, no
+ * security theatre).
+ *
+ * <p><b>Visibility rule</b> (matches {@code CommandRouter}): a resource is visible iff its {@code
+ * requiredRoles} is empty (any authenticated user) OR intersects the session roles.
+ *
+ * <p><b>Scope (a partial realization of {@code filteredFor}).</b> This hides affordances; it does NOT yet
+ * strip the {@code tables[]}/{@code commands[]} DEFINITION sections, so resource/command EXISTENCE can still
+ * be inferred from the delivered document. That existence-stripping — and reauthorizing/dropping already-open
+ * subscriptions on a role DOWNGRADE — are deferred hardening follow-ups; SUBSCRIBE/COMMAND enforcement stays
+ * authoritative regardless. Because the command/table sections are retained, a form view or an {@code
+ * editable} binding referencing a command never dangles (the command still exists; the user simply can't
+ * invoke it → the server rejects).
+ */
+public final class MetadataFilter {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private MetadataFilter() {
+    }
+
+    /**
+     * Return {@code json} pruned to what {@code roles} entitle. On any parse failure the input is returned
+     * unchanged (the definition was already validated at publish; filtering must never break delivery).
+     */
+    public static String filter(final String json, final Set<String> roles) {
+        final JsonNode parsed;
+        try {
+            parsed = MAPPER.readTree(json);
+        } catch (final Exception e) {
+            return json; // unreachable for a validated definition; never fail delivery on a filter error
+        }
+        if (!(parsed instanceof final ObjectNode root)) {
+            return json;
+        }
+        // App gate: an app whose roles the session lacks delivers a minimal, interpreter-valid doc — the
+        // metadataVersion + app survive; every affordance catalog is emptied.
+        if (!permitted(root.get("app"), roles)) {
+            return appGatedDoc(root);
+        }
+
+        final Set<String> forbiddenCommands = forbiddenCommands(root, roles);
+
+        // First pass: which panels survive (by their own requiredRoles) — needed to prune openPanel/intent
+        // actions + menu items that would otherwise point at a pruned panel.
+        final Set<String> survivingPanels = new HashSet<>();
+        final Set<String> survivingIntents = new HashSet<>();
+        final JsonNode panels = root.get("panels");
+        if (panels instanceof final ArrayNode panelArray) {
+            for (final JsonNode panel : panelArray) {
+                if (permitted(panel, roles)) {
+                    survivingPanels.add(panel.path("id").asText(""));
+                    for (final JsonNode intent : panel.path("intents")) {
+                        if (intent.isTextual()) {
+                            survivingIntents.add(intent.asText());
+                        }
+                    }
+                }
+            }
+            // Second pass: drop pruned panels, and prune the surviving panels' own action lists.
+            final ArrayNode keptPanels = MAPPER.createArrayNode();
+            for (final JsonNode panel : panelArray) {
+                if (permitted(panel, roles)) {
+                    prunePanelActions((ObjectNode) panel, roles, forbiddenCommands, survivingPanels,
+                            survivingIntents);
+                    keptPanels.add(panel);
+                }
+            }
+            root.set("panels", keptPanels);
+        }
+
+        // Top-level (global) actions.
+        pruneActionArray(root, "actions", roles, forbiddenCommands, survivingPanels, survivingIntents);
+
+        // Menus: drop items pointing at a pruned panel, then collapse empty menus + normalize separators.
+        pruneMenus(root, survivingPanels);
+
+        return root.toString();
+    }
+
+    /** A weak ETag over the FILTERED content plus the normalized role set (an explicit per-role cache
+     *  partition; doc 08 §Metadata ETag). Different roles ⇒ different filtered content ⇒ different tag. */
+    public static String etag(final String filteredJson, final Set<String> roles) {
+        final String normalizedRoles = String.join(",", new TreeSet<>(roles));
+        try {
+            final MessageDigest sha = MessageDigest.getInstance("SHA-256");
+            sha.update(filteredJson.getBytes(StandardCharsets.UTF_8));
+            sha.update((byte) 0);
+            sha.update(normalizedRoles.getBytes(StandardCharsets.UTF_8));
+            final byte[] digest = sha.digest();
+            final StringBuilder hex = new StringBuilder("W/\"");
+            for (int i = 0; i < 8; i++) {
+                hex.append(String.format("%02x", digest[i]));
+            }
+            return hex.append('"').toString();
+        } catch (final NoSuchAlgorithmException e) {
+            throw new IllegalStateException("SHA-256 unavailable", e);
+        }
+    }
+
+    /** The command ids whose {@code requiredRoles} the session does NOT satisfy — a command-target action to
+     *  one of these is hidden (else a no-role user sees a button for a command the server would reject). */
+    private static Set<String> forbiddenCommands(final ObjectNode root, final Set<String> roles) {
+        final Set<String> forbidden = new HashSet<>();
+        for (final JsonNode command : root.path("commands")) {
+            if (!permitted(command, roles)) {
+                forbidden.add(command.path("id").asText(""));
+            }
+        }
+        return forbidden;
+    }
+
+    /** Prune a panel's panel-scope actions + every view's view-scope actions + row actions (through a layout). */
+    private static void prunePanelActions(final ObjectNode panel, final Set<String> roles,
+            final Set<String> forbiddenCommands, final Set<String> survivingPanels,
+            final Set<String> survivingIntents) {
+        pruneActionArray(panel, "actions", roles, forbiddenCommands, survivingPanels, survivingIntents);
+        if (panel.get("view") instanceof final ObjectNode view) {
+            pruneViewActions(view, roles, forbiddenCommands, survivingPanels, survivingIntents);
+        }
+        if (panel.get("layout") instanceof final ObjectNode layout) {
+            pruneLayoutActions(layout, roles, forbiddenCommands, survivingPanels, survivingIntents);
+        }
+    }
+
+    private static void pruneLayoutActions(final ObjectNode node, final Set<String> roles,
+            final Set<String> forbiddenCommands, final Set<String> survivingPanels,
+            final Set<String> survivingIntents) {
+        if (node.get("children") instanceof final ArrayNode children) {
+            for (final JsonNode child : children) {
+                if (child instanceof final ObjectNode childObj) {
+                    if (childObj.get("view") instanceof final ObjectNode view) {
+                        pruneViewActions(view, roles, forbiddenCommands, survivingPanels, survivingIntents);
+                    }
+                    pruneLayoutActions(childObj, roles, forbiddenCommands, survivingPanels, survivingIntents);
+                }
+            }
+        }
+    }
+
+    private static void pruneViewActions(final ObjectNode view, final Set<String> roles,
+            final Set<String> forbiddenCommands, final Set<String> survivingPanels,
+            final Set<String> survivingIntents) {
+        pruneActionArray(view, "actions", roles, forbiddenCommands, survivingPanels, survivingIntents);
+        if (view.get("config") instanceof final ObjectNode config) {
+            pruneActionArray(config, "rowActions", roles, forbiddenCommands, survivingPanels,
+                    survivingIntents);
+        }
+    }
+
+    /** Replace {@code parent[field]} with the actions that survive the role/target checks. */
+    private static void pruneActionArray(final ObjectNode parent, final String field,
+            final Set<String> roles, final Set<String> forbiddenCommands, final Set<String> survivingPanels,
+            final Set<String> survivingIntents) {
+        if (!(parent.get(field) instanceof final ArrayNode actions)) {
+            return;
+        }
+        final ArrayNode kept = MAPPER.createArrayNode();
+        for (final JsonNode action : actions) {
+            if (keepAction(action, roles, forbiddenCommands, survivingPanels, survivingIntents)) {
+                kept.add(action);
+            }
+        }
+        parent.set(field, kept);
+    }
+
+    private static boolean keepAction(final JsonNode action, final Set<String> roles,
+            final Set<String> forbiddenCommands, final Set<String> survivingPanels,
+            final Set<String> survivingIntents) {
+        if (!permitted(action, roles)) {
+            return false;
+        }
+        final JsonNode target = action.path("target");
+        if (target.has("command")) {
+            return !forbiddenCommands.contains(target.path("command").asText(""));
+        }
+        if (target.has("openPanel")) {
+            return survivingPanels.contains(target.path("openPanel").asText(""));
+        }
+        if (target.has("intent")) {
+            return survivingIntents.contains(target.path("intent").asText(""));
+        }
+        return true; // builtin / unknown target — not panel/command gated here
+    }
+
+    /** Drop menu items pointing at a pruned panel, then remove empty menus + normalize separators. */
+    private static void pruneMenus(final ObjectNode root, final Set<String> survivingPanels) {
+        if (!(root.get("menus") instanceof final ArrayNode menus)) {
+            return;
+        }
+        final ArrayNode keptMenus = MAPPER.createArrayNode();
+        for (final JsonNode menu : menus) {
+            if (!(menu instanceof final ObjectNode menuObj)
+                    || !(menuObj.get("items") instanceof final ArrayNode items)) {
+                keptMenus.add(menu);
+                continue;
+            }
+            final List<JsonNode> retained = new ArrayList<>();
+            for (final JsonNode item : items) {
+                if ("open-panel".equals(item.path("type").asText(""))
+                        && !survivingPanels.contains(item.path("panel").asText(""))) {
+                    continue; // points at a pruned panel
+                }
+                retained.add(item);
+            }
+            final ArrayNode normalized = normalizeSeparators(retained);
+            // A menu with no actionable item left (only separators, or nothing) is dropped.
+            if (hasActionableItem(normalized)) {
+                menuObj.set("items", normalized);
+                keptMenus.add(menuObj);
+            }
+        }
+        root.set("menus", keptMenus);
+    }
+
+    /** Drop leading/trailing separators and collapse consecutive ones. */
+    private static ArrayNode normalizeSeparators(final List<JsonNode> items) {
+        final ArrayNode out = MAPPER.createArrayNode();
+        boolean pendingSep = false;
+        boolean sawItem = false;
+        for (final JsonNode item : items) {
+            if ("separator".equals(item.path("type").asText(""))) {
+                pendingSep = sawItem; // ignore a leading separator
+                continue;
+            }
+            if (pendingSep) {
+                out.add(MAPPER.createObjectNode().put("type", "separator"));
+                pendingSep = false;
+            }
+            out.add(item);
+            sawItem = true;
+        }
+        return out;
+    }
+
+    private static boolean hasActionableItem(final ArrayNode items) {
+        for (final JsonNode item : items) {
+            if (!"separator".equals(item.path("type").asText(""))) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** An app-gated response: a minimal but interpreter-valid doc (metadataVersion + app, empty catalogs). */
+    private static String appGatedDoc(final ObjectNode root) {
+        final ObjectNode gated = MAPPER.createObjectNode();
+        if (root.has("metadataVersion")) {
+            gated.set("metadataVersion", root.get("metadataVersion"));
+        }
+        if (root.has("app")) {
+            gated.set("app", root.get("app"));
+        }
+        gated.set("panels", MAPPER.createArrayNode());
+        gated.set("actions", MAPPER.createArrayNode());
+        gated.set("menus", MAPPER.createArrayNode());
+        return gated.toString();
+    }
+
+    /** Visible iff {@code requiredRoles} is absent/empty, or intersects {@code roles}. */
+    static boolean permitted(final JsonNode node, final Set<String> roles) {
+        if (node == null) {
+            return true;
+        }
+        final JsonNode required = node.path("requiredRoles");
+        if (!required.isArray() || required.isEmpty()) {
+            return true;
+        }
+        final Set<String> requiredRoles = new HashSet<>();
+        for (final JsonNode role : required) {
+            if (role.isTextual()) {
+                requiredRoles.add(role.asText());
+            }
+        }
+        return requiredRoles.isEmpty() || !Collections.disjoint(requiredRoles, roles);
+    }
+}
