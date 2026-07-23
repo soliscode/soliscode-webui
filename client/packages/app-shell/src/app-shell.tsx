@@ -1204,12 +1204,15 @@ export function AppShell({
                   });
                 }
                 // Seed the first-run link groups (#92): join each opened default panel to its configured
-                // channel, so a showcase app lands already linked instead of three unlinked panels. Under
-                // the same restoringRef suppression, so it persists with the layout on the first user
-                // change (linkMembership.set → notify → scheduleSave, which restoringRef gates).
+                // channel, so a showcase app lands already linked instead of three unlinked panels. Seed via
+                // `seed` (no audit — not a user action, like the first-run panel.open), and ONLY for panels
+                // that actually OPENED (openWith skips one with missing metadata — a configured id that never
+                // opened must not ghost-join the bus). Under restoringRef, so it doesn't autosave until the
+                // first genuine user change; the shared panelFramework map is then serialized with the layout.
+                const opened = new Set(controller.panels().map((panel) => panel.id));
                 for (const [panelId, channel] of Object.entries(defaultLinkChannels ?? {})) {
-                  if (channel !== CHANNEL_NONE && defaultPanels.includes(panelId)) {
-                    linkMembership.set(panelId, channel);
+                  if (channel !== CHANNEL_NONE && opened.has(panelId)) {
+                    linkMembership.seed(panelId, channel);
                   }
                 }
               } finally {
@@ -1272,6 +1275,7 @@ export function AppShell({
       resolveMount,
       scheduleSave,
       defaultPanels,
+      defaultLinkChannels,
       linkMembership,
       panelFramework,
     ]

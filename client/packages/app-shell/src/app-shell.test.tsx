@@ -519,13 +519,13 @@ describe('AppShell', () => {
   });
 
   it('seeds first-run link-channel membership for defaultLinkChannels (#92)', async () => {
-    const { client, linkJoins, subscribeSpecs } = makeConnection(); // fresh session
+    const conn = makeConnection(); // fresh session
     render(
       <AppShell
         model={interpret(METADATA)}
-        connection={client}
+        connection={conn.client}
         defaultPanels={['panel.prices']}
-        // 'panel.prices' is opened (seeded to red); 'panel.notopen' is NOT in defaultPanels (skipped);
+        // 'panel.prices' opens (seeded to red); 'panel.notopen' never opens (missing metadata → skipped);
         // a 'none' channel is skipped too.
         defaultLinkChannels={{
           'panel.prices': 'red',
@@ -535,14 +535,17 @@ describe('AppShell', () => {
       />
     );
     await waitFor(() => {
-      expect(subscribeSpecs.some((s) => s.tableRef === 'prices')).toBe(true);
+      expect(conn.subscribeSpecs.some((s) => s.tableRef === 'prices')).toBe(true);
     });
     await waitFor(() => {
-      expect(linkJoins).toContainEqual(['panel.prices', 'red']); // the opened panel joins its channel
+      expect(conn.linkJoins).toContainEqual(['panel.prices', 'red']); // the opened panel joins its channel
     });
-    // A panel absent from defaultPanels, or mapped to 'none', is not seeded onto the bus.
-    expect(linkJoins.some(([id]) => id === 'panel.notopen')).toBe(false);
-    expect(linkJoins.some(([, ch]) => ch === 'none')).toBe(false);
+    // A panel that never opened (not real metadata), or a 'none' channel, is not seeded onto the bus.
+    expect(conn.linkJoins.some(([id]) => id === 'panel.notopen')).toBe(false);
+    expect(conn.linkJoins.some(([, ch]) => ch === 'none')).toBe(false);
+    // The first-run seed is NOT a user action, so it records NO panel.link audit (#92 Codex — like the
+    // first-run panel.open, which also bypasses audit).
+    expect(conn.recordedActions.some((a) => a.action === 'panel.link')).toBe(false);
   });
 
   it('does NOT open defaultViews when a saved workspace exists (restore path wins)', async () => {
