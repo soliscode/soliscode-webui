@@ -16,6 +16,7 @@ import {
   panelViews,
   type AppModel,
   type LayoutNode,
+  type LinkBinding,
   type PanelModel,
   type ViewModel,
 } from './interpreter.js';
@@ -146,7 +147,22 @@ function viewBroke(
       }
     }
   }
+  if (linkingBroke(before.linking, after.linking)) {
+    return true; // emit/consume wiring is captured at mount (wireViewLinking) and isn't readopted (#75)
+  }
   return false;
+}
+
+/**
+ * Whether a view's panel-linking wiring changed (ADR-0016). `wireViewLinking` runs only at mount, so an
+ * additive re-adoption would keep the OLD emit/consume rules — including still broadcasting after linking
+ * was removed. Treating any add / change / removal as breaking gives the panel the reload badge, which
+ * rebuilds the wiring, matching how other runtime contracts (command/table) are handled. The compare is
+ * over the interpreter's deterministically-parsed {@link LinkBinding} (fixed key order, arrays preserve
+ * declaration order); a cosmetic key-reorder at most yields a conservative (never a missed) reload.
+ */
+function linkingBroke(before: LinkBinding | undefined, after: LinkBinding | undefined): boolean {
+  return JSON.stringify(before ?? null) !== JSON.stringify(after ?? null);
 }
 
 /** JSON of a form view's bound command definition (undefined when unbound), for additive detection. */

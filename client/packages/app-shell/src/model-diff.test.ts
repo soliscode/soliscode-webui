@@ -63,6 +63,49 @@ describe('classifyPanelChange', () => {
     expect([...changedViewIds(mustPanel(a), mustPanel(b), a, b)]).toEqual(['v']);
   });
 
+  // #75: link wiring is captured at mount (wireViewLinking) and not readopted, so any add/change/remove
+  // of a view's `linking` must be breaking — else the panel keeps broadcasting/consuming the old rules.
+  const withLinking = (linking: unknown): unknown => ({
+    id: 'v',
+    type: 'table',
+    table: 't',
+    config: { columns: [{ ref: 'symbol' }] },
+    linking,
+  });
+  const emitInstrument = {
+    emits: [{ trigger: 'selection', type: 'fdc3.instrument', fields: { 'id.ticker': 'symbol' } }],
+  };
+
+  it('breaking when linking is ADDED to a view', () => {
+    const a = def({});
+    const b = def({ view: withLinking(emitInstrument) });
+    expect(classifyPanelChange(panel(a), panel(b), a, b)).toBe('breaking');
+  });
+
+  it('breaking when linking is REMOVED from a view', () => {
+    const a = def({ view: withLinking(emitInstrument) });
+    const b = def({});
+    expect(classifyPanelChange(panel(a), panel(b), a, b)).toBe('breaking');
+  });
+
+  it('breaking when a view CHANGES its linking rules', () => {
+    const a = def({ view: withLinking(emitInstrument) });
+    const b = def({
+      view: withLinking({
+        emits: [
+          { trigger: 'selection', type: 'fdc3.instrument', fields: { 'id.ticker': 'price' } },
+        ],
+      }),
+    });
+    expect(classifyPanelChange(panel(a), panel(b), a, b)).toBe('breaking');
+  });
+
+  it('unchanged when linking is identical', () => {
+    const a = def({ view: withLinking(emitInstrument) });
+    const b = def({ view: withLinking(emitInstrument) });
+    expect(classifyPanelChange(panel(a), panel(b), a, b)).toBe('unchanged');
+  });
+
   it('breaking when the panel was removed', () => {
     const a = def({});
     const b = def({ panels: [] });
