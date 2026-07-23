@@ -38,4 +38,5 @@ export {
   type ThemeStore,
   type ThemeDraft,
   type ThemeValidation,
+  type SkippedTheme,
 } from './theme-engine.js';

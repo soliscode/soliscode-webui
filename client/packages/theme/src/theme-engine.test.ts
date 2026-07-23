@@ -66,6 +66,44 @@ describe('ThemeEngine', () => {
     expect(engine.tokens()['--sc-color-bg-base']).toBe('#f5f5f5');
   });
 
+  it('skips a cyclic app theme (fail-closed) but keeps valid siblings and never crashes (#88)', () => {
+    const engine = new ThemeEngine();
+    const target = recordingTarget();
+    engine.applyTo(target);
+    // A THROUGH-BASE cycle: the overlay points bg-base at a component token that (in the built-in base)
+    // aliases back to bg-base — bg-base → table-header-bg → bg-base. Flattening this throws, which pre-#88
+    // would take down the shell at registration (or on a later switch to it).
+    const skipped = engine.registerThemes([
+      {
+        id: 'theme.cyclic',
+        kind: 'color',
+        mode: 'light',
+        provenance: 'app',
+        tokens: { semantic: { '--sc-color-bg-base': 'var(--sc-table-header-bg)' } },
+      },
+      {
+        id: 'theme.good',
+        kind: 'color',
+        mode: 'light',
+        provenance: 'app',
+        tokens: { semantic: { '--sc-color-primary': '#abcdef' } },
+      },
+    ]);
+
+    // The cyclic theme is reported + never registered (so it can't be listed OR selected); the valid
+    // sibling in the same batch still registers.
+    expect(skipped.map((s) => s.id)).toEqual(['theme.cyclic']);
+    expect(skipped[0]?.reason ?? '').toMatch(/cycle/);
+    expect(engine.list('color').some((t) => t.id === 'theme.cyclic')).toBe(false);
+    expect(engine.list('color').some((t) => t.id === 'theme.good')).toBe(true);
+
+    // Even selecting the skipped id must not throw — it renders the built-in base, not a crash.
+    expect(() => {
+      engine.setColorTheme('theme.cyclic');
+    }).not.toThrow();
+    expect(engine.tokens()['--sc-color-bg-base']).toBe('#f5f5f5');
+  });
+
   it('falls back to a built-in default when the selected theme is unknown (keeps the preference)', () => {
     const engine = new ThemeEngine();
     engine.setColorTheme('theme.does-not-exist');
