@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SettingsService } from './settings-service.js';
-import type { ScopedValue, SettingDeclaration, SettingsStore } from './types.js';
+import type { Scope, ScopedValue, SettingDeclaration, SettingsStore } from './types.js';
 
 // Restore any console.warn spy between tests so a discarded-value warning in one test can't inflate
 // another's `toHaveBeenCalledOnce` (vitest doesn't auto-reset spies).
@@ -394,5 +394,119 @@ describe('SettingsService — load validation', () => {
     });
     await inBounds.load();
     expect(inBounds.accessor({}).get('px')).toBe('42.5'); // within bounds → retained
+  });
+});
+
+describe('SettingsService — applyExternal (live cross-window sync, #99)', () => {
+  const COLOR: SettingDeclaration = {
+    id: 'theme.color',
+    title: 'Theme',
+    type: 'string',
+    default: 'default',
+    scopes: ['global'],
+  };
+  const DENSITY: SettingDeclaration = {
+    id: 'theme.density',
+    title: 'Density',
+    type: 'string',
+    default: 'comfortable',
+    scopes: ['global'],
+  };
+
+  it('replaces the (scope,key) subset, removes absent ids, and notifies watchers', () => {
+    const svc = new SettingsService();
+    svc.registerAll([COLOR, DENSITY]);
+    const acc = svc.accessor({ appId: 'demo' });
+    const colorCb = vi.fn();
+    const densityCb = vi.fn();
+    acc.watch<string>('theme.color', colorCb);
+    acc.watch<string>('theme.density', densityCb);
+
+    // A remote window committed { theme.color: 'ocean', theme.density: 'compact' }.
+    svc.applyExternal('global', '', [
+      { id: 'theme.color', value: 'ocean' },
+      { id: 'theme.density', value: 'compact' },
+    ]);
+    expect(acc.get<string>('theme.color')).toBe('ocean');
+    expect(acc.get<string>('theme.density')).toBe('compact');
+    expect(colorCb).toHaveBeenLastCalledWith('ocean');
+    expect(densityCb).toHaveBeenLastCalledWith('compact');
+
+    // A later remote state dropped theme.density (a reset): it must fall back to its default, and the color
+    // that is absent-from-the-push-but... here only color remains → density removed → back to 'comfortable'.
+    svc.applyExternal('global', '', [{ id: 'theme.color', value: 'ocean' }]);
+    expect(acc.get<string>('theme.density')).toBe('comfortable'); // removed ⇒ declaration default
+    expect(densityCb).toHaveBeenLastCalledWith('comfortable');
+  });
+
+  it('discards an externally-pushed value that violates its declaration (falls to the cascade)', () => {
+    const svc = new SettingsService();
+    svc.register({
+      id: 'flash.ms',
+      title: 'Flash',
+      type: 'integer',
+      default: 400,
+      maximum: 1000,
+      scopes: ['global'],
+    });
+    vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+
+    svc.applyExternal('global', '', [{ id: 'flash.ms', value: 9999 }]); // > maximum
+    expect(svc.accessor({}).get('flash.ms')).toBe(400); // rejected ⇒ never applied ⇒ default
+  });
+
+  it('connectExternalSync wires store changes to applyExternal and is reversible (StrictMode-safe) (#99)', () => {
+    const subs: Array<
+      (scope: Scope, key: string, entries: Array<{ id: string; value: unknown }>) => void
+    > = [];
+    const store: SettingsStore = {
+      load: () => Promise.resolve([]),
+      save: () => Promise.resolve(),
+      remove: () => Promise.resolve(),
+      subscribe: (onExternal) => {
+        subs.push(onExternal);
+        return () => {
+          const i = subs.indexOf(onExternal);
+          if (i >= 0) {
+            subs.splice(i, 1);
+          }
+        };
+      },
+    };
+    const emitAll = (value: string): void => {
+      for (const s of [...subs]) {
+        s('global', '', [{ id: 'theme.color', value }]);
+      }
+    };
+    const svc = new SettingsService({ store });
+    svc.register(COLOR);
+
+    const off = svc.connectExternalSync();
+    emitAll('ocean');
+    expect(svc.accessor({}).get<string>('theme.color')).toBe('ocean');
+
+    // Unsubscribe (a StrictMode effect-cleanup) drops the live feed — a change is no longer applied…
+    off();
+    emitAll('teal');
+    expect(svc.accessor({}).get<string>('theme.color')).toBe('ocean');
+
+    // …and a RE-subscribe on the SAME service instance restores it (the remount re-runs the effect).
+    const off2 = svc.connectExternalSync();
+    emitAll('coral');
+    expect(svc.accessor({}).get<string>('theme.color')).toBe('coral');
+    off2();
+  });
+
+  it('does not touch an unrelated scope key', () => {
+    const svc = new SettingsService();
+    svc.register({ ...COLOR, scopes: ['global', 'app'] });
+    // Seed an app-scope override, then push a GLOBAL external change — the app key must be untouched.
+    void svc.accessor({ appId: 'demo' }).set('theme.color', 'app-teal', 'app');
+    svc.applyExternal('global', '', [{ id: 'theme.color', value: 'global-ocean' }]);
+
+    // The app override still wins the cascade for the demo app context.
+    expect(svc.accessor({ appId: 'demo' }).get<string>('theme.color')).toBe('app-teal');
+    // …and a context WITHOUT the app override sees the new global value.
+    expect(svc.accessor({}).get<string>('theme.color')).toBe('global-ocean');
   });
 });

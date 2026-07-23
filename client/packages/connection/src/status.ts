@@ -296,6 +296,20 @@ export interface MetadataUpdateMessage {
   etag: string;
 }
 
+/**
+ * Worker→window push: another window's committed WS_* resource write for a live-synced kind (settings.md
+ * T10; issue #99). Fanned to every OTHER window (origin-excluded — the writer already applied it
+ * optimistically) only on a CONFIRMED WS_RESULT, and only for kinds on the worker's syncable allow-list.
+ * `document` is the server-returned document (a `put`) or `''` (a `delete`, an authoritative empty). No
+ * SWP frame — same worker-fanned cross-window path as {@link LinkContextMessage}.
+ */
+export interface ResourceChangedMessage {
+  kind: 'resourceChanged';
+  resource: string;
+  id: string;
+  document: string;
+}
+
 export type NotificationSeverity = 'info' | 'success' | 'warning' | 'error' | 'critical';
 
 /** A row action on a notification (notification-center.md); MVP types: 'open-view' | 'ack'. */

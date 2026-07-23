@@ -412,6 +412,26 @@ describe('createConnectionClient', () => {
     expect(seen).toEqual(['dev-harness@0.2.0']); // unsubscribed
   });
 
+  it('onResourceChange fires only for its kind and stops after unsubscribe (#99)', () => {
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const seen: string[] = [];
+    const off = client.onResourceChange('settings', (id, document) =>
+      seen.push(`${id}=${document}`)
+    );
+
+    emit({ kind: 'resourceChanged', resource: 'settings', id: 'global', document: '{"a":1}' });
+    expect(seen).toEqual(['global={"a":1}']);
+
+    // A change for a DIFFERENT kind must not reach the settings listener.
+    emit({ kind: 'resourceChanged', resource: 'theme', id: 't1', document: '{}' });
+    expect(seen).toEqual(['global={"a":1}']);
+
+    off();
+    emit({ kind: 'resourceChanged', resource: 'settings', id: 'global', document: '{"a":2}' });
+    expect(seen).toEqual(['global={"a":1}']); // unsubscribed
+  });
+
   it('reports auth state from worker auth messages', () => {
     const { worker, emit } = fakeWorker();
     const client = createConnectionClient(worker, 'ws://x/swp');

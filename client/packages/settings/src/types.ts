@@ -79,4 +79,15 @@ export interface SettingsStore {
   load(): Promise<ScopedValue[]>;
   save(value: ScopedValue): Promise<void>;
   remove(scope: Scope, key: string, id: string): Promise<void>;
+  /**
+   * Subscribe to LIVE external changes: another window in the same session committed a global/app write
+   * (settings.md T10, issue #99). The callback receives the reconciled full value set for a `(scope, key)`
+   * — the remote's committed ids merged over any unconfirmed local edits of THIS window (a locally dirty id
+   * is preserved; a remote-removed non-dirty id is dropped). The service replaces that scope key's subset
+   * with `entries` and re-notifies watchers. Optional — an in-memory store (or one without a cross-window
+   * transport) omits it. Returns an unsubscribe.
+   */
+  subscribe?(
+    onExternal: (scope: Scope, key: string, entries: Array<{ id: string; value: unknown }>) => void
+  ): Unsubscribe;
 }

@@ -63,6 +63,14 @@ framework).
 - T10. Changes propagate live: a settings event bus (worker-fanned to all windows) notifies
   subscribers of effective-value changes per scope chain; consumers (theme engine, grids, sound
   player) apply without reload. A panel sees a change if and only if its effective value changed.
+  *Implemented (#99)* for `global`/`app` scope, same session, with **no protocol change**: on a
+  **confirmed** `WS_RESULT` for a mutation of a syncable resource kind (`settings`), the SharedWorker
+  fans a `resourceChanged {resource, id, document}` to every **other** window (origin-excluded — the
+  writer already applied it optimistically). The connection settings store reconciles the pushed
+  document **per setting id** — adopting the remote's non-dirty ids, dropping remote-removed non-dirty
+  ids, and preserving this window's unconfirmed local edits (so a concurrent unrelated edit is never
+  lost) — then hands the merged set to the service, which re-notifies watchers. A rejected write (empty
+  `WS_RESULT`) fans nothing. `panel`/`view` scope rides the Workspace document and is out of scope here.
 - T11. Multi-session behavior (MVP): server stores last write per scope key (last-write-wins);
   other live sessions pick changes up on next fetch, not via push. Phase 2 adds sync conflict
   handling per [../system/02-scope-and-phases.md](../system/02-scope-and-phases.md).
