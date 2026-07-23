@@ -25,6 +25,7 @@ import {
   ErrorCode,
   FieldValueSchema,
   HelloSchema,
+  ListValueSchema,
   MetadataGetSchema,
   MsgType,
   PingSchema,
@@ -134,8 +135,18 @@ function encodeCommandValue(value: CommandValue): FieldValue {
       return create(FieldValueSchema, { value: { case: 'enumValue', value: value.v } });
     case 'bytes':
       return create(FieldValueSchema, { value: { case: 'bytesValue', value: value.v } });
+    case 'list':
+      // Recurse per element (#67). Command-param validation guarantees a homogeneous scalar list upstream.
+      return create(FieldValueSchema, {
+        value: {
+          case: 'listValue',
+          value: create(ListValueSchema, { values: value.v.map(encodeCommandValue) }),
+        },
+      });
     default:
-      return create(FieldValueSchema, {});
+      // Exhaustive: a new CommandValue arm must add a case here rather than silently emit an unset
+      // FieldValue (Codex #67). `value` is `never` if the switch is complete.
+      throw new Error(`unencodable command value: ${JSON.stringify(value)}`);
   }
 }
 
@@ -158,6 +169,15 @@ function decodeCommandValue(fv: FieldValue): CommandValue | undefined {
       return { t: 'enum', v: fv.value.value };
     case 'bytesValue':
       return { t: 'bytes', v: fv.value.value };
+    case 'listValue':
+      // Recurse per element (#67); an element that itself doesn't decode is dropped (the carrier is
+      // permissive, but a well-formed list command result carries only scalars).
+      return {
+        t: 'list',
+        v: fv.value.value.values
+          .map(decodeCommandValue)
+          .filter((el): el is CommandValue => el !== undefined),
+      };
     default:
       return undefined;
   }

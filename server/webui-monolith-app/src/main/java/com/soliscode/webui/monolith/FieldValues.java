@@ -1,12 +1,15 @@
 package com.soliscode.webui.monolith;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
 import java.util.LinkedHashMap;
+import java.util.List;
 import java.util.Map;
 
 import com.google.protobuf.ByteString;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.protocol.v1.FieldValue;
+import com.soliscode.webui.protocol.v1.ListValue;
 
 /**
  * Conversions between SWP proto {@link FieldValue} maps (command params/results) and the domain
@@ -49,6 +52,18 @@ final class FieldValues {
             case TIMESTAMP_MICROS -> value.getTimestampMicros();
             case ENUM_VALUE -> value.getEnumValue();
             case BYTES_VALUE -> value.getBytesValue().toByteArray();
+            // A list command param/result (1.11, #67): a List of the decoded element values (a null element
+            // — an unset FieldValue — is skipped, mirroring the top-level map decode).
+            case LIST_VALUE -> {
+                final List<Object> list = new ArrayList<>();
+                for (final FieldValue element : value.getListValue().getValuesList()) {
+                    final Object decoded = fromFieldValue(element);
+                    if (decoded != null) {
+                        list.add(decoded);
+                    }
+                }
+                yield list;
+            }
             case VALUE_NOT_SET -> null;
         };
     }
@@ -67,6 +82,12 @@ final class FieldValues {
             field.setBoolValue(bool);
         } else if (value instanceof final byte[] bytes) {
             field.setBytesValue(ByteString.copyFrom(bytes));
+        } else if (value instanceof final List<?> list) {
+            final ListValue.Builder listValue = ListValue.newBuilder();
+            for (final Object element : list) {
+                listValue.addValues(toFieldValue(element));
+            }
+            field.setListValue(listValue);
         }
         return field.build();
     }

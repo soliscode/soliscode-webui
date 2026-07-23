@@ -95,10 +95,19 @@ total?}` (chunked) | `QUERY_ERROR` ; `QUERY_CANCEL` from client. Bounded page si
 
 ### Commands
 
-`COMMAND {sub_id, command_ref, correlation, params}` →
+`COMMAND {sub_id, command_ref, correlation, params, group_id?}` →
 `COMMAND_ACK {correlation, server_ts}` → `COMMAND_RESULT {correlation, payload}` |
 `COMMAND_REJECT {correlation, code, message, field_errors[]}` | `COMMAND_TIMEOUT {correlation}`.
 Commands ride the highest-priority lane (D1); `field_errors` map to form fields.
+
+**1.11 additions (#67).** `FieldValue` gains a `list_value` arm (`ListValue { repeated FieldValue values }`)
+— the carrier for a `list` command param/result; the carrier is recursive/heterogeneous on the wire, but
+command-param validation enforces a one-dimensional, homogeneous list of scalars (row/grid/column carriers
+stay scalar-only). `Command.group_id` is an optional client-generated batch-correlation id shared by the N
+submissions of one bulk `per-row` fan-out, so they audit as ONE user action (absent/blank ⇒ ungrouped); it
+is an audit hint only — never routing/auth/idempotency. Both are additive: an old client/server won't crash
+on `list_value` or `group_id` — it drops/ignores the unknown field (ADR-0015), so actual list-param use is
+gated by metadata delivered from a `1.11+` server.
 
 ### Metadata, notifications, audit, workspace
 

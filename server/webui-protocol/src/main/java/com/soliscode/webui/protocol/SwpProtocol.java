@@ -14,8 +14,10 @@ public final class SwpProtocol {
     // 1.7: COMMAND/COMMAND_ACK/COMMAND_RESULT/COMMAND_REJECT/COMMAND_TIMEOUT — command lifecycle
     // (M5.18). 1.8: NOTIFICATION — server-originated notifications (M5.20).
     // 1.9: Subscribe.hierarchy{parent_key} tree descriptor + INVALID_HIERARCHY reject (M6.21).
-    // 1.10: ACTION_LOG (user-action audit) + CLIENT_METRICS (client telemetry), C→S (M6.24). All additive.
-    public static final int VERSION_MINOR = 10;
+    // 1.10: ACTION_LOG (user-action audit) + CLIENT_METRICS (client telemetry), C→S (M6.24).
+    // 1.11: FieldValue.list_value (ListValue carrier for list command params/results) + Command.group_id
+    // (bulk fan-out audit correlation) (#67). All additive.
+    public static final int VERSION_MINOR = 11;
     public static final String VERSION = VERSION_MAJOR + "." + VERSION_MINOR;
 
     /** WebSocket subprotocol tokens (doc 08, section "Transport and negotiation"). */

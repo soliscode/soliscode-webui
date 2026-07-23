@@ -14,6 +14,11 @@ import "soliscode/swp/v1/types.proto";
 message Command {
   string command_id = 1;
   map<string, FieldValue> params = 2;
+  // Batch correlation (1.11, #67): a client-generated id shared by the N submissions of one bulk `per-row`
+  // fan-out, so the audit trail records them as ONE user action rather than N unrelated commands. Absent /
+  // blank ⇒ ungrouped (an ordinary single command). An audit-correlation HINT only — never routing, auth,
+  // or idempotency; the server treats each command independently otherwise.
+  string group_id = 3;
 }
 
 // S→C: the command was accepted for delivery (ACK ≠ executed); carries the server receive time.

@@ -58,4 +58,33 @@ class FieldValuesTest {
     void unsetValueIsNull() {
         assertEquals(null, FieldValues.fromFieldValue(FieldValue.getDefaultInstance()));
     }
+
+    @Test
+    void roundTripsAListValue() {
+        // A list command param/result (1.11, #67): a List of scalars ↔ proto ListValue.
+        final FieldMap original = FieldMap.builder()
+                .put("ids", java.util.List.of("A", "B", "C"))
+                .build();
+        final Map<String, FieldValue> proto = FieldValues.toProtoMap(original);
+        assertTrue(proto.get("ids").hasListValue(), "a List carries as a ListValue");
+        assertEquals(3, proto.get("ids").getListValue().getValuesCount());
+        assertEquals("A", proto.get("ids").getListValue().getValues(0).getStringValue());
+
+        final Object back = FieldValues.fromFieldValue(proto.get("ids"));
+        assertEquals(java.util.List.of("A", "B", "C"),
+                assertInstanceOf(java.util.List.class, back));
+    }
+
+    @Test
+    void skipsAnUnsetListElement() {
+        // A list carrying an unset element decodes without it (mirrors the top-level map skip).
+        final FieldValue list = FieldValue.newBuilder()
+                .setListValue(com.soliscode.webui.protocol.v1.ListValue.newBuilder()
+                        .addValues(FieldValue.newBuilder().setStringValue("A"))
+                        .addValues(FieldValue.getDefaultInstance()) // unset
+                        .addValues(FieldValue.newBuilder().setStringValue("B")))
+                .build();
+        assertEquals(java.util.List.of("A", "B"),
+                assertInstanceOf(java.util.List.class, FieldValues.fromFieldValue(list)));
+    }
 }

@@ -15,6 +15,7 @@ import {
   ErrorSchema,
   FieldValueSchema,
   type Hello,
+  ListValueSchema,
   type MetadataGet,
   MetadataSchema,
   MetadataUpdateSchema,
@@ -1351,6 +1352,68 @@ describe('worker command transport', () => {
     // Route freed on the terminal: a second terminal for the same wire is ignored.
     socket().emit(frameCorr(4, MsgType.COMMAND_RESULT, wire, create(CommandResultSchema, {})));
     expect(commandEvents(posted)).toHaveLength(2);
+  });
+
+  it('encodes a list command param and decodes a list command result (#67)', () => {
+    const { posted, send } = connectReady();
+    send({
+      type: 'command',
+      correlation: 7,
+      commandId: 'cmd.bulk',
+      params: {
+        ids: {
+          t: 'list',
+          v: [
+            { t: 'string', v: 'A' },
+            { t: 'string', v: 'B' },
+          ],
+        },
+      },
+    });
+    const cmd = lastFrame(socket().sent);
+    const payload = cmd.payload as Command;
+    const paramValue = payload.params.ids?.value;
+    expect(paramValue?.case).toBe('listValue');
+    const encodedIds =
+      paramValue?.case === 'listValue'
+        ? paramValue.value.values.map((v) =>
+            v.value.case === 'stringValue' ? v.value.value : null
+          )
+        : [];
+    expect(encodedIds).toEqual(['A', 'B']);
+    const wire = cmd.correlation;
+
+    socket().emit(frameCorr(2, MsgType.COMMAND_ACK, wire, create(CommandAckSchema, {})));
+    socket().emit(
+      frameCorr(
+        3,
+        MsgType.COMMAND_RESULT,
+        wire,
+        create(CommandResultSchema, {
+          payload: {
+            ids: create(FieldValueSchema, {
+              value: {
+                case: 'listValue',
+                value: create(ListValueSchema, {
+                  values: [
+                    create(FieldValueSchema, { value: { case: 'stringValue', value: 'A' } }),
+                    create(FieldValueSchema, { value: { case: 'stringValue', value: 'B' } }),
+                  ],
+                }),
+              },
+            }),
+          },
+        })
+      )
+    );
+    const result = commandEvents(posted).find((e) => e.kind === 'commandResult');
+    expect(result?.kind === 'commandResult' && result.payload.ids).toEqual({
+      t: 'list',
+      v: [
+        { t: 'string', v: 'A' },
+        { t: 'string', v: 'B' },
+      ],
+    });
   });
 
   it('routes a REJECT with field errors without a preceding ACK', () => {
