@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SettingsService } from './settings-service.js';
-import type { ScopedValue, SettingDeclaration, SettingsStore } from './types.js';
+import type { Scope, ScopedValue, SettingDeclaration, SettingsStore } from './types.js';
 
 // Restore any console.warn spy between tests so a discarded-value warning in one test can't inflate
 // another's `toHaveBeenCalledOnce` (vitest doesn't auto-reset spies).
@@ -453,6 +453,48 @@ describe('SettingsService — applyExternal (live cross-window sync, #99)', () =
 
     svc.applyExternal('global', '', [{ id: 'flash.ms', value: 9999 }]); // > maximum
     expect(svc.accessor({}).get('flash.ms')).toBe(400); // rejected ⇒ never applied ⇒ default
+  });
+
+  it('connectExternalSync wires store changes to applyExternal and is reversible (StrictMode-safe) (#99)', () => {
+    const subs: Array<
+      (scope: Scope, key: string, entries: Array<{ id: string; value: unknown }>) => void
+    > = [];
+    const store: SettingsStore = {
+      load: () => Promise.resolve([]),
+      save: () => Promise.resolve(),
+      remove: () => Promise.resolve(),
+      subscribe: (onExternal) => {
+        subs.push(onExternal);
+        return () => {
+          const i = subs.indexOf(onExternal);
+          if (i >= 0) {
+            subs.splice(i, 1);
+          }
+        };
+      },
+    };
+    const emitAll = (value: string): void => {
+      for (const s of [...subs]) {
+        s('global', '', [{ id: 'theme.color', value }]);
+      }
+    };
+    const svc = new SettingsService({ store });
+    svc.register(COLOR);
+
+    const off = svc.connectExternalSync();
+    emitAll('ocean');
+    expect(svc.accessor({}).get<string>('theme.color')).toBe('ocean');
+
+    // Unsubscribe (a StrictMode effect-cleanup) drops the live feed — a change is no longer applied…
+    off();
+    emitAll('teal');
+    expect(svc.accessor({}).get<string>('theme.color')).toBe('ocean');
+
+    // …and a RE-subscribe on the SAME service instance restores it (the remount re-runs the effect).
+    const off2 = svc.connectExternalSync();
+    emitAll('coral');
+    expect(svc.accessor({}).get<string>('theme.color')).toBe('coral');
+    off2();
   });
 
   it('does not touch an unrelated scope key', () => {

@@ -118,22 +118,24 @@ export class SettingsService {
   /** Ids registered from framework/code (via {@link register}) — metadata must never clobber or drop these. */
   private readonly codeIds = new Set<string>();
 
-  /** Releases the store's cross-window external-change subscription; undefined when the store has none. */
-  private readonly disposeStoreSub: Unsubscribe | undefined;
-
   constructor(opts: SettingsServiceOptions = {}) {
     this.store = opts.store;
-    // Live cross-window sync (#99, settings.md T10): if the store exposes an external-change feed, apply
-    // another window's committed writes into the cascade + notify. Routes through applyExternal (which
-    // bypasses store.save — no re-broadcast loop). A no-op for an in-memory / non-syncing store.
-    this.disposeStoreSub = this.store?.subscribe?.((scope, key, entries) => {
-      this.applyExternal(scope, key, entries);
-    });
   }
 
-  /** Release the store's cross-window external-change subscription (host/test teardown). Idempotent. */
-  dispose(): void {
-    this.disposeStoreSub?.();
+  /**
+   * Wire the store's LIVE cross-window external-change feed (#99, settings.md T10) into this service:
+   * another window's committed global/app writes are applied via {@link applyExternal} (which bypasses
+   * {@code store.save} — no re-broadcast loop). Returns an unsubscribe so the CALLER owns the lifecycle
+   * (a React effect setup/cleanup) — a subscribe living in the constructor of a `useState`-held singleton
+   * would be lost forever if a StrictMode remount's effect-cleanup released it. Re-callable: each call
+   * makes a fresh subscription. A no-op (returns a noop unsubscribe) when the store has no external feed.
+   */
+  connectExternalSync(): Unsubscribe {
+    return (
+      this.store?.subscribe?.((scope, key, entries) => {
+        this.applyExternal(scope, key, entries);
+      }) ?? (() => undefined)
+    );
   }
 
   /** Register a framework/code declaration. A duplicate id must be an identical declaration (idempotent)

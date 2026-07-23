@@ -715,13 +715,10 @@ export function AppShell({
       }
     });
   }, [settingsService, connection]);
-  // Release the settings service's cross-window live-sync subscription (#99) when the shell unmounts.
-  useEffect(
-    () => () => {
-      settingsService.dispose();
-    },
-    [settingsService]
-  );
+  // Own the settings service's cross-window live-sync subscription (#99) in an effect: the setup
+  // subscribes and the returned cleanup unsubscribes, so a StrictMode remount re-subscribes cleanly (a
+  // subscribe held only in the service constructor would be dropped by the cleanup and never restored).
+  useEffect(() => settingsService.connectExternalSync(), [settingsService]);
   // One command tracker per window (forms-engine.md): every form panel submits through it. Created in an
   // effect (not useMemo) so its connection subscription is owned by the same lifecycle that closes it —
   // a StrictMode double-invoke or a connection change can't leak a subscribed-but-never-closed tracker.
