@@ -122,6 +122,14 @@ const NOTIFICATIONS_PANEL: PanelModel = {
   intents: [],
 };
 
+/** The intent disambiguation picker's state (#69): the raised intent, its candidate handler panels, and the
+ *  safe audit summary computed at raise time (never the full context payload). */
+interface IntentModalState {
+  intent: string;
+  handlers: IntentHandler[];
+  audit: { intent: string; contextType?: string; candidateCount: number };
+}
+
 export interface AppShellProps {
   model: AppModel;
   connection: ConnectionClient;
@@ -998,11 +1006,13 @@ export function AppShell({
   } | null>(null);
   // The intent disambiguation picker (#69): open only when a raised intent resolves to ≥2 handler panels.
   // `audit` carries the safe summary fields already computed at raise time (never the full context payload).
-  const [intentModal, setIntentModal] = useState<{
-    intent: string;
-    handlers: IntentHandler[];
-    audit: { intent: string; contextType?: string; candidateCount: number };
-  } | null>(null);
+  const [intentModal, setIntentModal] = useState<IntentModalState | null>(null);
+  // A ref mirror of the picker state so the metadata-adoption effect (whose closure over `intentModal`
+  // would be stale) can audit a still-open picker's raise as it force-closes it (#69, Codex).
+  const intentModalRef = useRef<IntentModalState | null>(null);
+  useEffect(() => {
+    intentModalRef.current = intentModal;
+  }, [intentModal]);
   const openRowMenu = useCallback(
     (
       viewKey: string,
@@ -1577,6 +1587,14 @@ export function AppShell({
             // command, or a picker that would open a panel the new metadata no longer maps to this intent.
             setRowMenu(null);
             setCommandModal(null);
+            // A still-open picker is a raise that never reached pick/cancel — audit it as force-closed so
+            // every raise records exactly one outcome (#69, Codex). Read the ref, not the stale closure.
+            const pendingIntent = intentModalRef.current;
+            if (pendingIntent !== null) {
+              connection.recordAction('intent.raise', {
+                detail: { ...pendingIntent.audit, outcome: 'metadata-refresh' },
+              });
+            }
             setIntentModal(null);
             orchestrateReadoption(prev, next);
           }

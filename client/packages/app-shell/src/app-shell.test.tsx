@@ -1176,5 +1176,11 @@ describe('AppShell — intent resolver (#69)', () => {
     await waitFor(() => {
       expect(document.querySelector('[data-intent-handler]')).toBeNull();
     });
+    // The interrupted raise is audited exactly once, as force-closed — never a silent unresolved raise.
+    expect(lastIntentRaise(conn)).toMatchObject({
+      intent: 'ViewChart',
+      outcome: 'metadata-refresh',
+      candidateCount: 2,
+    });
   });
 });
