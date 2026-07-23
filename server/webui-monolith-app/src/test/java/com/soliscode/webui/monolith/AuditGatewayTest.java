@@ -230,11 +230,13 @@ class AuditGatewayTest {
     }
 
     /**
-     * A client must not be able to forge a session-lifecycle row through ACTION_LOG — otherwise moving
-     * these server-side buys nothing, because a forged row would be indistinguishable from a real one.
+     * A client must not be able to forge a session-lifecycle (or any server-originated) row through
+     * ACTION_LOG — otherwise moving these server-side buys nothing, because a forged row would be
+     * indistinguishable from a real one. The allow-list (#85) subsumes the old denylist: a forged id isn't
+     * in {@code CLIENT_ACTIONS}, so it's bucketed under {@code action.unknown}, never under its own name.
      */
     @Test
-    void dropsClientActionLogEventsClaimingAServerOriginatedActionId() {
+    void bucketsAForgedServerOriginatedActionIdUnderUnknownNotItsOwnName() {
         gateway.recordActions("s-1", "u-1", "app", List.of(
                 ActionEvent.newBuilder().setAction("session.start").setTsMicros(1).build(),
                 ActionEvent.newBuilder().setAction("session.end").setTsMicros(2).build(),
@@ -242,10 +244,81 @@ class AuditGatewayTest {
 
         assertEquals(0, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action IN ('session.start', 'session.end')",
-                Integer.class), "a client may not write server-originated action ids");
+                Integer.class), "a client may not write server-originated action ids under their own name");
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'action.unknown'", Integer.class),
+                "the two forged ids are bucketed as unknown, not dropped (visible for forensics)");
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action = 'panel.open'", Integer.class),
-                "legitimate client actions in the same batch are still recorded");
+                "legitimate client actions in the same batch are still recorded under their own id");
+    }
+
+    @Test
+    void bucketsAnUnknownClientActionUnderUnknownWithItsClaimedIdInDetail() {
+        gateway.recordActions("s-1", "u-1", "app", List.of(
+                // a synthetic id that looks like a framework action but isn't in the catalog
+                ActionEvent.newBuilder().setAction("panel.pwned").setTsMicros(1)
+                        .setDetail("{\"x\":1}").build(),
+                // a genuine framework action is recorded under its own id (allow-listed)
+                ActionEvent.newBuilder().setAction("workspace.save").setTsMicros(2).build()));
+
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'panel.pwned'", Integer.class),
+                "a synthetic id never masquerades as a framework action");
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'workspace.save'", Integer.class));
+        final String detail = jdbc.queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = 'action.unknown'", String.class);
+        assertTrue(detail != null && detail.contains("panel.pwned"),
+                "the claimed id is preserved in the detail for forensics: " + detail);
+        assertTrue(detail.contains("\"x\":1"), "the original (redacted) detail is retained too");
+    }
+
+    @Test
+    void everyFrameworkActionIdInTheSharedFixtureIsAllowListed() throws Exception {
+        // Drift guard (#85): the server allow-list (CLIENT_ACTIONS) must cover every id the client records.
+        // The shared metadata/vectors/audit fixture is canonical (the TS action-ids test pins the client
+        // call sites to it); a framework action added to the client + fixture but NOT to CLIENT_ACTIONS
+        // would silently bucket under action.unknown — this test fails first.
+        final var fixture = new com.fasterxml.jackson.databind.ObjectMapper().readTree(
+                java.nio.file.Files.readString(java.nio.file.Path.of(
+                        "..", "..", "metadata", "vectors", "audit", "action-ids-v1.json")));
+        final List<ActionEvent> events = new java.util.ArrayList<>();
+        int i = 0;
+        for (final var idNode : fixture.get("clientActions")) {
+            events.add(ActionEvent.newBuilder().setAction(idNode.asText()).setTsMicros(++i).build());
+        }
+        assertTrue(!events.isEmpty(), "the fixture must list the framework action ids");
+        gateway.recordActions("s", "u", "app", events);
+
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'action.unknown'", Integer.class),
+                "every framework id in the fixture must be allow-listed (none buckets to unknown)");
+        assertEquals(events.size(), jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event", Integer.class),
+                "each fixture id is recorded under its own id");
+    }
+
+    @Test
+    void boundsAnOversizedUnknownActionDetailAsValidJsonWithoutLosingClaimedAction() throws Exception {
+        // A hostile/broken client sends a detail well over the column bound. Truncating the serialized
+        // string could corrupt the JSON or cut off the forensic claimedAction; the detail must instead be
+        // dropped so the bucketed row stays valid + attributable (#85, Codex review).
+        final String huge = "{\"blob\":\"" + "x".repeat(20_000) + "\"}";
+        gateway.recordActions("s-1", "u-1", "app", List.of(
+                ActionEvent.newBuilder().setAction("evil.synthetic").setTsMicros(1)
+                        .setPanelId("panel.x").setDetail(huge).build()));
+
+        final String detail = jdbc.queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = 'action.unknown'", String.class);
+        assertTrue(detail != null && detail.length() <= 8192, "the stored detail is bounded to the column width");
+        // Must PARSE (not a mid-JSON cut) and retain the server-added forensic fields.
+        final var parsed = new com.fasterxml.jackson.databind.ObjectMapper().readTree(detail);
+        assertEquals("evil.synthetic", parsed.get("claimedAction").asText(),
+                "the claimed id survives even when the oversized client detail is dropped");
+        assertEquals("panel.x", parsed.get("panelId").asText(), "server-folded ids survive too");
+        assertEquals("oversize", parsed.get("detailDropped").asText(),
+                "the dropped client detail is marked, not silently absent");
     }
 
     /**

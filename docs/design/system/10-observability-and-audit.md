@@ -89,9 +89,13 @@ Purpose: support ("what did the user do/see") and auditing (regulated-environmen
   authenticated handshake and `session.end` on BYE (`detail: {reason}`), both on the **sync/durable**
   path. They are deliberately NOT client actions: a client-reported login is recorded *before* a session
   exists (so there is no subject to attribute it to) and rides the lowest-priority telemetry lane, which
-  the login redirect — or the tab close that follows a logout — tears down before it can flush. Those ids
-  are **reserved**: a client `ACTION_LOG` event claiming `session.start`/`session.end` is dropped at
-  ingest, so a forged row cannot be mistaken for a real one.
+  the login redirect — or the tab close that follows a logout — tears down before it can flush.
+- **`ACTION_LOG` action ids are allow-listed** (the audit twin of the `CLIENT_METRICS` catalog): a client
+  event whose `action` is not a known framework action — a synthetic id, or a **forged** server-originated
+  one (`session.start`/`command.submit`/…) — is recorded under `action.unknown`, its claimed id preserved
+  in the detail. So a forged row can never masquerade as a genuine framework action in audit queries or
+  alerting, while staying visible for forensics. The allow-list must track the client's `recordAction`
+  call sites.
 - **Storage**: `AuditSink` SPI (doc 06). MVP: SQL sink — single append-only table
   `audit_event(id, ts, server_ts, user_id, session_id, app_id, action, severity, detail_json)`,
   time-partitioned (declarative partitioning on PostgreSQL; plain table on H2), with retention
