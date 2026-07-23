@@ -66,8 +66,9 @@ export class LinkBusCore<P extends LinkPort = LinkPort> {
 
   /**
    * @param onMembers Optional sink notified whenever a channel's member count changes (join/leave/
-   * removePort), with the channel id + its new count — the worker feeds it the `client.link.members`
-   * gauge (doc 10). Pure logic otherwise; tests omit it.
+   * removePort), with the channel id + its new count — the worker feeds it the per-channel
+   * `client.link.members` distribution (doc 10; a distribution, not a gauge). Pure logic otherwise;
+   * tests omit it.
    */
   constructor(private readonly onMembers?: (channel: ChannelId, count: number) => void) {}
 

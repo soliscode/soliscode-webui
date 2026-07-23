@@ -164,6 +164,29 @@ class AuditGatewayTest {
                         .count());
     }
 
+    @Test
+    void recordsLinkMembersPerAllowListedChannelAndBucketsUnknownToOther() {
+        gateway.recordClientMetrics(List.of(
+                ClientMetricSample.newBuilder().setName("client.link.members").setValue(3)
+                        .setTsMicros(1).putTags("channel", "red").build(),
+                // an unknown / spoofed channel must NOT mint a new label series — it buckets to `other`
+                ClientMetricSample.newBuilder().setName("client.link.members").setValue(2)
+                        .setTsMicros(2).putTags("channel", "not-a-real-channel").build(),
+                // a missing channel tag also buckets to `other`
+                ClientMetricSample.newBuilder().setName("client.link.members").setValue(1)
+                        .setTsMicros(3).build()));
+
+        // The allow-listed channel gets its own per-channel distribution…
+        assertEquals(1, registry.summary("client.link.members", Metrics.TAG_ORIGIN,
+                Metrics.ORIGIN_CLIENT, "channel", "red").count());
+        // …and the spoofed + missing ones are bounded into a single `other` series (2 observations).
+        assertEquals(2, registry.summary("client.link.members", Metrics.TAG_ORIGIN,
+                Metrics.ORIGIN_CLIENT, "channel", "other").count());
+        // The spoofed channel value never became its own series (cardinality-DoS defence).
+        assertTrue(registry.find("client.link.members").tag("channel", "not-a-real-channel")
+                .summaries().isEmpty());
+    }
+
     // ── #84: session lifecycle is SERVER-originated and durable ──────────────────────────────────
 
     @Test
