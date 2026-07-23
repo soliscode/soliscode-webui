@@ -6,7 +6,7 @@ import type { ColorThemeDefinition, ScVar } from './tokens.js';
  * themes saved against the old vocabulary keep resolving onto the new built-in base; the new bridges +
  * component CSS read only the new names. Drop this map a release after the contract step.
  */
-const TOKEN_ALIASES: Readonly<Record<string, ScVar>> = {
+export const TOKEN_ALIASES: Readonly<Record<string, ScVar>> = {
   '--sc-color-bg': '--sc-color-bg-base',
   '--sc-color-surface': '--sc-color-bg-surface',
   '--sc-color-text-muted': '--sc-color-text-secondary',

@@ -1049,4 +1049,112 @@ class MetadataValidatorTest {
                 """.formatted("a".repeat(128)));
         assertTrue(errors.isEmpty(), "128 characters is allowed (the column width): " + errors);
     }
+
+    // ── #88: app-theme token-graph validation (cycles + unresolved refs) ─────────────────────────
+
+    @Test
+    void acceptsAValidAppThemeOverlay() {
+        assertValid("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [ { "id": "theme.brand", "kind": "color", "mode": "light",
+                    "tokens": { "semantic": { "--sc-color-primary": "#123456" },
+                                "component": { "--sc-table-row-bg": "var(--sc-color-selected)" } } } ] }
+                """);
+    }
+
+    @Test
+    void rejectsAnAppThemeTokenReferenceCycle() {
+        // A THROUGH-BASE cycle: bg-base points at the component token that (in the built-in base) aliases
+        // back to bg-base. The client resolver throws on this — a boot crash for every user of the app.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [ { "id": "theme.cyclic", "kind": "color", "mode": "light",
+                    "tokens": { "semantic": { "--sc-color-bg-base": "var(--sc-table-header-bg)" } } } ] }
+                """, "cycle in theme token references");
+    }
+
+    @Test
+    void rejectsAnAppThemeReferencingAnUnknownToken() {
+        // The client tolerates a dangling ref (renders ''), but doc 07 requires references to resolve, so
+        // the publish check rejects it — the intentional runtime-tolerates / publish-rejects split.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [ { "id": "theme.dangling", "kind": "color", "mode": "light",
+                    "tokens": { "semantic": { "--sc-color-primary": "var(--sc-ref-brand-600)" } } } ] }
+                """, "unknown token: --sc-ref-brand-600");
+    }
+
+    @Test
+    void rejectsANonObjectThemeEntry() {
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" }, "themes": [ 42 ] }
+                """, "theme must be an object");
+    }
+
+    @Test
+    void acceptsAValidDensityAColorWithNoOverlayRefSeriesRampsAndNonStringValues() {
+        // A valid density theme; a color theme may omit `tokens`; a non-string token value is dropped (the
+        // base value stands); ref.series + ref.ramps overlay cleanly — none is a token-reference error.
+        assertValid("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [
+                    { "id": "density.tight", "kind": "density", "tokens": { "--sc-row-height": "20px" } },
+                    { "id": "theme.bare", "kind": "color", "mode": "dark" },
+                    { "id": "theme.series", "kind": "color", "mode": "light",
+                      "tokens": { "ref": { "series": ["#111111", "#222222"],
+                                           "ramps": { "--sc-ref-brand-500": "#333333" } },
+                                  "semantic": { "--sc-color-primary": 123 } } } ] }
+                """);
+    }
+
+    @Test
+    void rejectsACyclicDensityToken() {
+        // Density tokens are folded into the same flattened merged map, so a self-referential one crashes
+        // the client at recompute just like a color cycle — the publish check must catch density too (#88).
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [ { "id": "density.cyclic", "kind": "density",
+                    "tokens": { "--sc-row-height": "var(--sc-row-height)" } } ] }
+                """, "cycle in theme token references");
+    }
+
+    @Test
+    void rejectsACrossAxisColorDensityCycle() {
+        // A color token and a density token that reference each other each RESOLVE against the default
+        // partner (isolated-clean), but the pair cycles once selected together — the runtime flattens both
+        // axes as one map. The cross-axis pass must reject it even though neither theme cycles alone (#88).
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [
+                    { "id": "theme.cross", "kind": "color", "mode": "light",
+                      "tokens": { "semantic": { "--sc-color-bg-base": "var(--sc-row-height)" } } },
+                    { "id": "density.cross", "kind": "density",
+                      "tokens": { "--sc-row-height": "var(--sc-color-bg-base)" } } ] }
+                """, "across the color+density pair");
+    }
+
+    @Test
+    void acceptsAOneWayCrossAxisReferenceThatDoesNotCloseALoop() {
+        // A one-directional cross-axis ref is nonsensical but NOT a cycle — the pair check must not
+        // over-report (a cycle needs the density to reference back).
+        assertValid("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [
+                    { "id": "theme.oneway", "kind": "color", "mode": "light",
+                      "tokens": { "semantic": { "--sc-color-primary": "var(--sc-row-height)" } } },
+                    { "id": "density.plain", "kind": "density", "tokens": { "--sc-row-height": "20px" } } ] }
+                """);
+    }
+
+    @Test
+    void rejectsAnAliasedOldKeyThatFormsAThroughBaseCycle() {
+        // The client aliases pre-ADR-0020 keys at load, so `--sc-color-bg` becomes `--sc-color-bg-base` —
+        // which, pointing at the component token that aliases back to bg-base, is a through-base cycle. The
+        // server must alias too or it would MISS this (the raw key `--sc-color-bg` isn't in the base).
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [ { "id": "theme.aliascycle", "kind": "color", "mode": "light",
+                    "tokens": { "semantic": { "--sc-color-bg": "var(--sc-table-header-bg)" } } } ] }
+                """, "cycle in theme token references");
+    }
 }

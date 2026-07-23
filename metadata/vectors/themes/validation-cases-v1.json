@@ -1,0 +1,118 @@
+{
+  "description": "Cross-language drift fixture for app-theme token-graph validation (#88). Each case is a raw themes[] entry. Both sides normalize it the SAME way (alias.ts key/ref aliasing, interpreter.ts strRecord empty-drop + ref.series-only, resolve.ts merge onto the built-in base). The SERVER (MetadataValidator, Java) rejects a token-reference CYCLE and an UNRESOLVED reference at publish. The CLIENT (ThemeEngine.registerThemes over interpret()) fails CLOSED on a cycle (the theme is skipped) but TOLERATES an unresolved reference (it registers; the ref flattens to ''). That runtime-tolerates / publish-rejects split for unresolved refs is intentional (doc 07) and is exactly what this fixture pins. Run by ThemesVectorTest (Java) and theme-vectors.test.ts (TS, app-shell).",
+  "cases": [
+    {
+      "name": "valid-partial-overlay",
+      "theme": {
+        "id": "theme.ok",
+        "kind": "color",
+        "mode": "light",
+        "tokens": { "semantic": { "--sc-color-primary": "#123456" } }
+      },
+      "server": { "valid": true },
+      "client": { "throws": false }
+    },
+    {
+      "name": "valid-component-var-override",
+      "theme": {
+        "id": "theme.ok2",
+        "kind": "color",
+        "mode": "dark",
+        "tokens": { "component": { "--sc-table-row-bg": "var(--sc-color-selected)" } }
+      },
+      "server": { "valid": true },
+      "client": { "throws": false }
+    },
+    {
+      "name": "valid-aliased-var-reference-in-value",
+      "theme": {
+        "id": "theme.aliasvalue",
+        "kind": "color",
+        "mode": "light",
+        "tokens": { "component": { "--sc-table-row-bg": "var(--sc-color-positive)" } }
+      },
+      "server": { "valid": true },
+      "client": { "throws": false }
+    },
+    {
+      "name": "direct-overlay-cycle",
+      "theme": {
+        "id": "theme.cycle.direct",
+        "kind": "color",
+        "mode": "light",
+        "tokens": {
+          "semantic": {
+            "--sc-color-primary": "var(--sc-color-info)",
+            "--sc-color-info": "var(--sc-color-primary)"
+          }
+        }
+      },
+      "server": { "valid": false, "errorsContain": ["cycle in theme token references"] },
+      "client": { "throws": true }
+    },
+    {
+      "name": "through-base-cycle",
+      "theme": {
+        "id": "theme.cycle.throughbase",
+        "kind": "color",
+        "mode": "light",
+        "tokens": { "semantic": { "--sc-color-bg-base": "var(--sc-table-header-bg)" } }
+      },
+      "server": { "valid": false, "errorsContain": ["cycle in theme token references"] },
+      "client": { "throws": true }
+    },
+    {
+      "name": "aliased-old-key-through-base-cycle",
+      "theme": {
+        "id": "theme.cycle.aliaskey",
+        "kind": "color",
+        "mode": "light",
+        "tokens": { "semantic": { "--sc-color-bg": "var(--sc-table-header-bg)" } }
+      },
+      "server": { "valid": false, "errorsContain": ["cycle in theme token references"] },
+      "client": { "throws": true }
+    },
+    {
+      "name": "unresolved-reference",
+      "theme": {
+        "id": "theme.unresolved",
+        "kind": "color",
+        "mode": "light",
+        "tokens": { "semantic": { "--sc-color-primary": "var(--sc-ref-brand-600)" } }
+      },
+      "server": { "valid": false, "errorsContain": ["unknown token", "--sc-ref-brand-600"] },
+      "client": { "throws": false, "resolvesEmpty": ["--sc-color-primary"] }
+    },
+    {
+      "name": "top-level-tokens-series-ignored-like-the-client",
+      "theme": {
+        "id": "theme.topseries",
+        "kind": "color",
+        "mode": "light",
+        "tokens": { "series": ["var(--sc-nonexistent)"] }
+      },
+      "server": { "valid": true },
+      "client": { "throws": false }
+    },
+    {
+      "name": "valid-density-theme",
+      "theme": {
+        "id": "density.tight",
+        "kind": "density",
+        "tokens": { "--sc-row-height": "20px" }
+      },
+      "server": { "valid": true },
+      "client": { "throws": false }
+    },
+    {
+      "name": "density-self-cycle",
+      "theme": {
+        "id": "density.cycle",
+        "kind": "density",
+        "tokens": { "--sc-row-height": "var(--sc-row-height)" }
+      },
+      "server": { "valid": false, "errorsContain": ["cycle in theme token references"] },
+      "client": { "throws": true }
+    }
+  ]
+}

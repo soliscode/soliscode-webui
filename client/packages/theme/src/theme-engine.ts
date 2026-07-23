@@ -76,6 +76,42 @@ export interface ThemeDraft {
   component: ComponentTokens;
 }
 
+/** A theme dropped at registration because it could not be resolved (see {@link ThemeEngine.registerThemes}). */
+export interface SkippedTheme {
+  id: string;
+  reason: string;
+}
+
+/**
+ * The reason a color theme cannot be safely registered, or `undefined` if it resolves. Trial-flattens the
+ * theme's merged map (built-in base ⊕ overlay ⊕ normal density) exactly as {@link recompute} would: a
+ * token-reference cycle makes {@link flattenTokens} throw, and that message is the reason. (Unresolved
+ * refs are NOT a client error — the resolver tolerates them as '' at runtime; the server rejects them at
+ * publish time, #88.)
+ */
+function colorThemeError(theme: ColorThemeDefinition): string | undefined {
+  try {
+    flattenTokens(mergeTokens(theme, DENSITY_NORMAL));
+    return undefined;
+  } catch (e) {
+    return e instanceof Error ? e.message : 'unresolvable theme';
+  }
+}
+
+/**
+ * The reason a density theme cannot be safely registered, or `undefined` if it resolves. Density tokens
+ * are part of the flattened merged map (mergeTokens folds them in), so a cyclic density token throws just
+ * like a color one — trial-flatten it against the built-in light base to catch that before committing.
+ */
+function densityThemeError(theme: DensityThemeDefinition): string | undefined {
+  try {
+    flattenTokens(mergeTokens(THEME_LIGHT, theme));
+    return undefined;
+  } catch (e) {
+    return e instanceof Error ? e.message : 'unresolvable theme';
+  }
+}
+
 /** The outcome of validating a draft at save time (theme-engine.md): hard errors block; warnings don't. */
 export interface ThemeValidation {
   ok: boolean;
@@ -111,6 +147,10 @@ export class ThemeEngine {
   private readonly store?: ThemeStore;
   // A live preview overrides the active color theme in recompute/mode until cleared (a switch clears it).
   private previewColor: ColorThemeDefinition | null = null;
+  // Set when recompute() had to fall back to the built-in base because the active pair cross-cycled, so
+  // mode() reports the fallback's mode (light) rather than the selected theme's — keeping the degraded
+  // state visually consistent (light tokens + light algorithm), not dark chrome over light tokens (#88).
+  private fellBackToBase = false;
   private draftCounter = 0;
 
   constructor(opts: ThemeEngineOptions = {}) {
@@ -127,19 +167,42 @@ export class ThemeEngine {
    * Register built-in + Application Definition themes (idempotent; later wins by id). Re-applies to
    * registered `:root` sinks so a live re-register that changes the *active* theme's tokens (e.g. a
    * METADATA_UPDATE) repaints immediately (no-op during construction — no targets yet).
+   *
+   * **Fail-closed (#88):** an app theme carrying a token-reference cycle would throw when its merged map
+   * is flattened — at construction if it's the active theme, or on a later switch to it — taking down the
+   * whole shell. Registration is therefore **transactional**: each theme's merged map is trial-flattened
+   * BEFORE it is committed to the map, and a cyclic one is skipped (never registered, so it also can't be
+   * selected later) rather than registered-then-crashed. Density themes get the same guard — their tokens
+   * are part of the flattened merged map too, so a cyclic `--sc-row-height: var(--sc-row-height)` would
+   * crash recompute just as a color cycle would. The skipped themes are returned so the caller can surface
+   * a diagnostic. This is defence-in-depth behind the server publish-time check (MetadataValidator) — a
+   * bad theme should never publish, but a slip must not brick the client.
    */
-  registerThemes(themes: readonly ThemeDefinition[]): void {
+  registerThemes(themes: readonly ThemeDefinition[]): SkippedTheme[] {
+    const skipped: SkippedTheme[] = [];
     for (const theme of themes) {
       if (theme.kind === 'color') {
         // Migrate any pre-ADR-0020 token names to the new anchors so old app/user themes still resolve
         // (a no-op for built-ins, which are already on the new vocabulary).
-        this.colorThemes.set(theme.id, aliasColorTheme(theme));
+        const aliased = aliasColorTheme(theme);
+        const reason = colorThemeError(aliased);
+        if (reason !== undefined) {
+          skipped.push({ id: theme.id, reason });
+          continue;
+        }
+        this.colorThemes.set(theme.id, aliased);
       } else {
+        const reason = densityThemeError(theme);
+        if (reason !== undefined) {
+          skipped.push({ id: theme.id, reason });
+          continue;
+        }
         this.densityThemes.set(theme.id, theme);
       }
     }
     this.recompute();
     this.applyAll();
+    return skipped;
   }
 
   list(kind: Axis): ThemeSummary[] {
@@ -175,6 +238,9 @@ export class ThemeEngine {
 
   /** The active color theme's mode (light/dark) — drives the AntD algorithm + dockview theme class. */
   mode(): 'light' | 'dark' {
+    if (this.fellBackToBase) {
+      return 'light'; // recompute fell back to the light/normal base; report its mode, not the selection's
+    }
     return (this.previewColor ?? this.colorThemes.get(this.colorId))?.mode ?? 'light';
   }
 
@@ -215,8 +281,21 @@ export class ThemeEngine {
       this.densityThemes.get(this.densityId) ??
       this.densityThemes.get(DEFAULT_DENSITY) ??
       DENSITY_NORMAL;
-    this.merged = mergeTokens(color, density);
-    this.concrete = flattenTokens(this.merged);
+    const candidate = mergeTokens(color, density);
+    try {
+      this.concrete = flattenTokens(candidate);
+      this.merged = candidate;
+      this.fellBackToBase = false;
+    } catch {
+      // The ACTIVE (color, density) PAIR cycles. The per-theme registration guard trial-flattens each
+      // theme against the DEFAULT partner, so it can't see a CROSS-AXIS cycle — a color token and a density
+      // token that reference each other only cycle once that specific pair is selected. Fall back to the
+      // built-in base so the shell renders (degraded) instead of throwing at boot/switch; the server
+      // rejects such pairs at publish (#88). Both maps come from a known cycle-free pair, so this can't throw.
+      this.merged = mergeTokens(THEME_LIGHT, DENSITY_NORMAL);
+      this.concrete = flattenTokens(this.merged);
+      this.fellBackToBase = true; // keep mode() consistent with the light base we just fell back to
+    }
   }
 
   // NOTE: writes the current keys but does not remove keys absent from the new theme. Harmless while

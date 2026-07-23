@@ -66,6 +66,103 @@ describe('ThemeEngine', () => {
     expect(engine.tokens()['--sc-color-bg-base']).toBe('#f5f5f5');
   });
 
+  it('skips a cyclic app theme (fail-closed) but keeps valid siblings and never crashes (#88)', () => {
+    const engine = new ThemeEngine();
+    const target = recordingTarget();
+    engine.applyTo(target);
+    // A THROUGH-BASE cycle: the overlay points bg-base at a component token that (in the built-in base)
+    // aliases back to bg-base — bg-base → table-header-bg → bg-base. Flattening this throws, which pre-#88
+    // would take down the shell at registration (or on a later switch to it).
+    const skipped = engine.registerThemes([
+      {
+        id: 'theme.cyclic',
+        kind: 'color',
+        mode: 'light',
+        provenance: 'app',
+        tokens: { semantic: { '--sc-color-bg-base': 'var(--sc-table-header-bg)' } },
+      },
+      {
+        id: 'theme.good',
+        kind: 'color',
+        mode: 'light',
+        provenance: 'app',
+        tokens: { semantic: { '--sc-color-primary': '#abcdef' } },
+      },
+    ]);
+
+    // The cyclic theme is reported + never registered (so it can't be listed OR selected); the valid
+    // sibling in the same batch still registers.
+    expect(skipped.map((s) => s.id)).toEqual(['theme.cyclic']);
+    expect(skipped[0]?.reason ?? '').toMatch(/cycle/);
+    expect(engine.list('color').some((t) => t.id === 'theme.cyclic')).toBe(false);
+    expect(engine.list('color').some((t) => t.id === 'theme.good')).toBe(true);
+
+    // Even selecting the skipped id must not throw — it renders the built-in base, not a crash.
+    expect(() => {
+      engine.setColorTheme('theme.cyclic');
+    }).not.toThrow();
+    expect(engine.tokens()['--sc-color-bg-base']).toBe('#f5f5f5');
+  });
+
+  it('skips a cyclic DENSITY theme too (its tokens are in the flattened merged map) (#88)', () => {
+    const engine = new ThemeEngine();
+    // A self-referential density token is folded into the merged map and would throw at recompute just
+    // like a color cycle — the guard must cover density themes, not only color ones.
+    const skipped = engine.registerThemes([
+      {
+        id: 'density.cyclic',
+        kind: 'density',
+        provenance: 'app',
+        tokens: { '--sc-row-height': 'var(--sc-row-height)' },
+      },
+      {
+        id: 'density.ok',
+        kind: 'density',
+        provenance: 'app',
+        tokens: { '--sc-row-height': '30px' },
+      },
+    ]);
+    expect(skipped.map((s) => s.id)).toEqual(['density.cyclic']);
+    expect(engine.list('density').some((t) => t.id === 'density.cyclic')).toBe(false);
+    expect(engine.list('density').some((t) => t.id === 'density.ok')).toBe(true);
+    expect(() => {
+      engine.setDensity('density.cyclic');
+    }).not.toThrow();
+  });
+
+  it('renders the built-in base (no crash) when the active color×density PAIR cross-cycles (#88)', () => {
+    const engine = new ThemeEngine();
+    // A color token referencing a density token and a density token referencing that color token: each
+    // RESOLVES against the default partner (row-height is a literal in DENSITY_NORMAL; bg-base a literal in
+    // THEME_LIGHT), so the per-theme guard skips neither — but the specific pair cross-cycles.
+    const skipped = engine.registerThemes([
+      {
+        // Dark mode, so the fallback's mode assertion below is meaningful (fallback is the LIGHT base).
+        id: 'theme.cross',
+        kind: 'color',
+        mode: 'dark',
+        provenance: 'app',
+        tokens: { semantic: { '--sc-color-bg-base': 'var(--sc-row-height)' } },
+      },
+      {
+        id: 'density.cross',
+        kind: 'density',
+        provenance: 'app',
+        tokens: { '--sc-row-height': 'var(--sc-color-bg-base)' },
+      },
+    ]);
+    expect(skipped).toEqual([]); // neither is an isolated cycle
+
+    // Selecting the cross-cycling pair must not throw — recompute falls back to the built-in base.
+    expect(() => {
+      engine.setColorTheme('theme.cross');
+      engine.setDensity('density.cross');
+    }).not.toThrow();
+    expect(engine.tokens()['--sc-color-bg-base']).toBe('#f5f5f5'); // fell back to the LIGHT base, not a crash
+    expect(engine.tokens()['--sc-row-height']).toBe('28px');
+    expect(engine.mode()).toBe('light'); // mode tracks the light base we fell back to, NOT the dark selection
+  });
+
   it('falls back to a built-in default when the selected theme is unknown (keeps the preference)', () => {
     const engine = new ThemeEngine();
     engine.setColorTheme('theme.does-not-exist');

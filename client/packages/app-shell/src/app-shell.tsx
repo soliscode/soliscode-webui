@@ -597,7 +597,12 @@ export function AppShell({
   // the engine's freshly-resolved tokens on a theme switch.
   const [, setThemeTick] = useState(0);
   useEffect(() => {
-    engine.registerThemes(model.themes);
+    // Fail-closed (#88): a cyclic app theme is skipped, not crashed. Surface it so an app author sees why
+    // their theme didn't take (the shell keeps booting on the built-in base + the app's valid themes).
+    const skipped = engine.registerThemes(model.themes);
+    for (const s of skipped) {
+      console.warn(`[app-shell] skipped unresolvable app theme "${s.id}": ${s.reason}`);
+    }
     engine.applyTo(document.documentElement.style);
     const offChange = engine.onChange(() => {
       setThemeTick((t) => t + 1);
