@@ -63,11 +63,22 @@ export function ActionOverflowMenu({
   const popupRef = useRef<HTMLDivElement>(null);
   const popupId = useId();
 
-  // Dismiss on an outside mousedown or Escape — active only while open. The trigger and the popup both
+  // If the overflow set empties while open, drop `open` NOW (React's "adjust state during render" pattern —
+  // cheaper than an effect, no extra commit) — otherwise the document listeners below would linger bound
+  // and the popover could spring back open at a stale position when items reappear (Codex). Guarded on
+  // `open` so it can't loop.
+  if (open && items.length === 0) {
+    setOpen(false);
+  }
+
+  // The popover is "showing" only when open AND there is something to show.
+  const showing = open && items.length > 0;
+
+  // Dismiss on an outside mousedown or Escape — bound only while showing. The trigger and the popup both
   // count as "inside", so a click on the kebab toggles it closed via onClick rather than being dismissed
   // here and then reopened.
   useEffect(() => {
-    if (!open) {
+    if (!showing) {
       return;
     }
     const onDown = (event: MouseEvent): void => {
@@ -91,7 +102,7 @@ export function ActionOverflowMenu({
       document.removeEventListener('mousedown', onDown, true);
       document.removeEventListener('keydown', onKey, true);
     };
-  }, [open]);
+  }, [showing]);
 
   if (items.length === 0) {
     return null; // nothing overflowed → no kebab
@@ -117,14 +128,14 @@ export function ActionOverflowMenu({
             size="small"
             icon={MORE_ICON}
             aria-label="More actions"
-            aria-expanded={open}
-            aria-controls={open ? popupId : undefined}
+            aria-expanded={showing}
+            aria-controls={showing ? popupId : undefined}
             data-action={triggerName}
             onClick={toggle}
           />
         </Tooltip>
       </span>
-      {open &&
+      {showing &&
         pos !== null &&
         createPortal(
           <div
