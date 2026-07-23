@@ -17,19 +17,26 @@ function label(id: string): string {
  * {@link ThemeEngine.setColorTheme}/{@link ThemeEngine.setDensity}. One authority (the setting) keeps the
  * selection consistent across reloads + windows, rather than the switcher and settings both mutating the
  * engine. (The setting write is optimistic-synchronous, so the switch is still immediate.)
+ *
+ * `disabled` until persisted settings have loaded: a pick made before `load()` resolves would be
+ * overwritten by the loaded server value (which reseeds the setting map), silently losing the choice. The
+ * engine already shows the user's theme from the localStorage fast-path during that brief window (#89).
  */
 export function ThemeSwitcher({
   engine,
   onSelect,
+  disabled = false,
 }: {
   engine: ThemeEngine;
   onSelect?: (axis: 'color' | 'density', value: string) => void;
+  disabled?: boolean;
 }): ReactElement {
   const current = engine.current();
   return (
     <Space size="middle" data-theme-switcher="">
       <Segmented
         size="small"
+        disabled={disabled}
         aria-label="Color theme"
         value={current.color}
         options={engine.list('color').map((t) => ({ value: t.id, label: label(t.id) }))}
@@ -39,6 +46,7 @@ export function ThemeSwitcher({
       />
       <Segmented
         size="small"
+        disabled={disabled}
         aria-label="Density"
         value={current.density}
         options={engine.list('density').map((t) => ({ value: t.id, label: label(t.id) }))}

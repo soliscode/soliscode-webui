@@ -381,13 +381,19 @@ describe('AppShell', () => {
   const bgBase = (): string =>
     document.documentElement.style.getPropertyValue('--sc-color-bg-base');
 
+  // The switcher is disabled until settings load (#89 pre-load race guard). Wait for it to enable — by
+  // then the initial load has resolved (settingsLoaded), so the switcher writes won't be clobbered.
+  const themeReady = (): Promise<void> =>
+    waitFor(() => {
+      expect(document.querySelectorAll('.ant-segmented-disabled')).toHaveLength(0);
+    });
+
   it('switches the theme through the persisted setting: a switcher pick applies to :root (#89)', async () => {
     const { client } = makeConnection();
     document.documentElement.removeAttribute('style');
     render(<AppShell model={interpret(METADATA)} connection={client} />);
-    await waitFor(() => {
-      expect(bgBase()).toBe('#f5f5f5');
-    }); // default light after boot
+    await themeReady();
+    expect(bgBase()).toBe('#f5f5f5'); // default light after boot
     // The switcher no longer mutates the engine directly (#89) — it writes theme.color and a shell
     // apply-effect applies it. A pick must still repaint :root, proving the single-authority wiring works.
     fireEvent.click(screen.getByText('dark', { exact: true }));
@@ -400,9 +406,7 @@ describe('AppShell', () => {
     const { client } = makeConnection();
     document.documentElement.removeAttribute('style');
     const first = render(<AppShell model={interpret(METADATA)} connection={client} />);
-    await waitFor(() => {
-      expect(bgBase()).toBe('#f5f5f5');
-    });
+    await themeReady();
     fireEvent.click(screen.getByText('dark', { exact: true }));
     await waitFor(() => {
       expect(bgBase()).toBe('#141414');
@@ -426,9 +430,7 @@ describe('AppShell', () => {
     const { client } = makeConnection();
     document.documentElement.removeAttribute('style');
     const first = render(<AppShell model={interpret(METADATA)} connection={client} />);
-    await waitFor(() => {
-      expect(bgBase()).toBe('#f5f5f5');
-    });
+    await themeReady(); // ensure settingsLoaded so the editor reconcile write isn't clobbered by load
 
     // Open the theme editor, copy the built-in DARK theme, and save it. saveTheme switches the engine to
     // the owned copy AND the shell reconciles theme.color to it (the editor bypasses the switcher).
@@ -955,9 +957,10 @@ describe('AppShell', () => {
     });
   });
 
-  it('records a theme.select action when the user switches the color theme', () => {
+  it('records a theme.select action when the user switches the color theme', async () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    await themeReady(); // the switcher is disabled until settings load (#89 race guard)
     // The Segmented color control renders its options as clickable labels.
     fireEvent.click(screen.getByText('dark'));
     expect(conn.recordedActions).toContainEqual({

@@ -1562,6 +1562,7 @@ export function AppShell({
           />
           <ThemeSwitcher
             engine={engine}
+            disabled={!settingsLoaded}
             onSelect={(axis, value) => {
               // Single authority (#89): write the global setting; the apply-effect above applies it to the
               // engine (SettingsService.write is optimistic-synchronous, so the switch is immediate) and
@@ -1606,8 +1607,9 @@ export function AppShell({
                 // switcher), so they'd bypass the persisted selection. Reconcile theme.color with the
                 // engine's now-active color — a saved/selected user theme (or the post-delete fallback)
                 // must survive a reload like a switcher pick does (#89). The apply-effect above mirrors
-                // it to the fast-path cache.
-                if (action === 'theme.save' || action === 'theme.delete') {
+                // it to the fast-path cache. Gated on settingsLoaded, like the switcher: a write before the
+                // initial load resolves would be overwritten by the loaded server value.
+                if (settingsLoaded && (action === 'theme.save' || action === 'theme.delete')) {
                   void chromeAccessor.set('theme.color', engine.current().color, 'global');
                 }
               }}
