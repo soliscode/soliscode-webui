@@ -141,6 +141,12 @@ export interface PanelModel {
   title: string;
   layout: LayoutNode;
   requiredRoles: string[];
+  /**
+   * FDC3 `listensFor` (ADR-0016 Phase 2, #69): the intent names this panel services. The intent resolver
+   * opens a handler panel when its name is raised. A plain name list for the MVP (context-type filtering is
+   * a documented follow-up) — a later version can widen an entry to `{ name, contexts }` without a break.
+   */
+  intents: string[];
 }
 
 /**
@@ -148,12 +154,25 @@ export interface PanelModel {
  * a `command` target opens the command's form prefilled from `bind` (B5a, `mode: "form"` only — `submit`
  * is deferred and dropped). `bulk: "per-row"` fans the command out over the selection (one call per row,
  * B4a-2); absent = single-target. `array` bulk needs a wire list carrier that does not exist yet, so — like
- * an unknown `mode` — it fails closed. `intent` remains deferred (dropped at interpret time, fail-closed).
+ * an unknown `mode` — it fails closed. An `intent` target dispatches through the in-app intent resolver
+ * (ADR-0016 Phase 2, #69): the FDC3 `raiseIntent` operation over the panels that declare they handle it.
  */
 export type ActionTarget =
   | { kind: 'builtin'; action: string }
   | { kind: 'openPanel'; panel: string }
-  | { kind: 'command'; command: string; bind?: Record<string, CompiledExpr>; bulk?: 'per-row' };
+  | { kind: 'command'; command: string; bind?: Record<string, CompiledExpr>; bulk?: 'per-row' }
+  | { kind: 'intent'; intent: string; context?: IntentContext };
+
+/**
+ * FDC3 Context Data attached to an `intent` target (ADR-0016 Phase 2, #69) — a typed structured-clone-safe
+ * object carried verbatim (never a compiled expression). FDC3 requires a non-empty string `type` discriminator
+ * (`fdc3.instrument`, `org.soliscode.*`, …); a "no context" intent simply omits it. Delivery of the context
+ * INTO the resolved view is a deferred follow-up; the MVP resolves + opens + audits it (never silently drops).
+ */
+export interface IntentContext {
+  type: string;
+  [field: string]: unknown;
+}
 
 /** A view/row action's selection requirement (ADR-0019, Phase B): how many rows must be selected. */
 export interface SelectionSpec {
@@ -686,7 +705,34 @@ function actionTarget(value: unknown): ActionTarget | null {
   if (key === 'command') {
     return commandTarget(t);
   }
-  return null; // intent → deferred
+  return intentTarget(t);
+}
+
+/**
+ * Interpret an `intent` action target (ADR-0016 Phase 2, #69): a non-empty intent name + an optional FDC3
+ * {@link IntentContext}. If a `context` is present it must be a non-null, non-array object with a non-empty
+ * string `type` (FDC3 requires it); anything else fails closed (drops the action) rather than dispatching an
+ * intent with a broken payload. Handler resolution is by intent name in the MVP (context-type filtering is a
+ * documented Phase-2 follow-up).
+ */
+function intentTarget(t: Json): ActionTarget | null {
+  const intent = str(t['intent']);
+  if (intent === '') {
+    return null;
+  }
+  const rawContext = t['context'];
+  if (rawContext === undefined) {
+    return { kind: 'intent', intent };
+  }
+  if (typeof rawContext !== 'object' || rawContext === null || Array.isArray(rawContext)) {
+    return null; // a context must be a JSON object
+  }
+  const ctx = rawContext as Record<string, unknown>;
+  const type = typeof ctx['type'] === 'string' ? ctx['type'] : '';
+  if (type === '') {
+    return null; // FDC3 Context requires a non-empty string `type`
+  }
+  return { kind: 'intent', intent, context: { ...ctx, type } };
 }
 
 /**
@@ -882,10 +928,12 @@ function menuItemLabel(target: ActionTarget, panels: Map<string, PanelModel>): s
   if (target.kind === 'openPanel') {
     return panels.get(target.panel)?.title ?? target.panel;
   }
-  // A lowered menu item is only ever openPanel/builtin (menuItemTarget), so this is the builtin case.
-  return target.kind === 'builtin'
-    ? (BUILTIN_ACTION_DEFAULTS[target.action]?.label ?? target.action)
-    : target.command;
+  // A lowered menu item is only ever openPanel/builtin (menuItemTarget); the command/intent arms are
+  // unreachable here but kept exhaustive (return the target's own identifier as a defensive fallback).
+  if (target.kind === 'builtin') {
+    return BUILTIN_ACTION_DEFAULTS[target.action]?.label ?? target.action;
+  }
+  return target.kind === 'command' ? target.command : target.intent;
 }
 
 /** Default icon for a lowered menu item lacking an explicit one: none for a panel, the builtin's glyph. */
@@ -993,7 +1041,13 @@ function interpretPanel(id: string, p: Json, actions: ActionRegistry): PanelMode
     };
   };
   const layout = p['layout'] !== undefined ? walk(obj(p['layout'])) : leaf(obj(p['view']));
-  return { id, title: str(p['title'], id), layout, requiredRoles: roles(p['requiredRoles']) };
+  return {
+    id,
+    title: str(p['title'], id),
+    layout,
+    requiredRoles: roles(p['requiredRoles']),
+    intents: arr(p['intents']).filter((i): i is string => typeof i === 'string' && i !== ''),
+  };
 }
 
 /** The MVP consume reactions; the server validates the authoritative set at publish time. */

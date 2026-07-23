@@ -673,7 +673,8 @@ class MetadataValidatorTest {
                 """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "dataSources": [ { "id": "s", "plugin": "p" } ],
-                  "panels": [ { "id": "panel.blotter", "title": "Blotter", "view": { "type": "custom" } } ],
+                  "panels": [ { "id": "panel.blotter", "title": "Blotter", "intents": ["navigate"],
+                    "view": { "type": "custom" } } ],
                   "commands": [ { "id": "cmd.x", "title": "X", "source": "s", "timeoutMs": 1000,
                     "unknownOutcomeGuidance": "g" } ],
                   "chrome": { "topbar": { "labelStyle": "icon" }, "menubar": { "labelStyle": "text" } },
@@ -687,6 +688,63 @@ class MetadataValidatorTest {
                 """;
         assertTrue(validator.validate(json).isEmpty(),
                 () -> "expected no errors but got " + validator.validate(json));
+    }
+
+    @Test
+    void anIntentTargetNoPanelHandlesIsRejected() {
+        // A typo'd intent now fails publish instead of accept-then-silently-drop (#69).
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "actions": [ { "name": "go", "target": { "intent": "nope" } } ] }
+                """,
+                "unknown intent (no panel handles it): nope");
+    }
+
+    @Test
+    void anIntentHandlerDeclaredInALaterPanelStillResolves() {
+        // The intent registry is built in the first pass, so an action can reference a handler declared AFTER
+        // it in document order (#69) without a false rejection.
+        final String json =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "actions": [ { "name": "go", "target": { "intent": "navigate" } } ],
+                  "panels": [ { "id": "p", "title": "T", "intents": ["navigate"],
+                    "view": { "type": "custom" } } ] }
+                """;
+        assertTrue(validator.validate(json).isEmpty(),
+                () -> "expected no errors but got " + validator.validate(json));
+    }
+
+    @Test
+    void anIntentContextWithoutATypeIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "intents": ["ViewChart"],
+                    "view": { "type": "custom" } } ],
+                  "actions": [ { "name": "c", "target": { "intent": "ViewChart",
+                    "context": { "id": {} } } } ] }
+                """,
+                "context requires a non-empty string 'type'");
+    }
+
+    @Test
+    void aMalformedPanelIntentsListIsRejected() {
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "intents": "navigate",
+                    "view": { "type": "custom" } } ] }
+                """,
+                "intents must be an array");
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "intents": [""],
+                    "view": { "type": "custom" } } ] }
+                """,
+                "an intent name must be a non-empty string");
     }
 
     @Test

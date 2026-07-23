@@ -140,6 +140,9 @@ public final class MetadataValidator {
         // app-declared custom context types (FDC3 standard `fdc3.*` are always known). ADR-0016.
         private final Map<String, Set<String>> tableColumns = new HashMap<>();
         private final Set<String> declaredContextTypes = new HashSet<>();
+        // Intent names handled by SOME panel (FDC3 `listensFor`, ADR-0016 Phase 2, #69). Collected in the
+        // first pass so an `intent` action target can be checked against a handler declared in a LATER panel.
+        private final Set<String> handledIntents = new HashSet<>();
 
         private Context(final JsonNode document) {
             this.root = document;
@@ -180,6 +183,15 @@ public final class MetadataValidator {
             collect("panels", panelIds);
             collect("commands", commandIds);
             collect("menus", new HashSet<>()); // menus get ids too (uniqueness), but aren't ref targets
+            // Register every intent a panel declares it handles (FDC3 `listensFor`, #69) BEFORE any action
+            // target is validated, so an intent action can reference a handler declared in a later panel.
+            for (final JsonNode panel : root.path("panels")) {
+                for (final JsonNode intent : panel.path("intents")) {
+                    if (intent.isTextual() && !intent.asText().isBlank()) {
+                        handledIntents.add(intent.asText());
+                    }
+                }
+            }
             // Index each command's declared param ids (first pass), so a scoped action's `bind` can be typed
             // against them when the panels are validated (which runs before validateCommands).
             for (final JsonNode command : root.path("commands")) {
@@ -359,6 +371,20 @@ public final class MetadataValidator {
                 }
                 // Panel-scope actions[] (ADR-0019 B5b): their own name namespace.
                 validateActionList(node.path("actions"), base + "/actions");
+                // Panel intent handlers (FDC3 `listensFor`, #69): each entry a non-empty string name.
+                final JsonNode intents = node.path("intents");
+                if (!intents.isMissingNode() && !intents.isNull()) {
+                    if (!intents.isArray()) {
+                        err(base + "/intents", "intents must be an array of intent names");
+                    } else {
+                        for (int k = 0; k < intents.size(); k++) {
+                            final JsonNode entry = intents.get(k);
+                            if (!entry.isTextual() || entry.asText().isBlank()) {
+                                err(base + "/intents/" + k, "an intent name must be a non-empty string");
+                            }
+                        }
+                    }
+                }
             });
         }
 
@@ -839,7 +865,27 @@ public final class MetadataValidator {
                     }
                     validateBulkMode(target, base);
                 }
-                default -> { /* intent: Phase B — a non-empty name is enough (no reference registry yet) */ }
+                case "intent" -> {
+                    // An intent must be handled by SOME panel (`panels[].intents`, #69) — else the client
+                    // would raise it and find no handler; a typo now fails publish instead of
+                    // accept-then-silently-drop. Handlers are collected in the first pass, so a handler in a
+                    // LATER panel still resolves.
+                    if (!handledIntents.contains(ref)) {
+                        err(base + "/intent", "unknown intent (no panel handles it): " + ref);
+                    }
+                    // An optional FDC3 `context` must be a JSON object with a non-empty string `type` — the
+                    // interpreter's intentTarget drops the action otherwise, so it must not publish.
+                    if (target.has("context")) {
+                        final JsonNode context = target.path("context");
+                        if (!context.isObject()) {
+                            err(base + "/context", "intent context must be a JSON object");
+                        } else if (!context.path("type").isTextual()
+                                || context.path("type").asText().isBlank()) {
+                            err(base + "/context/type", "intent context requires a non-empty string 'type'");
+                        }
+                    }
+                }
+                default -> { /* unreachable: ACTION_TARGET_KEYS is exhaustive over the switch */ }
             }
         }
 

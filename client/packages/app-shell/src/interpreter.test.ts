@@ -216,7 +216,7 @@ describe('interpret', () => {
       expect(model2.actions.get('a1')?.icon).toEqual({ asset: 'icons/x.svg' });
     });
 
-    it('keeps a command target (B5a) but still drops an intent target (deferred)', () => {
+    it('keeps a command target (B5a) and an intent target (#69)', () => {
       const model2 = withActions([
         { name: 'run-cmd', target: { command: 'cmd.order' } },
         { name: 'go', target: { intent: 'navigate' } },
@@ -224,11 +224,33 @@ describe('interpret', () => {
       ]);
       expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual([
         'run-cmd',
+        'go',
         'keep',
       ]);
       expect(model2.actions.get('run-cmd')?.target).toEqual({
         kind: 'command',
         command: 'cmd.order',
+      });
+      expect(model2.actions.get('go')?.target).toEqual({ kind: 'intent', intent: 'navigate' });
+    });
+
+    it('parses an intent target with an FDC3 context, dropping a context without a `type` (#69)', () => {
+      const model2 = withActions([
+        {
+          name: 'chart',
+          target: {
+            intent: 'ViewChart',
+            context: { type: 'fdc3.instrument', id: { ticker: 'AAPL' } },
+          },
+        },
+        { name: 'no-type', target: { intent: 'ViewChart', context: { id: { ticker: 'AAPL' } } } },
+        { name: 'ctx-array', target: { intent: 'ViewChart', context: ['not', 'an', 'object'] } },
+      ]);
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['chart']);
+      expect(model2.actions.get('chart')?.target).toEqual({
+        kind: 'intent',
+        intent: 'ViewChart',
+        context: { type: 'fdc3.instrument', id: { ticker: 'AAPL' } },
       });
     });
 

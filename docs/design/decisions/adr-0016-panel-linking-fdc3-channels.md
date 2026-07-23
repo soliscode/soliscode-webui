@@ -58,6 +58,18 @@ Channels**, with payloads modeled as **FDC3 Context Data**:
   are a **distinct Desktop-Agent operation** (`raiseIntent`, e.g. ViewChart/open-view), not a field
   on a context — Phase 2 adds an intent resolver/action API; the external FDC3/OpenFin bridge is
   Phase 3, a thin adapter because the internal model already mirrors FDC3.
+  > **Phase-2 landed (#69, Codex design gate — approve).** The in-app intent resolver is realized as
+  > an ADR-0019 `intent` action target `{ intent, context? }` dispatched by the app-shell. A panel
+  > declares the intents it services via `PanelModel.intents` (FDC3 `listensFor`); `raiseIntent(name)`
+  > resolves the handler panels and **opens the sole handler, disambiguates several via a themed picker
+  > modal, or warns on none** (never silent) — audited as a safe `intent.raise` summary. The server
+  > validates an intent target against the union of `panels[].intents` (a typo now fails publish, not
+  > accept-then-silently-drop), pinned by the shared `actions-framework` drift fixtures. Deliberate
+  > Phase-2 simplifications, kept forward-compatible: matching is by intent **name only** (context-type
+  > filtering deferred), and **delivering the context INTO the resolved view** is a tracked follow-up —
+  > the context is parsed + validated (FDC3 requires a non-empty string `type`) + audited, never dropped
+  > silently. Intents stay **separate from the context channels** (no `linkBus` coupling), so the Phase-3
+  > external bridge remains a thin adapter.
 
 ## Alternatives considered
 

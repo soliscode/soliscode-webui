@@ -75,7 +75,9 @@
 >   fixture); **B2** registry scope extension + `ScopeContext`; **B0/selection-snapshot** before **B3**
 >   view+panel surfaces; **B4b** row surface + `bind`; **B5a** `command`-target modal host
 >   (`CommandForm`+`CommandTracker`); **B5b** validator (scoped-unique names, `bind` typed vs the target
->   command's params) + fixtures. `intent` targets stay deferred to the ADR-0016 Phase-2 resolver.
+>   command's params) + fixtures. `intent` targets are realized by the ADR-0016 Phase-2 in-app resolver
+   (**#69**; see that ADR's Phase-2-landed amendment) — a panel declares `intents` (FDC3 `listensFor`),
+   the app-shell opens/disambiguates the handler, and the server rejects an intent no panel handles.
 > - **Amendment (2026-07-17) — B4a re-cut + array-param deferred (Codex design review, proceed-with-changes).**
 >   The wire value model (`command.proto` `map<string, FieldValue> params`; `FieldValue` is a **scalar-only**
 >   oneof — no list) can't carry a true array param, so declaring an `array`/`list` command param would be

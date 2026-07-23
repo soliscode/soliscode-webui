@@ -186,6 +186,10 @@ authorization is still enforced per each bound table's or command's own `require
 subscribe/command time, so a user may open a panel yet receive an `UNAUTHORIZED` subscribe reject
 for a view whose table they lack.
 
+A panel may also declare `intents` — a list of intent names it handles (FDC3 `listensFor`, #69). An
+action with an `intent` target raises the intent, and the in-app resolver opens the handling panel (or
+disambiguates when several handle it); the server rejects an `intent` target no panel's `intents` covers.
+
 Hierarchical example (order blotter): `"hierarchy": { "parentKey": "parentOrderId" }` in a table
 view's config enables tree display over a self-referencing key. Chart view config names the chart
 type, series→column bindings, and history depth; a form view's config (or a top-level `command`)
@@ -262,10 +266,15 @@ discriminated `target` (`command`/`builtin`/`openPanel`/`intent`). Phases A and 
 all four scopes are interpreted and surfaced (global → menu bar/top bar, panel → panel header, view →
 view toolbar, row → row context menu), as are the `builtin`/`openPanel`/`command` targets — the last via
 a command-form modal host prefilled from the action's `bind`. `enabledWhen`/`visibleWhen`/`selection` and
-`row.*`/`selection.*` binds are live. Two things remain deferred, and they fail differently: an
-**`intent`** target (awaiting the ADR-0016 Phase-2 intent resolver) is **accepted by validation but
-dropped by the client**, whereas **`bulk: "array"`** is a **validation error** — only `bulk: "per-row"`
-is allowed until the wire list carrier lands (ADR-0019's 2026-07-17 amendment).
+`row.*`/`selection.*` binds are live. The **`intent`** target (`{ intent, context? }`) is now realized by
+the in-app intent resolver (ADR-0016 Phase 2, #69): a panel declares the intents it services via
+`panels[].intents` (FDC3 `listensFor`), and the app-shell opens the sole handler, disambiguates several via
+a themed picker, or warns on none. The server rejects an intent no panel handles (a typo fails publish,
+not accept-then-silently-drop), and an FDC3 `context` — if present — must be a JSON object with a non-empty
+string `type`. Matching is by intent name only for now, and delivering the `context` into the resolved view
+is a tracked follow-up (the context is validated + audited, never silently dropped). Still deferred:
+**`bulk: "array"`** is a **validation error** — only `bulk: "per-row"` is allowed until the wire list
+carrier lands (ADR-0019's 2026-07-17 amendment).
 
 **Guards and binds are parse-checked at publish** (ADR-0019 B5b-2): `enabledWhen`/`visibleWhen` at every
 scope, plus every `bind` source, must parse as an action expression or the document is rejected — so

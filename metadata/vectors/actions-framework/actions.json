@@ -153,13 +153,23 @@
       }
     },
     {
-      "name": "intent target: server accepts, Phase-A client drops",
+      "name": "intent target: a handled intent — server accepts, client keeps (#69)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
           "id": "a",
           "version": "1"
         },
+        "panels": [
+          {
+            "id": "panel.dest",
+            "title": "Dest",
+            "intents": ["navigate"],
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
         "actions": [
           {
             "name": "go",
@@ -173,7 +183,154 @@
         "valid": true
       },
       "client": {
+        "actionIds": ["go"]
+      }
+    },
+    {
+      "name": "intent target: no panel handles it — server rejects, client trusts + keeps (#69)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "go",
+            "target": {
+              "intent": "nope"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown intent"]
+      },
+      "client": {
+        "actionIds": ["go"]
+      }
+    },
+    {
+      "name": "intent target with an FDC3 context — server accepts, client keeps (#69)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.chart",
+            "title": "Chart",
+            "intents": ["ViewChart"],
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "chart",
+            "target": {
+              "intent": "ViewChart",
+              "context": {
+                "type": "fdc3.instrument",
+                "id": {
+                  "ticker": "AAPL"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["chart"]
+      }
+    },
+    {
+      "name": "intent target with a context missing `type` — both reject (#69)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.chart",
+            "title": "Chart",
+            "intents": ["ViewChart"],
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "chart",
+            "target": {
+              "intent": "ViewChart",
+              "context": {
+                "id": {
+                  "ticker": "AAPL"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["context requires a non-empty string 'type'"]
+      },
+      "client": {
         "actionIds": []
+      }
+    },
+    {
+      "name": "intent handled by TWO panels — server accepts, client keeps (disambiguation is runtime) (#69)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.a",
+            "title": "A",
+            "intents": ["ViewChart"],
+            "view": {
+              "type": "custom"
+            }
+          },
+          {
+            "id": "panel.b",
+            "title": "B",
+            "intents": ["ViewChart"],
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
+        "actions": [
+          {
+            "name": "chart",
+            "target": {
+              "intent": "ViewChart"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["chart"]
       }
     },
     {

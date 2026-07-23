@@ -5,6 +5,7 @@
     "panel.reload",
     "panel.link",
     "panel.unlink",
+    "intent.raise",
     "workspace.save",
     "workspace.load",
     "theme.select",
