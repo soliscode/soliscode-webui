@@ -1006,13 +1006,12 @@ export function AppShell({
   } | null>(null);
   // The intent disambiguation picker (#69): open only when a raised intent resolves to ≥2 handler panels.
   // `audit` carries the safe summary fields already computed at raise time (never the full context payload).
+  // The picker state, mirrored SYNCHRONOUSLY into `intentModalRef` at every open/close site — never a passive
+  // effect — so the metadata-adoption callback (whose closure over the `intentModal` state would be stale)
+  // always sees the current value and audits a force-closed raise exactly once, with no race against a
+  // concurrent pick/cancel (#69, Codex). Every `setIntentModal(x)` is paired with `intentModalRef.current = x`.
   const [intentModal, setIntentModal] = useState<IntentModalState | null>(null);
-  // A ref mirror of the picker state so the metadata-adoption effect (whose closure over `intentModal`
-  // would be stale) can audit a still-open picker's raise as it force-closes it (#69, Codex).
   const intentModalRef = useRef<IntentModalState | null>(null);
-  useEffect(() => {
-    intentModalRef.current = intentModal;
-  }, [intentModal]);
   const openRowMenu = useCallback(
     (
       viewKey: string,
@@ -1387,7 +1386,9 @@ export function AppShell({
         }
         return;
       }
-      setIntentModal({ intent, handlers, audit }); // ≥2 → the user disambiguates
+      const modal: IntentModalState = { intent, handlers, audit }; // ≥2 → the user disambiguates
+      intentModalRef.current = modal;
+      setIntentModal(modal);
     },
     [openView, connection]
   );
@@ -1590,6 +1591,7 @@ export function AppShell({
             // A still-open picker is a raise that never reached pick/cancel — audit it as force-closed so
             // every raise records exactly one outcome (#69, Codex). Read the ref, not the stale closure.
             const pendingIntent = intentModalRef.current;
+            intentModalRef.current = null; // consume it before the async audit so nothing double-counts
             if (pendingIntent !== null) {
               connection.recordAction('intent.raise', {
                 detail: { ...pendingIntent.audit, outcome: 'metadata-refresh' },
@@ -1810,6 +1812,7 @@ export function AppShell({
               detail: { ...intentModal.audit, selectedPanelId: panelId, outcome: 'disambiguated' },
             });
           }
+          intentModalRef.current = null;
           setIntentModal(null);
         }}
         onCancel={() => {
@@ -1818,6 +1821,7 @@ export function AppShell({
               detail: { ...intentModal.audit, outcome: 'cancelled' },
             });
           }
+          intentModalRef.current = null;
           setIntentModal(null);
         }}
       />
