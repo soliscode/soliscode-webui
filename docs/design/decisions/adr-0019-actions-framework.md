@@ -125,6 +125,20 @@
 >   selection: a split panel hosts several views and the selection registry is keyed per **view**, so
 >   there is no single selection to read. A panel-scope guard referencing `selection.*` therefore fails
 >   closed (hidden/disabled), as does a `selection` requirement declared at panel scope.
+> - **Amendment (#70) — the toolbar overflow menu landed (Codex design review, proceed-with-changes).**
+>   The overflow menu deferred by the 2026-07-20 amendment is now implemented for **both** toolbar
+>   surfaces (panel header + view toolbar), sharing one predicate so they can't drift. A single
+>   `toolbarSlot(action, ownScope) → 'inline' | 'overflow' | 'hidden'` replaces the old `showsInToolbar`
+>   boolean: `primary` (or explicit `placement: "toolbar"`) renders inline; everything else that belongs
+>   to the surface falls to a kebab **overflow menu** (`placement: "overflow"` forces it, even for a
+>   `primary` action). An **inherited** action may now opt into the overflow slot too (`placement:
+>   "overflow"`), not just the inline slot. Unknown placements **fail closed** (hidden), and an
+>   own-scope action with **no** `primary` now lands in the overflow rather than inline — realizing the
+>   component spec's "primary as buttons, the rest in the overflow menu". The overflow popover is a plain
+>   `LabeledAction` button list (not `role="menu"`, matching the row menu), body-portaled + `position:
+>   fixed` so a panel's `overflow: hidden` content box can't clip it, and dismisses on outside-click /
+>   Escape / after-invoke. **True Dockview tab-header integration remains deferred** (issue #70 part 2) —
+>   it still needs a per-panel header seam `@soliscode/layout` does not expose.
 
 ## Context
 

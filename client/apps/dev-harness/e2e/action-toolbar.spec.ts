@@ -32,6 +32,18 @@ test('view toolbar renders scoped actions with selection-aware enablement', asyn
     .click({ modifiers: ['ControlOrMeta'] });
   await expect(detail).toBeDisabled();
 
+  // The non-primary `prices-overflow` action lives in the view-toolbar OVERFLOW menu (#70) — the same
+  // split the panel header uses (shared predicate). It is absent inline until the kebab opens it; the
+  // popover portals to <body>, so query it globally.
+  await expect(toolbar.locator('[data-action="prices-overflow"]')).toHaveCount(0);
+  await toolbar.locator('[data-action="view-toolbar-overflow"]').click();
+  await expect(
+    page.locator('[data-action-overflow] [data-action="prices-overflow"]')
+  ).toBeVisible();
+  // An outside click dismisses the overflow.
+  await page.locator('.sc-grid').first().click();
+  await expect(page.locator('[data-action-overflow]')).toHaveCount(0);
+
   // The always-enabled action dispatches its openPanel target.
   await watchlist.click();
   await expect(page.locator('[data-sc-panel="panel.watchlist"]')).toBeVisible();

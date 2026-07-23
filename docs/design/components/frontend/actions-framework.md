@@ -273,10 +273,13 @@ gets no such path — a blank bind **is** a parse error on both sides.
   menu, beside the framework built-ins (close/float/move-to-window) the layout manager already
   renders. **As built (B3c, see the ADR's 2026-07-20 amendment)** this is a panel-level *content*
   toolbar — a `.sc-panel-header` strip at the top of the panel body, above its view layout — **not**
-  chrome inside the Dockview tab, and the **overflow menu is deferred**: every visible panel action
-  renders inline and `placement: "overflow"` is filtered out (not silently rendered inline).
+  chrome inside the Dockview tab. The **overflow menu is now implemented (#70)**: a shared
+  `toolbarSlot` predicate splits members into inline buttons (`primary` / `placement: "toolbar"`) and a
+  kebab overflow menu (the rest, and `placement: "overflow"`); true Dockview-tab-header integration
+  stays deferred (#70 part 2).
 - **View toolbar / context menu** (view) — selection-aware; an action with `selection.min` is
-  disabled until the selection satisfies it.
+  disabled until the selection satisfies it. The toolbar shares the panel header's inline/overflow
+  split (same `toolbarSlot` predicate + overflow menu), so the two surfaces can't drift.
 - **Row** (row) — `rowActions[]` as the right-click context menu and, for `primary` ones, inline
   hover buttons. Inline **cell editing** stays governed by `editable[]` (grid.md); `rowActions` are
   row-level operations.

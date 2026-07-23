@@ -115,3 +115,9 @@ registry.set(
     'M18.3 5.71L12 12.01 5.71 5.71 4.29 7.13 10.59 13.43l-6.3 6.29 1.42 1.42L12 14.84l6.29 6.3 1.42-1.42-6.3-6.29 6.3-6.29z'
   )
 );
+// `more` — a horizontal ellipsis (⋯), the overflow-menu affordance (ADR-0019 panel-header/view-toolbar
+// overflow, #70): three dots so it reads as "more actions" rather than any specific verb.
+registry.set(
+  'more',
+  glyph('M6 10a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4z')
+);

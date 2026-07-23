@@ -1,0 +1,172 @@
+/**
+ * The shared toolbar overflow menu (ADR-0019, #70): a kebab (⋯) trigger that toggles a themed popover of a
+ * surface's overflow-slot actions, each rendered through {@link LabeledAction}. Used by BOTH the panel
+ * header and the view toolbar (via the shared {@link toolbarSlot} predicate) so the two surfaces can't drift.
+ *
+ * The popover is rendered through a body portal + `position: fixed` anchored to the trigger, so a panel's
+ * `overflow: hidden` content box can't clip it. `createPortal` keeps the React tree intact, so AntD theming
+ * from the app-shell's ConfigProvider still applies even though the DOM node hangs off `document.body`.
+ *
+ * It is a plain vertical button list — deliberately NOT `role="menu"` (matching the row menu, which avoids
+ * the menuitem + roving-arrow semantics we don't implement) — so the trigger advertises
+ * `aria-expanded`/`aria-controls`, not `aria-haspopup="menu"`. Dismisses on outside mousedown (the trigger
+ * and popup both count as "inside", so a trigger click toggles rather than close-then-reopen), Escape, and
+ * after an invoke.
+ */
+import { LabeledAction, resolveIcon, type LabelStyle } from '@soliscode/components';
+import { Button, Tooltip } from 'antd';
+import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
+import { createPortal } from 'react-dom';
+
+import type { ActionModel } from './interpreter.js';
+
+/** A visible overflow action + whether its guard leaves it enabled (a disabled item still shows, greyed). */
+export interface OverflowItem {
+  action: ActionModel;
+  enabled: boolean;
+}
+
+export interface ActionOverflowMenuProps {
+  /** The surface's overflow-slot actions (already visibility-filtered + guard-evaluated). */
+  items: OverflowItem[];
+  labelStyle: LabelStyle;
+  /** Invoke the chosen action; the surface binds its own context before passing this in. */
+  invoke: (action: ActionModel) => void;
+  /** `data-action` id for the kebab trigger (tests/e2e). */
+  triggerName?: string;
+}
+
+const POPUP_STYLE = {
+  position: 'fixed',
+  display: 'flex',
+  flexDirection: 'column',
+  alignItems: 'stretch',
+  gap: '2px',
+  padding: '4px',
+  background: 'var(--sc-color-bg-elevated, #fff)',
+  border: '1px solid var(--sc-color-border, #ccc)',
+  boxShadow: '0 2px 8px rgba(0,0,0,0.2)',
+  zIndex: 1000,
+} as const;
+
+const MORE_ICON = resolveIcon('more');
+
+export function ActionOverflowMenu({
+  items,
+  labelStyle,
+  invoke,
+  triggerName = 'overflow-menu',
+}: ActionOverflowMenuProps): ReactElement | null {
+  const [open, setOpen] = useState(false);
+  const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
+  const triggerRef = useRef<HTMLSpanElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  const popupId = useId();
+
+  // If the overflow set empties while open, drop `open` NOW (React's "adjust state during render" pattern —
+  // cheaper than an effect, no extra commit) — otherwise the document listeners below would linger bound
+  // and the popover could spring back open at a stale position when items reappear (Codex). Guarded on
+  // `open` so it can't loop.
+  if (open && items.length === 0) {
+    setOpen(false);
+  }
+
+  // The popover is "showing" only when open AND there is something to show.
+  const showing = open && items.length > 0;
+
+  // Dismiss on an outside mousedown or Escape — bound only while showing. The trigger and the popup both
+  // count as "inside", so a click on the kebab toggles it closed via onClick rather than being dismissed
+  // here and then reopened.
+  useEffect(() => {
+    if (!showing) {
+      return;
+    }
+    const onDown = (event: MouseEvent): void => {
+      const target = event.target as Node;
+      if (
+        triggerRef.current?.contains(target) === true ||
+        popupRef.current?.contains(target) === true
+      ) {
+        return;
+      }
+      setOpen(false);
+    };
+    const onKey = (event: KeyboardEvent): void => {
+      if (event.key === 'Escape') {
+        setOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onDown, true);
+    document.addEventListener('keydown', onKey, true);
+    return () => {
+      document.removeEventListener('mousedown', onDown, true);
+      document.removeEventListener('keydown', onKey, true);
+    };
+  }, [showing]);
+
+  if (items.length === 0) {
+    return null; // nothing overflowed → no kebab
+  }
+
+  const toggle = (): void => {
+    if (open) {
+      setOpen(false);
+      return;
+    }
+    const box = triggerRef.current?.getBoundingClientRect();
+    if (box) {
+      setPos({ left: box.left, top: box.bottom + 2 }); // fixed-anchored just below the kebab
+    }
+    setOpen(true);
+  };
+
+  return (
+    <>
+      <span ref={triggerRef} style={{ display: 'inline-flex' }}>
+        <Tooltip title="More actions">
+          <Button
+            size="small"
+            icon={MORE_ICON}
+            aria-label="More actions"
+            aria-expanded={showing}
+            aria-controls={showing ? popupId : undefined}
+            data-action={triggerName}
+            onClick={toggle}
+          />
+        </Tooltip>
+      </span>
+      {showing &&
+        pos !== null &&
+        createPortal(
+          <div
+            ref={popupRef}
+            id={popupId}
+            className="sc-action-overflow"
+            data-action-overflow
+            style={{ ...POPUP_STYLE, left: pos.left, top: pos.top }}
+          >
+            {items.map(({ action, enabled }) => (
+              <LabeledAction
+                key={action.id}
+                name={action.id}
+                size="small"
+                labelStyle={labelStyle}
+                data={{ 'data-overflow-item': '' }}
+                action={{
+                  label: action.label,
+                  icon: action.icon,
+                  description: action.description,
+                  disabled: !enabled,
+                  onInvoke: () => {
+                    invoke(action);
+                    setOpen(false);
+                  },
+                }}
+              />
+            ))}
+          </div>,
+          document.body
+        )}
+    </>
+  );
+}
