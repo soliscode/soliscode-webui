@@ -24,6 +24,8 @@ import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -215,6 +217,83 @@ class MarketSimulatorBlotterTest {
         plugin.execute(order(10L), new NoopCallback());
 
         assertTrue(listener.events.isEmpty(), "a closed blotter subscription receives nothing");
+    }
+
+    @Test
+    void capsTheBookAndEmitsDeletesWhenTheOldestOrderIsEvicted() {
+        final CapturingListener listener = new CapturingListener();
+        // Cap = 2 orders, 1 fill each → a 3rd order evicts the 1st (its exec child + its root).
+        final MarketSimulatorPlugin plugin = started((source, spec) -> { },
+                Map.of("fillsPerOrder", "1", "fillDelayMs", "1", "maxBlotterOrders", "2"));
+        plugin.subscribe(blotterSpec(), listener);
+
+        plugin.execute(order(10L), new NoopCallback()); // 1st order (its id is the eldest)
+        final String evictedId = records(listener).get(0).fields().getString(MarketSimulatorPlugin.COL_ID);
+        plugin.execute(order(10L), new NoopCallback()); // 2nd
+        plugin.execute(order(10L), new NoopCallback()); // 3rd → pushes past the cap, evicts the 1st
+
+        // Eviction emitted a delete for the evicted order's execution child AND its root (so downstream
+        // caches release the rows) — children-before-root, and nothing for the retained orders.
+        final List<RecordKey> deletes =
+                listener.events.stream().filter(e -> e.type().equals("delete")).map(Event::key).toList();
+        assertEquals(2, deletes.size(), "the evicted order's exec + root are deleted, nothing else");
+        assertTrue(deletes.get(0).value().startsWith(evictedId + "-E"), "exec child deleted first");
+        assertEquals(evictedId, deletes.get(1).value(), "then the order root");
+
+        // The book is capped: a fresh subscriber replays exactly 2 order roots, the eldest gone.
+        final CapturingListener late = new CapturingListener();
+        plugin.subscribe(blotterSpec(), late);
+        final long roots = records(late).stream()
+                .filter(e -> "order".equals(e.fields().getString(MarketSimulatorPlugin.COL_KIND))).count();
+        assertEquals(2, roots, "the book retains at most maxBlotterOrders (2)");
+        assertFalse(records(late).stream()
+                .anyMatch(e -> evictedId.equals(e.fields().getString(MarketSimulatorPlugin.COL_ID))),
+                "the evicted order is no longer replayed");
+    }
+
+    @Test
+    void aReplayThatThrowsLeavesNoListenerRegistered() {
+        final MarketSimulatorPlugin plugin =
+                started((source, spec) -> { }, Map.of("fillsPerOrder", "1", "fillDelayMs", "1"));
+        plugin.execute(order(10L), new NoopCallback()); // one order in the book for the replay to hit
+
+        // A listener that COUNTS its onRecord calls and rejects the replay (throws on the first). The
+        // subscribe propagates the throw and — the fix (register LAST) — never registers it.
+        final java.util.concurrent.atomic.AtomicInteger calls = new java.util.concurrent.atomic.AtomicInteger();
+        final SubscriptionListener throwing = new SubscriptionListener() {
+            @Override
+            public void onRecord(final RecordKey key, final FieldMap fields) {
+                calls.incrementAndGet();
+                throw new IllegalStateException("listener rejects the replay");
+            }
+
+            @Override
+            public void onPatch(final RecordKey key, final FieldMap changed) {
+                calls.incrementAndGet();
+            }
+
+            @Override
+            public void onDelete(final RecordKey key) {
+                // unused
+            }
+
+            @Override
+            public void onClear() {
+                // unused
+            }
+        };
+        assertThrows(IllegalStateException.class, () -> plugin.subscribe(blotterSpec(), throwing));
+        assertEquals(1, calls.get(), "the replay invoked the listener once, then threw");
+
+        // A new order MUST NOT reach the throwing listener — a failed subscribe left NOTHING registered.
+        // Had it leaked into blotterListeners (register-first), its onRecord would fire again here (whether
+        // or not the emit path swallows the throw), pushing the count past 1.
+        try {
+            plugin.execute(order(10L), new NoopCallback());
+        } catch (final RuntimeException leakedRethrow) {
+            // a leaked listener could rethrow through the emit path — either way the count below tells.
+        }
+        assertEquals(1, calls.get(), "no further delivery: the failed subscribe registered nothing (#94)");
     }
 
     @Test
