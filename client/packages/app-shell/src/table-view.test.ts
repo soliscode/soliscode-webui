@@ -402,4 +402,50 @@ describe('mountTableView panel linking (ADR-0016)', () => {
     // …and torn down on dispose so a late link selection can't reach a destroyed grid.
     expect(unsub).toHaveBeenCalledTimes(1);
   });
+
+  it('never leaks the link filter into the persisted user filter on a reject rollback (#74)', () => {
+    const setViewState = vi.fn();
+    const link = createPanelLinkOverlay();
+    const host: PanelHost = {
+      initialViewState: undefined,
+      setViewState,
+      selection: createPanelSelection(),
+      link,
+    };
+    const h = makeHarness();
+    const { dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler(),
+      host
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+
+    // A link filter arrives (consume `filter` overlay) — ANDed onto the user filter, never persisted.
+    link.applyFilter([{ column: 'symbol', op: 'eq', values: ['LINKVAL'] }]);
+
+    const typeFilter = (value: string): void => {
+      const el = container.querySelector<HTMLInputElement>('.sc-filter-row [data-col="symbol"]');
+      if (el) {
+        el.value = value;
+        el.dispatchEvent(new Event('input'));
+      }
+      vi.advanceTimersByTime(300);
+    };
+    typeFilter('AAP'); // user filter committed (server holds AAP AND LINKVAL)
+    typeFilter('MSF'); // a second edit, pending
+    h.emitReject({ code: 4, message: 'invalid filter', terminal: false }); // …rejected
+
+    // #74: the persisted user filter reverts to the user's OWN prior filter (AAP), NOT the combined —
+    // the link clause must never enter user state (it would survive unlink + workspace save).
+    // The persisted view state (its `filter` field) must carry the user's own filter, not the link clause.
+    const persisted = JSON.stringify(setViewState.mock.calls.at(-1)?.[0] ?? {});
+    expect(persisted).toContain('AAP');
+    expect(persisted).not.toContain('LINKVAL');
+    // …but the wire still carries the link overlay (the server legitimately holds user AND link).
+    expect(h.updateFilterCalls.at(-1)).toContain('AAP');
+    expect(h.updateFilterCalls.at(-1)).toContain('LINKVAL');
+    dispose();
+  });
 });
