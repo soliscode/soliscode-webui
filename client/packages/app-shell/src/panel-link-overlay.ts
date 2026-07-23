@@ -19,14 +19,28 @@ export interface PanelLinkOverlay {
 
 export function createPanelLinkOverlay(): PanelLinkOverlay {
   const listeners = new Set<(clauses: GridFilterClause[] | null) => void>();
+  // Retain the latest overlay (a BehaviorSubject) and replay it to a late subscriber (#77). A table view
+  // registers `onApplyFilter` only inside `channel.onSubscribed`, but the coordinator can push a channel's
+  // RETAINED context before that (workspace restore rejoins channels after `controller.restore`); without
+  // retention that context is lost and the table comes up missing the link filter its channel-mates have.
+  // Retaining at this shared boundary covers table, chart, and any future overlay consumer. `hasLast`
+  // distinguishes "never applied" (replay nothing) from an explicit retained `null`-clear (replay it — a
+  // harmless no-op for a fresh consumer).
+  let last: GridFilterClause[] | null = null;
+  let hasLast = false;
   return {
     applyFilter: (clauses) => {
+      last = clauses;
+      hasLast = true;
       for (const cb of listeners) {
         cb(clauses);
       }
     },
     onApplyFilter: (cb) => {
       listeners.add(cb);
+      if (hasLast) {
+        cb(last); // replay the retained overlay so a subscriber registering after the push still gets it
+      }
       return () => listeners.delete(cb);
     },
   };
