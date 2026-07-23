@@ -318,12 +318,17 @@ export class ThemeEngine {
     if (this.colorThemes.get(id)?.provenance !== 'user') {
       throw new Error(`not an owned theme: ${id}`);
     }
+    // Durable-first (NOT the optimistic-with-rollback shape saveTheme uses): a delete needs no live
+    // visual feedback to apply, so awaiting the store BEFORE mutating local state eliminates the phantom
+    // delete entirely — a store-rejected delete throws here with nothing removed, so the theme never
+    // vanishes from the UI while still present on the server (#90). (copyTheme/preview don't touch the
+    // store, so neither has this phantom.)
+    await this.store.delete(id);
     this.colorThemes.delete(id);
     if (this.colorId === id || this.previewColor?.id === id) {
       this.previewColor = null;
       this.setColorTheme(this.lightId);
     }
-    await this.store.delete(id);
   }
 
   /**
