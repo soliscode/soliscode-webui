@@ -25,18 +25,17 @@ export function IntentDisambiguationModal({
   handlers,
   onPick,
   onCancel,
-}: IntentDisambiguationModalProps): ReactElement {
+}: IntentDisambiguationModalProps): ReactElement | null {
+  // Unmount entirely when there is no intent (rather than an `open={false}` Modal), so closing it — including
+  // a forced close on a live metadata refresh (#69) — leaves no lingering picker button in the DOM.
+  if (intent === null) {
+    return null;
+  }
   return (
-    <Modal
-      open={intent !== null}
-      title={intent !== null ? `Open “${intent}” with…` : 'Choose a handler'}
-      footer={null}
-      destroyOnHidden
-      onCancel={onCancel}
-    >
+    <Modal open title={`Open “${intent}” with…`} footer={null} destroyOnHidden onCancel={onCancel}>
       <div
         className="sc-intent-disambiguation"
-        data-intent-disambiguation={intent ?? undefined}
+        data-intent-disambiguation={intent}
         style={{ display: 'flex', flexDirection: 'column', alignItems: 'stretch', gap: '8px' }}
       >
         {handlers.map((handler) => (

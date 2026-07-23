@@ -369,6 +369,12 @@ function str(value: unknown, fallback = ''): string {
   return typeof value === 'string' ? value : fallback;
 }
 
+/** True for a whitespace-only (or empty) string — mirrors the server's `isBlank()` so the client's
+ *  fail-closed drops match the server's rejects on unvalidated/local metadata (#69). */
+function isBlank(value: string): boolean {
+  return value.trim() === '';
+}
+
 function roles(value: unknown): string[] {
   return arr(value).filter((r): r is string => typeof r === 'string');
 }
@@ -717,7 +723,7 @@ function actionTarget(value: unknown): ActionTarget | null {
  */
 function intentTarget(t: Json): ActionTarget | null {
   const intent = str(t['intent']);
-  if (intent === '') {
+  if (isBlank(intent)) {
     return null;
   }
   const rawContext = t['context'];
@@ -729,7 +735,7 @@ function intentTarget(t: Json): ActionTarget | null {
   }
   const ctx = rawContext as Record<string, unknown>;
   const type = typeof ctx['type'] === 'string' ? ctx['type'] : '';
-  if (type === '') {
+  if (isBlank(type)) {
     return null; // FDC3 Context requires a non-empty string `type`
   }
   return { kind: 'intent', intent, context: { ...ctx, type } };
@@ -1046,7 +1052,7 @@ function interpretPanel(id: string, p: Json, actions: ActionRegistry): PanelMode
     title: str(p['title'], id),
     layout,
     requiredRoles: roles(p['requiredRoles']),
-    intents: arr(p['intents']).filter((i): i is string => typeof i === 'string' && i !== ''),
+    intents: arr(p['intents']).filter((i): i is string => typeof i === 'string' && !isBlank(i)),
   };
 }
 

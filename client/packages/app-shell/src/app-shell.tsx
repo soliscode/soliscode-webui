@@ -1571,11 +1571,13 @@ export function AppShell({
             // editing.getCommand, the form readopt — resolve against the new catalog.
             modelRef.current = next;
             setModel(next);
-            // Close any open row menu / command modal (ADR-0019 B4b/B5a): a breaking update may badge the
-            // panel + change its rows' actions / the command, so a transient surface must never leave a
-            // stale action clickable or a form bound to an out-of-date command.
+            // Close any open row menu / command modal / intent picker (ADR-0019 B4b/B5a, #69): a breaking
+            // update may badge the panel + change its rows' actions / the command / the intent handlers, so a
+            // transient surface must never leave a stale action clickable, a form bound to an out-of-date
+            // command, or a picker that would open a panel the new metadata no longer maps to this intent.
             setRowMenu(null);
             setCommandModal(null);
+            setIntentModal(null);
             orchestrateReadoption(prev, next);
           }
         })

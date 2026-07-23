@@ -254,6 +254,15 @@ describe('interpret', () => {
       });
     });
 
+    it('drops an intent with a whitespace-only name or context type (matches the server isBlank) (#69)', () => {
+      const model2 = withActions([
+        { name: 'blank-intent', target: { intent: '   ' } },
+        { name: 'blank-type', target: { intent: 'ViewChart', context: { type: '  ' } } },
+        { name: 'ok', target: { intent: 'ViewChart' } },
+      ]);
+      expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['ok']);
+    });
+
     it('compiles a command bind (each value an action-expression) and defaults mode to form', () => {
       const model2 = withActions([
         {

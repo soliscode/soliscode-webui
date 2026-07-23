@@ -1159,4 +1159,22 @@ describe('AppShell — intent resolver (#69)', () => {
     });
     expect(conn.recordedActions.some((a) => a.action === 'panel.open')).toBe(false);
   });
+
+  it('closes an open disambiguation picker on a live metadata refresh (#69, Codex)', async () => {
+    const conn = makeConnection();
+    const { container } = render(
+      <AppShell model={interpret(METADATA_INTENT)} connection={conn.client} />
+    );
+    clickAction(container, 'raise-chart');
+    await waitFor(() => {
+      expect(document.querySelector('[data-intent-handler="panel.chart-b"]')).not.toBeNull();
+    });
+    // A metadata update whose panels no longer handle ViewChart adopts live → the now-stale picker must
+    // close, so a pick can't open a panel the new metadata no longer maps to this intent (V2 has no intents).
+    conn.setDefinition(METADATA_V2);
+    conn.emitMetadataUpdate();
+    await waitFor(() => {
+      expect(document.querySelector('[data-intent-handler]')).toBeNull();
+    });
+  });
 });
