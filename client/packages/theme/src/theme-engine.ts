@@ -147,6 +147,10 @@ export class ThemeEngine {
   private readonly store?: ThemeStore;
   // A live preview overrides the active color theme in recompute/mode until cleared (a switch clears it).
   private previewColor: ColorThemeDefinition | null = null;
+  // Set when recompute() had to fall back to the built-in base because the active pair cross-cycled, so
+  // mode() reports the fallback's mode (light) rather than the selected theme's — keeping the degraded
+  // state visually consistent (light tokens + light algorithm), not dark chrome over light tokens (#88).
+  private fellBackToBase = false;
   private draftCounter = 0;
 
   constructor(opts: ThemeEngineOptions = {}) {
@@ -234,6 +238,9 @@ export class ThemeEngine {
 
   /** The active color theme's mode (light/dark) — drives the AntD algorithm + dockview theme class. */
   mode(): 'light' | 'dark' {
+    if (this.fellBackToBase) {
+      return 'light'; // recompute fell back to the light/normal base; report its mode, not the selection's
+    }
     return (this.previewColor ?? this.colorThemes.get(this.colorId))?.mode ?? 'light';
   }
 
@@ -278,6 +285,7 @@ export class ThemeEngine {
     try {
       this.concrete = flattenTokens(candidate);
       this.merged = candidate;
+      this.fellBackToBase = false;
     } catch {
       // The ACTIVE (color, density) PAIR cycles. The per-theme registration guard trial-flattens each
       // theme against the DEFAULT partner, so it can't see a CROSS-AXIS cycle — a color token and a density
@@ -286,6 +294,7 @@ export class ThemeEngine {
       // rejects such pairs at publish (#88). Both maps come from a known cycle-free pair, so this can't throw.
       this.merged = mergeTokens(THEME_LIGHT, DENSITY_NORMAL);
       this.concrete = flattenTokens(this.merged);
+      this.fellBackToBase = true; // keep mode() consistent with the light base we just fell back to
     }
   }
 

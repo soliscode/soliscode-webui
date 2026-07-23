@@ -137,9 +137,10 @@ describe('ThemeEngine', () => {
     // THEME_LIGHT), so the per-theme guard skips neither — but the specific pair cross-cycles.
     const skipped = engine.registerThemes([
       {
+        // Dark mode, so the fallback's mode assertion below is meaningful (fallback is the LIGHT base).
         id: 'theme.cross',
         kind: 'color',
-        mode: 'light',
+        mode: 'dark',
         provenance: 'app',
         tokens: { semantic: { '--sc-color-bg-base': 'var(--sc-row-height)' } },
       },
@@ -157,8 +158,9 @@ describe('ThemeEngine', () => {
       engine.setColorTheme('theme.cross');
       engine.setDensity('density.cross');
     }).not.toThrow();
-    expect(engine.tokens()['--sc-color-bg-base']).toBe('#f5f5f5'); // fell back to base, not a crash
+    expect(engine.tokens()['--sc-color-bg-base']).toBe('#f5f5f5'); // fell back to the LIGHT base, not a crash
     expect(engine.tokens()['--sc-row-height']).toBe('28px');
+    expect(engine.mode()).toBe('light'); // mode tracks the light base we fell back to, NOT the dark selection
   });
 
   it('falls back to a built-in default when the selected theme is unknown (keeps the preference)', () => {
