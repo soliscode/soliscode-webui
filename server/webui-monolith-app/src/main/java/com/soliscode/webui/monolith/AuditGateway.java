@@ -23,6 +23,7 @@ import com.soliscode.webui.repository.AuditEvent;
 import com.soliscode.webui.repository.AuditSeverity;
 import com.soliscode.webui.repository.AuditSink;
 
+import io.micrometer.core.instrument.DistributionSummary;
 import io.micrometer.core.instrument.MeterRegistry;
 
 /**
@@ -76,11 +77,23 @@ public final class AuditGateway implements CommandAudit {
      */
     private static final Set<String> SERVER_ORIGINATED_ACTIONS = Set.of("session.start", "session.end");
 
+    // client.link.members carries a client-supplied {channel} tag. It is recorded PER CHANNEL, but the
+    // channel is allow-listed against the framework's fixed palette (any other / missing value buckets to
+    // `other`) so an untrusted client can't grow the registry's label cardinality without bound — the same
+    // DoS defence that drops all other client tags (#78). NB this is a per-channel DISTRIBUTION of
+    // client-reported link-group sizes, NOT an authoritative "current members" gauge: membership is
+    // client-side/per-window (ADR-0016), so the server has no single current count to gauge.
+    private static final String METRIC_LINK_MEMBERS = "client.link.members";
+    private static final String TAG_CHANNEL = "channel";
+    private static final String CHANNEL_OTHER = "other";
+    private static final Set<String> LINK_CHANNELS =
+            Set.of("none", "red", "orange", "yellow", "green", "blue", "purple");
+
     /**
      * The ALLOWED client metric names → meter kind (doc 10 §Client). A fixed catalog: any other name is
      * dropped + counted, so untrusted client input can't grow the registry without bound (cardinality
-     * DoS). Client-supplied tags are NOT applied for the same reason — only {@code origin=client} (the
-     * per-channel split for {@code client.link.members} is a follow-up).
+     * DoS). Client-supplied tags are NOT applied for the same reason — only {@code origin=client}, plus the
+     * allow-listed {@code channel} dimension on {@link #METRIC_LINK_MEMBERS}.
      */
     private static final Map<String, MetricKind> CLIENT_CATALOG = Map.ofEntries(
             Map.entry("client.freshness", MetricKind.TIMER),
@@ -312,10 +325,21 @@ public final class AuditGateway implements CommandAudit {
                 case TIMER -> registry
                         .timer(sample.getName(), Metrics.TAG_ORIGIN, Metrics.ORIGIN_CLIENT)
                         .record((long) sample.getValue(), TimeUnit.MILLISECONDS);
-                case SUMMARY -> registry
-                        .summary(sample.getName(), Metrics.TAG_ORIGIN, Metrics.ORIGIN_CLIENT)
-                        .record(sample.getValue());
+                case SUMMARY -> summaryFor(sample).record(sample.getValue());
             }
         }
+    }
+
+    /** The summary for a client sample: {@code origin=client}, plus an allow-listed {@code channel} for
+     *  {@link #METRIC_LINK_MEMBERS} (#78). No other client-supplied tag is applied (cardinality DoS). */
+    private DistributionSummary summaryFor(final ClientMetricSample sample) {
+        if (METRIC_LINK_MEMBERS.equals(sample.getName())) {
+            final String requested = sample.getTagsMap().get(TAG_CHANNEL);
+            final String channel =
+                    requested != null && LINK_CHANNELS.contains(requested) ? requested : CHANNEL_OTHER;
+            return registry.summary(sample.getName(), Metrics.TAG_ORIGIN, Metrics.ORIGIN_CLIENT,
+                    TAG_CHANNEL, channel);
+        }
+        return registry.summary(sample.getName(), Metrics.TAG_ORIGIN, Metrics.ORIGIN_CLIENT);
     }
 }

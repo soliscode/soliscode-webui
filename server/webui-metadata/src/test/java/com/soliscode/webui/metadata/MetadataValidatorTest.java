@@ -586,6 +586,59 @@ class MetadataValidatorTest {
     }
 
     @Test
+    void aLinkingEmitWithAnEmptyContextPathKeyIsRejected() {
+        // #76: an emit key "" is a context path fed to setPath, which no-ops it — the sibling of the
+        // empty-value bug. The server must reject it so the broadcast context isn't silently short a field.
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
+                    "columns": [ { "id": "sym", "type": "string" } ] } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
+                    "linking": { "emits": [ { "type": "fdc3.instrument",
+                      "fields": { "": "sym" } } ] } } } ] }
+                """,
+                "context-path key must have a non-empty segment");
+    }
+
+    @Test
+    void aLinkingEmitWithADotOnlyContextPathKeyIsRejected() {
+        // "." / ".." split to only empty segments — the same setPath no-op as "".
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [ { "id": "t", "type": "source", "source": "s", "key": ["sym"],
+                    "columns": [ { "id": "sym", "type": "string" } ] } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
+                    "linking": { "emits": [ { "type": "fdc3.instrument",
+                      "fields": { "..": "sym" } } ] } } } ] }
+                """,
+                "context-path key must have a non-empty segment");
+    }
+
+    @Test
+    void aLinkingConsumeWithAnEmptyColumnKeyIsRejectedEvenForAVirtualTable() {
+        // For a virtual table (no static schema) the "column not found" check is skipped, so without the
+        // explicit key check an empty consume column key would slip through (#76).
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "tables": [
+                    { "id": "base", "type": "source", "source": "s", "key": ["sym"],
+                      "columns": [ { "id": "sym", "type": "string" } ] },
+                    { "id": "t", "type": "virtual", "pipeline": [
+                      { "op": "filter", "input": "base", "predicate": "true" } ] } ],
+                  "panels": [ { "id": "p", "title": "T", "view": { "type": "table", "table": "t",
+                    "linking": { "consumes": [ { "type": "fdc3.instrument", "reaction": "filter",
+                      "fields": { "": "id.ticker" } } ] } } } ] }
+                """,
+                "consume column key must be a non-empty string");
+    }
+
+    @Test
     void aNonTableViewWithLinkingAgainstAnUnknownTableIsRejected() {
         assertRejected(
                 """

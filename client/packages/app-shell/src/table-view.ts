@@ -204,12 +204,41 @@ export function mountTableView(
   // pendingRevert is the value to roll back to on a reject. columnFilter/searchQuery are the two UI inputs
   // that combine into it.
   let committedFilter: GridFilter = { clauses: [] };
-  let pendingRevert: GridFilter = { clauses: [] };
   let columnFilter: GridFilter = { clauses: [] };
   let searchQuery = '';
+  // The user's committed filter/search that the server last accepted — tracked SEPARATELY from the
+  // combined `committedFilter` so a reject rollback restores the user's OWN state, never the effective
+  // (user AND link) filter (#74). `pendingRevert*` snapshot the previous committed user state for a
+  // single-pending rollback. Cloned, never aliased, so a later in-place mutation can't corrupt a snapshot.
+  let committedUserFilter: GridFilter = { clauses: [] };
+  let committedSearch = '';
+  let pendingRevertUser: GridFilter = { clauses: [] };
+  let pendingRevertSearch = '';
   // Panel-linking filter overlay (ADR-0016 consume `filter`): link clauses ANDed onto the user filter
   // in the effective SUBSCRIBE_UPDATE; never persisted into viewState. Cleared on unlink.
   let linkFilter: GridFilterClause[] = [];
+  // The searchable text columns (resolved once the schema arrives, inside onSubscribed). Lifted here so
+  // the reject handler can recompute the effective filter too — both build it via buildCombined.
+  let searchableColumns: string[] = [];
+  // The effective server filter = the user's per-column clauses (AND) + the link overlay clauses (AND) +
+  // the search query (OR `contains` over searchable columns). The link clauses ride the wire filter but
+  // are NEVER written into viewState or the committed USER state, so leaving the channel or a reject
+  // rollback restores the user's own filter (#74).
+  const buildCombined = (
+    user: GridFilter,
+    search: string,
+    link: GridFilterClause[]
+  ): GridFilter => {
+    const anyOf =
+      search !== '' && searchableColumns.length > 0
+        ? searchableColumns.map((col) => ({
+            column: col,
+            op: 'contains' as const,
+            values: [search],
+          }))
+        : [];
+    return { clauses: [...user.clauses, ...link], anyOf };
+  };
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
   });
@@ -447,28 +476,29 @@ export function mountTableView(
     });
 
     // Full-text search (tables.md T9): the searchable text columns the search box ORs `contains` over.
-    const searchableColumns = tableConfig.columns
+    // Assigns the lifted `searchableColumns` (declared above so the reject handler shares it).
+    searchableColumns = tableConfig.columns
       .filter((c) => c.searchable && filterKindFor(schemaTypeById.get(c.ref)) === 'text')
       .map((c) => c.ref);
     const searchEnabled =
       tableConfig.search && searchableColumns.length > 0 && tableConfig.hierarchy === undefined;
 
-    // Combine the per-column filter (AND) + the search query (OR over searchable columns) into one
-    // server filter; persist both UI parts. committedFilter/pendingRevert give single-pending rollback.
-    const rebuildAndApply = (): void => {
-      const anyOf =
-        searchQuery !== '' && searchableColumns.length > 0
-          ? searchableColumns.map((col) => ({
-              column: col,
-              op: 'contains' as const,
-              values: [searchQuery],
-            }))
-          : [];
-      // Link filter clauses AND with the user's per-column clauses (overlay); they ride the wire filter
-      // but are NOT written into viewState below, so leaving the channel restores the user's own filter.
-      const combined: GridFilter = { clauses: [...columnFilter.clauses, ...linkFilter], anyOf };
-      pendingRevert = committedFilter;
+    // Persist the user's OWN filter/search (never the combined), send the effective combined, and record
+    // both the combined (for the reject comparison) and the user state (for a clean rollback).
+    //
+    // `fromUserEdit` advances the rollback floor (`pendingRevert*`) ONLY for an actual user edit. A
+    // link-only overlay change (host-driven, the user state unchanged) must NOT touch the floor: otherwise
+    // a reject after an intervening link change would revert to the wrong user filter, or trip the
+    // loop-guard and drop both the user state and the link (#74 High).
+    const rebuildAndApply = (fromUserEdit: boolean): void => {
+      const combined = buildCombined(columnFilter, searchQuery, linkFilter);
+      if (fromUserEdit) {
+        pendingRevertUser = committedUserFilter;
+        pendingRevertSearch = committedSearch;
+      }
       committedFilter = combined;
+      committedUserFilter = { clauses: [...columnFilter.clauses] }; // clone — not an alias of columnFilter
+      committedSearch = searchQuery;
       viewState = {
         ...viewState,
         filter: columnFilter.clauses.length > 0 ? columnFilter : undefined,
@@ -480,18 +510,12 @@ export function mountTableView(
     };
     const onColumnFilter = (filter: GridFilter): void => {
       columnFilter = filter;
-      rebuildAndApply();
+      rebuildAndApply(true);
     };
     const onSearch = (query: string): void => {
       searchQuery = query;
-      rebuildAndApply();
+      rebuildAndApply(true);
     };
-    // Panel linking (ADR-0016): apply a link filter overlay (AND with the user filter) or clear it on
-    // unlink. Re-applies through the same path as a user filter edit, so it composes + reverts cleanly.
-    offLinkFilter = host?.link.onApplyFilter((clauses) => {
-      linkFilter = clauses ?? [];
-      rebuildAndApply();
-    });
     // Persist viewState, re-resolve, and rebuild the grid — the shared tail of every column-layout op.
     const applyLayoutChange = (): void => {
       host?.setViewState(viewState);
@@ -607,29 +631,48 @@ export function mountTableView(
       grid.setFilter(columnFilter);
       grid.setSearch(searchQuery);
       if (columnFilter.clauses.length > 0 || searchQuery !== '') {
-        rebuildAndApply();
+        rebuildAndApply(true);
       }
     }
+    // Panel linking (ADR-0016): apply a link filter overlay (AND with the user filter) or clear it on
+    // unlink. Registered AFTER the persisted filter/search restore above (#77 High): the overlay retains
+    // and REPLAYS its latest value on registration, so registering earlier would fire rebuildAndApply with
+    // an empty (not-yet-restored) user filter and clobber the persisted one. A link change is NOT a user
+    // edit, so it doesn't advance the rollback floor.
+    offLinkFilter = host?.link.onApplyFilter((clauses) => {
+      linkFilter = clauses ?? [];
+      rebuildAndApply(false);
+    });
   });
   const offReject = channel.onReject((rejection) => {
     // A non-terminal reject is a rejected SUBSCRIBE_UPDATE (the live stream stays) — in practice an
     // invalid filter/search. Revert to the last good state and keep the grid, rather than replacing the
     // panel. Re-derive the two UI inputs from the committed combined filter so later edits build on it.
     if (!rejection.terminal) {
-      // Revert to the last-good filter. pendingRevert is the value before the rejected edit; but edits are
-      // only debounced, not strictly serialized, so with overlapping in-flight updates pendingRevert can
-      // itself be a filter the server rejects. Guard against re-sending the very filter that was just
-      // rejected (which would loop: resend → reject → resend …) by falling back to the always-valid empty
-      // filter, and drop the revert floor to empty so any further reject in a storm settles, never loops.
+      // Revert to the last-good USER state (never the combined — that's how the link filter used to leak
+      // into the persisted user filter, #74). Restore the user's columnFilter/searchQuery from the pending
+      // snapshot, then recompute the effective filter to resend FRESH from that reverted user state + the
+      // CURRENT link overlay (not the old combined snapshot, which could carry a stale link — Codex). Edits
+      // are only debounced, not strictly serialized, so with overlapping in-flight updates the revert
+      // target can itself be a filter the server rejects; guard against re-sending the very filter that was
+      // just rejected (which would loop: resend → reject → resend …) by falling back to the always-valid
+      // EMPTY user state (and an empty resend), so any further reject in a storm settles, never loops.
       const rejected = serializeFilter(committedFilter);
-      let revertTarget = pendingRevert;
-      if (serializeFilter(revertTarget) === rejected) {
-        revertTarget = { clauses: [] };
+      let revertUser: GridFilter = pendingRevertUser;
+      let revertSearch = pendingRevertSearch;
+      let resend = buildCombined(revertUser, revertSearch, linkFilter);
+      if (serializeFilter(resend) === rejected) {
+        revertUser = { clauses: [] };
+        revertSearch = '';
+        resend = { clauses: [] };
       }
-      committedFilter = revertTarget;
-      pendingRevert = { clauses: [] };
-      columnFilter = { clauses: committedFilter.clauses };
-      searchQuery = committedFilter.anyOf?.[0]?.values[0] ?? '';
+      columnFilter = { clauses: [...revertUser.clauses] };
+      searchQuery = revertSearch;
+      committedUserFilter = { clauses: [...revertUser.clauses] };
+      committedSearch = revertSearch;
+      committedFilter = resend;
+      pendingRevertUser = { clauses: [] };
+      pendingRevertSearch = '';
       viewState = {
         ...viewState,
         filter: columnFilter.clauses.length > 0 ? columnFilter : undefined,
@@ -640,7 +683,7 @@ export function mountTableView(
       grid?.setSearch(searchQuery);
       // The worker optimistically cached the REJECTED filter as this stream's remembered spec, so a later
       // sort/expand update (full-state) or a reconnect re-subscribe would otherwise resend the bad filter.
-      // Re-send the reverted (now known-safe) filter to overwrite that cache.
+      // Re-send the reverted (now known-safe) effective filter to overwrite that cache.
       channel.updateFilter(serializeFilter(committedFilter));
       setStatus(`Filter rejected: ${rejection.message}`);
       return;

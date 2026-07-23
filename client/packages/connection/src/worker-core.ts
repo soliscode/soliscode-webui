@@ -314,7 +314,8 @@ export function runConnectionWorker(
 
   // Panel-linking context bus (ADR-0016): client-only, independent of the WebSocket — it fans out over
   // the same `ports` set and adds no SWP frame (handled before the connection gate in handleRequest). It
-  // reports each channel's member count as the `client.link.members` gauge through the metric ring.
+  // reports each channel's member count as a per-channel `client.link.members` distribution (NOT
+  // a gauge — membership is client-side, so there's no authoritative current count) through the metric ring.
   const linkBus = new LinkBusCore<MessagePort>((channel, count) => {
     pushBounded(metricRing, [
       { name: 'client.link.members', value: count, tsMicros: Date.now() * 1000, tags: { channel } },

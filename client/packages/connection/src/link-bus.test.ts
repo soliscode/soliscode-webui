@@ -231,7 +231,7 @@ describe('LinkBusCore', () => {
     expect(w2.messages).toHaveLength(1); // W2 untouched
   });
 
-  it('reports each channel member count on join + leave (the client.link.members gauge)', () => {
+  it('reports each channel member count on join + leave (the client.link.members distribution)', () => {
     const members: [string, number][] = [];
     const bus = new LinkBusCore<FakePort>((channel, count) => members.push([channel, count]));
     const a = new FakePort();
