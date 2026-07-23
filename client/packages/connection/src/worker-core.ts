@@ -94,6 +94,12 @@ const METADATA_REPLY_TIMEOUT_MS = 20_000;
 /** Drop a WS routing entry if no WS_RESULT arrives in this long (bounds the worker-side map). */
 const WS_REPLY_TIMEOUT_MS = 20_000;
 /**
+ * Drop a QUEUED-but-unsent WS request (buffered during a disconnect) after this long, rejecting it (#96).
+ * Kept at/under the window's own request timeout (client.ts METADATA_TIMEOUT_MS) so a slow reconnect can't
+ * flush a WS_PUT/WS_DELETE the caller already gave up on — a mutation after perceived failure (Codex).
+ */
+const WS_QUEUE_TIMEOUT_MS = 15_000;
+/**
  * Margin added beyond a command's own deadline before the worker drops its route as a memory-safety
  * backstop (used only if neither a terminal nor a {@code commandRelease} arrives). The user-visible
  * timeout is the tracker's; this must always exceed it, so it is derived from the command's timeoutMs.
@@ -223,7 +229,12 @@ export function runConnectionWorker(
   // backstop bounds the map if neither a terminal nor a release ever arrives.
   const commandPorts = new Map<string, { port: MessagePort; correlation: number }>();
   let commandSeq = 0n;
-  const pending: Array<{ port: MessagePort; request: PortRequest }> = [];
+  // A queued (buffered-during-disconnect) request; `timer` bounds a queued WS_* request's lifetime (#96).
+  const pending: Array<{
+    port: MessagePort;
+    request: PortRequest;
+    timer?: ReturnType<typeof setTimeout>;
+  }> = [];
   let socket: WebSocket | undefined;
   let status: ConnStatus = { state: 'disconnected' };
   let seq = 0n;
@@ -460,6 +471,9 @@ export function runConnectionWorker(
   const flushPending = (): void => {
     const queued = pending.splice(0);
     for (const item of queued) {
+      if (item.timer !== undefined) {
+        clearTimeout(item.timer); // the request is being sent now — its queue deadline no longer applies
+      }
       processRequest(item.port, item.request);
     }
   };
@@ -536,11 +550,14 @@ export function runConnectionWorker(
     failAllWsRequests(); // reject in-flight WS_* requests (#96) rather than leave them to time out
     // Also reject WS_* requests still QUEUED (never sent — buffered before the socket was ready): on an
     // expiry/logout they'll never be sent, so fail them fast too instead of leaving the promise to time out.
-    for (const { port, request } of pending) {
-      if (request.type === 'wsRequest') {
-        port.postMessage({
+    for (const item of pending) {
+      if (item.timer !== undefined) {
+        clearTimeout(item.timer); // superseded by this drain — don't let the queue deadline fire later
+      }
+      if (item.request.type === 'wsRequest') {
+        item.port.postMessage({
           kind: 'wsError',
-          correlation: request.correlation,
+          correlation: item.request.correlation,
           code: ErrorCode.UNSPECIFIED,
           message: 'session ended',
         });
@@ -1199,7 +1216,33 @@ export function runConnectionWorker(
     if (ready) {
       processRequest(port, request);
     } else {
-      pending.push({ port, request });
+      const entry: {
+        port: MessagePort;
+        request: PortRequest;
+        timer?: ReturnType<typeof setTimeout>;
+      } = {
+        port,
+        request,
+      };
+      if (request.type === 'wsRequest') {
+        // Bound a queued WS_* request's lifetime so a slow reconnect can't flush it AFTER the caller's own
+        // timeout — a WS_PUT/WS_DELETE would otherwise mutate server state after perceived failure (#96).
+        // Idempotent: on flush/forgetSession the entry is removed first, so the fired timer is a no-op.
+        const { correlation } = request;
+        entry.timer = setTimeout(() => {
+          const index = pending.indexOf(entry);
+          if (index >= 0) {
+            pending.splice(index, 1);
+            port.postMessage({
+              kind: 'wsError',
+              correlation,
+              code: ErrorCode.UNSPECIFIED,
+              message: 'request abandoned before send',
+            });
+          }
+        }, WS_QUEUE_TIMEOUT_MS);
+      }
+      pending.push(entry);
     }
   };
 

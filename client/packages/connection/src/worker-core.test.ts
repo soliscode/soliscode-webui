@@ -1060,6 +1060,39 @@ describe('worker reconnect + resume', () => {
     expect(posted.filter((m) => (m as { kind?: string }).kind === 'wsResult')).toHaveLength(1);
     expect(wsError(posted)).toBeUndefined();
   });
+
+  it('drops a QUEUED WS request after its deadline so a late reconnect cannot send it (#96)', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open(); // HELLO sent, but NOT ready (no WELCOME yet) → a wsRequest QUEUES rather than sends
+    const wsPut = (): boolean =>
+      socket()
+        .sent.map((b) => decodeProto(b))
+        .some((f) => f.type === MsgType.WS_PUT);
+
+    send({
+      type: 'wsRequest',
+      correlation: 12,
+      op: 'put',
+      resource: 'workspace',
+      id: 'd',
+      name: 'D',
+      document: '{}',
+    });
+    expect(wsPut()).toBe(false); // queued, not sent
+
+    // The caller's patience elapses before the reconnect handshake completes → the queued request is
+    // dropped + rejected, instead of lingering to be flushed later.
+    vi.advanceTimersByTime(15_000);
+    expect(wsError(posted)).toMatchObject({ correlation: 12 });
+
+    // A late WELCOME (the reconnect finally settles) must NOT flush the abandoned request — no mutation
+    // after the caller already saw failure.
+    socket().emit(
+      serverFrame(2, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+    expect(wsPut()).toBe(false);
+  });
 });
 
 describe('worker command transport', () => {
