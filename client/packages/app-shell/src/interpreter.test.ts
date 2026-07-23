@@ -989,12 +989,13 @@ describe('interpret — settings[] (M6.23 #54)', () => {
   );
 
   it('parses valid declarations and drops unrenderable ones', () => {
-    // Ignore the framework-emitted chrome.* settings (asserted separately); this covers app settings[].
-    expect(model.settings.filter((d) => !d.id.startsWith('chrome.')).map((d) => d.id)).toEqual([
-      'grid.flashDurationMs',
-      'ui.theme.mode',
-      'secret',
-    ]);
+    // Ignore the framework-emitted chrome.*/theme.* settings (asserted separately); this covers app
+    // settings[]. `ui.theme.mode` is an app setting (the `theme.` reservation is a prefix, not a substring).
+    expect(
+      model.settings
+        .filter((d) => !d.id.startsWith('chrome.') && !d.id.startsWith('theme.'))
+        .map((d) => d.id)
+    ).toEqual(['grid.flashDurationMs', 'ui.theme.mode', 'secret']);
   });
 
   it('carries type, bounds, values, scopes, sensitive, and ui hints', () => {
@@ -1027,12 +1028,50 @@ describe('interpret — settings[] (M6.23 #54)', () => {
       })
     );
     expect(withMixedScopes.settings[0]?.scopes).toEqual(['global', 'panel']);
-    // No app settings[] → only the framework-emitted chrome.* settings remain.
+    // No app settings[] → only the framework-emitted chrome.*/theme.* settings remain.
     expect(
       interpret(JSON.stringify({ app: { id: 'a' } })).settings.filter(
-        (d) => !d.id.startsWith('chrome.')
+        (d) => !d.id.startsWith('chrome.') && !d.id.startsWith('theme.')
       )
     ).toEqual([]);
+  });
+
+  it('emits hidden, global-scoped string theme.color/theme.density settings from defaultThemes (#89)', () => {
+    const model = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        defaultThemes: { light: 'theme.brand', density: 'density.compact' },
+      })
+    );
+    const color = model.settings.find((d) => d.id === 'theme.color');
+    const density = model.settings.find((d) => d.id === 'theme.density');
+    // STRING (not enum — theme ids are dynamic; an enum would discard a persisted id absent from `values`
+    // at load), GLOBAL only, hidden (the switcher is their UI), defaulting to the app's designated ids.
+    expect(color).toMatchObject({
+      type: 'string',
+      scopes: ['global'],
+      default: 'theme.brand',
+      ui: { hidden: true },
+    });
+    expect(density).toMatchObject({
+      type: 'string',
+      scopes: ['global'],
+      default: 'density.compact',
+    });
+  });
+
+  it('reserves the theme.* id namespace from app settings[] (#89)', () => {
+    const model = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        settings: [
+          { id: 'theme.color', title: 'hijack', type: 'string', default: 'x', scopes: ['app'] },
+        ],
+      })
+    );
+    // The app-declared theme.color is dropped; the framework's global-scoped one stands.
+    expect(model.settings.filter((d) => d.id === 'theme.color')).toHaveLength(1);
+    expect(model.settings.find((d) => d.id === 'theme.color')?.scopes).toEqual(['global']);
   });
 });
 

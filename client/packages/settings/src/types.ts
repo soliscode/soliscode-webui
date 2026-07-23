@@ -37,7 +37,7 @@ export interface SettingDeclaration {
   scopes: Scope[];
   /** Masked input; value redacted in ACTION_LOG audit events (features/settings.md T12). */
   sensitive?: boolean;
-  ui?: { group?: string; widget?: string; help?: string; order?: number };
+  ui?: { group?: string; widget?: string; help?: string; order?: number; hidden?: boolean };
 }
 
 /** The context an accessor is bound to — supplies the keys for the view/panel/app scopes. */
