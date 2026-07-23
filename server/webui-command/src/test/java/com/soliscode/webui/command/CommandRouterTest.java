@@ -70,6 +70,31 @@ class CommandRouterTest {
         assertEquals(2, outbound.events.size(), "exactly ACK + RESULT");
     }
 
+    /**
+     * #95: a reply that lands WHILE the ACK is being emitted (acked decided, ACK not yet externally emitted)
+     * must not terminate + emit ahead of the ACK. Modelled with an outbound whose ACK emit delivers a reply
+     * — re-entering the router — BEFORE recording, so a terminal emitted independently would record ahead of
+     * the ACK. The wire must still read ACK then terminal; the reply is buffered and drained after the ACK.
+     */
+    @Test
+    void aReplyRacingTheAckEmitDoesNotBeatTheAckOntoTheWire() {
+        final java.util.concurrent.atomic.AtomicBoolean injected = new java.util.concurrent.atomic.AtomicBoolean();
+        final RaceOutbound race = new RaceOutbound(event -> {
+            if (event instanceof CommandEvent.Ack && injected.compareAndSet(false, true)) {
+                client.reply(new CommandReply.Result(client.lastRouteId(),
+                        FieldMap.builder().string("id", "O-1").build()));
+            }
+        });
+        final CommandRouter router = router(CommandAdmission.ALLOW_ALL);
+        router.submit(
+                new CommandContext("sess-1", "trader-1", "market-app", Set.of("trader"), Map.of(), race),
+                validFrame());
+
+        assertEquals(2, race.events.size(), "exactly ACK + terminal");
+        assertInstanceOf(CommandEvent.Ack.class, race.events.get(0), "ACK emitted first, even under the race");
+        assertInstanceOf(CommandEvent.Result.class, race.events.get(1), "then the terminal");
+    }
+
     // ── #81: the ACK gates on the audit DISPOSITION, not merely on audit completion ──────────────
 
     /**
@@ -295,6 +320,22 @@ class CommandRouterTest {
         @Override
         public void emit(final CommandEvent event) {
             events.add(event);
+        }
+    }
+
+    /** Records events AFTER running a per-emit hook — lets a test deliver a reply mid-ACK-emit (#95). */
+    private static final class RaceOutbound implements CommandOutbound {
+        private final List<CommandEvent> events = new CopyOnWriteArrayList<>();
+        private final Consumer<CommandEvent> onEmit;
+
+        RaceOutbound(final Consumer<CommandEvent> hook) {
+            this.onEmit = hook;
+        }
+
+        @Override
+        public void emit(final CommandEvent event) {
+            onEmit.accept(event);   // a "concurrent" reply may land here, during this emit
+            events.add(event);      // recorded AFTER, so a reply-terminal emitted in the hook orders first
         }
     }
 

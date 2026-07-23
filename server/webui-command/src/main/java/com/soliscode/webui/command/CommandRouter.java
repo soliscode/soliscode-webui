@@ -216,10 +216,6 @@ public final class CommandRouter implements AutoCloseable {
         if (action.cancelDeadline() != null) {
             action.cancelDeadline().cancel();   // best-effort
         }
-        if (action.armDeadline()) {
-            state.setDeadline(scheduler.schedule(() -> run(state, state.onTimeout()),
-                    Duration.ofMillis(state.timeoutMs)));
-        }
         for (final CommandEvent event : action.events()) {
             state.ctx.outbound().emit(event);   // emits happen outside the per-command lock
         }
@@ -229,6 +225,24 @@ public final class CommandRouter implements AutoCloseable {
         if (action.releaseInFlight()) {
             releaseAndEvict(state);
         }
+        if (action.drainAfterAck()) {
+            // The ACK has now been EXTERNALLY emitted (above). Mark it observed and drain a reply that raced
+            // that emit, so ACK precedes the terminal in EVERY interleaving (#95). If no reply raced in, the
+            // command is live — arm the deadline NOW, AFTER the ACK, so a timeout can never precede it. A
+            // reply landing between the drain and arming terminates directly; setDeadline cancels the timer
+            // immediately when the state is already terminal, so nothing leaks or double-fires.
+            final Action drained = state.onAckEmitted();
+            if (drained != null) {
+                run(state, drained);
+            } else {
+                armDeadline(state);
+            }
+        }
+    }
+
+    private void armDeadline(final CommandState state) {
+        state.setDeadline(scheduler.schedule(() -> run(state, state.onTimeout()),
+                Duration.ofMillis(state.timeoutMs)));
     }
 
     private void releaseAndEvict(final CommandState state) {
@@ -290,9 +304,14 @@ public final class CommandRouter implements AutoCloseable {
         }
     }
 
-    /** A decided transition's side effects, run outside the per-command lock by {@link #run}. */
-    private record Action(List<CommandEvent> events, String outcome, boolean armDeadline,
-            DeadlineScheduler.Cancellable cancelDeadline, boolean releaseInFlight) {
+    /**
+     * A decided transition's side effects, run outside the per-command lock by {@link #run}.
+     * {@code drainAfterAck} marks the ACK-only action: after its ACK emits, {@code run} calls
+     * {@link CommandState#onAckEmitted} to drain a reply that raced the emit and otherwise arm the deadline
+     * — so the ACK is always externally emitted before any terminal or timeout (#95).
+     */
+    private record Action(List<CommandEvent> events, String outcome,
+            DeadlineScheduler.Cancellable cancelDeadline, boolean releaseInFlight, boolean drainAfterAck) {
     }
 
     /**
@@ -312,6 +331,9 @@ public final class CommandRouter implements AutoCloseable {
         private CommandAudit.Disposition auditDisposition;
         private boolean handoffDone;
         private boolean acked;
+        // Set by run() AFTER the ACK is externally emitted (an emission-observed gate, NOT the ACK-decision
+        // gate `acked`): a reply arriving before this is buffered, not terminated independently (#95).
+        private boolean ackEmitted;
         private boolean terminal;
         private CommandReply bufferedReply;
         private CommandEvent cachedTerminalEvent;
@@ -364,24 +386,47 @@ public final class CommandRouter implements AutoCloseable {
             }
             acked = true;
             final CommandEvent ack = new CommandEvent.Ack(correlation, System.currentTimeMillis() * 1_000);
-            if (bufferedReply != null) {                 // a reply arrived before ACK — emit ACK then the terminal
-                final CommandReply reply = bufferedReply;
+            if (bufferedReply != null) {                 // a reply arrived before the ACK decision — bundle
+                final CommandReply reply = bufferedReply;    // [Ack, terminal] into one action (already ordered)
                 bufferedReply = null;
                 terminal = true;
                 cachedTerminalEvent = toEvent(reply);
                 return new Action(List.of(ack, cachedTerminalEvent),
-                        reply instanceof CommandReply.Reject r ? "REJECT:" + r.code() : "RESULT", false, deadline,
-                        true);
+                        reply instanceof CommandReply.Reject r ? "REJECT:" + r.code() : "RESULT", deadline,
+                        true, false);
             }
-            return new Action(List.of(ack), null, true, null, false);   // ACK now; run() arms the deadline
+            // ACK now, but a reply may still race its emit — mark this the drain-after-ACK action: run()
+            // emits the ACK, THEN drains any raced reply / arms the deadline (#95). No deadline is armed here.
+            return new Action(List.of(ack), null, null, false, true);
+        }
+
+        /**
+         * Called by {@link CommandRouter#run} AFTER the ACK-only action's ACK has been externally emitted.
+         * Records the emission and drains a reply that raced the emit into a terminal (so ACK precedes it);
+         * returns null when no reply raced in (run then arms the deadline) — #95.
+         */
+        synchronized Action onAckEmitted() {
+            ackEmitted = true;
+            if (bufferedReply != null) {
+                final CommandReply reply = bufferedReply;
+                bufferedReply = null;
+                return terminate(toEvent(reply),
+                        reply instanceof CommandReply.Reject r ? "REJECT:" + r.code() : "RESULT");
+            }
+            return null;
         }
 
         synchronized Action onReply(final CommandReply reply) {
             if (terminal) {
                 return null;                  // late reply after a terminal — dropped
             }
-            if (!acked) {
-                bufferedReply = reply;        // hold until the ACK gate opens
+            if (!acked || !ackEmitted) {
+                // Buffer until the ACK is externally EMITTED (not merely decided): a reply landing in the
+                // acked-but-not-yet-emitted window must not terminate + emit independently, or it could beat
+                // the ACK onto the wire (#95). First reply wins — a later one is dropped, not overwritten.
+                if (bufferedReply == null) {
+                    bufferedReply = reply;
+                }
                 return null;
             }
             return terminate(toEvent(reply),
@@ -398,7 +443,7 @@ public final class CommandRouter implements AutoCloseable {
         private Action terminate(final CommandEvent event, final String outcome) {
             terminal = true;
             cachedTerminalEvent = event;
-            return new Action(List.of(event), outcome, false, deadline, true);
+            return new Action(List.of(event), outcome, deadline, true, false);
         }
 
         synchronized void setDeadline(final DeadlineScheduler.Cancellable cancellable) {
