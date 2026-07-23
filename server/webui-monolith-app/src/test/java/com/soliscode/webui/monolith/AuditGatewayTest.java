@@ -230,11 +230,13 @@ class AuditGatewayTest {
     }
 
     /**
-     * A client must not be able to forge a session-lifecycle row through ACTION_LOG — otherwise moving
-     * these server-side buys nothing, because a forged row would be indistinguishable from a real one.
+     * A client must not be able to forge a session-lifecycle (or any server-originated) row through
+     * ACTION_LOG — otherwise moving these server-side buys nothing, because a forged row would be
+     * indistinguishable from a real one. The allow-list (#85) subsumes the old denylist: a forged id isn't
+     * in {@code CLIENT_ACTIONS}, so it's bucketed under {@code action.unknown}, never under its own name.
      */
     @Test
-    void dropsClientActionLogEventsClaimingAServerOriginatedActionId() {
+    void bucketsAForgedServerOriginatedActionIdUnderUnknownNotItsOwnName() {
         gateway.recordActions("s-1", "u-1", "app", List.of(
                 ActionEvent.newBuilder().setAction("session.start").setTsMicros(1).build(),
                 ActionEvent.newBuilder().setAction("session.end").setTsMicros(2).build(),
@@ -242,10 +244,34 @@ class AuditGatewayTest {
 
         assertEquals(0, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action IN ('session.start', 'session.end')",
-                Integer.class), "a client may not write server-originated action ids");
+                Integer.class), "a client may not write server-originated action ids under their own name");
+        assertEquals(2, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'action.unknown'", Integer.class),
+                "the two forged ids are bucketed as unknown, not dropped (visible for forensics)");
         assertEquals(1, jdbc.queryForObject(
                 "SELECT COUNT(*) FROM audit_event WHERE action = 'panel.open'", Integer.class),
-                "legitimate client actions in the same batch are still recorded");
+                "legitimate client actions in the same batch are still recorded under their own id");
+    }
+
+    @Test
+    void bucketsAnUnknownClientActionUnderUnknownWithItsClaimedIdInDetail() {
+        gateway.recordActions("s-1", "u-1", "app", List.of(
+                // a synthetic id that looks like a framework action but isn't in the catalog
+                ActionEvent.newBuilder().setAction("panel.pwned").setTsMicros(1)
+                        .setDetail("{\"x\":1}").build(),
+                // a genuine framework action is recorded under its own id (allow-listed)
+                ActionEvent.newBuilder().setAction("workspace.save").setTsMicros(2).build()));
+
+        assertEquals(0, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'panel.pwned'", Integer.class),
+                "a synthetic id never masquerades as a framework action");
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'workspace.save'", Integer.class));
+        final String detail = jdbc.queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = 'action.unknown'", String.class);
+        assertTrue(detail != null && detail.contains("panel.pwned"),
+                "the claimed id is preserved in the detail for forensics: " + detail);
+        assertTrue(detail.contains("\"x\":1"), "the original (redacted) detail is retained too");
     }
 
     /**

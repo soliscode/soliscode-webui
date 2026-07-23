@@ -65,6 +65,13 @@
       <groupId>org.springframework.boot</groupId>
       <artifactId>spring-boot-starter-actuator</artifactId>
     </dependency>
+    <!-- The Micrometer→Prometheus registry that actually SERVES the /actuator/prometheus scrape the
+         application.yaml exposes (#86). Without it the endpoint is unwired: a scrape returns nothing,
+         which reads as an idle service rather than a broken target. The monolith already has it. -->
+    <dependency>
+      <groupId>io.micrometer</groupId>
+      <artifactId>micrometer-registry-prometheus</artifactId>
+    </dependency>
 
     <dependency>
       <groupId>org.springframework.boot</groupId>

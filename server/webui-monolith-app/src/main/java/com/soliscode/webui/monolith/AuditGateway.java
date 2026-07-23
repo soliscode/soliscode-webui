@@ -67,15 +67,24 @@ public final class AuditGateway implements CommandAudit {
     private static final int MAX_APP_ID = 128;
 
     /**
-     * Action ids the SERVER originates. A client must never be able to write one through {@code
-     * ACTION_LOG}, or a forged row would be indistinguishable from a real session-lifecycle record —
-     * which is the whole point of moving these server-side (#84). Client events naming one of these are
-     * dropped at ingest.
+     * The fixed catalog of framework action ids a CLIENT may record through {@code ACTION_LOG} (doc 10).
+     * An event naming anything else — a synthetic id, or a SERVER-originated one a client is trying to
+     * forge (session.start/command.submit/…) — is bucketed under {@link #ACTION_UNKNOWN} with its claimed
+     * id preserved in the detail, so it can never masquerade as a genuine framework action in audit queries
+     * or alerting, while staying visible for forensics (#85). This is the ACTION_LOG twin of the
+     * {@link #CLIENT_CATALOG} allow-list the same threat model already applies to CLIENT_METRICS.
      *
-     * <p>This is a targeted denylist, not the full ACTION_LOG allow-list that #85 tracks; it closes the
-     * forgery hole this change would otherwise open, without waiting for the broader catalog work.
+     * <p>MUST stay in step with the client's {@code connection.recordAction(...)} call sites (app-shell
+     * workspace/panel/theme + settings-dialog + link-membership); a new framework action added there
+     * without being added here records under {@code action.unknown} rather than its own id.
      */
-    private static final Set<String> SERVER_ORIGINATED_ACTIONS = Set.of("session.start", "session.end");
+    private static final Set<String> CLIENT_ACTIONS = Set.of(
+            "panel.open", "panel.reload", "panel.link", "panel.unlink",
+            "workspace.save", "workspace.load",
+            "theme.select", "theme.create", "theme.copy", "theme.save", "theme.delete",
+            "setting.change", "setting.reset");
+    /** The bucket a non-allow-listed client action id is recorded under (its claimed id goes to detail). */
+    private static final String ACTION_UNKNOWN = "action.unknown";
 
     // client.link.members carries a client-supplied {channel} tag. It is recorded PER CHANNEL, but the
     // channel is allow-listed against the framework's fixed palette (any other / missing value buckets to
@@ -253,20 +262,21 @@ public final class AuditGateway implements CommandAudit {
         final long serverTs = nowMicros();
         final List<AuditEvent> batch = new ArrayList<>(events.size());
         for (final ActionEvent e : events) {
-            if (SERVER_ORIGINATED_ACTIONS.contains(e.getAction())) {
-                // A client claiming a server-originated action id is either broken or forging. Drop it
-                // rather than storing a row indistinguishable from the server's own.
-                log.warn("dropped a client ACTION_LOG event claiming the server-originated id '{}'",
-                        e.getAction());
-                continue;
+            final boolean known = CLIENT_ACTIONS.contains(e.getAction());
+            if (!known) {
+                // Not a framework action id (a synthetic one, or a forged server-originated id): bucket it
+                // under `action.unknown` — the claimed id is kept in the detail below — so it can't pollute
+                // queries/alerts built on real action names (#85).
+                log.debug("bucketed a non-catalog client ACTION_LOG id '{}' as {}", e.getAction(),
+                        ACTION_UNKNOWN);
             }
             // Truncate untrusted action/detail to the column bounds so one over-length client event can't
             // make the whole batch insert fail (and drop the good rows with it).
             batch.add(new AuditEvent(
                     UUID.randomUUID(), e.getTsMicros(), serverTs, userId, sessionId,
                     truncate(appId, MAX_APP_ID),
-                    truncate(e.getAction(), MAX_ACTION), AuditSeverity.INFO,
-                    truncate(actionDetail(e), MAX_DETAIL)));
+                    known ? e.getAction() : ACTION_UNKNOWN, AuditSeverity.INFO,
+                    truncate(actionDetail(e, known), MAX_DETAIL)));
         }
         auditSink.write(batch);
     }
@@ -275,8 +285,13 @@ public final class AuditGateway implements CommandAudit {
         return s.length() <= max ? s : s.substring(0, max);
     }
 
-    /** Fold the event's window/panel ids into its (already-redacted) JSON detail object. */
-    private String actionDetail(final ActionEvent e) {
+    /**
+     * Fold the event's window/panel ids into its (already-redacted) JSON detail object. When the action id
+     * was not in {@link #CLIENT_ACTIONS} (so the row is bucketed under {@link #ACTION_UNKNOWN}), the claimed
+     * id is preserved as {@code claimedAction} — the event stays visible for forensics but distinguishable
+     * from a genuine framework action (#85).
+     */
+    private String actionDetail(final ActionEvent e, final boolean known) {
         ObjectNode node;
         try {
             final var parsed = e.getDetail().isBlank() ? mapper.createObjectNode() : mapper.readTree(e.getDetail());
@@ -289,6 +304,9 @@ public final class AuditGateway implements CommandAudit {
         } catch (final com.fasterxml.jackson.core.JsonProcessingException notJson) {
             node = mapper.createObjectNode();
             node.put("raw", e.getDetail());
+        }
+        if (!known) {
+            node.put("claimedAction", truncate(e.getAction(), MAX_ACTION));
         }
         if (!e.getWindowId().isBlank()) {
             node.put("windowId", e.getWindowId());
