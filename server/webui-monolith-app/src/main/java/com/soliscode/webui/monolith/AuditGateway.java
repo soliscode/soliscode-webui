@@ -76,7 +76,10 @@ public final class AuditGateway implements CommandAudit {
      *
      * <p>MUST stay in step with the client's {@code connection.recordAction(...)} call sites (app-shell
      * workspace/panel/theme + settings-dialog + link-membership); a new framework action added there
-     * without being added here records under {@code action.unknown} rather than its own id.
+     * without being added here records under {@code action.unknown} rather than its own id. Pinned to the
+     * shared {@code metadata/vectors/audit/action-ids-v1.json} fixture by
+     * {@code everyFrameworkActionIdInTheSharedFixtureIsAllowListed} (server) and {@code action-ids.test.ts}
+     * (client), so a drift on either side fails a test.
      */
     private static final Set<String> CLIENT_ACTIONS = Set.of(
             "panel.open", "panel.reload", "panel.link", "panel.unlink",
@@ -270,13 +273,13 @@ public final class AuditGateway implements CommandAudit {
                 log.debug("bucketed a non-catalog client ACTION_LOG id '{}' as {}", e.getAction(),
                         ACTION_UNKNOWN);
             }
-            // Truncate untrusted action/detail to the column bounds so one over-length client event can't
-            // make the whole batch insert fail (and drop the good rows with it).
+            // The action id is truncated to the column bound; the detail self-bounds (see actionDetail), so
+            // one over-length client event can't make the whole batch insert fail (and lose the good rows).
             batch.add(new AuditEvent(
                     UUID.randomUUID(), e.getTsMicros(), serverTs, userId, sessionId,
                     truncate(appId, MAX_APP_ID),
                     known ? e.getAction() : ACTION_UNKNOWN, AuditSeverity.INFO,
-                    truncate(actionDetail(e, known), MAX_DETAIL)));
+                    actionDetail(e, known)));
         }
         auditSink.write(batch);
     }
@@ -286,35 +289,56 @@ public final class AuditGateway implements CommandAudit {
     }
 
     /**
-     * Fold the event's window/panel ids into its (already-redacted) JSON detail object. When the action id
-     * was not in {@link #CLIENT_ACTIONS} (so the row is bucketed under {@link #ACTION_UNKNOWN}), the claimed
-     * id is preserved as {@code claimedAction} — the event stays visible for forensics but distinguishable
-     * from a genuine framework action (#85).
+     * Build the audit detail JSON, bounded to {@link #MAX_DETAIL} as VALID JSON (never a mid-string cut).
+     * Folds the event's window/panel ids into its (already-redacted) detail object, and — when the action
+     * was not in {@link #CLIENT_ACTIONS} (bucketed under {@link #ACTION_UNKNOWN}) — the claimed id as
+     * {@code claimedAction} for forensics. If the client's (redacted) detail is oversized, it is DROPPED
+     * (marked {@code detailDropped}) rather than truncated: truncating the serialized string could corrupt
+     * the JSON or cut off the server-added forensic fields, defeating the guarantee (#85, Codex).
      */
     private String actionDetail(final ActionEvent e, final boolean known) {
-        ObjectNode node;
-        try {
-            final var parsed = e.getDetail().isBlank() ? mapper.createObjectNode() : mapper.readTree(e.getDetail());
-            if (parsed.isObject()) {
-                node = (ObjectNode) parsed;
-            } else {
-                node = mapper.createObjectNode();
-                node.set("value", parsed);
-            }
-        } catch (final com.fasterxml.jackson.core.JsonProcessingException notJson) {
-            node = mapper.createObjectNode();
-            node.put("raw", e.getDetail());
+        final ObjectNode node = clientDetailNode(e.getDetail());
+        addServerFields(node, e, known);
+        final String serialized = node.toString();
+        if (serialized.length() <= MAX_DETAIL) {
+            return serialized;
         }
+        // Oversized (a broken/hostile client): keep ONLY the small, always-fitting server fields as valid
+        // JSON, dropping the client detail with a marker so it's not mistaken for absent.
+        final ObjectNode bounded = mapper.createObjectNode();
+        addServerFields(bounded, e, known);
+        bounded.put("detailDropped", "oversize");
+        return bounded.toString();
+    }
+
+    /** Parse the client's (already-redacted) detail into an object node; wrap a non-object / non-JSON value. */
+    private ObjectNode clientDetailNode(final String detail) {
+        try {
+            final var parsed = detail.isBlank() ? mapper.createObjectNode() : mapper.readTree(detail);
+            if (parsed.isObject()) {
+                return (ObjectNode) parsed;
+            }
+            final ObjectNode wrap = mapper.createObjectNode();
+            wrap.set("value", parsed);
+            return wrap;
+        } catch (final com.fasterxml.jackson.core.JsonProcessingException notJson) {
+            final ObjectNode raw = mapper.createObjectNode();
+            raw.put("raw", detail);
+            return raw;
+        }
+    }
+
+    /** Server-derived fields folded into the detail (all bounded), preserved even when the client detail is dropped. */
+    private void addServerFields(final ObjectNode node, final ActionEvent e, final boolean known) {
         if (!known) {
             node.put("claimedAction", truncate(e.getAction(), MAX_ACTION));
         }
         if (!e.getWindowId().isBlank()) {
-            node.put("windowId", e.getWindowId());
+            node.put("windowId", truncate(e.getWindowId(), MAX_ACTION));
         }
         if (!e.getPanelId().isBlank()) {
-            node.put("panelId", e.getPanelId());
+            node.put("panelId", truncate(e.getPanelId(), MAX_ACTION));
         }
-        return node.toString();
     }
 
     // ── CLIENT_METRICS ingest (recorded into Micrometer, origin=client) ────────────────────────────
