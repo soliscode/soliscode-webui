@@ -1049,4 +1049,62 @@ class MetadataValidatorTest {
                 """.formatted("a".repeat(128)));
         assertTrue(errors.isEmpty(), "128 characters is allowed (the column width): " + errors);
     }
+
+    // ── #88: app-theme token-graph validation (cycles + unresolved refs) ─────────────────────────
+
+    @Test
+    void acceptsAValidAppThemeOverlay() {
+        assertValid("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [ { "id": "theme.brand", "kind": "color", "mode": "light",
+                    "tokens": { "semantic": { "--sc-color-primary": "#123456" },
+                                "component": { "--sc-table-row-bg": "var(--sc-color-selected)" } } } ] }
+                """);
+    }
+
+    @Test
+    void rejectsAnAppThemeTokenReferenceCycle() {
+        // A THROUGH-BASE cycle: bg-base points at the component token that (in the built-in base) aliases
+        // back to bg-base. The client resolver throws on this — a boot crash for every user of the app.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [ { "id": "theme.cyclic", "kind": "color", "mode": "light",
+                    "tokens": { "semantic": { "--sc-color-bg-base": "var(--sc-table-header-bg)" } } } ] }
+                """, "cycle in theme token references");
+    }
+
+    @Test
+    void rejectsAnAppThemeReferencingAnUnknownToken() {
+        // The client tolerates a dangling ref (renders ''), but doc 07 requires references to resolve, so
+        // the publish check rejects it — the intentional runtime-tolerates / publish-rejects split.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [ { "id": "theme.dangling", "kind": "color", "mode": "light",
+                    "tokens": { "semantic": { "--sc-color-primary": "var(--sc-ref-brand-600)" } } } ] }
+                """, "unknown token: --sc-ref-brand-600");
+    }
+
+    @Test
+    void rejectsANonObjectThemeEntry() {
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" }, "themes": [ 42 ] }
+                """, "theme must be an object");
+    }
+
+    @Test
+    void acceptsADensitySkipAColorThemeWithNoOverlayAndIgnoresNonStringTokenValues() {
+        // A density theme isn't color-graph-checked; a color theme may omit `tokens`; a non-string token
+        // value is ignored (the base value stands) — none of these is a token-reference error. This also
+        // exercises the series + ref.ramps overlay paths.
+        assertValid("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "themes": [
+                    { "id": "density.tight", "kind": "density", "tokens": { "--sc-row-height": "20px" } },
+                    { "id": "theme.bare", "kind": "color", "mode": "dark" },
+                    { "id": "theme.series", "kind": "color", "mode": "light",
+                      "tokens": { "series": ["#111111", "#222222"],
+                                  "ref": { "ramps": { "--sc-ref-brand-500": "#333333" } },
+                                  "semantic": { "--sc-color-primary": 123 } } } ] }
+                """);
+    }
 }

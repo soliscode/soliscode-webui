@@ -1,5 +1,7 @@
 package com.soliscode.webui.metadata;
 
+import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -7,6 +9,8 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
+import java.util.TreeSet;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
@@ -69,6 +73,14 @@ public final class MetadataValidator {
     // declare it — kept a table-level invariant so `row.key` is unambiguous over any view at any scope.
     private static final String KEY_RESERVED =
             "a column may not be named 'key': reserved for the row's primary key in action expressions";
+    // A `var(--sc-…)` reference inside a theme token value — matches the client resolver's regex exactly
+    // (resolve.ts: no whitespace inside `var(...)`), so the two languages agree on what is a reference.
+    private static final Pattern VAR_REF = Pattern.compile("var\\((--sc-[a-z0-9-]+)\\)");
+    // The built-in raw merged token base per color mode (var() chains preserved), an app theme's overlay is
+    // resolved on top of. A checked-in copy of the TS built-ins (client generates it), kept in sync by the
+    // theme package's token-base-drift.test.ts, so the server validates against the same base the client
+    // resolves against (#88).
+    private static final Map<String, Map<String, String>> TOKEN_BASE = loadTokenBase();
 
     public List<MetadataError> validate(final String json) {
         final JsonNode root;
@@ -81,6 +93,27 @@ public final class MetadataValidator {
             return List.of(new MetadataError("/", "root must be a JSON object"));
         }
         return new Context(root).validate();
+    }
+
+    /** Load the built-in raw merged token base (classpath resource) into `mode → (token → value)`. */
+    private static Map<String, Map<String, String>> loadTokenBase() {
+        try (InputStream in = MetadataValidator.class.getResourceAsStream("/theme/token-base-v1.json")) {
+            if (in == null) {
+                throw new IllegalStateException("missing bundled theme token base: /theme/token-base-v1.json");
+            }
+            final JsonNode doc = MAPPER.readTree(in);
+            final Map<String, Map<String, String>> base = new HashMap<>();
+            for (final String mode : List.of("light", "dark")) {
+                final Map<String, String> tokens = new HashMap<>();
+                for (final Map.Entry<String, JsonNode> field : doc.path(mode).properties()) {
+                    tokens.put(field.getKey(), field.getValue().asText(""));
+                }
+                base.put(mode, Map.copyOf(tokens));
+            }
+            return Map.copyOf(base);
+        } catch (final IOException e) {
+            throw new IllegalStateException("cannot read theme token base", e);
+        }
     }
 
     /** Per-document validation state: collected ids (for reference + uniqueness checks) + errors. */
@@ -117,6 +150,7 @@ public final class MetadataValidator {
             validateMenus();
             validateActions();
             validateChrome();
+            validateThemes();
             detectVirtualTableCycles();
             return List.copyOf(errors);
         }
@@ -875,6 +909,99 @@ public final class MetadataValidator {
             }
         }
 
+        /**
+         * App-defined themes (doc 07 `themes[]`) are registered by every client at boot, so an
+         * unresolvable one bricks the app for every user. Reject at publish the two failure modes the
+         * client cannot render: a token-reference CYCLE (the client resolver throws — a boot crash) and an
+         * UNRESOLVED reference (the client tolerates it as '' at runtime, but doc 07 requires references to
+         * resolve). The theme's overlay is merged onto the built-in base of its mode exactly as the client
+         * resolver does (#88). Tier-name matching, axis-sharing and the WCAG AA contrast lint (doc 07) are a
+         * follow-up — this is the reference-graph check, not the full theme contract.
+         */
+        private void validateThemes() {
+            forEach("themes", (index, theme, base) -> {
+                if (!theme.isObject()) {
+                    err(base, "theme must be an object");
+                    return;
+                }
+                // Only color themes carry the var()-referenced token graph; a density theme is a flat map.
+                if (!"density".equals(theme.path("kind").asText("color"))) {
+                    validateColorTheme(theme, base);
+                }
+            });
+        }
+
+        private void validateColorTheme(final JsonNode theme, final String base) {
+            final String mode = "dark".equals(theme.path("mode").asText("light")) ? "dark" : "light";
+            final Map<String, String> merged = new HashMap<>(TOKEN_BASE.get(mode));
+            overlayThemeTokens(merged, theme.path("tokens"));
+
+            // Cycle: a token whose var() chain revisits an in-progress node (mirrors the client throw).
+            final Set<String> visiting = new HashSet<>();
+            final Set<String> done = new HashSet<>();
+            for (final String name : merged.keySet()) {
+                if (hasTokenCycle(name, merged, visiting, done)) {
+                    err(base, "cycle in theme token references involving: " + name);
+                    return; // one cycle report is enough; a broken graph would spam spurious unresolved refs
+                }
+            }
+            // Unresolved: a var(--sc-x) whose target isn't in the merged map (the client renders it as '').
+            final Set<String> missing = new TreeSet<>();
+            for (final String value : merged.values()) {
+                for (final String ref : tokenRefs(value)) {
+                    if (!merged.containsKey(ref)) {
+                        missing.add(ref);
+                    }
+                }
+            }
+            for (final String ref : missing) {
+                err(base, "theme references unknown token: " + ref);
+            }
+        }
+
+        /**
+         * Overlay a theme's tokens onto the base in the SAME order as the client resolver's applyColorTiers
+         * (resolve.ts): ref.ramps, then series → `--sc-ref-series-N`, then semantic, then component. Seeds
+         * are intentionally NOT expanded to ramps — the client's runtime merge doesn't either (oklch ramp
+         * generation happens only when saving a user draft, never for app themes), so the server agrees.
+         */
+        private void overlayThemeTokens(final Map<String, String> merged, final JsonNode tokens) {
+            if (!tokens.isObject()) {
+                return;
+            }
+            putStringFields(merged, tokens.path("ref").path("ramps"));
+            final JsonNode series =
+                    tokens.path("series").isArray() ? tokens.path("series") : tokens.path("ref").path("series");
+            if (series.isArray()) {
+                for (int i = 0; i < series.size(); i++) {
+                    if (series.get(i).isTextual()) {
+                        merged.put("--sc-ref-series-" + (i + 1), series.get(i).asText());
+                    }
+                }
+            }
+            putStringFields(merged, tokens.path("semantic"));
+            putStringFields(merged, tokens.path("component"));
+        }
+
+        private boolean hasTokenCycle(final String name, final Map<String, String> tokens,
+                final Set<String> visiting, final Set<String> done) {
+            if (done.contains(name)) {
+                return false;
+            }
+            if (!visiting.add(name)) {
+                return true; // back-edge
+            }
+            for (final String dep : tokenRefs(tokens.getOrDefault(name, ""))) {
+                // A dep absent from the map is a dangling ref (a leaf, reported separately), not a cycle.
+                if (tokens.containsKey(dep) && hasTokenCycle(dep, tokens, visiting, done)) {
+                    return true;
+                }
+            }
+            visiting.remove(name);
+            done.add(name);
+            return false;
+        }
+
         /** A virtual table referencing (transitively) itself is rejected (doc 07: cycles rejected). */
         private void detectVirtualTableCycles() {
             final Set<String> visiting = new HashSet<>();
@@ -972,6 +1099,28 @@ public final class MetadataValidator {
             for (int i = 0; i < roles.size(); i++) {
                 if (!roles.get(i).isTextual()) {
                     err(base + "/requiredRoles/" + i, "role must be a string");
+                }
+            }
+        }
+
+        /** The `--sc-…` targets a token value references via `var(...)`, in source order (mirrors resolve.ts). */
+        private static List<String> tokenRefs(final String value) {
+            final List<String> refs = new ArrayList<>();
+            final Matcher matcher = VAR_REF.matcher(value);
+            while (matcher.find()) {
+                refs.add(matcher.group(1));
+            }
+            return refs;
+        }
+
+        /** Copy an object node's string-valued fields into `into` (last wins), skipping non-string values. */
+        private static void putStringFields(final Map<String, String> into, final JsonNode obj) {
+            if (!obj.isObject()) {
+                return;
+            }
+            for (final Map.Entry<String, JsonNode> field : obj.properties()) {
+                if (field.getValue().isTextual()) {
+                    into.put(field.getKey(), field.getValue().asText());
                 }
             }
         }

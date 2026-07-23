@@ -1,0 +1,75 @@
+{
+  "description": "Cross-language drift fixture for app-theme token-graph validation (#88). Each case is a raw themes[] entry. The SERVER (MetadataValidator, Java) rejects cycles AND unresolved references at publish time. The CLIENT resolver (resolve.ts flattenTokens over mergeTokens) THROWS on a cycle but TOLERATES an unresolved reference (it flattens to ''). That runtime-tolerates / publish-rejects split for unresolved refs is intentional (doc 07) and is exactly what this fixture pins. Both a Java runner (ThemesVectorTest) and a TS runner (theme-vectors.test.ts) read this file.",
+  "cases": [
+    {
+      "name": "valid-partial-overlay",
+      "theme": {
+        "id": "theme.ok",
+        "kind": "color",
+        "mode": "light",
+        "tokens": { "semantic": { "--sc-color-primary": "#123456" } }
+      },
+      "server": { "valid": true },
+      "client": { "throws": false }
+    },
+    {
+      "name": "valid-component-var-override",
+      "theme": {
+        "id": "theme.ok2",
+        "kind": "color",
+        "mode": "dark",
+        "tokens": { "component": { "--sc-table-row-bg": "var(--sc-color-selected)" } }
+      },
+      "server": { "valid": true },
+      "client": { "throws": false }
+    },
+    {
+      "name": "direct-overlay-cycle",
+      "theme": {
+        "id": "theme.cycle.direct",
+        "kind": "color",
+        "mode": "light",
+        "tokens": {
+          "semantic": {
+            "--sc-color-primary": "var(--sc-color-info)",
+            "--sc-color-info": "var(--sc-color-primary)"
+          }
+        }
+      },
+      "server": { "valid": false, "errorsContain": ["cycle in theme token references"] },
+      "client": { "throws": true }
+    },
+    {
+      "name": "through-base-cycle",
+      "theme": {
+        "id": "theme.cycle.throughbase",
+        "kind": "color",
+        "mode": "light",
+        "tokens": { "semantic": { "--sc-color-bg-base": "var(--sc-table-header-bg)" } }
+      },
+      "server": { "valid": false, "errorsContain": ["cycle in theme token references"] },
+      "client": { "throws": true }
+    },
+    {
+      "name": "unresolved-reference",
+      "theme": {
+        "id": "theme.unresolved",
+        "kind": "color",
+        "mode": "light",
+        "tokens": { "semantic": { "--sc-color-primary": "var(--sc-ref-brand-600)" } }
+      },
+      "server": { "valid": false, "errorsContain": ["unknown token", "--sc-ref-brand-600"] },
+      "client": { "throws": false, "resolvesEmpty": ["--sc-color-primary"] }
+    },
+    {
+      "name": "density-theme-skipped-by-color-graph-check",
+      "theme": {
+        "id": "density.tight",
+        "kind": "density",
+        "tokens": { "--sc-row-height": "20px" }
+      },
+      "server": { "valid": true },
+      "client": { "skip": true }
+    }
+  ]
+}

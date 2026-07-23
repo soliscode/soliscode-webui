@@ -114,6 +114,19 @@ consume. DOM elements still use the `var()` chains directly; only these JS bridg
 snapshot. (Resolution is a topological walk of the reference graph; cycles are rejected at
 publish/save validation.)
 
+**App-theme validation (fail-closed, #88).** `themes[]` in the Application Definition is validated at
+**publish** by `MetadataValidator` (server): a theme's overlay is merged onto the built-in base of its
+mode — a checked-in copy of the TS token base, kept in sync by the theme package's `token-base-drift`
+test — and its reference graph is walked, rejecting a **token-reference cycle** and an **unresolved
+reference**. The resolver's runtime rule differs deliberately: a dangling `var()` flattens to `''` at
+runtime (tolerated) but is **rejected at publish** — pinned by the shared
+`metadata/vectors/themes/` corpus run by both languages. As defence-in-depth, client registration is
+**transactional**: a color theme whose merged map fails to flatten (a cycle) is **skipped** with a
+diagnostic rather than registered, so a bad theme that slips past the server can never brick the shell
+at boot — the app keeps running on the built-in base plus the app's valid themes. Server-side
+tier-name matching, axis-sharing, and the WCAG AA contrast lint (doc 07) remain a follow-up; this is
+the reference-graph check.
+
 **Light/dark.** A color theme is **single-mode** (`mode: light|dark`); a light theme and a dark theme
 are two entries that carry **mode-correct values directly on the semantic anchors** (light
 `--sc-color-bg-base: #f5f5f5`; dark `#141414`) — light/dark lives in the anchor values, not in a ramp
