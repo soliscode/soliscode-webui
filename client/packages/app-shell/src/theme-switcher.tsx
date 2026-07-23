@@ -9,12 +9,14 @@ function label(id: string): string {
 
 /**
  * The runtime color + density switcher (settings.md / theme-engine.md). Lists the engine's
- * registered themes per axis as segmented controls and switches on change — the engine repaints
- * `:root` and emits `onChange`, which the app shell observes to re-derive the AntD/dockview theme.
- * (Selection is not yet settings-persisted; that lands with the WS_* settings resource — issue #54.)
+ * registered themes per axis as segmented controls; the displayed value tracks the engine's active
+ * selection (kept current by the app shell as the persisted setting applies).
  *
- * {@code onSelect} fires only on a USER selection (not a programmatic/engine-driven change), so the
- * shell can record it as an audit action (doc 10) without double-counting non-interactive repaints.
+ * The switcher is NOT the applier (#89): {@code onSelect} reports the USER's pick to the shell, which
+ * writes the global `theme.color` / `theme.density` setting; a settings apply-effect then drives
+ * {@link ThemeEngine.setColorTheme}/{@link ThemeEngine.setDensity}. One authority (the setting) keeps the
+ * selection consistent across reloads + windows, rather than the switcher and settings both mutating the
+ * engine. (The setting write is optimistic-synchronous, so the switch is still immediate.)
  */
 export function ThemeSwitcher({
   engine,
@@ -32,7 +34,6 @@ export function ThemeSwitcher({
         value={current.color}
         options={engine.list('color').map((t) => ({ value: t.id, label: label(t.id) }))}
         onChange={(value) => {
-          engine.setColorTheme(value);
           onSelect?.('color', value);
         }}
       />
@@ -42,7 +43,6 @@ export function ThemeSwitcher({
         value={current.density}
         options={engine.list('density').map((t) => ({ value: t.id, label: label(t.id) }))}
         onChange={(value) => {
-          engine.setDensity(value);
           onSelect?.('density', value);
         }}
       />

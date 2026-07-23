@@ -48,7 +48,9 @@ export function SettingsDialog({ service, appId, onAction }: SettingsDialogProps
     <div data-settings-dialog="">
       <Tabs
         items={tabs.map((tab) => {
-          const decls = service.declarations(tab.scope);
+          // Hidden declarations (e.g. the framework's theme.color/theme.density, surfaced by the theme
+          // switcher instead) persist + cascade like any setting but are not shown as dialog rows.
+          const decls = service.declarations(tab.scope).filter((d) => d.ui?.hidden !== true);
           return {
             key: tab.key,
             label: tab.label,

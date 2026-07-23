@@ -93,6 +93,7 @@ import {
   selectionRows,
 } from './action-context.js';
 import { invokeBulkPerRow } from './bulk-invoke.js';
+import { readThemePreference, writeThemePreference } from './theme-preference-cache.js';
 import { ThemeSwitcher } from './theme-switcher.js';
 import {
   createLinkCoordinator,
@@ -550,19 +551,30 @@ export function AppShell({
   // ids), then an effect registers the app themes, writes the active theme's tokens to `:root` so the
   // browser cascades all `--sc-*` styling, and re-applies on a live METADATA_UPDATE. A tick re-renders
   // on theme change so the AntD ConfigProvider + dockview class re-derive.
-  const [engine] = useState(
-    () =>
-      new ThemeEngine({
-        defaultColor: initialModel.defaultThemes.light,
-        defaultDark: initialModel.defaultThemes.dark,
-        defaultDensity: initialModel.defaultThemes.density,
-        // User themes persist over the connection's WS_* resource CRUD (ADR-0017); the engine itself
-        // stays connection-free — the store impl lives in @soliscode/settings. The store binds
-        // `connection` once here, which is sound because `connection` is per-window stable (a session
-        // swap re-creates the whole React root); the engine outlives any connection identity change.
-        store: createConnectionThemeStore(connection),
-      })
-  );
+  const [engine] = useState(() => {
+    const created = new ThemeEngine({
+      defaultColor: initialModel.defaultThemes.light,
+      defaultDark: initialModel.defaultThemes.dark,
+      defaultDensity: initialModel.defaultThemes.density,
+      // User themes persist over the connection's WS_* resource CRUD (ADR-0017); the engine itself
+      // stays connection-free — the store impl lives in @soliscode/settings. The store binds
+      // `connection` once here, which is sound because `connection` is per-window stable (a session
+      // swap re-creates the whole React root); the engine outlives any connection identity change.
+      store: createConnectionThemeStore(connection),
+    });
+    // Fast-path (#89): apply the last-known selection from localStorage BEFORE first paint, so the shell
+    // paints the user's theme instead of flashing the app default until the async settings load resolves.
+    // A cached id for an app/user theme not yet registered renders the built-in base until it loads (the
+    // engine keeps the preference); the server setting wins once loaded (the apply-effects below).
+    const cached = readThemePreference();
+    if (cached.color !== undefined) {
+      created.setColorTheme(cached.color);
+    }
+    if (cached.density !== undefined) {
+      created.setDensity(cached.density);
+    }
+    return created;
+  });
   // Whether the theme editor modal is open.
   const [themesOpen, setThemesOpen] = useState(false);
   // Settings service per window (settings-framework.md): the declaration registry + cascade + optimistic
@@ -573,6 +585,9 @@ export function AppShell({
     () => new SettingsService({ store: createConnectionSettingsStore(connection) })
   );
   const [settingsOpen, setSettingsOpen] = useState(false);
+  // Flipped true once settingsService.load() resolves — gates the theme apply-effects so the not-yet-loaded
+  // DEFAULT can't clobber the localStorage-seeded engine before the persisted value arrives (#89).
+  const [settingsLoaded, setSettingsLoaded] = useState(false);
   // The chrome reads its label-style from the framework-emitted `chrome.<container>.labelStyle` setting
   // (ADR-0019 amendment) through an accessor bound to `{ appId }` so an app-scope override participates.
   const chromeAccessor = useMemo(
@@ -583,6 +598,26 @@ export function AppShell({
     useSetting<LabelStyle | undefined>(chromeAccessor, 'chrome.topbar.labelStyle') ?? 'both';
   const menubarLabelStyle =
     useSetting<LabelStyle | undefined>(chromeAccessor, 'chrome.menubar.labelStyle') ?? 'both';
+  // Theme + density selection persist as GLOBAL settings (#89). The switcher writes them; the SETTING is the
+  // single authority — these effects apply the effective value to the engine (on load, on a local change,
+  // and on a cross-window sync) and mirror it into the localStorage fast-path for the next boot. Gated on
+  // settingsLoaded so the pre-load default doesn't override the cache-seeded selection.
+  const themeColor = useSetting<string | undefined>(chromeAccessor, 'theme.color');
+  const themeDensity = useSetting<string | undefined>(chromeAccessor, 'theme.density');
+  useEffect(() => {
+    if (!settingsLoaded || themeColor === undefined) {
+      return;
+    }
+    engine.setColorTheme(themeColor);
+    writeThemePreference('color', themeColor);
+  }, [engine, themeColor, settingsLoaded]);
+  useEffect(() => {
+    if (!settingsLoaded || themeDensity === undefined) {
+      return;
+    }
+    engine.setDensity(themeDensity);
+    writeThemePreference('density', themeDensity);
+  }, [engine, themeDensity, settingsLoaded]);
   // The single shared per-window frame loop (data-layer.md §"rAF flush scheduler", issue #22): every
   // panel's PanelStore flush and every chart paint registers as a cohort member and runs off this one
   // rAF, which sheds load by cohort-skipping under a sustained over-budget streak. Pure (no connection
@@ -650,9 +685,17 @@ export function AppShell({
         return;
       }
       loaded = true;
-      void settingsService.load().catch(() => {
-        loaded = false; // allow a retry on the next connect
-      });
+      settingsService
+        .load()
+        .then(() => {
+          // Persisted settings are now in the cascade: allow the theme apply-effects to take over from the
+          // localStorage fast-path (#89) so the server value wins. Before this, applying the not-yet-loaded
+          // DEFAULT would clobber the cache-seeded engine with the app default and flash.
+          setSettingsLoaded(true);
+        })
+        .catch(() => {
+          loaded = false; // allow a retry on the next connect
+        });
     };
     if (connection.status().state === 'connected') {
       load();
@@ -1520,6 +1563,14 @@ export function AppShell({
           <ThemeSwitcher
             engine={engine}
             onSelect={(axis, value) => {
+              // Single authority (#89): write the global setting; the apply-effect above applies it to the
+              // engine (SettingsService.write is optimistic-synchronous, so the switch is immediate) and
+              // mirrors it to the fast-path cache. Persists across reloads + new windows.
+              void chromeAccessor.set(
+                axis === 'color' ? 'theme.color' : 'theme.density',
+                value,
+                'global'
+              );
               connection.recordAction('theme.select', { detail: { axis, value } });
             }}
           />

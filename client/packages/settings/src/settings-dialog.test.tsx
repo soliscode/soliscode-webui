@@ -39,6 +39,26 @@ describe('SettingsDialog', () => {
     expect(screen.queryByText('Blotter rows')).toBeNull();
   });
 
+  it('omits hidden declarations (e.g. the framework theme.* settings) from the dialog (#89)', () => {
+    const svc = new SettingsService({});
+    svc.registerAll([
+      { id: 'dark', title: 'Dark mode', type: 'boolean', default: false, scopes: ['global'] },
+      {
+        id: 'theme.color',
+        title: 'Color theme',
+        type: 'string',
+        default: 'theme.light',
+        scopes: ['global'],
+        ui: { hidden: true },
+      },
+    ]);
+    render(<SettingsDialog service={svc} appId="demo" />);
+    // The visible setting renders; the hidden one persists + cascades but is not shown as a row (its UI is
+    // the theme switcher, not a raw string input).
+    expect(screen.getByText('Dark mode')).toBeInTheDocument();
+    expect(screen.queryByText('Color theme')).toBeNull();
+  });
+
   it('commits an edit at the tab scope, shows "set here", enables Reset, and audits the change', async () => {
     const onAction = vi.fn();
     const svc = serviceWith();

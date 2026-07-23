@@ -151,6 +151,18 @@ the independent density map `densityBase ⊕ densityTheme`. Axes never define th
 `--sc-color-*`/component color tokens/`--sc-ref-*`; density is `--sc-row-height`/`--sc-pad`/
 `--sc-font-size`/control heights); violations rejected at publish/save validation.
 
+**Selection persistence (#89).** The engine is a pure applier — it does **not** persist the active
+selection. The color + density *selection* persists as two framework-emitted, **global-scoped** settings
+(`theme.color` / `theme.density`) through the settings framework, following the user across reloads and
+windows. They are **string** settings (theme ids are dynamic — user/app themes load asynchronously — and
+an enum would discard a persisted id absent from its `values` at load) and **hidden** (the header theme
+switcher is their UI, not the settings dialog). The switcher is not an independent applier: it **writes
+the setting**, and a shell effect applies the effective value to the engine (`setColorTheme`/`setDensity`)
+— one authority, so a local pick, a cross-window sync, and a boot restore all flow the same way. A
+per-device **localStorage fast-path** applies the last-known selection before the async settings load
+resolves (so the shell paints the user's theme, not the app default, then swaps); the server setting
+**wins** once loaded (it write-mirrors back to the cache), so a stale/cross-device cache self-corrects.
+
 **AntD ConfigProvider bridge (semantic tier).** `deriveAntdTheme` maps the **semantic anchors** onto
 AntD v5 seed tokens near-1:1: `--sc-color-bg-base→colorBgBase`+`colorBgLayout` (the canvas),
 `--sc-color-bg-surface→colorBgContainer`, `--sc-color-bg-elevated→colorBgElevated`,

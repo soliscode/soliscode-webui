@@ -24,7 +24,7 @@ import type {
 } from '@soliscode/components';
 import { compile, type CompiledExpr } from '@soliscode/expr';
 import type { Scope, SettingDeclaration, SettingType } from '@soliscode/settings';
-import type { ThemeDefinition } from '@soliscode/theme';
+import { DEFAULT_COLOR_LIGHT, DEFAULT_DENSITY, type ThemeDefinition } from '@soliscode/theme';
 
 export interface AppInfo {
   id: string;
@@ -430,6 +430,36 @@ function interpretSettingUi(value: unknown): SettingDeclaration['ui'] {
 
 /** Reserved prefix for the framework-emitted chrome label-style settings; app `settings[]` may not use it. */
 const CHROME_SETTING_PREFIX = 'chrome.';
+/** Reserved prefix for the framework-emitted theme/density selection settings (#89); app `settings[]` may not use it. */
+const THEME_SETTING_PREFIX = 'theme.';
+
+/**
+ * The framework-emitted, GLOBAL-scoped theme + density selection settings (#89): the durable, cross-window
+ * home of a user's `theme.color` / `theme.density` pick (the theme switcher writes them; the shell applies
+ * them to the engine on load). They are STRING (not enum) — theme ids are dynamic (user/app themes load
+ * asynchronously), and an enum would DISCARD a persisted id that isn't in `values` at load. `hidden`, since
+ * the switcher is their UI. Defaults are the app's designated light/normal ids (built-in fallback).
+ */
+function themeAxisSettings(defaults: { light?: string; density?: string }): SettingDeclaration[] {
+  return [
+    {
+      id: 'theme.color',
+      title: 'Color theme',
+      type: 'string',
+      default: defaults.light ?? DEFAULT_COLOR_LIGHT,
+      scopes: ['global'],
+      ui: { hidden: true },
+    },
+    {
+      id: 'theme.density',
+      title: 'Density',
+      type: 'string',
+      default: defaults.density ?? DEFAULT_DENSITY,
+      scopes: ['global'],
+      ui: { hidden: true },
+    },
+  ];
+}
 
 // Chrome containers whose label-style is user-customizable (ADR-0019). Each emits a
 // `chrome.<id>.labelStyle` setting the surface reads: `topbar` (Themes/Settings), `menubar` (the menu +
@@ -556,20 +586,6 @@ export function interpret(json: string): AppModel {
     }))
     .filter((s) => s.eventClass !== '' && s.asset !== '');
 
-  // settings[] (doc 07): app-declared setting declarations; invalid ones (bad type / no valid scope /
-  // blank id) are dropped, and `chrome.*` ids are framework-reserved (dropped). The framework-emitted
-  // chrome label-style settings are appended. All register with SettingsService + surface in the dialog.
-  const settings: SettingDeclaration[] = [
-    ...arr(root['settings'])
-      .map(obj)
-      .map(interpretSettingDecl)
-      .filter((d): d is SettingDeclaration => d !== null)
-      .filter((d) => !d.id.startsWith(CHROME_SETTING_PREFIX)),
-    ...chromeLabelStyleSettings(root),
-  ];
-
-  const menus = buildActions(root, panels, actions);
-
   const themes = interpretThemes(root);
   const dt = obj(root['defaultThemes']);
   const defaultThemes = {
@@ -577,6 +593,24 @@ export function interpret(json: string): AppModel {
     dark: str(dt['dark']) || undefined,
     density: str(dt['density']) || undefined,
   };
+
+  // settings[] (doc 07): app-declared setting declarations; invalid ones (bad type / no valid scope /
+  // blank id) are dropped, and `chrome.*` / `theme.*` ids are framework-reserved (dropped). The framework-
+  // emitted chrome label-style + theme/density settings are appended. All register with SettingsService;
+  // the theme/density ones are `hidden` (the theme switcher is their UI), the rest surface in the dialog.
+  const settings: SettingDeclaration[] = [
+    ...arr(root['settings'])
+      .map(obj)
+      .map(interpretSettingDecl)
+      .filter((d): d is SettingDeclaration => d !== null)
+      .filter(
+        (d) => !d.id.startsWith(CHROME_SETTING_PREFIX) && !d.id.startsWith(THEME_SETTING_PREFIX)
+      ),
+    ...chromeLabelStyleSettings(root),
+    ...themeAxisSettings(defaultThemes),
+  ];
+
+  const menus = buildActions(root, panels, actions);
 
   // Top-level app-declared custom context types (panel linking, ADR-0016 / doc 07).
   const contextTypes: ContextTypeDecl[] = arr(root['contextTypes'])
