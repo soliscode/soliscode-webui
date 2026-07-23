@@ -14,10 +14,16 @@
 import type { ConnectionClient } from '@soliscode/connection';
 import { CHANNEL_NONE, DEFAULT_CHANNELS, type LinkMembership } from '@soliscode/layout';
 
-/** A {@link LinkMembership} plus the host-only `reconcile` for closed panels. */
+/** A {@link LinkMembership} plus the host-only `reconcile` (closed panels) + `seed` (first-run defaults). */
 export interface HostLinkMembership extends LinkMembership {
   /** Leave + forget the channel of any panel not in `livePanelIds` (e.g. closed/torn-off). */
   reconcile(livePanelIds: Set<string>): void;
+  /**
+   * Join a panel to a channel WITHOUT auditing — the first-run default seeding (#92) is not a user
+   * action, so it must not record a `panel.link` audit event (like the first-run `panel.open`, which
+   * also bypasses audit). Same bus/framework/notify as {@link LinkMembership.set}, minus `recordAction`.
+   */
+  seed(panelId: string, channel: string): void;
 }
 
 /**
@@ -73,6 +79,15 @@ export function createLinkMembership(
         panelId,
         detail: { channel },
       });
+    },
+    seed: (panelId, channel) => {
+      // First-run default membership (#92): no audit (not a user action). CHANNEL_NONE is a no-op.
+      if (channel === CHANNEL_NONE) {
+        return;
+      }
+      framework.set(panelId, channel);
+      connection.linkBus.join(panelId, channel);
+      notify(panelId, channel);
     },
     subscribe: (cb) => {
       subscribers.add(cb);
