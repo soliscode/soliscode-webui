@@ -260,8 +260,12 @@ gets no such path — a blank bind **is** a parse error on both sides.
 - **builtin** → the shell's built-in function map (settings dialog, save/load workspace, open
   notifications, etc.).
 - **openPanel** → `layout.openPanel(panel, position)`.
-- **intent** → the panel-linking **in-app intent resolver** (**Phase 2**, ADR-0016; the *external*
-  FDC3/OpenFin bridge is Phase 3); declared now, inert until then.
+- **intent** → the **in-app intent resolver** (ADR-0016 Phase 2, **implemented #69**; the *external*
+  FDC3/OpenFin bridge is Phase 3). `{ intent, context? }` — the app-shell resolves the panels that
+  declare they handle the intent (`panels[].intents`, FDC3 `listensFor`) and opens the sole handler,
+  disambiguates several via a themed picker, or warns on none (never silent). Matching is by intent
+  name only for now (context-type filtering + delivering `context` into the view are tracked follow-ups;
+  the context is parsed/validated/audited, not dropped). The server rejects an intent no panel handles.
 
 **Rendering surfaces** (`@soliscode/components` + chrome):
 

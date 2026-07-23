@@ -67,10 +67,13 @@ import {
   type ActionModel,
   type ActionTarget,
   type AppModel,
+  type IntentContext,
   type LayoutNode,
   type PanelModel,
   type ViewModel,
 } from './interpreter.js';
+import { createIntentResolver, type IntentHandler } from './intent-resolver.js';
+import { IntentDisambiguationModal } from './intent-disambiguation.js';
 import { classifyPanelChange, changedViewIds } from './model-diff.js';
 import { mountNotificationPanel } from './notification-view.js';
 import type { MountPortal } from './portal-mount.js';
@@ -116,7 +119,16 @@ const NOTIFICATIONS_PANEL: PanelModel = {
     view: { id: 'view0', type: 'table', title: 'Notifications', columns: [], defaultSort: [] },
   },
   requiredRoles: [],
+  intents: [],
 };
+
+/** The intent disambiguation picker's state (#69): the raised intent, its candidate handler panels, and the
+ *  safe audit summary computed at raise time (never the full context payload). */
+interface IntentModalState {
+  intent: string;
+  handlers: IntentHandler[];
+  audit: { intent: string; contextType?: string; candidateCount: number };
+}
 
 export interface AppShellProps {
   model: AppModel;
@@ -992,6 +1004,14 @@ export function AppShell({
     initialValues: Record<string, unknown>;
     tracker: CommandTracker;
   } | null>(null);
+  // The intent disambiguation picker (#69): open only when a raised intent resolves to ≥2 handler panels.
+  // `audit` carries the safe summary fields already computed at raise time (never the full context payload).
+  // The picker state, mirrored SYNCHRONOUSLY into `intentModalRef` at every open/close site — never a passive
+  // effect — so the metadata-adoption callback (whose closure over the `intentModal` state would be stale)
+  // always sees the current value and audits a force-closed raise exactly once, with no race against a
+  // concurrent pick/cancel (#69, Codex). Every `setIntentModal(x)` is paired with `intentModalRef.current = x`.
+  const [intentModal, setIntentModal] = useState<IntentModalState | null>(null);
+  const intentModalRef = useRef<IntentModalState | null>(null);
   const openRowMenu = useCallback(
     (
       viewKey: string,
@@ -1339,14 +1359,52 @@ export function AppShell({
     reloadPanelRef.current = reloadPanel;
   }, [reloadPanel]);
 
-  // Dispatch an action's target to a shell effect (ADR-0019 Phase A). `openPanel` opens the referenced
-  // panel; the supported `builtin`s are `notifications` (the builtin notification panel — the intended
-  // affordance vs the catalog/overflow toast) and `settings` (the global settings dialog, #54). An
-  // unknown builtin no-ops, so a lowered menu item stays inert rather than throwing (issue #50).
+  // Raise an FDC3-style intent (#69): resolve the panels that declare they handle it (`PanelModel.intents`),
+  // then open the sole handler, disambiguate several via the picker modal, or WARN on none (never silent —
+  // that was the whole point). The context is preserved + audited as a SAFE SUMMARY (never the full payload);
+  // delivering it INTO the resolved view is a deferred follow-up. Builds the resolver from the LIVE model.
+  const raiseIntent = useCallback(
+    (intent: string, context?: IntentContext): void => {
+      const handlers = createIntentResolver(modelRef.current.panels.values()).resolve(intent);
+      const audit = { intent, contextType: context?.type, candidateCount: handlers.length };
+      if (handlers.length === 0) {
+        notificationRef.current?.center.raise({
+          severity: 'warning',
+          title: `No handler for “${intent}”`,
+          body: 'No open-able panel declares this intent.',
+        });
+        connection.recordAction('intent.raise', { detail: { ...audit, outcome: 'no-handler' } });
+        return;
+      }
+      if (handlers.length === 1) {
+        const only = handlers[0];
+        if (only !== undefined) {
+          openView(only.panelId);
+          connection.recordAction('intent.raise', {
+            detail: { ...audit, selectedPanelId: only.panelId, outcome: 'resolved' },
+          });
+        }
+        return;
+      }
+      const modal: IntentModalState = { intent, handlers, audit }; // ≥2 → the user disambiguates
+      intentModalRef.current = modal;
+      setIntentModal(modal);
+    },
+    [openView, connection]
+  );
+
+  // Dispatch an action's target to a shell effect (ADR-0019 Phase A/B). `openPanel` opens the referenced
+  // panel; `intent` runs the in-app resolver (#69); the supported `builtin`s are `notifications` (the builtin
+  // notification panel — the intended affordance vs the catalog/overflow toast) and `settings` (the global
+  // settings dialog, #54). An unknown builtin no-ops, so a lowered menu item stays inert (issue #50).
   const dispatchAction = useCallback(
     (target: ActionTarget): void => {
       if (target.kind === 'openPanel') {
         openView(target.panel);
+        return;
+      }
+      if (target.kind === 'intent') {
+        raiseIntent(target.intent, target.context);
         return;
       }
       if (target.kind === 'command') {
@@ -1358,7 +1416,7 @@ export function AppShell({
         setSettingsOpen(true);
       }
     },
-    [openView]
+    [openView, raiseIntent]
   );
 
   // Invoke a scoped action against a surface's context (ADR-0019 B5a). Re-checks enablement (never fires a
@@ -1524,11 +1582,22 @@ export function AppShell({
             // editing.getCommand, the form readopt — resolve against the new catalog.
             modelRef.current = next;
             setModel(next);
-            // Close any open row menu / command modal (ADR-0019 B4b/B5a): a breaking update may badge the
-            // panel + change its rows' actions / the command, so a transient surface must never leave a
-            // stale action clickable or a form bound to an out-of-date command.
+            // Close any open row menu / command modal / intent picker (ADR-0019 B4b/B5a, #69): a breaking
+            // update may badge the panel + change its rows' actions / the command / the intent handlers, so a
+            // transient surface must never leave a stale action clickable, a form bound to an out-of-date
+            // command, or a picker that would open a panel the new metadata no longer maps to this intent.
             setRowMenu(null);
             setCommandModal(null);
+            // A still-open picker is a raise that never reached pick/cancel — audit it as force-closed so
+            // every raise records exactly one outcome (#69, Codex). Read the ref, not the stale closure.
+            const pendingIntent = intentModalRef.current;
+            intentModalRef.current = null; // consume it before the async audit so nothing double-counts
+            if (pendingIntent !== null) {
+              connection.recordAction('intent.raise', {
+                detail: { ...pendingIntent.audit, outcome: 'metadata-refresh' },
+              });
+            }
+            setIntentModal(null);
             orchestrateReadoption(prev, next);
           }
         })
@@ -1732,6 +1801,30 @@ export function AppShell({
           />
         )}
       </Modal>
+      {/* The intent disambiguation picker (#69): shown only when a raised intent has ≥2 handler panels. */}
+      <IntentDisambiguationModal
+        intent={intentModal?.intent ?? null}
+        handlers={intentModal?.handlers ?? []}
+        onPick={(panelId) => {
+          if (intentModal !== null) {
+            openView(panelId);
+            connection.recordAction('intent.raise', {
+              detail: { ...intentModal.audit, selectedPanelId: panelId, outcome: 'disambiguated' },
+            });
+          }
+          intentModalRef.current = null;
+          setIntentModal(null);
+        }}
+        onCancel={() => {
+          if (intentModal !== null) {
+            connection.recordAction('intent.raise', {
+              detail: { ...intentModal.audit, outcome: 'cancelled' },
+            });
+          }
+          intentModalRef.current = null;
+          setIntentModal(null);
+        }}
+      />
     </ConfigProvider>
   );
 }

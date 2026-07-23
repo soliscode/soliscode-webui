@@ -82,6 +82,42 @@ const METADATA_V2 = JSON.stringify({
   ],
 });
 
+// Intent-resolver metadata (#69): panels declaring `intents` (FDC3 listensFor) + global intent actions —
+// `ViewChart` handled by TWO panels (disambiguation), `ViewNews` by one (single-handler), `Nope` by none.
+const METADATA_INTENT = JSON.stringify({
+  metadataVersion: '1.0',
+  app: { id: 'dev-harness', version: '0.1.0', title: 'Dev Harness' },
+  tables: [
+    { id: 'prices', type: 'source', key: ['symbol'], columns: [{ id: 'symbol', type: 'string' }] },
+  ],
+  panels: [
+    { id: 'panel.prices', title: 'Prices', view: { type: 'table', table: 'prices', config: {} } },
+    {
+      id: 'panel.chart-a',
+      title: 'Chart A',
+      intents: ['ViewChart'],
+      view: { type: 'table', table: 'prices', config: {} },
+    },
+    {
+      id: 'panel.chart-b',
+      title: 'Chart B',
+      intents: ['ViewChart'],
+      view: { type: 'table', table: 'prices', config: {} },
+    },
+    {
+      id: 'panel.news',
+      title: 'News',
+      intents: ['ViewNews'],
+      view: { type: 'table', table: 'prices', config: {} },
+    },
+  ],
+  actions: [
+    { name: 'raise-chart', label: 'Chart', target: { intent: 'ViewChart' } },
+    { name: 'raise-news', label: 'News', target: { intent: 'ViewNews' } },
+    { name: 'raise-nope', label: 'Nope', target: { intent: 'Nope' } },
+  ],
+});
+
 /** The full prices schema (all four columns); a view can surface a subset that grows on an update. */
 const PRICES_COLUMNS = [
   { id: 'symbol', type: 'string' },
@@ -1053,5 +1089,98 @@ describe('AppShell', () => {
       expect(conn.recordedActions.some((a) => a.action === 'theme.save')).toBe(true);
     });
     expect(conn.recordedActions.some((a) => a.action === 'theme.create')).toBe(true);
+  });
+});
+
+describe('AppShell — intent resolver (#69)', () => {
+  const lastIntentRaise = (conn: ReturnType<typeof makeConnection>) =>
+    conn.recordedActions.filter((a) => a.action === 'intent.raise').at(-1)?.detail;
+
+  const clickAction = (container: HTMLElement, name: string): void => {
+    fireEvent.click(container.querySelector(`[data-action="${name}"]`) as HTMLElement);
+  };
+
+  it('resolves a single-handler intent: opens the handler panel and audits it resolved', async () => {
+    const conn = makeConnection();
+    const { container } = render(
+      <AppShell model={interpret(METADATA_INTENT)} connection={conn.client} />
+    );
+    clickAction(container, 'raise-news');
+    await waitFor(() => {
+      expect(lastIntentRaise(conn)).toMatchObject({
+        intent: 'ViewNews',
+        outcome: 'resolved',
+        selectedPanelId: 'panel.news',
+        candidateCount: 1,
+      });
+    });
+    // The single handler opened directly — no picker, and the panel open is itself audited.
+    expect(
+      conn.recordedActions.some((a) => a.action === 'panel.open' && a.panelId === 'panel.news')
+    ).toBe(true);
+  });
+
+  it('disambiguates a multi-handler intent through the picker, then opens the chosen panel', async () => {
+    const conn = makeConnection();
+    const { container } = render(
+      <AppShell model={interpret(METADATA_INTENT)} connection={conn.client} />
+    );
+    clickAction(container, 'raise-chart');
+    // Two handlers ⇒ the picker (portaled to <body>) lists both; the raise is not yet audited as resolved.
+    await waitFor(() => {
+      expect(document.querySelector('[data-intent-handler="panel.chart-b"]')).not.toBeNull();
+    });
+    fireEvent.click(document.querySelector('[data-intent-handler="panel.chart-b"]') as HTMLElement);
+    await waitFor(() => {
+      expect(lastIntentRaise(conn)).toMatchObject({
+        intent: 'ViewChart',
+        outcome: 'disambiguated',
+        selectedPanelId: 'panel.chart-b',
+        candidateCount: 2,
+      });
+    });
+    expect(
+      conn.recordedActions.some((a) => a.action === 'panel.open' && a.panelId === 'panel.chart-b')
+    ).toBe(true);
+  });
+
+  it('warns and audits no-handler for an unhandled intent, opening nothing', async () => {
+    const conn = makeConnection();
+    const { container } = render(
+      <AppShell model={interpret(METADATA_INTENT)} connection={conn.client} />
+    );
+    clickAction(container, 'raise-nope');
+    await waitFor(() => {
+      expect(lastIntentRaise(conn)).toMatchObject({
+        intent: 'Nope',
+        outcome: 'no-handler',
+        candidateCount: 0,
+      });
+    });
+    expect(conn.recordedActions.some((a) => a.action === 'panel.open')).toBe(false);
+  });
+
+  it('closes an open disambiguation picker on a live metadata refresh (#69, Codex)', async () => {
+    const conn = makeConnection();
+    const { container } = render(
+      <AppShell model={interpret(METADATA_INTENT)} connection={conn.client} />
+    );
+    clickAction(container, 'raise-chart');
+    await waitFor(() => {
+      expect(document.querySelector('[data-intent-handler="panel.chart-b"]')).not.toBeNull();
+    });
+    // A metadata update whose panels no longer handle ViewChart adopts live → the now-stale picker must
+    // close, so a pick can't open a panel the new metadata no longer maps to this intent (V2 has no intents).
+    conn.setDefinition(METADATA_V2);
+    conn.emitMetadataUpdate();
+    await waitFor(() => {
+      expect(document.querySelector('[data-intent-handler]')).toBeNull();
+    });
+    // The interrupted raise is audited exactly once, as force-closed — never a silent unresolved raise.
+    expect(lastIntentRaise(conn)).toMatchObject({
+      intent: 'ViewChart',
+      outcome: 'metadata-refresh',
+      candidateCount: 2,
+    });
   });
 });
