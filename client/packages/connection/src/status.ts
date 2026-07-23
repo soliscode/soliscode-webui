@@ -215,7 +215,11 @@ export type CommandValue =
   | { t: 'bool'; v: boolean }
   | { t: 'timestamp'; v: bigint }
   | { t: 'enum'; v: string }
-  | { t: 'bytes'; v: Uint8Array };
+  | { t: 'bytes'; v: Uint8Array }
+  // A list (1.11, #67) — the wire carrier for a `list` command param. Each element is itself a
+  // CommandValue (an array is structured-clone-safe). Command-param validation enforces a homogeneous
+  // list of scalars; the carrier itself does not.
+  | { t: 'list'; v: CommandValue[] };
 
 /** One per-field validation error from a COMMAND_REJECT. */
 export interface CommandFieldErrorData {

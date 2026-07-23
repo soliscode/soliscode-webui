@@ -35,7 +35,18 @@ message FieldValue {
     sint64 timestamp_micros = 6;
     string enum_value = 7;
     bytes bytes_value = 8;
+    // A list of values (1.11) — the wire carrier for a `list` command param/result. The carrier itself is
+    // recursive/heterogeneous, but command-param VALIDATION enforces a one-dimensional, homogeneous list of
+    // scalars (no nested lists, no mixed element carriers). Row/grid/column carriers stay scalar-only.
+    ListValue list_value = 9;
   }
+}
+
+// An ordered list of FieldValues — the carrier for a `list` command param/result (1.11, #67). Elements
+// are FieldValues so the list reuses the scalar arms; a homogeneous scalar list is enforced at the
+// param-validation layer, not here.
+message ListValue {
+  repeated FieldValue values = 1;
 }
 
 // Column carrier types, parallel to webui-common FieldType.

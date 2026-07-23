@@ -9,7 +9,14 @@
         "type": "COMMAND",
         "subId": 3,
         "correlation": 42,
-        "payload": { "commandId": "cancelOrder", "params": { "orderId": { "stringValue": "O-1" } } }
+        "payload": {
+          "commandId": "cancelOrder",
+          "params": {
+            "orderId": {
+              "stringValue": "O-1"
+            }
+          }
+        }
       },
       "bytesB64": "CAoQMhgDICoqHwoLY2FuY2VsT3JkZXISEAoHb3JkZXJJZBIFCgNPLTE="
     },
@@ -21,7 +28,9 @@
         "type": "COMMAND_ACK",
         "subId": 3,
         "correlation": 42,
-        "payload": { "serverTsMicros": "1718000000000000" }
+        "payload": {
+          "serverTsMicros": "1718000000000000"
+        }
       },
       "bytesB64": "CAsQMxgDICoqCQiAwOXdsNCGAw=="
     },
@@ -33,7 +42,13 @@
         "type": "COMMAND_RESULT",
         "subId": 3,
         "correlation": 42,
-        "payload": { "payload": { "status": { "stringValue": "ok" } } }
+        "payload": {
+          "payload": {
+            "status": {
+              "stringValue": "ok"
+            }
+          }
+        }
       },
       "bytesB64": "CAwQNBgDICoqEAoOCgZzdGF0dXMSBAoCb2s="
     },
@@ -48,7 +63,12 @@
         "payload": {
           "code": "VALIDATION",
           "message": "invalid",
-          "fieldErrors": [ { "field": "qty", "message": "required" } ]
+          "fieldErrors": [
+            {
+              "field": "qty",
+              "message": "required"
+            }
+          ]
         }
       },
       "bytesB64": "CA0QNRgDICoqJgoKVkFMSURBVElPThIHaW52YWxpZBoPCgNxdHkSCHJlcXVpcmVk"
@@ -61,7 +81,9 @@
         "type": "COMMAND_TIMEOUT",
         "subId": 3,
         "correlation": 42,
-        "payload": { "timeoutMs": "5000" }
+        "payload": {
+          "timeoutMs": "5000"
+        }
       },
       "bytesB64": "CA4QNhgDICoqAwiIJw=="
     },
@@ -73,9 +95,74 @@
         "type": "COMMAND",
         "subId": 3,
         "correlation": 42,
-        "payload": { "commandId": "cancelOrder", "params": { "orderId": { "stringValue": "O-1" } } }
+        "payload": {
+          "commandId": "cancelOrder",
+          "params": {
+            "orderId": {
+              "stringValue": "O-1"
+            }
+          }
+        }
       },
       "json": "{\"seq\":10,\"type\":\"COMMAND\",\"subId\":3,\"correlation\":42,\"payload\":{\"commandId\":\"cancelOrder\",\"params\":{\"orderId\":{\"stringValue\":\"O-1\"}}}}"
+    },
+    {
+      "name": "command-list.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 15,
+        "type": "COMMAND",
+        "subId": 3,
+        "correlation": 42,
+        "payload": {
+          "commandId": "bulkCancel",
+          "params": {
+            "orderIds": {
+              "listValue": {
+                "values": [
+                  {
+                    "stringValue": "O-1"
+                  },
+                  {
+                    "stringValue": "O-2"
+                  }
+                ]
+              }
+            }
+          },
+          "groupId": "g-1"
+        }
+      },
+      "bytesB64": "CA8QMhgDICoqLwoKYnVsa0NhbmNlbBIcCghvcmRlcklkcxIQSg4KBQoDTy0xCgUKA08tMhoDZy0x"
+    },
+    {
+      "name": "command-list.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 15,
+        "type": "COMMAND",
+        "subId": 3,
+        "correlation": 42,
+        "payload": {
+          "commandId": "bulkCancel",
+          "params": {
+            "orderIds": {
+              "listValue": {
+                "values": [
+                  {
+                    "stringValue": "O-1"
+                  },
+                  {
+                    "stringValue": "O-2"
+                  }
+                ]
+              }
+            }
+          },
+          "groupId": "g-1"
+        }
+      },
+      "json": "{\"seq\":15,\"type\":\"COMMAND\",\"subId\":3,\"correlation\":42,\"payload\":{\"commandId\":\"bulkCancel\",\"params\":{\"orderIds\":{\"listValue\":{\"values\":[{\"stringValue\":\"O-1\"},{\"stringValue\":\"O-2\"}]}}},\"groupId\":\"g-1\"}}"
     }
   ]
 }
