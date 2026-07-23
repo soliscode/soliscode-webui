@@ -63,7 +63,8 @@ import com.soliscode.webui.datasource.spi.Version;
  *
  * <p>Config keys: {@code instrumentCount} (default 100), {@code ticksPerSecond} (default 50),
  * {@code updatesPerTick} (default min(count, 50)), {@code seed} (default 42), {@code fillsPerOrder}
- * (default 3), {@code fillDelayMs} (default 250), {@code barIntervalMs} (default 60000, the OHLC bucket).
+ * (default 3), {@code fillDelayMs} (default 250), {@code barIntervalMs} (default 60000, the OHLC bucket),
+ * {@code maxBlotterOrders} (default 500, the bounded blotter retention).
  */
 public final class MarketSimulatorPlugin implements DataSourcePlugin {
 
@@ -115,6 +116,8 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     private static final String ORDER_SIDE = "BUY";
     private static final int DEFAULT_FILLS = 3;
     private static final int DEFAULT_FILL_DELAY_MS = 250;
+    /** Bounded blotter retention (#93): keep at most this many orders (+ their fills) before evicting oldest. */
+    private static final int DEFAULT_MAX_BLOTTER_ORDERS = 500;
 
     private static final int PRICE_SCALE = 2;
     private static final BigDecimal MIN_PRICE = new BigDecimal("0.01");
@@ -129,9 +132,9 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     // Blotter book: orders (insertion-ordered) + the live blotter listeners, both guarded by the lock so
     // a subscribe-time replay can never interleave with a live order/fill emission (roots before children).
     // Emissions run UNDER the lock (unlike the lock-free prices path) — fine for a low-volume blotter and
-    // it is what guarantees the replay/live ordering. Orders + their executions are retained for replay and
-    // never evicted: intentional for the demo, but unbounded under sustained order traffic — a production
-    // blotter belongs behind a shared store (#26), not this node-local in-process book.
+    // it is what guarantees the replay/live ordering. Orders + their executions are retained for replay but
+    // capped at maxBlotterOrders: the oldest are evicted (with onDelete) so the book can't grow without
+    // bound (#93). Still node-local in-process — a production blotter belongs behind a shared store (#26).
     private final Object blotterLock = new Object();
     private final Map<String, OrderState> orders = new LinkedHashMap<>();
     private final Set<SubscriptionListener> blotterListeners = ConcurrentHashMap.newKeySet();
@@ -146,6 +149,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     private long seed;
     private int fillsPerOrder;
     private int fillDelayMs;
+    private int maxBlotterOrders;
     // OHLC bar bucket width (issue #55). Read at init (not hot-patchable): each ohlc-bars subscription
     // captures it, so a mid-bar interval change would split bars inconsistently — a restart is cleaner.
     private int barIntervalMs;
@@ -166,6 +170,8 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
         this.seed = context.config().getLong("seed", 42L);
         this.fillsPerOrder = Math.max(1, context.config().getInt("fillsPerOrder", DEFAULT_FILLS));
         this.fillDelayMs = Math.max(1, context.config().getInt("fillDelayMs", DEFAULT_FILL_DELAY_MS));
+        this.maxBlotterOrders =
+                Math.max(1, context.config().getInt("maxBlotterOrders", DEFAULT_MAX_BLOTTER_ORDERS));
         this.barIntervalMs =
                 Math.max(1, context.config().getInt("barIntervalMs", DEFAULT_BAR_INTERVAL_MS));
     }
@@ -419,20 +425,26 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     }
 
     /**
-     * Subscribe to the command-fed blotter: register the listener and replay the current book to it —
-     * each order root before its executions — so a late subscriber syncs to a valid hierarchy. The lock
-     * spans registration + replay so a concurrent order/fill can't deliver a child ahead of its root.
+     * Subscribe to the command-fed blotter: replay the current book to the listener — each order root
+     * before its executions — so a late subscriber syncs to a valid hierarchy, THEN register it. The lock
+     * spans replay + registration so a concurrent order/fill can't deliver a child ahead of its root.
+     *
+     * <p>Register LAST, not first (#94): if a replay {@code onRecord} throws, the subscribe call fails
+     * before returning the handle, so the caller never gets the {@link BlotterSubscription} that would
+     * unregister the listener — registering first would leak a listener that keeps receiving records with
+     * no owner. Registering after a successful replay means a failed replay leaves nothing registered. (A
+     * plugin-SPI hazard, not just a simulator bug — the reference impl should model "register last".)
      */
     private Subscription subscribeBlotter(final SubscriptionListener listener) {
         final BlotterSubscription subscription = new BlotterSubscription(listener);
         synchronized (blotterLock) {
-            blotterListeners.add(listener);
             for (final OrderState state : orders.values()) {
                 listener.onRecord(RecordKey.of(state.id), orderRow(state));
                 for (final RecordedExec exec : state.execs) {
                     listener.onRecord(RecordKey.of(exec.id), exec.row);
                 }
             }
+            blotterListeners.add(listener);
         }
         return subscription;
     }
@@ -459,11 +471,35 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
             for (final SubscriptionListener listener : blotterListeners) {
                 listener.onRecord(RecordKey.of(orderId), row);
             }
+            evictOldestOverCap();
         }
         for (int k = 1; k <= fillsPerOrder; k++) {
             final int index = k;
             ctx.scheduler().schedule(() -> emitFill(state, index),
                     Duration.ofMillis((long) fillDelayMs * k));
+        }
+    }
+
+    /**
+     * Bounded retention (#93): keep at most {@link #maxBlotterOrders} orders. When a new order pushes past
+     * the cap, evict the OLDEST (LinkedHashMap insertion order) and emit {@code onDelete} for its executions
+     * THEN its root — children-before-root so no consumer holds an orphaned execution — so the downstream
+     * {@code LastValueCache} + {@code MaterializedTable} release the rows and the book can't grow without
+     * bound (a demo left running, order spam, or the M7.26 load-gen). Called under {@code blotterLock}, so
+     * the deletes are ordered w.r.t. live order/fill emissions.
+     */
+    private void evictOldestOverCap() {
+        while (orders.size() > maxBlotterOrders) {
+            final String eldestId = orders.keySet().iterator().next();
+            final OrderState evicted = orders.remove(eldestId);
+            for (final RecordedExec exec : evicted.execs) {
+                for (final SubscriptionListener listener : blotterListeners) {
+                    listener.onDelete(RecordKey.of(exec.id));
+                }
+            }
+            for (final SubscriptionListener listener : blotterListeners) {
+                listener.onDelete(RecordKey.of(evicted.id));
+            }
         }
     }
 
