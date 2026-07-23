@@ -39,6 +39,7 @@ import type {
   WsEntryData,
   WsOp,
   WsResultMessage,
+  WsErrorMessage,
 } from './status.js';
 import { CHANNEL_NONE } from './link-bus.js';
 
@@ -260,7 +261,12 @@ export function createConnectionClient(
   const authListeners = new Set<(a: AuthMessage) => void>();
   const channels = new Map<number, ChannelInternals>();
   const pendingMetadata = new Map<number, (result: MetadataResult) => void>();
-  const pendingWs = new Map<number, (result: WsResultMessage) => void>();
+  // A WS_* request settles on a wsResult (success) OR a wsError (a correlated server ERROR / disconnect,
+  // #96) — hence both a resolve and a reject; the shared timeout is the third settle path.
+  const pendingWs = new Map<
+    number,
+    { resolve: (result: WsResultMessage) => void; reject: (error: Error) => void }
+  >();
   const metadataUpdateListeners = new Set<(update: MetadataUpdateMessage) => void>();
   const notificationListeners = new Set<(notification: NotificationMessage) => void>();
   const commandListeners = new Set<(event: CommandMessage) => void>();
@@ -297,6 +303,7 @@ export function createConnectionClient(
       | MetadataMessage
       | MetadataUpdateMessage
       | WsResultMessage
+      | WsErrorMessage
       | CommandMessage
       | NotificationMessage
       | LinkContextMessage;
@@ -336,8 +343,19 @@ export function createConnectionClient(
         return;
       }
       if (data.kind === 'wsResult') {
-        pendingWs.get(data.correlation)?.(data);
+        const entry = pendingWs.get(data.correlation);
+        pendingWs.delete(data.correlation); // one terminal per request — first wins, delete before settling
+        entry?.resolve(data);
+        return;
+      }
+      if (data.kind === 'wsError') {
+        // A correlated server ERROR, or a disconnect/expiry drain (#96): fail the request FAST instead of
+        // waiting out its timeout — the resource protocol's failure channel is a correlated ERROR frame.
+        const entry = pendingWs.get(data.correlation);
         pendingWs.delete(data.correlation);
+        entry?.reject(
+          new Error(data.message || `resource request failed (code ${String(data.code)})`)
+        );
         return;
       }
       if (data.kind === 'metadataUpdate') {
@@ -483,9 +501,15 @@ export function createConnectionClient(
         pendingWs.delete(correlation);
         reject(new Error(`${resource} request timed out`));
       }, METADATA_TIMEOUT_MS);
-      pendingWs.set(correlation, (result) => {
-        clearTimeout(timer);
-        resolve(result);
+      pendingWs.set(correlation, {
+        resolve: (result) => {
+          clearTimeout(timer);
+          resolve(result);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
       });
       send({ type: 'wsRequest', correlation, op, resource, id, name, document });
     });

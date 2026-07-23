@@ -11,6 +11,8 @@ import {
   decodeProto,
   DeltaSchema,
   encodeProto,
+  ErrorCode,
+  ErrorSchema,
   FieldValueSchema,
   type Hello,
   type MetadataGet,
@@ -936,6 +938,127 @@ describe('worker reconnect + resume', () => {
     expect(frames.find((f) => f.type === MsgType.WS_LIST)).toBeDefined();
     const del = frames.find((f) => f.type === MsgType.WS_DELETE);
     expect((del?.payload as { id?: string } | undefined)?.id).toBe('ws-b');
+  });
+
+  /** Send a wsRequest of the given op and return its worker-assigned wire correlation. */
+  function sendWsRequest(send: (r: PortRequest) => void, correlation: number, op: string): bigint {
+    send({
+      type: 'wsRequest',
+      correlation,
+      op,
+      resource: 'theme',
+      id: 'x',
+      name: '',
+      document: '',
+    } as PortRequest);
+    return (
+      socket()
+        .sent.map((b) => decodeProto(b))
+        .find((f) => f.type === MsgType.WS_GET || f.type === MsgType.WS_LIST)?.correlation ?? 0n
+    );
+  }
+
+  function wsError(posted: unknown[]): { correlation?: number; message?: string } | undefined {
+    return posted.find(
+      (m) => typeof m === 'object' && m !== null && (m as { kind?: string }).kind === 'wsError'
+    ) as { correlation?: number; message?: string } | undefined;
+  }
+
+  it('routes a correlated ERROR to the pending WS request as a wsError, not a timeout (#96)', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+
+    const wire = sendWsRequest(send, 88, 'list');
+    // The server refuses with a correlated ERROR (the theme WS_LIST refuse). The worker used to ignore every
+    // non-auth ERROR, leaking the request until timeout; it must now reject it by wire correlation.
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.ERROR,
+        subId: 0,
+        correlation: wire,
+        payload: create(ErrorSchema, {
+          code: ErrorCode.INTERNAL,
+          message: 'theme storage unavailable',
+        }),
+      })
+    );
+    expect(wsError(posted)).toMatchObject({
+      correlation: 88,
+      message: 'theme storage unavailable',
+    });
+  });
+
+  it('rejects the correlated WS request AND expires the session on an auth ERROR (#96)', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+
+    const wire = sendWsRequest(send, 5, 'get');
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.ERROR,
+        subId: 0,
+        correlation: wire,
+        payload: create(ErrorSchema, { code: ErrorCode.UNAUTHENTICATED, message: 'token expired' }),
+      })
+    );
+    // Fail-fast the specific request AND expire the session (that order).
+    expect(wsError(posted)).toMatchObject({ correlation: 5 });
+    expect(authStates(posted).at(-1)).toBe('expired');
+  });
+
+  it('rejects an in-flight WS request when the socket drops (does not resume) (#96)', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+
+    sendWsRequest(send, 9, 'list');
+    socket().close();
+    expect(wsError(posted)).toMatchObject({ correlation: 9, message: 'connection lost' });
+  });
+
+  it('ignores a late duplicate terminal for a WS request — first (WS_RESULT) wins (#96)', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+
+    const wire = sendWsRequest(send, 3, 'list');
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.WS_RESULT,
+        subId: 0,
+        correlation: wire,
+        payload: create(WsResultSchema, { resource: 'theme', entries: [] }),
+      })
+    );
+    // A late ERROR for the same (already-settled, entry-deleted) correlation is a no-op — no second post.
+    socket().emit(
+      encodeProto({
+        seq: 3n,
+        type: MsgType.ERROR,
+        subId: 0,
+        correlation: wire,
+        payload: create(ErrorSchema, { code: ErrorCode.INTERNAL, message: 'late' }),
+      })
+    );
+    expect(posted.filter((m) => (m as { kind?: string }).kind === 'wsResult')).toHaveLength(1);
+    expect(wsError(posted)).toBeUndefined();
   });
 });
 

@@ -109,7 +109,7 @@ Commands ride the highest-priority lane (D1); `field_errors` map to form fields.
 | `NOTIFICATION` | S→C | `{id, severity, title, body, event_class, ts, actions[]}` |
 | `ACTION_LOG` | C→S | Batched user-action audit events (doc 10); lowest priority lane |
 | `CLIENT_METRICS` | C→S | Batched client telemetry |
-| `WS_GET/WS_PUT/WS_LIST/...` | C→S | Owner-scoped resource CRUD (request/response via `correlation`): workspaces, settings, and **user color themes** (ADR-0017) — a `resource` kind selects the repository |
+| `WS_GET/WS_PUT/WS_LIST/...` | C→S | Owner-scoped resource CRUD (request/response via `correlation`): workspaces, settings, and **user color themes** (ADR-0017) — a `resource` kind selects the repository. A request succeeds with a `WS_RESULT` echoing its `correlation`; it FAILS with a **correlated `ERROR`** (same `correlation`) — the resource protocol's failure channel, so a caller fails fast rather than mistaking a refusal for an empty result (#96). |
 
 ## Example exchange (JSON encoding)
 

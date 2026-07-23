@@ -275,6 +275,19 @@ export interface WsResultMessage {
   entries: WsEntryData[];
 }
 
+/**
+ * Worker→window terminal FAILURE of a wsRequest (matched by correlation, #96): a correlated server ERROR
+ * frame, or an in-flight/queued request abandoned by a disconnect or session expiry. Rejects the pending
+ * promise instead of leaving it to time out. `code` is the protocol ErrorCode as a plain number (this
+ * module imports no protocol types); `message` is the server/worker diagnostic.
+ */
+export interface WsErrorMessage {
+  kind: 'wsError';
+  correlation: number;
+  code: number;
+  message: string;
+}
+
 /** Worker→window push: the app's active metadata version changed (live adoption; doc 08). */
 export interface MetadataUpdateMessage {
   kind: 'metadataUpdate';

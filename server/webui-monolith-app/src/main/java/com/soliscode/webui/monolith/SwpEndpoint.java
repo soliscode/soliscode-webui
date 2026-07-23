@@ -482,9 +482,9 @@ public final class SwpEndpoint {
             // client sees a failure it can retry. (The MetadataService init reorder makes this unlikely,
             // but "unlikely" is not "impossible", and the silent-loss mode is the bad one.)
             if (trustedAppId().isBlank()) {
-                // Correlated so the failure is attributable to this request. NB the worker resolves WS
-                // requests only on WS_RESULT today, so this currently surfaces as the request's timeout
-                // rather than an immediate rejection (tracked separately) — still preferable to a
+                // Correlated so the failure is attributable to this request: a correlated ERROR frame is the
+                // resource protocol's failure channel (WS_RESULT has no success/failure discriminator), and
+                // the worker now routes it to the pending request as an immediate rejection (#96) — not a
                 // successful-looking empty list, which loadUserThemes() would latch as "no themes".
                 log.warn("WS_LIST theme refused: no active app id yet");
                 session.send(0, MsgType.MSG_TYPE_ERROR, frame.correlation(),
