@@ -67,6 +67,19 @@ test('boots with the full Market layout (watchlist, chart, blotter, order)', asy
   await expect(page.locator('[data-sc-panel="panel.watchlist"]')).toBeAttached();
   await expect(page.locator('[data-sc-panel="panel.blotter"]')).toBeAttached();
   await expect(page.locator('[data-sc-panel="panel.price-chart"]')).toBeAttached();
+
+  // #92: the market layout SHIPS with the red link group seeded — asserted on a FRESH workspace (this is
+  // the first spec/test, so no prior save; the first-run branch seeds membership). Previously the linking
+  // tests selected red manually, so a broken first-run seed passed green. The watchlist (source) + chart +
+  // blotter (consumers) land already on red; the order-entry form is NOT a linking participant.
+  for (const title of ['Watchlist', 'Price Chart', 'Blotter']) {
+    await expect(
+      page.locator('.sc-panel-tab', { hasText: title }).locator('.sc-link-select')
+    ).toHaveValue('red');
+  }
+  await expect(
+    page.locator('.sc-panel-tab', { hasText: 'Order Entry' }).locator('.sc-link-select')
+  ).toHaveValue('none');
 });
 
 test('an accepted order streams fills into the hierarchical blotter and notifies on fill', async ({

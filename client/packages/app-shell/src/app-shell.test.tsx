@@ -518,6 +518,33 @@ describe('AppShell', () => {
     });
   });
 
+  it('seeds first-run link-channel membership for defaultLinkChannels (#92)', async () => {
+    const { client, linkJoins, subscribeSpecs } = makeConnection(); // fresh session
+    render(
+      <AppShell
+        model={interpret(METADATA)}
+        connection={client}
+        defaultPanels={['panel.prices']}
+        // 'panel.prices' is opened (seeded to red); 'panel.notopen' is NOT in defaultPanels (skipped);
+        // a 'none' channel is skipped too.
+        defaultLinkChannels={{
+          'panel.prices': 'red',
+          'panel.notopen': 'blue',
+          'panel.prices2': 'none',
+        }}
+      />
+    );
+    await waitFor(() => {
+      expect(subscribeSpecs.some((s) => s.tableRef === 'prices')).toBe(true);
+    });
+    await waitFor(() => {
+      expect(linkJoins).toContainEqual(['panel.prices', 'red']); // the opened panel joins its channel
+    });
+    // A panel absent from defaultPanels, or mapped to 'none', is not seeded onto the bus.
+    expect(linkJoins.some(([id]) => id === 'panel.notopen')).toBe(false);
+    expect(linkJoins.some(([, ch]) => ch === 'none')).toBe(false);
+  });
+
   it('does NOT open defaultViews when a saved workspace exists (restore path wins)', async () => {
     const { client, loadCount, subscribeSpecs } = makeConnection(
       '{"version":1,"layout":{},"viewState":{}}'

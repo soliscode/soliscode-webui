@@ -130,6 +130,14 @@ export interface AppShellProps {
    * Pass a stable array reference. Demo/showcase apps use this; the dev-harness leaves it unset.
    */
   defaultPanels?: string[];
+  /**
+   * First-run link-channel membership (ADR-0016) — `{ panelId: channel }` for {@link defaultPanels} that
+   * should join a link group on a FRESH session, so a showcase app lands with its panels already linked
+   * rather than making the user discover the link control (#92). Seeded alongside the default opens (same
+   * autosave suppression), so it persists with the layout on the first user change. Panels absent here (or
+   * mapped to `'none'`) stay unlinked. A saved workspace's membership takes precedence. Pass a stable ref.
+   */
+  defaultLinkChannels?: Record<string, string>;
 }
 
 /**
@@ -478,6 +486,7 @@ export function AppShell({
   connection,
   notificationBackends,
   defaultPanels,
+  defaultLinkChannels,
 }: AppShellProps): ReactElement {
   // The interpreted model is state, not just a prop: the shell adopts metadata changes live (doc 05)
   // by re-fetching and re-interpreting, so newly-published views appear in the menu/catalog without a
@@ -1193,6 +1202,15 @@ export function AppShell({
                       direction: i === 0 ? 'right' : 'below',
                     });
                   });
+                }
+                // Seed the first-run link groups (#92): join each opened default panel to its configured
+                // channel, so a showcase app lands already linked instead of three unlinked panels. Under
+                // the same restoringRef suppression, so it persists with the layout on the first user
+                // change (linkMembership.set → notify → scheduleSave, which restoringRef gates).
+                for (const [panelId, channel] of Object.entries(defaultLinkChannels ?? {})) {
+                  if (channel !== CHANNEL_NONE && defaultPanels.includes(panelId)) {
+                    linkMembership.set(panelId, channel);
+                  }
                 }
               } finally {
                 restoringRef.current = false;

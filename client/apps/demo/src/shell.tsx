@@ -15,6 +15,16 @@ import { readOidcConfig } from './oidc-env.js';
 // orders stream into the blotter). Stable reference.
 const DEFAULT_PANELS = ['panel.watchlist', 'panel.price-chart', 'panel.blotter', 'panel.order'];
 
+// Seed the red link group on first run (#92): the watchlist (the link SOURCE), the price chart and the
+// order blotter (both CONSUME a selected symbol) land already linked, so a first-run user sees the
+// headline feature immediately instead of discovering the link control. The order-entry form is not a
+// linking participant (its accepted orders stream into the blotter over the data plane, not the bus).
+const DEFAULT_LINK_CHANNELS: Record<string, string> = {
+  'panel.watchlist': 'red',
+  'panel.price-chart': 'red',
+  'panel.blotter': 'red',
+};
+
 const stateEl = document.querySelector('[data-testid="state"]');
 const authEl = document.querySelector('[data-testid="auth"]');
 const loginBtn = document.querySelector<HTMLButtonElement>('[data-testid="login"]');
@@ -87,7 +97,14 @@ async function bootShell(): Promise<void> {
     }
     const model = interpret(metadata.definition);
     root = createRoot(rootEl);
-    root.render(<AppShell model={model} connection={client} defaultPanels={DEFAULT_PANELS} />);
+    root.render(
+      <AppShell
+        model={model}
+        connection={client}
+        defaultPanels={DEFAULT_PANELS}
+        defaultLinkChannels={DEFAULT_LINK_CHANNELS}
+      />
+    );
     rootEl.dataset['ready'] = 'true';
   } catch (error) {
     rootEl.textContent = `Failed to load application definition: ${String(error)}`;
