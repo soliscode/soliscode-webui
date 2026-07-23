@@ -229,11 +229,14 @@ export function runConnectionWorker(
   // backstop bounds the map if neither a terminal nor a release ever arrives.
   const commandPorts = new Map<string, { port: MessagePort; correlation: number }>();
   let commandSeq = 0n;
-  // A queued (buffered-during-disconnect) request; `timer` bounds a queued WS_* request's lifetime (#96).
+  // A queued (buffered-during-disconnect) request. For a WS_* request, `timer` bounds its lifetime and
+  // `expiresAt` is the ABSOLUTE deadline flushPending re-checks — so a reconnect that settles after the
+  // deadline but before the timer task runs still can't stale-send it (#96).
   const pending: Array<{
     port: MessagePort;
     request: PortRequest;
     timer?: ReturnType<typeof setTimeout>;
+    expiresAt?: number;
   }> = [];
   let socket: WebSocket | undefined;
   let status: ConnStatus = { state: 'disconnected' };
@@ -470,9 +473,26 @@ export function runConnectionWorker(
   // Flush subscription requests buffered before the handshake (or while reconnecting), in order.
   const flushPending = (): void => {
     const queued = pending.splice(0);
+    const now = Date.now();
     for (const item of queued) {
       if (item.timer !== undefined) {
-        clearTimeout(item.timer); // the request is being sent now — its queue deadline no longer applies
+        clearTimeout(item.timer); // we own this entry now — its queue timer no longer applies
+      }
+      // Re-check the absolute deadline BEFORE sending: a reconnect can settle after the caller's queue
+      // timeout elapsed but before the timer task ran (delayed timer / same-tick WELCOME), and flushing
+      // then would stale-send a WS_PUT/WS_DELETE the caller already gave up on (#96).
+      if (
+        item.expiresAt !== undefined &&
+        now >= item.expiresAt &&
+        item.request.type === 'wsRequest'
+      ) {
+        item.port.postMessage({
+          kind: 'wsError',
+          correlation: item.request.correlation,
+          code: ErrorCode.UNSPECIFIED,
+          message: 'request abandoned before send',
+        });
+        continue;
       }
       processRequest(item.port, item.request);
     }
@@ -1220,6 +1240,7 @@ export function runConnectionWorker(
         port: MessagePort;
         request: PortRequest;
         timer?: ReturnType<typeof setTimeout>;
+        expiresAt?: number;
       } = {
         port,
         request,
@@ -1227,8 +1248,11 @@ export function runConnectionWorker(
       if (request.type === 'wsRequest') {
         // Bound a queued WS_* request's lifetime so a slow reconnect can't flush it AFTER the caller's own
         // timeout — a WS_PUT/WS_DELETE would otherwise mutate server state after perceived failure (#96).
-        // Idempotent: on flush/forgetSession the entry is removed first, so the fired timer is a no-op.
+        // Two guards: an absolute `expiresAt` flushPending re-checks (a reconnect settling after the
+        // deadline but before the timer task runs still won't stale-send), and the timer for prompt
+        // rejection when no reconnect comes. Both are idempotent (the entry is removed first).
         const { correlation } = request;
+        entry.expiresAt = Date.now() + WS_QUEUE_TIMEOUT_MS;
         entry.timer = setTimeout(() => {
           const index = pending.indexOf(entry);
           if (index >= 0) {

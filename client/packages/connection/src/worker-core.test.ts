@@ -1093,6 +1093,37 @@ describe('worker reconnect + resume', () => {
     );
     expect(wsPut()).toBe(false);
   });
+
+  it('re-checks the deadline in flushPending so a reconnect racing the timer cannot stale-send (#96)', () => {
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open(); // HELLO sent, not ready → the wsRequest QUEUES
+    const wsPut = (): boolean =>
+      socket()
+        .sent.map((b) => decodeProto(b))
+        .some((f) => f.type === MsgType.WS_PUT);
+
+    send({
+      type: 'wsRequest',
+      correlation: 21,
+      op: 'put',
+      resource: 'workspace',
+      id: 'd',
+      name: 'D',
+      document: '{}',
+    });
+    expect(wsPut()).toBe(false); // queued
+
+    // Wall-clock passes the deadline WITHOUT the queue timer task running (a delayed timer, or a WELCOME
+    // dispatched in the same tick the timer was due): the pending entry is still queued when the reconnect
+    // settles. flushPending must re-check the absolute deadline and drop it rather than stale-send.
+    vi.setSystemTime(15_001);
+    socket().emit(
+      serverFrame(2, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+    expect(wsPut()).toBe(false); // dropped by the flushPending deadline re-check, not sent
+    expect(wsError(posted)).toMatchObject({ correlation: 21 });
+  });
 });
 
 describe('worker command transport', () => {
