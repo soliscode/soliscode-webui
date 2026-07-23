@@ -20,10 +20,14 @@ function settings(): SettingsService {
   return svc;
 }
 
+// Default `primary: true` so a bare test action renders as an INLINE button (the guard/selection suites
+// assert buttons directly). The inline/overflow split is exercised by the dedicated suite below and by
+// action-placement.test.ts; those set `primary`/`placement` explicitly.
 const model = (over: Partial<ActionModel>): ActionModel => ({
   id: over.id ?? 'a',
   label: over.label ?? over.id ?? 'A',
   target: { kind: 'builtin', action: 'settings' },
+  primary: true,
   ...over,
 });
 
@@ -62,14 +66,15 @@ describe('ActionToolbar — placement filtering', () => {
     expect(screen.getByRole('button', { name: 'GlobalOptIn' })).toBeInTheDocument();
   });
 
-  it('never shows menu/context/overflow/row-inline or menuLocation actions', () => {
+  it('never shows menu/context/row-inline, menuLocation, or unknown-placement actions', () => {
     renderToolbar([
       { action: model({ id: 'm', label: 'Menu', placement: 'menu' }), scope: 'view' },
       { action: model({ id: 'c', label: 'Context', placement: 'context' }), scope: 'view' },
-      { action: model({ id: 'o', label: 'Overflow', placement: 'overflow' }), scope: 'view' },
+      { action: model({ id: 'ri', label: 'Inline', placement: 'row-inline' }), scope: 'view' },
       { action: model({ id: 'ml', label: 'Located', menuLocation: 'File/Open' }), scope: 'view' },
+      { action: model({ id: 'x', label: 'Typo', placement: 'nope' }), scope: 'view' }, // fail closed
     ]);
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull(); // no strip at all (not even the kebab)
   });
 
   it('renders nothing (no strip) when no action is visible', () => {
@@ -85,6 +90,28 @@ describe('ActionToolbar — placement filtering', () => {
       />
     );
     expect(container.querySelector('.sc-view-toolbar')).toBeNull();
+  });
+});
+
+describe('ActionToolbar — inline vs overflow split (#70)', () => {
+  it('renders primary actions inline and non-primary ones behind the overflow kebab', () => {
+    renderToolbar([
+      { action: model({ id: 'p1', label: 'PrimaryOne', primary: true }), scope: 'view' },
+      { action: model({ id: 'n1', label: 'Extra', primary: false }), scope: 'view' },
+    ]);
+    expect(screen.getByRole('button', { name: 'PrimaryOne' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Extra' })).toBeNull(); // in the closed overflow
+    expect(screen.getByRole('button', { name: 'More actions' })).toBeInTheDocument();
+  });
+
+  it('opens the overflow, invokes an overflowed action with its context, and dismisses', () => {
+    const invoke = vi.fn();
+    const action = model({ id: 'n1', label: 'Extra', primary: false });
+    renderToolbar([{ action, scope: 'view' }], { invoke });
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Extra' }));
+    expect(invoke).toHaveBeenCalledWith(action, expect.objectContaining({ app: { id: 'app' } }));
+    expect(screen.queryByRole('button', { name: 'Extra' })).toBeNull(); // dismissed after invoke
   });
 });
 

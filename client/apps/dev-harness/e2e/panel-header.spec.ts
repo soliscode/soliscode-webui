@@ -41,6 +41,15 @@ test('panel header renders panel-scope actions over a selection-less panel conte
   await expect(page.locator('.sc-view-toolbar [data-action="prices-detail"]')).toBeEnabled();
   await expect(needsSelection).toBeDisabled();
 
+  // The non-primary `panel-settings` action lives in the header OVERFLOW menu (#70), not inline — it is
+  // absent from the strip until the kebab opens it (the popover portals to <body>, so query it globally).
+  await expect(header.locator('[data-action="panel-settings"]')).toHaveCount(0);
+  await header.locator('[data-action="panel-header-overflow"]').click();
+  await expect(page.locator('[data-action-overflow] [data-action="panel-settings"]')).toBeVisible();
+  // Escape dismisses the overflow.
+  await page.keyboard.press('Escape');
+  await expect(page.locator('[data-action-overflow]')).toHaveCount(0);
+
   // An openPanel target dispatches from the panel header.
   await header.locator('[data-action="panel-open-order"]').click();
   await expect(page.locator('[data-sc-panel="panel.order"]')).toBeVisible();

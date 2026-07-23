@@ -18,7 +18,8 @@ import { useSetting, type SettingsService } from '@soliscode/settings';
 import { useMemo, type ReactElement } from 'react';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
-import { showsInToolbar, type ScopedAction } from './action-placement.js';
+import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
+import { toolbarSlot, type ScopedAction } from './action-placement.js';
 import type { ActionModel } from './interpreter.js';
 
 export interface PanelHeaderBarProps {
@@ -53,14 +54,22 @@ export function PanelHeaderBar({
 
   const ctx = useMemo(() => buildScopeContext({ appId, panelId }), [appId, panelId]);
 
-  const rendered = actions
-    .filter((a) => showsInToolbar(a, 'panel'))
-    .flatMap(({ action }) => {
-      const { visible, enabled } = evaluateAction(action, ctx);
-      if (!visible) {
-        return [];
-      }
-      return [
+  // Split the visible panel actions by slot: `primary`/`placement:"toolbar"` render as inline buttons, the
+  // rest fall to the overflow menu (ADR-0019, #70). A non-visible action drops from both.
+  const inline: ReactElement[] = [];
+  const overflow: OverflowItem[] = [];
+  for (const scoped of actions) {
+    const slot = toolbarSlot(scoped, 'panel');
+    if (slot === 'hidden') {
+      continue;
+    }
+    const { action } = scoped;
+    const { visible, enabled } = evaluateAction(action, ctx);
+    if (!visible) {
+      continue;
+    }
+    if (slot === 'inline') {
+      inline.push(
         <LabeledAction
           key={action.id}
           name={action.id}
@@ -75,16 +84,27 @@ export function PanelHeaderBar({
               invoke(action, ctx);
             },
           }}
-        />,
-      ];
-    });
+        />
+      );
+    } else {
+      overflow.push({ action, enabled });
+    }
+  }
 
-  if (rendered.length === 0) {
+  if (inline.length === 0 && overflow.length === 0) {
     return null; // no visible panel actions → no strip
   }
   return (
     <div className="sc-panel-header" data-panel-header={panelId} style={HEADER_STYLE}>
-      {rendered}
+      {inline}
+      <ActionOverflowMenu
+        items={overflow}
+        labelStyle={labelStyle}
+        triggerName="panel-header-overflow"
+        invoke={(action) => {
+          invoke(action, ctx);
+        }}
+      />
     </div>
   );
 }

@@ -20,10 +20,14 @@ function settings(labelStyle = 'both'): SettingsService {
   return svc;
 }
 
+// Default `primary: true` so a bare test action renders as an INLINE button (the guard/invocation suites
+// assert buttons directly). The inline/overflow split itself is exercised by the dedicated suite below and
+// by action-placement.test.ts; those cases set `primary`/`placement` explicitly.
 const model = (over: Partial<ActionModel>): ActionModel => ({
   id: over.id ?? 'a',
   label: over.label ?? over.id ?? 'A',
   target: { kind: 'builtin', action: 'settings' },
+  primary: true,
   ...over,
 });
 
@@ -59,15 +63,15 @@ describe('PanelHeaderBar — placement filtering', () => {
     expect(screen.getByRole('button', { name: 'GlobalOptIn' })).toBeInTheDocument();
   });
 
-  it('never shows menu/context/overflow/row-inline or menuLocation actions', () => {
+  it('never shows menu/context/row-inline, menuLocation, or unknown-placement actions', () => {
     renderHeader([
       { action: model({ id: 'm', label: 'Menu', placement: 'menu' }), scope: 'panel' },
       { action: model({ id: 'c', label: 'Context', placement: 'context' }), scope: 'panel' },
-      { action: model({ id: 'o', label: 'Overflow', placement: 'overflow' }), scope: 'panel' },
       { action: model({ id: 'ri', label: 'Inline', placement: 'row-inline' }), scope: 'panel' },
       { action: model({ id: 'ml', label: 'Located', menuLocation: 'File/Open' }), scope: 'panel' },
+      { action: model({ id: 'x', label: 'Typo', placement: 'nope' }), scope: 'panel' }, // fail closed
     ]);
-    expect(screen.queryByRole('button')).toBeNull();
+    expect(screen.queryByRole('button')).toBeNull(); // no strip at all (not even the kebab)
   });
 
   it('renders nothing (no strip) when no action is visible', () => {
@@ -85,6 +89,57 @@ describe('PanelHeaderBar — placement filtering', () => {
       'data-panel-header',
       'panel.x'
     );
+  });
+});
+
+describe('PanelHeaderBar — inline vs overflow split (#70)', () => {
+  it('renders primary actions inline and non-primary ones behind the overflow kebab', () => {
+    renderHeader([
+      { action: model({ id: 'p1', label: 'PrimaryOne', primary: true }), scope: 'panel' },
+      { action: model({ id: 'n1', label: 'Extra', primary: false }), scope: 'panel' },
+    ]);
+    // The primary action is an inline button; the non-primary one is NOT (it's in the closed overflow).
+    expect(screen.getByRole('button', { name: 'PrimaryOne' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Extra' })).toBeNull();
+    // The kebab trigger appears (there is an overflow member).
+    expect(screen.getByRole('button', { name: 'More actions' })).toBeInTheDocument();
+  });
+
+  it('opens the overflow menu on kebab click and reveals the overflowed action', () => {
+    renderHeader([{ action: model({ id: 'n1', label: 'Extra', primary: false }), scope: 'panel' }]);
+    // Closed: only the kebab shows.
+    expect(screen.queryByRole('button', { name: 'Extra' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(screen.getByRole('button', { name: 'Extra' })).toBeInTheDocument();
+  });
+
+  it('shows a `placement:"overflow"` action in the menu even when it is primary', () => {
+    renderHeader([
+      {
+        action: model({ id: 'o', label: 'Buried', primary: true, placement: 'overflow' }),
+        scope: 'panel',
+      },
+    ]);
+    expect(screen.queryByRole('button', { name: 'Buried' })).toBeNull(); // placement wins over primary
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    expect(screen.getByRole('button', { name: 'Buried' })).toBeInTheDocument();
+  });
+
+  it('invokes an overflowed action with the panel context and closes the menu', () => {
+    const invoke = vi.fn();
+    renderHeader(
+      [{ action: model({ id: 'n1', label: 'Extra', primary: false }), scope: 'panel' }],
+      {
+        invoke,
+      }
+    );
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Extra' }));
+    expect(invoke).toHaveBeenCalledTimes(1);
+    const [action, ctx] = invoke.mock.calls[0] as [ActionModel, ExprContext];
+    expect(action.id).toBe('n1');
+    expect(ctx['panel']).toEqual({ id: 'panel.x' });
+    expect(screen.queryByRole('button', { name: 'Extra' })).toBeNull(); // dismissed after invoke
   });
 });
 

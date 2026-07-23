@@ -11,7 +11,8 @@ import { useSetting, type SettingsService } from '@soliscode/settings';
 import { useCallback, useMemo, useSyncExternalStore, type ReactElement } from 'react';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
-import { showsInToolbar, type ScopedAction } from './action-placement.js';
+import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
+import { toolbarSlot, type ScopedAction } from './action-placement.js';
 import type { ActionModel } from './interpreter.js';
 import type { SelectionStore } from './selection-store.js';
 
@@ -62,14 +63,22 @@ export function ActionToolbar({
     [appId, panelId, viewId, selection]
   );
 
-  const rendered = actions
-    .filter((a) => showsInToolbar(a, 'view'))
-    .flatMap(({ action }) => {
-      const { visible, enabled } = evaluateAction(action, ctx);
-      if (!visible) {
-        return [];
-      }
-      return [
+  // Split the visible view actions by slot: `primary`/`placement:"toolbar"` render as inline buttons, the
+  // rest fall to the overflow menu (ADR-0019, #70) — the same split the panel header uses (shared predicate).
+  const inline: ReactElement[] = [];
+  const overflow: OverflowItem[] = [];
+  for (const scoped of actions) {
+    const slot = toolbarSlot(scoped, 'view');
+    if (slot === 'hidden') {
+      continue;
+    }
+    const { action } = scoped;
+    const { visible, enabled } = evaluateAction(action, ctx);
+    if (!visible) {
+      continue;
+    }
+    if (slot === 'inline') {
+      inline.push(
         <LabeledAction
           key={action.id}
           name={action.id}
@@ -84,11 +93,14 @@ export function ActionToolbar({
               invoke(action, ctx);
             },
           }}
-        />,
-      ];
-    });
+        />
+      );
+    } else {
+      overflow.push({ action, enabled });
+    }
+  }
 
-  if (rendered.length === 0) {
+  if (inline.length === 0 && overflow.length === 0) {
     return null; // no visible toolbar actions → no strip
   }
   return (
@@ -97,7 +109,15 @@ export function ActionToolbar({
       data-view-toolbar={`${panelId}/${viewId}`}
       style={TOOLBAR_STYLE}
     >
-      {rendered}
+      {inline}
+      <ActionOverflowMenu
+        items={overflow}
+        labelStyle={labelStyle}
+        triggerName="view-toolbar-overflow"
+        invoke={(action) => {
+          invoke(action, ctx);
+        }}
+      />
     </div>
   );
 }

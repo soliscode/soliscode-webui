@@ -161,12 +161,14 @@
             "name": "prices-open-blotter",
             "label": "Blotter",
             "icon": "table",
+            "primary": true,
             "description": "Open the order blotter",
             "target": { "openPanel": "panel.blotter" }
           },
           {
             "name": "prices-detail",
             "label": "Detail",
+            "primary": true,
             "description": "Enabled when exactly one row is selected",
             "enabledWhen": "selection.count == 1",
             "target": { "openPanel": "panel.watchlist" }
@@ -174,6 +176,7 @@
           {
             "name": "bulk-order",
             "label": "Order all",
+            "primary": true,
             "description": "Submit an order for each selected row (one command per row)",
             "enabledWhen": "selection.count >= 1",
             "target": {
