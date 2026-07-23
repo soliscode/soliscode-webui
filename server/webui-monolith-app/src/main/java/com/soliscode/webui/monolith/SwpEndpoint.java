@@ -7,6 +7,7 @@ import java.nio.charset.StandardCharsets;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicLong;
 
 import jakarta.websocket.CloseReason;
@@ -25,6 +26,7 @@ import com.soliscode.webui.command.CommandContext;
 import com.soliscode.webui.command.CommandEvent;
 import com.soliscode.webui.command.CommandFrame;
 import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.metadata.MetadataFilter;
 import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
@@ -42,6 +44,7 @@ import com.soliscode.webui.protocol.v1.ErrorCode;
 import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.Metadata;
 import com.soliscode.webui.protocol.v1.MetadataGet;
+import com.soliscode.webui.protocol.v1.MetadataUpdate;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.Pong;
@@ -334,8 +337,33 @@ public final class SwpEndpoint {
         }
         this.principal = refreshed; // roles re-evaluated on each refresh
         // Update the live session's RBAC roles only while this socket still owns it (atomic wrt a
-        // reconnect rebind) — a stale socket must not overwrite a resumed session's role cache.
-        session.runIfCurrent(src, () -> session.updateRoles(refreshed.roles()));
+        // reconnect rebind) — a stale socket must not overwrite a resumed session's role cache. On a role-set
+        // CHANGE, nudge this session to re-fetch metadata: its entitlement-filtered document may differ now
+        // (#68). A same-version METADATA_UPDATE; the client re-fetches with its own cached filtered etag (the
+        // nudge etag is advisory only). Downgraded already-open subscriptions are NOT reauthorized here — a
+        // deferred security follow-up; SUBSCRIBE/COMMAND enforcement stays authoritative.
+        session.runIfCurrent(src, () -> {
+            final Set<String> oldRoles = session.roles();
+            session.updateRoles(refreshed.roles());
+            if (!oldRoles.equals(refreshed.roles())) {
+                nudgeMetadataRefresh();
+            }
+        });
+    }
+
+    /** Push a same-version METADATA_UPDATE to THIS session so it re-fetches its entitlement-filtered doc
+     *  after a role-set change (#68). No-op when metadata is unavailable. */
+    private void nudgeMetadataRefresh() {
+        final String appId = trustedAppId();
+        if (metadata == null || appId.isBlank()) {
+            return;
+        }
+        metadata.active(appId).ifPresent(def -> session.send(0, MsgType.MSG_TYPE_METADATA_UPDATE,
+                MetadataUpdate.newBuilder()
+                        .setAppId(def.appId())
+                        .setVersion(def.version())
+                        .setEtag(def.etag()) // advisory only: the client re-fetches with its cached filtered etag
+                        .build()));
     }
 
     /**
@@ -403,11 +431,20 @@ public final class SwpEndpoint {
                 metadata == null ? Optional.empty() : metadata.active(appId);
         if (definition.isPresent()) {
             final AppDefinition def = definition.get();
-            reply.setVersion(def.version()).setEtag(def.etag());
-            if (get.getEtag().equals(def.etag())) {
+            // Entitlement-filtered delivery (doc 09, #68): prune the definition to the affordances this
+            // session's roles entitle, and key the ETag on the FILTERED content + role set so a client's
+            // cache is per-role (a role change ⇒ a different tag). The subscribe/command checks stay
+            // authoritative regardless — this hides UI, it is not the only enforcement point. Snapshot the
+            // roles ONCE (they are volatile; a concurrent resume must not filter the body for one set and
+            // etag for another).
+            final Set<String> roleSnapshot = Set.copyOf(session.roles());
+            final String filtered = MetadataFilter.filter(def.json(), roleSnapshot);
+            final String roleEtag = MetadataFilter.etag(filtered, roleSnapshot);
+            reply.setVersion(def.version()).setEtag(roleEtag);
+            if (get.getEtag().equals(roleEtag)) {
                 reply.setNotModified(true); // client cache is current — omit the body
             } else {
-                reply.setDefinition(def.json());
+                reply.setDefinition(filtered);
             }
         }
         session.send(0, MsgType.MSG_TYPE_METADATA, frame.correlation(), reply.build());

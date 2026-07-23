@@ -730,6 +730,25 @@ class MetadataValidatorTest {
     }
 
     @Test
+    void requiredRolesOnAnActionValidatesAsAnArrayOfStrings() {
+        // #68: requiredRoles is a valid client-side hide hint on an action (the server entitlement-filters).
+        final String ok =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "actions": [ { "name": "x", "requiredRoles": ["trader"],
+                    "target": { "builtin": "settings" } } ] }
+                """;
+        assertTrue(validator.validate(ok).isEmpty(), () -> "expected no errors but got " + validator.validate(ok));
+        assertRejected(
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "actions": [ { "name": "x", "requiredRoles": "trader",
+                    "target": { "builtin": "settings" } } ] }
+                """,
+                "requiredRoles must be an array");
+    }
+
+    @Test
     void aMalformedPanelIntentsListIsRejected() {
         assertRejected(
                 """

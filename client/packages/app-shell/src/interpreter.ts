@@ -205,6 +205,12 @@ export interface ActionModel {
   menuLocation?: string;
   /** Promote to a visible button vs the overflow menu. */
   primary?: boolean;
+  /**
+   * Roles the user must have for this action (#68). A CLIENT-SIDE HIDE HINT only, carried for symmetry — it
+   * is NOT used to filter here: the server entitlement-filters metadata DELIVERY so a non-permitted action
+   * never reaches the client (doc 09; the server response is authoritative). Absent ⇒ any authenticated user.
+   */
+  requiredRoles?: string[];
 }
 
 /**
@@ -847,6 +853,9 @@ function interpretAction(raw: Json): ActionModel | null {
     icon: iconRef(raw['icon']),
     description: str(raw['description']) || undefined,
     target,
+    ...(roles(raw['requiredRoles']).length > 0
+      ? { requiredRoles: roles(raw['requiredRoles']) }
+      : {}),
     ...(enabledWhen ? { enabledWhen } : {}),
     ...(visibleWhen ? { visibleWhen } : {}),
     ...(selectionSpec(raw['selection']) ? { selection: selectionSpec(raw['selection']) } : {}),

@@ -79,6 +79,18 @@ enforcement point; the server-side subscribe/command checks remain authoritative
 a cheap masked traversal of the shared compiled form, computed per session at `METADATA_GET`
 and at `METADATA_UPDATE` push; ETag = content hash + role-set hash for client caching (doc 08).
 
+> **Partially realized (#68).** `MetadataFilter` implements the UI-AFFORDANCE half at `METADATA_GET`
+> (`SwpEndpoint.onMetadataGet(session.roles())`): it prunes **panels**, **actions at every scope**
+> (including a `command`-target action whose target command's `requiredRoles` the session lacks, an
+> `openPanel`/`intent` action whose target/handler panels were all pruned), and **menu items**
+> referencing a pruned panel (collapsing empty menus + normalizing separators), plus an **app gate**
+> (an unentitled app yields a minimal, interpreter-valid doc). The ETag is over the filtered content +
+> the sorted role set. On a `TOKEN_REFRESH` that CHANGES the session's roles, the server pushes a
+> same-version `METADATA_UPDATE` nudge (the client re-fetches with its own cached filtered ETag; the
+> nudge ETag is advisory). **Still deferred:** stripping the `tables[]`/`commands[]` DEFINITION sections
+> (resource/command existence can still be inferred — subscribe/command enforcement stays authoritative),
+> and reauthorizing/dropping already-open subscriptions on a role DOWNGRADE (a security follow-up).
+
 **Multi-instance consistency.** UI servers poll the active-version row (and/or get a bus status
 nudge) so all instances converge on activation within seconds; the grace-period rule means a
 client landing on a not-yet-converged instance still gets a servable version, never an error.

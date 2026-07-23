@@ -1726,6 +1726,57 @@
       "client": {
         "actionIds": []
       }
+    },
+    {
+      "name": "action requiredRoles: server accepts + client keeps (a carried hide hint) (#68)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "gated",
+            "requiredRoles": ["trader"],
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["gated"]
+      }
+    },
+    {
+      "name": "action requiredRoles must be an array of strings — both reject (#68)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "gated",
+            "requiredRoles": "trader",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requiredRoles must be an array"]
+      },
+      "client": {
+        "actionIds": ["gated"]
+      }
     }
   ]
 }
