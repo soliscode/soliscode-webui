@@ -32,6 +32,7 @@ import type {
   MetadataUpdateMessage,
   NotificationMessage,
   PortRequest,
+  ResourceChangedMessage,
   SortSpec,
   SubMessage,
   SubscribeSpec,
@@ -162,6 +163,13 @@ export interface ConnectionClient {
   onMetadataUpdate(cb: (update: MetadataUpdateMessage) => void): () => void;
   /** Notified on each server-pushed NOTIFICATION (fanned to all windows). Returns an unsubscribe. */
   onNotification(cb: (notification: NotificationMessage) => void): () => void;
+  /**
+   * Notified when ANOTHER window commits a WS_* resource write for {@code resource} (a live-synced kind;
+   * settings.md T10, #99). Fires only for the given kind, only on a confirmed cross-window change (the
+   * worker origin-excludes the writing window), and only for kinds on the worker's syncable allow-list.
+   * {@code document} is the committed document (a save) or {@code ''} (a delete). Returns an unsubscribe.
+   */
+  onResourceChange(resource: string, cb: (id: string, document: string) => void): () => void;
   /** Owner-scoped workspace save/restore (WS_*) — shorthand for {@link resources}('workspace'). */
   readonly workspaces: WorkspaceClient;
   /**
@@ -269,6 +277,8 @@ export function createConnectionClient(
   >();
   const metadataUpdateListeners = new Set<(update: MetadataUpdateMessage) => void>();
   const notificationListeners = new Set<(notification: NotificationMessage) => void>();
+  // Live cross-window resource sync (#99): per-kind listeners for another window's committed WS_* write.
+  const resourceChangeListeners = new Map<string, Set<(id: string, document: string) => void>>();
   const commandListeners = new Set<(event: CommandMessage) => void>();
   // Panel linking: per-panel context listener + the channel each local panel currently sits on, so an
   // incoming `linkContext` is routed to the right local panels with origin exclusion (a panel never
@@ -304,6 +314,7 @@ export function createConnectionClient(
       | MetadataUpdateMessage
       | WsResultMessage
       | WsErrorMessage
+      | ResourceChangedMessage
       | CommandMessage
       | NotificationMessage
       | LinkContextMessage;
@@ -367,6 +378,12 @@ export function createConnectionClient(
       if (data.kind === 'notification') {
         for (const cb of notificationListeners) {
           cb(data);
+        }
+        return;
+      }
+      if (data.kind === 'resourceChanged') {
+        for (const cb of resourceChangeListeners.get(data.resource) ?? []) {
+          cb(data.id, data.document);
         }
         return;
       }
@@ -669,6 +686,23 @@ export function createConnectionClient(
     onNotification(cb) {
       notificationListeners.add(cb);
       return () => notificationListeners.delete(cb);
+    },
+    onResourceChange(resource, cb) {
+      let set = resourceChangeListeners.get(resource);
+      if (set === undefined) {
+        set = new Set();
+        resourceChangeListeners.set(resource, set);
+      }
+      set.add(cb);
+      return () => {
+        const current = resourceChangeListeners.get(resource);
+        if (current !== undefined) {
+          current.delete(cb);
+          if (current.size === 0) {
+            resourceChangeListeners.delete(resource);
+          }
+        }
+      };
     },
     workspaces,
     resources: resourceClient,

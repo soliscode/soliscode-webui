@@ -1,6 +1,9 @@
 import type { ConnectionClient } from '@soliscode/connection';
 
-import type { Scope, ScopedValue, SettingsStore } from './types.js';
+import type { Scope, ScopedValue, SettingsStore, Unsubscribe } from './types.js';
+
+/** The connection surface this store needs: WS_* resource CRUD + the live cross-window change feed (#99). */
+type SettingsConnection = Pick<ConnectionClient, 'resources' | 'onResourceChange'>;
 
 /**
  * A {@link SettingsStore} backed by the connection's owner-scoped WS_* resource CRUD (kind
@@ -28,7 +31,7 @@ import type { Scope, ScopedValue, SettingsStore } from './types.js';
  * {@link SettingsService} rolls its optimistic values back consistently.
  */
 export function createConnectionSettingsStore(
-  connection: Pick<ConnectionClient, 'resources'>,
+  connection: SettingsConnection,
   opts: ConnectionSettingsStoreOptions = {}
 ): SettingsStore {
   const client = connection.resources('settings');
@@ -45,6 +48,7 @@ export function createConnectionSettingsStore(
         timer: undefined,
         flushing: false,
         waiters: [],
+        dirty: new Set(),
       };
       docs.set(pathId, doc);
     }
@@ -78,6 +82,9 @@ export function createConnectionSettingsStore(
       releaseWaiters(doc); // nothing to write — everyone waiting is already satisfied
       return;
     }
+    // Snapshot the exact per-id state THIS flush persists, so dirty ids clear generation-aware on success
+    // (Codex): an id stays dirty if a same-id edit lands mid-flight and diverges from the flushed value.
+    const flushedMap = new Map(doc.desired);
     doc.flushing = true;
     // Claim the waiters accumulated up to THIS flush as its generation. Settling them by generation (not
     // globally) is what lets an earlier coalesced write resolve on its own success even if a LATER write
@@ -90,6 +97,18 @@ export function createConnectionSettingsStore(
         throw new Error(`settings save rejected by the server for "${pathId}" (resource limit)`);
       }
       doc.confirmed = serialized;
+      // Clear the ids this flush durably persisted from `dirty` — but only where the current state still
+      // matches the flushed state, so a same-id edit made while the put was in flight stays dirty (#99).
+      for (const id of [...doc.dirty]) {
+        const wasPresent = flushedMap.has(id);
+        const nowPresent = doc.desired.has(id);
+        if (
+          wasPresent === nowPresent &&
+          (!wasPresent || doc.desired.get(id) === flushedMap.get(id))
+        ) {
+          doc.dirty.delete(id);
+        }
+      }
       for (const waiter of batch) {
         waiter.resolve(); // this generation is durably persisted
       }
@@ -98,8 +117,10 @@ export function createConnectionSettingsStore(
       doc.flushing = false;
       // Revert to the last confirmed document so a failed edit can't be resurrected by a later write, and
       // reject this generation AND any edits that arrived mid-flight (their edits are reverted too) so
-      // SettingsService rolls each back to its baseline — no waiter is left unsettled.
+      // SettingsService rolls each back to its baseline — no waiter is left unsettled. The reverted local
+      // edits are no longer pending, so the dirty set clears with them.
       doc.desired = deserialize(doc.confirmed);
+      doc.dirty.clear();
       const failed = [...batch, ...doc.waiters.splice(0)];
       for (const waiter of failed) {
         waiter.reject(err);
@@ -133,14 +154,61 @@ export function createConnectionSettingsStore(
 
     async save(value: ScopedValue): Promise<void> {
       const pathId = scopePathId(value.scope, value.key); // throws for panel/view (not this resource)
-      docFor(pathId).desired.set(value.id, value.value);
+      const doc = docFor(pathId);
+      doc.desired.set(value.id, value.value);
+      doc.dirty.add(value.id); // an unconfirmed local edit — a concurrent external change must not clobber it
       return arm(pathId);
     },
 
     async remove(scope: Scope, key: string, id: string): Promise<void> {
       const pathId = scopePathId(scope, key); // throws for panel/view
-      docFor(pathId).desired.delete(id);
+      const doc = docFor(pathId);
+      doc.desired.delete(id);
+      doc.dirty.add(id); // an unconfirmed local removal — preserved against a concurrent external change
       return arm(pathId); // the reduced (possibly empty '{}') map is written on the next flush
+    },
+
+    subscribe(onExternal): Unsubscribe {
+      // Live cross-window sync (#99, settings.md T10): another window committed a settings write. Merge the
+      // remote document per id — adopt the remote's non-dirty ids, drop remote-removed non-dirty ids, keep
+      // locally dirty ids — then hand the reconciled (scope, key) set to the service.
+      return connection.onResourceChange('settings', (pathId, document) => {
+        const path = parseScopePath(pathId);
+        if (path === null) {
+          return; // an unrecognized id scheme — ignore
+        }
+        // A delete fans out an empty document (authoritative empty); a put fans the committed JSON. A
+        // corrupt/non-object body is skipped rather than allowed to clobber the mirror.
+        let pushed: Map<string, unknown>;
+        if (document === '') {
+          pushed = new Map();
+        } else {
+          const parsed = parseDocument(document);
+          if (parsed === null) {
+            return;
+          }
+          pushed = parsed;
+        }
+        const doc = docFor(pathId);
+        for (const [id, value] of pushed) {
+          if (!doc.dirty.has(id)) {
+            doc.desired.set(id, value); // adopt the remote value for a non-dirty id
+          }
+        }
+        for (const id of [...doc.desired.keys()]) {
+          if (!doc.dirty.has(id) && !pushed.has(id)) {
+            doc.desired.delete(id); // a remote reset of a non-dirty id
+          }
+        }
+        doc.confirmed = serialize(pushed); // the server's current truth (for the pump diff)
+        // If a locally dirty id still differs from the server truth, write the MERGED document back so a
+        // stale in-flight flush can't drop the remote's unrelated key — it self-heals on this pump (Codex).
+        if (serialize(doc.desired) !== doc.confirmed) {
+          void pump(pathId);
+        }
+        const entries = [...doc.desired].map(([id, value]) => ({ id, value }));
+        onExternal(path.scope, path.key, entries);
+      });
     },
   };
 }
@@ -174,6 +242,14 @@ interface ScopeDoc {
   flushing: boolean;
   /** Callers awaiting the next converged (resolve) / failed (reject) flush. */
   waiters: Array<{ resolve: () => void; reject: (err: unknown) => void }>;
+  /**
+   * Setting ids with an UNCONFIRMED local edit (a `save` or a `remove` not yet durably persisted; #99).
+   * A live external change from another window adopts only the ids NOT in this set — so a locally dirty id
+   * wins for THAT id alone (not the whole document), and cross-window merges never drop an unrelated key.
+   * Cleared generation-aware: an id leaves `dirty` on a flush only if its current state still matches what
+   * that flush persisted, so a same-id edit made mid-flight stays dirty for the next pump.
+   */
+  dirty: Set<string>;
 }
 
 const REAL_TIMER: SettingsStoreTimer = {

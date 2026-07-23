@@ -42,13 +42,32 @@ function fakeConnection() {
       return Promise.resolve();
     },
   };
-  const connection: Pick<ConnectionClient, 'resources'> = { resources: () => client };
+  // Live cross-window feed (#99): the worker fans another window's committed settings write to this one.
+  const resourceListeners = new Map<string, Set<(id: string, document: string) => void>>();
+  const connection: Pick<ConnectionClient, 'resources' | 'onResourceChange'> = {
+    resources: () => client,
+    onResourceChange: (resource, cb) => {
+      let set = resourceListeners.get(resource);
+      if (set === undefined) {
+        set = new Set();
+        resourceListeners.set(resource, set);
+      }
+      set.add(cb);
+      return () => set.delete(cb);
+    },
+  };
   return {
     connection,
     rows,
     saves,
     rejectNextSave: () => {
       rejectOnce = true;
+    },
+    /** Simulate another window's committed settings write arriving over the worker fan-out. */
+    emitChange: (id: string, document: string) => {
+      for (const cb of resourceListeners.get('settings') ?? []) {
+        cb(id, document);
+      }
     },
   };
 }
@@ -189,7 +208,10 @@ describe('createConnectionSettingsStore', () => {
       list: () => Promise.resolve([]),
       remove: () => Promise.resolve(),
     };
-    const connection: Pick<ConnectionClient, 'resources'> = { resources: () => client };
+    const connection: Pick<ConnectionClient, 'resources' | 'onResourceChange'> = {
+      resources: () => client,
+      onResourceChange: () => () => undefined, // this gated fake drives no external changes
+    };
     const tm = manualTimer();
     const store = createConnectionSettingsStore(connection, { timer: tm.timer });
     const gate = (i: number) => {
@@ -231,5 +253,131 @@ describe('createConnectionSettingsStore', () => {
     await del;
 
     expect(JSON.parse(fc.saves.at(-1)?.document ?? '')).toEqual({});
+  });
+});
+
+describe('createConnectionSettingsStore — live cross-window sync (#99)', () => {
+  type Emitted = { scope: string; key: string; entries: Array<{ id: string; value: unknown }> };
+
+  it('adopts an external settings put into the mirror and emits the merged set', () => {
+    const fc = fakeConnection();
+    const store = createConnectionSettingsStore(fc.connection);
+    const emitted: Emitted[] = [];
+    store.subscribe?.((scope, key, entries) => emitted.push({ scope, key, entries }));
+
+    fc.emitChange('global', JSON.stringify({ theme: 'ocean' }));
+
+    expect(emitted.at(-1)).toMatchObject({
+      scope: 'global',
+      key: '',
+      entries: [{ id: 'theme', value: 'ocean' }],
+    });
+    expect(fc.saves).toHaveLength(0); // no local dirty edit ⇒ mirror matches the server ⇒ no write-back
+  });
+
+  it('treats an empty external document as an authoritative empty map, not a parse error', () => {
+    const fc = fakeConnection();
+    const store = createConnectionSettingsStore(fc.connection);
+    const emitted: Emitted[] = [];
+    store.subscribe?.((scope, key, entries) => emitted.push({ scope, key, entries }));
+
+    // A delete fans an empty document; `JSON.parse('')` would throw, so a corrupt-body path would drop it
+    // silently — this asserts the empty-doc branch fires onExternal with an empty set instead.
+    fc.emitChange('global', '');
+
+    expect(emitted.at(-1)).toMatchObject({ scope: 'global', key: '', entries: [] });
+  });
+
+  it('merges an external change per id, preserving a locally dirty unrelated edit', async () => {
+    const fc = fakeConnection();
+    const tm = manualTimer();
+    const store = createConnectionSettingsStore(fc.connection, { timer: tm.timer });
+    const emitted: Emitted[] = [];
+    store.subscribe?.((scope, key, entries) => emitted.push({ scope, key, entries }));
+
+    // This window has an unconfirmed local edit to `b` (dirty; timer armed, not yet flushed).
+    const p = store.save({ scope: 'global', key: '', id: 'b', value: 'B' });
+    // Another window's committed write for the UNRELATED id `a` arrives.
+    fc.emitChange('global', JSON.stringify({ a: 'A' }));
+
+    // The service is handed the merged set — `a` adopted, `b` preserved — not the bare remote document.
+    expect(emitted.at(-1)?.entries).toEqual(
+      expect.arrayContaining([
+        { id: 'a', value: 'A' },
+        { id: 'b', value: 'B' },
+      ])
+    );
+    // And the reconcile write-back persists the MERGED document, so neither key is lost.
+    await p;
+    expect(JSON.parse(fc.saves.at(-1)?.document ?? '')).toEqual({ a: 'A', b: 'B' });
+  });
+
+  it('keeps a same-id edit dirty across an external change until its own flush confirms', async () => {
+    const gates: Array<{
+      document: string;
+      resolve: (e: ResourceEntry) => void;
+      reject: (err: unknown) => void;
+    }> = [];
+    const client: ResourceClient = {
+      save: (_id, _name, document) =>
+        new Promise((resolve, reject) => {
+          gates.push({ document, resolve, reject });
+        }),
+      load: () => Promise.resolve(undefined),
+      list: () => Promise.resolve([]),
+      remove: () => Promise.resolve(),
+    };
+    const listeners = new Set<(id: string, document: string) => void>();
+    const connection: Pick<ConnectionClient, 'resources' | 'onResourceChange'> = {
+      resources: () => client,
+      onResourceChange: (_resource, cb) => {
+        listeners.add(cb);
+        return () => listeners.delete(cb);
+      },
+    };
+    const emit = (id: string, document: string): void => {
+      for (const cb of listeners) {
+        cb(id, document);
+      }
+    };
+    const tm = manualTimer();
+    const store = createConnectionSettingsStore(connection, { timer: tm.timer });
+    store.subscribe?.(() => undefined);
+    const gate = (i: number) => {
+      const g = gates[i];
+      if (g === undefined) {
+        throw new Error(`no flush #${String(i)}`);
+      }
+      return g;
+    };
+
+    const p1 = store.save({ scope: 'global', key: '', id: 'x', value: 1 });
+    tm.fire(); // F1 ({x:1}) begins, in flight
+    const p2 = store.save({ scope: 'global', key: '', id: 'x', value: 2 }); // mid-flight edit → x dirty, x=2
+
+    // Another window says x=1. Because x is locally dirty, it must NOT be adopted (the local x=2 wins).
+    emit('global', JSON.stringify({ x: 1 }));
+
+    // F1 confirms (it persisted x=1). x is STILL dirty (desired x=2 ≠ flushed x=1), so a follow-up F2 writes
+    // x=2 — a membership-only dirty clear would have wrongly dropped x here.
+    gate(0).resolve({
+      id: 'global',
+      name: '',
+      document: gate(0).document,
+      revision: 1,
+      modifiedMs: 1,
+    });
+    await p1;
+    expect(gates).toHaveLength(2);
+    expect(JSON.parse(gate(1).document)).toEqual({ x: 2 });
+
+    gate(1).resolve({
+      id: 'global',
+      name: '',
+      document: gate(1).document,
+      revision: 2,
+      modifiedMs: 1,
+    });
+    await p2;
   });
 });

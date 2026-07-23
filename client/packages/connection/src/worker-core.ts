@@ -79,9 +79,11 @@ import {
   type NotificationMessage,
   type NotificationSeverity,
   type PortRequest,
+  type ResourceChangedMessage,
   type SubMessage,
   type SubscribeSpec,
   type SubStatus,
+  type WsOp,
 } from './status.js';
 
 /** Refresh this many ms before the access token actually expires, to ride out clock skew + RTT. */
@@ -93,6 +95,13 @@ const RECONNECT_MAX_MS = 5_000;
 const METADATA_REPLY_TIMEOUT_MS = 20_000;
 /** Drop a WS routing entry if no WS_RESULT arrives in this long (bounds the worker-side map). */
 const WS_REPLY_TIMEOUT_MS = 20_000;
+/**
+ * WS_* resource kinds whose CONFIRMED mutations are fanned live to the other windows (settings.md T10,
+ * #99). The allow-list is authoritative: only these kinds ever emit a {@link ResourceChangedMessage}, so a
+ * generic {@code onResourceChange} listener can never receive an un-vetted kind. `settings` only for now —
+ * `workspace` has its own move/restore path and large documents, so it is deliberately excluded.
+ */
+const SYNCABLE_RESOURCES = new Set<string>(['settings']);
 /**
  * Drop a QUEUED-but-unsent WS request (buffered during a disconnect) after this long, rejecting it (#96).
  * Kept at/under the window's own request timeout (client.ts METADATA_TIMEOUT_MS) so a slow reconnect can't
@@ -220,8 +229,12 @@ export function runConnectionWorker(
   const metadataPorts = new Map<number, { port: MessagePort; correlation: number }>();
   let metadataSeq = 0;
   // WS_* request routing, same scheme as metadata: worker-assigned wire correlation → requesting
-  // window + its own correlation.
-  const wsPorts = new Map<number, { port: MessagePort; correlation: number }>();
+  // window + its own correlation. `op`/`resource`/`id` are remembered so a CONFIRMED WS_RESULT for a
+  // syncable-kind mutation can be fanned to the other windows (live cross-window sync, #99).
+  const wsPorts = new Map<
+    number,
+    { port: MessagePort; correlation: number; op: WsOp; resource: string; id: string }
+  >();
   let wsSeq = 0;
   // Command routing: worker wire-correlation (string — no bigint precision loss) → requesting window +
   // its correlation. A command yields ACK then ONE terminal; the entry is freed on the terminal (never
@@ -784,6 +797,39 @@ export function runConnectionWorker(
             modifiedMs: Number(e.modifiedMs),
           })),
         });
+        // Live cross-window sync (#99, settings.md T10): on a CONFIRMED mutation of a syncable kind, fan the
+        // committed document to every OTHER window (origin already applied it optimistically). A `put` is
+        // confirmed only when the server echoes the stored entry (matching id) — an empty-entries put is a
+        // rejection the origin rolls back, so it fans nothing. A `delete` reaching WS_RESULT is always
+        // success (a delete FAILURE arrives as a correlated ERROR/wsError, never a WS_RESULT).
+        if (entry !== undefined && SYNCABLE_RESOURCES.has(entry.resource)) {
+          let changed: ResourceChangedMessage | undefined;
+          if (entry.op === 'put') {
+            const stored = result?.entries[0];
+            if (stored !== undefined && stored.id === entry.id) {
+              changed = {
+                kind: 'resourceChanged',
+                resource: entry.resource,
+                id: stored.id,
+                document: stored.document,
+              };
+            }
+          } else if (entry.op === 'delete') {
+            changed = {
+              kind: 'resourceChanged',
+              resource: entry.resource,
+              id: entry.id,
+              document: '',
+            };
+          }
+          if (changed !== undefined) {
+            for (const port of ports) {
+              if (port !== entry.port) {
+                port.postMessage(changed);
+              }
+            }
+          }
+        }
         break;
       }
       case MsgType.COMMAND_ACK: {
@@ -1043,7 +1089,13 @@ export function runConnectionWorker(
       }
       case 'wsRequest': {
         const wire = ++wsSeq;
-        wsPorts.set(wire, { port, correlation: request.correlation });
+        wsPorts.set(wire, {
+          port,
+          correlation: request.correlation,
+          op: request.op,
+          resource: request.resource,
+          id: request.id,
+        });
         // Backstop: drop the routing entry if no WS_RESULT ever arrives (the reply path deletes first).
         setTimeout(() => {
           wsPorts.delete(wire);

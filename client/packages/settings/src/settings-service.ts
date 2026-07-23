@@ -118,8 +118,22 @@ export class SettingsService {
   /** Ids registered from framework/code (via {@link register}) — metadata must never clobber or drop these. */
   private readonly codeIds = new Set<string>();
 
+  /** Releases the store's cross-window external-change subscription; undefined when the store has none. */
+  private readonly disposeStoreSub: Unsubscribe | undefined;
+
   constructor(opts: SettingsServiceOptions = {}) {
     this.store = opts.store;
+    // Live cross-window sync (#99, settings.md T10): if the store exposes an external-change feed, apply
+    // another window's committed writes into the cascade + notify. Routes through applyExternal (which
+    // bypasses store.save — no re-broadcast loop). A no-op for an in-memory / non-syncing store.
+    this.disposeStoreSub = this.store?.subscribe?.((scope, key, entries) => {
+      this.applyExternal(scope, key, entries);
+    });
+  }
+
+  /** Release the store's cross-window external-change subscription (host/test teardown). Idempotent. */
+  dispose(): void {
+    this.disposeStoreSub?.();
   }
 
   /** Register a framework/code declaration. A duplicate id must be an identical declaration (idempotent)
@@ -225,6 +239,38 @@ export class SettingsService {
     }
     this.discardWarned.add(id);
     console.warn(`settings: discarded a stored value for "${id}" that violates its declaration`);
+  }
+
+  /**
+   * Apply a LIVE external change to a `(scope, key)` value subset — another window in the same session
+   * committed a global/app write (settings.md T10, issue #99). REPLACES the subset: sets each pushed id
+   * (validated against its declaration exactly like {@link load}, a violating value discarded to the next
+   * cascade level + logged once), removes any locally-held value at this `(scope, key)` absent from
+   * `entries` (a remote reset), and {@link notify}s once. Fed by the connection store's per-id
+   * reconciliation, so `entries` already preserves this window's unconfirmed local edits — no optimistic
+   * value is lost. It writes directly into the value map and never calls the store, so there is no
+   * re-broadcast loop.
+   */
+  applyExternal(scope: Scope, key: string, entries: Array<{ id: string; value: unknown }>): void {
+    const keep = new Set<string>();
+    for (const { id, value } of entries) {
+      const decl = this.decls.get(id);
+      if (decl !== undefined && !valueMatchesDeclaration(decl, value)) {
+        this.warnDiscardedOnce(id); // falls through to the next cascade level, never applied
+        continue;
+      }
+      this.values.set(valueKey(scope, key, id), value);
+      keep.add(id);
+    }
+    // Drop any value at this (scope, key) the remote no longer holds (a reset, or a discarded value). The
+    // NUL separator makes the prefix match exact — a sibling key sharing a prefix can't be caught.
+    const prefix = `${scope}${VALUE_KEY_SEP}${key}${VALUE_KEY_SEP}`;
+    for (const vk of [...this.values.keys()]) {
+      if (vk.startsWith(prefix) && !keep.has(vk.slice(prefix.length))) {
+        this.values.delete(vk);
+      }
+    }
+    this.notify();
   }
 
   /** A context-bound accessor (a panel host binds `{panelId, viewId, appId}`; the global dialog uses

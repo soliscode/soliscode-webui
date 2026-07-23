@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import type {
   ConnectionClient,
   MetadataUpdateMessage,
@@ -160,6 +160,8 @@ function makeConnection(
   emitMetadataUpdate: () => void;
   /** Fires onNotification listeners (a server NOTIFICATION push). */
   emitNotification: (notification: NotificationMessage) => void;
+  /** Fires onResourceChange('settings') listeners (another window's committed write; #99). */
+  emitResourceChange: (id: string, document: string) => void;
   /** Deferred mode: resolve the nth pending getMetadata with a definition (out-of-order tests). */
   resolveMetadataAt: (index: number, json: string) => void;
   pendingMetadata: () => number;
@@ -170,6 +172,7 @@ function makeConnection(
   const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
   const metadataUpdateCbs = new Set<(update: MetadataUpdateMessage) => void>();
   const notificationCbs = new Set<(notification: NotificationMessage) => void>();
+  const resourceChangeCbs = new Map<string, Set<(id: string, document: string) => void>>();
   const metadataResolvers: ((definition: string) => void)[] = [];
   const saves: SavedWorkspace[] = [];
   const recordedActions: { action: string; panelId?: string; detail?: Record<string, unknown> }[] =
@@ -289,6 +292,15 @@ function makeConnection(
       notificationCbs.add(cb);
       return () => notificationCbs.delete(cb);
     },
+    onResourceChange: (resource, cb) => {
+      let set = resourceChangeCbs.get(resource);
+      if (set === undefined) {
+        set = new Set();
+        resourceChangeCbs.set(resource, set);
+      }
+      set.add(cb);
+      return () => set.delete(cb);
+    },
     recordAction: (action, opts) => {
       recordedActions.push({ action, panelId: opts?.panelId, detail: opts?.detail });
     },
@@ -325,6 +337,11 @@ function makeConnection(
     emitNotification: (notification) => {
       for (const cb of notificationCbs) {
         cb(notification);
+      }
+    },
+    emitResourceChange: (id, document) => {
+      for (const cb of resourceChangeCbs.get('settings') ?? []) {
+        cb(id, document);
       }
     },
     resolveMetadataAt: (index, json) => {
@@ -397,6 +414,23 @@ describe('AppShell', () => {
     // The switcher no longer mutates the engine directly (#89) — it writes theme.color and a shell
     // apply-effect applies it. A pick must still repaint :root, proving the single-authority wiring works.
     fireEvent.click(screen.getByText('dark', { exact: true }));
+    await waitFor(() => {
+      expect(bgBase()).toBe('#141414');
+    });
+  });
+
+  it('applies a theme.color committed by ANOTHER window live, without reload (#99)', async () => {
+    const { client, emitResourceChange } = makeConnection();
+    document.documentElement.removeAttribute('style');
+    render(<AppShell model={interpret(METADATA)} connection={client} />);
+    await themeReady(); // settingsLoaded ⇒ the theme apply-effects are active
+    expect(bgBase()).toBe('#f5f5f5'); // default light after boot
+
+    // Another window in the same session committed the dark color theme; the worker fans it to this window
+    // (#99). No reload/reconnect: the shell's settings service adopts it and the apply-effect repaints :root.
+    act(() => {
+      emitResourceChange('global', JSON.stringify({ 'theme.color': 'theme.dark' }));
+    });
     await waitFor(() => {
       expect(bgBase()).toBe('#141414');
     });

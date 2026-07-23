@@ -122,6 +122,27 @@ function bootWorker(opts: { oidc?: OidcConfig; allowedWsOrigins?: string[] } = {
   return { posted, send };
 }
 
+/** Boot a dev-mode worker with TWO windows attached to the same SharedWorker (cross-window fan-out, #99). */
+function bootTwoWindows() {
+  const scope: { onconnect: ((e: MessageEvent) => void) | null } = { onconnect: null };
+  runConnectionWorker(scope, { oidc: undefined, allowedWsOrigins: ['ws://x'] });
+  const a = fakePort();
+  scope.onconnect?.({ ports: [a.port] } as unknown as MessageEvent);
+  const b = fakePort();
+  scope.onconnect?.({ ports: [b.port] } as unknown as MessageEvent);
+  return { a, b };
+}
+
+/** The `resourceChanged` message posted to a window, if any (#99 cross-window settings sync). */
+function resourceChanged(
+  posted: unknown[]
+): { resource?: string; id?: string; document?: string } | undefined {
+  return posted.find(
+    (m) =>
+      typeof m === 'object' && m !== null && (m as { kind?: string }).kind === 'resourceChanged'
+  ) as { resource?: string; id?: string; document?: string } | undefined;
+}
+
 /** The nth fake socket the worker opened (throws if it never connected). */
 function socket(index = 0): FakeWebSocket {
   const ws = FakeWebSocket.instances[index];
@@ -918,6 +939,122 @@ describe('worker reconnect + resume', () => {
       resource: 'workspace',
       entries: [{ id: 'default', revision: 3, modifiedMs: 42 }],
     });
+  });
+
+  /** Drive window A to a ready connection and issue one settings put; return the wire correlation to reply on. */
+  function settingsPutFromA(a: ReturnType<typeof fakePort>, document: string): bigint {
+    a.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+    a.send({
+      type: 'wsRequest',
+      correlation: 5,
+      op: 'put',
+      resource: 'settings',
+      id: 'global',
+      name: '',
+      document,
+    });
+    const request = socket()
+      .sent.map((b) => decodeProto(b))
+      .find((f) => f.type === MsgType.WS_PUT);
+    return request?.correlation ?? 0n;
+  }
+
+  it('fans a CONFIRMED settings put to the OTHER window, origin-excluded (#99)', () => {
+    const { a, b } = bootTwoWindows();
+    const wire = settingsPutFromA(a, '{"theme.color":"ocean"}');
+
+    // Server confirms the write (echoes the stored entry). The other window learns of it live; the writer
+    // does NOT (it already applied the value optimistically).
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.WS_RESULT,
+        subId: 0,
+        correlation: wire,
+        payload: create(WsResultSchema, {
+          resource: 'settings',
+          entries: [
+            {
+              id: 'global',
+              name: '',
+              document: '{"theme.color":"ocean"}',
+              revision: 1n,
+              modifiedMs: 1n,
+            },
+          ],
+        }),
+      })
+    );
+    expect(resourceChanged(b.posted)).toMatchObject({
+      resource: 'settings',
+      id: 'global',
+      document: '{"theme.color":"ocean"}',
+    });
+    expect(resourceChanged(a.posted)).toBeUndefined(); // origin-excluded
+  });
+
+  it('does NOT fan a REJECTED settings put (empty entries) to other windows (#99)', () => {
+    const { a, b } = bootTwoWindows();
+    const wire = settingsPutFromA(a, '{"theme.color":"ocean"}');
+
+    // A rejected put resolves WS_RESULT with NO entries (server cap/over-size); the origin rolls back, so
+    // no other window may adopt the rejected value.
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.WS_RESULT,
+        subId: 0,
+        correlation: wire,
+        payload: create(WsResultSchema, { resource: 'settings', entries: [] }),
+      })
+    );
+    expect(resourceChanged(b.posted)).toBeUndefined();
+  });
+
+  it('does NOT fan a non-syncable kind (workspace) even on a confirmed put (#99)', () => {
+    const { a, b } = bootTwoWindows();
+    a.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+    a.send({
+      type: 'wsRequest',
+      correlation: 9,
+      op: 'put',
+      resource: 'workspace',
+      id: 'default',
+      name: 'Default',
+      document: '{"windows":[]}',
+    });
+    const wire = socket()
+      .sent.map((x) => decodeProto(x))
+      .find((f) => f.type === MsgType.WS_PUT)?.correlation;
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.WS_RESULT,
+        subId: 0,
+        correlation: wire ?? 0n,
+        payload: create(WsResultSchema, {
+          resource: 'workspace',
+          entries: [
+            {
+              id: 'default',
+              name: 'Default',
+              document: '{"windows":[]}',
+              revision: 1n,
+              modifiedMs: 1n,
+            },
+          ],
+        }),
+      })
+    );
+    expect(resourceChanged(b.posted)).toBeUndefined(); // workspace is not on SYNCABLE_RESOURCES
   });
 
   it('maps each WS op to its frame type with the right fields', () => {
