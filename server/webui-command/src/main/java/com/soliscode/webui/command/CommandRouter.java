@@ -31,8 +31,10 @@ import com.soliscode.webui.transport.spi.CommandReply;
  * mutates state and <em>decides</em> an {@link Action}; the side effects (emit to the session, audit, arm
  * or cancel the deadline) run <em>after</em> the lock is released, so a downstream callback can never
  * deadlock or re-enter the reducer. Audit and the transport hand-off run concurrently; ACK is emitted
- * once both complete; the deadline is armed at hand-off; an early reply or timeout is buffered until the
- * ACK gate opens; reply-versus-timeout is one atomic terminal claim.
+ * once both complete; the deadline is armed only AFTER the ACK has been externally emitted (so a timeout
+ * can never precede the ACK, #95); a reply arriving before the ACK is externally emitted is buffered and
+ * drained right after it (ACK-before-terminal in every interleaving); reply-versus-timeout is one atomic
+ * terminal claim.
  */
 public final class CommandRouter implements AutoCloseable {
 
