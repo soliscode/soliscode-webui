@@ -203,6 +203,22 @@ describe('ThemeEngine user-theme authoring', () => {
     expect(engine.current().color).toBe('theme.light'); // fell back to the default
   });
 
+  it('deleteTheme leaves the theme present + active when the store rejects (no phantom delete, #90)', async () => {
+    const store = fakeStore();
+    const engine = new ThemeEngine({ store });
+    const id = await engine.saveTheme(engine.createTheme()); // saved → registered → active
+    expect(engine.current().color).toBe(id);
+
+    store.delete = () => Promise.reject(new Error('network down'));
+    await expect(engine.deleteTheme(id)).rejects.toThrow('network down');
+
+    // Durable-first: a rejected delete mutates nothing — the theme is still listed AND still the active
+    // selection, matching the server (which still holds it). The pre-fix code removed it optimistically
+    // and switched away, leaving the UI phantom-deleted until a reload.
+    expect(engine.list('color').some((t) => t.id === id)).toBe(true);
+    expect(engine.current().color).toBe(id);
+  });
+
   it('loadUserThemes registers stored themes as provenance user (never trusting the document)', async () => {
     const store = fakeStore();
     store.saved.push({

@@ -833,10 +833,11 @@ export function AppShell({
           if (action.type === 'open-view' && action.target) {
             openViewRef.current(action.target);
           }
-        }
+        },
+        engine // density-aware row height: refresh on a density switch, like the data grid (#91)
       );
     },
-    [mountPortal]
+    [mountPortal, engine]
   );
 
   // Mount a panel's header surface (ADR-0019 Phase B, B3c): render the PanelHeaderBar for the panel's

@@ -93,7 +93,11 @@ export {
   NOTIFICATION_COLUMNS,
   type NotificationRowSource,
 } from './notification-row-source.js';
-export { NotificationPanel, type NotificationPanelProps } from './notification-panel.js';
+export {
+  NotificationPanel,
+  type NotificationPanelProps,
+  type NotificationThemeSource,
+} from './notification-panel.js';
 export {
   compileField,
   compileFields,

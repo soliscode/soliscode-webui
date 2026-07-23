@@ -10,6 +10,7 @@ import {
   type Notification,
   type NotificationActionData,
   type NotificationCenter,
+  type NotificationThemeSource,
 } from '@soliscode/components';
 
 import type { MountPortal } from './portal-mount.js';
@@ -19,14 +20,15 @@ export function mountNotificationPanel(
   center: NotificationCenter,
   viewKey: string,
   mountPortal: MountPortal,
-  onAction?: (action: NotificationActionData, notification: Notification) => void
+  onAction?: (action: NotificationActionData, notification: Notification) => void,
+  theme?: NotificationThemeSource
 ): () => void {
   const host = document.createElement('div');
   host.className = 'sc-notification-portal-host';
   host.style.cssText = 'height:100%;min-height:0;overflow:auto';
   container.replaceChildren(host);
   const portal = mountPortal(viewKey, host);
-  portal.render(<NotificationPanel center={center} onAction={onAction} />);
+  portal.render(<NotificationPanel center={center} onAction={onAction} theme={theme} />);
   // Unregister ONLY on dispose (never empty the host — see form-view).
   return () => {
     portal.dispose();

@@ -26,16 +26,30 @@ const COLUMN_TITLES: Record<string, string> = {
   ack: 'Ack',
 };
 
+/**
+ * The subset of the ThemeEngine the panel needs: a change subscription so the grid re-reads its density
+ * row height on a density switch (like the data grid — theme-engine.md). `ThemeEngine` satisfies it
+ * structurally (its `onChange` ignores the extra axis arg). Optional so the panel still renders headless.
+ */
+export interface NotificationThemeSource {
+  onChange(listener: () => void): () => void;
+}
+
 export interface NotificationPanelProps {
   center: NotificationCenter;
   onAction?: (action: NotificationActionData, notification: Notification) => void;
+  theme?: NotificationThemeSource;
 }
 
 function totalUnack(center: NotificationCenter): number {
   return Object.values(center.unackBySeverity()).reduce((sum, n) => sum + n, 0);
 }
 
-export function NotificationPanel({ center, onAction }: NotificationPanelProps): ReactElement {
+export function NotificationPanel({
+  center,
+  onAction,
+  theme,
+}: NotificationPanelProps): ReactElement {
   const gridHost = useRef<HTMLDivElement>(null);
   const sourceRef = useRef<ReturnType<typeof createNotificationRowSource> | null>(null);
   // The active filter, in a ref so a recreated source (e.g. on a connection change) is re-seeded with it.
@@ -53,9 +67,9 @@ export function NotificationPanel({ center, onAction }: NotificationPanelProps):
     sourceRef.current = source;
     const grid = new SolisGrid(host, source, {
       columns: NOTIFICATION_COLUMNS.map((id) => ({ id, title: COLUMN_TITLES[id] ?? id })),
-      // Pinned row height — keeps this secondary panel's prior fixed height (the data grid derives its
-      // height from the density token + live-refreshes; making this panel density-aware is a follow-up).
-      rowHeight: 24,
+      // No pinned rowHeight (#91): like the data grid, derive it from the density token (`--sc-row-height`)
+      // so a density switch actually resizes this panel too. A pinned height marks the grid fixed and makes
+      // refreshDensity() a no-op — the original #56 symptom, which had survived here.
       // Fixed newest-first order — no header sorting (avoids indicators that wouldn't reorder anything).
       sortable: false,
       // A row click runs the notification's primary action (e.g. open-view); acking is explicit (Ack all).
@@ -72,13 +86,19 @@ export function NotificationPanel({ center, onAction }: NotificationPanelProps):
     };
     const off = center.onChange(recount);
     recount(); // capture any change between the initial render and this subscription
+    // Re-read the density row height on a theme change (#91). refreshDensity() no-ops unless the height
+    // actually changed, so subscribing to every axis (not just density) is harmless.
+    const offTheme = theme?.onChange(() => {
+      grid.refreshDensity();
+    });
     return () => {
       off();
+      offTheme?.();
       source.dispose();
       grid.destroy();
       sourceRef.current = null;
     };
-  }, [center, onAction]);
+  }, [center, onAction, theme]);
 
   useEffect(() => {
     filterRef.current = filter;
