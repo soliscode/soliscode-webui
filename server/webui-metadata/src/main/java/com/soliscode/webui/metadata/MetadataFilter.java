@@ -147,12 +147,14 @@ public final class MetadataFilter {
     private static void pruneLayoutActions(final ObjectNode node, final Set<String> roles,
             final Set<String> forbiddenCommands, final Set<String> survivingPanels,
             final Set<String> survivingIntents) {
+        // A layout node is a LEAF (holds `view`) or a SPLIT (holds `children`, each itself a layout node).
+        // Handle both — a single-view `layout: { view: {…} }` is a leaf, so its view actions must prune too.
+        if (node.get("view") instanceof final ObjectNode view) {
+            pruneViewActions(view, roles, forbiddenCommands, survivingPanels, survivingIntents);
+        }
         if (node.get("children") instanceof final ArrayNode children) {
             for (final JsonNode child : children) {
                 if (child instanceof final ObjectNode childObj) {
-                    if (childObj.get("view") instanceof final ObjectNode view) {
-                        pruneViewActions(view, roles, forbiddenCommands, survivingPanels, survivingIntents);
-                    }
                     pruneLayoutActions(childObj, roles, forbiddenCommands, survivingPanels, survivingIntents);
                 }
             }

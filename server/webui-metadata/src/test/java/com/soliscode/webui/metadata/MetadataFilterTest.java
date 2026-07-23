@@ -97,6 +97,27 @@ class MetadataFilterTest {
     }
 
     @Test
+    void prunesViewActionsOnASingleViewLayoutLeaf() {
+        // A panel using `layout: { view: {...} }` (a leaf layout, NOT a split with children) — its view
+        // actions must still prune (they escaped the layout traversal before, Codex).
+        final String json =
+                """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "P", "layout": { "view": { "type": "custom",
+                    "actions": [
+                      { "name": "gated", "requiredRoles": ["trader"], "target": { "builtin": "settings" } },
+                      { "name": "plain", "target": { "builtin": "settings" } } ] } } } ] }
+                """;
+        final JsonNode viewActions =
+                filter(json, Set.of()).path("panels").get(0).path("layout").path("view").path("actions");
+        assertEquals(List.of("plain"), names(viewActions));
+        assertEquals(
+                List.of("gated", "plain"),
+                names(filter(json, Set.of("trader")).path("panels").get(0).path("layout").path("view")
+                        .path("actions")));
+    }
+
+    @Test
     void dropsMenuItemsForPrunedPanelsAndCollapsesEmptyMenus() {
         final String json =
                 """

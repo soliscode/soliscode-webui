@@ -434,9 +434,12 @@ public final class SwpEndpoint {
             // Entitlement-filtered delivery (doc 09, #68): prune the definition to the affordances this
             // session's roles entitle, and key the ETag on the FILTERED content + role set so a client's
             // cache is per-role (a role change ⇒ a different tag). The subscribe/command checks stay
-            // authoritative regardless — this hides UI, it is not the only enforcement point.
-            final String filtered = MetadataFilter.filter(def.json(), session.roles());
-            final String roleEtag = MetadataFilter.etag(filtered, session.roles());
+            // authoritative regardless — this hides UI, it is not the only enforcement point. Snapshot the
+            // roles ONCE (they are volatile; a concurrent resume must not filter the body for one set and
+            // etag for another).
+            final Set<String> roleSnapshot = Set.copyOf(session.roles());
+            final String filtered = MetadataFilter.filter(def.json(), roleSnapshot);
+            final String roleEtag = MetadataFilter.etag(filtered, roleSnapshot);
             reply.setVersion(def.version()).setEtag(roleEtag);
             if (get.getEtag().equals(roleEtag)) {
                 reply.setNotModified(true); // client cache is current — omit the body
