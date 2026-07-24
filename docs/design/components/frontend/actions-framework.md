@@ -155,9 +155,11 @@ forms-engine's prefill mapping rather than introducing a second spelling (CLAUDE
   "actions": [
     { "name": "cancel-selected", "label": "Cancel", "icon": "close", "placement": "toolbar",
       "selection": { "mode": "multi", "min": 1 }, "enabledWhen": "selection.count > 0",
-      "target": { "command": "cmd.cancel", "mode": "submit", "bulk": "array",
-                  "confirm": "Cancel {selection.count} order(s)?",
+      "target": { "command": "cmd.cancel", "mode": "form", "bulk": "array",
                   "bind": { "orderIds": "selection.keys" } } }
+      // `bulk:"array"` (#67 slice 3) collects the selection into `cmd.cancel`'s `orderIds` list param and
+      // opens the command form prefilled for review. `orderIds` here is a `list` param; a `row.<col>` bind
+      // would instead collect one element per selected row. `mode:"submit"` (+ optional `confirm`) is deferred.
   ] }
 
 // Row (operates on the one row)

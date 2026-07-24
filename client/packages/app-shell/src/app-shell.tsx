@@ -95,7 +95,7 @@ import {
   selectionCount,
   selectionRows,
 } from './action-context.js';
-import { invokeBulkPerRow } from './bulk-invoke.js';
+import { collectArrayBulkValues, invokeBulkPerRow } from './bulk-invoke.js';
 import { readThemePreference, writeThemePreference } from './theme-preference-cache.js';
 import { ThemeSwitcher } from './theme-switcher.js';
 import {
@@ -1453,6 +1453,33 @@ export function AppShell({
             raise: (notification) => notificationRef.current?.center.raise(notification),
           }
         );
+        return;
+      }
+      if (target.bulk === 'array') {
+        // One command carrying a `list` param collected from the selection (#67 slice 3). Open the command
+        // form prefilled (invocation mode `form`) so the user reviews the collected list before submitting;
+        // a preflight abort (unreadable rows / unresolved bind) raises a warning and opens nothing.
+        const arrayCommand = modelRef.current.commands.get(target.command);
+        const arrayTracker = trackerRef.current;
+        if (!arrayCommand || !arrayTracker) {
+          return;
+        }
+        const result = collectArrayBulkValues(
+          arrayCommand,
+          target.bind,
+          ctx,
+          selectionRows(ctx),
+          selectionCount(ctx)
+        );
+        if (!result.ok) {
+          notificationRef.current?.center.raise(result.error);
+          return;
+        }
+        setCommandModal({
+          command: arrayCommand,
+          initialValues: result.values,
+          tracker: arrayTracker,
+        });
         return;
       }
       const command = modelRef.current.commands.get(target.command);

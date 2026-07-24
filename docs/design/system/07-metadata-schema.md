@@ -279,11 +279,13 @@ the in-app intent resolver (ADR-0016 Phase 2, #69): a panel declares the intents
 a themed picker, or warns on none. The server rejects an intent no panel handles (a typo fails publish,
 not accept-then-silently-drop), and an FDC3 `context` — if present — must be a JSON object with a non-empty
 string `type`. Matching is by intent name only for now, and delivering the `context` into the resolved view
-is a tracked follow-up (the context is validated + audited, never silently dropped). Still deferred:
-**`bulk: "array"`** is a **validation error** — only `bulk: "per-row"` is allowed. The wire list carrier
-(`FieldValue.list_value`, 1.11) and the `list` command param now exist (#67 slices 1–2); binding a
-selection into that array param is the remaining slice-3 work, so `array` stays rejected until then
-(ADR-0019's 2026-07-17 amendment).
+is a tracked follow-up (the context is validated + audited, never silently dropped). **`bulk: "array"`**
+(#67 slice 3) binds the current selection into ONE command's `list` param and opens that command's form
+prefilled (invocation `mode: "form"`) — a `list`-param bind spelled `row.<col>`/`row.key` is collected once
+per selected row, one spelled `selection.keys` is evaluated once and must be an array, and a scalar param is
+evaluated once. It is a **validation error** unless the action binds ≥1 of the command's `list` params and
+runs in form mode (a `submit`-mode array would publish yet be dropped client-side; `submit` mode is still
+deferred). `bulk: "per-row"` (fan out one command per row) remains the other mode.
 
 **Guards and binds are parse-checked at publish** (ADR-0019 B5b-2): `enabledWhen`/`visibleWhen` at every
 scope, plus every `bind` source, must parse as an action expression or the document is rejected — so

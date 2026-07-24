@@ -146,6 +146,23 @@
 >   fixed` so a panel's `overflow: hidden` content box can't clip it, and dismisses on outside-click /
 >   Escape / after-invoke. **True Dockview tab-header integration remains deferred** (issue #70 part 2) —
 >   it still needs a per-panel header seam `@soliscode/layout` does not expose.
+> - **Amendment (#67 slice 3) — `bulk: "array"` landed (Codex design review, approve-with-changes).**
+>   The array-param path deferred by the 2026-07-17 amendment now works, **client-only** — an array bulk is
+>   just ONE normal `COMMAND` carrying a `list_value` param (slices 1–2 added the wire carrier + `list`
+>   param + validation), so nothing changes on the wire or server runtime, and there is no `group_id` (that
+>   is per-row's concern, slice 4). Invocation is `mode: "form"`: the action **collects the selection into
+>   the command's `list` param(s) and opens that command's form prefilled** for review (reusing the slice-2
+>   repeatable control), rather than submitting headlessly. **Bind semantics per bound param, keyed by the
+>   command's declared param type:** a `list` param whose bind is **row-dependent** (references `row`,
+>   classified by AST root analysis via `@soliscode/expr`, not a string heuristic) is evaluated once **per
+>   selected row** and collected into the array; a `list` param whose bind is **not** row-dependent
+>   (`selection.keys`) is evaluated **once** and must resolve to an array; a **scalar** param is evaluated
+>   once against the selection/view context. Both spellings the ADR documents (`row.<col>` and
+>   `selection.*`) are therefore supported without ambiguity. It **reuses the per-row guardrails** where it
+>   collects per row: the readable-row shortfall check and an all-or-nothing abort (an unresolved bind, or a
+>   whole-array bind that doesn't yield an array, opens nothing). **Publish validation:** `bulk: "array"` is
+>   rejected unless the action binds ≥1 of the target command's `list` params **and** runs in form mode (a
+>   `submit`-mode array would publish yet be dropped client-side; `submit` mode itself stays deferred).
 
 ## Context
 

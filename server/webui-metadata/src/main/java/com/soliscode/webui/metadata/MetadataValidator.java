@@ -5,6 +5,7 @@ import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -137,6 +138,9 @@ public final class MetadataValidator {
         private final Set<String> commandIds = new HashSet<>();
         // Command param ids (commandId → params) for typing an action's `command`-target `bind` (ADR-0019 B5b).
         private final Map<String, Set<String>> commandParams = new HashMap<>();
+        // The `list`-typed param ids per command (commandId → list params), so `bulk: "array"` can require
+        // the action to bind at least one list param to collect the selection into (#67 slice 3).
+        private final Map<String, Set<String>> commandListParams = new HashMap<>();
         private final Set<String> allIds = new HashSet<>();
         private final Map<String, JsonNode> virtualTables = new LinkedHashMap<>();
         // Source-table column ids (tableId → columns) for validating panel-linking field maps; and the
@@ -203,13 +207,18 @@ public final class MetadataValidator {
                     continue;
                 }
                 final Set<String> params = new HashSet<>();
+                final Set<String> listParams = new HashSet<>();
                 for (final JsonNode param : command.path("params")) {
                     final String paramId = param.path("id").asText("");
                     if (!paramId.isEmpty()) {
                         params.add(paramId);
+                        if ("list".equals(param.path("type").asText(""))) {
+                            listParams.add(paramId);
+                        }
                     }
                 }
                 commandParams.put(id, params);
+                commandListParams.put(id, listParams);
             }
         }
 
@@ -878,7 +887,7 @@ public final class MetadataValidator {
                     } else if (target.has("bind")) {
                         validateCommandBind(target.path("bind"), base + "/bind", ref);
                     }
-                    validateBulkMode(target, base);
+                    validateBulkMode(target, base, ref);
                 }
                 case "intent" -> {
                     // An intent must be handled by SOME panel (`panels[].intents`, #69) — else the client
@@ -940,17 +949,47 @@ public final class MetadataValidator {
          * Validate a command target's `bulk` mode (ADR-0019 B4a). Only {@code per-row} (fan out one
          * {@code COMMAND} per selected row) is supported today; {@code array} (a single call carrying a
          * {@code list} param) awaits slice-3 selection→array binding — the wire carrier + list param now
-         * exist (#67 slices 1–2) but the binding does not — and anything else is unknown, so both still
-         * fail closed on the client (the interpreter drops the action); reject them at publish.
+         * one {@code COMMAND} per selected row) or {@code array} (#67 slice 3: ONE command carrying a
+         * {@code list} param collected from the selection). {@code array} additionally requires the action to
+         * bind at least one of the command's {@code list} params (else the flag is decorative) and invocation
+         * {@code mode: "form"} — the only mode the client runs, so a {@code submit}-mode array would publish
+         * yet be dropped client-side. Anything else is unknown; all rejections fail closed on the client too.
          */
-        private void validateBulkMode(final JsonNode target, final String base) {
+        private void validateBulkMode(final JsonNode target, final String base, final String command) {
             if (!target.has("bulk")) {
                 return;
             }
-            if (!"per-row".equals(target.path("bulk").asText(""))) {
-                err(base + "/bulk", "bulk mode must be 'per-row' ('array' awaits slice-3 selection-to-array "
-                        + "binding): " + target.path("bulk").asText(""));
+            final String bulk = target.path("bulk").asText("");
+            if ("per-row".equals(bulk)) {
+                return;
             }
+            if ("array".equals(bulk)) {
+                if (!bindsAListParam(target.path("bind"), command)) {
+                    err(base + "/bulk", "bulk 'array' requires the action to bind at least one 'list' param of "
+                            + "command " + command);
+                }
+                final String mode = target.path("mode").asText("form");
+                if (!"form".equals(mode)) {
+                    err(base + "/bulk", "bulk 'array' requires mode 'form' (submit mode is deferred): " + mode);
+                }
+                return;
+            }
+            err(base + "/bulk", "bulk mode must be 'per-row' or 'array': " + bulk);
+        }
+
+        /** Whether {@code bind} maps at least one of {@code command}'s {@code list} params (#67 slice 3). */
+        private boolean bindsAListParam(final JsonNode bind, final String command) {
+            if (!bind.isObject()) {
+                return false;
+            }
+            final Set<String> listParams = commandListParams.getOrDefault(command, Set.of());
+            final Iterator<String> names = bind.fieldNames();
+            while (names.hasNext()) {
+                if (listParams.contains(names.next())) {
+                    return true;
+                }
+            }
+            return false;
         }
 
         /**

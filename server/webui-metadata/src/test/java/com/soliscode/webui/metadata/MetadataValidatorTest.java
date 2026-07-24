@@ -1039,13 +1039,45 @@ class MetadataValidatorTest {
     }
 
     @Test
-    void aCommandBulkArrayIsRejectedAsDeferred() {
-        // `array` needs a wire list carrier that does not exist yet, so it fails closed on the client —
-        // reject at publish (ADR-0019 B4a).
+    void aCommandBulkArrayWithASelectionBoundListParamIsAccepted() {
+        // `array` (#67 slice 3): ONE command whose `list` param is collected from the selection.
+        final String json = """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "commands": [ { "id": "cmd.bulk", "title": "B", "source": "s", "timeoutMs": 1000,
+                    "unknownOutcomeGuidance": "g",
+                    "params": [ { "id": "ids", "type": "list", "items": "string" } ] } ],
+                  "actions": [ { "name": "bulk", "target": { "command": "cmd.bulk", "bulk": "array",
+                    "bind": { "ids": "selection.keys" } } } ] }
+                """;
+        assertTrue(validator.validate(json).isEmpty(),
+                () -> "expected array bulk with a bound list param to be accepted but got "
+                        + validator.validate(json));
+    }
+
+    @Test
+    void aCommandBulkArrayWithoutABoundListParamIsRejected() {
+        // `array` collects a list param from the selection; with none bound the flag is decorative.
         assertRejected(
                 scoped("", "",
-                        "{ \"name\": \"r\", \"target\": { \"command\": \"cmd.x\", \"bulk\": \"array\" } }"),
-                "bulk mode must be 'per-row'");
+                        "{ \"name\": \"r\", \"target\": { \"command\": \"cmd.x\", \"bulk\": \"array\","
+                                + " \"bind\": { \"symbol\": \"row.k\" } } }"),
+                "bulk 'array' requires the action to bind at least one 'list' param");
+    }
+
+    @Test
+    void aCommandBulkArrayWithSubmitModeIsRejected() {
+        // `array` runs only in form mode on the client, so a submit-mode array would publish yet be dropped.
+        final String json = """
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "dataSources": [ { "id": "s", "plugin": "p" } ],
+                  "commands": [ { "id": "cmd.bulk", "title": "B", "source": "s", "timeoutMs": 1000,
+                    "unknownOutcomeGuidance": "g",
+                    "params": [ { "id": "ids", "type": "list", "items": "string" } ] } ],
+                  "actions": [ { "name": "bulk", "target": { "command": "cmd.bulk", "bulk": "array",
+                    "mode": "submit", "bind": { "ids": "selection.keys" } } } ] }
+                """;
+        assertRejected(json, "bulk 'array' requires mode 'form'");
     }
 
     @Test
@@ -1053,7 +1085,7 @@ class MetadataValidatorTest {
         assertRejected(
                 scoped("", "",
                         "{ \"name\": \"r\", \"target\": { \"command\": \"cmd.x\", \"bulk\": \"nope\" } }"),
-                "bulk mode must be 'per-row'");
+                "bulk mode must be 'per-row' or 'array'");
     }
 
     @Test

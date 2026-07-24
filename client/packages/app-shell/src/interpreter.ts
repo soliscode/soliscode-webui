@@ -153,15 +153,20 @@ export interface PanelModel {
  * Where an {@link ActionModel} points (ADR-0019). `openPanel`/`builtin` navigate/run a framework function;
  * a `command` target opens the command's form prefilled from `bind` (B5a, `mode: "form"` only — `submit`
  * is deferred and dropped). `bulk: "per-row"` fans the command out over the selection (one call per row,
- * B4a-2); absent = single-target. `array` bulk (bind a selection into one `list` param) is slice-3 work —
- * the wire carrier + `list` param now exist (#67 slices 1–2) but the binding does not, so — like an unknown
- * `mode` — it still fails closed. An `intent` target dispatches through the in-app intent resolver
+ * B4a-2); `bulk: "array"` (#67 slice 3) binds the selection into one command's `list` param and opens that
+ * command's form prefilled (one submission, not N); absent = single-target. An unknown bulk mode fails
+ * closed. An `intent` target dispatches through the in-app intent resolver
  * (ADR-0016 Phase 2, #69): the FDC3 `raiseIntent` operation over the panels that declare they handle it.
  */
 export type ActionTarget =
   | { kind: 'builtin'; action: string }
   | { kind: 'openPanel'; panel: string }
-  | { kind: 'command'; command: string; bind?: Record<string, CompiledExpr>; bulk?: 'per-row' }
+  | {
+      kind: 'command';
+      command: string;
+      bind?: Record<string, CompiledExpr>;
+      bulk?: 'per-row' | 'array';
+    }
   | { kind: 'intent'; intent: string; context?: IntentContext };
 
 /**
@@ -764,17 +769,17 @@ function commandTarget(t: Json): ActionTarget | null {
     return null; // `submit`/other invocation modes are deferred (fail-closed)
   }
   const rawBulk = t['bulk'];
-  if (rawBulk !== undefined && rawBulk !== 'per-row') {
-    return null; // `array` (needs a wire list carrier) / unknown bulk mode fails closed
+  if (rawBulk !== undefined && rawBulk !== 'per-row' && rawBulk !== 'array') {
+    return null; // an unknown bulk mode fails closed
   }
   const target: {
     kind: 'command';
     command: string;
     bind?: Record<string, CompiledExpr>;
-    bulk?: 'per-row';
+    bulk?: 'per-row' | 'array';
   } = { kind: 'command', command };
-  if (rawBulk === 'per-row') {
-    target.bulk = 'per-row';
+  if (rawBulk === 'per-row' || rawBulk === 'array') {
+    target.bulk = rawBulk; // `array` (#67 slice 3) collects a `list` param from the selection into one command
   }
   const rawBind = t['bind'];
   if (rawBind === undefined) {
