@@ -114,12 +114,14 @@ public final class SessionManager {
         if (session == null || !session.subject().equals(principal.subject())) {
             return null;
         }
-        // rebind is serialized with retention teardown; false means it was torn down concurrently,
-        // so the caller starts a fresh session. A successful rebind voids the pending teardown.
-        if (!session.rebind(socket)) {
+        // Roles re-evaluated on every token presentation. rebindAndReauthorize FENCES any now-forbidden
+        // subscription while still detached, THEN binds the socket, THEN rejects them (#100) — so a
+        // downgraded reconnect leaks no delta during the rebind and the forbidden sub is neither replayed
+        // from the resume buffer nor listed CONTINUOUS in the RESUMED the caller then drives. rebind is
+        // serialized with retention teardown; false means it was torn down concurrently (start fresh).
+        if (!session.rebindAndReauthorize(socket, principal.roles())) {
             return null;
         }
-        session.updateRoles(principal.roles()); // roles re-evaluated on every token presentation
         log.info("SWP session resumed: session={}", session.sessionId());
         return session;
     }

@@ -90,6 +90,8 @@ final class ResumableSession {
     // Per-subscription column types, so a SUBSCRIBE_UPDATE can recompile its user filter (tables.md T8).
     private final Map<Integer, Map<String, FieldType>> subFieldTypes = new ConcurrentHashMap<>();
     private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
+    // Per-subscription table ref, so a role downgrade can re-run canSubscribe against each active sub (#100).
+    private final Map<Integer, String> subTableRefs = new ConcurrentHashMap<>();
     private final Object sendLock = new Object();
     private final ResumeBuffer resumeBuffer;
     private final ConflationScheduler conflation;
@@ -137,9 +139,91 @@ final class ResumableSession {
         return total;
     }
 
-    /** Updates the cached role set (doc 09: re-evaluated on every TOKEN_REFRESH / resume). */
-    void updateRoles(final Set<String> newRoles) {
+    /** A subscription dropped by a role change: its id and table, kept to emit the terminal reject (#100). */
+    private record DroppedSub(int subId, String tableRef) {
+    }
+
+    /**
+     * Mid-session (TOKEN_REFRESH) reauthorize: swap the cached role set (doc 09) and, on a CHANGE, drop +
+     * reject every active subscription the new roles no longer entitle (#100). The socket is already bound
+     * here, so drop and reject run together. Returns whether the role set changed (the caller nudges a
+     * metadata re-fetch on a change, #68). One operation so a caller can't swap roles yet forget the sweep.
+     */
+    boolean updateRolesAndReauthorize(final Set<String> newRoles) {
+        final boolean changed = !newRoles.equals(this.roles);
         this.roles = newRoles;
+        if (changed) {
+            rejectDropped(dropForbiddenSubscriptions());
+        }
+        return changed;
+    }
+
+    /**
+     * Reconnect (RESUME) reauthorize (#100), all under {@code lifecycleLock} so it is atomic with
+     * teardown/detach: DETACH any still-bound old socket FIRST (a resume can race a stale close, so the old
+     * socket may still be attached), swap roles, FENCE (drop the server stream of) every now-forbidden
+     * subscription, THEN bind the new socket. Nulling the socket before the fence makes {@code writeBytes}
+     * buffer, so a conflation flush cannot stream a now-forbidden DELTA to the old OR new socket while the
+     * fence is being installed (an already in-flight write is the only residual, as on the refresh path).
+     * The terminal rejects are emitted AFTER the lock, since a detached send would only buffer-and-lose
+     * them. Returns false if the session was torn down concurrently (the caller starts a fresh session).
+     */
+    boolean rebindAndReauthorize(final Session newSocket, final Set<String> newRoles) {
+        final List<DroppedSub> dropped;
+        synchronized (lifecycleLock) {
+            if (closed) {
+                return false; // torn down concurrently: the caller starts a fresh session
+            }
+            this.socket = null; // detach the old socket first → writeBytes buffers while we fence
+            this.bound = false;
+            final boolean changed = !newRoles.equals(this.roles);
+            this.roles = newRoles;
+            dropped = changed ? dropForbiddenSubscriptions() : List.of();
+            this.socket = newSocket; // bind the new socket now that the forbidden streams are deregistered
+            this.bound = true;
+            bindGen.incrementAndGet();
+        }
+        rejectDropped(dropped);
+        return true;
+    }
+
+    /**
+     * Drop (deregister + remove) every active subscription the current roles no longer entitle, returning
+     * them so the caller can emit the terminal rejects once the socket is writable. Mirrors the subscribe-
+     * time {@link ResourceAuthorizer#canSubscribe}; a sub with no remembered {@code tableRef} (should not
+     * happen) is dropped too — fail closed, this is security code. {@code dropSub} deregisters conflation,
+     * which drains any in-flight flush and fences future ones, so once this returns no forbidden DELTA can
+     * be produced. The {@code views} snapshot tolerates the {@code dropSub} mutation mid-iteration.
+     */
+    private List<DroppedSub> dropForbiddenSubscriptions() {
+        final List<DroppedSub> dropped = new ArrayList<>();
+        for (final int subId : List.copyOf(views.keySet())) {
+            final String tableRef = subTableRefs.get(subId);
+            if (tableRef != null && authorizer.canSubscribe(roles, tableRef)) {
+                continue;
+            }
+            dropSub(subId);
+            dropped.add(new DroppedSub(subId, tableRef == null ? "" : tableRef));
+        }
+        return dropped;
+    }
+
+    /**
+     * Emit a terminal {@code SUBSCRIBE_REJECT}{@code UNAUTHORIZED} for each dropped subscription (the socket
+     * must be writable). The stream was already deregistered by {@link #dropForbiddenSubscriptions}, so no
+     * DELTA can follow the reject on that sub; the client treats a structural reject as a stream teardown.
+     */
+    private void rejectDropped(final List<DroppedSub> dropped) {
+        for (final DroppedSub d : dropped) {
+            send(d.subId(), MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+                    .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
+                    .setMessage("no longer entitled to " + d.tableRef())
+                    .build());
+            // Authorization denial audit (doc 09): no subscription audit sink exists yet, so log it with
+            // structured fields for now (a server-originated subscription authz event is a follow-up).
+            log.info("SWP forced subscription drop on role change: session={} subject={} subId={} table={} "
+                    + "roles={}", sessionId, subject, d.subId(), d.tableRef(), roles);
+        }
     }
 
     String sessionId() {
@@ -212,23 +296,6 @@ final class ResumableSession {
             this.socket = newSocket;
             this.bound = true;
             bindGen.incrementAndGet();
-        }
-    }
-
-    /**
-     * Rebinds for a reconnect; returns false if the session has already been torn down (the caller
-     * then starts a fresh session). Serialized with teardown so a resume and a retention expiry
-     * can't both win.
-     */
-    boolean rebind(final Session newSocket) {
-        synchronized (lifecycleLock) {
-            if (closed) {
-                return false;
-            }
-            this.socket = newSocket;
-            this.bound = true;
-            bindGen.incrementAndGet();
-            return true;
         }
     }
 
@@ -434,6 +501,7 @@ final class ResumableSession {
         subSink.activate(conflationSink);
         views.put(subId, view);
         subFieldTypes.put(subId, fieldTypes); // remembered so a later SUBSCRIBE_UPDATE recompiles its filter
+        subTableRefs.put(subId, tableRef); // remembered so a role downgrade can re-authorize this sub (#100)
         conflation.flush(subId);
     }
 
@@ -500,6 +568,7 @@ final class ResumableSession {
         conflation.deregister(subId);
         subFieldTypes.remove(subId);
         lastTotal.remove(subId);
+        subTableRefs.remove(subId);
     }
 
     /** Typed reject for an unparseable/invalid user filter (tables.md T8; doc 08 §SUBSCRIBE_REJECT). */
@@ -578,6 +647,8 @@ final class ResumableSession {
         views.clear();
         conflation.close();
         lastTotal.clear();
+        subFieldTypes.clear();
+        subTableRefs.clear();
     }
 
     static Delta buildDelta(final List<ViewDelta> batch, final long totalRows) {
