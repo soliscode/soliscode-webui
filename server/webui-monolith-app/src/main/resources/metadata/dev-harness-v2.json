@@ -227,6 +227,26 @@
               }
             }
           ]
+        },
+        "linking": {
+          "emits": [
+            {
+              "trigger": "selection",
+              "type": "fdc3.instrument",
+              "fields": {
+                "id.ticker": "symbol"
+              }
+            }
+          ],
+          "consumes": [
+            {
+              "type": "fdc3.instrument",
+              "reaction": "highlight",
+              "fields": {
+                "symbol": "id.ticker"
+              }
+            }
+          ]
         }
       }
     },
