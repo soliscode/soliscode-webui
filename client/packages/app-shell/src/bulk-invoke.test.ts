@@ -8,7 +8,7 @@ import type {
 import { compile, type CompiledExpr } from '@soliscode/expr';
 import { describe, expect, it, vi } from 'vitest';
 
-import { invokeBulkPerRow, summarize } from './bulk-invoke.js';
+import { collectArrayBulkValues, invokeBulkPerRow, summarize } from './bulk-invoke.js';
 
 const command: CommandDefinition = {
   id: 'cmd.order',
@@ -194,6 +194,76 @@ describe('invokeBulkPerRow', () => {
     await invokeBulkPerRow(command, bindSymbolQty, {}, [], 0, { tracker: fake.tracker, raise });
     expect(fake.submissions).toHaveLength(0);
     expect(raise).not.toHaveBeenCalled();
+  });
+});
+
+describe('collectArrayBulkValues (#67 slice 3)', () => {
+  const arrayCommand: CommandDefinition = {
+    id: 'cmd.bulk',
+    title: 'Bulk',
+    timeoutMs: 1000,
+    params: [
+      { id: 'ids', type: 'list', items: 'string' },
+      { id: 'reason', type: 'string' },
+    ],
+  };
+  const selectionCtx = { selection: { count: 2, keys: ['A', 'B'], rows: rowsOf('A', 'B') } };
+
+  it('collects a row-dependent list bind once per selected row (order preserved)', () => {
+    const result = collectArrayBulkValues(
+      arrayCommand,
+      { ids: compile('row.key'), reason: compile("'cleanup'") },
+      selectionCtx,
+      rowsOf('A', 'B'),
+      2
+    );
+    expect(result).toEqual({ ok: true, values: { ids: ['A', 'B'], reason: 'cleanup' } });
+  });
+
+  it('evaluates a whole-array (non-row-dependent) list bind once, requiring an array', () => {
+    const ok = collectArrayBulkValues(
+      arrayCommand,
+      { ids: compile('selection.keys') },
+      selectionCtx,
+      rowsOf('A', 'B'),
+      2
+    );
+    expect(ok).toEqual({ ok: true, values: { ids: ['A', 'B'] } });
+
+    // A non-row-dependent list bind that resolves to a non-array aborts (never wraps a scalar into a list).
+    const bad = collectArrayBulkValues(
+      { ...arrayCommand, params: [{ id: 'ids', type: 'list', items: 'string' }] },
+      { ids: compile("'not-a-list'") },
+      selectionCtx,
+      rowsOf('A', 'B'),
+      2
+    );
+    expect(bad.ok).toBe(false);
+  });
+
+  it('aborts (opens nothing) when a per-row list bind needs rows that are not all readable', () => {
+    const result = collectArrayBulkValues(
+      arrayCommand,
+      { ids: compile('row.key') },
+      selectionCtx,
+      rowsOf('A'), // only 1 of 2 selected rows is readable
+      2
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.error.body).toContain('could not be read');
+    }
+  });
+
+  it('aborts when a bind is unresolved (fail-closed, no partial prefill)', () => {
+    const result = collectArrayBulkValues(
+      arrayCommand,
+      { ids: compile('row.key'), reason: compile('nope') }, // scalar `reason` binds an unknown identifier
+      selectionCtx,
+      rowsOf('A', 'B'),
+      2
+    );
+    expect(result.ok).toBe(false);
   });
 });
 

@@ -1687,7 +1687,7 @@
       }
     },
     {
-      "name": "bulk array: deferred — server rejects (no wire carrier), client drops (fail-closed)",
+      "name": "bulk array: accepted by both — one command with a selection-bound list param (#67 slice 3)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1706,7 +1706,14 @@
             "title": "X",
             "source": "s",
             "timeoutMs": 1000,
-            "unknownOutcomeGuidance": "g"
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
           }
         ],
         "actions": [
@@ -1714,14 +1721,118 @@
             "name": "bulk-x",
             "target": {
               "command": "cmd.x",
-              "bulk": "array"
+              "bulk": "array",
+              "bind": {
+                "ids": "selection.keys"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["bulk-x"]
+      }
+    },
+    {
+      "name": "bulk array without a bound list param — server rejects (client keeps, fails safe at runtime)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "symbol",
+                "type": "string"
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "name": "bulk-x",
+            "target": {
+              "command": "cmd.x",
+              "bulk": "array",
+              "bind": {
+                "symbol": "row.key"
+              }
             }
           }
         ]
       },
       "server": {
         "valid": false,
-        "errorsContain": ["bulk mode must be 'per-row'"]
+        "errorsContain": ["bulk 'array' requires the action to bind at least one 'list' param"]
+      },
+      "client": {
+        "actionIds": ["bulk-x"]
+      }
+    },
+    {
+      "name": "bulk array with submit mode — both reject (array is form-only until submit lands)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.x",
+            "title": "X",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
+          }
+        ],
+        "actions": [
+          {
+            "name": "bulk-x",
+            "target": {
+              "command": "cmd.x",
+              "bulk": "array",
+              "mode": "submit",
+              "bind": {
+                "ids": "selection.keys"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["bulk 'array' requires mode 'form'"]
       },
       "client": {
         "actionIds": []

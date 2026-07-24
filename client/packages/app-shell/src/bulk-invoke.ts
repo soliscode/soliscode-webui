@@ -17,7 +17,7 @@ import {
   type CommandDefinition,
 } from '@soliscode/components';
 import type { CommandState, CommandTracker, CommandValue } from '@soliscode/connection';
-import type { CompiledExpr, ExprContext } from '@soliscode/expr';
+import { referencesRoot, type CompiledExpr, type ExprContext } from '@soliscode/expr';
 
 /** How many per-row commands may be in flight at once (keeps a large selection off the command lane). */
 const MAX_CONCURRENCY = 8;
@@ -100,6 +100,90 @@ export async function invokeBulkPerRow(
     perRow.push(built.params);
   }
   deps.raise(summarize(command, await runBulk(command, deps.tracker, perRow)));
+}
+
+/** The prefill values collected for an array-bulk command, or the preflight abort to surface instead. */
+export type ArrayBulkResult =
+  | { ok: true; values: Record<string, unknown> }
+  | { ok: false; error: ClientNotification };
+
+/**
+ * Collect the initial form values for an **array** bulk command (ADR-0019 `bulk: "array"`, #67 slice 3):
+ * ONE command carrying a `list` param sourced from the current selection (vs per-row's N submissions). The
+ * caller opens the command form prefilled with the result (invocation `mode: "form"`), so the user reviews
+ * the collected list in the repeatable control before submitting through the normal lifecycle.
+ *
+ * Per bound param (keyed by the command's declared param type):
+ * - a **`list`** param whose bind is **row-dependent** (`row.*`) is evaluated once per selected readable row
+ *   and each row's value collected into the array (element order = selection order);
+ * - a **`list`** param whose bind is **not** row-dependent (`selection.keys`) is evaluated once and must
+ *   resolve to an array;
+ * - a **scalar** param is evaluated once against the selection/view context (constant across the group).
+ *
+ * Fails closed (mirrors per-row, so a partial list never prefills): if any list param needs per-row
+ * collection, every selected row must be readable (`expectedCount` === `rows.length`); an unresolved bind,
+ * or a non-row-dependent list bind that doesn't resolve to an array, aborts with a warning and opens nothing.
+ */
+export function collectArrayBulkValues(
+  command: CommandDefinition,
+  bind: Record<string, CompiledExpr> | undefined,
+  ctx: ExprContext,
+  rows: Record<string, unknown>[],
+  expectedCount: number
+): ArrayBulkResult {
+  const values: Record<string, unknown> = {};
+  if (!bind) {
+    return { ok: true, values };
+  }
+  const typeById = new Map(command.params.map((param) => [param.id, param.type]));
+  // If any list param collects per-row, the whole selection must be readable (else a short list prefills).
+  const needsRows = Object.entries(bind).some(
+    ([param, expr]) => typeById.get(param) === 'list' && referencesRoot(expr, 'row')
+  );
+  if (needsRows && rows.length !== expectedCount) {
+    return {
+      ok: false,
+      error: notSubmitted(
+        command,
+        `${String(expectedCount - rows.length)} of ${String(expectedCount)} selected rows could not be read; scroll them into view and try again`
+      ),
+    };
+  }
+  for (const [param, expr] of Object.entries(bind)) {
+    if (typeById.get(param) === 'list' && referencesRoot(expr, 'row')) {
+      const collected: unknown[] = [];
+      for (const row of rows) {
+        const value = evalSilently(expr, { ...ctx, row });
+        if (value === undefined) {
+          return {
+            ok: false,
+            error: notSubmitted(command, `could not resolve '${param}' for a selected row`),
+          };
+        }
+        collected.push(value);
+      }
+      values[param] = collected;
+      continue;
+    }
+    const value = evalSilently(expr, ctx);
+    if (value === undefined) {
+      return { ok: false, error: notSubmitted(command, `could not resolve '${param}'`) };
+    }
+    if (typeById.get(param) === 'list' && !Array.isArray(value)) {
+      return { ok: false, error: notSubmitted(command, `'${param}' must resolve to a list`) };
+    }
+    values[param] = value;
+  }
+  return { ok: true, values };
+}
+
+/** Evaluate a bind expression, mapping a runtime error to undefined (an unresolved bind — the abort signal). */
+function evalSilently(expr: CompiledExpr, ctx: ExprContext): unknown {
+  try {
+    return expr.eval(ctx);
+  } catch {
+    return undefined;
+  }
 }
 
 /** Submit each row's params through the tracker with a bounded worker pool, tallying terminal outcomes. */

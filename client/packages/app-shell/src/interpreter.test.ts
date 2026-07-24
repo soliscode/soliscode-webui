@@ -292,19 +292,25 @@ describe('interpret', () => {
       }
     });
 
-    it('parses bulk "per-row" onto a command target; drops "array"/unknown bulk (fail-closed)', () => {
+    it('parses bulk "per-row"/"array" onto a command target; drops unknown/submit-mode bulk (fail-closed)', () => {
       const model2 = withActions([
         {
           name: 'bulk-perrow',
           target: { command: 'cmd.x', bulk: 'per-row', bind: { qty: 'row.qty' } },
         },
-        { name: 'bulk-array', target: { command: 'cmd.x', bulk: 'array' } },
+        {
+          name: 'bulk-array',
+          target: { command: 'cmd.x', bulk: 'array', bind: { ids: 'selection.keys' } },
+        },
+        // `array` runs only in form mode; a submit-mode array is dropped like any non-form command target.
+        { name: 'bulk-array-submit', target: { command: 'cmd.x', bulk: 'array', mode: 'submit' } },
         { name: 'bulk-bogus', target: { command: 'cmd.x', bulk: 'nope' } },
         { name: 'no-bulk', target: { command: 'cmd.x' } },
       ]);
-      // `array` needs a wire list carrier (deferred) and an unknown bulk mode is invalid, so both drop.
+      // `array` (form mode) is now kept (#67 slice 3); an unknown bulk mode and a submit-mode target drop.
       expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual([
         'bulk-perrow',
+        'bulk-array',
         'no-bulk',
       ]);
       const target = model2.actions.get('bulk-perrow')?.target;
@@ -312,6 +318,11 @@ describe('interpret', () => {
       if (target?.kind === 'command') {
         expect(target.bulk).toBe('per-row');
         expect(target.bind?.['qty']?.eval({ row: { qty: 7 } })).toBe(7);
+      }
+      const array = model2.actions.get('bulk-array')?.target;
+      if (array?.kind === 'command') {
+        expect(array.bulk).toBe('array');
+        expect(array.bind?.['ids']?.eval({ selection: { keys: ['A', 'B'] } })).toEqual(['A', 'B']);
       }
       const plain = model2.actions.get('no-bulk')?.target; // single-target: no bulk
       if (plain?.kind === 'command') {
