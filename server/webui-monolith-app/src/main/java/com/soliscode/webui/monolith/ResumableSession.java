@@ -139,47 +139,80 @@ final class ResumableSession {
         return total;
     }
 
+    /** A subscription dropped by a role change: its id and table, kept to emit the terminal reject (#100). */
+    private record DroppedSub(int subId, String tableRef) {
+    }
+
     /**
-     * Swaps the cached role set (doc 09: re-evaluated on every TOKEN_REFRESH / resume) and, on a CHANGE,
-     * re-authorizes every active subscription against the new roles — dropping any the session no longer
-     * entitles (#100). Returns whether the role set changed (the caller nudges a metadata re-fetch on a
-     * change, #68). One operation so a caller can't swap roles yet forget to sweep the live subscriptions.
+     * Mid-session (TOKEN_REFRESH) reauthorize: swap the cached role set (doc 09) and, on a CHANGE, drop +
+     * reject every active subscription the new roles no longer entitle (#100). The socket is already bound
+     * here, so drop and reject run together. Returns whether the role set changed (the caller nudges a
+     * metadata re-fetch on a change, #68). One operation so a caller can't swap roles yet forget the sweep.
      */
     boolean updateRolesAndReauthorize(final Set<String> newRoles) {
         final boolean changed = !newRoles.equals(this.roles);
         this.roles = newRoles;
         if (changed) {
-            reauthorizeSubscriptions();
+            rejectDropped(dropForbiddenSubscriptions());
         }
         return changed;
     }
 
     /**
-     * Re-evaluate every active subscription against the current roles and drop the ones the session no
-     * longer entitles (#100 — a mid-session role downgrade must not keep streaming data authorized under
-     * the old roles). Mirrors the subscribe-time {@link ResourceAuthorizer#canSubscribe} check. For each
-     * now-forbidden sub, the server stream is dropped FIRST — {@code dropSub} deregisters conflation, which
-     * drains any in-flight flush and fences future ones — and THEN a terminal {@code SUBSCRIBE_REJECT}
-     * {@code UNAUTHORIZED} is sent, so no DELTA can follow the reject on that sub (an already in-flight delta
-     * may precede it). The client treats a structural reject as a stream teardown. Runs on the message
-     * thread under the same guard as the role swap; the {@code views} snapshot tolerates the {@code dropSub}
-     * mutation mid-iteration.
+     * Reconnect (RESUME) reauthorize: swap roles and FENCE (drop the server stream of) every now-forbidden
+     * subscription while the session is STILL DETACHED, THEN bind the new socket, THEN emit the terminal
+     * rejects (#100). Fencing before the rebind is what closes the leak window — otherwise a conflation
+     * flush could write a forbidden sub's DELTA to the just-bound socket before the drop installs its fence.
+     * A detached send would only buffer-and-lose the reject, so the rejects wait until after the rebind.
+     * Returns false if the session was torn down concurrently (the caller starts a fresh session).
      */
-    private void reauthorizeSubscriptions() {
+    boolean rebindAndReauthorize(final Session newSocket, final Set<String> newRoles) {
+        final boolean changed = !newRoles.equals(this.roles);
+        this.roles = newRoles;
+        final List<DroppedSub> dropped = changed ? dropForbiddenSubscriptions() : List.of();
+        if (!rebind(newSocket)) {
+            return false; // torn down concurrently: the fenced subs go with the discarded session
+        }
+        rejectDropped(dropped);
+        return true;
+    }
+
+    /**
+     * Drop (deregister + remove) every active subscription the current roles no longer entitle, returning
+     * them so the caller can emit the terminal rejects once the socket is writable. Mirrors the subscribe-
+     * time {@link ResourceAuthorizer#canSubscribe}; a sub with no remembered {@code tableRef} (should not
+     * happen) is dropped too — fail closed, this is security code. {@code dropSub} deregisters conflation,
+     * which drains any in-flight flush and fences future ones, so once this returns no forbidden DELTA can
+     * be produced. The {@code views} snapshot tolerates the {@code dropSub} mutation mid-iteration.
+     */
+    private List<DroppedSub> dropForbiddenSubscriptions() {
+        final List<DroppedSub> dropped = new ArrayList<>();
         for (final int subId : List.copyOf(views.keySet())) {
             final String tableRef = subTableRefs.get(subId);
-            if (tableRef == null || authorizer.canSubscribe(roles, tableRef)) {
+            if (tableRef != null && authorizer.canSubscribe(roles, tableRef)) {
                 continue;
             }
             dropSub(subId);
-            send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+            dropped.add(new DroppedSub(subId, tableRef == null ? "" : tableRef));
+        }
+        return dropped;
+    }
+
+    /**
+     * Emit a terminal {@code SUBSCRIBE_REJECT}{@code UNAUTHORIZED} for each dropped subscription (the socket
+     * must be writable). The stream was already deregistered by {@link #dropForbiddenSubscriptions}, so no
+     * DELTA can follow the reject on that sub; the client treats a structural reject as a stream teardown.
+     */
+    private void rejectDropped(final List<DroppedSub> dropped) {
+        for (final DroppedSub d : dropped) {
+            send(d.subId(), MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
-                    .setMessage("no longer entitled to " + tableRef)
+                    .setMessage("no longer entitled to " + d.tableRef())
                     .build());
             // Authorization denial audit (doc 09): no subscription audit sink exists yet, so log it with
             // structured fields for now (a server-originated subscription authz event is a follow-up).
             log.info("SWP forced subscription drop on role change: session={} subject={} subId={} table={} "
-                    + "roles={}", sessionId, subject, subId, tableRef, roles);
+                    + "roles={}", sessionId, subject, d.subId(), d.tableRef(), roles);
         }
     }
 
