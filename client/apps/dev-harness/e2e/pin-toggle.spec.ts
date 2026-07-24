@@ -17,12 +17,14 @@ test('pins and unpins columns via the header column chooser', async ({ page }) =
   await expect(page.locator('.sc-grid-header [data-col="symbol"].sc-pinned')).toHaveCount(1);
   await expect(page.locator('.sc-grid-header [data-col="price"].sc-pinned')).toHaveCount(0);
 
-  // Right-click the header → chooser; the symbol pin-left toggle reflects the current state.
+  // Right-click the header → chooser; the symbol pin-left toggle reflects the effective (metadata) pin.
+  // The toggle is a `menuitemcheckbox` (accessibility rework, #53), so its state is `aria-checked`, not
+  // `aria-pressed` — resolveColumnModel surfaces the metadata `pinned` into the chooser descriptor (#66).
   await page.locator('.sc-grid-header').click({ button: 'right' });
   await expect(page.locator('.sc-col-menu')).toBeVisible();
   await expect(
     page.locator('.sc-col-menu-item[data-col="symbol"] .sc-col-pin[data-pin="left"]')
-  ).toHaveAttribute('aria-pressed', 'true');
+  ).toHaveAttribute('aria-checked', 'true');
 
   // Pin `price` left → it becomes sticky.
   await page.locator('.sc-col-menu-item[data-col="price"] .sc-col-pin[data-pin="left"]').click();
