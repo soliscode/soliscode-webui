@@ -110,4 +110,81 @@ describe('CommandForm', () => {
     expect(await screen.findByText(/Check the blotter/)).toBeInTheDocument();
     expect(screen.getByText(/not retried automatically/)).toBeInTheDocument();
   });
+
+  it('authors a repeatable list param (add/remove) and submits a ListValue (#67)', async () => {
+    const command: CommandDefinition = {
+      id: 'cmd.bulk',
+      title: 'Send',
+      timeoutMs: 2000,
+      params: [
+        { id: 'symbol', type: 'string', required: true, title: 'Symbol' },
+        { id: 'tags', type: 'list', items: 'string', title: 'Tags' },
+      ],
+    };
+    const tracker = new FakeTracker();
+    render(<CommandForm command={command} tracker={tracker as unknown as CommandTracker} />);
+    fireEvent.change(screen.getByLabelText('Symbol'), { target: { value: 'AAPL' } });
+
+    const add = screen.getByRole('button', { name: 'Add' });
+    fireEvent.click(add);
+    fireEvent.click(add);
+    fireEvent.click(add);
+    expect(listInputs()).toHaveLength(3);
+    fireEvent.change(present(listInputs()[0]), { target: { value: 'x' } });
+    fireEvent.change(present(listInputs()[1]), { target: { value: 'gone' } });
+    fireEvent.change(present(listInputs()[2]), { target: { value: 'y' } });
+    // remove the middle element — the surviving order is preserved.
+    fireEvent.click(present(screen.getAllByRole('button', { name: 'Remove' })[1]));
+    expect(listInputs()).toHaveLength(2);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Send' }));
+    await waitFor(() => {
+      expect(tracker.submits).toHaveLength(1);
+    });
+    expect(tracker.submits[0]).toEqual({
+      commandId: 'cmd.bulk',
+      params: {
+        symbol: { t: 'string', v: 'AAPL' },
+        tags: {
+          t: 'list',
+          v: [
+            { t: 'string', v: 'x' },
+            { t: 'string', v: 'y' },
+          ],
+        },
+      },
+    });
+  });
+
+  it('keeps submit disabled while a required list is empty, then enables it (forms.md T4)', async () => {
+    const command: CommandDefinition = {
+      id: 'cmd.bulk',
+      title: 'Send',
+      timeoutMs: 2000,
+      params: [{ id: 'tags', type: 'list', items: 'string', required: true, title: 'Tags' }],
+    };
+    const tracker = new FakeTracker();
+    render(<CommandForm command={command} tracker={tracker as unknown as CommandTracker} />);
+    // A required list with zero elements is "absent" ⇒ the contract is invalid ⇒ submit disabled.
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeDisabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Add' }));
+    fireEvent.change(present(listInputs()[0]), { target: { value: 'x' } });
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Send' })).toBeEnabled());
+    expect(tracker.submits).toHaveLength(0);
+  });
 });
+
+/** The element inputs of the `tags` list control, in render order. */
+function listInputs(): HTMLInputElement[] {
+  return Array.from(
+    document.querySelectorAll<HTMLInputElement>('[data-command-list="tags"] input')
+  );
+}
+
+/** Narrow away the `T | undefined` from an indexed lookup (no non-null assertions in the suite). */
+function present<T>(value: T | undefined): T {
+  if (value === undefined) {
+    throw new Error('expected the element to be present');
+  }
+  return value;
+}

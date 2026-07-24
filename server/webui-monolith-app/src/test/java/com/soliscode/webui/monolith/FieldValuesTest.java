@@ -76,15 +76,16 @@ class FieldValuesTest {
     }
 
     @Test
-    void skipsAnUnsetListElement() {
-        // A list carrying an unset element decodes without it (mirrors the top-level map skip).
+    void preservesAnUnsetListElementAsNullSoTheValidatorRejectsAHole() {
+        // A list carrying an unset element decodes to null at that position (not compacted), so the command
+        // validator can reject the hole ("item N is required") — parity with the client field contract.
         final FieldValue list = FieldValue.newBuilder()
                 .setListValue(com.soliscode.webui.protocol.v1.ListValue.newBuilder()
                         .addValues(FieldValue.newBuilder().setStringValue("A"))
                         .addValues(FieldValue.getDefaultInstance()) // unset
                         .addValues(FieldValue.newBuilder().setStringValue("B")))
                 .build();
-        assertEquals(java.util.List.of("A", "B"),
+        assertEquals(java.util.Arrays.asList("A", null, "B"),
                 assertInstanceOf(java.util.List.class, FieldValues.fromFieldValue(list)));
     }
 }

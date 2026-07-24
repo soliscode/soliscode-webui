@@ -138,10 +138,36 @@ class CommandCatalogTest {
 
     @Test
     void nonFiniteFloatIsAValidationErrorNotAThrow() {
-        final ParamValidator validator = new ParamValidator("x", FieldType.FLOAT64, false, Set.of(), null, null);
+        final ParamValidator validator = ParamValidator.scalar("x", FieldType.FLOAT64, false, Set.of(), null, null);
         assertTrue(validator.validate(Double.NaN).isPresent());
         assertTrue(validator.validate(Double.POSITIVE_INFINITY).isPresent());
         assertTrue(validator.validate(1.5).isEmpty());
+    }
+
+    @Test
+    void compilesAListParamAndValidatesElementsAgainstTheItemType() {
+        // A list command param (#67): the value must be a List whose elements pass the item (int64) rules.
+        final CompiledCommand command = CommandCatalog.compile(appWith(
+                "[{ \"id\": \"bulk\", \"source\": \"src.oms\", \"timeoutMs\": 1000, "
+                + "\"params\": [{ \"id\": \"qtys\", \"type\": \"list\", \"items\": \"int64\", "
+                + "\"minimum\": 1, \"required\": true }] }]")).find("bulk").orElseThrow();
+        final ParamValidator qtys = command.params().get(0);
+        assertTrue(qtys.validate(java.util.List.of(5L, 10L)).isEmpty()); // all elements ≥ 1
+        assertEquals("item 2 must be >= 1", qtys.validate(java.util.List.of(5L, 0L)).orElseThrow());
+        assertEquals("must be a list", qtys.validate(5L).orElseThrow());
+        assertEquals("is required", qtys.validate(java.util.List.of()).orElseThrow()); // required ⇒ ≥1
+        // A hole (a null element, e.g. an unset wire FieldValue) is rejected, not silently dropped —
+        // parity with the client contract (FieldValues preserves the null at its position).
+        assertEquals("item 2 is required", qtys.validate(java.util.Arrays.asList(5L, null)).orElseThrow());
+    }
+
+    @Test
+    void rejectsAMixedScalarAndListValidator() {
+        // The record shapes are mutually exclusive: a validator carrying an `item` (list) must not also
+        // declare a scalar `type`, or its scalar facets would be silently dead (validate() treats it a list).
+        final ParamValidator element = ParamValidator.scalar("e", FieldType.STRING, true, Set.of(), null, null);
+        assertThrows(IllegalArgumentException.class,
+                () -> new ParamValidator("x", FieldType.STRING, false, Set.of(), null, null, element));
     }
 
     private static AppDefinition appWith(final String commands) {

@@ -2,7 +2,12 @@ import type { CommandTracker, CommandState, CommandValue } from '@soliscode/conn
 import { Alert, Button, DatePicker, Form, Input, InputNumber, Select, Switch } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 
-import { compileFields, type FieldContract, type ParamDeclaration } from './field-contract.js';
+import {
+  compileField,
+  compileFields,
+  type FieldContract,
+  type ParamDeclaration,
+} from './field-contract.js';
 
 /** A command parameter plus its rendering hints (doc 07 §commands). */
 export interface FieldDeclaration extends ParamDeclaration {
@@ -35,10 +40,18 @@ export interface CommandFormProps {
   onClose?: () => void;
 }
 
-/** Convert an AntD form value to the value the field contract validates/serializes. */
-function toContractValue(type: ParamDeclaration['type'], value: unknown): unknown {
+/** Convert an AntD form value to the value the field contract validates/serializes. A `list` recurses per
+ *  element through its `items` type (#67); a `timestamp` (dayjs/Date) → epoch millis. */
+function toContractValue(declaration: ParamDeclaration, value: unknown): unknown {
+  if (declaration.type === 'list') {
+    if (!Array.isArray(value) || declaration.items === undefined) {
+      return value;
+    }
+    const itemDeclaration: ParamDeclaration = { ...declaration, type: declaration.items };
+    return value.map((element) => toContractValue(itemDeclaration, element));
+  }
   if (
-    type === 'timestamp' &&
+    declaration.type === 'timestamp' &&
     value != null &&
     typeof (value as { valueOf?: unknown }).valueOf === 'function'
   ) {
@@ -71,6 +84,88 @@ function control(declaration: FieldDeclaration, disabled: boolean): React.ReactN
     default:
       return declaration.sensitive ? <Input.Password {...common} /> : <Input {...common} />;
   }
+}
+
+/**
+ * The repeatable control for a `list` param (#67): an AntD `Form.List` of the element (`items`-typed)
+ * control with add/remove, so a user can author a homogeneous scalar list. Each element validates through
+ * the item contract (present + its scalar rules); the whole list submits via the list field contract's
+ * `toWire` (a `ListValue`). `bulk:"array"` (slice 3) is the other producer — it binds a selection headlessly.
+ */
+function ListField({
+  declaration,
+  disabled,
+}: {
+  declaration: FieldDeclaration;
+  disabled: boolean;
+}): React.ReactElement {
+  const itemDeclaration: FieldDeclaration = {
+    ...declaration,
+    type: declaration.items ?? 'string',
+    items: undefined,
+    // Every element must be PRESENT (a list has no holes) — the list itself carries `required`. This
+    // mirrors the shared field contract (compileField retypes list elements to required), so AntD's
+    // per-element rule rejects an empty element rather than letting `toWire` silently drop it.
+    required: true,
+  };
+  const itemContract = compileField(itemDeclaration); // cheap; ListField renders only for a list param
+  return (
+    <Form.Item
+      label={declaration.title ?? declaration.id}
+      tooltip={declaration.help}
+      required={declaration.required}
+    >
+      <Form.List name={declaration.id}>
+        {(entries, { add, remove }) => (
+          <div
+            data-command-list={declaration.id}
+            style={{ display: 'flex', flexDirection: 'column', gap: '4px' }}
+          >
+            {entries.map((entry) => (
+              <div key={entry.key} style={{ display: 'flex', gap: '8px', alignItems: 'baseline' }}>
+                <Form.Item
+                  name={entry.name}
+                  noStyle
+                  valuePropName={itemDeclaration.type === 'bool' ? 'checked' : 'value'}
+                  rules={[
+                    {
+                      validator: (_rule, value: unknown) => {
+                        const error = itemContract.validate(
+                          toContractValue(itemDeclaration, value)
+                        );
+                        return error ? Promise.reject(new Error(error)) : Promise.resolve();
+                      },
+                    },
+                  ]}
+                >
+                  {control(itemDeclaration, disabled)}
+                </Form.Item>
+                <Button
+                  size="small"
+                  disabled={disabled}
+                  onClick={() => {
+                    remove(entry.name);
+                  }}
+                >
+                  Remove
+                </Button>
+              </div>
+            ))}
+            <Button
+              size="small"
+              disabled={disabled}
+              data-command-list-add={declaration.id}
+              onClick={() => {
+                add();
+              }}
+            >
+              Add
+            </Button>
+          </div>
+        )}
+      </Form.List>
+    </Form.Item>
+  );
 }
 
 /**
@@ -140,7 +235,7 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
       if (!contract) {
         continue;
       }
-      const wire = contract.toWire(toContractValue(declaration.type, values[declaration.id]));
+      const wire = contract.toWire(toContractValue(declaration, values[declaration.id]));
       if (wire !== undefined) {
         params[declaration.id] = wire;
       }
@@ -177,27 +272,31 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
       onFinish={submit}
       aria-label={command.title ?? command.id}
     >
-      {command.params.map((declaration) => (
-        <Form.Item
-          key={declaration.id}
-          name={declaration.id}
-          label={declaration.title ?? declaration.id}
-          tooltip={declaration.help}
-          valuePropName={declaration.type === 'bool' ? 'checked' : 'value'}
-          rules={[
-            {
-              validator: (_rule, value: unknown) => {
-                const error = fields
-                  .get(declaration.id)
-                  ?.validate(toContractValue(declaration.type, value));
-                return error ? Promise.reject(new Error(error)) : Promise.resolve();
+      {command.params.map((declaration) =>
+        declaration.type === 'list' ? (
+          <ListField key={declaration.id} declaration={declaration} disabled={inFlight} />
+        ) : (
+          <Form.Item
+            key={declaration.id}
+            name={declaration.id}
+            label={declaration.title ?? declaration.id}
+            tooltip={declaration.help}
+            valuePropName={declaration.type === 'bool' ? 'checked' : 'value'}
+            rules={[
+              {
+                validator: (_rule, value: unknown) => {
+                  const error = fields
+                    .get(declaration.id)
+                    ?.validate(toContractValue(declaration, value));
+                  return error ? Promise.reject(new Error(error)) : Promise.resolve();
+                },
               },
-            },
-          ]}
-        >
-          {control(declaration, inFlight)}
-        </Form.Item>
-      ))}
+            ]}
+          >
+            {control(declaration, inFlight)}
+          </Form.Item>
+        )
+      )}
 
       {state?.phase === 'acked' ? (
         <Alert type="info" title="Accepted — processing…" showIcon />
@@ -214,7 +313,7 @@ export function CommandForm(props: CommandFormProps): React.ReactElement {
             (declaration) =>
               fields
                 .get(declaration.id)
-                ?.validate(toContractValue(declaration.type, current[declaration.id])) !== undefined
+                ?.validate(toContractValue(declaration, current[declaration.id])) !== undefined
           );
           return (
             <Button

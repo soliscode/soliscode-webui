@@ -4,14 +4,30 @@ import type { CommandValue } from '@soliscode/connection';
  * A command parameter's carrier type (doc 07 §commands; mirrors the server's compiled
  * {@code FieldType}). {@code enum} carries as a string constrained to {@link ParamDeclaration.values}.
  */
-export type ParamType = 'string' | 'enum' | 'int64' | 'float64' | 'decimal' | 'bool' | 'timestamp';
+export type ParamType =
+  | 'string'
+  | 'enum'
+  | 'int64'
+  | 'float64'
+  | 'decimal'
+  | 'bool'
+  | 'timestamp'
+  // A homogeneous, one-dimensional list of {@link ParamDeclaration.items}-typed scalars (#67). The wire
+  // carrier is `ListValue`; `bulk:"array"` binds a selection into one.
+  | 'list';
 
 /** One command parameter declaration from the Application Definition (the only source of client rules). */
 export interface ParamDeclaration {
   id: string;
   type: ParamType;
   required?: boolean;
-  /** Allowed values for an {@code enum} param. */
+  /**
+   * The element scalar type for a `list` param (#67) — required for `list`, one of the seven scalar types
+   * (never `list`; no nested lists). A list's other rules (`values` for enum elements, `minimum`/`maximum`
+   * for numeric elements) apply PER ELEMENT via the compiled item contract.
+   */
+  items?: ParamType;
+  /** Allowed values for an {@code enum} param (or the elements of a `list` of enums). */
   values?: string[];
   /** Inclusive numeric bound. A string preserves precision for int64/decimal beyond IEEE-754. */
   minimum?: number | string;
@@ -96,6 +112,16 @@ export function compileField(declaration: ParamDeclaration): FieldContract {
   const min = declaration.minimum;
   const max = declaration.maximum;
 
+  // For a `list` param, compile the ELEMENT contract from the same declaration retyped to `items` (so a
+  // list of enums reuses `values`, a list of numbers reuses the bounds — per element). `items` must be a
+  // scalar (never `list` — no nested lists); anything else leaves the list unsupported (#67).
+  const itemType = declaration.items;
+  const itemContract =
+    type === 'list' && itemType !== undefined && itemType !== 'list'
+      ? // Each element must be PRESENT (a list has no holes); the list itself carries the `required` rule.
+        compileField({ ...declaration, type: itemType, required: true, items: undefined })
+      : undefined;
+
   const intBound = (bound: number | string | undefined): bigint | undefined =>
     bound === undefined ? undefined : parseInt64(typeof bound === 'number' ? bound : bound.trim());
   const decBound = (bound: number | string | undefined): string | undefined =>
@@ -172,6 +198,24 @@ export function compileField(declaration: ParamDeclaration): FieldContract {
         const micros = BigInt(millis) * 1000n;
         return micros < INT64_MIN || micros > INT64_MAX ? 'is out of range' : undefined;
       }
+      case 'list': {
+        if (itemContract === undefined) {
+          return 'unsupported type'; // a list with no/invalid `items`
+        }
+        if (!Array.isArray(value)) {
+          return 'must be a list';
+        }
+        if (required && value.length === 0) {
+          return 'is required'; // a present-but-empty list doesn't satisfy `required` (needs ≥1 element)
+        }
+        for (let i = 0; i < value.length; i++) {
+          const itemError = itemContract.validate(value[i]);
+          if (itemError !== undefined) {
+            return `item ${String(i + 1)} ${itemError}`;
+          }
+        }
+        return undefined;
+      }
       default:
         return 'unsupported type';
     }
@@ -205,6 +249,21 @@ export function compileField(declaration: ParamDeclaration): FieldContract {
           throw new Error(`timestamp must be integer epoch millis: ${String(value)}`);
         }
         return { t: 'timestamp', v: BigInt(millis) * 1000n }; // millis → micros
+      }
+      case 'list': {
+        if (itemContract === undefined || !Array.isArray(value)) {
+          return undefined;
+        }
+        // Convert each element through the item contract (validation already passed); an element that
+        // converts to nothing (absent) is skipped rather than fabricated.
+        const elements: CommandValue[] = [];
+        for (const element of value) {
+          const wire = itemContract.toWire(element);
+          if (wire !== undefined) {
+            elements.push(wire);
+          }
+        }
+        return { t: 'list', v: elements };
       }
       default:
         return undefined;

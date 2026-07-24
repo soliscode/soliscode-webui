@@ -36,8 +36,11 @@ public final class MetadataValidator {
     private static final int MAX_ID_LENGTH = 128;
     private static final Set<String> COLUMN_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "bytes", "enum");
-    private static final Set<String> PARAM_TYPES =
+    // A command param's element scalar types (also the valid `items` types of a `list` param, #67).
+    private static final Set<String> LIST_ITEM_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum");
+    private static final Set<String> PARAM_TYPES =
+            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum", "list");
     // A view's content type. Multi-view panels are expressed by a panel's layout tree, so `composite`
     // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
     private static final Set<String> VIEW_TYPES = Set.of("table", "chart", "form", "editor", "custom");
@@ -704,6 +707,15 @@ public final class MetadataValidator {
                         final String ptype = params.get(j).path("type").asText("");
                         if (!PARAM_TYPES.contains(ptype)) {
                             err(base + "/params/" + j + "/type", "unknown param type: " + ptype);
+                        } else if ("list".equals(ptype)) {
+                            // A `list` param needs an `items` scalar type (#67) — one of the seven scalars,
+                            // never `list` (no nested lists), so the client's compiled item contract is valid.
+                            final String items = params.get(j).path("items").asText("");
+                            if (!LIST_ITEM_TYPES.contains(items)) {
+                                err(base + "/params/" + j + "/items",
+                                        "a list param requires an 'items' scalar type (one of "
+                                                + LIST_ITEM_TYPES + "): " + items);
+                            }
                         }
                     }
                 }
@@ -926,17 +938,18 @@ public final class MetadataValidator {
 
         /**
          * Validate a command target's `bulk` mode (ADR-0019 B4a). Only {@code per-row} (fan out one
-         * {@code COMMAND} per selected row) is supported today; {@code array} (a single call carrying an
-         * array param) needs a wire list carrier that does not exist yet, and anything else is unknown —
-         * both fail closed on the client (the interpreter drops the action), so reject them at publish.
+         * {@code COMMAND} per selected row) is supported today; {@code array} (a single call carrying a
+         * {@code list} param) awaits slice-3 selection→array binding — the wire carrier + list param now
+         * exist (#67 slices 1–2) but the binding does not — and anything else is unknown, so both still
+         * fail closed on the client (the interpreter drops the action); reject them at publish.
          */
         private void validateBulkMode(final JsonNode target, final String base) {
             if (!target.has("bulk")) {
                 return;
             }
             if (!"per-row".equals(target.path("bulk").asText(""))) {
-                err(base + "/bulk", "bulk mode must be 'per-row' ('array' awaits the deferred list-param "
-                        + "protocol carrier): " + target.path("bulk").asText(""));
+                err(base + "/bulk", "bulk mode must be 'per-row' ('array' awaits slice-3 selection-to-array "
+                        + "binding): " + target.path("bulk").asText(""));
             }
         }
 

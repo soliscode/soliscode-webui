@@ -563,6 +563,7 @@ describe('interpret', () => {
               { id: 'symbol', type: 'string', required: true, title: 'Symbol' },
               { id: 'qty', type: 'int64', required: true, minimum: 1 },
               { id: 'side', type: 'enum', values: ['BUY', 'SELL'] },
+              { id: 'linkedIds', type: 'list', items: 'string' },
             ],
           },
         ],
@@ -571,7 +572,7 @@ describe('interpret', () => {
     const command = model.commands.get('cmd.order');
     expect(command?.timeoutMs).toBe(5000);
     expect(command?.unknownOutcomeGuidance).toBe('check the blotter');
-    expect(command?.params).toHaveLength(3);
+    expect(command?.params).toHaveLength(4);
     expect(command?.params[0]).toMatchObject({
       id: 'symbol',
       type: 'string',
@@ -580,6 +581,9 @@ describe('interpret', () => {
     });
     expect(command?.params[1]).toMatchObject({ id: 'qty', type: 'int64', minimum: 1 });
     expect(command?.params[2]?.values).toEqual(['BUY', 'SELL']);
+    // #67: a `list` param's element type (`items`) must survive interpretation, else the field contract
+    // can't compile the per-element rules and the ListField control is dead.
+    expect(command?.params[3]).toMatchObject({ id: 'linkedIds', type: 'list', items: 'string' });
   });
 });
 
