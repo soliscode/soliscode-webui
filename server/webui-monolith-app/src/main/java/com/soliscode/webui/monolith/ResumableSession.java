@@ -90,6 +90,8 @@ final class ResumableSession {
     // Per-subscription column types, so a SUBSCRIBE_UPDATE can recompile its user filter (tables.md T8).
     private final Map<Integer, Map<String, FieldType>> subFieldTypes = new ConcurrentHashMap<>();
     private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
+    // Per-subscription table ref, so a role downgrade can re-run canSubscribe against each active sub (#100).
+    private final Map<Integer, String> subTableRefs = new ConcurrentHashMap<>();
     private final Object sendLock = new Object();
     private final ResumeBuffer resumeBuffer;
     private final ConflationScheduler conflation;
@@ -137,9 +139,48 @@ final class ResumableSession {
         return total;
     }
 
-    /** Updates the cached role set (doc 09: re-evaluated on every TOKEN_REFRESH / resume). */
-    void updateRoles(final Set<String> newRoles) {
+    /**
+     * Swaps the cached role set (doc 09: re-evaluated on every TOKEN_REFRESH / resume) and, on a CHANGE,
+     * re-authorizes every active subscription against the new roles — dropping any the session no longer
+     * entitles (#100). Returns whether the role set changed (the caller nudges a metadata re-fetch on a
+     * change, #68). One operation so a caller can't swap roles yet forget to sweep the live subscriptions.
+     */
+    boolean updateRolesAndReauthorize(final Set<String> newRoles) {
+        final boolean changed = !newRoles.equals(this.roles);
         this.roles = newRoles;
+        if (changed) {
+            reauthorizeSubscriptions();
+        }
+        return changed;
+    }
+
+    /**
+     * Re-evaluate every active subscription against the current roles and drop the ones the session no
+     * longer entitles (#100 — a mid-session role downgrade must not keep streaming data authorized under
+     * the old roles). Mirrors the subscribe-time {@link ResourceAuthorizer#canSubscribe} check. For each
+     * now-forbidden sub, the server stream is dropped FIRST — {@code dropSub} deregisters conflation, which
+     * drains any in-flight flush and fences future ones — and THEN a terminal {@code SUBSCRIBE_REJECT}
+     * {@code UNAUTHORIZED} is sent, so no DELTA can follow the reject on that sub (an already in-flight delta
+     * may precede it). The client treats a structural reject as a stream teardown. Runs on the message
+     * thread under the same guard as the role swap; the {@code views} snapshot tolerates the {@code dropSub}
+     * mutation mid-iteration.
+     */
+    private void reauthorizeSubscriptions() {
+        for (final int subId : List.copyOf(views.keySet())) {
+            final String tableRef = subTableRefs.get(subId);
+            if (tableRef == null || authorizer.canSubscribe(roles, tableRef)) {
+                continue;
+            }
+            dropSub(subId);
+            send(subId, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+                    .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
+                    .setMessage("no longer entitled to " + tableRef)
+                    .build());
+            // Authorization denial audit (doc 09): no subscription audit sink exists yet, so log it with
+            // structured fields for now (a server-originated subscription authz event is a follow-up).
+            log.info("SWP forced subscription drop on role change: session={} subject={} subId={} table={} "
+                    + "roles={}", sessionId, subject, subId, tableRef, roles);
+        }
     }
 
     String sessionId() {
@@ -434,6 +475,7 @@ final class ResumableSession {
         subSink.activate(conflationSink);
         views.put(subId, view);
         subFieldTypes.put(subId, fieldTypes); // remembered so a later SUBSCRIBE_UPDATE recompiles its filter
+        subTableRefs.put(subId, tableRef); // remembered so a role downgrade can re-authorize this sub (#100)
         conflation.flush(subId);
     }
 
@@ -500,6 +542,7 @@ final class ResumableSession {
         conflation.deregister(subId);
         subFieldTypes.remove(subId);
         lastTotal.remove(subId);
+        subTableRefs.remove(subId);
     }
 
     /** Typed reject for an unparseable/invalid user filter (tables.md T8; doc 08 §SUBSCRIBE_REJECT). */
@@ -578,6 +621,8 @@ final class ResumableSession {
         views.clear();
         conflation.close();
         lastTotal.clear();
+        subFieldTypes.clear();
+        subTableRefs.clear();
     }
 
     static Delta buildDelta(final List<ViewDelta> batch, final long totalRows) {

@@ -119,7 +119,10 @@ public final class SessionManager {
         if (!session.rebind(socket)) {
             return null;
         }
-        session.updateRoles(principal.roles()); // roles re-evaluated on every token presentation
+        // Roles re-evaluated on every token presentation. Reauthorize BEFORE the caller drives resume(): a
+        // downgraded reconnect must drop any now-forbidden subscription so it is neither replayed from the
+        // resume buffer nor listed CONTINUOUS in RESUMED (#100).
+        session.updateRolesAndReauthorize(principal.roles());
         log.info("SWP session resumed: session={}", session.sessionId());
         return session;
     }

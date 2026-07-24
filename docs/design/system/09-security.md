@@ -42,6 +42,11 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   metadata (doc 07; empty = any authenticated user). Check = non-empty intersection.
 - Enforcement points: metadata delivery (filtered to entitled resources), `SUBSCRIBE`/`QUERY`
   (table/view check), `COMMAND` (command check), workspace/settings access (owner-only).
+- **Role downgrade is retroactive** (#100): when `TOKEN_REFRESH` — or a reconnect (`RESUME`) — shrinks
+  the role set, the server re-runs the `SUBSCRIBE` check against every ACTIVE subscription and drops any
+  the new roles no longer entitle, emitting a terminal `SUBSCRIBE_REJECT{UNAUTHORIZED}` on that stream
+  (the client tears the view down; no reload badge). The data stream is deregistered BEFORE the reject so
+  no delta follows it. `COMMAND` needs no sweep — it re-checks per invocation against the fresh role set.
 - **Phase 3 hook — row/field entitlements**: the View Engine's membership stage accepts an
   optional per-session `EntitlementFilter` (SPI). MVP installs a pass-through; the interface
   exists from day one so per-row filtering can be added without re-architecture.

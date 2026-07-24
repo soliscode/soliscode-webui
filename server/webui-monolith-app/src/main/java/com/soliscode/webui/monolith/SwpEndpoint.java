@@ -338,14 +338,12 @@ public final class SwpEndpoint {
         this.principal = refreshed; // roles re-evaluated on each refresh
         // Update the live session's RBAC roles only while this socket still owns it (atomic wrt a
         // reconnect rebind) — a stale socket must not overwrite a resumed session's role cache. On a role-set
-        // CHANGE, nudge this session to re-fetch metadata: its entitlement-filtered document may differ now
-        // (#68). A same-version METADATA_UPDATE; the client re-fetches with its own cached filtered etag (the
-        // nudge etag is advisory only). Downgraded already-open subscriptions are NOT reauthorized here — a
-        // deferred security follow-up; SUBSCRIBE/COMMAND enforcement stays authoritative.
+        // CHANGE: (1) drop any active subscription the new roles no longer entitle (#100 — a downgrade must
+        // not keep streaming data authorized under the old roles), stopping the unauthorized flow FIRST, then
+        // (2) nudge this session to re-fetch its entitlement-filtered metadata (#68 — a same-version
+        // METADATA_UPDATE; the client re-fetches with its cached filtered etag, so the nudge etag is advisory).
         session.runIfCurrent(src, () -> {
-            final Set<String> oldRoles = session.roles();
-            session.updateRoles(refreshed.roles());
-            if (!oldRoles.equals(refreshed.roles())) {
+            if (session.updateRolesAndReauthorize(refreshed.roles())) {
                 nudgeMetadataRefresh();
             }
         });

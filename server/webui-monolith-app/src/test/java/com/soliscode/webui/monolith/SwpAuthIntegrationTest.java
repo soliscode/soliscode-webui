@@ -34,10 +34,17 @@ import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.ProtocolVersion;
+import com.soliscode.webui.protocol.v1.Resume;
+import com.soliscode.webui.protocol.v1.Subscribe;
+import com.soliscode.webui.protocol.v1.SubscribeReject;
+import com.soliscode.webui.protocol.v1.SubscribeRejectCode;
 import com.soliscode.webui.protocol.v1.TokenRefresh;
+import com.soliscode.webui.protocol.v1.Viewport;
+import com.soliscode.webui.protocol.v1.Welcome;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Security integration suite (M2 task 9 AC): real OIDC handshake against the in-process mock IdP. */
@@ -66,6 +73,8 @@ class SwpAuthIntegrationTest {
         registry.add("webui.oidc.issuer", () -> ISSUER);
         registry.add("webui.oidc.audience", () -> AUDIENCE);
         registry.add("webui.oidc.jwks-uri", () -> jwks());
+        // Gate the market-data table on `trader` so a downgrade to `viewer` de-entitles an active sub (#100).
+        registry.add("webui.rbac.tables." + MarketDataBackend.TABLE_REF, () -> "trader");
     }
 
     private static String jwks() {
@@ -240,6 +249,85 @@ class SwpAuthIntegrationTest {
                     "a role-set change should nudge a metadata re-fetch");
         } finally {
             session.close();
+        }
+    }
+
+    @Test
+    void aRoleDowngradeDropsAnActiveSubscriptionTheNewRolesNoLongerEntitle() throws Exception {
+        // #100: a mid-session downgrade must stop an active subscription authorized under the old roles.
+        final Client client = new Client();
+        final Session session = connect(client);
+        final int subId = 7;
+        try {
+            hello(session, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+            // Subscribe to the trader-gated table while entitled. A small viewport keeps the initial delta
+            // within the raw client's default WS message buffer (the sim streams the full book otherwise).
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, subId, 0,
+                    Subscribe.newBuilder().setTableRef(MarketDataBackend.TABLE_REF)
+                            .setViewport(Viewport.newBuilder().setFirst(0).setLast(9)).build()));
+            final SwpFrame subscribed = await(client, MsgType.MSG_TYPE_SUBSCRIBED, 5_000);
+            assertNotNull(subscribed, "no SUBSCRIBED");
+            assertEquals(subId, subscribed.subId());
+            // Downgrade: refresh to a token WITHOUT `trader`. The active sub is no longer entitled.
+            send(session, new SwpFrame(3, MsgType.MSG_TYPE_TOKEN_REFRESH, 0, 0,
+                    TokenRefresh.newBuilder()
+                            .setToken(token(List.of("viewer"), Instant.now().plus(Duration.ofMinutes(10))))
+                            .build()));
+            final SwpFrame reject = await(client, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
+            assertNotNull(reject, "the de-entitled sub should be dropped with an unsolicited reject");
+            assertEquals(subId, reject.subId(), "the reject targets the de-entitled sub");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                    ((SubscribeReject) reject.payload()).getCode());
+            // No DELTA follows the terminal reject on that sub (deregistered before the reject was sent).
+            assertNull(await(client, MsgType.MSG_TYPE_DELTA, 500),
+                    "no delta may stream after the unauthorized drop");
+        } finally {
+            session.close();
+        }
+    }
+
+    @Test
+    void aDowngradedReconnectDoesNotReplayANowForbiddenSubscription() throws Exception {
+        // #100: a role downgrade arriving on RESUME must drop the forbidden sub BEFORE the replay, so it is
+        // neither continued nor replayed from the resume buffer.
+        final int subId = 7;
+        final String resumeToken;
+        final Client first = new Client();
+        final Session firstSocket = connect(first);
+        try {
+            hello(firstSocket, token(List.of("trader"), Instant.now().plus(Duration.ofMinutes(5))));
+            final SwpFrame welcome = await(first, MsgType.MSG_TYPE_WELCOME, 5_000);
+            assertNotNull(welcome, "no WELCOME");
+            resumeToken = ((Welcome) welcome.payload()).getResumeToken();
+            send(firstSocket, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, subId, 0,
+                    Subscribe.newBuilder().setTableRef(MarketDataBackend.TABLE_REF)
+                            .setViewport(Viewport.newBuilder().setFirst(0).setLast(9)).build()));
+            assertNotNull(await(first, MsgType.MSG_TYPE_SUBSCRIBED, 5_000), "no SUBSCRIBED");
+        } finally {
+            firstSocket.close(); // detach — the session is retained for a reconnect
+        }
+
+        // Reconnect presenting a DOWNGRADED token (viewer, no longer entitled to the trader-gated table).
+        final Client second = new Client();
+        final Session secondSocket = connect(second);
+        try {
+            send(secondSocket, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, Hello.newBuilder()
+                    .setToken(token(List.of("viewer"), Instant.now().plus(Duration.ofMinutes(10))))
+                    .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2))
+                    .setResume(Resume.newBuilder().setSessionToken(resumeToken).setControlSeq(0))
+                    .build()));
+            final SwpFrame reject = await(second, MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
+            assertNotNull(reject, "the forbidden sub should be dropped on the downgraded resume");
+            assertEquals(subId, reject.subId(), "the reject targets the forbidden sub");
+            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED,
+                    ((SubscribeReject) reject.payload()).getCode());
+            // The resume still completes (RESUMED), and the forbidden sub is NOT replayed as a stream.
+            assertNotNull(await(second, MsgType.MSG_TYPE_RESUMED, 5_000), "resume should still complete");
+            assertNull(await(second, MsgType.MSG_TYPE_DELTA, 500),
+                    "the forbidden sub must not be replayed from the resume buffer");
+        } finally {
+            secondSocket.close();
         }
     }
 }
