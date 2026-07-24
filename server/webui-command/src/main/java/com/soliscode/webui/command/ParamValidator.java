@@ -1,6 +1,7 @@
 package com.soliscode.webui.command;
 
 import java.math.BigDecimal;
+import java.util.List;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
@@ -11,21 +12,42 @@ import com.soliscode.webui.common.field.FieldType;
  * A precompiled, allocation-free validator for one command parameter (command-router.md §Validation):
  * carrier type, required-ness, allowed enum values, and numeric bounds. {@link #validate} checks a single
  * bound value (the {@code FieldMap} carrier) and returns an error message, or empty if it passes.
+ *
+ * <p>A {@code list} param (#67) sets {@code item} to the element validator (and {@code type} is null): the
+ * value must be a {@code List} whose every element passes {@code item}, mirroring the client field contract.
  */
 public record ParamValidator(String id, FieldType type, boolean required, Set<String> enumValues,
-        BigDecimal minimum, BigDecimal maximum) {
+        BigDecimal minimum, BigDecimal maximum, ParamValidator item) {
 
     public ParamValidator {
         Objects.requireNonNull(id, "id");
-        Objects.requireNonNull(type, "type");
+        if (item == null) {
+            Objects.requireNonNull(type, "type"); // a scalar requires its carrier type; a list uses `item`
+        }
         if (id.isBlank()) {
             throw new IllegalArgumentException("param id must not be blank");
         }
         enumValues = Set.copyOf(Objects.requireNonNull(enumValues, "enumValues"));
     }
 
+    /** A scalar param (no list element validator). */
+    public static ParamValidator scalar(final String scalarId, final FieldType scalarType,
+            final boolean isRequired, final Set<String> enums, final BigDecimal min, final BigDecimal max) {
+        return new ParamValidator(scalarId, scalarType, isRequired, enums, min, max, null);
+    }
+
+    /** A {@code list} param: the value is a homogeneous list validated element-by-element by {@code item}. */
+    public static ParamValidator list(final String listId, final boolean isRequired,
+            final ParamValidator element) {
+        return new ParamValidator(listId, null, isRequired, Set.of(), null, null,
+                Objects.requireNonNull(element, "element"));
+    }
+
     /** Validate {@code value} (a FieldMap carrier, possibly null); empty result means it passed. */
     public Optional<String> validate(final Object value) {
+        if (item != null) {
+            return validateList(value);
+        }
         if (value == null) {
             return required ? Optional.of("is required") : Optional.empty();
         }
@@ -45,6 +67,26 @@ public record ParamValidator(String id, FieldType type, boolean required, Set<St
             }
             if (maximum != null && numeric.compareTo(maximum) > 0) {
                 return Optional.of("must be <= " + maximum);
+            }
+        }
+        return Optional.empty();
+    }
+
+    /** A `list` param (#67): a List whose every element passes {@code item}; a required list needs ≥1. */
+    private Optional<String> validateList(final Object value) {
+        if (value == null) {
+            return required ? Optional.of("is required") : Optional.empty();
+        }
+        if (!(value instanceof final List<?> list)) {
+            return Optional.of("must be a list");
+        }
+        if (required && list.isEmpty()) {
+            return Optional.of("is required");
+        }
+        for (int i = 0; i < list.size(); i++) {
+            final Optional<String> elementError = item.validate(list.get(i));
+            if (elementError.isPresent()) {
+                return Optional.of("item " + (i + 1) + " " + elementError.get());
             }
         }
         return Optional.empty();

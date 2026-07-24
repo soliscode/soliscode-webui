@@ -36,8 +36,11 @@ public final class MetadataValidator {
     private static final int MAX_ID_LENGTH = 128;
     private static final Set<String> COLUMN_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "bytes", "enum");
-    private static final Set<String> PARAM_TYPES =
+    // A command param's element scalar types (also the valid `items` types of a `list` param, #67).
+    private static final Set<String> LIST_ITEM_TYPES =
             Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum");
+    private static final Set<String> PARAM_TYPES =
+            Set.of("string", "decimal", "int64", "float64", "bool", "timestamp", "enum", "list");
     // A view's content type. Multi-view panels are expressed by a panel's layout tree, so `composite`
     // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
     private static final Set<String> VIEW_TYPES = Set.of("table", "chart", "form", "editor", "custom");
@@ -704,6 +707,15 @@ public final class MetadataValidator {
                         final String ptype = params.get(j).path("type").asText("");
                         if (!PARAM_TYPES.contains(ptype)) {
                             err(base + "/params/" + j + "/type", "unknown param type: " + ptype);
+                        } else if ("list".equals(ptype)) {
+                            // A `list` param needs an `items` scalar type (#67) — one of the seven scalars,
+                            // never `list` (no nested lists), so the client's compiled item contract is valid.
+                            final String items = params.get(j).path("items").asText("");
+                            if (!LIST_ITEM_TYPES.contains(items)) {
+                                err(base + "/params/" + j + "/items",
+                                        "a list param requires an 'items' scalar type (one of "
+                                                + LIST_ITEM_TYPES + "): " + items);
+                            }
                         }
                     }
                 }

@@ -14,6 +14,8 @@ import {
 interface ParamCase {
   name: string;
   type: ParamType;
+  /** Element scalar type for a `list` case (#67). */
+  items?: ParamType;
   required?: boolean;
   values?: string[];
   minimum?: number | string;
@@ -34,6 +36,7 @@ describe('field contract — shared drift fixture (also run by the server valida
       const declaration: ParamDeclaration = {
         id: 'p',
         type: testCase.type,
+        items: testCase.items,
         required: testCase.required,
         values: testCase.values,
         minimum: testCase.minimum,
@@ -86,6 +89,62 @@ describe('field contract — toWire is exact', () => {
       t: 'decimal',
       v: '1.50',
     });
+  });
+});
+
+describe('field contract — list params (#67)', () => {
+  it('validates a homogeneous scalar list per element and converts to a list carrier', () => {
+    const list = compileField({ id: 'ids', type: 'list', items: 'string' });
+    expect(list.validate(['A', 'B'])).toBeUndefined();
+    expect(list.validate([])).toBeUndefined(); // an empty list is valid unless required
+    expect(list.toWire(['A', 'B'])).toEqual({
+      t: 'list',
+      v: [
+        { t: 'string', v: 'A' },
+        { t: 'string', v: 'B' },
+      ],
+    });
+  });
+
+  it('applies the element rules (enum membership / numeric bounds) per item, with the item index', () => {
+    const enums = compileField({
+      id: 'sides',
+      type: 'list',
+      items: 'enum',
+      values: ['BUY', 'SELL'],
+    });
+    expect(enums.validate(['BUY', 'HOLD'])).toBe('item 2 must be one of BUY, SELL');
+    const ints = compileField({ id: 'qtys', type: 'list', items: 'int64', minimum: 1 });
+    expect(ints.validate(['5', '0'])).toBe('item 2 must be >= 1');
+    expect(ints.toWire(['5', '10'])).toEqual({
+      t: 'list',
+      v: [
+        { t: 'int64', v: 5n },
+        { t: 'int64', v: 10n },
+      ],
+    });
+  });
+
+  it('rejects a non-array, a hole (absent element), and a list with no/nested items', () => {
+    const list = compileField({ id: 'ids', type: 'list', items: 'string' });
+    expect(list.validate('A')).toBe('must be a list');
+    expect(list.validate(['A', null])).toBe('item 2 is required'); // no holes
+    expect(compileField({ id: 'x', type: 'list' }).validate(['A'])).toBe('unsupported type'); // no items
+    expect(compileField({ id: 'x', type: 'list', items: 'list' }).validate([['A']])).toBe(
+      'unsupported type' // no nested lists
+    );
+  });
+
+  it('a required empty list fails; buildCommandParams surfaces a list element error', () => {
+    expect(
+      compileField({ id: 'ids', type: 'list', items: 'string', required: true }).validate([])
+    ).toBe(
+      'is required' // an empty list counts as absent for the required check
+    );
+    const built = buildCommandParams([{ id: 'ids', type: 'list', items: 'int64' }], {
+      ids: ['1', 'x'],
+    });
+    expect(built.errors).toEqual([{ field: 'ids', message: 'item 2 must be a whole number' }]);
   });
 });
 

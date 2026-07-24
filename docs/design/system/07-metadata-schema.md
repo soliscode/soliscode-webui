@@ -246,10 +246,17 @@ framework-owned panel state in the Workspace (`panels[p].framework.linkChannel`)
     { "id": "symbol", "type": "string", "required": true },
     { "id": "side", "type": "enum", "values": ["BUY", "SELL"], "required": true },
     { "id": "qty", "type": "int64", "required": true, "minimum": 1 },
-    { "id": "limitPrice", "type": "decimal" }
+    { "id": "limitPrice", "type": "decimal" },
+    { "id": "linkedOrderIds", "type": "list", "items": "string" }
   ]
 }
 ```
+
+A `list` param (1.11, ADR-0019 §bulk) carries a homogeneous, non-nested list of scalars. It **requires**
+an `items` naming the element scalar type — one of `string`, `enum`, `int64`, `float64`, `decimal`,
+`bool`, `timestamp` (never `list`) — and the element-level facets (`values`, `minimum`, `maximum`) apply
+to *each* element. The forms engine renders it as a repeatable add/remove control; on the wire it is a
+`FieldValue.list_value` (a `ListValue` of element `FieldValue`s). `required` means at least one element.
 
 Server validates params (types, bounds, required) before routing; the forms engine generates the
 order-entry UI from the same declaration. `unknownOutcomeGuidance` is the user-facing string the

@@ -39,10 +39,23 @@ class FormParamDriftTest {
         for (final JsonNode testCase : root.get("cases")) {
             tests.add(DynamicTest.dynamicTest(testCase.get("name").asText(), () -> {
                 final String type = testCase.get("type").asText();
-                final ParamValidator validator = new ParamValidator("p", fieldType(type),
-                        testCase.path("required").asBoolean(false), enumValues(testCase),
-                        bound(testCase, "minimum"), bound(testCase, "maximum"));
-                final boolean valid = validator.validate(carrier(type, testCase.get("value"))).isEmpty();
+                final boolean required = testCase.path("required").asBoolean(false);
+                final ParamValidator validator;
+                final Object carrierValue;
+                if ("list".equals(type)) {
+                    // A list case (#67): the element validator uses `items` + the shared bounds/values, and
+                    // the carrier is a List of item-typed values (mirrors FieldValues.fromFieldValue).
+                    final String items = testCase.get("items").asText();
+                    final ParamValidator element = ParamValidator.scalar("e", fieldType(items), true,
+                            enumValues(testCase), bound(testCase, "minimum"), bound(testCase, "maximum"));
+                    validator = ParamValidator.list("p", required, element);
+                    carrierValue = listCarrier(items, testCase.get("value"));
+                } else {
+                    validator = ParamValidator.scalar("p", fieldType(type), required, enumValues(testCase),
+                            bound(testCase, "minimum"), bound(testCase, "maximum"));
+                    carrierValue = carrier(type, testCase.get("value"));
+                }
+                final boolean valid = validator.validate(carrierValue).isEmpty();
                 assertEquals(testCase.get("valid").asBoolean(), valid, testCase.get("name").asText());
             }));
         }
@@ -69,6 +82,18 @@ class FormParamDriftTest {
 
     private static BigDecimal bound(final JsonNode testCase, final String field) {
         return testCase.has(field) ? new BigDecimal(testCase.get(field).asText()) : null;
+    }
+
+    /** Build a List carrier for a `list` case: each element carried as its `items` type (#67). */
+    private static Object listCarrier(final String items, final JsonNode value) {
+        if (value == null || value.isNull()) {
+            return null;
+        }
+        final List<Object> list = new ArrayList<>();
+        for (final JsonNode element : value) {
+            list.add(carrier(items, element));
+        }
+        return list;
     }
 
     /** Build the bound carrier value the server would see (null = the absent/missing case). */

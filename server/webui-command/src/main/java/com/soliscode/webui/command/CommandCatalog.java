@@ -103,8 +103,21 @@ public final class CommandCatalog {
     private static ParamValidator compileParam(final String commandId, final JsonNode param) {
         final String id = param.path("id").asText("");
         final String typeName = param.path("type").asText("");
-        final FieldType type = fieldType(commandId, id, typeName);
         final boolean required = booleanField(param, "required", commandId, id);
+        if ("list".equals(typeName)) {
+            // A list param (#67): the element validator uses this same declaration retyped to `items` (so a
+            // list of enums reuses `values`, a list of numbers reuses the bounds — per element), and each
+            // element must be present. `items` scalarity is enforced at publish (MetadataValidator).
+            final ParamValidator element =
+                    compileScalar(commandId, id, param.path("items").asText(""), param, true);
+            return ParamValidator.list(id, required, element);
+        }
+        return compileScalar(commandId, id, typeName, param, required);
+    }
+
+    private static ParamValidator compileScalar(final String commandId, final String id,
+            final String typeName, final JsonNode param, final boolean required) {
+        final FieldType type = fieldType(commandId, id, typeName);
         final Set<String> enumValues = new LinkedHashSet<>();
         if ("enum".equals(typeName)) {
             for (final JsonNode value : param.path("values")) {
@@ -126,7 +139,7 @@ public final class CommandCatalog {
             throw new IllegalArgumentException(
                     "command '" + commandId + "' param '" + id + "' has minimum > maximum");
         }
-        return new ParamValidator(id, type, required, enumValues, minimum, maximum);
+        return ParamValidator.scalar(id, type, required, enumValues, minimum, maximum);
     }
 
     /** A boolean metadata field that must be a real boolean if present (fail closed on a typo). */

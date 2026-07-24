@@ -138,10 +138,24 @@ class CommandCatalogTest {
 
     @Test
     void nonFiniteFloatIsAValidationErrorNotAThrow() {
-        final ParamValidator validator = new ParamValidator("x", FieldType.FLOAT64, false, Set.of(), null, null);
+        final ParamValidator validator = ParamValidator.scalar("x", FieldType.FLOAT64, false, Set.of(), null, null);
         assertTrue(validator.validate(Double.NaN).isPresent());
         assertTrue(validator.validate(Double.POSITIVE_INFINITY).isPresent());
         assertTrue(validator.validate(1.5).isEmpty());
+    }
+
+    @Test
+    void compilesAListParamAndValidatesElementsAgainstTheItemType() {
+        // A list command param (#67): the value must be a List whose elements pass the item (int64) rules.
+        final CompiledCommand command = CommandCatalog.compile(appWith(
+                "[{ \"id\": \"bulk\", \"source\": \"src.oms\", \"timeoutMs\": 1000, "
+                + "\"params\": [{ \"id\": \"qtys\", \"type\": \"list\", \"items\": \"int64\", "
+                + "\"minimum\": 1, \"required\": true }] }]")).find("bulk").orElseThrow();
+        final ParamValidator qtys = command.params().get(0);
+        assertTrue(qtys.validate(java.util.List.of(5L, 10L)).isEmpty()); // all elements ≥ 1
+        assertEquals("item 2 must be >= 1", qtys.validate(java.util.List.of(5L, 0L)).orElseThrow());
+        assertEquals("must be a list", qtys.validate(5L).orElseThrow());
+        assertEquals("is required", qtys.validate(java.util.List.of()).orElseThrow()); // required ⇒ ≥1
     }
 
     private static AppDefinition appWith(final String commands) {
