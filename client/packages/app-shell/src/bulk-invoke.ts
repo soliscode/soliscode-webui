@@ -99,7 +99,10 @@ export async function invokeBulkPerRow(
     }
     perRow.push(built.params);
   }
-  deps.raise(summarize(command, await runBulk(command, deps.tracker, perRow)));
+  // One group id for the whole fan-out (#67): the N submissions carry it on their COMMAND frames so the
+  // server audit trail records them as ONE user action rather than N unrelated commands.
+  const groupId = crypto.randomUUID();
+  deps.raise(summarize(command, await runBulk(command, deps.tracker, perRow, groupId)));
 }
 
 /** The prefill values collected for an array-bulk command, or the preflight abort to surface instead. */
@@ -193,11 +196,13 @@ function evalSilently(expr: CompiledExpr, ctx: ExprContext): unknown {
   }
 }
 
-/** Submit each row's params through the tracker with a bounded worker pool, tallying terminal outcomes. */
+/** Submit each row's params through the tracker with a bounded worker pool, tallying terminal outcomes.
+ *  Every submission carries the shared `groupId` so the server audits the fan-out as one action (#67). */
 async function runBulk(
   command: CommandDefinition,
   tracker: CommandTracker,
-  perRow: Record<string, CommandValue>[]
+  perRow: Record<string, CommandValue>[],
+  groupId: string
 ): Promise<BulkOutcome> {
   const outcome: BulkOutcome = { total: perRow.length, succeeded: 0, rejected: 0, timedOut: 0 };
   let next = 0;
@@ -209,7 +214,8 @@ async function runBulk(
       }
       let state: CommandState;
       try {
-        state = await tracker.submit(command.id, params, { timeoutMs: command.timeoutMs }).settled;
+        state = await tracker.submit(command.id, params, { timeoutMs: command.timeoutMs, groupId })
+          .settled;
       } catch {
         outcome.timedOut += 1; // an unexpected settled rejection ⇒ unknown outcome (treated as a timeout)
         continue;

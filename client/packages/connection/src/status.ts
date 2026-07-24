@@ -145,6 +145,9 @@ export type PortRequest =
       params: Record<string, CommandValue>;
       /** The command's metadata deadline; the worker's route-cleanup backstop is set beyond it. */
       timeoutMs?: number;
+      /** Bulk fan-out correlation (#67): the id shared by the N per-row submissions of one user action,
+       *  carried on the COMMAND frame for the server audit trail. Blank/absent ⇒ ungrouped. */
+      groupId?: string;
     }
   | { type: 'commandRelease'; correlation: number }
   | {

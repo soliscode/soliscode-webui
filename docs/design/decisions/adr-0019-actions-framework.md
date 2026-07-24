@@ -163,6 +163,17 @@
 >   whole-array bind that doesn't yield an array, opens nothing). **Publish validation:** `bulk: "array"` is
 >   rejected unless the action binds ≥1 of the target command's `list` params **and** runs in form mode (a
 >   `submit`-mode array would publish yet be dropped client-side; `submit` mode itself stays deferred).
+> - **Amendment (#67 slice 4) — the `group_id` bulk audit correlation landed.** The server-side batch
+>   correlation deferred by the 2026-07-17 amendment now works. The client generates ONE `group_id` per
+>   `bulk: "per-row"` fan-out (a `crypto.randomUUID()`) and carries it on each of the N `COMMAND` frames
+>   (`CommandSubmitOptions.groupId` → the worker's `Command.group_id`, the 1.11 field added inert in slice
+>   1). The server threads it from `Command.group_id` → `CommandFrame` → the security-critical
+>   `CommandAudit.Submission` → the durable audit detail (`AuditGateway` writes a `groupId` key when
+>   non-blank), so the N rows of one user action are queryable as one action. It is an **audit-correlation
+>   hint only** — never routing, auth, or idempotency; the router still treats each command independently
+>   (its own correlation, ACK, terminal, in-flight cap). An ordinary single command is ungrouped (blank).
+>   No protocol bump (the field already shipped in 1.11); `bulk: "array"` is one command, so it carries no
+>   group. This completes #67 (slices 1–4).
 
 ## Context
 

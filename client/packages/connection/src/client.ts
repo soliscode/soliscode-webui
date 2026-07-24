@@ -191,7 +191,9 @@ export interface ConnectionClient {
     correlation: number,
     commandId: string,
     params: Record<string, CommandValue>,
-    timeoutMs?: number
+    timeoutMs?: number,
+    /** Bulk fan-out correlation (#67): shared by the N per-row submissions of one user action. */
+    groupId?: string
   ): void;
   onCommandEvent(cb: (event: CommandMessage) => void): () => void;
   releaseCommand(correlation: number): void;
@@ -741,8 +743,8 @@ export function createConnectionClient(
       },
     },
     subscribe,
-    submitCommand(correlation, commandId, params, timeoutMs) {
-      send({ type: 'command', correlation, commandId, params, timeoutMs });
+    submitCommand(correlation, commandId, params, timeoutMs, groupId) {
+      send({ type: 'command', correlation, commandId, params, timeoutMs, groupId });
     },
     onCommandEvent(cb) {
       commandListeners.add(cb);

@@ -15,7 +15,8 @@ public final class LoggingCommandAudit implements CommandAudit {
     public Disposition captureSubmission(final Submission submission) {
         LOG.log(Level.INFO, () -> "command submit: session=" + submission.sessionId()
                 + " user=" + submission.userId() + " command=" + submission.commandId()
-                + " route=" + submission.routeId());
+                + " route=" + submission.routeId()
+                + (submission.groupId().isBlank() ? "" : " group=" + submission.groupId()));
         return Disposition.DURABLE;
     }
 

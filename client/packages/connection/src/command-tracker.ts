@@ -27,6 +27,9 @@ export interface CommandHandle {
 export interface CommandSubmitOptions {
   /** The command's metadata deadline (ms). The client backstop fires a little after this. */
   timeoutMs: number;
+  /** Bulk fan-out correlation (#67): the id shared by the N per-row submissions of one user action, so
+   *  the server audit trail records them as ONE action. Omit for an ordinary single command. */
+  groupId?: string;
 }
 
 /** The connection surface the tracker needs (the raw command transport from slice 1). */
@@ -110,7 +113,13 @@ export class CommandTracker {
       this.terminate(handle, { phase: 'timeout', reason: 'clientDeadline' });
       this.connection.releaseCommand(correlation);
     }, options.timeoutMs + CLIENT_DEADLINE_GRACE_MS);
-    this.connection.submitCommand(correlation, commandId, params, options.timeoutMs);
+    this.connection.submitCommand(
+      correlation,
+      commandId,
+      params,
+      options.timeoutMs,
+      options.groupId
+    );
     return handle;
   }
 

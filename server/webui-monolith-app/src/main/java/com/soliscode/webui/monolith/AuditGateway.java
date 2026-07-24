@@ -244,6 +244,9 @@ public final class AuditGateway implements CommandAudit {
         final ObjectNode node = mapper.createObjectNode();
         node.put("commandId", submission.commandId());
         node.put("routeId", submission.routeId().toString());
+        if (!submission.groupId().isBlank()) {
+            node.put("groupId", submission.groupId()); // bulk fan-out correlation (#67): N rows, one action
+        }
         final ObjectNode params = node.putObject("params");
         for (final String column : submission.redactedParams().columns()) {
             params.put(column, String.valueOf(submission.redactedParams().get(column)));

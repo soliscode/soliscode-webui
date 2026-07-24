@@ -208,7 +208,7 @@ public final class SwpEndpoint {
         final CommandFrame parsed;
         try {
             parsed = new CommandFrame(subId, frame.correlation(), command.getCommandId(),
-                    FieldValues.toFieldMap(command.getParamsMap()));
+                    FieldValues.toFieldMap(command.getParamsMap()), command.getGroupId());
         } catch (final RuntimeException malformed) {
             emitCommand(subId, new CommandEvent.Reject(frame.correlation(), "BAD_REQUEST",
                     "malformed command frame", List.of()));
