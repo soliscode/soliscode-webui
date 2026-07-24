@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.soliscode.webui.command.CommandAudit;
 import com.soliscode.webui.observability.Metrics;
@@ -65,6 +66,11 @@ public final class AuditGateway implements CommandAudit {
     // audit row must never be lost to a column-width violation, so bound it here regardless. Defence in
     // depth: this is the last point before the value reaches SQL.
     private static final int MAX_APP_ID = 128;
+    // Bound the roles written into a `subscription.revoked` detail so a token with many/long roles can't
+    // push detail_json past its column width and fail the durable write (#101). Per-role length + a count
+    // cap keep the serialized array well under MAX_DETAIL; a realistic RBAC session has a handful of roles.
+    private static final int MAX_ROLE = 64;
+    private static final int MAX_AUDIT_ROLES = 32;
 
     /**
      * The fixed catalog of framework action ids a CLIENT may record through {@code ACTION_LOG} (doc 10).
@@ -170,6 +176,35 @@ public final class AuditGateway implements CommandAudit {
         final ObjectNode node = mapper.createObjectNode();
         node.put("reason", truncate(reason, MAX_ACTION));
         recordSessionEvent(sessionId, userId, appId, "session.end", node.toString());
+    }
+
+    /**
+     * Audit a forced subscription drop on a role change (#101, #100): the session's new roles no longer
+     * entitle {@code tableRef}, so the server revoked the live stream. A durable authorization-denial
+     * record (doc 09) — the forced drop is otherwise only app-logged. The roles are the post-change set,
+     * from the validated token (bounded); each is truncated defensively, like {@code appId}.
+     */
+    public void recordSubscriptionRevoked(final String sessionId, final String userId, final String appId,
+            final int subId, final String tableRef, final Set<String> roles) {
+        final ObjectNode node = mapper.createObjectNode();
+        node.put("subId", subId);
+        node.put("tableRef", truncate(tableRef, MAX_APP_ID));
+        final ArrayNode roleArray = node.putArray("roles");
+        // Sorted + count-capped + per-role truncated so the array is deterministic and small in the common
+        // case (#101). Java string length alone is NOT a JSON-size bound — a control char escapes to 6
+        // chars — so cap by ENCODED size too (like actionDetail): if worst-case escaping still blows the
+        // detail column, keep only the small always-fitting fields so the event is never lost to overflow.
+        roles.stream().sorted().limit(MAX_AUDIT_ROLES).forEach(role -> roleArray.add(truncate(role, MAX_ROLE)));
+        String detail = node.toString();
+        if (detail.length() > MAX_DETAIL) {
+            final ObjectNode bounded = mapper.createObjectNode();
+            bounded.put("subId", subId);
+            bounded.put("tableRef", truncate(tableRef, MAX_APP_ID));
+            bounded.put("roleCount", roles.size());
+            bounded.put("rolesDropped", "oversize");
+            detail = bounded.toString();
+        }
+        recordSessionEvent(sessionId, userId, appId, "subscription.revoked", detail);
     }
 
     private void recordSessionEvent(final String sessionId, final String userId, final String appId,

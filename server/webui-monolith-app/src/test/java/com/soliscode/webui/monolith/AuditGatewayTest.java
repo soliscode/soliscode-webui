@@ -76,6 +76,41 @@ class AuditGatewayTest {
     }
 
     @Test
+    void aForcedSubscriptionDropIsDurablyAuditedAsSubscriptionRevoked() {
+        // #101: a role downgrade that revokes an active subscription writes a durable authorization-denial
+        // event (doc 09) carrying the sub, the table, and the post-change roles — not only an app log.
+        gateway.recordSubscriptionRevoked("s-9", "u-9", "app", 7, "prices", java.util.Set.of("viewer"));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'subscription.revoked'", Integer.class));
+        final String detail = jdbc.queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = 'subscription.revoked'", String.class);
+        assertTrue(detail.contains("\"subId\":7"), "detail carries the sub id");
+        assertTrue(detail.contains("prices"), "detail carries the revoked table");
+        assertTrue(detail.contains("viewer"), "detail carries the post-change roles");
+    }
+
+    @Test
+    void aSubscriptionRevocationWithEscapeHeavyRolesStaysWithinTheAuditColumn() {
+        // #101: worst-case JSON escaping (control chars expand ~6x under Jackson) must not overflow
+        // detail_json (VARCHAR(8192)) and lose the durable event — the gateway falls back to a bounded
+        // summary. A successful SYNC write (COUNT=1 via jdbc) proves the detail fit (an overflow would throw
+        // on writeSync and degrade to async instead).
+        final java.util.Set<String> roles = new java.util.HashSet<>();
+        // Control chars (built programmatically, not as source bytes) escape to 6 chars each.
+        final String ctrl = "" + (char) 0 + (char) 1 + (char) 2 + (char) 3;
+        for (int i = 0; i < 500; i++) {
+            roles.add("r" + i + ctrl.repeat(30));
+        }
+        gateway.recordSubscriptionRevoked("s-x", "u-x", "app", 3, "prices", roles);
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'subscription.revoked'", Integer.class));
+        final String detail = jdbc.queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = 'subscription.revoked'", String.class);
+        assertTrue(detail.length() <= 8192, "detail stays within the column width; was " + detail.length());
+        assertTrue(detail.contains("prices"), "the bounded fallback still records the revoked table");
+    }
+
+    @Test
     void commandSubmissionDegradesToAsyncWhenSyncFails() {
         // Sync write throws, async accepts → DEGRADED (event still audited, alarm raised).
         final AuditSink syncFails = new AuditSink() {

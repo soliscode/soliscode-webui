@@ -214,15 +214,29 @@ final class ResumableSession {
      * DELTA can follow the reject on that sub; the client treats a structural reject as a stream teardown.
      */
     private void rejectDropped(final List<DroppedSub> dropped) {
+        if (dropped.isEmpty()) {
+            return;
+        }
+        // Durable authorization-denial audit (doc 09, #101) + app log FIRST, so a failed reject socket-write
+        // below can't lose the record. recordSubscriptionRevoked never throws (it catches its own sink
+        // failures). The gateway is null only before startup; appId from the metadata service singleton.
+        final AuditGateway audit = AuditGateway.instance();
+        final MetadataService md = MetadataService.instance();
+        final String appId = md == null ? "" : md.activeAppId();
+        for (final DroppedSub d : dropped) {
+            if (audit != null) {
+                audit.recordSubscriptionRevoked(sessionId, subject, appId, d.subId(), d.tableRef(), roles);
+            }
+            log.info("SWP forced subscription drop on role change: session={} subject={} subId={} table={} "
+                    + "roles={}", sessionId, subject, d.subId(), d.tableRef(), roles);
+        }
+        // THEN emit the terminal rejects (the stream was already deregistered, so no delta follows; a
+        // socket-write failure here no longer skips the audit above).
         for (final DroppedSub d : dropped) {
             send(d.subId(), MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
                     .setMessage("no longer entitled to " + d.tableRef())
                     .build());
-            // Authorization denial audit (doc 09): no subscription audit sink exists yet, so log it with
-            // structured fields for now (a server-originated subscription authz event is a follow-up).
-            log.info("SWP forced subscription drop on role change: session={} subject={} subId={} table={} "
-                    + "roles={}", sessionId, subject, d.subId(), d.tableRef(), roles);
         }
     }
 
