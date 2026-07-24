@@ -1093,7 +1093,11 @@ export function runConnectionWorker(
           MsgType.COMMAND,
           0,
           wireCorr,
-          create(CommandSchema, { commandId: request.commandId, params })
+          create(CommandSchema, {
+            commandId: request.commandId,
+            params,
+            groupId: request.groupId ?? '',
+          })
         );
         break;
       }

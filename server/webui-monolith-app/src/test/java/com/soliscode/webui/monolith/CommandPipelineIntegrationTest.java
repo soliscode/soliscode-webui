@@ -89,7 +89,7 @@ class CommandPipelineIntegrationTest {
             final List<CommandEvent> events = new CopyOnWriteArrayList<>();
             final CountDownLatch terminal = new CountDownLatch(1);
             service.submit(context(recording(events, terminal)),
-                    new CommandFrame(1, 1L, "cmd.ping", FieldMap.builder().string("note", "hi").build()));
+                    CommandFrame.ungrouped(1, 1L, "cmd.ping", FieldMap.builder().string("note", "hi").build()));
 
             assertTrue(terminal.await(5, TimeUnit.SECONDS), "a terminal event should arrive");
             assertInstanceOf(CommandEvent.Ack.class, events.get(0), "ACK first");
@@ -111,7 +111,7 @@ class CommandPipelineIntegrationTest {
             final List<CommandEvent> events = new CopyOnWriteArrayList<>();
             final CountDownLatch terminal = new CountDownLatch(1);
             service.submit(context(recording(events, terminal)),
-                    new CommandFrame(1, 1L, "cmd.slow", FieldMap.empty()));
+                    CommandFrame.ungrouped(1, 1L, "cmd.slow", FieldMap.empty()));
 
             assertTrue(terminal.await(5, TimeUnit.SECONDS), "a terminal event should arrive");
             assertInstanceOf(CommandEvent.Ack.class, events.get(0));
@@ -131,7 +131,7 @@ class CommandPipelineIntegrationTest {
             final List<CommandEvent> events = new CopyOnWriteArrayList<>();
             final CountDownLatch terminal = new CountDownLatch(1);
             service.submit(context(recording(events, terminal)),
-                    new CommandFrame(1, 1L, "cmd.req", FieldMap.empty()));   // missing required 'amount'
+                    CommandFrame.ungrouped(1, 1L, "cmd.req", FieldMap.empty()));   // missing required 'amount'
 
             assertTrue(terminal.await(5, TimeUnit.SECONDS));
             final CommandEvent.Reject reject = assertInstanceOf(CommandEvent.Reject.class, events.get(0));
@@ -151,7 +151,7 @@ class CommandPipelineIntegrationTest {
             final List<CommandEvent> before = new CopyOnWriteArrayList<>();
             final CountDownLatch beforeTerminal = new CountDownLatch(1);
             service.submit(context(recording(before, beforeTerminal)),
-                    new CommandFrame(1, 1L, "cmd.ping", FieldMap.empty()));
+                    CommandFrame.ungrouped(1, 1L, "cmd.ping", FieldMap.empty()));
             assertTrue(beforeTerminal.await(5, TimeUnit.SECONDS));
             assertEquals("UNKNOWN_COMMAND", assertInstanceOf(CommandEvent.Reject.class, before.get(0)).code());
 
@@ -161,7 +161,7 @@ class CommandPipelineIntegrationTest {
                 if (event instanceof CommandEvent.Ack) {
                     acked.countDown();
                 }
-            }), new CommandFrame(1, 2L, "cmd.ping", FieldMap.empty()));
+            }), CommandFrame.ungrouped(1, 2L, "cmd.ping", FieldMap.empty()));
             assertTrue(acked.await(5, TimeUnit.SECONDS), "after activate the command is routable");
         }
     }
@@ -203,7 +203,7 @@ class CommandPipelineIntegrationTest {
                         acked.countDown();
                     }
                 };
-                service.submit(context(outbound), new CommandFrame(1, i, "cmd.ping", FieldMap.empty()));
+                service.submit(context(outbound), CommandFrame.ungrouped(1, i, "cmd.ping", FieldMap.empty()));
                 assertTrue(acked.await(5, TimeUnit.SECONDS), "command " + i + " should be acknowledged");
                 ackLatencyMicros.add((ackNanos[0] - startNanos) / 1_000);
             }
@@ -221,7 +221,7 @@ class CommandPipelineIntegrationTest {
             if (event instanceof CommandEvent.Ack) {
                 acked.countDown();
             }
-        }), new CommandFrame(1, correlation, "cmd.ping", FieldMap.empty()));
+        }), CommandFrame.ungrouped(1, correlation, "cmd.ping", FieldMap.empty()));
         assertTrue(acked.await(5, TimeUnit.SECONDS), "warm-up command " + correlation + " should be acknowledged");
     }
 

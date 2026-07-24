@@ -54,8 +54,24 @@ class CommandRouterTest {
     }
 
     private static CommandFrame validFrame() {
-        return new CommandFrame(1, 42L, "cmd.submit-order",
+        return CommandFrame.ungrouped(1, 42L, "cmd.submit-order",
                 FieldMap.builder().string("symbol", "AAPL").int64("qty", 5).build());
+    }
+
+    @Test
+    void carriesTheBulkGroupIdIntoTheSubmissionAudit() {
+        // #67 slice 4: a grouped COMMAND frame's group_id reaches the audit submission (the N rows of one
+        // fan-out are then recorded as one action); an ungrouped frame audits with a blank group.
+        final RecordingAudit audit = new RecordingAudit();
+        try (CommandRouter router = new CommandRouter(catalog, client, CommandAdmission.ALLOW_ALL, audit,
+                scheduler, 256, Runnable::run)) {
+            router.submit(ctx(Set.of("trader")), new CommandFrame(1, 7L, "cmd.submit-order",
+                    FieldMap.builder().string("symbol", "AAPL").int64("qty", 5).build(), "grp-42"));
+            assertEquals(List.of("grp-42"), audit.submissionGroupIds);
+
+            router.submit(ctx(Set.of("trader")), validFrame()); // ungrouped ⇒ blank group id
+            assertEquals("", audit.submissionGroupIds.get(1));
+        }
     }
 
     @Test
@@ -177,7 +193,7 @@ class CommandRouterTest {
     @Test
     void rejectsUnknownCommandWithoutAck() {
         router(CommandAdmission.ALLOW_ALL).submit(ctx(Set.of("trader")),
-                new CommandFrame(1, 1L, "cmd.nope", FieldMap.empty()));
+                CommandFrame.ungrouped(1, 1L, "cmd.nope", FieldMap.empty()));
         assertEquals("UNKNOWN_COMMAND", onlyReject().code());
         assertTrue(client.sent.isEmpty(), "an unknown command never reaches the transport");
     }
@@ -197,7 +213,7 @@ class CommandRouterTest {
     @Test
     void rejectsInvalidParamsWithFieldErrors() {
         router(CommandAdmission.ALLOW_ALL).submit(ctx(Set.of("trader")),
-                new CommandFrame(1, 1L, "cmd.submit-order", FieldMap.builder().int64("qty", 0).build()));
+                CommandFrame.ungrouped(1, 1L, "cmd.submit-order", FieldMap.builder().int64("qty", 0).build()));
         final CommandEvent.Reject reject = onlyReject();
         assertEquals("VALIDATION", reject.code());
         assertTrue(reject.fieldErrors().stream().anyMatch(e -> e.field().equals("symbol")), "missing required symbol");
@@ -239,7 +255,7 @@ class CommandRouterTest {
         final CommandRouter router = router(CommandAdmission.ALLOW_ALL);
         router.submit(ctx(Set.of("trader")), validFrame());            // correlation 42, cmd.submit-order (in flight)
         // reuse correlation 42 for a different (known, valid) command → protocol violation
-        router.submit(ctx(Set.of("trader")), new CommandFrame(1, 42L, "cmd.cancel-order", FieldMap.empty()));
+        router.submit(ctx(Set.of("trader")), CommandFrame.ungrouped(1, 42L, "cmd.cancel-order", FieldMap.empty()));
         assertTrue(outbound.events.stream().anyMatch(e ->
                 e instanceof CommandEvent.Reject r && r.code().equals("PROTOCOL_VIOLATION")));
     }
@@ -253,7 +269,7 @@ class CommandRouterTest {
             final CommandRouter router = new CommandRouter(catalog, cl, CommandAdmission.ALLOW_ALL,
                     new RecordingAudit(), sch, 256, Runnable::run);
             final CommandContext context = new CommandContext("s", "u", "market-app", Set.of("trader"), Map.of(), out);
-            router.submit(context, new CommandFrame(1, i, "cmd.submit-order",
+            router.submit(context, CommandFrame.ungrouped(1, i, "cmd.submit-order",
                     FieldMap.builder().string("symbol", "X").int64("qty", 1).build()));
             final UUID route = cl.lastRouteId();
             final CyclicBarrier barrier = new CyclicBarrier(2);
@@ -413,6 +429,7 @@ class CommandRouterTest {
         private final Disposition disposition;
         private final boolean throwOnCapture;
         private final List<String> outcomes = new ArrayList<>();
+        private final List<String> submissionGroupIds = new ArrayList<>();
 
         RecordingAudit() {
             this(Disposition.DURABLE, false);
@@ -425,6 +442,7 @@ class CommandRouterTest {
 
         @Override
         public Disposition captureSubmission(final Submission submission) {
+            submissionGroupIds.add(submission.groupId());
             if (throwOnCapture) {
                 throw new IllegalStateException("audit backend down");
             }

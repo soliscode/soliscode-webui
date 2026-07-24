@@ -1354,6 +1354,15 @@ describe('worker command transport', () => {
     expect(commandEvents(posted)).toHaveLength(2);
   });
 
+  it('carries the bulk group id onto the COMMAND frame, blank when ungrouped (#67 slice 4)', () => {
+    const { send } = connectReady();
+    send({ type: 'command', correlation: 51, commandId: 'cmd.bulk', params: {}, groupId: 'grp-9' });
+    expect((lastFrame(socket().sent).payload as Command).groupId).toBe('grp-9');
+
+    send({ type: 'command', correlation: 52, commandId: 'cmd.ping', params: {} });
+    expect((lastFrame(socket().sent).payload as Command).groupId).toBe('');
+  });
+
   it('encodes a list command param and decodes a list command result (#67)', () => {
     const { posted, send } = connectReady();
     send({

@@ -23,6 +23,7 @@ import com.soliscode.webui.repository.sql.FlywayMigrations;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class AuditGatewayTest {
@@ -45,7 +46,7 @@ class AuditGatewayTest {
     private CommandAudit.Submission submission() {
         return new CommandAudit.Submission(
                 "s-1", "u-1", "app", "order.submit", UUID.randomUUID(),
-                FieldMap.builder().string("symbol", "AAPL").build());
+                FieldMap.builder().string("symbol", "AAPL").build(), "grp-77");
     }
 
     @Test
@@ -61,6 +62,17 @@ class AuditGatewayTest {
                         "SELECT detail_json FROM audit_event WHERE action = 'command.submit'", String.class);
         assertTrue(detail.contains("order.submit"), "detail carries the command id");
         assertTrue(detail.contains("AAPL"), "detail carries the (redacted) params");
+        assertTrue(detail.contains("grp-77"), "detail carries the bulk group id (#67)");
+    }
+
+    @Test
+    void anUngroupedCommandSubmissionOmitsTheGroupIdFromTheAuditDetail() {
+        // A blank group id (an ordinary single command) is not written into the detail JSON (#67).
+        gateway.captureSubmission(new CommandAudit.Submission(
+                "s-2", "u-2", "app", "order.submit", UUID.randomUUID(), FieldMap.empty(), ""));
+        final String detail = jdbc.queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = 'command.submit'", String.class);
+        assertFalse(detail.contains("groupId"), "an ungrouped submission has no groupId key");
     }
 
     @Test

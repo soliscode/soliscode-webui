@@ -16,9 +16,13 @@ public interface CommandAudit {
     /** The disposition of a synchronous submission capture (drives whether ACK may proceed). */
     enum Disposition { DURABLE, DEGRADED, DROPPED }
 
-    /** The submission event; params are already redacted of sensitive fields by the router. */
+    /**
+     * The submission event; params are already redacted of sensitive fields by the router. {@code groupId}
+     * (1.11, #67) is the bulk fan-out's shared correlation id, or blank for an ordinary single command — a
+     * durable sink groups the N rows of one user action by it.
+     */
     record Submission(String sessionId, String userId, String appId, String commandId, UUID routeId,
-            FieldMap redactedParams) {
+            FieldMap redactedParams, String groupId) {
     }
 
     /** A terminal outcome appended after the command completes. */

@@ -43,7 +43,7 @@ class AuditWiringIntegrationTest {
     void auditTableIsMigratedAndCommandSubmissionIsDurable() {
         final CommandAudit.Disposition disposition = gateway.captureSubmission(
                 new CommandAudit.Submission(
-                        "s-wire", "u-wire", "app", "order.submit", UUID.randomUUID(), FieldMap.empty()));
+                        "s-wire", "u-wire", "app", "order.submit", UUID.randomUUID(), FieldMap.empty(), ""));
 
         // DURABLE proves the sync write reached a real, migrated audit_event table (DEGRADED would mean
         // the schema is missing — i.e. Flyway never ran).

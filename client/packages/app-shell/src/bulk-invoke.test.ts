@@ -21,18 +21,22 @@ const command: CommandDefinition = {
 };
 
 /** A fake tracker: each submit settles (async) at the state `outcome(index)` returns, recording params +
- *  the peak number of concurrently in-flight submissions (to assert the concurrency cap). */
+ *  the submit options (for the bulk group id) + the peak number of concurrently in-flight submissions. */
 function fakeTracker(outcome: (index: number) => CommandState): {
   tracker: CommandTracker;
-  submissions: { id: string; params: Record<string, CommandValue> }[];
+  submissions: { id: string; params: Record<string, CommandValue>; groupId?: string }[];
   peak: () => number;
 } {
-  const submissions: { id: string; params: Record<string, CommandValue> }[] = [];
+  const submissions: { id: string; params: Record<string, CommandValue>; groupId?: string }[] = [];
   let inFlight = 0;
   let peak = 0;
-  const submit = (id: string, params: Record<string, CommandValue>): CommandHandle => {
+  const submit = (
+    id: string,
+    params: Record<string, CommandValue>,
+    options: { timeoutMs: number; groupId?: string }
+  ): CommandHandle => {
     const index = submissions.length;
-    submissions.push({ id, params });
+    submissions.push({ id, params, groupId: options.groupId });
     inFlight += 1;
     peak = Math.max(peak, inFlight);
     const settled = new Promise<CommandState>((resolve) => {
@@ -83,6 +87,19 @@ describe('invokeBulkPerRow', () => {
       severity: 'success',
       title: 'Order: 2 of 2 submitted',
     });
+  });
+
+  it('tags every submission of one fan-out with a single shared group id (#67 slice 4)', async () => {
+    const fake = fakeTracker(() => result);
+    const raise = vi.fn<(n: ClientNotification) => void>();
+    await invokeBulkPerRow(command, bindSymbolQty, {}, rowsOf('AAA', 'BBB', 'CCC'), 3, {
+      tracker: fake.tracker,
+      raise,
+    });
+    const groups = fake.submissions.map((s) => s.groupId);
+    expect(groups).toHaveLength(3);
+    expect(new Set(groups).size).toBe(1); // all three share ONE group id
+    expect(groups[0]).toBeTruthy(); // and it is a real (non-empty) id
   });
 
   it('summarizes a partial failure (result / reject / timeout) as a warning', async () => {
