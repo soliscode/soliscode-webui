@@ -75,6 +75,16 @@ class CommandRouterTest {
     }
 
     @Test
+    void boundsAForgedOverLongGroupIdSoItCannotOverflowTheAudit() {
+        // #67 slice 4: a forged, near-frame-sized group_id is capped at ingestion, so it can't overflow the
+        // bounded audit-detail column and force an ACK-blocking audit drop for an otherwise valid command.
+        final CommandFrame forged =
+                new CommandFrame(1, 1L, "cmd.submit-order", FieldMap.empty(), "x".repeat(5000));
+        assertEquals(64, forged.groupId().length());
+        assertEquals("", CommandFrame.ungrouped(1, 1L, "cmd.submit-order", FieldMap.empty()).groupId());
+    }
+
+    @Test
     void happyPathAcksThenResults() {
         final CommandRouter router = router(CommandAdmission.ALLOW_ALL);
         router.submit(ctx(Set.of("trader")), validFrame());
