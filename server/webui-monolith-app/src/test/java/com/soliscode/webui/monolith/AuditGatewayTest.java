@@ -90,13 +90,16 @@ class AuditGatewayTest {
     }
 
     @Test
-    void aSubscriptionRevocationWithManyLongRolesStaysWithinTheAuditColumn() {
-        // #101: a token with many/long roles must not overflow detail_json (VARCHAR(8192)) and lose the
-        // durable event. A successful SYNC write (COUNT=1 via jdbc) proves the bounded detail fit — an
-        // overflow would throw on writeSync and degrade to the async path instead.
+    void aSubscriptionRevocationWithEscapeHeavyRolesStaysWithinTheAuditColumn() {
+        // #101: worst-case JSON escaping (control chars expand ~6x under Jackson) must not overflow
+        // detail_json (VARCHAR(8192)) and lose the durable event — the gateway falls back to a bounded
+        // summary. A successful SYNC write (COUNT=1 via jdbc) proves the detail fit (an overflow would throw
+        // on writeSync and degrade to async instead).
         final java.util.Set<String> roles = new java.util.HashSet<>();
+        // Control chars (built programmatically, not as source bytes) escape to 6 chars each.
+        final String ctrl = "" + (char) 0 + (char) 1 + (char) 2 + (char) 3;
         for (int i = 0; i < 500; i++) {
-            roles.add(("role-" + i + "-").repeat(20));
+            roles.add("r" + i + ctrl.repeat(30));
         }
         gateway.recordSubscriptionRevoked("s-x", "u-x", "app", 3, "prices", roles);
         assertEquals(1, jdbc.queryForObject(
@@ -104,6 +107,7 @@ class AuditGatewayTest {
         final String detail = jdbc.queryForObject(
                 "SELECT detail_json FROM audit_event WHERE action = 'subscription.revoked'", String.class);
         assertTrue(detail.length() <= 8192, "detail stays within the column width; was " + detail.length());
+        assertTrue(detail.contains("prices"), "the bounded fallback still records the revoked table");
     }
 
     @Test

@@ -190,10 +190,21 @@ public final class AuditGateway implements CommandAudit {
         node.put("subId", subId);
         node.put("tableRef", truncate(tableRef, MAX_APP_ID));
         final ArrayNode roleArray = node.putArray("roles");
-        // Sorted + count-capped + per-role truncated so the array is deterministic and bounded well under
-        // the detail column width regardless of how many/long roles the token carries (#101).
+        // Sorted + count-capped + per-role truncated so the array is deterministic and small in the common
+        // case (#101). Java string length alone is NOT a JSON-size bound — a control char escapes to 6
+        // chars — so cap by ENCODED size too (like actionDetail): if worst-case escaping still blows the
+        // detail column, keep only the small always-fitting fields so the event is never lost to overflow.
         roles.stream().sorted().limit(MAX_AUDIT_ROLES).forEach(role -> roleArray.add(truncate(role, MAX_ROLE)));
-        recordSessionEvent(sessionId, userId, appId, "subscription.revoked", node.toString());
+        String detail = node.toString();
+        if (detail.length() > MAX_DETAIL) {
+            final ObjectNode bounded = mapper.createObjectNode();
+            bounded.put("subId", subId);
+            bounded.put("tableRef", truncate(tableRef, MAX_APP_ID));
+            bounded.put("roleCount", roles.size());
+            bounded.put("rolesDropped", "oversize");
+            detail = bounded.toString();
+        }
+        recordSessionEvent(sessionId, userId, appId, "subscription.revoked", detail);
     }
 
     private void recordSessionEvent(final String sessionId, final String userId, final String appId,
