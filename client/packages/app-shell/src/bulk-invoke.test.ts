@@ -265,6 +265,22 @@ describe('collectArrayBulkValues (#67 slice 3)', () => {
     );
     expect(result.ok).toBe(false);
   });
+
+  it('aborts when the action binds no list param (never opens an unbound modal; mirrors the validator)', () => {
+    // No bind at all: nothing to collect the selection into.
+    expect(
+      collectArrayBulkValues(arrayCommand, undefined, selectionCtx, rowsOf('A', 'B'), 2).ok
+    ).toBe(false);
+    // A scalar-only bind: the list param is unbound, so there is still nothing to collect.
+    const scalarOnly = collectArrayBulkValues(
+      arrayCommand,
+      { reason: compile("'cleanup'") },
+      selectionCtx,
+      rowsOf('A', 'B'),
+      2
+    );
+    expect(scalarOnly.ok).toBe(false);
+  });
 });
 
 describe('summarize', () => {

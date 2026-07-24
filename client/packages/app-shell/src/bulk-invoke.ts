@@ -120,9 +120,11 @@ export type ArrayBulkResult =
  *   resolve to an array;
  * - a **scalar** param is evaluated once against the selection/view context (constant across the group).
  *
- * Fails closed (mirrors per-row, so a partial list never prefills): if any list param needs per-row
- * collection, every selected row must be readable (`expectedCount` === `rows.length`); an unresolved bind,
- * or a non-row-dependent list bind that doesn't resolve to an array, aborts with a warning and opens nothing.
+ * Fails closed (mirrors per-row, so a partial list never prefills): the action must bind at least one
+ * `list` param (mirroring the server publish rule — else there is nothing to collect and we open nothing,
+ * not a plain modal); if any list param needs per-row collection, every selected row must be readable
+ * (`expectedCount` === `rows.length`); an unresolved bind, or a non-row-dependent list bind that doesn't
+ * resolve to an array, aborts with a warning and opens nothing.
  */
 export function collectArrayBulkValues(
   command: CommandDefinition,
@@ -132,10 +134,15 @@ export function collectArrayBulkValues(
   expectedCount: number
 ): ArrayBulkResult {
   const values: Record<string, unknown> = {};
-  if (!bind) {
-    return { ok: true, values };
-  }
   const typeById = new Map(command.params.map((param) => [param.id, param.type]));
+  // Array bulk exists to collect the selection into a list param; without one bound there is nothing to
+  // collect, so fail closed rather than open an unbound modal (the server rejects this at publish too).
+  if (!bind || !Object.keys(bind).some((param) => typeById.get(param) === 'list')) {
+    return {
+      ok: false,
+      error: notSubmitted(command, 'this action binds no list param to collect the selection into'),
+    };
+  }
   // If any list param collects per-row, the whole selection must be readable (else a short list prefills).
   const needsRows = Object.entries(bind).some(
     ([param, expr]) => typeById.get(param) === 'list' && referencesRoot(expr, 'row')
