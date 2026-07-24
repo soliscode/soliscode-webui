@@ -280,8 +280,10 @@ a themed picker, or warns on none. The server rejects an intent no panel handles
 not accept-then-silently-drop), and an FDC3 `context` — if present — must be a JSON object with a non-empty
 string `type`. Matching is by intent name only for now, and delivering the `context` into the resolved view
 is a tracked follow-up (the context is validated + audited, never silently dropped). Still deferred:
-**`bulk: "array"`** is a **validation error** — only `bulk: "per-row"` is allowed until the wire list
-carrier lands (ADR-0019's 2026-07-17 amendment).
+**`bulk: "array"`** is a **validation error** — only `bulk: "per-row"` is allowed. The wire list carrier
+(`FieldValue.list_value`, 1.11) and the `list` command param now exist (#67 slices 1–2); binding a
+selection into that array param is the remaining slice-3 work, so `array` stays rejected until then
+(ADR-0019's 2026-07-17 amendment).
 
 **Guards and binds are parse-checked at publish** (ADR-0019 B5b-2): `enabledWhen`/`visibleWhen` at every
 scope, plus every `bind` source, must parse as an action expression or the document is rejected — so

@@ -23,6 +23,10 @@ public record ParamValidator(String id, FieldType type, boolean required, Set<St
         Objects.requireNonNull(id, "id");
         if (item == null) {
             Objects.requireNonNull(type, "type"); // a scalar requires its carrier type; a list uses `item`
+        } else if (type != null) {
+            // Mutually exclusive shapes: a list is driven by `item` and `validate` ignores scalar fields —
+            // reject a mixed instance so a caller can't build one whose scalar facets are silently dead.
+            throw new IllegalArgumentException("a list param must not also declare a scalar type");
         }
         if (id.isBlank()) {
             throw new IllegalArgumentException("param id must not be blank");

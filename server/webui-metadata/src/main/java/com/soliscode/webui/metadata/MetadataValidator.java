@@ -938,9 +938,10 @@ public final class MetadataValidator {
 
         /**
          * Validate a command target's `bulk` mode (ADR-0019 B4a). Only {@code per-row} (fan out one
-         * {@code COMMAND} per selected row) is supported today; {@code array} (a single call carrying an
-         * array param) needs a wire list carrier that does not exist yet, and anything else is unknown —
-         * both fail closed on the client (the interpreter drops the action), so reject them at publish.
+         * {@code COMMAND} per selected row) is supported today; {@code array} (a single call carrying a
+         * {@code list} param) awaits slice-3 selection→array binding — the wire carrier + list param now
+         * exist (#67 slices 1–2) but the binding does not — and anything else is unknown, so both still
+         * fail closed on the client (the interpreter drops the action); reject them at publish.
          */
         private void validateBulkMode(final JsonNode target, final String base) {
             if (!target.has("bulk")) {

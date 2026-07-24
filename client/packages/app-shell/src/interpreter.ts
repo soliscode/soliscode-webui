@@ -153,8 +153,9 @@ export interface PanelModel {
  * Where an {@link ActionModel} points (ADR-0019). `openPanel`/`builtin` navigate/run a framework function;
  * a `command` target opens the command's form prefilled from `bind` (B5a, `mode: "form"` only — `submit`
  * is deferred and dropped). `bulk: "per-row"` fans the command out over the selection (one call per row,
- * B4a-2); absent = single-target. `array` bulk needs a wire list carrier that does not exist yet, so — like
- * an unknown `mode` — it fails closed. An `intent` target dispatches through the in-app intent resolver
+ * B4a-2); absent = single-target. `array` bulk (bind a selection into one `list` param) is slice-3 work —
+ * the wire carrier + `list` param now exist (#67 slices 1–2) but the binding does not, so — like an unknown
+ * `mode` — it still fails closed. An `intent` target dispatches through the in-app intent resolver
  * (ADR-0016 Phase 2, #69): the FDC3 `raiseIntent` operation over the panels that declare they handle it.
  */
 export type ActionTarget =
@@ -997,6 +998,9 @@ function interpretParam(p: Json): FieldDeclaration {
   return {
     id: str(p['id']),
     type: str(p['type']) as ParamType,
+    // The element scalar type for a `list` param (#67); absent for a scalar. Preserved verbatim so the
+    // field contract compiles the per-element rules (a `list` with no `items` validates as unsupported).
+    items: (str(p['items']) || undefined) as ParamType | undefined,
     required: p['required'] === true,
     values: arr(p['values']).filter((x): x is string => typeof x === 'string'),
     minimum: bound(p['minimum']),

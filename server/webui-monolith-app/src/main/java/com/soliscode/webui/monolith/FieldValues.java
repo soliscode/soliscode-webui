@@ -52,15 +52,14 @@ final class FieldValues {
             case TIMESTAMP_MICROS -> value.getTimestampMicros();
             case ENUM_VALUE -> value.getEnumValue();
             case BYTES_VALUE -> value.getBytesValue().toByteArray();
-            // A list command param/result (1.11, #67): a List of the decoded element values (a null element
-            // — an unset FieldValue — is skipped, mirroring the top-level map decode).
+            // A list command param/result (1.11, #67): a List of the decoded element values. An unset
+            // FieldValue decodes to a null at that position (never compacted away), so the command
+            // validator rejects a hole ("item N is required") — parity with the client field contract,
+            // which forbids holes. Compacting would silently change the routed/audited value.
             case LIST_VALUE -> {
                 final List<Object> list = new ArrayList<>();
                 for (final FieldValue element : value.getListValue().getValuesList()) {
-                    final Object decoded = fromFieldValue(element);
-                    if (decoded != null) {
-                        list.add(decoded);
-                    }
+                    list.add(fromFieldValue(element));
                 }
                 yield list;
             }

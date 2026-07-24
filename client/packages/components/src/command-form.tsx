@@ -103,6 +103,10 @@ function ListField({
     ...declaration,
     type: declaration.items ?? 'string',
     items: undefined,
+    // Every element must be PRESENT (a list has no holes) — the list itself carries `required`. This
+    // mirrors the shared field contract (compileField retypes list elements to required), so AntD's
+    // per-element rule rejects an empty element rather than letting `toWire` silently drop it.
+    required: true,
   };
   const itemContract = compileField(itemDeclaration); // cheap; ListField renders only for a list param
   return (

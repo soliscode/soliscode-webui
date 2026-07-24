@@ -156,6 +156,18 @@ class CommandCatalogTest {
         assertEquals("item 2 must be >= 1", qtys.validate(java.util.List.of(5L, 0L)).orElseThrow());
         assertEquals("must be a list", qtys.validate(5L).orElseThrow());
         assertEquals("is required", qtys.validate(java.util.List.of()).orElseThrow()); // required ⇒ ≥1
+        // A hole (a null element, e.g. an unset wire FieldValue) is rejected, not silently dropped —
+        // parity with the client contract (FieldValues preserves the null at its position).
+        assertEquals("item 2 is required", qtys.validate(java.util.Arrays.asList(5L, null)).orElseThrow());
+    }
+
+    @Test
+    void rejectsAMixedScalarAndListValidator() {
+        // The record shapes are mutually exclusive: a validator carrying an `item` (list) must not also
+        // declare a scalar `type`, or its scalar facets would be silently dead (validate() treats it a list).
+        final ParamValidator element = ParamValidator.scalar("e", FieldType.STRING, true, Set.of(), null, null);
+        assertThrows(IllegalArgumentException.class,
+                () -> new ParamValidator("x", FieldType.STRING, false, Set.of(), null, null, element));
     }
 
     private static AppDefinition appWith(final String commands) {
