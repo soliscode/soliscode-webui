@@ -948,8 +948,8 @@ public final class MetadataValidator {
                 return;
             }
             if (!"per-row".equals(target.path("bulk").asText(""))) {
-                err(base + "/bulk", "bulk mode must be 'per-row' ('array' awaits the deferred list-param "
-                        + "protocol carrier): " + target.path("bulk").asText(""));
+                err(base + "/bulk", "bulk mode must be 'per-row' ('array' awaits slice-3 selection-to-array "
+                        + "binding): " + target.path("bulk").asText(""));
             }
         }
 
