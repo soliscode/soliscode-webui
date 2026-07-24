@@ -159,19 +159,29 @@ final class ResumableSession {
     }
 
     /**
-     * Reconnect (RESUME) reauthorize: swap roles and FENCE (drop the server stream of) every now-forbidden
-     * subscription while the session is STILL DETACHED, THEN bind the new socket, THEN emit the terminal
-     * rejects (#100). Fencing before the rebind is what closes the leak window — otherwise a conflation
-     * flush could write a forbidden sub's DELTA to the just-bound socket before the drop installs its fence.
-     * A detached send would only buffer-and-lose the reject, so the rejects wait until after the rebind.
-     * Returns false if the session was torn down concurrently (the caller starts a fresh session).
+     * Reconnect (RESUME) reauthorize (#100), all under {@code lifecycleLock} so it is atomic with
+     * teardown/detach: DETACH any still-bound old socket FIRST (a resume can race a stale close, so the old
+     * socket may still be attached), swap roles, FENCE (drop the server stream of) every now-forbidden
+     * subscription, THEN bind the new socket. Nulling the socket before the fence makes {@code writeBytes}
+     * buffer, so a conflation flush cannot stream a now-forbidden DELTA to the old OR new socket while the
+     * fence is being installed (an already in-flight write is the only residual, as on the refresh path).
+     * The terminal rejects are emitted AFTER the lock, since a detached send would only buffer-and-lose
+     * them. Returns false if the session was torn down concurrently (the caller starts a fresh session).
      */
     boolean rebindAndReauthorize(final Session newSocket, final Set<String> newRoles) {
-        final boolean changed = !newRoles.equals(this.roles);
-        this.roles = newRoles;
-        final List<DroppedSub> dropped = changed ? dropForbiddenSubscriptions() : List.of();
-        if (!rebind(newSocket)) {
-            return false; // torn down concurrently: the fenced subs go with the discarded session
+        final List<DroppedSub> dropped;
+        synchronized (lifecycleLock) {
+            if (closed) {
+                return false; // torn down concurrently: the caller starts a fresh session
+            }
+            this.socket = null; // detach the old socket first → writeBytes buffers while we fence
+            this.bound = false;
+            final boolean changed = !newRoles.equals(this.roles);
+            this.roles = newRoles;
+            dropped = changed ? dropForbiddenSubscriptions() : List.of();
+            this.socket = newSocket; // bind the new socket now that the forbidden streams are deregistered
+            this.bound = true;
+            bindGen.incrementAndGet();
         }
         rejectDropped(dropped);
         return true;
@@ -286,23 +296,6 @@ final class ResumableSession {
             this.socket = newSocket;
             this.bound = true;
             bindGen.incrementAndGet();
-        }
-    }
-
-    /**
-     * Rebinds for a reconnect; returns false if the session has already been torn down (the caller
-     * then starts a fresh session). Serialized with teardown so a resume and a retention expiry
-     * can't both win.
-     */
-    boolean rebind(final Session newSocket) {
-        synchronized (lifecycleLock) {
-            if (closed) {
-                return false;
-            }
-            this.socket = newSocket;
-            this.bound = true;
-            bindGen.incrementAndGet();
-            return true;
         }
     }
 
