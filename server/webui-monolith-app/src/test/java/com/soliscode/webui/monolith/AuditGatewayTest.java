@@ -90,6 +90,23 @@ class AuditGatewayTest {
     }
 
     @Test
+    void aSubscriptionRevocationWithManyLongRolesStaysWithinTheAuditColumn() {
+        // #101: a token with many/long roles must not overflow detail_json (VARCHAR(8192)) and lose the
+        // durable event. A successful SYNC write (COUNT=1 via jdbc) proves the bounded detail fit — an
+        // overflow would throw on writeSync and degrade to the async path instead.
+        final java.util.Set<String> roles = new java.util.HashSet<>();
+        for (int i = 0; i < 500; i++) {
+            roles.add(("role-" + i + "-").repeat(20));
+        }
+        gateway.recordSubscriptionRevoked("s-x", "u-x", "app", 3, "prices", roles);
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'subscription.revoked'", Integer.class));
+        final String detail = jdbc.queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = 'subscription.revoked'", String.class);
+        assertTrue(detail.length() <= 8192, "detail stays within the column width; was " + detail.length());
+    }
+
+    @Test
     void commandSubmissionDegradesToAsyncWhenSyncFails() {
         // Sync write throws, async accepts → DEGRADED (event still audited, alarm raised).
         final AuditSink syncFails = new AuditSink() {

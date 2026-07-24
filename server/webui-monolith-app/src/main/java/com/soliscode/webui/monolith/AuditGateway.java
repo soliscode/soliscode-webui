@@ -66,6 +66,11 @@ public final class AuditGateway implements CommandAudit {
     // audit row must never be lost to a column-width violation, so bound it here regardless. Defence in
     // depth: this is the last point before the value reaches SQL.
     private static final int MAX_APP_ID = 128;
+    // Bound the roles written into a `subscription.revoked` detail so a token with many/long roles can't
+    // push detail_json past its column width and fail the durable write (#101). Per-role length + a count
+    // cap keep the serialized array well under MAX_DETAIL; a realistic RBAC session has a handful of roles.
+    private static final int MAX_ROLE = 64;
+    private static final int MAX_AUDIT_ROLES = 32;
 
     /**
      * The fixed catalog of framework action ids a CLIENT may record through {@code ACTION_LOG} (doc 10).
@@ -185,9 +190,9 @@ public final class AuditGateway implements CommandAudit {
         node.put("subId", subId);
         node.put("tableRef", truncate(tableRef, MAX_APP_ID));
         final ArrayNode roleArray = node.putArray("roles");
-        for (final String role : roles) {
-            roleArray.add(truncate(role, MAX_APP_ID));
-        }
+        // Sorted + count-capped + per-role truncated so the array is deterministic and bounded well under
+        // the detail column width regardless of how many/long roles the token carries (#101).
+        roles.stream().sorted().limit(MAX_AUDIT_ROLES).forEach(role -> roleArray.add(truncate(role, MAX_ROLE)));
         recordSessionEvent(sessionId, userId, appId, "subscription.revoked", node.toString());
     }
 
