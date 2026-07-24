@@ -76,6 +76,20 @@ class AuditGatewayTest {
     }
 
     @Test
+    void aForcedSubscriptionDropIsDurablyAuditedAsSubscriptionRevoked() {
+        // #101: a role downgrade that revokes an active subscription writes a durable authorization-denial
+        // event (doc 09) carrying the sub, the table, and the post-change roles — not only an app log.
+        gateway.recordSubscriptionRevoked("s-9", "u-9", "app", 7, "prices", java.util.Set.of("viewer"));
+        assertEquals(1, jdbc.queryForObject(
+                "SELECT COUNT(*) FROM audit_event WHERE action = 'subscription.revoked'", Integer.class));
+        final String detail = jdbc.queryForObject(
+                "SELECT detail_json FROM audit_event WHERE action = 'subscription.revoked'", String.class);
+        assertTrue(detail.contains("\"subId\":7"), "detail carries the sub id");
+        assertTrue(detail.contains("prices"), "detail carries the revoked table");
+        assertTrue(detail.contains("viewer"), "detail carries the post-change roles");
+    }
+
+    @Test
     void commandSubmissionDegradesToAsyncWhenSyncFails() {
         // Sync write throws, async accepts → DEGRADED (event still audited, alarm raised).
         final AuditSink syncFails = new AuditSink() {

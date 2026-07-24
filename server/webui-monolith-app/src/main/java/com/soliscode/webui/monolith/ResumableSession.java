@@ -214,13 +214,22 @@ final class ResumableSession {
      * DELTA can follow the reject on that sub; the client treats a structural reject as a stream teardown.
      */
     private void rejectDropped(final List<DroppedSub> dropped) {
+        if (dropped.isEmpty()) {
+            return;
+        }
+        final AuditGateway audit = AuditGateway.instance();
+        final MetadataService md = MetadataService.instance();
+        final String appId = md == null ? "" : md.activeAppId();
         for (final DroppedSub d : dropped) {
             send(d.subId(), MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
                     .setMessage("no longer entitled to " + d.tableRef())
                     .build());
-            // Authorization denial audit (doc 09): no subscription audit sink exists yet, so log it with
-            // structured fields for now (a server-originated subscription authz event is a follow-up).
+            // Durable authorization-denial audit (doc 09, #101) — a server-originated subscription.revoked
+            // event — plus the app log for local visibility. The audit gateway is null before startup only.
+            if (audit != null) {
+                audit.recordSubscriptionRevoked(sessionId, subject, appId, d.subId(), d.tableRef(), roles);
+            }
             log.info("SWP forced subscription drop on role change: session={} subject={} subId={} table={} "
                     + "roles={}", sessionId, subject, d.subId(), d.tableRef(), roles);
         }

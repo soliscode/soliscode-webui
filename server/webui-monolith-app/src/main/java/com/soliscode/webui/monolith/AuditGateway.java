@@ -14,6 +14,7 @@ import org.slf4j.LoggerFactory;
 import org.springframework.stereotype.Component;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.soliscode.webui.command.CommandAudit;
 import com.soliscode.webui.observability.Metrics;
@@ -170,6 +171,24 @@ public final class AuditGateway implements CommandAudit {
         final ObjectNode node = mapper.createObjectNode();
         node.put("reason", truncate(reason, MAX_ACTION));
         recordSessionEvent(sessionId, userId, appId, "session.end", node.toString());
+    }
+
+    /**
+     * Audit a forced subscription drop on a role change (#101, #100): the session's new roles no longer
+     * entitle {@code tableRef}, so the server revoked the live stream. A durable authorization-denial
+     * record (doc 09) — the forced drop is otherwise only app-logged. The roles are the post-change set,
+     * from the validated token (bounded); each is truncated defensively, like {@code appId}.
+     */
+    public void recordSubscriptionRevoked(final String sessionId, final String userId, final String appId,
+            final int subId, final String tableRef, final Set<String> roles) {
+        final ObjectNode node = mapper.createObjectNode();
+        node.put("subId", subId);
+        node.put("tableRef", truncate(tableRef, MAX_APP_ID));
+        final ArrayNode roleArray = node.putArray("roles");
+        for (final String role : roles) {
+            roleArray.add(truncate(role, MAX_APP_ID));
+        }
+        recordSessionEvent(sessionId, userId, appId, "subscription.revoked", node.toString());
     }
 
     private void recordSessionEvent(final String sessionId, final String userId, final String appId,

@@ -46,7 +46,8 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
   the role set, the server re-runs the `SUBSCRIBE` check against every ACTIVE subscription and drops any
   the new roles no longer entitle, emitting a terminal `SUBSCRIBE_REJECT{UNAUTHORIZED}` on that stream
   (the client tears the view down; no reload badge). The data stream is deregistered BEFORE the reject so
-  no delta follows it. `COMMAND` needs no sweep — it re-checks per invocation against the fresh role set.
+  no delta follows it, and each forced drop writes a durable `subscription.revoked` authorization-denial
+  audit event (#101, doc 10). `COMMAND` needs no sweep — it re-checks per invocation against the fresh roles.
 - **Phase 3 hook — row/field entitlements**: the View Engine's membership stage accepts an
   optional per-session `EntitlementFilter` (SPI). MVP installs a pass-through; the interface
   exists from day one so per-row filtering can be added without re-architecture.
