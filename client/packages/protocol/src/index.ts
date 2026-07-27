@@ -30,6 +30,7 @@ export * from './gen/soliscode/swp/v1/frame_pb.js';
 export * from './gen/soliscode/swp/v1/types_pb.js';
 export * from './gen/soliscode/swp/v1/session_pb.js';
 export * from './gen/soliscode/swp/v1/subscription_pb.js';
+export * from './gen/soliscode/swp/v1/query_pb.js';
 export * from './gen/soliscode/swp/v1/command_pb.js';
 export * from './gen/soliscode/swp/v1/metadata_pb.js';
 export * from './gen/soliscode/swp/v1/notification_pb.js';
