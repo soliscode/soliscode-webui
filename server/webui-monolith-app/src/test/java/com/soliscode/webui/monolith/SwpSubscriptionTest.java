@@ -28,6 +28,8 @@ import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.Hello;
 import com.soliscode.webui.protocol.v1.Hierarchy;
+import com.soliscode.webui.protocol.v1.Locate;
+import com.soliscode.webui.protocol.v1.Located;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.ProtocolVersion;
 import com.soliscode.webui.protocol.v1.Row;
@@ -132,6 +134,99 @@ class SwpSubscriptionTest {
             assertNotNull(await(client, MsgType.MSG_TYPE_DELTA, SUB_ID, 5_000), "no streaming DELTA");
 
             send(session, new SwpFrame(3, MsgType.MSG_TYPE_UNSUBSCRIBE, SUB_ID, 0,
+                    Unsubscribe.getDefaultInstance()));
+        } finally {
+            session.close();
+        }
+    }
+
+    @Test
+    void locateAnswersAPrefixQueryOffTheLoadedViewport() throws Exception {
+        // #53 full-table type-ahead: a LOCATE prefix query returns the first matching row's index in the
+        // server-sorted order even when it lies OFF the loaded viewport (0-9). Symbols are SIM00000..
+        // SIM09999 sorted ASC, so "SIM0001" first matches SIM00010 at index 10.
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, Hello.newBuilder().setToken("dev")
+                    .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
+            final SwpFrame welcome = await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000);
+            assertNotNull(welcome, "no WELCOME");
+            // The server advertises the LOCATE capability so a client can enable off-window type-ahead.
+            assertTrue(((com.soliscode.webui.protocol.v1.Welcome) welcome.payload()).getCapabilitiesList()
+                    .contains("locate"), "WELCOME advertises the locate capability");
+
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, SUB_ID, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TABLE_REF)
+                    .addSort(SortKey.newBuilder().setColumn("symbol").setDir(SortDir.SORT_DIR_ASC))
+                    .setViewport(Viewport.newBuilder().setFirst(0).setLast(9))
+                    .setCadenceMs(100)
+                    .build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, SUB_ID, 5_000), "no SUBSCRIBED");
+
+            send(session, new SwpFrame(3, MsgType.MSG_TYPE_LOCATE, SUB_ID, 55L, Locate.newBuilder()
+                    .setPrefix(Locate.Prefix.newBuilder()
+                            .setColumn("symbol").setPrefix("SIM0001").setFromIndex(0).setForward(true))
+                    .build()));
+
+            final SwpFrame reply = await(client, MsgType.MSG_TYPE_LOCATED, SUB_ID, 5_000);
+            assertNotNull(reply, "no LOCATED");
+            assertEquals(55L, reply.correlation(), "LOCATED echoes the request correlation");
+            final Located located = (Located) reply.payload();
+            assertTrue(located.getFound(), "SIM0001 matches");
+            assertEquals(10, located.getIndex(), "first SIM0001* row is at index 10 (off the 0-9 viewport)");
+            assertEquals("SIM00010", located.getKey(), "the located row's key");
+
+            // An over-long prefix (> MAX_LOCATE_PREFIX = 256) fails closed — no giant-prefix LOCATE spam.
+            send(session, new SwpFrame(4, MsgType.MSG_TYPE_LOCATE, SUB_ID, 56L, Locate.newBuilder()
+                    .setPrefix(Locate.Prefix.newBuilder()
+                            .setColumn("symbol").setPrefix("S".repeat(257)).setFromIndex(0).setForward(true))
+                    .build()));
+            final SwpFrame capped = await(client, MsgType.MSG_TYPE_LOCATED, SUB_ID, 5_000);
+            assertNotNull(capped, "no LOCATED for the over-long prefix");
+            assertFalse(((Located) capped.payload()).getFound(), "an over-long prefix is rejected");
+
+            send(session, new SwpFrame(5, MsgType.MSG_TYPE_UNSUBSCRIBE, SUB_ID, 0,
+                    Unsubscribe.getDefaultInstance()));
+        } finally {
+            session.close();
+        }
+    }
+
+    @Test
+    void locateFailsClosedOnANonStringSortColumn() throws Exception {
+        // #53: LOCATE is answerable only for a column DECLARED string. A non-string primary sort column
+        // (here the DECIMAL `price`; the same gate covers ENUM, which carries as a Java String but is not a
+        // type-ahead column) yields found=false so the client keeps its loaded-window scan.
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, Hello.newBuilder().setToken("dev")
+                    .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000), "no WELCOME");
+
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, SUB_ID, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TABLE_REF)
+                    .addSort(SortKey.newBuilder().setColumn("price").setDir(SortDir.SORT_DIR_ASC))
+                    .setViewport(Viewport.newBuilder().setFirst(0).setLast(9))
+                    .setCadenceMs(100)
+                    .build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, SUB_ID, 5_000), "no SUBSCRIBED");
+
+            send(session, new SwpFrame(3, MsgType.MSG_TYPE_LOCATE, SUB_ID, 77L, Locate.newBuilder()
+                    .setPrefix(Locate.Prefix.newBuilder()
+                            .setColumn("price").setPrefix("1").setFromIndex(0).setForward(true))
+                    .build()));
+
+            final SwpFrame reply = await(client, MsgType.MSG_TYPE_LOCATED, SUB_ID, 5_000);
+            assertNotNull(reply, "no LOCATED");
+            assertEquals(77L, reply.correlation(), "LOCATED echoes the request correlation");
+            final Located located = (Located) reply.payload();
+            assertFalse(located.getFound(), "a non-string declared sort column is not locatable");
+            assertEquals(0, located.getIndex(), "not-found zeroes the index");
+            assertEquals("", located.getKey(), "not-found zeroes the key");
+
+            send(session, new SwpFrame(4, MsgType.MSG_TYPE_UNSUBSCRIBE, SUB_ID, 0,
                     Unsubscribe.getDefaultInstance()));
         } finally {
             session.close();

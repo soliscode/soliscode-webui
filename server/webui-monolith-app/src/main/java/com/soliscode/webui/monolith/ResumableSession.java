@@ -32,6 +32,8 @@ import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.ColumnType;
 import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.FieldValue;
+import com.soliscode.webui.protocol.v1.Locate;
+import com.soliscode.webui.protocol.v1.Located;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.ResumeVerdict;
 import com.soliscode.webui.protocol.v1.Resumed;
@@ -47,6 +49,7 @@ import com.soliscode.webui.protocol.v1.Subscribed;
 import com.soliscode.webui.protocol.v1.ViewportUpdate;
 import com.soliscode.webui.protocol.v1.Welcome;
 import com.soliscode.webui.view.FilterCompileException;
+import com.soliscode.webui.view.LocateResult;
 import com.soliscode.webui.view.RowFilter;
 import com.soliscode.webui.view.RowFilters;
 import com.soliscode.webui.view.SortKey;
@@ -72,6 +75,11 @@ final class ResumableSession {
     private static final int HEARTBEAT_MS = 5000;
     private static final int DEFAULT_CADENCE_MS = 100;
     private static final int DEFAULT_LIMIT = 100;
+    // Welcome capability advertising the LOCATE row-locator query (full-table type-ahead, #53).
+    private static final String CAPABILITY_LOCATE = "locate";
+    // A type-ahead prefix beyond this cannot be a real prefix; a longer one fails closed (matches
+    // RowFilters.MAX_VALUE_LENGTH intent) so a client cannot spam giant-prefix LOCATE frames.
+    private static final int MAX_LOCATE_PREFIX = 256;
 
     private final String sessionId;
     private final String resumeToken;
@@ -364,6 +372,9 @@ final class ResumableSession {
                 .setResumeToken(resumeToken)
                 .setHeartbeatMs(HEARTBEAT_MS)
                 .setServerTs(System.currentTimeMillis())
+                // Advertise the LOCATE row-locator capability so a 1.12 client enables off-window type-ahead
+                // (#53); an older client ignores the field, a 1.11 server never sends it (fail closed).
+                .addCapabilities(CAPABILITY_LOCATE)
                 .build());
     }
 
@@ -524,6 +535,38 @@ final class ResumableSession {
         if (view != null) {
             view.setViewport(mapViewport(update.getViewport(), limits.maxViewportRows()));
         }
+    }
+
+    /**
+     * Answer a LOCATE query on a subscription with a correlated LOCATED reply (#53). A prefix query drives
+     * full-table type-ahead; a missing view or an unanswerable/no-match query (or the slice-2 key query)
+     * yields {@code found = false}, so the client keeps its loaded-window behaviour.
+     */
+    void onLocate(final int subId, final long correlation, final Locate request) {
+        final SubscriptionView view = views.get(subId);
+        final LocateResult result = view != null && request.hasPrefix()
+                ? locatePrefix(subId, view, request.getPrefix())
+                : LocateResult.notFound();
+        send(subId, MsgType.MSG_TYPE_LOCATED, correlation, Located.newBuilder()
+                .setFound(result.found())
+                .setIndex(result.found() ? result.index() : 0)
+                .setKey(result.found() ? result.key() : "")
+                .build());
+    }
+
+    /**
+     * Resolves a prefix LOCATE, failing closed unless the column is <em>declared</em> STRING and the prefix
+     * is within {@link #MAX_LOCATE_PREFIX}. The declared-type gate is authoritative: ENUM (and other) columns
+     * carry as a Java String but are not string type-ahead columns, so the view engine's carrier probe alone
+     * would wrongly answer them — the schema type recorded at subscribe time is the source of truth.
+     */
+    private LocateResult locatePrefix(final int subId, final SubscriptionView view, final Locate.Prefix prefix) {
+        final String column = prefix.getColumn();
+        if (prefix.getPrefix().length() > MAX_LOCATE_PREFIX
+                || subFieldTypes.getOrDefault(subId, Map.of()).get(column) != FieldType.STRING) {
+            return LocateResult.notFound();
+        }
+        return view.locatePrefix(column, prefix.getPrefix(), prefix.getFromIndex(), prefix.getForward());
     }
 
     private void rejectLimit(final int subId, final String message) {

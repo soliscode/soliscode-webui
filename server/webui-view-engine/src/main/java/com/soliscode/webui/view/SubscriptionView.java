@@ -50,6 +50,18 @@ public abstract class SubscriptionView implements AutoCloseable {
     }
 
     /**
+     * Locate the first row whose {@code column} value case-sensitively starts with {@code prefix}, in this
+     * view's current sorted order, for full-table type-ahead (#53). Answerable only when {@code column} is
+     * the primary sort column AND that column is string-typed (the order tree indexes raw values); the cycle
+     * starts at {@code fromIndex} and wraps, {@code forward} down the sorted order (else the reverse cycle).
+     * The default is unanswerable (a tree view has no order tree) — the client keeps its loaded-window scan.
+     */
+    public LocateResult locatePrefix(final String column, final String prefix, final int fromIndex,
+            final boolean forward) {
+        return LocateResult.notFound();
+    }
+
+    /**
      * Applies a full-state SUBSCRIBE_UPDATE (doc 08 T19) — sort, the membership filter, and the expand
      * set together — as one atomic change emitting a single window diff. The default applies them
      * sequentially; the concrete views override it to do their relevant pair under one monitor with a
