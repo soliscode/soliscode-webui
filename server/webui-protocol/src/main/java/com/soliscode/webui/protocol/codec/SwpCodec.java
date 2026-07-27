@@ -22,6 +22,8 @@ import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.Error;
 import com.soliscode.webui.protocol.v1.Frame;
 import com.soliscode.webui.protocol.v1.Hello;
+import com.soliscode.webui.protocol.v1.Locate;
+import com.soliscode.webui.protocol.v1.Located;
 import com.soliscode.webui.protocol.v1.Metadata;
 import com.soliscode.webui.protocol.v1.MetadataGet;
 import com.soliscode.webui.protocol.v1.MetadataUpdate;
@@ -79,6 +81,8 @@ public final class SwpCodec {
         PROTOTYPES.put(MsgType.MSG_TYPE_DELTA, Delta.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_TABLE_STATUS, TableStatus.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_UNSUBSCRIBE, Unsubscribe.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_LOCATE, Locate.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_LOCATED, Located.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_COMMAND, Command.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_COMMAND_ACK, CommandAck.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_COMMAND_RESULT, CommandResult.getDefaultInstance());

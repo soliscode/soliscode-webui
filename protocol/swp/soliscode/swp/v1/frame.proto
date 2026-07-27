@@ -33,6 +33,10 @@ enum MsgType {
   MSG_TYPE_DELTA = 26;
   MSG_TYPE_TABLE_STATUS = 27;
   MSG_TYPE_UNSUBSCRIBE = 28;
+  // Queries (40-49), doc 08 §Queries. Correlated request/response addressed to a live sub_id: LOCATE
+  // asks "where is X in this view's sorted order" (full-table type-ahead, #53), LOCATED echoes the answer.
+  MSG_TYPE_LOCATE = 40;
+  MSG_TYPE_LOCATED = 41;
   // Commands (50-59), doc 08 §Commands; command-router.md (M5.18). ACK → RESULT|REJECT|TIMEOUT.
   MSG_TYPE_COMMAND = 50;
   MSG_TYPE_COMMAND_ACK = 51;

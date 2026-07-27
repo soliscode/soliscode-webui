@@ -93,6 +93,17 @@ panel, though the two coincide for a simple single-table view.
 `QUERY {sub_id, query_ref|table_ref, params, page_size}` → `QUERY_RESULT {chunk_seq, rows, done,
 total?}` (chunked) | `QUERY_ERROR` ; `QUERY_CANCEL` from client. Bounded page size; no conflation.
 
+**`LOCATE` → `LOCATED`** (1.12, #53) — a correlated, single-reply query addressed to a LIVE subscription's
+`sub_id` (not a named query): "where is X in THIS view's current sorted order?". `LOCATE` carries a oneof —
+`prefix {column, prefix, from_index, forward}` (full-table type-ahead: the first row whose primary sort
+column starts with the prefix, cycling from `from_index`) or `key {key}` (a row key's index, the range-
+selection anchor). `LOCATED {found, index, key}` echoes the frame `correlation` with the row's position in
+the sorted order, or `found=false` when unanswerable (non-string / non-sort column, tree view) or no match
+— the client then keeps its loaded-window behavior. The server answers from the view's order index
+(`OrderStatisticTree`, O(log n)); match semantics are **case-sensitive on the raw field value** (what the
+index sorts by), so the client matches the same way. Gated by `Welcome.capabilities` containing `"locate"`
+so a `1.12` client never sends `LOCATE` to a `1.11` server.
+
 ### Commands
 
 `COMMAND {sub_id, command_ref, correlation, params, group_id?}` →
