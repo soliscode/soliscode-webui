@@ -177,7 +177,16 @@ class SwpSubscriptionTest {
             assertEquals(10, located.getIndex(), "first SIM0001* row is at index 10 (off the 0-9 viewport)");
             assertEquals("SIM00010", located.getKey(), "the located row's key");
 
-            send(session, new SwpFrame(4, MsgType.MSG_TYPE_UNSUBSCRIBE, SUB_ID, 0,
+            // An over-long prefix (> MAX_LOCATE_PREFIX = 256) fails closed — no giant-prefix LOCATE spam.
+            send(session, new SwpFrame(4, MsgType.MSG_TYPE_LOCATE, SUB_ID, 56L, Locate.newBuilder()
+                    .setPrefix(Locate.Prefix.newBuilder()
+                            .setColumn("symbol").setPrefix("S".repeat(257)).setFromIndex(0).setForward(true))
+                    .build()));
+            final SwpFrame capped = await(client, MsgType.MSG_TYPE_LOCATED, SUB_ID, 5_000);
+            assertNotNull(capped, "no LOCATED for the over-long prefix");
+            assertFalse(((Located) capped.payload()).getFound(), "an over-long prefix is rejected");
+
+            send(session, new SwpFrame(5, MsgType.MSG_TYPE_UNSUBSCRIBE, SUB_ID, 0,
                     Unsubscribe.getDefaultInstance()));
         } finally {
             session.close();
