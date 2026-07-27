@@ -29,12 +29,20 @@ public final class VirtualTableRegistry {
 
     /** The production linger window (doc 06 / subscription-manager.md default). */
     private static final long DEFAULT_LINGER_MS = 30_000;
+    /** One daemon scheduler shared by every default registry — never keeps the JVM alive, never leaks. */
+    private static final ScheduledExecutorService DEFAULT_EXECUTOR =
+            Executors.newSingleThreadScheduledExecutor(runnable -> {
+                final Thread thread = new Thread(runnable, "vtable-linger");
+                thread.setDaemon(true);
+                return thread;
+            });
 
     private static final class Holder {
         private final String id;
         private final VirtualTable table;
         private int refs;
         private LingerScheduler.Handle lingering; // non-null while idle in the linger window
+        private long lingerGeneration; // bumped per scheduled teardown, so a stale one can't expire a newer
 
         private Holder(final String tableId, final VirtualTable virtualTable) {
             this.id = tableId;
@@ -82,28 +90,27 @@ public final class VirtualTableRegistry {
         // Only the currently-live holder for its id counts (it may have been torn down/rebuilt). On the last
         // reference, linger: schedule teardown rather than closing now, so a prompt re-acquire reuses it.
         if (live.get(holder.id) == holder && --holder.refs == 0) {
-            holder.lingering = lingerScheduler.scheduleTeardown(() -> expire(holder));
+            final long generation = ++holder.lingerGeneration;
+            holder.lingering = lingerScheduler.scheduleTeardown(() -> expire(holder, generation));
         }
     }
 
-    private synchronized void expire(final Holder holder) {
-        // Tear down only if still the live holder AND still idle: a re-acquire cancels the teardown, but the
-        // scheduled task may already have been dequeued before the cancel landed — refs is the authority.
-        if (live.get(holder.id) == holder && holder.refs == 0) {
+    private synchronized void expire(final Holder holder, final long generation) {
+        // Tear down only if this is still the live holder, still idle, AND this is still the CURRENT linger
+        // window. The generation guards a stale teardown that had already started running when a re-acquire
+        // cancelled it (cancel can't stop a running task): a later release opens a fresh window (a new
+        // generation), which this stale expiry must not collapse. refs alone isn't enough — a re-acquire +
+        // release leaves refs at 0 again.
+        if (live.get(holder.id) == holder && holder.refs == 0 && holder.lingerGeneration == generation) {
             live.remove(holder.id);
             holder.table.close();
         }
     }
 
     private static LingerScheduler defaultLingerScheduler() {
-        final ScheduledExecutorService executor = Executors.newSingleThreadScheduledExecutor(runnable -> {
-            final Thread thread = new Thread(runnable, "vtable-linger");
-            thread.setDaemon(true); // never keep the JVM alive for a pending linger teardown
-            return thread;
-        });
         return teardown -> {
             final ScheduledFuture<?> future =
-                    executor.schedule(teardown, DEFAULT_LINGER_MS, TimeUnit.MILLISECONDS);
+                    DEFAULT_EXECUTOR.schedule(teardown, DEFAULT_LINGER_MS, TimeUnit.MILLISECONDS);
             return () -> future.cancel(false);
         };
     }
