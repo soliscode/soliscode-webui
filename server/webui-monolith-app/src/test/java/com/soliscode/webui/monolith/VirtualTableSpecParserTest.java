@@ -1,0 +1,161 @@
+package com.soliscode.webui.monolith;
+
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+
+import org.junit.jupiter.api.Test;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.webui.common.field.FieldType;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Parses doc-07 virtual-table JSON into a resolved catalog: gaps, carrier inference, DAG, rejections (#45). */
+class VirtualTableSpecParserTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private static VirtualTableCatalog parse(final String json) {
+        try {
+            final JsonNode root = MAPPER.readTree(json);
+            return VirtualTableSpecParser.parse(root);
+        } catch (final com.fasterxml.jackson.core.JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    @Test
+    void compilesThePositionSummaryFromTheDoc07Shape() {
+        final VirtualTableCatalog catalog = parse("""
+            { "tables": [
+              { "id": "positions", "type": "source", "source": "s", "key": ["account", "symbol"],
+                "columns": [ {"id":"account","type":"string"}, {"id":"symbol","type":"string"},
+                             {"id":"qty","type":"int64"} ] },
+              { "id": "quotes", "type": "source", "source": "s", "key": ["symbol"],
+                "columns": [ {"id":"symbol","type":"string"}, {"id":"last","type":"float64"} ] },
+              { "id": "position-summary", "type": "virtual", "key": ["account", "symbol"],
+                "pipeline": [
+                  { "op": "filter", "input": "positions", "expr": "qty != 0" },
+                  { "op": "join", "right": "quotes", "on": {"symbol":"symbol"}, "select": {"last":"last"} },
+                  { "op": "derive", "columns": [ {"id":"mktValue","type":"decimal","expr":"double(qty) * last"} ] },
+                  { "op": "aggregate", "groupBy": ["account","symbol"],
+                    "aggregates": [ {"id":"qty","fn":"sum","of":"qty"},
+                                    {"id":"mktValue","fn":"sum","of":"mktValue"} ] }
+                ] }
+            ] }""");
+
+        final VirtualTableCatalog.Compiled vt = catalog.virtualTables().get("position-summary");
+        assertEquals("positions", vt.spec().sourceTable());
+        assertEquals(4, vt.spec().pipeline().size());
+        assertEquals(List.of("account", "symbol"), vt.key());
+        assertEquals(Set.of("positions", "quotes"), vt.immediateInputs());
+        assertEquals(Set.of("positions", "quotes"), vt.physicalSourceClosure());
+        // Output = group-by columns + the aggregates, carriers inferred from the input types.
+        assertEquals(Map.of("account", FieldType.STRING, "symbol", FieldType.STRING,
+                "qty", FieldType.INT64, "mktValue", FieldType.DECIMAL), vt.outputSchema());
+    }
+
+    @Test
+    void infersEachAggregateCarrierFromItsInputType() {
+        final VirtualTableCatalog catalog = parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["g"],
+                "columns": [ {"id":"g","type":"string"}, {"id":"i","type":"int64"},
+                             {"id":"f","type":"float64"}, {"id":"d","type":"decimal"} ] },
+              { "id": "agg", "type": "virtual", "key": ["g"],
+                "pipeline": [ { "op": "aggregate", "input": "t", "groupBy": ["g"],
+                  "aggregates": [ {"id":"n","fn":"count"},
+                                  {"id":"si","fn":"sum","of":"i"}, {"id":"sf","fn":"sum","of":"f"},
+                                  {"id":"sd","fn":"sum","of":"d"},
+                                  {"id":"ai","fn":"avg","of":"i"}, {"id":"ad","fn":"avg","of":"d"} ] } ] }
+            ] }""");
+
+        final Map<String, FieldType> out = catalog.virtualTables().get("agg").outputSchema();
+        assertEquals(FieldType.INT64, out.get("n"), "COUNT is int64");
+        assertEquals(FieldType.INT64, out.get("si"), "SUM(int64) stays int64");
+        assertEquals(FieldType.FLOAT64, out.get("sf"), "SUM(float64) stays float64");
+        assertEquals(FieldType.DECIMAL, out.get("sd"), "SUM(decimal) stays decimal");
+        assertEquals(FieldType.FLOAT64, out.get("ai"), "AVG(int64) widens to float64");
+        assertEquals(FieldType.DECIMAL, out.get("ad"), "AVG(decimal) stays decimal");
+    }
+
+    @Test
+    void resolvesAVirtualTableThatReadsAnotherVirtualTable() {
+        final VirtualTableCatalog catalog = parse("""
+            { "tables": [
+              { "id": "src", "type": "source", "source": "s", "key": ["k"],
+                "columns": [ {"id":"k","type":"string"}, {"id":"v","type":"int64"} ] },
+              { "id": "mid", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "filter", "input": "src", "expr": "v > 0" } ] },
+              { "id": "top", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "derive", "input": "mid",
+                  "columns": [ {"id":"vv","type":"int64","expr":"v * 2"} ] } ] }
+            ] }""");
+
+        final VirtualTableCatalog.Compiled top = catalog.virtualTables().get("top");
+        assertEquals("mid", top.spec().sourceTable());
+        assertEquals(Set.of("mid"), top.immediateInputs());
+        // Demand closure reaches the physical source through the intermediate virtual table.
+        assertEquals(Set.of("src"), top.physicalSourceClosure());
+        assertTrue(top.outputSchema().containsKey("vv"), "the derived column is in the output schema");
+    }
+
+    @Test
+    void rejectsAnInputOnANonHeadStage() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["k"],
+                "columns": [ {"id":"k","type":"string"} ] },
+              { "id": "v", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "filter", "input": "t", "expr": "true" },
+                              { "op": "filter", "input": "t", "expr": "true" } ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsAnUnknownSourceTable() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "v", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "filter", "input": "missing", "expr": "true" } ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsANonNumericAggregateInput() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["g"],
+                "columns": [ {"id":"g","type":"string"} ] },
+              { "id": "v", "type": "virtual", "key": ["g"],
+                "pipeline": [ { "op": "aggregate", "input": "t", "groupBy": ["g"],
+                  "aggregates": [ {"id":"x","fn":"sum","of":"g"} ] } ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsAKeyColumnNotInTheOutputSchema() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["k"],
+                "columns": [ {"id":"k","type":"string"}, {"id":"v","type":"int64"} ] },
+              { "id": "v", "type": "virtual", "key": ["nope"],
+                "pipeline": [ { "op": "project", "input": "t", "columns": ["k"] } ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsACycleAmongVirtualTables() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "a", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "filter", "input": "b", "expr": "true" } ] },
+              { "id": "b", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "filter", "input": "a", "expr": "true" } ] }
+            ] }"""));
+    }
+}
