@@ -16,6 +16,8 @@ import {
   FieldValueSchema,
   type Hello,
   ListValueSchema,
+  type Locate,
+  LocatedSchema,
   type MetadataGet,
   MetadataSchema,
   MetadataUpdateSchema,
@@ -569,6 +571,132 @@ describe('worker tree (hierarchy) subscriptions', () => {
     const update = lastFrame(socket().sent).payload as SubscribeUpdate;
     expect(update.hierarchyExpand).toEqual([]);
     expect(update.sort.map((s) => s.column)).toEqual(['id']);
+  });
+});
+
+describe('worker LOCATE (full-table type-ahead, #53)', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function connectDev(capabilities: string[] = ['locate']) {
+    const drivers = bootWorker({});
+    drivers.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-1', capabilities }))
+    );
+    return drivers;
+  }
+
+  it('propagates the WELCOME capabilities to the window connected status', () => {
+    const { posted } = connectDev(['locate']);
+    const connected = posted.find(
+      (m): m is { state: string; capabilities?: string[] } =>
+        typeof m === 'object' && m !== null && (m as { state?: string }).state === 'connected'
+    );
+    expect(connected?.capabilities).toEqual(['locate']);
+  });
+
+  it('sends a LOCATE frame on the sub_id envelope and routes LOCATED back by correlation', () => {
+    const drivers = connectDev();
+    drivers.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } }); // this window owns sub 7
+    drivers.send({
+      type: 'locate',
+      subId: 7,
+      correlation: 42,
+      column: 'symbol',
+      prefix: 'SIM05',
+      fromIndex: 0,
+      forward: true,
+    });
+
+    const frame = lastFrame(socket().sent);
+    expect(frame.type).toBe(MsgType.LOCATE);
+    expect(frame.subId).toBe(7); // rides the subscription's sub_id, not the control lane
+    const locate = frame.payload as Locate;
+    expect(locate.query.case).toBe('prefix');
+    const prefix = locate.query.case === 'prefix' ? locate.query.value : undefined;
+    expect(prefix).toMatchObject({
+      column: 'symbol',
+      prefix: 'SIM05',
+      fromIndex: 0,
+      forward: true,
+    });
+
+    // Reply on the worker-assigned wire correlation; the window sees ITS own correlation (42) back.
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.LOCATED,
+        subId: 7,
+        correlation: frame.correlation,
+        payload: create(LocatedSchema, { found: true, index: 5000, key: 'SIM05000' }),
+      })
+    );
+    const { posted } = drivers;
+    expect(posted).toContainEqual({
+      kind: 'located',
+      correlation: 42,
+      found: true,
+      index: 5000,
+      key: 'SIM05000',
+    });
+  });
+
+  it('rejects a LOCATE for a sub_id this window does not own (no frame, found=false)', () => {
+    const drivers = connectDev();
+    drivers.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } });
+    const before = sentTypes(socket()).length;
+    // sub 8 was never subscribed by this port — a SharedWorker peer must not query another's subscription.
+    drivers.send({
+      type: 'locate',
+      subId: 8,
+      correlation: 3,
+      column: 'symbol',
+      prefix: 'SIM',
+      fromIndex: 0,
+      forward: true,
+    });
+    expect(drivers.posted).toContainEqual({
+      kind: 'located',
+      correlation: 3,
+      found: false,
+      index: 0,
+      key: '',
+    });
+    // No LOCATE frame left the socket for the unowned sub.
+    expect(sentTypes(socket())).toHaveLength(before);
+    expect(sentTypes(socket())).not.toContain(MsgType.LOCATE);
+  });
+
+  it('replies found=false at once for a LOCATE issued while disconnected (never queues)', () => {
+    const drivers = bootWorker({}); // never connected — no ready socket
+    drivers.send({
+      type: 'locate',
+      subId: 7,
+      correlation: 9,
+      column: 'symbol',
+      prefix: 'SIM',
+      fromIndex: 0,
+      forward: true,
+    });
+    expect(drivers.posted).toContainEqual({
+      kind: 'located',
+      correlation: 9,
+      found: false,
+      index: 0,
+      key: '',
+    });
+    // No socket was ever opened, so nothing could have been sent.
+    expect(FakeWebSocket.instances).toHaveLength(0);
   });
 });
 

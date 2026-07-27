@@ -318,6 +318,7 @@ function makeConnection(
         updateSort: vi.fn(),
         updateExpanded: vi.fn(),
         updateFilter: vi.fn(),
+        locate: vi.fn(() => Promise.resolve({ found: false, index: 0, key: '' })),
         unsubscribe: vi.fn(),
       };
     },

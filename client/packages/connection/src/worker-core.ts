@@ -26,6 +26,8 @@ import {
   FieldValueSchema,
   HelloSchema,
   ListValueSchema,
+  LocateSchema,
+  Locate_PrefixSchema,
   MetadataGetSchema,
   MsgType,
   PingSchema,
@@ -51,6 +53,7 @@ import {
   type Delta,
   type Error as SwpError,
   type FieldValue,
+  type Located,
   type Metadata,
   type MetadataUpdate,
   type Notification,
@@ -94,6 +97,8 @@ const RECONNECT_BASE_MS = 250;
 const RECONNECT_MAX_MS = 5_000;
 /** Drop a metadata routing entry if no METADATA arrives in this long (bounds the worker-side map). */
 const METADATA_REPLY_TIMEOUT_MS = 20_000;
+/** Drop a LOCATE routing entry if no LOCATED arrives in this long (bounds the worker-side map). */
+const LOCATE_REPLY_TIMEOUT_MS = 10_000;
 /** Drop a WS routing entry if no WS_RESULT arrives in this long (bounds the worker-side map). */
 const WS_REPLY_TIMEOUT_MS = 20_000;
 /**
@@ -248,6 +253,10 @@ export function runConnectionWorker(
   // id avoids cross-window collisions (two windows could generate the same client correlation).
   const metadataPorts = new Map<number, { port: MessagePort; correlation: number }>();
   let metadataSeq = 0;
+  // LOCATE routing, same worker-assigned-correlation scheme (#53): wire correlation → requesting window +
+  // its own correlation. One LOCATED reply per LOCATE frees the entry; a TTL backstop bounds the map.
+  const locatePorts = new Map<number, { port: MessagePort; correlation: number }>();
+  let locateSeq = 0;
   // WS_* request routing, same scheme as metadata: worker-assigned wire correlation → requesting
   // window + its own correlation. `op`/`resource`/`id` are remembered so a CONFIRMED WS_RESULT for a
   // syncable-kind mutation can be fanned to the other windows (live cross-window sync, #99).
@@ -297,6 +306,7 @@ export function runConnectionWorker(
   let reconnectAttempt = 0;
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let heartbeatMs = DEFAULT_HEARTBEAT_MS; // negotiated in WELCOME; reused on resume
+  let capabilities: string[] = []; // server feature flags from WELCOME (1.12+); reused on resume
   const lastSeqBySub = new Map<number, bigint>(); // subId → highest seq seen (0 = control)
   const subscriptions = new Map<number, SubscribeSpec>(); // remembered for re-subscribe
   const confirmedSubs = new Set<number>(); // subIds that have received SUBSCRIBED (drives reject terminality)
@@ -656,9 +666,10 @@ export function runConnectionWorker(
         sessionId = welcome?.sessionId ?? sessionId;
         resumeToken = welcome?.resumeToken ?? resumeToken;
         heartbeatMs = welcome?.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
+        capabilities = welcome?.capabilities ?? []; // 1.12+ feature flags; a pre-1.12 server sends none
         // A WELCOME after a reconnect means resume was NOT honoured (fresh session) — distinct from a
         // RESUMED. The first-ever WELCOME isn't a resume either.
-        broadcast({ state: 'connected', sessionId, resumed: false });
+        broadcast({ state: 'connected', sessionId, resumed: false, capabilities });
         startHeartbeat();
         reconnectAttempt = 0;
         ready = true;
@@ -680,7 +691,8 @@ export function runConnectionWorker(
         // Reconnect rejoined the session: continuous streams' frames replay right after; gapped
         // ones must re-subscribe (re-snapshot). The session is live again.
         const resumed = frame.payload as Resumed | undefined;
-        broadcast({ state: 'connected', sessionId, resumed: true });
+        // Resume replays the same session — the WELCOME's capabilities still hold (RESUMED carries none).
+        broadcast({ state: 'connected', sessionId, resumed: true, capabilities });
         startHeartbeat();
         reconnectAttempt = 0;
         ready = true;
@@ -762,6 +774,19 @@ export function runConnectionWorker(
           etag: md?.etag ?? '',
           notModified: md?.notModified ?? false,
           definition: md?.definition ?? '',
+        });
+        break;
+      }
+      case MsgType.LOCATED: {
+        const located = frame.payload as Located | undefined;
+        const entry = locatePorts.get(Number(frame.correlation));
+        locatePorts.delete(Number(frame.correlation)); // one reply per LOCATE
+        entry?.port.postMessage({
+          kind: 'located',
+          correlation: entry.correlation, // the requesting window's own correlation
+          found: located?.found ?? false,
+          index: located?.index ?? 0,
+          key: located?.key ?? '',
         });
         break;
       }
@@ -1074,6 +1099,32 @@ export function runConnectionWorker(
         );
         break;
       }
+      case 'locate': {
+        const wire = ++locateSeq;
+        locatePorts.set(wire, { port, correlation: request.correlation });
+        // Bound the worker-side map: drop the route if no LOCATED ever arrives. The reply deletes it first.
+        setTimeout(() => {
+          locatePorts.delete(wire);
+        }, LOCATE_REPLY_TIMEOUT_MS);
+        // LOCATE rides the subscription's own sub_id envelope (unlike metadata's control sub_id 0).
+        sendFrameCorr(
+          MsgType.LOCATE,
+          request.subId,
+          BigInt(wire),
+          create(LocateSchema, {
+            query: {
+              case: 'prefix',
+              value: create(Locate_PrefixSchema, {
+                column: request.column,
+                prefix: request.prefix,
+                fromIndex: request.fromIndex,
+                forward: request.forward,
+              }),
+            },
+          })
+        );
+        break;
+      }
       case 'command': {
         commandSeq += 1n; // bigint end-to-end — no precision loss before the string key
         const wireCorr = commandSeq;
@@ -1269,6 +1320,23 @@ export function runConnectionWorker(
         return;
       case 'commandRelease':
         processRequest(port, request); // idempotent route cleanup, safe in any connection state
+        return;
+      case 'locate':
+        // A type-ahead LOCATE never queues — a buffered query would answer a stale keystroke after a
+        // reconnect. Send only on a ready socket AND only for a sub_id THIS window owns (a SharedWorker
+        // serves many windows: another window must not query — nor receive an answer for — a subscription
+        // it doesn't hold). Otherwise reply found=false at once so the caller keeps its loaded-window scan.
+        if (wantConnected && ready && socket && subPorts.get(request.subId) === port) {
+          processRequest(port, request);
+        } else {
+          port.postMessage({
+            kind: 'located',
+            correlation: request.correlation,
+            found: false,
+            index: 0,
+            key: '',
+          });
+        }
         return;
       case 'actionLog':
       case 'clientMetrics':

@@ -8,6 +8,7 @@ import type {
   Context,
   DecodedDelta,
   LinkContextMessage,
+  LocatedMessage,
   MetadataMessage,
   PortRequest,
   SubMessage,
@@ -222,6 +223,48 @@ describe('createConnectionClient', () => {
     const result = await promise;
     expect(result.version).toBe('1.4.0');
     expect(result.definition).toContain('market-app');
+  });
+
+  it('channel.locate sends a locate request and resolves on the matching reply', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit({ state: 'connected', capabilities: ['locate'] } satisfies ConnStatus); // gate open
+    const channel = client.subscribe({ tableRef: 'prices' });
+
+    const promise = channel.locate('symbol', 'SIM05', 0, true);
+    const req = sent.find(
+      (m): m is Extract<PortRequest, { type: 'locate' }> => (m as PortRequest).type === 'locate'
+    );
+    expect(req).toMatchObject({
+      type: 'locate',
+      subId: channel.subId,
+      column: 'symbol',
+      prefix: 'SIM05',
+      fromIndex: 0,
+      forward: true,
+    });
+
+    emit({
+      kind: 'located',
+      correlation: req?.correlation ?? -1,
+      found: true,
+      index: 5000,
+      key: 'SIM05000',
+    } satisfies LocatedMessage);
+
+    expect(await promise).toEqual({ found: true, index: 5000, key: 'SIM05000' });
+  });
+
+  it('channel.locate resolves found=false without a round-trip when locate is not advertised', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit({ state: 'connected', capabilities: [] } satisfies ConnStatus); // no 'locate' capability
+    const channel = client.subscribe({ tableRef: 'prices' });
+
+    const result = await channel.locate('symbol', 'SIM05', 0, true);
+    expect(result).toEqual({ found: false, index: 0, key: '' });
+    // The gate short-circuits: no locate frame is ever sent to the worker.
+    expect(sent.some((m) => (m as PortRequest).type === 'locate')).toBe(false);
   });
 
   it('workspaces.save sends a put wsRequest and resolves the stored entry', async () => {
