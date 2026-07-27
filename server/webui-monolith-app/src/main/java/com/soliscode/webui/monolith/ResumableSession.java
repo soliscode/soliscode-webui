@@ -77,6 +77,9 @@ final class ResumableSession {
     private static final int DEFAULT_LIMIT = 100;
     // Welcome capability advertising the LOCATE row-locator query (full-table type-ahead, #53).
     private static final String CAPABILITY_LOCATE = "locate";
+    // A type-ahead prefix beyond this cannot be a real prefix; a longer one fails closed (matches
+    // RowFilters.MAX_VALUE_LENGTH intent) so a client cannot spam giant-prefix LOCATE frames.
+    private static final int MAX_LOCATE_PREFIX = 256;
 
     private final String sessionId;
     private final String resumeToken;
@@ -542,14 +545,28 @@ final class ResumableSession {
     void onLocate(final int subId, final long correlation, final Locate request) {
         final SubscriptionView view = views.get(subId);
         final LocateResult result = view != null && request.hasPrefix()
-                ? view.locatePrefix(request.getPrefix().getColumn(), request.getPrefix().getPrefix(),
-                        request.getPrefix().getFromIndex(), request.getPrefix().getForward())
+                ? locatePrefix(subId, view, request.getPrefix())
                 : LocateResult.notFound();
         send(subId, MsgType.MSG_TYPE_LOCATED, correlation, Located.newBuilder()
                 .setFound(result.found())
                 .setIndex(result.found() ? result.index() : 0)
                 .setKey(result.found() ? result.key() : "")
                 .build());
+    }
+
+    /**
+     * Resolves a prefix LOCATE, failing closed unless the column is <em>declared</em> STRING and the prefix
+     * is within {@link #MAX_LOCATE_PREFIX}. The declared-type gate is authoritative: ENUM (and other) columns
+     * carry as a Java String but are not string type-ahead columns, so the view engine's carrier probe alone
+     * would wrongly answer them — the schema type recorded at subscribe time is the source of truth.
+     */
+    private LocateResult locatePrefix(final int subId, final SubscriptionView view, final Locate.Prefix prefix) {
+        final String column = prefix.getColumn();
+        if (prefix.getPrefix().length() > MAX_LOCATE_PREFIX
+                || subFieldTypes.getOrDefault(subId, Map.of()).get(column) != FieldType.STRING) {
+            return LocateResult.notFound();
+        }
+        return view.locatePrefix(column, prefix.getPrefix(), prefix.getFromIndex(), prefix.getForward());
     }
 
     private void rejectLimit(final int subId, final String message) {
