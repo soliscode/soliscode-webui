@@ -8,7 +8,7 @@
  * (O8, ADR-0021).
  */
 import { CommandForm, type CommandDefinition } from '@soliscode/components';
-import type { CommandTracker } from '@soliscode/connection';
+import type { CommandTracker } from '@soliscode/data';
 
 import type { ViewModel } from './interpreter.js';
 import type { MountedView, ViewAdoptResult } from './panel-host.js';

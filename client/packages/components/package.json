@@ -22,6 +22,7 @@
   },
   "dependencies": {
     "@soliscode/connection": "workspace:*",
+    "@soliscode/data": "workspace:*",
     "@soliscode/theme": "workspace:*"
   },
   "peerDependencies": {

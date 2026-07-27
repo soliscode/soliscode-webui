@@ -79,9 +79,5 @@ export {
   type TelemetryGauges,
   type TelemetryCollectorOptions,
 } from './telemetry.js';
-export {
-  CommandTracker,
-  type CommandHandle,
-  type CommandState,
-  type CommandSubmitOptions,
-} from './command-tracker.js';
+// CommandTracker moved to @soliscode/data (data-layer.md; Codex M5.19 review, #19) — forms depend on
+// the data layer, not connection directly. The raw command transport stays here (client.submitCommand).

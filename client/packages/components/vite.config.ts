@@ -14,6 +14,7 @@ export default defineConfig({
         'antd',
         /^echarts(\/.*)?$/,
         '@soliscode/connection',
+        '@soliscode/data',
         '@soliscode/theme',
       ],
     },

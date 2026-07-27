@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
+import type { CommandMessage, CommandValue } from '@soliscode/connection';
+
 import { CommandTracker, type CommandState } from './command-tracker.js';
-import type { CommandMessage, CommandValue } from './status.js';
 
 /** A fake connection that records submits/releases and lets the test drive command events. */
 class FakeConnection {

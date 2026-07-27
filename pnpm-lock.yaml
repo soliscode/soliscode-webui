@@ -121,6 +121,9 @@ importers:
       '@soliscode/connection':
         specifier: workspace:*
         version: link:../connection
+      '@soliscode/data':
+        specifier: workspace:*
+        version: link:../data
       '@soliscode/expr':
         specifier: workspace:*
         version: link:../expr
@@ -179,6 +182,9 @@ importers:
       '@soliscode/connection':
         specifier: workspace:*
         version: link:../connection
+      '@soliscode/data':
+        specifier: workspace:*
+        version: link:../data
       '@soliscode/theme':
         specifier: workspace:*
         version: link:../theme
@@ -234,6 +240,28 @@ importers:
       '@soliscode/protocol':
         specifier: workspace:*
         version: link:../protocol
+    devDependencies:
+      '@types/node':
+        specifier: ^25.9.3
+        version: 25.9.3
+      '@vitest/coverage-v8':
+        specifier: ^4.1.8
+        version: 4.1.8(vitest@4.1.8)
+      typescript:
+        specifier: ^5.9.3
+        version: 5.9.3
+      vite:
+        specifier: ^7.3.0
+        version: 7.3.5(@types/node@25.9.3)(jiti@2.7.0)(yaml@2.9.0)
+      vitest:
+        specifier: ^4.1.8
+        version: 4.1.8(@types/node@25.9.3)(@vitest/coverage-v8@4.1.8)(jsdom@29.1.1)(vite@7.3.5(@types/node@25.9.3)(jiti@2.7.0)(yaml@2.9.0))
+
+  client/packages/data:
+    dependencies:
+      '@soliscode/connection':
+        specifier: workspace:*
+        version: link:../connection
     devDependencies:
       '@types/node':
         specifier: ^25.9.3
