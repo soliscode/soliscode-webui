@@ -221,6 +221,23 @@ class VirtualTableSpecParserTest {
     }
 
     @Test
+    void rejectsAJoinSelectThatReintroducesAKeyColumn() {
+        // A project drops the key column 'k'; a join then re-adds 'k' from the right table. The RecordKey
+        // is still the source's, so the field would carry a right value under the key's name — rejected.
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["k"],
+                "columns": [ {"id":"k","type":"string"}, {"id":"v","type":"int64"} ] },
+              { "id": "r", "type": "source", "source": "s", "key": ["rk"],
+                "columns": [ {"id":"rk","type":"int64"}, {"id":"k","type":"string"} ] },
+              { "id": "vt", "type": "virtual", "key": ["k"],
+                "pipeline": [
+                  { "op": "project", "input": "t", "columns": ["v"] },
+                  { "op": "join", "right": "r", "on": {"v":"rk"}, "select": {"k":"k"} } ] }
+            ] }"""));
+    }
+
+    @Test
     void rejectsDuplicateDerivedColumnIds() {
         assertThrows(IllegalArgumentException.class, () -> parse("""
             { "tables": [

@@ -221,6 +221,17 @@ public final class VirtualTableSpecParser {
                     final Map<String, String> select = new LinkedHashMap<>();
                     stage.path("select").fields().forEachRemaining(
                             e -> select.put(e.getKey(), e.getValue().asText("")));
+                    // A join select must not (re)introduce a key column: the RecordKey stays the source's,
+                    // so the field would then carry a right-table value under the key's name (a project may
+                    // have dropped it from the schema, but it is still the logical key). currentKey is
+                    // reassignable, so snapshot it for the collision check.
+                    final List<String> keyHere = currentKey;
+                    for (final String out : select.keySet()) {
+                        if (keyHere.contains(out)) {
+                            throw new IllegalArgumentException(
+                                    id + ": join select column '" + out + "' overwrites a key column");
+                        }
+                    }
                     stages.add(new StageSpec.Join(right, on, select));
                     select.forEach((out, rightColumn) -> schema.put(out, rightSchema.get(rightColumn)));
                 }
