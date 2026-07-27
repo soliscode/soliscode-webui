@@ -49,6 +49,90 @@ public final class ViewInstance extends SubscriptionView {
         }
     }
 
+    /**
+     * Full-table type-ahead locate (#53). The rows whose primary-sort-column value case-sensitively starts
+     * with {@code prefix} form a CONTIGUOUS block {@code [lo, hi)} in the current sorted order (the order
+     * tree sorts by that raw value). Two direction-aware binary searches (O(log&sup2; n)) find the block,
+     * then the cycle picks the match at/after {@code fromIndex} (INCLUSIVE), wrapping to the block edge in
+     * the search direction. Answerable only for the primary sort column when it is string-typed (nulls sort
+     * to one end — ASC first, DESC last — so a probe of the non-null end proves the type); anything else
+     * returns {@code notFound} and the client keeps its loaded-window scan.
+     */
+    @Override
+    public LocateResult locatePrefix(final String column, final String prefix, final int fromIndex,
+            final boolean forward) {
+        synchronized (table) {
+            final int n = (int) Math.min(tree.size(), Integer.MAX_VALUE);
+            if (n == 0 || prefix.isEmpty() || sort.isEmpty() || !sort.get(0).column().equals(column)) {
+                return LocateResult.notFound();
+            }
+            final boolean desc = sort.get(0).direction() == SortKey.Direction.DESC;
+            // The column must be string-typed: probe the non-null end (nulls sort first ASC / last DESC).
+            if (!(tree.select(desc ? 0 : n - 1).fields().get(column) instanceof String)) {
+                return LocateResult.notFound();
+            }
+            final int lo = blockStart(column, prefix, desc, n);
+            if (lo >= n || !startsWith(sortValue(column, lo), prefix)) {
+                return LocateResult.notFound(); // the prefix matches no row
+            }
+            final int hi = blockEnd(column, prefix, lo, n);
+            // Cycle: the match at/after fromIndex (inclusive); else wrap to the block edge in the direction.
+            final boolean inBlock = fromIndex >= lo && fromIndex < hi;
+            final int target = inBlock ? fromIndex : (forward ? lo : hi - 1);
+            return LocateResult.at(target, tree.select(target).key().value());
+        }
+    }
+
+    private String sortValue(final String column, final int index) {
+        return tree.select(index).fields().get(column) instanceof final String s ? s : null;
+    }
+
+    private static boolean startsWith(final String value, final String prefix) {
+        return value != null && value.startsWith(prefix);
+    }
+
+    /** First index NOT before the prefix block (binary search; {@code beforeBlock} is a monotone prefix). */
+    private int blockStart(final String column, final String prefix, final boolean desc, final int n) {
+        int lo = 0;
+        int hi = n;
+        while (lo < hi) {
+            final int mid = (lo + hi) >>> 1;
+            if (beforeBlock(sortValue(column, mid), prefix, desc)) {
+                lo = mid + 1;
+            } else {
+                hi = mid;
+            }
+        }
+        return lo;
+    }
+
+    /** Whether a row's sort value sorts strictly BEFORE the prefix block in the current order. */
+    private static boolean beforeBlock(final String value, final String prefix, final boolean desc) {
+        if (value != null && value.startsWith(prefix)) {
+            return false; // in the block
+        }
+        if (value == null) {
+            return !desc; // nulls sort first ASC (before) / last DESC (after)
+        }
+        final int c = value.compareTo(prefix);
+        return desc ? c > 0 : c < 0;
+    }
+
+    /** First index at/after {@code lo} that no longer starts with the prefix (block end, exclusive). */
+    private int blockEnd(final String column, final String prefix, final int lo, final int n) {
+        int a = lo;
+        int b = n;
+        while (a < b) {
+            final int mid = (a + b) >>> 1;
+            if (startsWith(sortValue(column, mid), prefix)) {
+                a = mid + 1;
+            } else {
+                b = mid;
+            }
+        }
+        return a;
+    }
+
     /** Replaces the membership filter, rebuilding membership and re-emitting the window. */
     @Override
     public void updateFilter(final RowFilter newFilter) {

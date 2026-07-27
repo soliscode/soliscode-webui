@@ -42,6 +42,7 @@ import com.soliscode.webui.protocol.v1.CommandTimeout;
 import com.soliscode.webui.protocol.v1.Error;
 import com.soliscode.webui.protocol.v1.ErrorCode;
 import com.soliscode.webui.protocol.v1.Hello;
+import com.soliscode.webui.protocol.v1.Locate;
 import com.soliscode.webui.protocol.v1.Metadata;
 import com.soliscode.webui.protocol.v1.MetadataGet;
 import com.soliscode.webui.protocol.v1.MetadataUpdate;
@@ -172,6 +173,13 @@ public final class SwpEndpoint {
                 }
             }
             case MSG_TYPE_UNSUBSCRIBE -> session.runIfCurrent(src, () -> session.onUnsubscribe(frame.subId()));
+            case MSG_TYPE_LOCATE -> {
+                // Correlated row-locator query on a subscription (full-table type-ahead, #53): replies LOCATED.
+                if (frame.payload() instanceof final Locate request) {
+                    session.runIfCurrent(src,
+                            () -> session.onLocate(frame.subId(), frame.correlation(), request));
+                }
+            }
             // Commands route to the router (no owner-scoped state) and reply via the resumable session, so
             // they need no lifecycle lock — the onMessage isCurrent gate above already fenced a stale socket,
             // and holding the lock across the router's synchronous reject/audit path would block the session.
