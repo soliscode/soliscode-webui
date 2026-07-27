@@ -4,6 +4,7 @@ import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -13,6 +14,7 @@ import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 
 /** Builds operator pipelines from typed virtual-table specs: position-summary, type conversion, errors. */
@@ -91,13 +93,72 @@ class VirtualTablePipelineFactoryTest {
     }
 
     @Test
+    void projectNarrowsTheSchemaAndRowsToTheSelectedColumns() {
+        final VirtualTableSpec spec = new VirtualTableSpec("proj", "t", List.of(
+                new StageSpec.Project(List.of("a", "c"))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of("t",
+                Map.of("a", FieldType.INT64, "b", FieldType.STRING, "c", FieldType.BOOL));
+
+        final VirtualTablePipelineFactory.CompiledPipeline compiled =
+                VirtualTablePipelineFactory.compile(spec, schemas, sink);
+        assertEquals(Set.of("a", "c"), compiled.outputSchema().keySet(), "output schema is narrowed");
+
+        compiled.pipeline().apply("t", new RecordDelta.Upsert(RecordKey.of("r1"),
+                FieldMap.builder().int64("a", 1).string("b", "drop").bool("c", true).build()));
+        final FieldMap row = output.get(RecordKey.of("r1"));
+        assertEquals(1L, row.getLong("a"));
+        assertEquals(true, row.getBool("c"));
+        assertNull(row.get("b"), "the unselected column is dropped from the projected row");
+    }
+
+    @Test
+    void rejectsAProjectionOfAMissingColumn() {
+        final VirtualTableSpec spec = new VirtualTableSpec("proj", "t", List.of(
+                new StageSpec.Project(List.of("a", "nope"))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of("t", Map.of("a", FieldType.INT64));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
+    }
+
+    @Test
+    void rejectsANonBooleanFilterAtConstruction() {
+        // "a + 1" is INT, not a predicate — caught at construction now, not on the first row (#45).
+        final VirtualTableSpec spec = new VirtualTableSpec("f", "t", List.of(new StageSpec.Filter("a + 1")));
+        final Map<String, Map<String, FieldType>> schemas = Map.of("t", Map.of("a", FieldType.INT64));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
+    }
+
+    @Test
+    void rejectsEachDerivedCarrierWhoseResultDoesNotFit() {
+        // Each carrier rejects a result of the wrong kind at construction (mirrors convert()'s casts): a
+        // ClassCastException on the first row becomes a publish-time rejection instead (#45).
+        assertDeriveRejected(FieldType.INT64, "d"); //   int64  ← double
+        assertDeriveRejected(FieldType.FLOAT64, "n"); // float64 ← int
+        assertDeriveRejected(FieldType.DECIMAL, "s"); // decimal ← string
+        assertDeriveRejected(FieldType.STRING, "n"); //  string ← int
+        assertDeriveRejected(FieldType.BOOL, "n"); //    bool    ← int
+    }
+
+    private void assertDeriveRejected(final FieldType carrier, final String expr) {
+        final VirtualTableSpec spec = new VirtualTableSpec("d", "t", List.of(new StageSpec.Derive(List.of(
+                new StageSpec.Derive.Column("x", carrier, expr)))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of("t", Map.of(
+                "n", FieldType.INT64, "d", FieldType.FLOAT64, "s", FieldType.STRING));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink),
+                () -> carrier + " should reject a '" + expr + "' result");
+    }
+
+    @Test
     void rejectsADerivedTypeThatCannotBeConverted() {
         final VirtualTableSpec spec = new VirtualTableSpec("bad", "t", List.of(new StageSpec.Derive(List.of(
                 new StageSpec.Derive.Column("ts", FieldType.TIMESTAMP, "a")))));
         final Map<String, Map<String, FieldType>> schemas = Map.of("t", Map.of("a", FieldType.INT64));
-        final OperatorPipeline pipeline = VirtualTablePipelineFactory.build(spec, schemas, sink);
-        assertThrows(RuntimeException.class, () -> pipeline.apply("t",
-                new RecordDelta.Upsert(RecordKey.of("r1"), FieldMap.builder().int64("a", 1).build())));
+        // A derived column whose declared carrier can't hold the CEL result is now rejected at CONSTRUCTION
+        // (it was a first-row runtime failure) — the publish-time type-check (#45) relies on build() catching it.
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
     }
 
     @Test

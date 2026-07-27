@@ -17,6 +17,30 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CelExpressionTest {
 
     @Test
+    void reportsTheStaticResultKind() {
+        final Map<String, FieldType> schema = Map.of(
+                "n", FieldType.INT64, "f", FieldType.FLOAT64, "s", FieldType.STRING, "b", FieldType.BOOL);
+        assertEquals(CelExpression.ResultKind.BOOL,
+                CelExpression.compile("n > 0", schema).resultKind());
+        assertEquals(CelExpression.ResultKind.INT,
+                CelExpression.compile("n * 2", schema).resultKind());
+        assertEquals(CelExpression.ResultKind.DOUBLE,
+                CelExpression.compile("f + 1.0", schema).resultKind());
+        assertEquals(CelExpression.ResultKind.STRING,
+                CelExpression.compile("s + '!'", schema).resultKind());
+        assertEquals(CelExpression.ResultKind.BOOL,
+                CelExpression.compile("b", schema).resultKind());
+    }
+
+    @Test
+    void reportsOtherForNonScalarAndNonMappedResults() {
+        // A non-scalar result (a list) and a scalar CEL kind we don't carry (bytes) both report OTHER, so
+        // such an expression is rejected as a filter/derive rather than silently mis-carried.
+        assertEquals(CelExpression.ResultKind.OTHER, CelExpression.compile("[1, 2]", Map.of()).resultKind());
+        assertEquals(CelExpression.ResultKind.OTHER, CelExpression.compile("b'x'", Map.of()).resultKind());
+    }
+
+    @Test
     void evaluatesIntComparisonAndArithmetic() {
         final CelExpression filter = CelExpression.compile("qty != 0", Map.of("qty", FieldType.INT64));
         assertTrue(filter.evalBoolean(FieldMap.builder().int64("qty", 5).build()));
