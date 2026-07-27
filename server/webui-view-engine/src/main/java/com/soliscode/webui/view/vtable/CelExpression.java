@@ -10,6 +10,8 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
+import org.projectnessie.cel.Env;
+import org.projectnessie.cel.EnvOption;
 import org.projectnessie.cel.checker.Decls;
 import org.projectnessie.cel.tools.Script;
 import org.projectnessie.cel.tools.ScriptCreateException;
@@ -59,16 +61,36 @@ public final class CelExpression {
             "in", "let", "loop", "package", "namespace", "return", "true", "var", "void", "while", "null");
     private static final ScriptHost HOST = ScriptHost.newBuilder().build();
 
+    /**
+     * The static (checked) result type of an expression — the classes of value it can yield. Known at
+     * compile so a virtual-table filter can be required to be {@link #BOOL} and a derived column's result
+     * required to fit its declared carrier, both rejected at construction rather than on the first row.
+     * {@link #NULL} is the null literal's type (a derive may yield it — the value is then omitted — but a
+     * filter may not). {@link #OTHER} covers everything not carried directly: unsigned ints (which have no
+     * signed carrier and would wrap), non-scalar and dynamic types (lists, maps, timestamps, bytes, dyn).
+     */
+    public enum ResultKind {
+        BOOL,
+        INT,
+        DOUBLE,
+        STRING,
+        NULL,
+        OTHER
+    }
+
     /** A declared column: its CEL variable type and the row-value → CEL-argument marshaller. */
     private record Binding(String column, Type celType, Function<Object, Object> marshaller) {
     }
 
     private final Script script;
     private final List<Binding> bindings;
+    private final ResultKind resultKind;
 
-    private CelExpression(final Script compiledScript, final List<Binding> columnBindings) {
+    private CelExpression(final Script compiledScript, final List<Binding> columnBindings,
+            final ResultKind celResultKind) {
         this.script = compiledScript;
         this.bindings = columnBindings;
+        this.resultKind = celResultKind;
     }
 
     /** Compile {@code expression} with {@code schema}'s columns as typed variables. */
@@ -91,12 +113,53 @@ public final class CelExpression {
             bindings.add(binding);
             declarations.add(Decls.newVar(column, binding.celType()));
         });
+        // Type-check against a standard-library Env first so the STATIC result type is known at construction
+        // (the ScriptHost/Script API hides it). Env.newEnv bundles the CEL stdlib (the operators/macros a
+        // real expression uses); the same declarations back both this check and the executable Script below,
+        // so a check pass here means the Script build sees identical typing. Parse then check separately —
+        // mirroring ScriptHost — so a parse failure is reported rather than tripping check() on a null AST.
+        final Env env = Env.newEnv(EnvOption.declarations(declarations));
+        final Env.AstIssuesTuple parsed = env.parse(expression);
+        if (parsed.hasIssues()) {
+            throw new IllegalArgumentException(
+                    "invalid CEL expression \"" + expression + "\": " + parsed.getIssues());
+        }
+        final Env.AstIssuesTuple typeChecked = env.check(parsed.getAst());
+        if (typeChecked.hasIssues()) {
+            throw new IllegalArgumentException(
+                    "invalid CEL expression \"" + expression + "\": " + typeChecked.getIssues());
+        }
+        final ResultKind resultKind = resultKindOf(typeChecked.getAst().getResultType());
         try {
             final Script script = HOST.buildScript(expression).withDeclarations(declarations).build();
-            return new CelExpression(script, List.copyOf(bindings));
+            return new CelExpression(script, List.copyOf(bindings), resultKind);
         } catch (final ScriptCreateException e) {
             throw new IllegalArgumentException("invalid CEL expression \"" + expression + "\": " + e.getMessage(), e);
         }
+    }
+
+    /** The static (checked) result kind of this expression — known without evaluating a row. */
+    public ResultKind resultKind() {
+        return resultKind;
+    }
+
+    private static ResultKind resultKindOf(final Type type) {
+        if (type.getTypeKindCase() == Type.TypeKindCase.NULL) {
+            return ResultKind.NULL;
+        }
+        if (type.getTypeKindCase() != Type.TypeKindCase.PRIMITIVE) {
+            return ResultKind.OTHER;
+        }
+        // UINT64 is deliberately NOT mapped to INT: there is no unsigned carrier, and CEL-Java hands an
+        // unsigned back as a signed Java long, so a large uint would wrap negative — force an explicit
+        // int(...) cast by classifying it OTHER (a uint-typed filter/derive result is then rejected).
+        return switch (type.getPrimitive()) {
+            case BOOL -> ResultKind.BOOL;
+            case INT64 -> ResultKind.INT;
+            case DOUBLE -> ResultKind.DOUBLE;
+            case STRING -> ResultKind.STRING;
+            default -> ResultKind.OTHER;
+        };
     }
 
     /** Evaluate against {@code row}, returning the raw CEL result (Long / Double / Boolean / String). */

@@ -12,12 +12,22 @@ import com.soliscode.webui.common.field.FieldType;
  * CEL expressions against the schema in force at each stage.
  */
 public sealed interface StageSpec
-        permits StageSpec.Filter, StageSpec.Join, StageSpec.Derive, StageSpec.Aggregate {
+        permits StageSpec.Filter, StageSpec.Project, StageSpec.Join, StageSpec.Derive, StageSpec.Aggregate {
 
     /** {@code {op: filter, expr}} — keep rows where the CEL predicate holds. */
     record Filter(String expr) implements StageSpec {
         public Filter {
             Objects.requireNonNull(expr, "expr");
+        }
+    }
+
+    /** {@code {op: project, columns}} — narrow each row to the named columns (keys preserved). */
+    record Project(List<String> columns) implements StageSpec {
+        public Project {
+            columns = List.copyOf(Objects.requireNonNull(columns, "columns"));
+            if (columns.isEmpty()) {
+                throw new IllegalArgumentException("project must select at least one column");
+            }
         }
     }
 

@@ -17,6 +17,33 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 class CelExpressionTest {
 
     @Test
+    void reportsTheStaticResultKind() {
+        final Map<String, FieldType> schema = Map.of(
+                "n", FieldType.INT64, "f", FieldType.FLOAT64, "s", FieldType.STRING, "b", FieldType.BOOL);
+        assertEquals(CelExpression.ResultKind.BOOL,
+                CelExpression.compile("n > 0", schema).resultKind());
+        assertEquals(CelExpression.ResultKind.INT,
+                CelExpression.compile("n * 2", schema).resultKind());
+        assertEquals(CelExpression.ResultKind.DOUBLE,
+                CelExpression.compile("f + 1.0", schema).resultKind());
+        assertEquals(CelExpression.ResultKind.STRING,
+                CelExpression.compile("s + '!'", schema).resultKind());
+        assertEquals(CelExpression.ResultKind.BOOL,
+                CelExpression.compile("b", schema).resultKind());
+    }
+
+    @Test
+    void reportsNullAndOtherForUnmappedResults() {
+        // null is its own kind (a derive may carry it as absent); a list, bytes, and an UNSIGNED int (no
+        // signed carrier — would wrap) all report OTHER so they can't silently mis-carry into a column.
+        assertEquals(CelExpression.ResultKind.NULL, CelExpression.compile("null", Map.of()).resultKind());
+        assertEquals(CelExpression.ResultKind.OTHER, CelExpression.compile("[1, 2]", Map.of()).resultKind());
+        assertEquals(CelExpression.ResultKind.OTHER, CelExpression.compile("b'x'", Map.of()).resultKind());
+        assertEquals(CelExpression.ResultKind.OTHER,
+                CelExpression.compile("uint(n)", Map.of("n", FieldType.INT64)).resultKind());
+    }
+
+    @Test
     void evaluatesIntComparisonAndArithmetic() {
         final CelExpression filter = CelExpression.compile("qty != 0", Map.of("qty", FieldType.INT64));
         assertTrue(filter.evalBoolean(FieldMap.builder().int64("qty", 5).build()));

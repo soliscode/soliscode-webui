@@ -2,6 +2,7 @@ package com.soliscode.webui.view.vtable;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -22,11 +23,41 @@ public final class VirtualTablePipelineFactory {
     }
 
     /**
+     * A compiled pipeline: the runnable {@link OperatorPipeline} plus the virtual table's final output
+     * {@code column → type} schema (needed to serve SUBSCRIBED and to type a downstream virtual table that
+     * reads this one).
+     */
+    public record CompiledPipeline(OperatorPipeline pipeline, Map<String, FieldType> outputSchema) {
+        public CompiledPipeline {
+            Objects.requireNonNull(pipeline, "pipeline");
+            // Preserve column order (project/aggregate build an ordered schema; SUBSCRIBED is ordered) — a
+            // LinkedHashMap copy, unlike Map.copyOf, keeps insertion order.
+            outputSchema = Collections.unmodifiableMap(
+                    new LinkedHashMap<>(Objects.requireNonNull(outputSchema, "outputSchema")));
+        }
+    }
+
+    /**
      * @param spec         the virtual table definition
      * @param tableSchemas column→type schema per input table (the source and every join's right table)
      * @param output       where the virtual table's deltas are emitted
      */
     public static OperatorPipeline build(final VirtualTableSpec spec,
+            final Map<String, Map<String, FieldType>> tableSchemas, final OperatorSink output) {
+        return compile(spec, tableSchemas, output).pipeline();
+    }
+
+    /**
+     * Compile {@code spec} into a runnable pipeline AND report its output schema, performing all static
+     * type-checks up front (CEL parse/type errors, a non-boolean filter, a derived column whose result
+     * can't fit its declared carrier, join-key type mismatch, a non-numeric aggregate input, missing
+     * columns) — so a type-broken definition fails here, at construction, rather than on the first row.
+     *
+     * @param spec         the virtual table definition
+     * @param tableSchemas column→type schema per input table (the source and every join's right table)
+     * @param output       where the virtual table's deltas are emitted
+     */
+    public static CompiledPipeline compile(final VirtualTableSpec spec,
             final Map<String, Map<String, FieldType>> tableSchemas, final OperatorSink output) {
         Objects.requireNonNull(spec, "spec");
         Objects.requireNonNull(tableSchemas, "tableSchemas");
@@ -38,7 +69,21 @@ public final class VirtualTablePipelineFactory {
             switch (stage) {
                 case StageSpec.Filter filter -> {
                     final CelExpression predicate = CelExpression.compile(filter.expr(), schema);
+                    if (predicate.resultKind() != CelExpression.ResultKind.BOOL) {
+                        throw new IllegalArgumentException("filter expression must be boolean, but \""
+                                + filter.expr() + "\" is " + predicate.resultKind());
+                    }
                     stages.add(new PipelineStage.Single(new FilterOperator(predicate::evalBoolean)));
+                }
+                case StageSpec.Project project -> {
+                    final Map<String, FieldType> narrowed = new LinkedHashMap<>();
+                    for (final String column : project.columns()) {
+                        narrowed.put(column, requireColumn(schema, column, "project input"));
+                    }
+                    stages.add(new PipelineStage.Single(new ProjectOperator(project.columns())));
+                    // The projection narrows the schema to exactly the selected columns (order preserved).
+                    schema.clear();
+                    schema.putAll(narrowed);
                 }
                 case StageSpec.Join join -> {
                     final Map<String, FieldType> rightSchema = requireSchema(tableSchemas, join.rightTable());
@@ -66,6 +111,7 @@ public final class VirtualTablePipelineFactory {
                     for (final StageSpec.Derive.Column column : derive.columns()) {
                         final CelExpression expression = CelExpression.compile(column.expr(), schema);
                         final FieldType type = column.type();
+                        requireDerivable(column.id(), expression.resultKind(), type);
                         columns.add(new DerivedColumn(column.id(), row -> convert(expression.eval(row), type)));
                     }
                     stages.add(new PipelineStage.Single(new DeriveOperator(columns)));
@@ -92,7 +138,31 @@ public final class VirtualTablePipelineFactory {
                 }
             }
         }
-        return new OperatorPipeline(spec.sourceTable(), stages, output);
+        return new CompiledPipeline(new OperatorPipeline(spec.sourceTable(), stages, output), schema);
+    }
+
+    /**
+     * Verify a derived column's CEL result kind can convert to its declared carrier (mirrors {@link
+     * #convert}'s casts, so a mismatch fails here at construction rather than with a ClassCastException on
+     * the first row): INT64←int, FLOAT64←double, DECIMAL←int/double, STRING←string, BOOL←bool.
+     */
+    private static void requireDerivable(final String columnId, final CelExpression.ResultKind kind,
+            final FieldType carrier) {
+        if (kind == CelExpression.ResultKind.NULL) {
+            return; // convert() yields null for any carrier (the derived value is then omitted from the row)
+        }
+        final boolean ok = switch (carrier) {
+            case INT64 -> kind == CelExpression.ResultKind.INT;
+            case FLOAT64 -> kind == CelExpression.ResultKind.DOUBLE;
+            case DECIMAL -> kind == CelExpression.ResultKind.INT || kind == CelExpression.ResultKind.DOUBLE;
+            case STRING -> kind == CelExpression.ResultKind.STRING;
+            case BOOL -> kind == CelExpression.ResultKind.BOOL;
+            default -> false;
+        };
+        if (!ok) {
+            throw new IllegalArgumentException("derived column '" + columnId + "' declares type " + carrier
+                    + " but its expression yields " + kind);
+        }
     }
 
     /** The output schema of an aggregate: its group-by columns plus one column per aggregate. */
