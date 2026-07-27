@@ -105,25 +105,32 @@ final class SourceTableFeed implements AutoCloseable {
                         recovering.set(false);
                         return;
                     }
-                    final Map<Integer, Long> watermark;
-                    if (error != null) {
-                        // No snapshot (source down / request timed out): resume the raw stream so the table
-                        // keeps healing from live deltas rather than freezing.
-                        log.warn("snapshot for {} failed; resuming the stream from start: {}",
-                                tableId, error.toString());
-                        watermark = Map.of();
-                    } else {
-                        target.apply(new RecordDelta.Clear());
-                        for (final TableRecord row : response.rows()) {
-                            target.apply(new RecordDelta.Upsert(row.key(), row.fields()));
+                    Map<Integer, Long> watermark = Map.of();
+                    try {
+                        if (error != null) {
+                            // No snapshot (source down / request timed out): resume the raw stream so the
+                            // table keeps healing from live deltas rather than freezing.
+                            log.warn("snapshot for {} failed; resuming the stream from start: {}",
+                                    tableId, error.toString());
+                        } else {
+                            target.apply(new RecordDelta.Clear());
+                            for (final TableRecord row : response.rows()) {
+                                target.apply(new RecordDelta.Upsert(row.key(), row.fields()));
+                            }
+                            watermark = response.highWaterSeqByPartition();
+                            log.info("re-snapshotted {} after a gap: {} rows, watermark {}",
+                                    tableId, response.rows().size(), watermark);
                         }
-                        watermark = response.highWaterSeqByPartition();
-                        log.info("re-snapshotted {} after a gap: {} rows, watermark {}",
-                                tableId, response.rows().size(), watermark);
+                    } catch (final RuntimeException e) {
+                        // A snapshot-apply failure (e.g. a view sink threw) must not wedge the feed with
+                        // recovering stuck true and no live subscription — resume from the stream start.
+                        log.warn("applying the snapshot for {} failed; resuming from start: {}",
+                                tableId, e.toString());
+                        watermark = Map.of();
                     }
-                    // Clear BEFORE exposing the replacement subscription, so an immediate gap on it (Kafka may
-                    // deliver the gap record's onDelta right after resubscribe) triggers a fresh recovery
-                    // rather than being single-flight-dropped.
+                    // Clear BEFORE exposing the replacement subscription (an immediate gap on it — Kafka may
+                    // deliver the gap record's onDelta right after resubscribe — then re-recovers rather than
+                    // being single-flight-dropped), and ALWAYS: the catch above guarantees we reach here.
                     recovering.set(false);
                     subscribe(watermark);
                 }, recoveryExecutor);

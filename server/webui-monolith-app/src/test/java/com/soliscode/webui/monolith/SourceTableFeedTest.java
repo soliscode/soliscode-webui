@@ -23,6 +23,9 @@ import com.soliscode.webui.transport.spi.SnapshotResponse;
 import com.soliscode.webui.transport.spi.SnapshotServer;
 import com.soliscode.webui.transport.spi.Transport;
 import com.soliscode.webui.view.MaterializedTable;
+import com.soliscode.webui.view.RowFilter;
+import com.soliscode.webui.view.SortKey;
+import com.soliscode.webui.view.Viewport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -153,6 +156,32 @@ class SourceTableFeedTest {
         transport.pending.complete(new SnapshotResponse(List.of(row("x", 1)), Map.of(0, 5L), false));
 
         assertEquals(1, transport.subscribes, "a recovery completing after close() must not resubscribe");
+    }
+
+    @Test
+    void aSnapshotApplyFailureDoesNotWedgeTheFeed() {
+        final MaterializedTable target = new MaterializedTable("t");
+        final boolean[] armed = {false};
+        // A view whose sink throws once armed — so the recovery's snapshot apply (which fans out to views,
+        // uncaught) throws, exercising the wedge-prevention: recovering is cleared and the feed resubscribes.
+        target.createView(RowFilter.all(), List.of(SortKey.asc("n")), Viewport.of(0, 100), delta -> {
+            if (armed[0]) {
+                throw new IllegalStateException("view boom");
+            }
+        });
+        final FakeTransport transport = new FakeTransport();
+        transport.snapshot = new SnapshotResponse(List.of(row("b", 10)), Map.of(0, 42L), false);
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target, Runnable::run);
+        feed.start();
+
+        armed[0] = true;
+        transport.handler.onGap(0, 2, 5); // recovery applies the snapshot → the view throws → caught
+        assertEquals(2, transport.subscribes, "resubscribed despite the snapshot-apply failure (not wedged)");
+
+        // recovering was cleared, so a later gap still recovers rather than being single-flight-dropped.
+        transport.handler.onGap(0, 6, 9);
+        assertEquals(3, transport.subscribes, "a later gap still recovers (recovering was not left stuck)");
+        feed.close();
     }
 
     @Test
