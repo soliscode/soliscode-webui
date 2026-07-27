@@ -570,8 +570,14 @@ export class SolisGrid {
   // a plain `${gridId}c<n>` id per pair instead, keyed by a length-prefixed pair that can't collide.
   private readonly cellIdMap = new Map<string, string>();
   private focusCell?: { rowKey: string; columnId: string };
-  private pendingFocus?: { index: number; columnId: string; generation: number };
+  // `key`, when set (a LOCATE target, #53), binds the pending focus by the located row's STABLE key rather
+  // than the stale index — a live reorder between the query and its arrival then focuses the right row.
+  private pendingFocus?: { index: number; columnId: string; generation: number; key?: string };
   private focusGeneration = 0;
+  // Bumped on every type-ahead keystroke; an async LOCATE reply is applied only if it still matches, so a
+  // superseding keystroke (or the reset) can't let a late reply yank focus. Independent of typeaheadQuery
+  // so a valid reply arriving AFTER the 1s query reset still lands (the token, unlike the string, survives).
+  private locateToken = 0;
   // Type-ahead (issue #53): keystrokes accumulate a prefix (reset after TYPEAHEAD_RESET_MS idle) matched
   // against the sort column of the LOADED rows — a jump within the viewport window, like quick search.
   private typeaheadQuery = '';
@@ -1359,6 +1365,9 @@ export class SolisGrid {
     if (column === undefined || rows.length === 0) {
       return false;
     }
+    // Every type-ahead keystroke supersedes any in-flight off-window LOCATE (this key's own scan, or a
+    // later one, is now authoritative), so a late reply is dropped rather than yanking focus.
+    this.locateToken += 1;
     // Case-SENSITIVE on the raw cell value — the server-side LOCATE fallback (#53) matches on the raw
     // string in the order tree, so the loaded-window scan must match identically or the two disagree.
     const ch = event.key;
@@ -1396,13 +1405,18 @@ export class SolisGrid {
     if (!locate) {
       return;
     }
+    // Cycle just past the current match's absolute index — the loaded focused row, else a still-loading
+    // off-window LOCATE target (pendingFocus); a fresh (non-cycle) prefix searches from the top.
     const focusRow = this.store.rows().find((row) => row.key === this.focusCell?.rowKey);
-    const fromIndex = cycle && focusRow ? focusRow.index + 1 : 0;
+    const anchorIndex = focusRow?.index ?? (cycle ? this.pendingFocus?.index : undefined);
+    const fromIndex = cycle && anchorIndex !== undefined ? anchorIndex + 1 : 0;
+    const token = this.locateToken;
     void locate(query, column, fromIndex, true).then((result) => {
-      // Ignore a stale reply whose prefix the reset timer already cleared (the user stopped typing) or
-      // that a newer keystroke superseded — only act while this exact query is still active.
-      if (result.found && this.typeaheadQuery === query) {
-        this.focusRowIndex(result.index, column);
+      // Apply only if no later keystroke superseded this request (the token — not the reset-cleared query
+      // string — so a valid reply after the 1s reset still lands). Focus by the located KEY so a reorder
+      // between request and reply focuses the right row, not whatever now sits at the returned index.
+      if (result.found && this.locateToken === token) {
+        this.focusRowByKey(result.key, result.index, column);
       }
     });
   }
@@ -1744,6 +1758,30 @@ export class SolisGrid {
     this.scrollColumnIntoView(columnId);
   }
 
+  /**
+   * Focus a row by its STABLE key, scrolling {@code indexHint} into view when it is not loaded (#53 LOCATE):
+   * the pending focus then binds by key on load, so a live reorder can't focus a different row that drifted
+   * into the returned index. If the key is already loaded it focuses immediately, ignoring the hint.
+   */
+  private focusRowByKey(key: string, indexHint: number, columnId: string): void {
+    const total = this.store.total();
+    if (total === 0 || columnId === '') {
+      return;
+    }
+    const loaded = this.store.rows().find((r) => r.key === key);
+    if (loaded) {
+      this.setFocusCell({ rowKey: key, columnId }, { scroll: true });
+      return;
+    }
+    const clamped = Math.max(0, Math.min(indexHint, total - 1));
+    this.pendingFocus = { index: clamped, columnId, generation: (this.focusGeneration += 1), key };
+    this.focusCell = undefined;
+    this.root.removeAttribute('aria-activedescendant');
+    this.applyFocusRing();
+    this.scrollRowIndexIntoView(clamped);
+    this.scrollColumnIntoView(columnId);
+  }
+
   private setFocusCell(
     cell: { rowKey: string; columnId: string },
     opts: { scroll: boolean }
@@ -1771,6 +1809,17 @@ export class SolisGrid {
     const total = this.store.total();
     if (total === 0) {
       this.pendingFocus = undefined;
+      return;
+    }
+    // A LOCATE target (#53) binds by its stable KEY: focus the located row wherever it now sits once it
+    // loads, so a reorder can't bind a different row that drifted into the hint index. If the key never
+    // loads (e.g. filtered out) the target simply lingers until a new focus generation supersedes it.
+    if (pending.key !== undefined) {
+      const byKey = this.store.rows().find((r) => r.key === pending.key);
+      if (byKey) {
+        this.pendingFocus = undefined;
+        this.focusCell = { rowKey: byKey.key, columnId: pending.columnId };
+      }
       return;
     }
     // Persist the clamp so a later total *increase* can't revive a stale out-of-range target.

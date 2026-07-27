@@ -607,6 +607,7 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
 
   it('sends a LOCATE frame on the sub_id envelope and routes LOCATED back by correlation', () => {
     const drivers = connectDev();
+    drivers.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } }); // this window owns sub 7
     drivers.send({
       type: 'locate',
       subId: 7,
@@ -648,6 +649,32 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
       index: 5000,
       key: 'SIM05000',
     });
+  });
+
+  it('rejects a LOCATE for a sub_id this window does not own (no frame, found=false)', () => {
+    const drivers = connectDev();
+    drivers.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } });
+    const before = sentTypes(socket()).length;
+    // sub 8 was never subscribed by this port — a SharedWorker peer must not query another's subscription.
+    drivers.send({
+      type: 'locate',
+      subId: 8,
+      correlation: 3,
+      column: 'symbol',
+      prefix: 'SIM',
+      fromIndex: 0,
+      forward: true,
+    });
+    expect(drivers.posted).toContainEqual({
+      kind: 'located',
+      correlation: 3,
+      found: false,
+      index: 0,
+      key: '',
+    });
+    // No LOCATE frame left the socket for the unowned sub.
+    expect(sentTypes(socket())).toHaveLength(before);
+    expect(sentTypes(socket())).not.toContain(MsgType.LOCATE);
   });
 
   it('replies found=false at once for a LOCATE issued while disconnected (never queues)', () => {

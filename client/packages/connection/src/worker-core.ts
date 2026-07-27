@@ -1323,9 +1323,10 @@ export function runConnectionWorker(
         return;
       case 'locate':
         // A type-ahead LOCATE never queues — a buffered query would answer a stale keystroke after a
-        // reconnect. Send only on a ready socket; otherwise reply found=false at once so the window
-        // resolves its promise and keeps the loaded-window scan (mirrors command's no-queue posture).
-        if (wantConnected && ready && socket) {
+        // reconnect. Send only on a ready socket AND only for a sub_id THIS window owns (a SharedWorker
+        // serves many windows: another window must not query — nor receive an answer for — a subscription
+        // it doesn't hold). Otherwise reply found=false at once so the caller keeps its loaded-window scan.
+        if (wantConnected && ready && socket && subPorts.get(request.subId) === port) {
           processRequest(port, request);
         } else {
           port.postMessage({

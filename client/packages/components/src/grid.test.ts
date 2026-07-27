@@ -497,14 +497,36 @@ describe('SolisGrid type-ahead (loaded rows, issue #53)', () => {
       setTimeout(resolve, 0);
     });
 
-  it('falls back to a server LOCATE when no loaded row matches, then focuses the result', async () => {
-    const onLocate = vi.fn(() => Promise.resolve({ found: true, index: 2, key: 'r2' }));
+  it('falls back to a server LOCATE and focuses the located row BY KEY (not the returned index)', async () => {
+    // The reply's index (999) is deliberately NOT r2's loaded index (2): focus must bind by the stable
+    // KEY, so a reorder between request and reply can't focus whatever row drifted into index 999 (#53).
+    const onLocate = vi.fn(() => Promise.resolve({ found: true, index: 999, key: 'r2' }));
     const { container, grid, root } = locatingGrid(onLocate);
     type(root, 'Z'); // matches none of Apple/Microsoft/Meta in the loaded window
     // The primary sort column defaults to the first column; anchor 0, forward, raw prefix 'Z'.
     expect(onLocate).toHaveBeenCalledWith('Z', 'a', 0, true);
     await flush();
-    expect(focusedKey(container)).toBe('r2'); // scrolled/focused the located row
+    expect(focusedKey(container)).toBe('r2'); // focused by key, ignoring the mismatched index
+    grid.destroy();
+    container.remove();
+  });
+
+  it('drops a superseded LOCATE reply and applies only the latest keystroke’s', async () => {
+    const resolvers: ((r: { found: boolean; index: number; key: string }) => void)[] = [];
+    const onLocate = vi.fn(
+      () => new Promise<{ found: boolean; index: number; key: string }>((r) => resolvers.push(r))
+    );
+    const { container, grid, root } = locatingGrid(onLocate);
+    type(root, 'Z'); // locate #1 issued (a miss)
+    type(root, 'Y'); // extends to 'ZY' (also a miss) — supersedes #1
+    // Resolve the FIRST (now stale) reply late: it must NOT move focus.
+    resolvers[0]?.({ found: true, index: 0, key: 'r2' });
+    await flush();
+    expect(focusedKey(container)).not.toBe('r2');
+    // The latest keystroke’s reply DOES apply.
+    resolvers[1]?.({ found: true, index: 0, key: 'r1' });
+    await flush();
+    expect(focusedKey(container)).toBe('r1');
     grid.destroy();
     container.remove();
   });
