@@ -61,4 +61,20 @@ class MetadataServiceVirtualTableGateTest {
         assertEquals("1.0.0", service.active("gate-app").orElseThrow().version(),
                 "a rejected semantic publish must not change the active version");
     }
+
+    @Test
+    void publishBundledFailsFastOnABrokenBundledVirtualTable() {
+        // A bundled definition with a type-broken virtual table fails @PostConstruct (app startup), like a
+        // structurally invalid one — the gate runs before `instance` is published, so nothing is activated.
+        final MetadataService service = new MetadataService("/metadata/broken-vtable.json");
+        assertThrows(MetadataValidationException.class, service::publishBundled);
+    }
+
+    @Test
+    void deferMalformedJsonToTheStructuralValidator() {
+        // The gate returns early on unparseable JSON; the structural validator inside publish still rejects
+        // it — malformed JSON is never silently accepted.
+        final MetadataService service = new MetadataService("/metadata/dev-harness.json");
+        assertThrows(MetadataValidationException.class, () -> service.publishAndNotify("{ not json"));
+    }
 }
