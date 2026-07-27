@@ -52,6 +52,7 @@ public final class VirtualTableSpecParser {
     /** Compile every {@code type: virtual} table under {@code root.tables[]} into a resolved catalog. */
     public static VirtualTableCatalog parse(final JsonNode root) {
         final Map<String, Map<String, FieldType>> sourceSchemas = new LinkedHashMap<>();
+        final Map<String, List<String>> sourceKeys = new LinkedHashMap<>();
         final Map<String, JsonNode> virtualNodes = new LinkedHashMap<>();
         for (final JsonNode table : root.path("tables")) {
             final String id = table.path("id").asText("");
@@ -59,7 +60,10 @@ public final class VirtualTableSpecParser {
                 continue;
             }
             switch (table.path("type").asText("")) {
-                case "source" -> sourceSchemas.put(id, columns(table.path("columns")));
+                case "source" -> {
+                    sourceSchemas.put(id, columns(table.path("columns")));
+                    sourceKeys.put(id, strings(table.path("key")));
+                }
                 case "virtual" -> virtualNodes.put(id, table);
                 default -> { /* other table kinds are not this parser's concern */ }
             }
@@ -78,7 +82,7 @@ public final class VirtualTableSpecParser {
                 if (!ready) {
                     continue; // an input is not resolved yet — try again on the next pass
                 }
-                resolved.put(id, compile(id, virtualNodes.get(id), sourceSchemas, resolved));
+                resolved.put(id, compile(id, virtualNodes.get(id), sourceSchemas, sourceKeys, resolved));
                 it.remove();
                 progressed = true;
             }
@@ -92,6 +96,7 @@ public final class VirtualTableSpecParser {
 
     private static VirtualTableCatalog.Compiled compile(final String id, final JsonNode node,
             final Map<String, Map<String, FieldType>> sourceSchemas,
+            final Map<String, List<String>> sourceKeys,
             final Map<String, VirtualTableCatalog.Compiled> resolved) {
         final JsonNode pipeline = node.path("pipeline");
         final String sourceTable = pipeline.path(0).path("input").asText("");
@@ -126,11 +131,25 @@ public final class VirtualTableSpecParser {
         // aggregate throws here, so a broken pipeline never enters the catalog. It also reports the output.
         final Map<String, FieldType> outputSchema =
                 VirtualTablePipelineFactory.compile(spec, inputSchemas, NO_OUTPUT).outputSchema();
+
+        // The declared key must match the pipeline's ACTUAL output keying, not merely be a subset of the
+        // columns: an aggregate re-keys its output by the group-by; every other stage preserves the input
+        // RecordKey (so the key stays the source's, which must survive to the output). A mismatch would
+        // misrepresent row identity to clients.
         final List<String> key = strings(node.path("key"));
+        final List<String> actualKey = actualKey(sourceTable, pipeline, sourceKeys, resolved);
+        if (key.isEmpty()) {
+            throw new IllegalArgumentException(id + ": a virtual table must declare a non-empty key");
+        }
+        if (!Set.copyOf(key).equals(Set.copyOf(actualKey))) {
+            throw new IllegalArgumentException(id + ": declared key " + key
+                    + " does not match the pipeline's output key " + actualKey);
+        }
         for (final String keyColumn : key) {
             if (!outputSchema.containsKey(keyColumn)) {
+                // e.g. a project narrowed a source key column out of the output (so it is unkeyable).
                 throw new IllegalArgumentException(
-                        id + ": declared key column '" + keyColumn + "' is not in the output schema");
+                        id + ": key column '" + keyColumn + "' is not in the output schema");
             }
         }
         return new VirtualTableCatalog.Compiled(spec, outputSchema, key, inputs,
@@ -168,7 +187,7 @@ public final class VirtualTableSpecParser {
                 case "derive" -> {
                     final List<StageSpec.Derive.Column> cols = new ArrayList<>();
                     for (final JsonNode col : stage.path("columns")) {
-                        final FieldType type = fieldType(col.path("type").asText(""));
+                        final FieldType type = deriveType(col.path("type").asText(""), id);
                         cols.add(new StageSpec.Derive.Column(
                                 reqText(col, "id", id), type, reqText(col, "expr", id)));
                         schema.put(col.path("id").asText(""), type);
@@ -249,12 +268,30 @@ public final class VirtualTableSpecParser {
             inputs.add(source);
         }
         for (final JsonNode stage : pipeline) {
-            final String right = stage.path("right").asText("");
-            if (!right.isEmpty()) {
-                inputs.add(right);
+            // Only a join names a right input; a stray `right` on another op is not a dependency.
+            if ("join".equals(stage.path("op").asText(""))) {
+                final String right = stage.path("right").asText("");
+                if (!right.isEmpty()) {
+                    inputs.add(right);
+                }
             }
         }
         return inputs;
+    }
+
+    /** The pipeline's actual output key: the last aggregate's group-by, else the source table's key. */
+    private static List<String> actualKey(final String sourceTable, final JsonNode pipeline,
+            final Map<String, List<String>> sourceKeys,
+            final Map<String, VirtualTableCatalog.Compiled> resolved) {
+        List<String> key = sourceKeys.containsKey(sourceTable)
+                ? sourceKeys.get(sourceTable)
+                : resolved.containsKey(sourceTable) ? resolved.get(sourceTable).key() : List.of();
+        for (final JsonNode stage : pipeline) {
+            if ("aggregate".equals(stage.path("op").asText(""))) {
+                key = strings(stage.path("groupBy")); // an aggregate re-keys its output by the group-by
+            }
+        }
+        return key;
     }
 
     /** The physical (source) tables reached transitively through {@code inputs} (virtual inputs expand). */
@@ -293,6 +330,23 @@ public final class VirtualTableSpecParser {
             case "timestamp" -> FieldType.TIMESTAMP;
             case "enum" -> FieldType.ENUM;
             default -> FieldType.BYTES;
+        };
+    }
+
+    /**
+     * A derived column's declared carrier — only the types the factory's {@code convert()} can produce
+     * (a {@code timestamp}/{@code enum}/{@code bytes}/unknown type is rejected here rather than defaulting
+     * to {@code bytes} and slipping into the output when the expression is a constant {@code null}).
+     */
+    private static FieldType deriveType(final String type, final String context) {
+        return switch (type) {
+            case "int64" -> FieldType.INT64;
+            case "float64" -> FieldType.FLOAT64;
+            case "decimal" -> FieldType.DECIMAL;
+            case "string" -> FieldType.STRING;
+            case "bool" -> FieldType.BOOL;
+            default -> throw new IllegalArgumentException(context + ": derived column type '" + type
+                    + "' is not supported (int64/float64/decimal/string/bool)");
         };
     }
 

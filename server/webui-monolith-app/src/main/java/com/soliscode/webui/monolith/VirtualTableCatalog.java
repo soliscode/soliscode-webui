@@ -1,5 +1,7 @@
 package com.soliscode.webui.monolith;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -22,8 +24,18 @@ public record VirtualTableCatalog(
         Map<String, VirtualTableCatalog.Compiled> virtualTables) {
 
     public VirtualTableCatalog {
-        sourceSchemas = Map.copyOf(sourceSchemas);
-        virtualTables = Map.copyOf(virtualTables);
+        // LinkedHashMap copies (not Map.copyOf): source column order and the virtual-table dependency
+        // order both matter — SUBSCRIBED schemas are ordered, and the runtime instantiates in this order.
+        sourceSchemas = orderedCopy(sourceSchemas);
+        virtualTables = Collections.unmodifiableMap(new LinkedHashMap<>(virtualTables));
+    }
+
+    private static Map<String, Map<String, FieldType>> orderedCopy(
+            final Map<String, Map<String, FieldType>> schemas) {
+        final Map<String, Map<String, FieldType>> copy = new LinkedHashMap<>();
+        schemas.forEach((table, schema) ->
+                copy.put(table, Collections.unmodifiableMap(new LinkedHashMap<>(schema))));
+        return Collections.unmodifiableMap(copy);
     }
 
     /**
@@ -44,7 +56,8 @@ public record VirtualTableCatalog(
             Set<String> physicalSourceClosure) {
 
         public Compiled {
-            outputSchema = Map.copyOf(outputSchema);
+            // The output schema is ordered (SUBSCRIBED is ordered) — a LinkedHashMap copy, not Map.copyOf.
+            outputSchema = Collections.unmodifiableMap(new LinkedHashMap<>(outputSchema));
             key = List.copyOf(key);
             immediateInputs = Set.copyOf(immediateInputs);
             physicalSourceClosure = Set.copyOf(physicalSourceClosure);

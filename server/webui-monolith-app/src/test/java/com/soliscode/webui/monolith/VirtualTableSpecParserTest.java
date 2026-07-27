@@ -57,6 +57,22 @@ class VirtualTableSpecParserTest {
         // Output = group-by columns + the aggregates, carriers inferred from the input types.
         assertEquals(Map.of("account", FieldType.STRING, "symbol", FieldType.STRING,
                 "qty", FieldType.INT64, "mktValue", FieldType.DECIMAL), vt.outputSchema());
+        // And in order (SUBSCRIBED is ordered): group-by columns first, then the aggregates.
+        assertEquals(List.of("account", "symbol", "qty", "mktValue"),
+                List.copyOf(vt.outputSchema().keySet()));
+    }
+
+    @Test
+    void ignoresAStrayRightFieldOutsideAJoin() {
+        // A `right` on a non-join op is not a dependency (it must not inflate inputs / block resolution).
+        final VirtualTableCatalog catalog = parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["k"],
+                "columns": [ {"id":"k","type":"string"} ] },
+              { "id": "v", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "filter", "input": "t", "right": "ghost", "expr": "true" } ] }
+            ] }""");
+        assertEquals(Set.of("t"), catalog.virtualTables().get("v").immediateInputs());
     }
 
     @Test
@@ -138,13 +154,53 @@ class VirtualTableSpecParserTest {
     }
 
     @Test
-    void rejectsAKeyColumnNotInTheOutputSchema() {
+    void rejectsAKeyColumnProjectedOutOfTheOutputSchema() {
+        // The key matches the source key but a project dropped it — the output can't be keyed by it.
         assertThrows(IllegalArgumentException.class, () -> parse("""
             { "tables": [
               { "id": "t", "type": "source", "source": "s", "key": ["k"],
                 "columns": [ {"id":"k","type":"string"}, {"id":"v","type":"int64"} ] },
-              { "id": "v", "type": "virtual", "key": ["nope"],
-                "pipeline": [ { "op": "project", "input": "t", "columns": ["k"] } ] }
+              { "id": "v", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "project", "input": "t", "columns": ["v"] } ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsAKeyThatDoesNotMatchTheAggregateGroupBy() {
+        // An aggregate re-keys by its group-by; a declared key that differs misrepresents row identity.
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["g"],
+                "columns": [ {"id":"g","type":"string"}, {"id":"h","type":"string"},
+                             {"id":"v","type":"int64"} ] },
+              { "id": "v", "type": "virtual", "key": ["g", "h"],
+                "pipeline": [ { "op": "aggregate", "input": "t", "groupBy": ["g"],
+                  "aggregates": [ {"id":"sv","fn":"sum","of":"v"} ] } ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsAnEmptyKey() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["k"],
+                "columns": [ {"id":"k","type":"string"} ] },
+              { "id": "v", "type": "virtual", "key": [],
+                "pipeline": [ { "op": "filter", "input": "t", "expr": "true" } ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsAnUnsupportedDerivedColumnType() {
+        // An unknown/unsupported derive carrier must be rejected, not defaulted to bytes (which a constant
+        // `null` expression would then let into the output schema).
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["k"],
+                "columns": [ {"id":"k","type":"string"} ] },
+              { "id": "v", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "derive", "input": "t",
+                  "columns": [ {"id":"x","type":"money","expr":"null"} ] } ] }
             ] }"""));
     }
 
