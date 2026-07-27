@@ -15,6 +15,7 @@ export default defineConfig({
         'dockview',
         '@soliscode/components',
         '@soliscode/connection',
+        '@soliscode/data',
         '@soliscode/layout',
         '@soliscode/theme',
       ],
