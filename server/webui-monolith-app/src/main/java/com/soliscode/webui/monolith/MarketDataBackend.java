@@ -147,7 +147,9 @@ public final class MarketDataBackend {
     public void start() {
         transport = new InProcTransport();
         // UI-server side: drain each source table's bus into its materialized table, re-snapshotting on a
-        // detected gap (so a virtual table tapping the table self-heals rather than diverging, #45).
+        // detected gap (so a virtual table tapping the table self-heals rather than diverging, #45). The
+        // in-proc transport never reports a gap, so recovery is inert here — it engages on the two-tier
+        // Kafka transport (see SourceTableFeed).
         startFeed(TABLE_REF, table);
         startFeed(BLOTTER_TABLE_REF, blotterTable);
         startFeed(OHLC_TABLE_REF, ohlcTable);

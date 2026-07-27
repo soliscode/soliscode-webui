@@ -27,6 +27,13 @@ import com.soliscode.webui.view.MaterializedTable;
  * (transport-spi.md §snapshot-then-deltas). This makes the materialized table — and any virtual table
  * {@link MaterializedTable#tap tapping} it — self-heal across a gap rather than diverge silently.
  *
+ * <p><b>Retained-log transports only.</b> Resuming from the snapshot high-water assumes the transport
+ * retains records past that watermark, so a delta produced in the snapshot→resubscribe window is replayed
+ * (the Kafka transport). The in-proc transport does NOT retain (it delivers live from the subscribe point,
+ * ignoring the watermark) — but it also never reports a gap, so an in-proc source table never enters this
+ * path and the non-retained window is unreachable. Gap recovery is thus a two-tier (Kafka) concern; wiring
+ * a feed on the in-proc monolith is inert (never triggered), not lossy.
+ *
  * <p>Robust for the ASYNC (Kafka) transport, whose {@code onGap} is followed by the gap record's own
  * {@code onDelta} and whose {@code close()} joins the delivery thread. Each subscription is a generation
  * bound to an {@code epoch}; a recovery bumps the epoch, so every stale-generation callback (the trailing
