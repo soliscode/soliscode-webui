@@ -1,0 +1,198 @@
+package com.soliscode.webui.monolith;
+
+import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicLong;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.TableRecord;
+import com.soliscode.webui.transport.spi.RecordHandler;
+import com.soliscode.webui.transport.spi.RecordSubscription;
+import com.soliscode.webui.transport.spi.SnapshotRequest;
+import com.soliscode.webui.transport.spi.TableStatus;
+import com.soliscode.webui.transport.spi.Transport;
+import com.soliscode.webui.view.MaterializedTable;
+
+/**
+ * Drains one source table's bus delta stream into its {@link MaterializedTable} and RECOVERS a detected
+ * gap by re-snapshotting (#45): the transport never papers over loss, so on {@link RecordHandler#onGap}
+ * the feed requests a point-in-time snapshot, applies it as a {@code Clear} + the snapshot rows, and
+ * resubscribes from the snapshot's per-partition high-water so only post-snapshot deltas replay
+ * (transport-spi.md §snapshot-then-deltas). This makes the materialized table — and any virtual table
+ * {@link MaterializedTable#tap tapping} it — self-heal across a gap rather than diverge silently.
+ *
+ * <p><b>Retained-log transports only.</b> Resuming from the snapshot high-water assumes the transport
+ * retains records past that watermark, so a delta produced in the snapshot→resubscribe window is replayed
+ * (the Kafka transport). The in-proc transport does NOT retain (it delivers live from the subscribe point,
+ * ignoring the watermark) — but it also never reports a gap, so an in-proc source table never enters this
+ * path and the non-retained window is unreachable. Gap recovery is thus a two-tier (Kafka) concern; wiring
+ * a feed on the in-proc monolith is inert (never triggered), not lossy.
+ *
+ * <p>Robust for the ASYNC (Kafka) transport, whose {@code onGap} is followed by the gap record's own
+ * {@code onDelta} and whose {@code close()} joins the delivery thread. Each subscription is a generation
+ * bound to an {@code epoch}; a recovery bumps the epoch, so every stale-generation callback (the trailing
+ * onDelta, any late delivery) is fenced OFF rather than applied after the snapshot reset. The old
+ * subscription is closed from the snapshot-completion thread (never the delivery thread, so no self-join),
+ * and the snapshot request is time-bounded so a hung request can't freeze the table.
+ */
+final class SourceTableFeed implements AutoCloseable {
+
+    private static final Logger log = LoggerFactory.getLogger(SourceTableFeed.class);
+    private static final long SNAPSHOT_TIMEOUT_SECONDS = 10;
+    /** Recovery runs off the delivery thread (a daemon) — some transports complete requestSnapshot inline,
+     *  and closing the old subscription there would self-join the very thread that reported the gap. */
+    private static final Executor DEFAULT_RECOVERY_EXECUTOR =
+            Executors.newSingleThreadExecutor(runnable -> {
+                final Thread thread = new Thread(runnable, "vtable-source-recovery");
+                thread.setDaemon(true);
+                return thread;
+            });
+
+    private final Transport transport;
+    private final String adapterGroup;
+    private final String tableId;
+    private final MaterializedTable target;
+    private final Executor recoveryExecutor;
+    // The current generation. A callback from a handler bound to a stale epoch is ignored — this fences the
+    // old subscription's trailing/late deltas from applying after a recovery reset.
+    private final AtomicLong epoch = new AtomicLong();
+    private final AtomicBoolean recovering = new AtomicBoolean();
+    private volatile boolean closed;
+    private RecordSubscription subscription; // guarded by this
+
+    SourceTableFeed(final Transport busTransport, final String group, final String table,
+            final MaterializedTable materializedTarget) {
+        this(busTransport, group, table, materializedTarget, DEFAULT_RECOVERY_EXECUTOR);
+    }
+
+    /** Test/policy seam: run recovery on {@code executor} (production uses a shared off-delivery daemon). */
+    SourceTableFeed(final Transport busTransport, final String group, final String table,
+            final MaterializedTable materializedTarget, final Executor executor) {
+        this.transport = busTransport;
+        this.adapterGroup = group;
+        this.tableId = table;
+        this.target = materializedTarget;
+        this.recoveryExecutor = executor;
+    }
+
+    /** Begin draining the table's stream from the start (the demand-driven source replays catch-up). */
+    void start() {
+        subscribe(Map.of());
+    }
+
+    private void recover() {
+        if (!recovering.compareAndSet(false, true)) {
+            return; // a recovery is already running; the stale generation's further gaps are fenced anyway
+        }
+        // Fence the current generation NOW, so the gap record's trailing onDelta (Kafka delivers onGap then
+        // onDelta) and any other late delivery from the old subscription are ignored, not applied after the
+        // snapshot. The old subscription is left running until the snapshot completes and is then closed off
+        // the delivery thread (avoiding Kafka's self-join).
+        epoch.incrementAndGet();
+        transport.requestSnapshot(adapterGroup, tableId, new SnapshotRequest())
+                .toCompletableFuture()
+                .orTimeout(SNAPSHOT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+                // On the recovery executor, NOT the delivery thread: some transports complete requestSnapshot
+                // inline, and subscribe() closes the old subscription (which may join the delivery thread).
+                .whenCompleteAsync((response, error) -> {
+                    if (closed) {
+                        recovering.set(false);
+                        return;
+                    }
+                    Map<Integer, Long> watermark = Map.of();
+                    try {
+                        if (error != null) {
+                            // No snapshot (source down / request timed out): resume the raw stream so the
+                            // table keeps healing from live deltas rather than freezing.
+                            log.warn("snapshot for {} failed; resuming the stream from start: {}",
+                                    tableId, error.toString());
+                        } else {
+                            target.apply(new RecordDelta.Clear());
+                            for (final TableRecord row : response.rows()) {
+                                target.apply(new RecordDelta.Upsert(row.key(), row.fields()));
+                            }
+                            watermark = response.highWaterSeqByPartition();
+                            log.info("re-snapshotted {} after a gap: {} rows, watermark {}",
+                                    tableId, response.rows().size(), watermark);
+                        }
+                    } catch (final RuntimeException e) {
+                        // A snapshot-apply failure (e.g. a view sink threw) must not wedge the feed with
+                        // recovering stuck true and no live subscription — resume from the stream start.
+                        log.warn("applying the snapshot for {} failed; resuming from start: {}",
+                                tableId, e.toString());
+                        watermark = Map.of();
+                    }
+                    // Clear BEFORE exposing the replacement subscription (an immediate gap on it — Kafka may
+                    // deliver the gap record's onDelta right after resubscribe — then re-recovers rather than
+                    // being single-flight-dropped), and ALWAYS: the catch above guarantees we reach here.
+                    recovering.set(false);
+                    subscribe(watermark);
+                }, recoveryExecutor);
+    }
+
+    /** Subscribe a fresh generation from {@code watermark} and close the prior subscription (off-delivery). */
+    private synchronized void subscribe(final Map<Integer, Long> watermark) {
+        if (closed) {
+            return; // a concurrent close() won the race — do not (re-)install a subscription
+        }
+        final long generation = epoch.get();
+        final RecordSubscription next = transport.subscribeRecords(tableId, watermark, handler(generation));
+        if (subscription != null) {
+            subscription.close();
+        }
+        subscription = next;
+    }
+
+    /** A record handler bound to {@code generation}; its callbacks are fenced once the epoch moves past it. */
+    private RecordHandler handler(final long generation) {
+        return new RecordHandler() {
+            @Override
+            public void onDelta(final int partition, final long seq, final long srcTimestampMicros,
+                    final RecordDelta delta) {
+                if (generation == epoch.get()) {
+                    target.apply(delta);
+                }
+            }
+
+            @Override
+            public void onClear() {
+                if (generation == epoch.get()) {
+                    target.apply(new RecordDelta.Clear());
+                }
+            }
+
+            @Override
+            public void onGap(final int partition, final long expectedSeq, final long gotSeq) {
+                if (generation != epoch.get()) {
+                    return; // a stale generation's gap — the current generation is already (re)established
+                }
+                log.warn("bus gap on {} partition {}: expected {} got {} — re-snapshotting",
+                        tableId, partition, expectedSeq, gotSeq);
+                recover();
+            }
+
+            @Override
+            public void onStatus(final TableStatus status) {
+                log.info("source status for {}: {}", tableId, status.state());
+            }
+        };
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+        epoch.incrementAndGet(); // fence any in-flight generation so a late callback / recovery is a no-op
+        synchronized (this) {
+            if (subscription != null) {
+                subscription.close();
+                subscription = null;
+            }
+        }
+    }
+}

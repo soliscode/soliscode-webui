@@ -1,5 +1,6 @@
 package com.soliscode.webui.monolith;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -27,9 +28,6 @@ import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.ColumnType;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.DemandPublisher;
-import com.soliscode.webui.transport.spi.RecordHandler;
-import com.soliscode.webui.transport.spi.RecordSubscription;
-import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.view.MaterializedTable;
 
 /**
@@ -75,6 +73,8 @@ public final class MarketDataBackend {
 
     private static final String SOURCE_ID = TABLE_REF + "-sim";
     private static final String UI_SERVER_ID = "monolith-ui";
+    /** The adapter group whose plugin host runs the demo sources (their data-source `adapterGroup`). */
+    private static final String ADAPTER_GROUP = "monolith";
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataBackend.class);
 
@@ -129,9 +129,8 @@ public final class MarketDataBackend {
     private DefaultPluginHost host;
     private CommandService commandService;
     private DemandPublisher demandPublisher;
-    private RecordSubscription recordSubscription;
-    private RecordSubscription blotterSubscription;
-    private RecordSubscription ohlcSubscription;
+    // One gap-recovering drain per bus-fed source table (re-snapshots on a detected gap).
+    private final List<SourceTableFeed> feeds = new ArrayList<>();
     private final CommandAudit commandAudit;
     // Injected so Spring initializes it (publishes the bundled metadata) BEFORE this bean starts — the
     // source reconciler subscribed in start() then reconciles the active definition immediately.
@@ -147,12 +146,13 @@ public final class MarketDataBackend {
     @PostConstruct
     public void start() {
         transport = new InProcTransport();
-        // UI-server side: drain each source table's bus into its materialized table.
-        recordSubscription = transport.subscribeRecords(TABLE_REF, recordHandler(table, TABLE_REF));
-        blotterSubscription =
-                transport.subscribeRecords(BLOTTER_TABLE_REF, recordHandler(blotterTable, BLOTTER_TABLE_REF));
-        ohlcSubscription =
-                transport.subscribeRecords(OHLC_TABLE_REF, recordHandler(ohlcTable, OHLC_TABLE_REF));
+        // UI-server side: drain each source table's bus into its materialized table, re-snapshotting on a
+        // detected gap (so a virtual table tapping the table self-heals rather than diverging, #45). The
+        // in-proc transport never reports a gap, so recovery is inert here — it engages on the two-tier
+        // Kafka transport (see SourceTableFeed).
+        startFeed(TABLE_REF, table);
+        startFeed(BLOTTER_TABLE_REF, blotterTable);
+        startFeed(OHLC_TABLE_REF, ohlcTable);
 
         // UI-server side: declare demand for the tables before starting the source, so the host opens the
         // simulator subscriptions at start (catch-up) rather than waiting a demand-poll cycle.
@@ -173,7 +173,7 @@ public final class MarketDataBackend {
         // synchronously, so the source starts here — demand is already declared above, so the host opens the
         // simulator subscriptions at start (catch-up) exactly as before. (10k instruments at ~5k updates/sec
         // — the grid v1 load target, doc 14 — now come from the metadata dataSource config.)
-        metadataService.subscribe(new MetadataSourceReconciler(host, "monolith"));
+        metadataService.subscribe(new MetadataSourceReconciler(host, ADAPTER_GROUP));
 
         // Command path: the router (UI-server side) + the plugin-host command bridge (adapter side) over the
         // same in-proc bus. The catalog is compiled from the active metadata (the bundled dev-harness defines
@@ -192,30 +192,11 @@ public final class MarketDataBackend {
         log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
     }
 
-    /** A bus→{@link MaterializedTable} drain for one source table; gaps/status are logged per ref. */
-    private RecordHandler recordHandler(final MaterializedTable target, final String ref) {
-        return new RecordHandler() {
-            @Override
-            public void onDelta(final int partition, final long seq, final long srcTimestampMicros,
-                    final RecordDelta delta) {
-                target.apply(delta);
-            }
-
-            @Override
-            public void onClear() {
-                target.apply(new RecordDelta.Clear());
-            }
-
-            @Override
-            public void onGap(final int partition, final long expectedSeq, final long gotSeq) {
-                log.warn("bus gap on {} partition {}: expected {} got {}", ref, partition, expectedSeq, gotSeq);
-            }
-
-            @Override
-            public void onStatus(final TableStatus status) {
-                log.info("source status for {}: {}", ref, status.state());
-            }
-        };
+    /** Start a gap-recovering drain of one source table's bus stream into {@code target}. */
+    private void startFeed(final String tableRef, final MaterializedTable target) {
+        final SourceTableFeed feed = new SourceTableFeed(transport, ADAPTER_GROUP, tableRef, target);
+        feed.start();
+        feeds.add(feed);
     }
 
     /**
@@ -276,9 +257,7 @@ public final class MarketDataBackend {
         if (host != null) {
             host.close();   // stops the source: the simulator and its subscription are torn down
         }
-        closeQuietly(recordSubscription);
-        closeQuietly(blotterSubscription);
-        closeQuietly(ohlcSubscription);
+        feeds.forEach(SourceTableFeed::close);
         if (transport != null) {
             transport.close();
         }
@@ -291,17 +270,6 @@ public final class MarketDataBackend {
 
     /** A subscribable table and the column schema announced in its SUBSCRIBED frame. */
     public record TableHandle(MaterializedTable table, List<ColumnSchema> schema) {
-    }
-
-    private static void closeQuietly(final AutoCloseable closeable) {
-        if (closeable == null) {
-            return;
-        }
-        try {
-            closeable.close();
-        } catch (final Exception e) {
-            log.warn("close failed", e);
-        }
     }
 
     private static ColumnSchema column(final String id, final ColumnType type) {
