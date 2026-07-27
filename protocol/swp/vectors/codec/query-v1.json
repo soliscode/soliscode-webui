@@ -1,0 +1,70 @@
+{
+  "description": "1.12 query codec vectors (doc 08 §Queries; #53). LOCATE (C→S) is a correlated request on a sub_id asking where a row is in the view's sorted order — a prefix match (full-table type-ahead) or a key lookup; LOCATED (S→C) echoes the correlation with the found index+key, or found=false. bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Append-only within a minor version.",
+  "vectors": [
+    {
+      "name": "query.locate.prefix.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 20,
+        "type": "LOCATE",
+        "subId": 7,
+        "correlation": 99,
+        "payload": {
+          "prefix": {
+            "column": "symbol",
+            "prefix": "AA",
+            "fromIndex": 5,
+            "forward": true
+          }
+        }
+      },
+      "bytesB64": "CBQQKBgHIGMqEgoQCgZzeW1ib2wSAkFBGAUgAQ=="
+    },
+    {
+      "name": "query.locate.key.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 21,
+        "type": "LOCATE",
+        "subId": 7,
+        "correlation": 100,
+        "payload": {
+          "key": {
+            "key": "SIM00042"
+          }
+        }
+      },
+      "bytesB64": "CBUQKBgHIGQqDBIKCghTSU0wMDA0Mg=="
+    },
+    {
+      "name": "query.located.found.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 42,
+        "type": "LOCATED",
+        "subId": 7,
+        "correlation": 99,
+        "payload": {
+          "found": true,
+          "index": 42,
+          "key": "SIM00042"
+        }
+      },
+      "bytesB64": "CCoQKRgHIGMqDggBECoaCFNJTTAwMDQy"
+    },
+    {
+      "name": "query.located.notfound.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 43,
+        "type": "LOCATED",
+        "subId": 7,
+        "correlation": 100,
+        "payload": {
+          "found": false
+        }
+      },
+      "bytesB64": "CCsQKRgHIGQ="
+    }
+  ]
+}

@@ -13,10 +13,12 @@
  *  1.9: Subscribe.hierarchy{parentKey} tree descriptor + INVALID_HIERARCHY reject (M6.21).
  *  1.10: ACTION_LOG (user-action audit) + CLIENT_METRICS (client telemetry), C→S (M6.24).
  *  1.11: FieldValue.list_value (ListValue carrier for list command params/results) + Command.group_id
- *  (bulk fan-out audit correlation) (#67). All additive. */
-export const PROTOCOL_VERSION = '1.11';
+ *  (bulk fan-out audit correlation) (#67).
+ *  1.12: LOCATE/LOCATED (correlated row-locator query on a sub_id — full-table type-ahead) +
+ *  Welcome.capabilities (feature-gate advertisement) (#53). All additive. */
+export const PROTOCOL_VERSION = '1.12';
 export const PROTOCOL_VERSION_MAJOR = 1;
-export const PROTOCOL_VERSION_MINOR = 11;
+export const PROTOCOL_VERSION_MINOR = 12;
 
 /** WebSocket subprotocol tokens (doc 08 §Transport and negotiation). */
 export const SUBPROTOCOL_PROTO = 'swp.v1.proto';

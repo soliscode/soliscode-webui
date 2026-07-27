@@ -50,6 +50,12 @@ message Welcome {
   uint32 heartbeat_ms = 3;
   // Server wall-clock at send, epoch milliseconds (clock-skew estimation, A12).
   uint64 server_ts = 4;
+  // Optional feature capabilities the server supports beyond the base protocol (1.12+, #53). A client
+  // gates a newer request on the capability being advertised — e.g. it sends LOCATE only when "locate" is
+  // present, so a 1.12 client never sends an unknown frame to a 1.11 server (whose codec would reject it).
+  // Absent on an older server ⇒ the client keeps the pre-capability behavior. Self-documenting strings so
+  // future features add a capability without a version-number lookup table.
+  repeated string capabilities = 5;
 }
 
 // Heartbeat, both directions: RTT + freshness measurement (doc 08).

@@ -1,0 +1,49 @@
+// Query (correlated request/response) messages on a live subscription (docs/design/system/08-protocol.md
+// §Queries). Unlike the streaming SUBSCRIBE/DELTA push, a query is a one-shot request addressed to a
+// sub_id and answered by a single reply echoing the frame's `correlation`.
+//
+// LOCATE (1.12, #53): "where is X in THIS view's current sorted+filtered order" — used for full-table
+// type-ahead (jump to the first row whose sort column matches a prefix, even off the loaded viewport
+// window). The server answers from the view's order index; the client scrolls to the returned index.
+syntax = "proto3";
+
+package soliscode.swp.v1;
+
+option java_package = "com.soliscode.webui.protocol.v1";
+option java_multiple_files = true;
+
+// C→S: locate a row in the subscription's sorted order. Rides the Frame envelope's `sub_id` (which view)
+// and `correlation` (matched by the LOCATED reply).
+message Locate {
+  // A prefix match on the view's PRIMARY sort column (type-ahead). Case-SENSITIVE on the raw field value
+  // (the order index sorts by raw value), so the client matches the same way — only a string sort column
+  // is answerable; anything else yields `found = false`.
+  message Prefix {
+    // The column to match; must equal the primary sort column, else `found = false`.
+    string column = 1;
+    string prefix = 2;
+    // Where the cyclic search starts (a row index in the current sorted order); the server returns the
+    // first match at or after it, wrapping to the first overall match. 0 ⇒ search from the top.
+    uint32 from_index = 3;
+    // Search direction for the cycle (forward = down the sorted order). Reverse is the reverse cycle.
+    bool forward = 4;
+  }
+  // The index of a specific row key in the current sorted order (a range-selection anchor; slice 2).
+  message Key {
+    string key = 1;
+  }
+  oneof query {
+    Prefix prefix = 1;
+    Key key = 2;
+  }
+}
+
+// S→C: the located row, echoing the request's `correlation`. `found = false` when the query is
+// unanswerable (non-string / non-sort column, tree view) or has no match — the client keeps its
+// loaded-window behavior.
+message Located {
+  bool found = 1;
+  // The located row's index in the current sorted order, and its key. Meaningful only when `found`.
+  uint32 index = 2;
+  string key = 3;
+}
