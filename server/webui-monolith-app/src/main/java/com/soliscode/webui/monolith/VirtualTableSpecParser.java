@@ -141,7 +141,10 @@ public final class VirtualTableSpecParser {
         if (key.isEmpty()) {
             throw new IllegalArgumentException(id + ": a virtual table must declare a non-empty key");
         }
-        if (!Set.copyOf(key).equals(Set.copyOf(actualKey))) {
+        requireNoDuplicates(id, "key", key);
+        // Exact ORDER, not just set: the RecordKey (Keys.composite) is built from the key values in order,
+        // so [symbol, account] is a different identity than [account, symbol].
+        if (!key.equals(actualKey)) {
             throw new IllegalArgumentException(id + ": declared key " + key
                     + " does not match the pipeline's output key " + actualKey);
         }
@@ -211,9 +214,19 @@ public final class VirtualTableSpecParser {
                 }
                 case "aggregate" -> {
                     final List<String> groupBy = strings(stage.path("groupBy"));
+                    requireNoDuplicates(id, "group-by", groupBy);
                     final List<AggregateSpec> aggregates = new ArrayList<>();
+                    // An aggregate output id must not collide with a group-by column (the runtime keys by
+                    // the group value, so the field would misrepresent that key column) nor another
+                    // aggregate id — seeding the seen-set with the group-by columns catches both.
+                    final Set<String> outputIds = new LinkedHashSet<>(groupBy);
                     for (final JsonNode aggregate : stage.path("aggregates")) {
-                        aggregates.add(aggregate(id, aggregate, schema));
+                        final AggregateSpec aggregateSpec = aggregate(id, aggregate, schema);
+                        if (!outputIds.add(aggregateSpec.id())) {
+                            throw new IllegalArgumentException(id + ": aggregate output '" + aggregateSpec.id()
+                                    + "' collides with a group-by column or another aggregate");
+                        }
+                        aggregates.add(aggregateSpec);
                     }
                     stages.add(new StageSpec.Aggregate(groupBy, aggregates));
                     final Map<String, FieldType> aggregated = new LinkedHashMap<>();
@@ -379,5 +392,12 @@ public final class VirtualTableSpecParser {
             throw new IllegalArgumentException(context + ": no such column '" + column + "'");
         }
         return type;
+    }
+
+    private static void requireNoDuplicates(final String context, final String what,
+            final List<String> values) {
+        if (Set.copyOf(values).size() != values.size()) {
+            throw new IllegalArgumentException(context + ": duplicate " + what + " column in " + values);
+        }
     }
 }

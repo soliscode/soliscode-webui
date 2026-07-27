@@ -180,6 +180,33 @@ class VirtualTableSpecParserTest {
     }
 
     @Test
+    void rejectsAKeyInADifferentOrderThanTheGroupBy() {
+        // The RecordKey is built from the key values in order, so a re-ordered key is a different identity.
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["account", "symbol"],
+                "columns": [ {"id":"account","type":"string"}, {"id":"symbol","type":"string"},
+                             {"id":"v","type":"int64"} ] },
+              { "id": "v", "type": "virtual", "key": ["symbol", "account"],
+                "pipeline": [ { "op": "aggregate", "input": "t", "groupBy": ["account", "symbol"],
+                  "aggregates": [ {"id":"sv","fn":"sum","of":"v"} ] } ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsAnAggregateIdCollidingWithAGroupByColumn() {
+        // Output 'g' would become the count, misrepresenting the declared key column keyed by the group value.
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["g"],
+                "columns": [ {"id":"g","type":"string"} ] },
+              { "id": "v", "type": "virtual", "key": ["g"],
+                "pipeline": [ { "op": "aggregate", "input": "t", "groupBy": ["g"],
+                  "aggregates": [ {"id":"g","fn":"count"} ] } ] }
+            ] }"""));
+    }
+
+    @Test
     void rejectsAnEmptyKey() {
         assertThrows(IllegalArgumentException.class, () -> parse("""
             { "tables": [
