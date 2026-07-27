@@ -38,6 +38,7 @@ class SourceTableFeedTest {
         private final List<Boolean> closed = new ArrayList<>();
         private SnapshotResponse snapshot;
         private RuntimeException snapshotError;
+        private CompletableFuture<SnapshotResponse> pending; // if set, requestSnapshot returns this (async)
 
         @Override
         public RecordSubscription subscribeRecords(final String tableId, final Map<Integer, Long> fromWatermark,
@@ -53,6 +54,9 @@ class SourceTableFeedTest {
         @Override
         public CompletionStage<SnapshotResponse> requestSnapshot(final String adapterGroup, final String tableId,
                 final SnapshotRequest request) {
+            if (pending != null) {
+                return pending;
+            }
             return snapshotError != null
                     ? CompletableFuture.failedFuture(snapshotError)
                     : CompletableFuture.completedFuture(snapshot);
@@ -116,6 +120,39 @@ class SourceTableFeedTest {
         assertEquals(3, target.size());
         feed.close();
         assertTrue(transport.closed.get(1), "close() detaches the current subscription");
+    }
+
+    @Test
+    void fencesAStaleDeltaFromTheOldSubscriptionAfterRecovery() {
+        // Kafka delivers onGap and then the gap record's own onDelta on the SAME (old) subscription; that
+        // trailing delta must not apply AFTER the snapshot reset (the epoch fences the stale generation).
+        final MaterializedTable target = new MaterializedTable("t");
+        final FakeTransport transport = new FakeTransport();
+        transport.snapshot = new SnapshotResponse(List.of(row("b", 10), row("c", 20)), Map.of(0, 42L), false);
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target);
+        feed.start();
+
+        final RecordHandler oldHandler = transport.handler;
+        oldHandler.onGap(0, 2, 5); // recovers synchronously (fake) → a new generation is installed
+        oldHandler.onDelta(0, 3, 0, new RecordDelta.Upsert(RecordKey.of("stale"), fields(9))); // old generation
+
+        assertEquals(2, target.size(), "the stale old-generation delta is fenced, not applied after the snapshot");
+        feed.close();
+    }
+
+    @Test
+    void aRecoveryCompletingAfterCloseDoesNotResubscribe() {
+        final MaterializedTable target = new MaterializedTable("t");
+        final FakeTransport transport = new FakeTransport();
+        transport.pending = new CompletableFuture<>(); // the snapshot completes asynchronously, on the test's cue
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target);
+        feed.start();
+
+        transport.handler.onGap(0, 2, 5); // recover() requests the snapshot — the future is still pending
+        feed.close();                     // close while the recovery is in flight
+        transport.pending.complete(new SnapshotResponse(List.of(row("x", 1)), Map.of(0, 5L), false));
+
+        assertEquals(1, transport.subscribes, "a recovery completing after close() must not resubscribe");
     }
 
     @Test
