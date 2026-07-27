@@ -2,6 +2,7 @@ package com.soliscode.webui.view.vtable;
 
 import java.math.BigDecimal;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -29,7 +30,10 @@ public final class VirtualTablePipelineFactory {
     public record CompiledPipeline(OperatorPipeline pipeline, Map<String, FieldType> outputSchema) {
         public CompiledPipeline {
             Objects.requireNonNull(pipeline, "pipeline");
-            outputSchema = Map.copyOf(Objects.requireNonNull(outputSchema, "outputSchema"));
+            // Preserve column order (project/aggregate build an ordered schema; SUBSCRIBED is ordered) — a
+            // LinkedHashMap copy, unlike Map.copyOf, keeps insertion order.
+            outputSchema = Collections.unmodifiableMap(
+                    new LinkedHashMap<>(Objects.requireNonNull(outputSchema, "outputSchema")));
         }
     }
 
@@ -144,6 +148,9 @@ public final class VirtualTablePipelineFactory {
      */
     private static void requireDerivable(final String columnId, final CelExpression.ResultKind kind,
             final FieldType carrier) {
+        if (kind == CelExpression.ResultKind.NULL) {
+            return; // convert() yields null for any carrier (the derived value is then omitted from the row)
+        }
         final boolean ok = switch (carrier) {
             case INT64 -> kind == CelExpression.ResultKind.INT;
             case FLOAT64 -> kind == CelExpression.ResultKind.DOUBLE;

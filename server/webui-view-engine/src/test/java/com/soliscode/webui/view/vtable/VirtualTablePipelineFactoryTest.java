@@ -4,7 +4,6 @@ import java.math.BigDecimal;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
-import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -101,7 +100,8 @@ class VirtualTablePipelineFactoryTest {
 
         final VirtualTablePipelineFactory.CompiledPipeline compiled =
                 VirtualTablePipelineFactory.compile(spec, schemas, sink);
-        assertEquals(Set.of("a", "c"), compiled.outputSchema().keySet(), "output schema is narrowed");
+        // Narrowed AND in the projected order (LinkedHashMap copy, not Map.copyOf — SUBSCRIBED is ordered).
+        assertEquals(List.of("a", "c"), List.copyOf(compiled.outputSchema().keySet()));
 
         compiled.pipeline().apply("t", new RecordDelta.Upsert(RecordKey.of("r1"),
                 FieldMap.builder().int64("a", 1).string("b", "drop").bool("c", true).build()));
@@ -138,6 +138,24 @@ class VirtualTablePipelineFactoryTest {
         assertDeriveRejected(FieldType.DECIMAL, "s"); // decimal ← string
         assertDeriveRejected(FieldType.STRING, "n"); //  string ← int
         assertDeriveRejected(FieldType.BOOL, "n"); //    bool    ← int
+        // An UNSIGNED result has no signed carrier (it would wrap): an int64 column needs an explicit int(...)
+        // cast, so a bare uint() result is rejected rather than silently narrowed.
+        assertDeriveRejected(FieldType.INT64, "uint(n)");
+    }
+
+    @Test
+    void allowsANullDerivedResult() {
+        // convert() yields null for any carrier and DeriveOperator omits it — so a null-typed derive builds
+        // (parity with runtime) and the column is simply absent from the row.
+        final VirtualTableSpec spec = new VirtualTableSpec("d", "t", List.of(new StageSpec.Derive(List.of(
+                new StageSpec.Derive.Column("maybe", FieldType.STRING, "null"),
+                new StageSpec.Derive.Column("keep", FieldType.INT64, "a")))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of("t", Map.of("a", FieldType.INT64));
+        VirtualTablePipelineFactory.build(spec, schemas, sink).apply("t",
+                new RecordDelta.Upsert(RecordKey.of("r1"), FieldMap.builder().int64("a", 7).build()));
+        final FieldMap row = output.get(RecordKey.of("r1"));
+        assertEquals(7L, row.getLong("keep"));
+        assertNull(row.get("maybe"), "a null derived result is omitted, not carried");
     }
 
     private void assertDeriveRejected(final FieldType carrier, final String expr) {

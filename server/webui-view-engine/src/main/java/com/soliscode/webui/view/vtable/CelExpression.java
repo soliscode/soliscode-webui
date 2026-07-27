@@ -65,13 +65,16 @@ public final class CelExpression {
      * The static (checked) result type of an expression — the classes of value it can yield. Known at
      * compile so a virtual-table filter can be required to be {@link #BOOL} and a derived column's result
      * required to fit its declared carrier, both rejected at construction rather than on the first row.
-     * {@link #OTHER} covers non-scalar or dynamic result types (lists, maps, timestamps, dyn).
+     * {@link #NULL} is the null literal's type (a derive may yield it — the value is then omitted — but a
+     * filter may not). {@link #OTHER} covers everything not carried directly: unsigned ints (which have no
+     * signed carrier and would wrap), non-scalar and dynamic types (lists, maps, timestamps, bytes, dyn).
      */
     public enum ResultKind {
         BOOL,
         INT,
         DOUBLE,
         STRING,
+        NULL,
         OTHER
     }
 
@@ -141,12 +144,18 @@ public final class CelExpression {
     }
 
     private static ResultKind resultKindOf(final Type type) {
+        if (type.getTypeKindCase() == Type.TypeKindCase.NULL) {
+            return ResultKind.NULL;
+        }
         if (type.getTypeKindCase() != Type.TypeKindCase.PRIMITIVE) {
             return ResultKind.OTHER;
         }
+        // UINT64 is deliberately NOT mapped to INT: there is no unsigned carrier, and CEL-Java hands an
+        // unsigned back as a signed Java long, so a large uint would wrap negative — force an explicit
+        // int(...) cast by classifying it OTHER (a uint-typed filter/derive result is then rejected).
         return switch (type.getPrimitive()) {
             case BOOL -> ResultKind.BOOL;
-            case INT64, UINT64 -> ResultKind.INT;
+            case INT64 -> ResultKind.INT;
             case DOUBLE -> ResultKind.DOUBLE;
             case STRING -> ResultKind.STRING;
             default -> ResultKind.OTHER;

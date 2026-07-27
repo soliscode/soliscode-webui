@@ -33,11 +33,14 @@ class CelExpressionTest {
     }
 
     @Test
-    void reportsOtherForNonScalarAndNonMappedResults() {
-        // A non-scalar result (a list) and a scalar CEL kind we don't carry (bytes) both report OTHER, so
-        // such an expression is rejected as a filter/derive rather than silently mis-carried.
+    void reportsNullAndOtherForUnmappedResults() {
+        // null is its own kind (a derive may carry it as absent); a list, bytes, and an UNSIGNED int (no
+        // signed carrier — would wrap) all report OTHER so they can't silently mis-carry into a column.
+        assertEquals(CelExpression.ResultKind.NULL, CelExpression.compile("null", Map.of()).resultKind());
         assertEquals(CelExpression.ResultKind.OTHER, CelExpression.compile("[1, 2]", Map.of()).resultKind());
         assertEquals(CelExpression.ResultKind.OTHER, CelExpression.compile("b'x'", Map.of()).resultKind());
+        assertEquals(CelExpression.ResultKind.OTHER,
+                CelExpression.compile("uint(n)", Map.of("n", FieldType.INT64)).resultKind());
     }
 
     @Test
