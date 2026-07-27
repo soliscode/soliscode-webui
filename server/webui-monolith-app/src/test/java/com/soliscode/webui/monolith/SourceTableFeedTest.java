@@ -100,7 +100,7 @@ class SourceTableFeedTest {
         final MaterializedTable target = new MaterializedTable("t");
         final FakeTransport transport = new FakeTransport();
         transport.snapshot = new SnapshotResponse(List.of(row("b", 10), row("c", 20)), Map.of(0, 42L), false);
-        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target);
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target, Runnable::run);
         feed.start();
         assertEquals(1, transport.subscribes);
 
@@ -129,7 +129,7 @@ class SourceTableFeedTest {
         final MaterializedTable target = new MaterializedTable("t");
         final FakeTransport transport = new FakeTransport();
         transport.snapshot = new SnapshotResponse(List.of(row("b", 10), row("c", 20)), Map.of(0, 42L), false);
-        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target);
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target, Runnable::run);
         feed.start();
 
         final RecordHandler oldHandler = transport.handler;
@@ -145,7 +145,7 @@ class SourceTableFeedTest {
         final MaterializedTable target = new MaterializedTable("t");
         final FakeTransport transport = new FakeTransport();
         transport.pending = new CompletableFuture<>(); // the snapshot completes asynchronously, on the test's cue
-        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target);
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target, Runnable::run);
         feed.start();
 
         transport.handler.onGap(0, 2, 5); // recover() requests the snapshot — the future is still pending
@@ -160,7 +160,7 @@ class SourceTableFeedTest {
         final MaterializedTable target = new MaterializedTable("t");
         final FakeTransport transport = new FakeTransport();
         transport.snapshotError = new IllegalStateException("no provider");
-        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target);
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target, Runnable::run);
         feed.start();
 
         transport.handler.onGap(0, 2, 5);

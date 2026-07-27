@@ -1,6 +1,8 @@
 package com.soliscode.webui.monolith;
 
 import java.util.Map;
+import java.util.concurrent.Executor;
+import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
@@ -36,11 +38,20 @@ final class SourceTableFeed implements AutoCloseable {
 
     private static final Logger log = LoggerFactory.getLogger(SourceTableFeed.class);
     private static final long SNAPSHOT_TIMEOUT_SECONDS = 10;
+    /** Recovery runs off the delivery thread (a daemon) — some transports complete requestSnapshot inline,
+     *  and closing the old subscription there would self-join the very thread that reported the gap. */
+    private static final Executor DEFAULT_RECOVERY_EXECUTOR =
+            Executors.newSingleThreadExecutor(runnable -> {
+                final Thread thread = new Thread(runnable, "vtable-source-recovery");
+                thread.setDaemon(true);
+                return thread;
+            });
 
     private final Transport transport;
     private final String adapterGroup;
     private final String tableId;
     private final MaterializedTable target;
+    private final Executor recoveryExecutor;
     // The current generation. A callback from a handler bound to a stale epoch is ignored — this fences the
     // old subscription's trailing/late deltas from applying after a recovery reset.
     private final AtomicLong epoch = new AtomicLong();
@@ -50,10 +61,17 @@ final class SourceTableFeed implements AutoCloseable {
 
     SourceTableFeed(final Transport busTransport, final String group, final String table,
             final MaterializedTable materializedTarget) {
+        this(busTransport, group, table, materializedTarget, DEFAULT_RECOVERY_EXECUTOR);
+    }
+
+    /** Test/policy seam: run recovery on {@code executor} (production uses a shared off-delivery daemon). */
+    SourceTableFeed(final Transport busTransport, final String group, final String table,
+            final MaterializedTable materializedTarget, final Executor executor) {
         this.transport = busTransport;
         this.adapterGroup = group;
         this.tableId = table;
         this.target = materializedTarget;
+        this.recoveryExecutor = executor;
     }
 
     /** Begin draining the table's stream from the start (the demand-driven source replays catch-up). */
@@ -73,30 +91,35 @@ final class SourceTableFeed implements AutoCloseable {
         transport.requestSnapshot(adapterGroup, tableId, new SnapshotRequest())
                 .toCompletableFuture()
                 .orTimeout(SNAPSHOT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
-                .whenComplete((response, error) -> {
-                    try {
-                        if (closed) {
-                            return;
-                        }
-                        if (error != null) {
-                            // No snapshot (source down / request timed out): resume the raw stream so the
-                            // table keeps healing from live deltas rather than freezing.
-                            log.warn("snapshot for {} failed; resuming the stream from start: {}",
-                                    tableId, error.toString());
-                            subscribe(Map.of());
-                            return;
-                        }
+                // On the recovery executor, NOT the delivery thread: some transports complete requestSnapshot
+                // inline, and subscribe() closes the old subscription (which may join the delivery thread).
+                .whenCompleteAsync((response, error) -> {
+                    if (closed) {
+                        recovering.set(false);
+                        return;
+                    }
+                    final Map<Integer, Long> watermark;
+                    if (error != null) {
+                        // No snapshot (source down / request timed out): resume the raw stream so the table
+                        // keeps healing from live deltas rather than freezing.
+                        log.warn("snapshot for {} failed; resuming the stream from start: {}",
+                                tableId, error.toString());
+                        watermark = Map.of();
+                    } else {
                         target.apply(new RecordDelta.Clear());
                         for (final TableRecord row : response.rows()) {
                             target.apply(new RecordDelta.Upsert(row.key(), row.fields()));
                         }
-                        subscribe(response.highWaterSeqByPartition());
+                        watermark = response.highWaterSeqByPartition();
                         log.info("re-snapshotted {} after a gap: {} rows, watermark {}",
-                                tableId, response.rows().size(), response.highWaterSeqByPartition());
-                    } finally {
-                        recovering.set(false);
+                                tableId, response.rows().size(), watermark);
                     }
-                });
+                    // Clear BEFORE exposing the replacement subscription, so an immediate gap on it (Kafka may
+                    // deliver the gap record's onDelta right after resubscribe) triggers a fresh recovery
+                    // rather than being single-flight-dropped.
+                    recovering.set(false);
+                    subscribe(watermark);
+                }, recoveryExecutor);
     }
 
     /** Subscribe a fresh generation from {@code watermark} and close the prior subscription (off-delivery). */
