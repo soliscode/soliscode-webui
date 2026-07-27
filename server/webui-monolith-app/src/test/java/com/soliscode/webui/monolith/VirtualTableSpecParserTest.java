@@ -207,6 +207,33 @@ class VirtualTableSpecParserTest {
     }
 
     @Test
+    void rejectsADeriveThatOverwritesAKeyColumn() {
+        // A derive preserves the RecordKey but replaces the field, so overwriting the key column 'k' would
+        // desync row identity from its key value.
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["k"],
+                "columns": [ {"id":"k","type":"string"}, {"id":"v","type":"int64"} ] },
+              { "id": "v", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "derive", "input": "t",
+                  "columns": [ {"id":"k","type":"string","expr":"'x'"} ] } ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsDuplicateDerivedColumnIds() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "t", "type": "source", "source": "s", "key": ["k"],
+                "columns": [ {"id":"k","type":"string"} ] },
+              { "id": "v", "type": "virtual", "key": ["k"],
+                "pipeline": [ { "op": "derive", "input": "t",
+                  "columns": [ {"id":"x","type":"int64","expr":"1"},
+                               {"id":"x","type":"string","expr":"null"} ] } ] }
+            ] }"""));
+    }
+
+    @Test
     void rejectsAnEmptyKey() {
         assertThrows(IllegalArgumentException.class, () -> parse("""
             { "tables": [

@@ -115,7 +115,8 @@ public final class VirtualTableSpecParser {
             throw new IllegalArgumentException(id + ": unknown source table '" + sourceTable + "'");
         }
 
-        final List<StageSpec> stages = parsePipeline(id, pipeline, sourceSchema, schemaOf);
+        final List<String> sourceKey = keyOf(sourceTable, sourceKeys, resolved);
+        final List<StageSpec> stages = parsePipeline(id, pipeline, sourceSchema, sourceKey, schemaOf);
         final VirtualTableSpec spec = new VirtualTableSpec(id, sourceTable, stages);
 
         final Set<String> inputs = inputTables(node);
@@ -165,9 +166,10 @@ public final class VirtualTableSpecParser {
      * column's type at the point the aggregate runs (after any upstream project/join/derive).
      */
     private static List<StageSpec> parsePipeline(final String id, final JsonNode pipeline,
-            final Map<String, FieldType> sourceSchema,
+            final Map<String, FieldType> sourceSchema, final List<String> sourceKey,
             final Function<String, Map<String, FieldType>> schemaOf) {
         final Map<String, FieldType> schema = new LinkedHashMap<>(sourceSchema);
+        List<String> currentKey = sourceKey; // re-keyed by an aggregate; other stages preserve it
         final List<StageSpec> stages = new ArrayList<>();
         for (int i = 0; i < pipeline.size(); i++) {
             final JsonNode stage = pipeline.get(i);
@@ -189,11 +191,21 @@ public final class VirtualTableSpecParser {
                 }
                 case "derive" -> {
                     final List<StageSpec.Derive.Column> cols = new ArrayList<>();
+                    final Set<String> seen = new LinkedHashSet<>();
                     for (final JsonNode col : stage.path("columns")) {
+                        final String colId = reqText(col, "id", id);
+                        if (!seen.add(colId)) {
+                            throw new IllegalArgumentException(id + ": duplicate derived column '" + colId + "'");
+                        }
+                        if (currentKey.contains(colId)) {
+                            // A derive replaces the field but preserves the RecordKey, so overwriting a key
+                            // column would leave the row identity out of step with its declared key value.
+                            throw new IllegalArgumentException(
+                                    id + ": derived column '" + colId + "' overwrites a key column");
+                        }
                         final FieldType type = deriveType(col.path("type").asText(""), id);
-                        cols.add(new StageSpec.Derive.Column(
-                                reqText(col, "id", id), type, reqText(col, "expr", id)));
-                        schema.put(col.path("id").asText(""), type);
+                        cols.add(new StageSpec.Derive.Column(colId, type, reqText(col, "expr", id)));
+                        schema.put(colId, type);
                     }
                     stages.add(new StageSpec.Derive(cols));
                 }
@@ -238,6 +250,7 @@ public final class VirtualTableSpecParser {
                     }
                     schema.clear();
                     schema.putAll(aggregated);
+                    currentKey = groupBy; // the aggregate re-keys its output by the group-by
                 }
                 default -> throw new IllegalArgumentException(
                         id + ": unsupported pipeline op '" + stage.path("op").asText("") + "'");
@@ -292,13 +305,21 @@ public final class VirtualTableSpecParser {
         return inputs;
     }
 
+    /** A table's key columns: a source's declared key, or a resolved virtual input's key. */
+    private static List<String> keyOf(final String table, final Map<String, List<String>> sourceKeys,
+            final Map<String, VirtualTableCatalog.Compiled> resolved) {
+        if (sourceKeys.containsKey(table)) {
+            return sourceKeys.get(table);
+        }
+        final VirtualTableCatalog.Compiled input = resolved.get(table);
+        return input == null ? List.of() : input.key();
+    }
+
     /** The pipeline's actual output key: the last aggregate's group-by, else the source table's key. */
     private static List<String> actualKey(final String sourceTable, final JsonNode pipeline,
             final Map<String, List<String>> sourceKeys,
             final Map<String, VirtualTableCatalog.Compiled> resolved) {
-        List<String> key = sourceKeys.containsKey(sourceTable)
-                ? sourceKeys.get(sourceTable)
-                : resolved.containsKey(sourceTable) ? resolved.get(sourceTable).key() : List.of();
+        List<String> key = keyOf(sourceTable, sourceKeys, resolved);
         for (final JsonNode stage : pipeline) {
             if ("aggregate".equals(stage.path("op").asText(""))) {
                 key = strings(stage.path("groupBy")); // an aggregate re-keys its output by the group-by
