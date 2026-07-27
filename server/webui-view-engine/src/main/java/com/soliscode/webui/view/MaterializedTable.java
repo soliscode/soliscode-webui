@@ -25,6 +25,8 @@ import com.soliscode.webui.common.record.RecordKey;
  */
 public final class MaterializedTable {
 
+    private static final System.Logger LOG = System.getLogger(MaterializedTable.class.getName());
+
     private final String tableId;
     private final Map<RecordKey, FieldMap> rows = new HashMap<>();
     private final List<SubscriptionView> views = new ArrayList<>();
@@ -96,10 +98,12 @@ public final class MaterializedTable {
      * delivered as {@code Upsert}s, immediately followed by every subsequent delta — one ordered, gap-free
      * stream, exactly once across the snapshot boundary. Delivery happens OUTSIDE this table's monitor with
      * at most one drainer per tap, so the listener may freely touch other tables. Close the returned handle
-     * to detach: no NEW delta is delivered after {@code close()} returns, though a callback already in
-     * progress runs to completion (the listener must not assume delivery has fully quiesced on return). The
-     * listener must not call this table's {@code apply} synchronously (a re-entrant apply only enqueues for
-     * the active drainer — it is delivered after the current callback returns, never nested). Used to feed a
+     * to detach: the tap is removed and its queue cleared under the monitor, so no delta enqueued after
+     * {@code close()} is ever delivered and none is further dequeued — but a delivery already dequeued when
+     * {@code close()} runs may still complete (delivery is off-monitor, so it can't be fenced synchronously).
+     * The listener must not call this table's {@code apply} synchronously (a re-entrant apply only enqueues
+     * for the active drainer — delivered after the current callback returns, never nested); a listener
+     * exception is logged and the delta dropped, so ingest and other taps keep running. Used to feed a
      * virtual table off a source (or an upstream virtual table's output) without republishing onto the bus.
      */
     public AutoCloseable tap(final RecordDeltaListener listener) {
@@ -212,7 +216,14 @@ public final class MaterializedTable {
                     }
                     delta = pending.poll();
                 }
-                listener.onDelta(delta); // outside the table monitor
+                try {
+                    listener.onDelta(delta); // outside the table monitor
+                } catch (final RuntimeException e) {
+                    // A misbehaving listener must not strand the drainer role (leaving the tap wedged) nor
+                    // break ingest / other taps: log, drop the delta, and keep draining.
+                    LOG.log(System.Logger.Level.WARNING,
+                            "tap listener failed on a delta; dropping it and continuing", e);
+                }
             }
         }
 

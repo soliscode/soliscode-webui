@@ -156,6 +156,26 @@ class MaterializedTableTapTest {
     }
 
     @Test
+    void aListenerExceptionIsIsolatedAndTheTapKeepsDraining() {
+        // A listener that throws on one delta must not wedge the tap (leave the drainer role stuck) nor break
+        // ingest: the bad delta is dropped, and the stream continues.
+        table.tap(delta -> {
+            if (delta instanceof final RecordDelta.Upsert u) {
+                if ("boom".equals(u.key().value())) {
+                    throw new IllegalStateException("boom");
+                }
+                received.add(delta);
+            }
+        });
+        table.apply(upsert("a", 1));    // delivered
+        table.apply(upsert("boom", 2)); // the listener throws — dropped, ingest keeps going
+        table.apply(upsert("c", 3));    // still delivered: the tap was not wedged
+
+        assertEquals(List.of("a", "c"),
+                received.stream().map(d -> ((RecordDelta.Upsert) d).key().value()).toList());
+    }
+
+    @Test
     void deliversAConcurrentLiveStreamInOrderExactlyOnce() throws InterruptedException {
         // A writer thread applies while the main thread taps + a listener that briefly blocks on its first
         // delivery — exercising the queue/drain path across threads. Every delta must arrive once, in order.
