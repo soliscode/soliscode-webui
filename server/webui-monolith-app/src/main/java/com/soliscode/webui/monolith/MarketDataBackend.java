@@ -31,6 +31,7 @@ import com.soliscode.webui.transport.spi.RecordHandler;
 import com.soliscode.webui.transport.spi.RecordSubscription;
 import com.soliscode.webui.transport.spi.TableStatus;
 import com.soliscode.webui.view.MaterializedTable;
+import com.soliscode.webui.view.vtable.VirtualTableRegistry;
 
 /**
  * The monolith's data path wired end to end through the {@link DefaultPluginHost plugin host} — the
@@ -129,6 +130,8 @@ public final class MarketDataBackend {
     private DefaultPluginHost host;
     private CommandService commandService;
     private DemandPublisher demandPublisher;
+    // Shares one evaluation per virtual table (linger on last release); driven by the metadata's vtables.
+    private final VirtualTableRegistry virtualTableRegistry = new VirtualTableRegistry();
     private RecordSubscription recordSubscription;
     private RecordSubscription blotterSubscription;
     private RecordSubscription ohlcSubscription;
@@ -174,6 +177,11 @@ public final class MarketDataBackend {
         // simulator subscriptions at start (catch-up) exactly as before. (10k instruments at ~5k updates/sec
         // — the grid v1 load target, doc 14 — now come from the metadata dataSource config.)
         metadataService.subscribe(new MetadataSourceReconciler(host, "monolith"));
+
+        // Run the active metadata's virtual tables (#45): each is instantiated over the bus transport and
+        // served as a local TableHandle, exactly like a source table. subscribe() reconciles the active
+        // definition synchronously (the bundled one defines none today, so this is a no-op at startup).
+        metadataService.subscribe(new VirtualTableService(transport, virtualTableRegistry, tables));
 
         // Command path: the router (UI-server side) + the plugin-host command bridge (adapter side) over the
         // same in-proc bus. The catalog is compiled from the active metadata (the bundled dev-harness defines
