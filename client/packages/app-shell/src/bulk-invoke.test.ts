@@ -1,10 +1,6 @@
 import type { ClientNotification, CommandDefinition } from '@soliscode/components';
-import type {
-  CommandHandle,
-  CommandState,
-  CommandTracker,
-  CommandValue,
-} from '@soliscode/connection';
+import type { CommandValue } from '@soliscode/connection';
+import type { CommandHandle, CommandState, CommandTracker } from '@soliscode/data';
 import { compile, type CompiledExpr } from '@soliscode/expr';
 import { describe, expect, it, vi } from 'vitest';
 

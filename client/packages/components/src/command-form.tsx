@@ -1,4 +1,5 @@
-import type { CommandTracker, CommandState, CommandValue } from '@soliscode/connection';
+import type { CommandValue } from '@soliscode/connection';
+import type { CommandState, CommandTracker } from '@soliscode/data';
 import { Alert, Button, DatePicker, Form, Input, InputNumber, Select, Switch } from 'antd';
 import { useEffect, useMemo, useRef, useState } from 'react';
 

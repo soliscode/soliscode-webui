@@ -35,13 +35,13 @@ import {
 } from '@soliscode/components';
 import {
   PanelStore,
-  type CommandTracker,
   type ConnectionClient,
   type FrameScheduler,
   type PanelRow,
   type SortSpec,
   type SubscribeSpec,
 } from '@soliscode/connection';
+import type { CommandTracker } from '@soliscode/data';
 import type { ThemeEngine } from '@soliscode/theme';
 
 import type { ViewModel } from './interpreter.js';

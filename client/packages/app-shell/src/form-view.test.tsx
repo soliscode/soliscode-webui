@@ -1,5 +1,5 @@
 import type { CommandDefinition } from '@soliscode/components';
-import type { CommandTracker } from '@soliscode/connection';
+import type { CommandTracker } from '@soliscode/data';
 import { waitFor } from '@testing-library/react';
 import { createRoot, type Root } from 'react-dom/client';
 import { describe, expect, it, vi } from 'vitest';

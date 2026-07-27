@@ -2,6 +2,11 @@
 
 **Package**: `@soliscode/data`.
 
+> **Status (#48):** the `@soliscode/data` package now exists and owns the `CommandTracker` (moved out of
+> `@soliscode/connection` per the Codex M5.19 design review, #19 — forms depend on data, not connection
+> directly). The `PanelStore`s and the rAF `FrameScheduler` still ship from `@soliscode/connection` for
+> now; migrating them here (their React hooks in a `react/` subtree, per the arch layering) is a follow-up.
+
 ## Responsibility
 
 The streaming-data state domain: per-panel `PanelStore`s that hold viewport rows and apply

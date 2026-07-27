@@ -27,13 +27,13 @@ import {
   type ToastNotifier,
 } from '@soliscode/components';
 import {
-  CommandTracker,
   createFrameScheduler,
   createTelemetryCollector,
   type ConnectionClient,
   type FrameScheduler,
   type PanelRow,
 } from '@soliscode/connection';
+import { CommandTracker } from '@soliscode/data';
 import type { ExprContext } from '@soliscode/expr';
 import {
   createConnectionSettingsStore,

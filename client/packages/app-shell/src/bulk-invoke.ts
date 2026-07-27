@@ -16,7 +16,8 @@ import {
   type ClientNotification,
   type CommandDefinition,
 } from '@soliscode/components';
-import type { CommandState, CommandTracker, CommandValue } from '@soliscode/connection';
+import type { CommandValue } from '@soliscode/connection';
+import type { CommandState, CommandTracker } from '@soliscode/data';
 import { referencesRoot, type CompiledExpr, type ExprContext } from '@soliscode/expr';
 
 /** How many per-row commands may be in flight at once (keeps a large selection off the command lane). */

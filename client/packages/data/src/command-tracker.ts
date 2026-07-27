@@ -1,5 +1,9 @@
-import type { ConnectionClient } from './client.js';
-import type { CommandFieldErrorData, CommandMessage, CommandValue } from './status.js';
+import type {
+  CommandFieldErrorData,
+  CommandMessage,
+  CommandValue,
+  ConnectionClient,
+} from '@soliscode/connection';
 
 /**
  * The observable lifecycle state of one submitted command (forms.md §command lifecycle UX). Starts at
