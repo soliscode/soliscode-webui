@@ -1,0 +1,134 @@
+package com.soliscode.webui.monolith;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Map;
+import java.util.concurrent.CompletableFuture;
+import java.util.concurrent.CompletionStage;
+
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.common.record.TableRecord;
+import com.soliscode.webui.transport.spi.DemandPublisher;
+import com.soliscode.webui.transport.spi.DemandView;
+import com.soliscode.webui.transport.spi.RecordHandler;
+import com.soliscode.webui.transport.spi.RecordPublisher;
+import com.soliscode.webui.transport.spi.RecordSubscription;
+import com.soliscode.webui.transport.spi.SnapshotProvider;
+import com.soliscode.webui.transport.spi.SnapshotRequest;
+import com.soliscode.webui.transport.spi.SnapshotResponse;
+import com.soliscode.webui.transport.spi.SnapshotServer;
+import com.soliscode.webui.transport.spi.Transport;
+import com.soliscode.webui.view.MaterializedTable;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** A source table's bus drain recovers a detected gap by re-snapshotting + resuming from the watermark (#45). */
+class SourceTableFeedTest {
+
+    /** A minimal transport: captures the subscribed handler + watermark and serves a configured snapshot. */
+    private static final class FakeTransport implements Transport {
+        private RecordHandler handler;
+        private Map<Integer, Long> lastWatermark;
+        private int subscribes;
+        private final List<Boolean> closed = new ArrayList<>();
+        private SnapshotResponse snapshot;
+        private RuntimeException snapshotError;
+
+        @Override
+        public RecordSubscription subscribeRecords(final String tableId, final Map<Integer, Long> fromWatermark,
+                final RecordHandler recordHandler) {
+            this.handler = recordHandler;
+            this.lastWatermark = fromWatermark;
+            this.subscribes++;
+            final int index = closed.size();
+            closed.add(false);
+            return () -> closed.set(index, true);
+        }
+
+        @Override
+        public CompletionStage<SnapshotResponse> requestSnapshot(final String adapterGroup, final String tableId,
+                final SnapshotRequest request) {
+            return snapshotError != null
+                    ? CompletableFuture.failedFuture(snapshotError)
+                    : CompletableFuture.completedFuture(snapshot);
+        }
+
+        @Override
+        public RecordPublisher recordPublisher(final String tableId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public SnapshotServer snapshotServer(final String tableId, final SnapshotProvider provider) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public DemandPublisher demandPublisher(final String uiServerId) {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public DemandView demandView() {
+            throw new UnsupportedOperationException();
+        }
+
+        @Override
+        public void close() {
+        }
+    }
+
+    private static FieldMap fields(final long n) {
+        return FieldMap.builder().int64("n", n).build();
+    }
+
+    private static TableRecord row(final String key, final long n) {
+        return new TableRecord("t", RecordKey.of(key), 0L, 0L, fields(n));
+    }
+
+    @Test
+    void recoversFromAGapByReSnapshottingAndResumingFromTheWatermark() {
+        final MaterializedTable target = new MaterializedTable("t");
+        final FakeTransport transport = new FakeTransport();
+        transport.snapshot = new SnapshotResponse(List.of(row("b", 10), row("c", 20)), Map.of(0, 42L), false);
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target);
+        feed.start();
+        assertEquals(1, transport.subscribes);
+
+        // A live delta before the gap.
+        transport.handler.onDelta(0, 1, 0, new RecordDelta.Upsert(RecordKey.of("a"), fields(1)));
+        assertEquals(1, target.size());
+
+        // A gap → re-snapshot: Clear (drops 'a') + the snapshot rows (b, c), resume from the high-water.
+        transport.handler.onGap(0, 2, 5);
+        assertEquals(2, target.size(), "the table was reset to the snapshot (a wiped; b + c applied)");
+        assertEquals(2, transport.subscribes, "re-subscribed after the snapshot");
+        assertEquals(Map.of(0, 42L), transport.lastWatermark, "resumed from the snapshot high-water");
+        assertTrue(transport.closed.get(0), "the old (lossy) subscription was closed");
+
+        // Post-recovery deltas flow on the new subscription into the healed table.
+        transport.handler.onDelta(0, 43, 0, new RecordDelta.Upsert(RecordKey.of("d"), fields(4)));
+        assertEquals(3, target.size());
+        feed.close();
+        assertTrue(transport.closed.get(1), "close() detaches the current subscription");
+    }
+
+    @Test
+    void resumesTheStreamWhenTheSnapshotFails() {
+        final MaterializedTable target = new MaterializedTable("t");
+        final FakeTransport transport = new FakeTransport();
+        transport.snapshotError = new IllegalStateException("no provider");
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target);
+        feed.start();
+
+        transport.handler.onGap(0, 2, 5);
+        // Best-effort: even without a snapshot, resubscribe so the table keeps healing from live deltas.
+        assertEquals(2, transport.subscribes, "re-subscribed despite the snapshot failure");
+        feed.close();
+    }
+}
