@@ -29,8 +29,11 @@ public final class MaterializedTable {
     private final Map<RecordKey, FieldMap> rows = new HashMap<>();
     private final List<SubscriptionView> views = new ArrayList<>();
     // Raw delta taps (#45): unlike views (which run under the table monitor), a tap is delivered OUTSIDE
-    // the monitor so a downstream consumer that touches another table (e.g. a virtual table's pipeline)
-    // can't chain the store's monitor into a cross-table lock — and a slow consumer can't stall ingest.
+    // the monitor, so a downstream consumer that touches another table (e.g. a virtual table's pipeline)
+    // can't chain the store's monitor into a cross-table lock. At most one drainer runs per tap (a monitor-
+    // guarded flag); a concurrent applier enqueues and returns rather than delivering. Delivery is still
+    // inline on the drainer's thread, so a slow listener backpressures that table's ingest — but holds no
+    // monitor while it runs (a re-entrant same-table apply from a listener therefore only enqueues).
     private final Set<Tap> taps = new LinkedHashSet<>();
 
     public MaterializedTable(final String id) {
@@ -47,7 +50,7 @@ public final class MaterializedTable {
 
     /** Applies one delta to the stored rows, fans the effect out to pinned views, and taps it downstream. */
     public void apply(final RecordDelta delta) {
-        final List<Tap> toDrain;
+        final List<Tap> toDrain = new ArrayList<>();
         synchronized (this) {
             switch (delta) {
                 case RecordDelta.Upsert upsert -> {
@@ -78,35 +81,43 @@ public final class MaterializedTable {
                 }
             }
             for (final Tap tap : taps) {
-                tap.enqueue(delta); // buffered under the monitor; delivered below, outside it
+                if (tap.enqueueAndClaim(delta)) {
+                    toDrain.add(tap); // this thread becomes the sole drainer for this tap
+                }
             }
-            toDrain = taps.isEmpty() ? List.of() : new ArrayList<>(taps);
         }
         for (final Tap tap : toDrain) {
-            tap.drain();
+            tap.drain(); // outside the monitor
         }
     }
 
     /**
      * Attach a raw delta {@code listener} with a consistent initial snapshot (#45): the current rows are
-     * delivered as {@code Upsert}s, immediately followed by every subsequent delta — one ordered,
-     * gap-free stream, exactly once across the snapshot boundary. Delivery happens OUTSIDE this table's
-     * monitor and is serialized per tap, so the listener may freely touch other tables; close the returned
-     * handle to detach (in-flight and queued deltas stop). Used to feed a virtual table off a source (or an
-     * upstream virtual table's output) without republishing onto the bus.
+     * delivered as {@code Upsert}s, immediately followed by every subsequent delta — one ordered, gap-free
+     * stream, exactly once across the snapshot boundary. Delivery happens OUTSIDE this table's monitor with
+     * at most one drainer per tap, so the listener may freely touch other tables. Close the returned handle
+     * to detach: no NEW delta is delivered after {@code close()} returns, though a callback already in
+     * progress runs to completion (the listener must not assume delivery has fully quiesced on return). The
+     * listener must not call this table's {@code apply} synchronously (a re-entrant apply only enqueues for
+     * the active drainer — it is delivered after the current callback returns, never nested). Used to feed a
+     * virtual table off a source (or an upstream virtual table's output) without republishing onto the bus.
      */
     public AutoCloseable tap(final RecordDeltaListener listener) {
         Objects.requireNonNull(listener, "listener");
         final Tap tap = new Tap(listener);
+        final boolean drainHere;
         synchronized (this) {
             // Register first (so a concurrent apply queues live deltas AFTER the snapshot), then seed the
             // queue with the current rows as Upserts — the whole ordered stream is drained below.
             taps.add(tap);
             for (final Map.Entry<RecordKey, FieldMap> row : rows.entrySet()) {
-                tap.enqueue(new RecordDelta.Upsert(row.getKey(), row.getValue()));
+                tap.pending.add(new RecordDelta.Upsert(row.getKey(), row.getValue()));
             }
+            drainHere = tap.claimDrain();
         }
-        tap.drain(); // outside the monitor: the snapshot, then any live deltas queued since registration
+        if (drainHere) {
+            tap.drain(); // outside the monitor: the snapshot, then any live deltas queued since registration
+        }
         return tap;
     }
 
@@ -157,41 +168,51 @@ public final class MaterializedTable {
     }
 
     /**
-     * One attached tap. Live deltas are queued under the table monitor (a cheap enqueue) and delivered by
-     * {@link #drain()} outside it, serialized by {@code deliveryLock} so the snapshot replay and every
-     * subsequent delta reach the listener in order, exactly once. Lock order is always
-     * {@code deliveryLock} → table monitor (only {@code drain()} nests them, and {@code apply()} releases
-     * the monitor before draining), so there is no deadlock.
+     * One attached tap. Live deltas are queued under the table monitor (a cheap enqueue); exactly one
+     * drainer at a time delivers them ({@code draining} guards that, also under the monitor), OUTSIDE the
+     * monitor and in FIFO order — so the snapshot replay and every subsequent delta reach the listener once,
+     * in order. There is no per-tap delivery lock, so a re-entrant same-table {@code apply} (or fan-out
+     * across several taps) can never deadlock: a would-be second drainer just enqueues and the active drainer
+     * picks the delta up on its next poll.
      */
     private final class Tap implements AutoCloseable {
 
         private final RecordDeltaListener listener;
-        private final Object deliveryLock = new Object();
         private final Queue<RecordDelta> pending = new ArrayDeque<>(); // guarded by the table monitor
-        private boolean closed; // guarded by the table monitor
+        private boolean draining; // guarded by the table monitor — one active drainer at a time
+        private boolean closed;   // guarded by the table monitor
 
         private Tap(final RecordDeltaListener recordDeltaListener) {
             this.listener = recordDeltaListener;
         }
 
-        /** Buffer a delta; always called while holding the table monitor. */
-        private void enqueue(final RecordDelta delta) {
+        /** Buffer a delta and claim the drainer role if none is active; always called under the monitor. */
+        private boolean enqueueAndClaim(final RecordDelta delta) {
             pending.add(delta);
+            return claimDrain();
         }
 
-        /** Deliver every queued delta in order, outside the table monitor (one drainer at a time per tap). */
+        /** Become the sole drainer iff none is active and the tap is open; always called under the monitor. */
+        private boolean claimDrain() {
+            if (draining || closed) {
+                return false;
+            }
+            draining = true;
+            return true;
+        }
+
+        /** Deliver every queued delta in FIFO order, outside the monitor, until the queue drains. */
         private void drain() {
-            synchronized (deliveryLock) {
-                while (true) {
-                    final RecordDelta delta;
-                    synchronized (MaterializedTable.this) {
-                        if (closed || pending.isEmpty()) {
-                            return;
-                        }
-                        delta = pending.poll();
+            while (true) {
+                final RecordDelta delta;
+                synchronized (MaterializedTable.this) {
+                    if (closed || pending.isEmpty()) {
+                        draining = false; // release the drainer role; a later apply re-claims it
+                        return;
                     }
-                    listener.onDelta(delta); // outside the table monitor
+                    delta = pending.poll();
                 }
+                listener.onDelta(delta); // outside the table monitor
             }
         }
 

@@ -4,12 +4,14 @@ import java.util.ArrayList;
 import java.util.List;
 
 import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.Timeout;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertInstanceOf;
 
 /** The atomic snapshot+subscribe delta tap (#45): a consistent snapshot then an ordered live stream. */
@@ -94,6 +96,63 @@ class MaterializedTableTapTest {
         table.apply(upsert("b", 2));
         assertEquals(2, received.size());
         assertEquals(2, second.size());
+    }
+
+    @Test
+    @Timeout(5)
+    void aReentrantSameTableApplyIsQueuedNotNestedAndNeverDeadlocks() {
+        // Two taps whose listeners re-enter apply() on the SAME table. With a per-tap delivery lock this
+        // would deadlock across the two taps; the single-drainer flag makes a re-entrant apply merely
+        // enqueue for the active drainer (delivered after the current callback, never nested), so it can't
+        // deadlock. The @Timeout catches a regression as a failure rather than a hung suite.
+        final List<String> tap1 = new ArrayList<>();
+        final List<String> tap2 = new ArrayList<>();
+        final boolean[] reentered = {false};
+        table.tap(delta -> {
+            if (delta instanceof final RecordDelta.Upsert u) {
+                tap1.add(u.key().value());
+                if (!reentered[0]) {
+                    reentered[0] = true;
+                    table.apply(upsert("reentrant", 7)); // re-enter once (bounded)
+                }
+            }
+        });
+        table.tap(delta -> {
+            if (delta instanceof final RecordDelta.Upsert u) {
+                tap2.add(u.key().value());
+            }
+        });
+
+        table.apply(upsert("a", 1));
+
+        assertEquals(List.of("a", "reentrant"), tap1, "delivered in order, the re-entrant row after 'a'");
+        assertEquals(List.of("a", "reentrant"), tap2, "the other tap also gets the re-entrant row, in order");
+    }
+
+    @Test
+    void closingMidStreamStopsFurtherDelivery() {
+        final AutoCloseable[] handle = new AutoCloseable[1];
+        handle[0] = table.tap(delta -> {
+            received.add(delta);
+            if (received.size() == 2) {
+                closeQuietly(handle[0]); // close from within the listener, mid-stream
+            }
+        });
+        table.apply(upsert("a", 1));
+        table.apply(upsert("b", 2)); // the listener closes on this one
+        table.apply(upsert("c", 3)); // must not be delivered — the tap is detached
+
+        assertEquals(2, received.size(), "no delivery after an in-listener close");
+        assertFalse(received.stream().anyMatch(d -> d instanceof RecordDelta.Upsert u
+                && "c".equals(u.key().value())));
+    }
+
+    private static void closeQuietly(final AutoCloseable closeable) {
+        try {
+            closeable.close();
+        } catch (final Exception e) {
+            throw new IllegalStateException(e);
+        }
     }
 
     @Test
