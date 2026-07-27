@@ -8,6 +8,12 @@ export interface ConnStatus {
    * Undefined on the first connect / connecting / disconnected.
    */
   resumed?: boolean;
+  /**
+   * Optional server capabilities from the WELCOME frame (SWP 1.12+) — feature flags a window uses to
+   * gate optional behaviour (e.g. `'locate'` enables off-window type-ahead via a LOCATE query). Absent
+   * on `connecting` / `disconnected` and from a pre-1.12 server; a window treats an unknown flag as off.
+   */
+  capabilities?: string[];
 }
 
 /**
@@ -125,6 +131,19 @@ export type PortRequest =
       filter?: string;
     }
   | { type: 'viewport'; subId: number; first: number; last: number }
+  // A LOCATE prefix query (#53, SWP 1.12): find the first row whose primary-sort-column value
+  // case-sensitively starts with `prefix`, in the server's full sorted order, for off-window type-ahead.
+  // The worker routes the correlated LOCATED reply back by `correlation`. Answerable only when the server
+  // advertised the `'locate'` capability and the column is the string primary sort column (else found=false).
+  | {
+      type: 'locate';
+      subId: number;
+      correlation: number;
+      column: string;
+      prefix: string;
+      fromIndex: number;
+      forward: boolean;
+    }
   | { type: 'unsubscribe'; subId: number }
   // Client telemetry/audit (doc 10): windows post semantic actions + metric samples; the worker
   // accumulates them in bounded ring buffers and flushes each to one ACTION_LOG / CLIENT_METRICS frame
@@ -272,6 +291,20 @@ export interface MetadataMessage {
   etag: string;
   notModified: boolean;
   definition: string;
+}
+
+/**
+ * Worker→window reply to a `locate` (matched by correlation, #53): the located row's absolute sorted-order
+ * `index` + stable `key`, or `found = false` when the query was unanswerable (non-string / non-primary-sort
+ * column, tree view, over-long prefix) or matched no row — the window then keeps its loaded-window scan.
+ * `index`/`key` are zeroed when not found.
+ */
+export interface LocatedMessage {
+  kind: 'located';
+  correlation: number;
+  found: boolean;
+  index: number;
+  key: string;
 }
 
 /** Worker→window reply to a wsRequest (matched by correlation); the affected/listed resources. */

@@ -28,6 +28,7 @@ import type {
   DecodedColumn,
   DecodedDelta,
   LinkContextMessage,
+  LocatedMessage,
   MetadataMessage,
   MetadataUpdateMessage,
   NotificationMessage,
@@ -71,6 +72,13 @@ export interface SubscribeRejection {
   terminal: boolean;
 }
 
+/** The resolved answer to a {@link SubscriptionChannel.locate}: the row's sorted-order index + key. */
+export interface LocatedResult {
+  found: boolean;
+  index: number;
+  key: string;
+}
+
 /** A live subscription: callbacks for its frames plus viewport/teardown controls. */
 export interface SubscriptionChannel {
   readonly subId: number;
@@ -95,6 +103,19 @@ export interface SubscriptionChannel {
    * invalid filter comes back via {@link onReject} with `terminal: false`.
    */
   updateFilter(filter: string): void;
+  /**
+   * Locate the first row whose primary-sort-column value case-sensitively starts with `prefix` in the
+   * server's full sorted order (#53), for off-window type-ahead. `fromIndex` is the inclusive cycle
+   * anchor; `forward` walks down the order (else up). Resolves `found = false` — never rejects — when the
+   * server lacks the `'locate'` capability, the column is unanswerable, or nothing matched, so the caller
+   * simply keeps its loaded-window scan.
+   */
+  locate(
+    column: string,
+    prefix: string,
+    fromIndex: number,
+    forward: boolean
+  ): Promise<LocatedResult>;
   unsubscribe(): void;
 }
 
@@ -253,6 +274,8 @@ interface ChannelInternals {
 const PKCE_STORAGE_KEY = 'swp.oidc.pkce';
 /** A metadata fetch that gets no reply (e.g. the session ended) rejects after this, never hangs. */
 const METADATA_TIMEOUT_MS = 15_000;
+/** Backstop a pending LOCATE; on expiry it resolves found=false (the worker replies well within this). */
+const LOCATE_TIMEOUT_MS = 12_000;
 /** The WS_* repository kind for workspaces (settings + user themes reuse the family later). */
 const WS_RESOURCE = 'workspace';
 
@@ -271,6 +294,9 @@ export function createConnectionClient(
   const authListeners = new Set<(a: AuthMessage) => void>();
   const channels = new Map<number, ChannelInternals>();
   const pendingMetadata = new Map<number, (result: MetadataResult) => void>();
+  // A LOCATE settles on a `located` reply (matched by correlation) or the timeout; either resolves the
+  // promise (never rejects) so a type-ahead miss silently falls back to the loaded-window scan (#53).
+  const pendingLocate = new Map<number, (result: LocatedMessage) => void>();
   // A WS_* request settles on a wsResult (success) OR a wsError (a correlated server ERROR / disconnect,
   // #96) — hence both a resolve and a reject; the shared timeout is the third settle path.
   const pendingWs = new Map<
@@ -313,6 +339,7 @@ export function createConnectionClient(
       | SubMessage
       | AuthMessage
       | MetadataMessage
+      | LocatedMessage
       | MetadataUpdateMessage
       | WsResultMessage
       | WsErrorMessage
@@ -353,6 +380,11 @@ export function createConnectionClient(
       if (data.kind === 'metadata') {
         pendingMetadata.get(data.correlation)?.(data);
         pendingMetadata.delete(data.correlation);
+        return;
+      }
+      if (data.kind === 'located') {
+        pendingLocate.get(data.correlation)?.(data);
+        pendingLocate.delete(data.correlation);
         return;
       }
       if (data.kind === 'wsResult') {
@@ -616,6 +648,26 @@ export function createConnectionClient(
       },
       updateFilter(filter) {
         send({ type: 'subscribeUpdate', subId, filter });
+      },
+      locate(column, prefix, fromIndex, forward) {
+        return new Promise<LocatedResult>((resolve) => {
+          // Gate on the server's advertised capability — a pre-1.12 server (or one without 'locate')
+          // would not answer, so resolve found=false without a round-trip and keep the loaded-window scan.
+          if (!current.capabilities?.includes('locate')) {
+            resolve({ found: false, index: 0, key: '' });
+            return;
+          }
+          const correlation = idBase + ++idCounter;
+          const timer = setTimeout(() => {
+            pendingLocate.delete(correlation);
+            resolve({ found: false, index: 0, key: '' }); // best-effort: degrade to the loaded-window scan
+          }, LOCATE_TIMEOUT_MS);
+          pendingLocate.set(correlation, (result) => {
+            clearTimeout(timer);
+            resolve({ found: result.found, index: result.index, key: result.key });
+          });
+          send({ type: 'locate', subId, correlation, column, prefix, fromIndex, forward });
+        });
       },
       unsubscribe() {
         send({ type: 'unsubscribe', subId });

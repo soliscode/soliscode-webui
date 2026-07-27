@@ -466,6 +466,69 @@ describe('SolisGrid type-ahead (loaded rows, issue #53)', () => {
     grid.destroy();
     container.remove();
   });
+
+  it('matches case-sensitively on the raw value (a lower-case key does not match)', () => {
+    const { container, grid, root } = typeaheadGrid();
+    const before = focusedKey(container);
+    type(root, 'm'); // lower-case 'm' matches neither 'Microsoft' nor 'Meta' — case-sensitive raw (#53)
+    expect(focusedKey(container)).toBe(before); // focus unchanged (the loaded scan found nothing)
+    grid.destroy();
+    container.remove();
+  });
+
+  // A grid whose store reports more rows than it has loaded, plus an onLocate the test controls, so the
+  // off-window LOCATE fallback (#53) can be exercised.
+  const locatingGrid = (
+    onLocate: SolisGridOptions['onLocate']
+  ): { container: HTMLElement; grid: SolisGrid; root: HTMLElement | null } => {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(
+      container,
+      { rows: () => NAMES, total: () => 1000, onChange: () => () => undefined },
+      { columns: [{ id: 'a', title: 'A' }], keyboardNavigation: true, onLocate }
+    );
+    const root = container.querySelector<HTMLElement>('.sc-grid');
+    root?.focus();
+    return { container, grid, root };
+  };
+  const flush = (): Promise<void> =>
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+
+  it('falls back to a server LOCATE when no loaded row matches, then focuses the result', async () => {
+    const onLocate = vi.fn(() => Promise.resolve({ found: true, index: 2, key: 'r2' }));
+    const { container, grid, root } = locatingGrid(onLocate);
+    type(root, 'Z'); // matches none of Apple/Microsoft/Meta in the loaded window
+    // The primary sort column defaults to the first column; anchor 0, forward, raw prefix 'Z'.
+    expect(onLocate).toHaveBeenCalledWith('Z', 'a', 0, true);
+    await flush();
+    expect(focusedKey(container)).toBe('r2'); // scrolled/focused the located row
+    grid.destroy();
+    container.remove();
+  });
+
+  it('does not call the server LOCATE when a loaded row matches', () => {
+    const onLocate = vi.fn(() => Promise.resolve({ found: false, index: 0, key: '' }));
+    const { container, grid, root } = locatingGrid(onLocate);
+    type(root, 'M'); // Microsoft matches in the loaded window — no server round-trip
+    expect(focusedKey(container)).toBe('r1');
+    expect(onLocate).not.toHaveBeenCalled();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('leaves focus put when the server LOCATE finds nothing', async () => {
+    const onLocate = vi.fn(() => Promise.resolve({ found: false, index: 0, key: '' }));
+    const { container, grid, root } = locatingGrid(onLocate);
+    const before = focusedKey(container);
+    type(root, 'Z');
+    await flush();
+    expect(focusedKey(container)).toBe(before);
+    grid.destroy();
+    container.remove();
+  });
 });
 
 describe('SolisGrid selection copy cache (off-window, issue #53)', () => {

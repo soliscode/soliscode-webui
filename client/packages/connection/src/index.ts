@@ -4,6 +4,7 @@ export {
   type ConnectionOptions,
   type MetadataResult,
   type SubscriptionChannel,
+  type LocatedResult,
   type SubscribedInfo,
   type SubscribeRejection,
   type ResourceClient,

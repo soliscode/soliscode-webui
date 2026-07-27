@@ -116,9 +116,21 @@ roving tabindex, arrow/Home/End navigation, Enter/Space to toggle a visibility/p
 to close and return focus to the grid (issue #53). **Clipboard** covers the whole selection the client
 has *observed*: each selected row is snapshotted by value when loaded, so Ctrl/Cmd+C still copies a
 selected row after it scrolls out of the loaded window (the loaded row is preferred for freshness; a
-selected key never observed here — e.g. an off-window link selection — is simply absent). **Still
-viewport-scoped** (needs server support, tracked in #53): a Shift range or drag whose anchor scrolled
-out resets to a single, and type-ahead reaches only loaded rows.
+selected key never observed here — e.g. an off-window link selection — is simply absent). **Range
+selection is still viewport-scoped** (needs a server bounded key-range query, tracked in #53 slice 2): a
+Shift range or drag whose anchor scrolled out resets to a single.
+
+**Type-ahead reaches the full table (#53).** A printable key scans the loaded window for the first row
+whose primary-sort-column value starts with the accumulated prefix (repeating a single char cycles; a new
+char extends + re-searches from the top). The match is **case-sensitive on the raw value** — it must
+agree with the server, whose order tree is keyed by the raw sort string. When no loaded row matches, the
+grid falls back to a **LOCATE** query (`SubscriptionChannel.locate` → doc 08): the server binary-searches
+the full sorted order and returns the first match's absolute index, which the grid scrolls into view and
+focuses via the same pending-focus path as keyboard `End`. The fallback is gated on the server's WELCOME
+`locate` capability (a pre-1.12 server, a non-string / non-primary-sort column, or a tree view answers
+`found=false`, leaving the loaded-window scan as the only behaviour). A reply is applied only while the
+same prefix is still active, so a stale reply (the reset timer fired, or a newer keystroke superseded it)
+never yanks focus.
 
 **Quick search (loaded rows, tables.md T9).** A client-only find toolbar (opened by Cmd/Ctrl+F when
 the grid is focused, or its trigger button) highlights and steps between matches within the *loaded*

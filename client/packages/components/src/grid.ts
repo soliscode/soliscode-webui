@@ -170,6 +170,19 @@ export interface SolisGridOptions {
   /** Invoked (debounced) with the search query when the user edits the search box. */
   onSearchChange?: (query: string) => void;
   /**
+   * Full-table type-ahead fallback (#53): when a keyboard type-ahead prefix matches no LOADED row, the
+   * grid calls this to locate the first match in the server's FULL sorted order and scrolls to it. Given
+   * the case-sensitive prefix, the primary sort column, an inclusive cycle anchor index, and the search
+   * direction (always forward); resolves the absolute row index + key, or `found=false` (the grid then
+   * leaves focus put). Absent → type-ahead stays confined to the loaded window. Wired to `channel.locate`.
+   */
+  onLocate?: (
+    prefix: string,
+    column: string,
+    fromIndex: number,
+    forward: boolean
+  ) => Promise<{ found: boolean; index: number; key: string }>;
+  /**
    * Enables the client-only **quick search** (tables.md T9): a fixed-height toolbar above the grid that
    * highlights + jumps between matches within the currently LOADED viewport rows, with zero server
    * round-trip (labelled "loaded rows" to distinguish it from the server-side full search). Independent
@@ -524,6 +537,12 @@ export class SolisGrid {
   private filterDebounce: ReturnType<typeof setTimeout> | undefined;
   private readonly searchable: boolean;
   private readonly onSearchChange?: (query: string) => void;
+  private readonly onLocate?: (
+    prefix: string,
+    column: string,
+    fromIndex: number,
+    forward: boolean
+  ) => Promise<{ found: boolean; index: number; key: string }>;
   private searchInputEl?: HTMLInputElement;
   private searchDebounce: ReturnType<typeof setTimeout> | undefined;
   // Quick search (client-only find within loaded rows). Match state is fully derived from the loaded
@@ -650,6 +669,7 @@ export class SolisGrid {
     this.filterDebounceMs = options.filterDebounceMs ?? 300;
     this.searchable = options.searchable ?? false;
     this.onSearchChange = options.onSearchChange;
+    this.onLocate = options.onLocate;
     this.quickSearchEnabled = options.quickSearch ?? false;
     this.keyboardNav = options.keyboardNavigation ?? false;
     this.selectionMode = options.selectionMode ?? 'none';
@@ -1339,7 +1359,9 @@ export class SolisGrid {
     if (column === undefined || rows.length === 0) {
       return false;
     }
-    const ch = event.key.toLowerCase();
+    // Case-SENSITIVE on the raw cell value — the server-side LOCATE fallback (#53) matches on the raw
+    // string in the order tree, so the loaded-window scan must match identically or the two disagree.
+    const ch = event.key;
     // Same single character repeated ⇒ cycle to the next match; otherwise extend the prefix + search
     // from the top so accumulating characters narrows to the first match.
     const cycle = this.typeaheadQuery === ch;
@@ -1357,12 +1379,32 @@ export class SolisGrid {
     const startIndex = cycle ? rows.findIndex((row) => row.key === this.focusCell?.rowKey) + 1 : 0;
     for (let i = 0; i < rows.length; i += 1) {
       const row = rows[(startIndex + i) % rows.length];
-      if (row && formatCell(row.fields[column]).toLowerCase().startsWith(query)) {
+      if (row && formatCell(row.fields[column]).startsWith(query)) {
         this.setFocusCell({ rowKey: row.key, columnId: column }, { scroll: true });
-        break;
+        return true;
       }
     }
+    // No LOADED row matched: fall back to a full-table LOCATE so type-ahead reaches off-window rows
+    // (#53). Anchor the cycle just past the focused row's absolute index (repeated char), else the top.
+    this.locateOffWindow(query, column, cycle);
     return true; // type-ahead owns the printable key while active, even if nothing matched
+  }
+
+  /** Ask the host to locate a type-ahead prefix match in the full sorted order, then scroll to it (#53). */
+  private locateOffWindow(query: string, column: string, cycle: boolean): void {
+    const locate = this.onLocate;
+    if (!locate) {
+      return;
+    }
+    const focusRow = this.store.rows().find((row) => row.key === this.focusCell?.rowKey);
+    const fromIndex = cycle && focusRow ? focusRow.index + 1 : 0;
+    void locate(query, column, fromIndex, true).then((result) => {
+      // Ignore a stale reply whose prefix the reset timer already cleared (the user stopped typing) or
+      // that a newer keystroke superseded — only act while this exact query is still active.
+      if (result.found && this.typeaheadQuery === query) {
+        this.focusRowIndex(result.index, column);
+      }
+    });
   }
 
   // ── Row selection + clipboard (tables.md T20) ─────────────────────────────────────────────────────

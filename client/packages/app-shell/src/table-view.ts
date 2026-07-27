@@ -580,6 +580,14 @@ export function mountTableView(
       // Row right-click → the row action menu (ADR-0019 Phase B B4b). The grid selects the row + gives
       // its position; the shell opens the menu for this view's scope.
       onRowContextMenu,
+      // Full-table type-ahead fallback (#53): a keyboard prefix that matches no loaded row asks the
+      // server to locate the first match in the full sorted order. Flat views only — a tree view has no
+      // server order tree (the query would always miss), so the round-trip is skipped for hierarchies.
+      onLocate:
+        tableConfig.hierarchy === undefined
+          ? (prefix, column, fromIndex, forward) =>
+              channel.locate(column, prefix, fromIndex, forward)
+          : undefined,
       onViewport: (first, last) => {
         channel.setViewport(first, last);
       },
