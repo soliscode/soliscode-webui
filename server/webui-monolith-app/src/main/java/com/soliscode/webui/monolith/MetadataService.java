@@ -15,10 +15,15 @@ import org.slf4j.LoggerFactory;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.stereotype.Component;
 
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.MetadataChangeListener;
+import com.soliscode.webui.metadata.MetadataError;
 import com.soliscode.webui.metadata.MetadataRepository;
+import com.soliscode.webui.metadata.MetadataValidationException;
 import com.soliscode.webui.protocol.v1.MetadataUpdate;
 import com.soliscode.webui.protocol.v1.MsgType;
 
@@ -36,6 +41,7 @@ public final class MetadataService {
     private static final String DEFAULT_BUNDLED = "/metadata/dev-harness.json";
     /** A second bundled definition (adds a view) used by the dev republish endpoint to exercise live adoption. */
     private static final String BUNDLED_UPDATE = "/metadata/dev-harness-v2.json";
+    private static final ObjectMapper MAPPER = new ObjectMapper();
     private static volatile MetadataService instance;
 
     private final MetadataRepository repository = new MetadataRepository();
@@ -52,7 +58,9 @@ public final class MetadataService {
 
     @PostConstruct
     synchronized void publishBundled() {
-        final AppDefinition published = repository.publish(read(bundledPath));
+        final String json = read(bundledPath);
+        validateVirtualTables(json); // fail-fast at startup on a type-broken virtual table
+        final AppDefinition published = repository.publish(json);
         // Set the active app id BEFORE publishing `instance`: audit and theme scoping now derive their
         // app id from activeAppId(), and a caller that saw a non-null instance with a still-blank id would
         // silently fall back to an untrusted/blank scope. Publish the fully-initialized object or nothing.
@@ -130,6 +138,10 @@ public final class MetadataService {
     public synchronized AppDefinition publishAndNotify(final String json) {
         // synchronized (with subscribe/publishBundled) so concurrent republishes activate + notify listeners
         // in a single serialized order — the host never reconciles to an older definition after a newer one.
+        // Semantic-check the virtual tables BEFORE repository.publish activates the version, so a type-broken
+        // pipeline is rejected and the previously active version stays in force (repository.publish is the
+        // atomic activation point — never reached on a bad definition).
+        validateVirtualTables(json);
         final AppDefinition published = repository.publish(json);
         // Keep the active id in step with what was just published. Audit rows and per-app theme/settings
         // scoping are derived from activeAppId(), so a republish under a different app id would otherwise
@@ -161,6 +173,29 @@ public final class MetadataService {
     /** Dev/diagnostic: re-publish + re-activate the configured baseline definition (push METADATA_UPDATE). */
     public AppDefinition publishBundledBaseline() {
         return publishAndNotify(read(bundledPath));
+    }
+
+    /**
+     * The publish-time semantic gate for virtual tables (#45): compile every {@code type: virtual} table
+     * through {@link VirtualTableSpecParser} (which runs the view engine's authoritative type-check), so a
+     * definition with a type-broken pipeline — a bad CEL expression, a mistyped join, a non-numeric
+     * aggregate, an ill-formed key — is rejected here as a {@link MetadataValidationException}, BEFORE the
+     * atomic {@link MetadataRepository#publish}. Malformed JSON is left to the structural validator inside
+     * publish. Runs on the same thread as publish, so a rejection leaves the active version untouched.
+     */
+    private static void validateVirtualTables(final String json) {
+        final JsonNode root;
+        try {
+            root = MAPPER.readTree(json);
+        } catch (final JsonProcessingException e) {
+            return; // not parseable as JSON — repository.publish's structural validator surfaces it
+        }
+        try {
+            VirtualTableSpecParser.parse(root);
+        } catch (final IllegalArgumentException e) {
+            throw new MetadataValidationException(
+                    List.of(new MetadataError("/tables", "virtual table: " + e.getMessage())));
+        }
     }
 
     private static String read(final String resource) {

@@ -1,0 +1,15 @@
+{
+  "metadataVersion": "1.0",
+  "app": { "id": "gate-app", "version": "1.0.0", "requiredRoles": ["trader", "viewer"] },
+  "dataSources": [ { "id": "src.md", "plugin": "soliscode.kafka-consumer" } ],
+  "tables": [
+    { "id": "table.quotes", "type": "source", "source": "src.md", "key": ["symbol"],
+      "columns": [ {"id": "symbol", "type": "string"}, {"id": "bid", "type": "decimal"},
+                   {"id": "ask", "type": "decimal"} ], "requiredRoles": ["viewer"] },
+    { "id": "table.summary", "type": "virtual", "key": ["symbol"],
+      "pipeline": [ { "op": "filter", "input": "table.quotes", "expr": "bid" } ],
+      "requiredRoles": ["trader"] }
+  ],
+  "panels": [ { "id": "panel.watchlist", "title": "Watchlist", "requiredRoles": ["viewer"],
+    "view": { "type": "table", "table": "table.quotes" } } ]
+}
