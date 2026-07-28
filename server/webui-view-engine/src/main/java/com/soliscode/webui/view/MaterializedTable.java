@@ -113,12 +113,10 @@ public final class MaterializedTable {
      * new — never a half-built intermediate (e.g. a join's left rows before its right side replays) — and no
      * {@code Clear}-then-resnapshot churn. A tap receives the whole diff as one contiguous batch.
      *
-     * <p><b>View-frame atomicity is not yet end-to-end.</b> An existing flat/tree view is notified of every
-     * change in the diff (after the rows are final), but it still emits its window diff to the conflation
-     * scheduler per {@link ViewDelta}, and the scheduler's flush timer can fire between them — so a client can
-     * still observe one partial frame during a reseed (bounded, self-healing, and strictly better than the old
-     * {@code Clear}+incremental path, which flashed an empty window). Routing a view's whole reseed diff to the
-     * scheduler as one {@code acceptAll} batch is a tracked follow-up (#45).
+     * <p><b>View-frame atomicity.</b> The view delivery is bracketed with {@link ViewDeltaSink#beginBatch()}/
+     * {@link ViewDeltaSink#endBatch()}, so a batching sink (the SWP conflation seam) buffers a view's whole
+     * reseed diff and hands it to the scheduler as one atomic, conflated batch — a client observes the old
+     * frame or the converged new one during a reseed, never a partial frame.
      *
      * <p>This is a strict paired lifecycle: exactly one reseed at a time (a nested {@code beginReseed} throws),
      * and the session must be committed or closed. Prefer try-with-resources so an abandoned reseed (an
@@ -159,8 +157,17 @@ public final class MaterializedTable {
             rows.clear();
             rows.putAll(next);
             reseeding = null;
-            for (final Change change : diff) {
-                notifyChange(change.key(), change.previous(), change.current()); // views, under the monitor
+            // Deliver the diff to each view as one bracketed batch, so its sink can hand the whole reseed to
+            // the conflation scheduler atomically (no partial frame). endBatch() runs even if a view throws.
+            for (final SubscriptionView view : views) {
+                view.beginBatch();
+                try {
+                    for (final Change change : diff) {
+                        view.onRowChange(change.key(), change.previous(), change.current());
+                    }
+                } finally {
+                    view.endBatch();
+                }
             }
             for (final Change change : diff) {
                 final RecordDelta delta = change.current() == null

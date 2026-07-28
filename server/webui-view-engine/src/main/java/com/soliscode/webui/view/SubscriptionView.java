@@ -25,6 +25,16 @@ public abstract class SubscriptionView implements AutoCloseable {
     /** The table was cleared; drop membership and re-emit. */
     abstract void onClear();
 
+    /**
+     * Begin an atomic reseed batch: the owning table brackets a {@link MaterializedTable#beginReseed reseed}'s
+     * {@link #onRowChange} calls with {@code beginBatch()}/{@link #endBatch()} so the view's whole reseed diff
+     * is delivered to the sink as one atomic (conflated) batch — a downstream flush can't see a partial frame.
+     */
+    abstract void beginBatch();
+
+    /** End the atomic reseed batch — the sink delivers the buffered diff as one batch. */
+    abstract void endBatch();
+
     /** Membership size — the view's total visible row count (collapsed subtrees excluded for trees). */
     public abstract long membershipSize();
 
