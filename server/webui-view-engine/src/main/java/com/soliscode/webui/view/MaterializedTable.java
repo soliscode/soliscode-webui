@@ -29,6 +29,10 @@ public final class MaterializedTable {
 
     private final String tableId;
     private final Map<RecordKey, FieldMap> rows = new HashMap<>();
+    // Non-null while a reseed is buffering (between beginReseed and commit/abort): applies mutate this shadow
+    // instead of the live rows and deliver nothing, so the whole rebuild lands atomically at commit. Guarded
+    // by this monitor.
+    private Map<RecordKey, FieldMap> reseeding;
     private final List<SubscriptionView> views = new ArrayList<>();
     // Raw delta taps (#45): unlike views (which run under the table monitor), a tap is delivered OUTSIDE
     // the monitor, so a downstream consumer that touches another table (e.g. a virtual table's pipeline)
@@ -54,6 +58,12 @@ public final class MaterializedTable {
     public void apply(final RecordDelta delta) {
         final List<Tap> toDrain = new ArrayList<>();
         synchronized (this) {
+            if (reseeding != null) {
+                // A reseed is buffering: mutate the shadow only, deliver nothing. The live rows + subscribers
+                // are untouched until commitReseed installs the whole new state atomically.
+                applyToRows(reseeding, delta);
+                return;
+            }
             switch (delta) {
                 case RecordDelta.Upsert upsert -> {
                     final FieldMap previous = rows.put(upsert.key(), upsert.fields());
@@ -90,6 +100,120 @@ public final class MaterializedTable {
         }
         for (final Tap tap : toDrain) {
             tap.drain(); // outside the monitor
+        }
+    }
+
+    /**
+     * Begin an atomic reseed of this table's contents (#45). Until the returned {@link ReseedSession} is
+     * committed, every {@link #apply} mutates a private shadow instead of the live rows and delivers nothing
+     * to views or taps; {@link ReseedSession#commit()} then installs the whole new state under the monitor and
+     * delivers the MINIMAL diff (old→new) as one batch. So a rebuild of a reused output table is atomic: every
+     * subscriber — existing or one that attaches mid-reseed — observes either the old contents or the new,
+     * never a half-built intermediate (e.g. a join's left rows emitted before its right side replays), and no
+     * {@code Clear}-then-resnapshot churn. This is a strict paired lifecycle: exactly one reseed at a time (a
+     * nested {@code beginReseed} throws), and the session must be committed or closed. Prefer try-with-resources
+     * so an abandoned reseed (an exception before commit) auto-aborts — discarding the shadow, leaving the live
+     * rows and subscribers untouched.
+     */
+    public synchronized ReseedSession beginReseed() {
+        if (reseeding != null) {
+            throw new IllegalStateException("beginReseed while a reseed is already in progress on " + tableId);
+        }
+        reseeding = new HashMap<>();
+        return new ReseedSession();
+    }
+
+    /** Install the buffered shadow as the new contents and deliver the minimal diff atomically (one batch). */
+    private void commitReseed() {
+        final List<Tap> toDrain = new ArrayList<>();
+        synchronized (this) {
+            final Map<RecordKey, FieldMap> next = reseeding;
+            if (next == null) {
+                throw new IllegalStateException("commit without an active reseed on " + tableId);
+            }
+            // Diff old(rows) → new(next), capturing prior values, BEFORE mutating rows — a reentrant read from
+            // a view sink below must never observe a partially-updated table, so rows becomes final first.
+            final List<Change> diff = new ArrayList<>();
+            for (final Map.Entry<RecordKey, FieldMap> row : rows.entrySet()) {
+                if (!next.containsKey(row.getKey())) {
+                    diff.add(new Change(row.getKey(), row.getValue(), null)); // removed by the reseed
+                }
+            }
+            for (final Map.Entry<RecordKey, FieldMap> row : next.entrySet()) {
+                final FieldMap previous = rows.get(row.getKey());
+                if (previous == null || !previous.equals(row.getValue())) {
+                    diff.add(new Change(row.getKey(), previous, row.getValue())); // added or changed
+                }
+            }
+            // Make the new contents final under the monitor, THEN deliver the diff.
+            rows.clear();
+            rows.putAll(next);
+            reseeding = null;
+            for (final Change change : diff) {
+                notifyChange(change.key(), change.previous(), change.current()); // views, under the monitor
+            }
+            for (final Change change : diff) {
+                final RecordDelta delta = change.current() == null
+                        ? new RecordDelta.Delete(change.key())
+                        : new RecordDelta.Upsert(change.key(), change.current());
+                for (final Tap tap : taps) {
+                    if (tap.enqueueAndClaim(delta)) {
+                        toDrain.add(tap); // first delta of the batch claims the drainer for this tap
+                    }
+                }
+            }
+        }
+        for (final Tap tap : toDrain) {
+            tap.drain(); // outside the monitor — the whole diff was enqueued as one contiguous batch
+        }
+    }
+
+    /** Discard the buffered reseed, leaving the live rows and subscribers untouched. */
+    private synchronized void abortReseed() {
+        reseeding = null;
+    }
+
+    /** A single old→new row change captured during a reseed commit: {@code current == null} means removed. */
+    private record Change(RecordKey key, FieldMap previous, FieldMap current) {
+    }
+
+    /** Applies a delta's row mutation to {@code target} with no delivery (used to buffer a reseed). */
+    private static void applyToRows(final Map<RecordKey, FieldMap> target, final RecordDelta delta) {
+        switch (delta) {
+            case RecordDelta.Upsert upsert -> target.put(upsert.key(), upsert.fields());
+            case RecordDelta.Patch patch -> {
+                final FieldMap previous = target.get(patch.key());
+                target.put(patch.key(), previous == null ? patch.changed() : previous.merge(patch.changed()));
+            }
+            case RecordDelta.Delete delete -> target.remove(delete.key());
+            case RecordDelta.Clear ignored -> target.clear();
+        }
+    }
+
+    /**
+     * A single in-flight atomic reseed (from {@link #beginReseed()}). {@link #commit()} installs the buffered
+     * new contents + delivers the diff; {@link #close()} aborts if not committed. Use with try-with-resources.
+     */
+    public final class ReseedSession implements AutoCloseable {
+
+        private boolean settled;
+
+        /** Install the buffered contents and deliver the minimal diff atomically. */
+        public void commit() {
+            if (settled) {
+                throw new IllegalStateException("reseed session already settled");
+            }
+            commitReseed();
+            settled = true;
+        }
+
+        /** Abort the reseed if it was not committed (a no-op after commit) — safe for try-with-resources. */
+        @Override
+        public void close() {
+            if (!settled) {
+                abortReseed();
+                settled = true;
+            }
         }
     }
 

@@ -1,0 +1,144 @@
+package com.soliscode.webui.view;
+
+import java.util.ArrayList;
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.RecordKey;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/** Atomic reseed (#45): a table's contents are replaced in one committed batch — no intermediate is visible. */
+class MaterializedTableReseedTest {
+
+    private final MaterializedTable table = new MaterializedTable("t");
+    private final List<RecordDelta> received = new ArrayList<>();
+
+    private static RecordDelta up(final String key, final long n) {
+        return new RecordDelta.Upsert(RecordKey.of(key), FieldMap.builder().int64("n", n).build());
+    }
+
+    /** "+k=n" for an Upsert, "-k" for a Delete — a compact, order-independent summary of a delivered delta. */
+    private static String summarize(final RecordDelta delta) {
+        return switch (delta) {
+            case RecordDelta.Upsert upsert -> "+" + upsert.key().value() + "=" + upsert.fields().getLong("n");
+            case RecordDelta.Delete delete -> "-" + delete.key().value();
+            default -> "?";
+        };
+    }
+
+    private List<String> delivered() {
+        return received.stream().map(MaterializedTableReseedTest::summarize).sorted().toList();
+    }
+
+    @Test
+    void buffersDuringReseedAndDeliversNothingUntilCommit() {
+        table.apply(up("a", 1));
+        table.apply(up("b", 2));
+        table.tap(received::add); // snapshot: +a, +b
+        received.clear();
+
+        final MaterializedTable.ReseedSession session = table.beginReseed();
+        table.apply(up("a", 10)); // buffered into the shadow
+        table.apply(up("c", 30)); // buffered
+        assertEquals(0, received.size(), "nothing is delivered while the reseed buffers");
+        assertEquals(2, table.size(), "the live rows are unchanged until commit");
+
+        session.commit();
+        assertEquals(2, table.size(), "committed to the new row set {a, c}");
+        // diff old{a=1,b=2} → new{a=10,c=30}: delete b, upsert a=10, upsert c=30.
+        assertEquals(List.of("+a=10", "+c=30", "-b"), delivered());
+    }
+
+    @Test
+    void commitDeliversTheMinimalDiffSkippingUnchangedRows() {
+        table.apply(up("a", 1));
+        table.apply(up("b", 2));
+        table.apply(up("c", 4));
+        table.tap(received::add);
+        received.clear();
+
+        final MaterializedTable.ReseedSession session = table.beginReseed();
+        table.apply(up("a", 1)); // unchanged (equal FieldMap) — must be skipped
+        table.apply(up("b", 3)); // changed
+        table.apply(up("d", 5)); // added
+        session.commit();
+
+        assertEquals(List.of("+b=3", "+d=5", "-c"), delivered(),
+                "unchanged 'a' is skipped; 'b' changed → upsert; 'd' added → upsert; 'c' removed → delete");
+    }
+
+    @Test
+    void aTapCreatedDuringReseedGetsTheOldSnapshotThenTheCommitDiff() {
+        table.apply(up("a", 1));
+        table.apply(up("b", 2));
+
+        final MaterializedTable.ReseedSession session = table.beginReseed();
+        table.apply(up("a", 10)); // buffered
+        table.apply(up("c", 30)); // buffered
+        table.tap(received::add); // attaches mid-reseed → snapshots the OLD rows, not the shadow
+        assertEquals(List.of("+a=1", "+b=2"), delivered(),
+                "a tap attaching mid-reseed sees the OLD contents, never the buffered shadow");
+        received.clear();
+
+        session.commit();
+        assertEquals(List.of("+a=10", "+c=30", "-b"), delivered(), "then it converges via the commit diff");
+    }
+
+    @Test
+    void collapsesIntermediateUpdatesToTheSameKeyDuringReseed() {
+        // Models a join reseeding a left row unenriched, then enriched: only the final value must be delivered.
+        table.tap(received::add); // empty snapshot
+
+        final MaterializedTable.ReseedSession session = table.beginReseed();
+        table.apply(up("a", 1)); // the intermediate (unenriched) — buffered
+        table.apply(up("a", 2)); // the final (enriched) — overwrites in the shadow
+        session.commit();
+
+        assertEquals(List.of("+a=2"), delivered(), "only the final value is delivered, not the intermediate");
+    }
+
+    @Test
+    void abortPreservesTheOldRowsAndDeliversNothing() {
+        table.apply(up("a", 1));
+        table.tap(received::add);
+        received.clear();
+
+        final MaterializedTable.ReseedSession session = table.beginReseed();
+        table.apply(up("a", 99)); // buffered
+        table.apply(up("b", 2)); // buffered
+        session.close(); // abort — the session was never committed
+
+        assertEquals(0, received.size(), "an aborted reseed delivers nothing");
+        assertEquals(1, table.size(), "the old rows survive an abort");
+
+        table.apply(up("c", 3)); // the table works normally again after an abort
+        assertTrue(delivered().contains("+c=3"), "applies resume delivering after an abort");
+    }
+
+    @Test
+    void beginReseedRejectsANestedReseed() {
+        table.beginReseed();
+        assertThrows(IllegalStateException.class, table::beginReseed);
+    }
+
+    @Test
+    void aCommittedSessionCloseIsANoOp() {
+        table.apply(up("a", 1));
+        table.tap(received::add);
+        received.clear();
+
+        try (MaterializedTable.ReseedSession session = table.beginReseed()) {
+            table.apply(up("a", 1)); // reseed REPLACES, so re-emit the surviving row
+            table.apply(up("b", 2));
+            session.commit(); // commit inside try-with-resources; close() must not re-abort
+        }
+        assertEquals(2, table.size(), "the committed reseed stands after close()");
+        assertTrue(delivered().contains("+b=2"));
+    }
+}
