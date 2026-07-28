@@ -15,6 +15,7 @@ import com.soliscode.webui.common.record.RecordKey;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /** Builds operator pipelines from typed virtual-table specs: position-summary, type conversion, errors. */
 class VirtualTablePipelineFactoryTest {
@@ -109,6 +110,27 @@ class VirtualTablePipelineFactoryTest {
         assertEquals(1L, row.getLong("a"));
         assertEquals(true, row.getBool("c"));
         assertNull(row.get("b"), "the unselected column is dropped from the projected row");
+    }
+
+    @Test
+    void anUnsupportedTypeColumnPassesThroughFilterAndDeriveWithoutBlockingTheExpression() {
+        // A timestamp column no longer poisons the expression stages (it just isn't a CEL variable): a filter
+        // over the source compiles, and a derive compiles and KEEPS the timestamp in the output schema
+        // (servable, just not usable inside an expression) — removing the leading-project workaround.
+        final VirtualTableSpec spec = new VirtualTableSpec("live", "t", List.of(
+                new StageSpec.Filter("bid > 0"),
+                new StageSpec.Derive(List.of(new StageSpec.Derive.Column("mid", FieldType.INT64, "bid + ask")))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of("t", Map.of(
+                "k", FieldType.STRING, "bid", FieldType.INT64, "ask", FieldType.INT64, "ts", FieldType.TIMESTAMP));
+
+        final VirtualTablePipelineFactory.CompiledPipeline compiled =
+                VirtualTablePipelineFactory.compile(spec, schemas, sink);
+        assertTrue(compiled.outputSchema().containsKey("ts"), "the timestamp column passes through to the output");
+        assertEquals(FieldType.INT64, compiled.outputSchema().get("mid"), "the derived column is appended");
+
+        compiled.pipeline().apply("t", new RecordDelta.Upsert(RecordKey.of("r1"),
+                FieldMap.builder().string("k", "r1").int64("bid", 3).int64("ask", 4).build()));
+        assertEquals(7L, output.get(RecordKey.of("r1")).getLong("mid"), "the derive computed bid + ask");
     }
 
     @Test

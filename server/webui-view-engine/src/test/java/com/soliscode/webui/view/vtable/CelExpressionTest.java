@@ -80,9 +80,23 @@ class CelExpressionTest {
     }
 
     @Test
-    void rejectsAnUnsupportedColumnType() {
+    void compilesWhenAnUnsupportedColumnIsNotReferenced() {
+        // A timestamp/bytes/enum column no longer poisons an expression that doesn't reference it — it just
+        // isn't declared as a variable — so a filter/derive over a realistic source table compiles.
+        assertEquals(CelExpression.ResultKind.BOOL,
+                CelExpression.compile("true", Map.of("t", FieldType.TIMESTAMP)).resultKind());
+        assertEquals(CelExpression.ResultKind.INT,
+                CelExpression.compile("qty * 2", Map.of("qty", FieldType.INT64,
+                        "ts", FieldType.TIMESTAMP, "blob", FieldType.BYTES, "kind", FieldType.ENUM))
+                        .resultKind());
+    }
+
+    @Test
+    void rejectsAReferencedUnsupportedColumn() {
+        // Referencing an unsupported-type column is still rejected: it isn't declared, so the CEL type-check
+        // fails it as an undeclared reference.
         assertThrows(IllegalArgumentException.class,
-                () -> CelExpression.compile("true", Map.of("t", FieldType.TIMESTAMP)));
+                () -> CelExpression.compile("t > 0", Map.of("t", FieldType.TIMESTAMP)));
     }
 
     @Test
