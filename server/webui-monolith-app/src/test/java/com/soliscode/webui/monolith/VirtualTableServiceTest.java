@@ -21,6 +21,7 @@ import com.soliscode.webui.view.MaterializedTable;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -58,6 +59,14 @@ class VirtualTableServiceTest {
             %s,
               { "id":"big","type":"virtual","key":["symbol"],
                 "pipeline":[{"op":"filter","input":"prices","expr":"qty > 10"}] }
+            ] }""".formatted(PRICES_SOURCE);
+
+    // Same id, a narrower output schema ({symbol} instead of {symbol, qty}) — a schema-changing rebuild.
+    private static final String BIG_PROJECTED = """
+            { "tables": [
+            %s,
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"project","input":"prices","columns":["symbol"]}] }
             ] }""".formatted(PRICES_SOURCE);
 
     // A virtual table over an upstream virtual table (vtable-on-vtable fan-out).
@@ -161,6 +170,22 @@ class VirtualTableServiceTest {
         assertEquals(Set.of(RecordKey.of("AAPL"), RecordKey.of("MSFT"), RecordKey.of("GOOG")), keys(output),
                 "the reused table now holds the wider predicate's rows");
         closeQuietly(subscription);
+    }
+
+    @Test
+    void aSchemaChangingRebuildServesAFreshOutputTableSoStaleSchemaRowsAreNotDelivered() {
+        final MaterializedTable prices = seededPrices();
+        final Map<String, TableHandle> tables = tablesWith(prices);
+        final VirtualTableService service = new VirtualTableService(tables);
+        service.onActivated(def(BIG_OVER_PRICES));       // output schema {symbol, qty}
+        final MaterializedTable before = tables.get("big").table();
+
+        service.onActivated(def(BIG_PROJECTED));         // same id, output schema {symbol} — schema changed
+
+        assertNotSame(before, tables.get("big").table(),
+                "a schema-changing rebuild serves a FRESH output table, not the reused stale-schema one");
+        assertEquals(List.of("symbol"), List.copyOf(schema(tables.get("big")).keySet()),
+                "the new (narrower) schema is announced to new subscribers");
     }
 
     @Test

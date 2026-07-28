@@ -87,15 +87,16 @@ final class VirtualTableService implements MetadataChangeListener {
             return;
         }
 
-        // Teardown in REVERSE dependency order; keep a persisting id's output table for reuse.
+        // Teardown in REVERSE dependency order; keep a persisting id's prior Running (its output table + its
+        // schema) so the rebuild can reuse the table when the schema is unchanged.
         final List<String> teardownOrder = new ArrayList<>(running.keySet());
         Collections.reverse(teardownOrder);
-        final Map<String, MaterializedTable> reusable = new LinkedHashMap<>();
+        final Map<String, Running> retained = new LinkedHashMap<>();
         for (final String id : teardownOrder) {
             final Running current = running.get(id);
             current.table().close(); // closes its input taps
             if (desired.containsKey(id)) {
-                reusable.put(id, current.output());
+                retained.put(id, current);
             } else {
                 tables.remove(id);
             }
@@ -103,14 +104,40 @@ final class VirtualTableService implements MetadataChangeListener {
         running.clear();
 
         // Rebuild in dependency order (an upstream output exists + is seeded before a downstream taps it).
-        desired.forEach((id, compiled) -> instantiate(id, compiled, catalog, desired, reusable.get(id)));
+        desired.forEach((id, compiled) -> {
+            try {
+                instantiate(id, compiled, catalog, desired, retained.get(id));
+            } catch (final RuntimeException e) {
+                // The catalog already validated + compiled this spec, so a build/subscribe failure here is
+                // unexpected — isolate it so one bad virtual table can't abort the whole reconcile and leave a
+                // partial running set. VirtualTable.instantiate rolls back its own partial taps; drop any stale
+                // handle so the table is unserved. A dependent that taps this now-missing output throws here
+                // too and is skipped the same way (its input tap resolves to null).
+                tables.remove(id);
+                log.warn("could not instantiate virtual table {}; skipping it: {}", id, e.toString());
+            }
+        });
     }
 
     private void instantiate(final String id, final VirtualTableCatalog.Compiled compiled,
             final VirtualTableCatalog catalog, final Map<String, VirtualTableCatalog.Compiled> desired,
-            final MaterializedTable reusedOutput) {
-        final MaterializedTable output = reusedOutput != null ? reusedOutput : new MaterializedTable(id);
-        output.apply(new RecordDelta.Clear()); // reset stale rows; the pipeline reseeds from the input taps
+            final Running retained) {
+        // Reuse the prior output table ONLY when the announced schema is byte-identical (same columns, types,
+        // and order): a persisting id then keeps its live subscribers attached — they're re-snapshotted, not
+        // stranded. A schema CHANGE gets a FRESH table so no live subscriber keeps receiving rows under the
+        // stale schema it captured at subscribe time (its SUBSCRIBE_UPDATE filters would also compile against
+        // stale fields); those subscribers stall on the now-detached table until they re-subscribe. Proactively
+        // dropping / re-subscribing them on a schema change is the tracked subscription-layer follow-up (#45).
+        final boolean reuse = retained != null
+                && sameSchema(retained.compiled().outputSchema(), compiled.outputSchema());
+        final MaterializedTable output = reuse ? retained.output() : new MaterializedTable(id);
+        if (reuse) {
+            // Reset the reused table; the new pipeline reseeds it from the input taps. The reseed converges
+            // but is NOT an atomic snapshot swap — a subscriber racing the rebuild, or a join reseeding its
+            // left side before its right tap replays, can briefly observe an intermediate state before it
+            // settles. An atomic content-swap primitive on MaterializedTable is a tracked follow-up (#45).
+            output.apply(new RecordDelta.Clear());
+        }
         final Map<String, Map<String, FieldType>> inputSchemas = new LinkedHashMap<>();
         for (final String input : compiled.immediateInputs()) {
             inputSchemas.put(input, schemaOf(input, catalog, desired));
@@ -153,6 +180,11 @@ final class VirtualTableService implements MetadataChangeListener {
             final Map<String, VirtualTableCatalog.Compiled> desired) {
         final Map<String, FieldType> source = catalog.sourceSchemas().get(input);
         return source != null ? source : desired.get(input).outputSchema();
+    }
+
+    /** The served-schema contract is the ordered {@code column → type} map; reuse needs it byte-identical. */
+    private static boolean sameSchema(final Map<String, FieldType> before, final Map<String, FieldType> after) {
+        return before.equals(after) && List.copyOf(before.keySet()).equals(List.copyOf(after.keySet()));
     }
 
     private static List<ColumnSchema> columns(final Map<String, FieldType> schema) {
