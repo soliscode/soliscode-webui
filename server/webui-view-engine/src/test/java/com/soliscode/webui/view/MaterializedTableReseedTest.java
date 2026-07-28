@@ -2,6 +2,7 @@ package com.soliscode.webui.view;
 
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
@@ -119,6 +120,96 @@ class MaterializedTableReseedTest {
 
         table.apply(up("c", 3)); // the table works normally again after an abort
         assertTrue(delivered().contains("+c=3"), "applies resume delivering after an abort");
+    }
+
+    /** Records begin/end bracket + delta events so a test can assert a reseed is delivered as one batch. */
+    private static final class BatchingSink implements ViewDeltaSink {
+        private final List<String> events = new ArrayList<>();
+        private boolean throwOnDelta;
+
+        @Override
+        public void onViewDelta(final ViewDelta delta) {
+            events.add("delta");
+            if (throwOnDelta) {
+                throw new IllegalStateException("view sink boom");
+            }
+        }
+
+        @Override
+        public void beginBatch() {
+            events.add("begin");
+        }
+
+        @Override
+        public void endBatch() {
+            events.add("end");
+        }
+    }
+
+    @Test
+    void aReseedIsBracketedByBeginBatchAndEndBatchOnEachViewSink() {
+        table.apply(up("a", 1));
+        table.apply(up("b", 2));
+        final BatchingSink sink = new BatchingSink();
+        table.createView(RowFilter.all(), List.of(SortKey.asc("n")), Viewport.of(0, 100), sink);
+        sink.events.clear(); // drop the initial seed emission
+
+        try (MaterializedTable.ReseedSession session = table.beginReseed()) {
+            table.apply(up("a", 10));
+            table.apply(up("c", 30));
+            session.commit();
+        }
+
+        // The sink saw beginBatch, then the reseed diff deltas, then endBatch — so a batching sink (production
+        // SubSink) can hand the whole reseed to the scheduler atomically.
+        assertEquals("begin", sink.events.get(0), "the reseed opens a batch on the view sink");
+        assertEquals("end", sink.events.get(sink.events.size() - 1), "and closes it after the diff");
+        assertTrue(sink.events.contains("delta"), "the reseed delivered at least one view delta");
+        assertTrue(sink.events.subList(1, sink.events.size() - 1).stream().allMatch("delta"::equals),
+                "every reseed delta is delivered strictly between beginBatch and endBatch");
+    }
+
+    @Test
+    void endBatchRunsEvenIfAViewSinkThrowsDuringTheReseed() {
+        table.apply(up("a", 1));
+        final BatchingSink sink = new BatchingSink();
+        table.createView(RowFilter.all(), List.of(SortKey.asc("n")), Viewport.of(0, 100), sink);
+        sink.events.clear();
+        sink.throwOnDelta = true;
+
+        try (MaterializedTable.ReseedSession session = table.beginReseed()) {
+            table.apply(up("b", 2));
+            assertThrows(RuntimeException.class, session::commit); // the sink throws during view delivery
+        }
+
+        // Despite the throw, endBatch ran (commitReseed brackets each view in try/finally) — so the sink is
+        // never left in a half-open batch that would trap later live deltas.
+        assertTrue(sink.events.contains("end"), "endBatch runs even when a view sink throws mid-reseed");
+    }
+
+    private static RecordDelta node(final String id, final String parent) {
+        return new RecordDelta.Upsert(RecordKey.of(id),
+                FieldMap.builder().string("id", id).string("parent", parent).build());
+    }
+
+    @Test
+    void aReseedBracketsATreeViewSinkToo() {
+        // A tree view re-flattens on every row change, so bracketing its reseed is what makes it atomic.
+        final MaterializedTable tree = new MaterializedTable("tree");
+        tree.apply(node("a", ""));
+        tree.apply(node("b", ""));
+        final BatchingSink sink = new BatchingSink();
+        tree.createTreeView("parent", List.of(SortKey.asc("id")), Set.of(), Viewport.of(0, 100), sink);
+        sink.events.clear();
+
+        try (MaterializedTable.ReseedSession session = tree.beginReseed()) {
+            tree.apply(node("a", "")); // unchanged
+            tree.apply(node("c", "")); // added
+            session.commit();
+        }
+
+        assertEquals("begin", sink.events.get(0), "the reseed brackets the tree view sink");
+        assertEquals("end", sink.events.get(sink.events.size() - 1));
     }
 
     @Test

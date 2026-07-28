@@ -129,6 +129,16 @@ public final class TreeViewInstance extends SubscriptionView {
         emit();
     }
 
+    @Override
+    void beginBatch() {
+        differ.beginBatch();
+    }
+
+    @Override
+    void endBatch() {
+        differ.endBatch();
+    }
+
     private void emit() {
         final List<Row> visible = flatten();
         differ.emitTotalIfChanged(visible.size());

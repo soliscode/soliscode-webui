@@ -27,6 +27,16 @@ final class WindowDiffer {
         this.sink = Objects.requireNonNull(deltaSink, "deltaSink");
     }
 
+    /** Open an atomic reseed batch on the sink — buffered + delivered as one batch at {@link #endBatch()}. */
+    void beginBatch() {
+        sink.beginBatch();
+    }
+
+    /** Close the reseed batch — the sink flushes the buffered window diff as one atomic batch. */
+    void endBatch() {
+        sink.endBatch();
+    }
+
     /** Emit a {@code TotalRows} delta only when the membership count changed since the last emit. */
     void emitTotalIfChanged(final long total) {
         if (total != lastTotal) {

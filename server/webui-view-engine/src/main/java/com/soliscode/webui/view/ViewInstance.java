@@ -229,6 +229,16 @@ public final class ViewInstance extends SubscriptionView {
         emitWindow();
     }
 
+    @Override
+    void beginBatch() {
+        differ.beginBatch();
+    }
+
+    @Override
+    void endBatch() {
+        differ.endBatch();
+    }
+
     private void rebuild() {
         tree = new OrderStatisticTree<>(new RowComparator(sort));
         members.clear();

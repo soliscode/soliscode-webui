@@ -159,8 +159,17 @@ public final class MaterializedTable {
             rows.clear();
             rows.putAll(next);
             reseeding = null;
-            for (final Change change : diff) {
-                notifyChange(change.key(), change.previous(), change.current()); // views, under the monitor
+            // Deliver the diff to each view as one bracketed batch, so its sink can hand the whole reseed to
+            // the conflation scheduler atomically (no partial frame). endBatch() runs even if a view throws.
+            for (final SubscriptionView view : views) {
+                view.beginBatch();
+                try {
+                    for (final Change change : diff) {
+                        view.onRowChange(change.key(), change.previous(), change.current());
+                    }
+                } finally {
+                    view.endBatch();
+                }
             }
             for (final Change change : diff) {
                 final RecordDelta delta = change.current() == null

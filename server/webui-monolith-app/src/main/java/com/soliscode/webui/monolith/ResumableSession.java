@@ -778,39 +778,4 @@ final class ResumableSession {
         final int offset = (int) Math.min(first, Integer.MAX_VALUE);
         return Viewport.of(offset, (int) rows);
     }
-
-    /**
-     * Buffers a view's seed deltas until {@link #activate}, which feeds the whole seed to conflation
-     * atomically and then forwards subsequent deltas live — guarding the window between view
-     * creation and conflation registration so nothing is lost and the seed is never split.
-     */
-    private static final class SubSink implements ViewDeltaSink {
-
-        private final ConflationScheduler scheduler;
-        private final int subId;
-        private final List<ViewDelta> buffer = new ArrayList<>();
-        private ViewDeltaSink liveSink;
-        private boolean live;
-
-        private SubSink(final ConflationScheduler conflationScheduler, final int subscriptionId) {
-            this.scheduler = conflationScheduler;
-            this.subId = subscriptionId;
-        }
-
-        @Override
-        public synchronized void onViewDelta(final ViewDelta delta) {
-            if (live) {
-                liveSink.onViewDelta(delta);
-            } else {
-                buffer.add(delta);
-            }
-        }
-
-        synchronized void activate(final ViewDeltaSink sink) {
-            scheduler.acceptAll(subId, buffer);
-            buffer.clear();
-            this.liveSink = sink;
-            this.live = true;
-        }
-    }
 }
