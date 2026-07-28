@@ -30,9 +30,13 @@ import com.soliscode.webui.common.field.FieldType;
  *
  * <p>CEL has no decimal type, so {@link FieldType#DECIMAL} columns are declared and evaluated as
  * {@code double} (a documented MVP limitation; the caller converts a decimal-typed result back to
- * {@link BigDecimal}). Only the scalar types used by expressions are supported (int, double, decimal,
- * string, bool); a column of any other type is rejected at compile. An absent column binds to its type's
- * zero so an expression over a missing column evaluates rather than failing.
+ * {@link BigDecimal}). Only the scalar types used by expressions are usable as variables (int, double,
+ * decimal, string, bool); a column of any other type (timestamp, bytes, enum) is NOT declared — it stays in
+ * the row and schema but can't be referenced, so an expression that names one fails the type-check as an
+ * undeclared reference. Crucially such a column does NOT poison an expression that ignores it: a filter or
+ * derive over a realistic source table (which routinely carries a timestamp) compiles without having to
+ * project the column away first. An absent column binds to its type's zero so an expression over a missing
+ * column evaluates rather than failing.
  *
  * <p><b>CEL typing.</b> CEL has no implicit numeric conversion, so mixed-type arithmetic needs an
  * explicit cast — e.g. {@code double(qty) * last} when {@code qty} is int and {@code last} is double
@@ -104,12 +108,17 @@ public final class CelExpression {
         final List<Binding> bindings = new ArrayList<>();
         final List<Decl> declarations = new ArrayList<>();
         schema.forEach((column, type) -> {
+            // Validate the identifier for EVERY column (even one we won't declare) so an invalid name still
+            // fails early — e.g. a `bid-price` column can't slip through and later parse as `bid - price`.
             if (!CEL_IDENTIFIER.matcher(column).matches() || CEL_RESERVED.contains(column)) {
                 throw new IllegalArgumentException(
                         "column '" + column + "' is not a usable CEL identifier (invalid or reserved) "
                                 + "and cannot be used in expressions");
             }
             final Binding binding = bindingFor(column, type);
+            if (binding == null) {
+                return; // a non-expressible type (timestamp/bytes/enum): not a CEL variable — see bindingFor
+            }
             bindings.add(binding);
             declarations.add(Decls.newVar(column, binding.celType()));
         });
@@ -189,9 +198,12 @@ public final class CelExpression {
         throw new IllegalStateException("CEL expression did not evaluate to a boolean: " + result);
     }
 
+    /** The binding for a column, or {@code null} for a type with no CEL carrier (the caller skips it). */
     private static Binding bindingFor(final String column, final FieldType type) {
-        // Marshallers cast to the declared carrier so a mistyped value fails loudly (caught in eval with
-        // the column name) rather than flowing into CEL as the wrong type.
+        // Marshallers cast to the declared carrier so a mistyped value fails loudly (caught in eval with the
+        // column name) rather than flowing into CEL as the wrong type. TIMESTAMP/BYTES/ENUM have no scalar CEL
+        // carrier, so they return null: compile() leaves them undeclared (they stay in the row/schema but
+        // can't be referenced) rather than rejecting every expression that merely shares a schema with one.
         return switch (type) {
             case INT64 -> new Binding(column, Decls.Int, value -> value == null ? 0L : (Long) value);
             case FLOAT64 -> new Binding(column, Decls.Double, value -> value == null ? 0.0 : (Double) value);
@@ -199,8 +211,7 @@ public final class CelExpression {
                     value -> value == null ? 0.0 : toFiniteDouble((BigDecimal) value));
             case STRING -> new Binding(column, Decls.String, value -> value == null ? "" : (String) value);
             case BOOL -> new Binding(column, Decls.Bool, value -> value != null && (Boolean) value);
-            default -> throw new IllegalArgumentException(
-                    "column '" + column + "': type " + type + " is not supported in expressions");
+            case TIMESTAMP, ENUM, BYTES -> null;
         };
     }
 

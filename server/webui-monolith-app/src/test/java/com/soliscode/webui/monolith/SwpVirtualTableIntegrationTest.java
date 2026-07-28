@@ -28,14 +28,14 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
 
 /**
  * End-to-end (#45): a metadata-defined virtual table is served over SWP exactly like a source table. A
- * {@code project → derive} virtual table over the sim-fed {@code prices} is published at runtime; the
+ * {@code derive} virtual table over the sim-fed {@code prices} is published at runtime; the
  * VirtualTableService taps {@code prices}, computes the output, and registers it, so a SUBSCRIBE to the
  * virtual-table ref returns SUBSCRIBED with the computed schema and live DELTAs carrying the derived column —
  * proving the whole path (metadata → VirtualTableService → tap → output table → SwpEndpoint → wire).
  *
- * <p>The leading {@code project} drops {@code prices}' {@code timestamp} column: the CEL checker binds every
- * column in scope and rejects a TIMESTAMP/BYTES/ENUM binding, so the {@code derive} expression only compiles
- * once those columns are projected away.
+ * <p>The derive runs directly over {@code prices} even though it carries a {@code timestamp} column
+ * ({@code lastUpdate}): an unsupported-type column in scope no longer blocks an expression that ignores it,
+ * and it passes through to the served output schema.
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("dev")
@@ -49,13 +49,13 @@ class SwpVirtualTableIntegrationTest {
     private static final int SUB_ID = 7;
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    // A project (drops the timestamp `lastUpdate` so the derive compiles over the remaining columns) then a
-    // derive adding a computed `size`. Output columns: symbol, price, bidSize, askSize, size.
+    // A derive over prices adding a computed `size` — directly, without projecting away the timestamp column.
+    // Output columns: the prices columns (incl. lastUpdate) plus size.
     private static final String TOP_OF_BOOK = """
             { "id":"top-of-book", "type":"virtual", "key":["symbol"],
               "pipeline":[
-                {"op":"project","input":"prices","columns":["symbol","price","bidSize","askSize"]},
-                {"op":"derive","columns":[{"id":"size","type":"int64","expr":"bidSize + askSize"}]}
+                {"op":"derive","input":"prices",
+                 "columns":[{"id":"size","type":"int64","expr":"bidSize + askSize"}]}
               ] }""";
 
     @LocalServerPort
@@ -83,8 +83,8 @@ class SwpVirtualTableIntegrationTest {
             // absent) — not the raw source schema — proving it is the virtual table, not `prices`.
             final Set<String> columns = ((Subscribed) subscribed.payload()).getSchemaList().stream()
                     .map(ColumnSchema::getId).collect(Collectors.toSet());
-            assertEquals(Set.of("symbol", "price", "bidSize", "askSize", "size"), columns,
-                    "the virtual table's computed schema: symbol, price, bidSize, askSize, size");
+            assertEquals(Set.of("symbol", "price", "bidSize", "askSize", "lastUpdate", "size"), columns,
+                    "the computed schema: the prices columns (incl. the passed-through timestamp) plus size");
 
             // A DELTA whose upsert row carries the derived `size` == bidSize + askSize — proving the pipeline
             // actually computed the tapped source's live rows (not an empty/passthrough table).
