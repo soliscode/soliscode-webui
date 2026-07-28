@@ -107,13 +107,23 @@ public final class MaterializedTable {
      * Begin an atomic reseed of this table's contents (#45). Until the returned {@link ReseedSession} is
      * committed, every {@link #apply} mutates a private shadow instead of the live rows and delivers nothing
      * to views or taps; {@link ReseedSession#commit()} then installs the whole new state under the monitor and
-     * delivers the MINIMAL diff (old→new) as one batch. So a rebuild of a reused output table is atomic: every
-     * subscriber — existing or one that attaches mid-reseed — observes either the old contents or the new,
-     * never a half-built intermediate (e.g. a join's left rows emitted before its right side replays), and no
-     * {@code Clear}-then-resnapshot churn. This is a strict paired lifecycle: exactly one reseed at a time (a
-     * nested {@code beginReseed} throws), and the session must be committed or closed. Prefer try-with-resources
-     * so an abandoned reseed (an exception before commit) auto-aborts — discarding the shadow, leaving the live
-     * rows and subscribers untouched.
+     * delivers the MINIMAL diff (old→new) as one batch. So a rebuild of a reused output table lands atomically
+     * in the store: the row state transitions old→new under the monitor, so anything that <em>snapshots</em>
+     * the table (a new {@link #tap} or {@code createView} attaching mid-reseed) sees the old contents or the
+     * new — never a half-built intermediate (e.g. a join's left rows before its right side replays) — and no
+     * {@code Clear}-then-resnapshot churn. A tap receives the whole diff as one contiguous batch.
+     *
+     * <p><b>View-frame atomicity is not yet end-to-end.</b> An existing flat/tree view is notified of every
+     * change in the diff (after the rows are final), but it still emits its window diff to the conflation
+     * scheduler per {@link ViewDelta}, and the scheduler's flush timer can fire between them — so a client can
+     * still observe one partial frame during a reseed (bounded, self-healing, and strictly better than the old
+     * {@code Clear}+incremental path, which flashed an empty window). Routing a view's whole reseed diff to the
+     * scheduler as one {@code acceptAll} batch is a tracked follow-up (#45).
+     *
+     * <p>This is a strict paired lifecycle: exactly one reseed at a time (a nested {@code beginReseed} throws),
+     * and the session must be committed or closed. Prefer try-with-resources so an abandoned reseed (an
+     * exception before commit) auto-aborts — discarding the shadow, leaving the live rows and subscribers
+     * untouched.
      */
     public synchronized ReseedSession beginReseed() {
         if (reseeding != null) {

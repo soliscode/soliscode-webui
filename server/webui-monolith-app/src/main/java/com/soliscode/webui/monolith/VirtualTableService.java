@@ -35,8 +35,9 @@ import com.soliscode.webui.view.vtable.VirtualTable;
  * a downstream depends on an upstream's output schema/data, ANY change rebuilds the whole set — torn down in
  * reverse dependency order (a dependent detaches its tap from an upstream before the upstream is closed) and
  * rebuilt in dependency order (an upstream's output exists and is seeded before a downstream taps it). A
- * persisting id REUSES its output {@link MaterializedTable} (cleared + reseeded), so live subscribers over it
- * are re-snapshotted rather than stranded. A virtual table whose input has no materialized table (a metadata
+ * persisting id REUSES its output {@link MaterializedTable}, reseeded ATOMICALLY (a minimal diff under one
+ * commit, no Clear churn), so live subscribers over it are re-snapshotted rather than stranded. A virtual
+ * table whose input has no materialized table (a metadata
  * source the monolith doesn't run) is skipped — its transitive demand is a tracked follow-up.
  */
 final class VirtualTableService implements MetadataChangeListener {
@@ -141,9 +142,10 @@ final class VirtualTableService implements MetadataChangeListener {
         final VirtualTable table;
         if (reuse) {
             // Reuse the output table but reseed it ATOMICALLY: the rebuild buffers into the table's shadow and
-            // lands as one minimal diff at commit, so live subscribers see the old contents then the new — never
-            // a half-built intermediate (a join's left rows before its right tap replays), and no Clear churn.
-            // try-with-resources aborts the reseed if instantiate throws (the reconcile loop then drops the id).
+            // lands as one minimal diff at commit — the row state and every tap see old-then-new, no half-built
+            // intermediate (a join's left rows before its right tap replays) and no Clear churn (the view-frame
+            // caveat is on MaterializedTable#beginReseed). try-with-resources aborts the reseed if instantiate
+            // throws (the reconcile loop then drops the id).
             try (MaterializedTable.ReseedSession session = output.beginReseed()) {
                 table = VirtualTable.instantiate(compiled.spec(), inputSchemas, subscriber, output::apply);
                 session.commit();
