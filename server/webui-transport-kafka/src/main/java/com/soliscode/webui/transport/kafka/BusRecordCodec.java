@@ -120,6 +120,9 @@ public final class BusRecordCodec {
             case TIMESTAMP_MICROS -> value.getTimestampMicros();
             case ENUM_VALUE -> value.getEnumValue();
             case BYTES_VALUE -> value.getBytesValue().toByteArray();
+            // A list value has no scalar carrier over the bus (toFieldValue rejects a List too) — reject it
+            // symmetrically rather than leave the switch non-exhaustive, which stops the module compiling.
+            case LIST_VALUE -> throw new IllegalArgumentException("list field values are not supported over the bus");
             case VALUE_NOT_SET -> throw new IllegalArgumentException("FieldValue with no value set");
         };
     }
