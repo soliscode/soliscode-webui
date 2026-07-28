@@ -22,7 +22,16 @@ import com.soliscode.webui.transport.spi.DemandPublisher;
  * <p>Recomputed on each activation — a republish that adds/removes a virtual table changes the closure — and
  * declared as the FULL set ({@link DemandPublisher#demand} is a full-set replace, so a source no longer
  * needed by any virtual table drops out). This listener is subscribed BEFORE the source reconciler, so the
- * demand is already in place when the host (re)starts sources at activation.
+ * demand is written to the bus before the host (re)starts sources.
+ *
+ * <p><b>Adapter-side adoption is poll-bounded on republish.</b> The plugin host's {@code DemandRouter} is
+ * intentionally poll-based (it reconciles sources against the last <i>polled</i> demand so a never-polled
+ * transient can't stick), so a source (re)started by the same republish catches up from the last poll and
+ * converges to the just-declared demand on the next poll (~1s). This is only observable when a republish both
+ * adds a virtual table AND (re)starts the physical source in its closure; the new source's data then appears
+ * within one poll interval — an eventual-consistency window, not loss. Making the adapter adopt demand
+ * synchronously (a push refresh when demand is written) is a tracked plugin-host follow-up (#45). At startup
+ * the router is created after this demand is declared, so there is no such window.
  */
 final class VirtualTableDemand implements MetadataChangeListener {
 

@@ -157,12 +157,13 @@ public final class MarketDataBackend {
         startFeed(BLOTTER_TABLE_REF, blotterTable);
         startFeed(OHLC_TABLE_REF, ohlcTable);
 
-        // UI-server side: declare demand for the tables before starting the source, so the host opens the
-        // simulator subscriptions at start (catch-up) rather than waiting a demand-poll cycle. The demand set
-        // is the directly-served sources UNION every virtual table's physical-source closure (#45), recomputed
-        // by VirtualTableDemand on each activation — subscribed BEFORE the source reconciler so demand is in
-        // place when the host (re)starts sources. Its onActivated fires synchronously here for the active
-        // version, declaring the initial demand exactly as the old static call did.
+        // UI-server side: declare demand BEFORE the source reconciler runs. The demand set is the
+        // directly-served sources UNION every virtual table's physical-source closure (#45), recomputed by
+        // VirtualTableDemand on each activation. Its onActivated fires synchronously here for the active
+        // version, declaring the initial demand exactly as the old static call did. At STARTUP the host's
+        // demand router is created after this write, so it adopts the demand immediately (the sim opens its
+        // subscriptions at start, no poll wait); on a later REPUBLISH the router adopts a demand change on its
+        // next poll — a bounded, self-healing window documented on VirtualTableDemand.
         demandPublisher = transport.demandPublisher(UI_SERVER_ID);
         metadataService.subscribe(new VirtualTableDemand(demandPublisher, SERVED_SOURCES));
 
