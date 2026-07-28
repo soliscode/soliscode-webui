@@ -12,7 +12,6 @@ import org.slf4j.LoggerFactory;
 import com.fasterxml.jackson.core.JsonProcessingException;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldType;
-import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.metadata.MetadataChangeListener;
 import com.soliscode.webui.monolith.MarketDataBackend.TableHandle;
@@ -36,8 +35,9 @@ import com.soliscode.webui.view.vtable.VirtualTable;
  * a downstream depends on an upstream's output schema/data, ANY change rebuilds the whole set — torn down in
  * reverse dependency order (a dependent detaches its tap from an upstream before the upstream is closed) and
  * rebuilt in dependency order (an upstream's output exists and is seeded before a downstream taps it). A
- * persisting id REUSES its output {@link MaterializedTable} (cleared + reseeded), so live subscribers over it
- * are re-snapshotted rather than stranded. A virtual table whose input has no materialized table (a metadata
+ * persisting id REUSES its output {@link MaterializedTable}, reseeded ATOMICALLY (a minimal diff under one
+ * commit, no Clear churn), so live subscribers over it remain attached and converge via the diff rather than
+ * being stranded. A virtual table whose input has no materialized table (a metadata
  * source the monolith doesn't run) is skipped — its transitive demand is a tracked follow-up.
  */
 final class VirtualTableService implements MetadataChangeListener {
@@ -123,21 +123,14 @@ final class VirtualTableService implements MetadataChangeListener {
             final VirtualTableCatalog catalog, final Map<String, VirtualTableCatalog.Compiled> desired,
             final Running retained) {
         // Reuse the prior output table ONLY when the announced schema is byte-identical (same columns, types,
-        // and order): a persisting id then keeps its live subscribers attached — they're re-snapshotted, not
-        // stranded. A schema CHANGE gets a FRESH table so no live subscriber keeps receiving rows under the
+        // and order): a persisting id then keeps its live subscribers attached — they converge via the reseed
+        // diff, not stranded. A schema CHANGE gets a FRESH table so no live subscriber keeps receiving rows under the
         // stale schema it captured at subscribe time (its SUBSCRIBE_UPDATE filters would also compile against
         // stale fields); those subscribers stall on the now-detached table until they re-subscribe. Proactively
         // dropping / re-subscribing them on a schema change is the tracked subscription-layer follow-up (#45).
         final boolean reuse = retained != null
                 && sameSchema(retained.compiled().outputSchema(), compiled.outputSchema());
         final MaterializedTable output = reuse ? retained.output() : new MaterializedTable(id);
-        if (reuse) {
-            // Reset the reused table; the new pipeline reseeds it from the input taps. The reseed converges
-            // but is NOT an atomic snapshot swap — a subscriber racing the rebuild, or a join reseeding its
-            // left side before its right tap replays, can briefly observe an intermediate state before it
-            // settles. An atomic content-swap primitive on MaterializedTable is a tracked follow-up (#45).
-            output.apply(new RecordDelta.Clear());
-        }
         final Map<String, Map<String, FieldType>> inputSchemas = new LinkedHashMap<>();
         for (final String input : compiled.immediateInputs()) {
             inputSchemas.put(input, schemaOf(input, catalog, desired));
@@ -146,7 +139,20 @@ final class VirtualTableService implements MetadataChangeListener {
         // the live, self-healing stream. The VirtualTable closes these taps on close().
         final VirtualTable.SourceSubscriber subscriber = (tableId, onDelta) ->
                 tables.get(tableId).table().tap(onDelta::accept);
-        final VirtualTable table = VirtualTable.instantiate(compiled.spec(), inputSchemas, subscriber, output::apply);
+        final VirtualTable table;
+        if (reuse) {
+            // Reuse the output table but reseed it ATOMICALLY: the rebuild buffers into the table's shadow and
+            // lands as one minimal diff at commit — the row state and every tap see old-then-new, no half-built
+            // intermediate (a join's left rows before its right tap replays) and no Clear churn (the view-frame
+            // caveat is on MaterializedTable#beginReseed). try-with-resources aborts the reseed if instantiate
+            // throws (the reconcile loop then drops the id).
+            try (MaterializedTable.ReseedSession session = output.beginReseed()) {
+                table = VirtualTable.instantiate(compiled.spec(), inputSchemas, subscriber, output::apply);
+                session.commit();
+            }
+        } else {
+            table = VirtualTable.instantiate(compiled.spec(), inputSchemas, subscriber, output::apply);
+        }
         tables.put(id, new TableHandle(output, columns(compiled.outputSchema())));
         running.put(id, new Running(compiled, output, table));
         log.info("virtual table instantiated + served: {} over {}", id, compiled.immediateInputs());

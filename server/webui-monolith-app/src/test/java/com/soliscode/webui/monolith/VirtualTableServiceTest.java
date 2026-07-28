@@ -167,6 +167,8 @@ class VirtualTableServiceTest {
 
         assertSame(output, tables.get("big").table(), "the rebuild REUSES the same output table object");
         assertFalse(received.isEmpty(), "the pre-existing subscriber still received the rebuild's re-seed");
+        assertTrue(received.stream().noneMatch(d -> d instanceof RecordDelta.Clear),
+                "the atomic reseed delivers a minimal diff, not a Clear-then-resnapshot");
         assertEquals(Set.of(RecordKey.of("AAPL"), RecordKey.of("MSFT"), RecordKey.of("GOOG")), keys(output),
                 "the reused table now holds the wider predicate's rows");
         closeQuietly(subscription);
