@@ -1,0 +1,270 @@
+package com.soliscode.webui.monolith;
+
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
+import java.util.Map;
+import java.util.Set;
+import java.util.concurrent.ConcurrentHashMap;
+
+import org.junit.jupiter.api.Test;
+
+import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.record.RecordDelta;
+import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.monolith.MarketDataBackend.TableHandle;
+import com.soliscode.webui.protocol.v1.ColumnSchema;
+import com.soliscode.webui.protocol.v1.ColumnType;
+import com.soliscode.webui.view.MaterializedTable;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * The metadata's virtual tables run in the UI server by tapping their inputs' materialized tables (#45):
+ * seeded from the tap's snapshot, fed the live delta stream, fanned out over upstream virtual tables,
+ * rebuilt on change while REUSING the output table, and torn down on undefine.
+ */
+class VirtualTableServiceTest {
+
+    private static final String PRICES_SOURCE = """
+              { "id":"prices","type":"source","source":"s","key":["symbol"],
+                "columns":[{"id":"symbol","type":"string"},{"id":"qty","type":"int64"}] }""";
+
+    // A project keeps a bytes column through to the output (no expression stage touches it), so the served
+    // schema mapping exercises the fixed COLUMN_TYPE_BYTES case.
+    private static final String PROJECT_KEEPS_BYTES = """
+            { "tables": [
+              { "id":"blobs","type":"source","source":"s","key":["k"],
+                "columns":[{"id":"k","type":"string"},{"id":"blob","type":"bytes"}] },
+              { "id":"kept","type":"virtual","key":["k"],
+                "pipeline":[{"op":"project","input":"blobs","columns":["k","blob"]}] }
+            ] }""";
+
+    private static final String BIG_OVER_PRICES = """
+            { "tables": [
+            %s,
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 100"}] }
+            ] }""".formatted(PRICES_SOURCE);
+
+    // Same id, a wider predicate (a different compiled spec) — forces a same-id rebuild.
+    private static final String BIG_WIDER = """
+            { "tables": [
+            %s,
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 10"}] }
+            ] }""".formatted(PRICES_SOURCE);
+
+    // Same id, a narrower output schema ({symbol} instead of {symbol, qty}) — a schema-changing rebuild.
+    private static final String BIG_PROJECTED = """
+            { "tables": [
+            %s,
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"project","input":"prices","columns":["symbol"]}] }
+            ] }""".formatted(PRICES_SOURCE);
+
+    // A virtual table over an upstream virtual table (vtable-on-vtable fan-out).
+    private static final String BIG_AND_DOUBLED = """
+            { "tables": [
+            %s,
+              { "id":"big","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"filter","input":"prices","expr":"qty > 100"}] },
+              { "id":"doubled","type":"virtual","key":["symbol"],
+                "pipeline":[{"op":"derive","input":"big",
+                  "columns":[{"id":"qty2","type":"int64","expr":"qty * 2"}]}] }
+            ] }""".formatted(PRICES_SOURCE);
+
+    private static final String PRICES_ONLY = """
+            { "tables": [ %s ] }""".formatted(PRICES_SOURCE);
+
+    // A virtual table over a source with no registered materialized table — must be skipped, not fail.
+    private static final String VTABLE_OVER_GHOST = """
+            { "tables": [
+              { "id":"ghost","type":"source","source":"s","key":["k"],
+                "columns":[{"id":"k","type":"string"}] },
+              { "id":"v","type":"virtual","key":["k"],
+                "pipeline":[{"op":"filter","input":"ghost","expr":"true"}] }
+            ] }""";
+
+    @Test
+    void servesAFilterVirtualTableSeededFromTheSourceTap() {
+        final MaterializedTable prices = seededPrices();
+        final Map<String, TableHandle> tables = tablesWith(prices);
+        new VirtualTableService(tables).onActivated(def(BIG_OVER_PRICES));
+
+        assertTrue(tables.containsKey("big"), "the virtual table is served as a TableHandle");
+        assertEquals(Set.of(RecordKey.of("AAPL"), RecordKey.of("GOOG")), keys(tables.get("big").table()),
+                "seeded from the source tap's snapshot, keeping only qty > 100 (MSFT dropped)");
+        // The output schema is announced with the right column types.
+        final Map<String, ColumnType> schema = schema(tables.get("big"));
+        assertEquals(ColumnType.COLUMN_TYPE_STRING, schema.get("symbol"));
+        assertEquals(ColumnType.COLUMN_TYPE_INT64, schema.get("qty"));
+    }
+
+    @Test
+    void mapsABytesColumnToColumnTypeBytesInTheServedSchema() {
+        final MaterializedTable blobs = new MaterializedTable("blobs");
+        final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+        tables.put("blobs", new TableHandle(blobs, List.of()));
+        new VirtualTableService(tables).onActivated(def(PROJECT_KEEPS_BYTES));
+
+        assertEquals(ColumnType.COLUMN_TYPE_BYTES, schema(tables.get("kept")).get("blob"),
+                "a bytes output column is announced as COLUMN_TYPE_BYTES (not UNSPECIFIED)");
+    }
+
+    @Test
+    void deliversLiveSourceDeltasToTheVirtualTableThroughTheTap() {
+        final MaterializedTable prices = seededPrices();
+        final Map<String, TableHandle> tables = tablesWith(prices);
+        new VirtualTableService(tables).onActivated(def(BIG_OVER_PRICES));
+        final MaterializedTable big = tables.get("big").table();
+
+        prices.apply(upsert("TSLA", 300));           // a new passing row flows in via the tap
+        prices.apply(upsert("MSFT", 500));           // MSFT now passes the predicate
+        prices.apply(upsert("AAPL", 5));             // AAPL drops below the predicate
+
+        assertEquals(Set.of(RecordKey.of("GOOG"), RecordKey.of("TSLA"), RecordKey.of("MSFT")), keys(big),
+                "the live source deltas re-filtered the virtual table through the tap");
+    }
+
+    @Test
+    void fansOutAVirtualTableOverAnUpstreamVirtualTable() {
+        final MaterializedTable prices = seededPrices();
+        final Map<String, TableHandle> tables = tablesWith(prices);
+        new VirtualTableService(tables).onActivated(def(BIG_AND_DOUBLED));
+
+        assertTrue(tables.containsKey("big") && tables.containsKey("doubled"), "both tables in the DAG run");
+        assertEquals(keys(tables.get("big").table()), keys(tables.get("doubled").table()),
+                "the downstream derive taps the upstream's OUTPUT table (1:1)");
+        assertEquals(ColumnType.COLUMN_TYPE_INT64, schema(tables.get("doubled")).get("qty2"),
+                "the derived column is in the downstream output schema");
+
+        prices.apply(upsert("TSLA", 300));           // propagates prices → big → doubled
+        assertTrue(keys(tables.get("doubled").table()).contains(RecordKey.of("TSLA")),
+                "a source delta propagates through the whole virtual-table chain");
+    }
+
+    @Test
+    void aSameIdRebuildReusesTheOutputTableSoSubscribersAreNotStranded() {
+        final MaterializedTable prices = seededPrices();
+        final Map<String, TableHandle> tables = tablesWith(prices);
+        final VirtualTableService service = new VirtualTableService(tables);
+        service.onActivated(def(BIG_OVER_PRICES));
+        final MaterializedTable output = tables.get("big").table();
+
+        // A live subscriber (as SwpEndpoint would hold) attached BEFORE the rebuild.
+        final List<RecordDelta> received = new ArrayList<>();
+        final AutoCloseable subscription = output.tap(received::add);
+        received.clear();
+
+        service.onActivated(def(BIG_WIDER));         // same id, a different compiled spec → rebuild
+
+        assertSame(output, tables.get("big").table(), "the rebuild REUSES the same output table object");
+        assertFalse(received.isEmpty(), "the pre-existing subscriber still received the rebuild's re-seed");
+        assertEquals(Set.of(RecordKey.of("AAPL"), RecordKey.of("MSFT"), RecordKey.of("GOOG")), keys(output),
+                "the reused table now holds the wider predicate's rows");
+        closeQuietly(subscription);
+    }
+
+    @Test
+    void aSchemaChangingRebuildServesAFreshOutputTableSoStaleSchemaRowsAreNotDelivered() {
+        final MaterializedTable prices = seededPrices();
+        final Map<String, TableHandle> tables = tablesWith(prices);
+        final VirtualTableService service = new VirtualTableService(tables);
+        service.onActivated(def(BIG_OVER_PRICES));       // output schema {symbol, qty}
+        final MaterializedTable before = tables.get("big").table();
+
+        service.onActivated(def(BIG_PROJECTED));         // same id, output schema {symbol} — schema changed
+
+        assertNotSame(before, tables.get("big").table(),
+                "a schema-changing rebuild serves a FRESH output table, not the reused stale-schema one");
+        assertEquals(List.of("symbol"), List.copyOf(schema(tables.get("big")).keySet()),
+                "the new (narrower) schema is announced to new subscribers");
+    }
+
+    @Test
+    void tearsDownAVirtualTableWhenItIsUndefined() {
+        final MaterializedTable prices = seededPrices();
+        final Map<String, TableHandle> tables = tablesWith(prices);
+        final VirtualTableService service = new VirtualTableService(tables);
+        service.onActivated(def(BIG_OVER_PRICES));
+        assertTrue(tables.containsKey("big"));
+
+        service.onActivated(def(PRICES_ONLY));       // republish without the virtual table
+
+        assertFalse(tables.containsKey("big"), "the undefined virtual table is torn down + unserved");
+        assertTrue(tables.containsKey("prices"), "the source table is untouched");
+        prices.apply(upsert("TSLA", 300));           // its tap was detached — no throw, source keeps flowing
+        assertEquals(4, prices.size());
+    }
+
+    @Test
+    void skipsAVirtualTableWhoseInputHasNoMaterializedTable() {
+        final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+        new VirtualTableService(tables).onActivated(def(VTABLE_OVER_GHOST));
+
+        assertFalse(tables.containsKey("v"), "a virtual table over an un-materialized source is skipped");
+    }
+
+    private static MaterializedTable seededPrices() {
+        final MaterializedTable prices = new MaterializedTable("prices");
+        prices.apply(upsert("AAPL", 150));
+        prices.apply(upsert("MSFT", 50));
+        prices.apply(upsert("GOOG", 200));
+        return prices;
+    }
+
+    private static Map<String, TableHandle> tablesWith(final MaterializedTable prices) {
+        final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
+        tables.put("prices", new TableHandle(prices, List.of()));
+        return tables;
+    }
+
+    private static RecordDelta upsert(final String symbol, final long qty) {
+        return new RecordDelta.Upsert(RecordKey.of(symbol),
+                FieldMap.builder().string("symbol", symbol).int64("qty", qty).build());
+    }
+
+    private static AppDefinition def(final String json) {
+        return new AppDefinition("app", "1", "etag", json);
+    }
+
+    /** The keys currently held by {@code table}, read via a throwaway tap of its snapshot. */
+    private static Set<RecordKey> keys(final MaterializedTable table) {
+        final Set<RecordKey> keys = new LinkedHashSet<>();
+        // tap() replays the current snapshot synchronously, so keys is fully populated when it returns.
+        final AutoCloseable closer = table.tap(delta -> {
+            if (delta instanceof RecordDelta.Upsert upsert) {
+                keys.add(upsert.key());
+            } else if (delta instanceof RecordDelta.Delete delete) {
+                keys.remove(delete.key());
+            } else if (delta instanceof RecordDelta.Clear) {
+                keys.clear();
+            }
+        });
+        closeQuietly(closer);
+        return keys;
+    }
+
+    private static Map<String, ColumnType> schema(final TableHandle handle) {
+        final Map<String, ColumnType> byId = new LinkedHashMap<>();
+        for (final ColumnSchema column : handle.schema()) {
+            byId.put(column.getId(), column.getType());
+        }
+        return byId;
+    }
+
+    private static void closeQuietly(final AutoCloseable closeable) {
+        try {
+            closeable.close();
+        } catch (final Exception ignored) {
+            // best effort
+        }
+    }
+}

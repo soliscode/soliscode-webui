@@ -128,6 +128,7 @@ public final class MarketDataBackend {
     private InProcTransport transport;
     private DefaultPluginHost host;
     private CommandService commandService;
+    private VirtualTableService virtualTableService;
     private DemandPublisher demandPublisher;
     // One gap-recovering drain per bus-fed source table (re-snapshots on a detected gap).
     private final List<SourceTableFeed> feeds = new ArrayList<>();
@@ -187,6 +188,14 @@ public final class MarketDataBackend {
         tables.put(BLOTTER_TABLE_REF, new TableHandle(blotterTable, BLOTTER_SCHEMA));
         tables.put(OHLC_TABLE_REF, new TableHandle(ohlcTable, OHLC_SCHEMA));
         seedTree();
+
+        // Run the active metadata's virtual tables (issue #45): each taps its inputs' materialized tables (a
+        // source table's above, or an upstream virtual table's OUTPUT table) and serves its computed output as
+        // another TableHandle, exactly like a source table. subscribe() reconciles the active version
+        // synchronously — the source tables are already registered above, so a virtual table over them taps a
+        // live snapshot at once. Nothing is republished onto the bus (one evaluation per UI server).
+        virtualTableService = new VirtualTableService(tables);
+        metadataService.subscribe(virtualTableService);
 
         instance = this;
         log.info("market data backend started via plugin host: table={} source={}", TABLE_REF, SOURCE_ID);
@@ -248,6 +257,9 @@ public final class MarketDataBackend {
     @PreDestroy
     public void stop() {
         instance = null;
+        if (virtualTableService != null) {
+            virtualTableService.shutdown(); // detach the virtual tables' taps from the source tables
+        }
         if (commandService != null) {
             commandService.close();
         }
