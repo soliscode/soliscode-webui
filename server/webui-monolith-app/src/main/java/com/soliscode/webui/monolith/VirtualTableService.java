@@ -36,8 +36,8 @@ import com.soliscode.webui.view.vtable.VirtualTable;
  * reverse dependency order (a dependent detaches its tap from an upstream before the upstream is closed) and
  * rebuilt in dependency order (an upstream's output exists and is seeded before a downstream taps it). A
  * persisting id REUSES its output {@link MaterializedTable}, reseeded ATOMICALLY (a minimal diff under one
- * commit, no Clear churn), so live subscribers over it are re-snapshotted rather than stranded. A virtual
- * table whose input has no materialized table (a metadata
+ * commit, no Clear churn), so live subscribers over it remain attached and converge via the diff rather than
+ * being stranded. A virtual table whose input has no materialized table (a metadata
  * source the monolith doesn't run) is skipped — its transitive demand is a tracked follow-up.
  */
 final class VirtualTableService implements MetadataChangeListener {
@@ -123,8 +123,8 @@ final class VirtualTableService implements MetadataChangeListener {
             final VirtualTableCatalog catalog, final Map<String, VirtualTableCatalog.Compiled> desired,
             final Running retained) {
         // Reuse the prior output table ONLY when the announced schema is byte-identical (same columns, types,
-        // and order): a persisting id then keeps its live subscribers attached — they're re-snapshotted, not
-        // stranded. A schema CHANGE gets a FRESH table so no live subscriber keeps receiving rows under the
+        // and order): a persisting id then keeps its live subscribers attached — they converge via the reseed
+        // diff, not stranded. A schema CHANGE gets a FRESH table so no live subscriber keeps receiving rows under the
         // stale schema it captured at subscribe time (its SUBSCRIBE_UPDATE filters would also compile against
         // stale fields); those subscribers stall on the now-detached table until they re-subscribe. Proactively
         // dropping / re-subscribing them on a schema change is the tracked subscription-layer follow-up (#45).
