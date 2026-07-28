@@ -75,6 +75,8 @@ public final class MarketDataBackend {
     private static final String UI_SERVER_ID = "monolith-ui";
     /** The adapter group whose plugin host runs the demo sources (their data-source `adapterGroup`). */
     private static final String ADAPTER_GROUP = "monolith";
+    /** The bus-fed source tables this server serves directly — its base demand, before virtual-table closures. */
+    private static final Set<String> SERVED_SOURCES = Set.of(TABLE_REF, BLOTTER_TABLE_REF, OHLC_TABLE_REF);
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataBackend.class);
 
@@ -155,10 +157,15 @@ public final class MarketDataBackend {
         startFeed(BLOTTER_TABLE_REF, blotterTable);
         startFeed(OHLC_TABLE_REF, ohlcTable);
 
-        // UI-server side: declare demand for the tables before starting the source, so the host opens the
-        // simulator subscriptions at start (catch-up) rather than waiting a demand-poll cycle.
+        // UI-server side: declare demand BEFORE the source reconciler runs. The demand set is the
+        // directly-served sources UNION every virtual table's physical-source closure (#45), recomputed by
+        // VirtualTableDemand on each activation. Its onActivated fires synchronously here for the active
+        // version, declaring the initial demand exactly as the old static call did. At STARTUP the host's
+        // demand router is created after this write, so it adopts the demand immediately (the sim opens its
+        // subscriptions at start, no poll wait); on a later REPUBLISH the router adopts a demand change on its
+        // next poll — a bounded, self-healing window documented on VirtualTableDemand.
         demandPublisher = transport.demandPublisher(UI_SERVER_ID);
-        demandPublisher.demand(Set.of(TABLE_REF, BLOTTER_TABLE_REF, OHLC_TABLE_REF));
+        metadataService.subscribe(new VirtualTableDemand(demandPublisher, SERVED_SOURCES));
 
         // Adapter side: run the simulator under the plugin host (supervision + demand-driven ingest +
         // snapshot serving). The simulator is bundled on the classpath, so the host runs over a preloaded
