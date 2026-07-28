@@ -1,5 +1,8 @@
 package com.soliscode.webui.monolith;
 
+import java.util.Set;
+import java.util.stream.Collectors;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -10,7 +13,10 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.ColumnSchema;
+import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.v1.Row;
 import com.soliscode.webui.protocol.v1.SortDir;
 import com.soliscode.webui.protocol.v1.SortKey;
 import com.soliscode.webui.protocol.v1.Subscribe;
@@ -24,8 +30,8 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  * End-to-end (#45): a metadata-defined virtual table is served over SWP exactly like a source table. A
  * {@code project → derive} virtual table over the sim-fed {@code prices} is published at runtime; the
  * VirtualTableService taps {@code prices}, computes the output, and registers it, so a SUBSCRIBE to the
- * virtual-table ref returns SUBSCRIBED with the computed schema and live DELTAs — proving the whole path
- * (metadata → VirtualTableService → tap → output table → SwpEndpoint → wire).
+ * virtual-table ref returns SUBSCRIBED with the computed schema and live DELTAs carrying the derived column —
+ * proving the whole path (metadata → VirtualTableService → tap → output table → SwpEndpoint → wire).
  *
  * <p>The leading {@code project} drops {@code prices}' {@code timestamp} column: the CEL checker binds every
  * column in scope and rejects a TIMESTAMP/BYTES/ENUM binding, so the {@code derive} expression only compiles
@@ -33,14 +39,18 @@ import static org.junit.jupiter.api.Assertions.assertNotNull;
  */
 @SpringBootTest(webEnvironment = SpringBootTest.WebEnvironment.RANDOM_PORT)
 @ActiveProfiles("dev")
-@DirtiesContext(classMode = DirtiesContext.ClassMode.BEFORE_CLASS)
+// AFTER_CLASS: publishAndNotify mutates the shared singleton MetadataService (a fresh active version), so
+// evict the mutated context afterwards — otherwise a later test sharing it would see the spliced 9.9.0
+// definition rather than the bundled baseline. (The test reads the active definition dynamically, so it
+// tolerates a non-pristine starting version and needs no BEFORE_CLASS eviction.)
+@DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class SwpVirtualTableIntegrationTest {
 
     private static final int SUB_ID = 7;
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     // A project (drops the timestamp `lastUpdate` so the derive compiles over the remaining columns) then a
-    // derive adding a computed `size`. Output: symbol, price, bidSize, askSize, size (5 columns).
+    // derive adding a computed `size`. Output columns: symbol, price, bidSize, askSize, size.
     private static final String TOP_OF_BOOK = """
             { "id":"top-of-book", "type":"virtual", "key":["symbol"],
               "pipeline":[
@@ -69,11 +79,21 @@ class SwpVirtualTableIntegrationTest {
 
             final SwpFrame subscribed = client.await(MsgType.MSG_TYPE_SUBSCRIBED, 5_000);
             assertNotNull(subscribed, "no SUBSCRIBED for the virtual table");
-            assertEquals(5, ((Subscribed) subscribed.payload()).getSchemaCount(),
+            // The announced schema is the COMPUTED output (derived `size` present, projected-away `lastUpdate`
+            // absent) — not the raw source schema — proving it is the virtual table, not `prices`.
+            final Set<String> columns = ((Subscribed) subscribed.payload()).getSchemaList().stream()
+                    .map(ColumnSchema::getId).collect(Collectors.toSet());
+            assertEquals(Set.of("symbol", "price", "bidSize", "askSize", "size"), columns,
                     "the virtual table's computed schema: symbol, price, bidSize, askSize, size");
 
-            assertNotNull(client.await(MsgType.MSG_TYPE_DELTA, 5_000),
-                    "no DELTA — the virtual table isn't pipelining the tapped source's live rows");
+            // A DELTA whose upsert row carries the derived `size` == bidSize + askSize — proving the pipeline
+            // actually computed the tapped source's live rows (not an empty/passthrough table).
+            final Row row = awaitUpsertRow(client, 5_000);
+            assertNotNull(row, "no upsert DELTA — the virtual table isn't pipelining the tapped source's rows");
+            assertEquals(row.getFieldsOrThrow("bidSize").getInt64Value()
+                            + row.getFieldsOrThrow("askSize").getInt64Value(),
+                    row.getFieldsOrThrow("size").getInt64Value(),
+                    "the derived `size` equals bidSize + askSize — the derive ran over the tapped source");
         } finally {
             client.close();
         }
@@ -87,5 +107,18 @@ class SwpVirtualTableIntegrationTest {
         ((ObjectNode) root.get("app")).put("version", "9.9.0"); // a fresh (immutable) version to publish
         ((ArrayNode) root.get("tables")).add(MAPPER.readTree(TOP_OF_BOOK));
         metadata.publishAndNotify(MAPPER.writeValueAsString(root));
+    }
+
+    /** Awaits the first DELTA for the subscription that carries an upsert row, or null on timeout. */
+    private static Row awaitUpsertRow(final ResumeTestClient client, final long timeoutMs)
+            throws InterruptedException {
+        final long deadline = System.nanoTime() + timeoutMs * 1_000_000L;
+        while (System.nanoTime() < deadline) {
+            final SwpFrame frame = client.await(MsgType.MSG_TYPE_DELTA, (deadline - System.nanoTime()) / 1_000_000L);
+            if (frame != null && ((Delta) frame.payload()).getUpsertsCount() > 0) {
+                return ((Delta) frame.payload()).getUpserts(0);
+            }
+        }
+        return null;
     }
 }
