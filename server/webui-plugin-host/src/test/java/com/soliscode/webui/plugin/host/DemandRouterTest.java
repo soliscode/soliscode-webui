@@ -101,6 +101,40 @@ class DemandRouterTest {
         assertFalse(scheduler.polling(), "close cancels the poll");
     }
 
+    @Test
+    void adoptsDemandOnAPushHintWithoutWaitingForTheTimer() {
+        final RecordingTarget a = new RecordingTarget();
+        targets.add(a);
+        router();
+
+        view.set(Set.of("t1", "t2"));
+        view.firePush(); // a transport demand-change hint runs poll() at once — the timer never fires here
+
+        assertEquals(Set.of("t1", "t2"), a.last(), "a demand change is adopted on the push hint, not the next poll");
+    }
+
+    @Test
+    void closeUnregistersThePushHint() {
+        final DemandRouter router = router();
+        assertEquals(1, view.listenerCount(), "start() registers a demand-change listener");
+        router.close();
+        assertEquals(0, view.listenerCount(), "close() unregisters it so a later hint can't run poll()");
+    }
+
+    @Test
+    void ignoresAPushHintAfterClose() {
+        final RecordingTarget a = new RecordingTarget();
+        targets.add(a);
+        final DemandRouter router = router();
+        router.close();
+
+        // A hint that races teardown (the listener not yet detached, or already dispatched) is a no-op.
+        view.set(Set.of("t1"));
+        router.poll();
+
+        assertTrue(a.received.isEmpty(), "a poll after close does not reconcile (the closed guard)");
+    }
+
     private static final class RecordingTarget implements DemandTarget {
         private final List<Set<String>> received = new ArrayList<>();
 
@@ -117,14 +151,29 @@ class DemandRouterTest {
 
     private static final class FakeView implements DemandView {
         private final AtomicReference<Set<String>> demanded = new AtomicReference<>(Set.of());
+        private final List<Runnable> listeners = new ArrayList<>();
 
         void set(final Set<String> tableIds) {
             demanded.set(tableIds);
         }
 
+        void firePush() {
+            listeners.forEach(Runnable::run);
+        }
+
+        int listenerCount() {
+            return listeners.size();
+        }
+
         @Override
         public Set<String> demandedTables() {
             return demanded.get();
+        }
+
+        @Override
+        public AutoCloseable onChange(final Runnable listener) {
+            listeners.add(listener);
+            return () -> listeners.remove(listener);
         }
     }
 

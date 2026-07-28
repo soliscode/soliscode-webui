@@ -35,6 +35,8 @@ import com.soliscode.webui.transport.spi.DemandView;
  */
 final class DemandRouter implements AutoCloseable {
 
+    private static final System.Logger LOG = System.getLogger(DemandRouter.class.getName());
+
     private final DemandView demandView;
     private final Scheduler scheduler;
     private final Duration pollInterval;
@@ -42,6 +44,8 @@ final class DemandRouter implements AutoCloseable {
     private final AtomicReference<Set<String>> latest = new AtomicReference<>(Set.of());
 
     private volatile ScheduledHandle pollHandle;
+    private volatile boolean closed;
+    private AutoCloseable demandSubscription; // guarded by this (set in start, closed in close)
 
     DemandRouter(final DemandView view, final Scheduler hostScheduler, final Duration interval,
             final Supplier<Collection<DemandTarget>> sources) {
@@ -54,11 +58,23 @@ final class DemandRouter implements AutoCloseable {
     /** Seed {@link #latest} from current bus demand, then begin polling. Called once after construction. */
     void start() {
         latest.set(liveDemand());
+        // Push: adopt a demand change promptly (a republish's new demand takes effect at once, not on the next
+        // poll) by re-running poll() when the transport hints a change — poll() still reads liveDemand() and
+        // updates `latest`, so the "only polled values stick" invariant holds. The timer stays as a safety net
+        // (a coalesced/dropped hint or a no-push transport still converges within one interval).
+        demandSubscription = demandView.onChange(this::poll);
         pollHandle = scheduler.scheduleAtFixedRate(this::poll, pollInterval, pollInterval);
     }
 
-    /** Read the demand union; if it changed, ask every current source to reconcile to it. */
-    void poll() {
+    /**
+     * Read the demand union; if it changed, ask every current source to reconcile to it. Synchronized because
+     * the timer and the push hint can both call it — serializing prevents an older read from clobbering
+     * {@link #latest} after a newer one (which would resurrect stale demand).
+     */
+    synchronized void poll() {
+        if (closed) {
+            return; // a push hint racing teardown must not enqueue reconcile work on a closing host
+        }
         final Set<String> now = liveDemand();
         if (now.equals(latest.get())) {
             return;
@@ -81,7 +97,17 @@ final class DemandRouter implements AutoCloseable {
     }
 
     @Override
-    public void close() {
+    public synchronized void close() {
+        closed = true;
+        // Unregister the push hint FIRST (no new poll() after teardown), then cancel the timer.
+        if (demandSubscription != null) {
+            try {
+                demandSubscription.close();
+            } catch (final Exception e) {
+                LOG.log(System.Logger.Level.WARNING, "closing the demand-change subscription failed", e);
+            }
+            demandSubscription = null;
+        }
         final ScheduledHandle handle = pollHandle;
         if (handle != null) {
             handle.cancel();

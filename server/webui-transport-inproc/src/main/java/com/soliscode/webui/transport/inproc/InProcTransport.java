@@ -53,6 +53,7 @@ import com.soliscode.webui.transport.spi.Transport;
  */
 public final class InProcTransport implements Transport {
 
+    private static final System.Logger LOG = System.getLogger(InProcTransport.class.getName());
     private static final int PARTITIONS = 4;
     /** Default lease TTL when none is given; tests inject a clock + short TTL to drive failover. */
     private static final Duration DEFAULT_LEASE_TTL = Duration.ofSeconds(10);
@@ -61,6 +62,9 @@ public final class InProcTransport implements Transport {
             new ConcurrentHashMap<>();
     private final Map<String, AtomicLong[]> seqByTable = new ConcurrentHashMap<>();
     private final Map<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
+    // Best-effort demand-change hints (#45): fired after demandByServer mutates so a DemandView.onChange
+    // listener (the plugin host's demand router) can re-poll promptly instead of waiting a poll cycle.
+    private final CopyOnWriteArrayList<Runnable> demandListeners = new CopyOnWriteArrayList<>();
     private final Map<String, SnapshotProvider> providersByTable = new ConcurrentHashMap<>();
     private final Map<String, CommandHandler> commandHandlersByGroup = new ConcurrentHashMap<>();
     // adapterGroup -> the UI subscribers of that group's notification stream (fan-out to all).
@@ -244,23 +248,45 @@ public final class InProcTransport implements Transport {
             @Override
             public void demand(final Set<String> tableIds) {
                 demandByServer.put(uiServerId, Set.copyOf(tableIds));
+                fireDemandChanged();
             }
 
             @Override
             public void close() {
                 demandByServer.remove(uiServerId);
+                fireDemandChanged();
             }
         };
     }
 
+    /** Notify demand-change listeners AFTER a mutation; a listener failure is contained (best-effort hint). */
+    private void fireDemandChanged() {
+        for (final Runnable listener : demandListeners) {
+            try {
+                listener.run();
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "demand-change listener failed", e);
+            }
+        }
+    }
+
     @Override
     public DemandView demandView() {
-        return () -> {
-            final Set<String> union = new HashSet<>();
-            for (final Set<String> demanded : demandByServer.values()) {
-                union.addAll(demanded);
+        return new DemandView() {
+            @Override
+            public Set<String> demandedTables() {
+                final Set<String> union = new HashSet<>();
+                for (final Set<String> demanded : demandByServer.values()) {
+                    union.addAll(demanded);
+                }
+                return Set.copyOf(union);
             }
-            return Set.copyOf(union);
+
+            @Override
+            public AutoCloseable onChange(final Runnable listener) {
+                demandListeners.add(listener);
+                return () -> demandListeners.remove(listener);
+            }
         };
     }
 

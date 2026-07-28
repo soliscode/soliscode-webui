@@ -131,6 +131,10 @@ public final class KafkaTransport implements Transport {
     private final CopyOnWriteArrayList<KafkaSubscription> subscriptions = new CopyOnWriteArrayList<>();
     /** The per-(ui server) demand, materialized by {@link DemandConsumer} from the compacted topic. */
     private final ConcurrentHashMap<String, Set<String>> demandByServer = new ConcurrentHashMap<>();
+    // Best-effort demand-change hints (#45): fired after the materializer applies a batch of demand records,
+    // so a DemandView.onChange listener (the plugin host's demand router) re-polls at once instead of waiting
+    // a poll cycle. (The consumer lag remains — inherent to Kafka — but the router-poll lag on top is removed.)
+    private final CopyOnWriteArrayList<Runnable> demandListeners = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<String, SnapshotProvider> providersByTable = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Boolean> ensuredNotifyGroups = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<NotificationConsumer> notificationConsumers = new CopyOnWriteArrayList<>();
@@ -432,13 +436,33 @@ public final class KafkaTransport implements Transport {
     @Override
     public DemandView demandView() {
         ensureDemandInfra();
-        return () -> {
-            final Set<String> union = new HashSet<>();
-            for (final Set<String> demanded : demandByServer.values()) {
-                union.addAll(demanded);
+        return new DemandView() {
+            @Override
+            public Set<String> demandedTables() {
+                final Set<String> union = new HashSet<>();
+                for (final Set<String> demanded : demandByServer.values()) {
+                    union.addAll(demanded);
+                }
+                return Set.copyOf(union);
             }
-            return Set.copyOf(union);
+
+            @Override
+            public AutoCloseable onChange(final Runnable listener) {
+                demandListeners.add(listener);
+                return () -> demandListeners.remove(listener);
+            }
         };
+    }
+
+    /** Notify demand-change listeners after the materializer applied a batch; a listener failure is contained. */
+    private void fireDemandChanged() {
+        for (final Runnable listener : demandListeners) {
+            try {
+                listener.run();
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.WARNING, "demand-change listener failed", e);
+            }
+        }
     }
 
     /** Ensure the compacted demand topic exists and the materializing consumer is running. Once only. */
@@ -953,6 +977,7 @@ public final class KafkaTransport implements Transport {
             try {
                 while (running) {
                     final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
+                    boolean changed = false;
                     for (final ConsumerRecord<byte[], byte[]> record : records) {
                         final String uiServerId = new String(record.key(), StandardCharsets.UTF_8);
                         if (record.value() == null) {
@@ -960,6 +985,10 @@ public final class KafkaTransport implements Transport {
                         } else {
                             demandByServer.put(uiServerId, decodeDemand(record.value()));
                         }
+                        changed = true;
+                    }
+                    if (changed) {
+                        fireDemandChanged(); // hint after applying the batch — a listener failure can't kill the loop
                     }
                 }
             } catch (final WakeupException expected) {
