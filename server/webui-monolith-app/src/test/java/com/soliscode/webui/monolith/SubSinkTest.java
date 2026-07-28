@@ -67,4 +67,21 @@ class SubSinkTest {
         scheduler.flush(SUB);
         assertEquals(List.of("reseed"), lastFlushEnterKeys(), "then the reseed lands atomically");
     }
+
+    @Test
+    void aReseedCompletingBeforeActivationFoldsIntoTheSeedFrame() {
+        // endBatch BEFORE activate: the reseed isn't dropped — it folds into the seed buffer so activate()
+        // flushes seed + reseed as ONE acceptAll. (Guards against a regression that dropped reseedBatch.)
+        final SubSink sink = new SubSink(scheduler, SUB);
+        sink.onViewDelta(enter(0, "seed")); // pre-activation seed → buffer
+
+        sink.beginBatch();
+        sink.onViewDelta(enter(1, "reseed")); // reseed while not live → reseedBatch
+        sink.endBatch(); // not live yet → folds reseedBatch into the seed buffer
+
+        sink.activate(scheduler.register(SUB)); // one acceptAll of seed + reseed
+        scheduler.flush(SUB);
+        assertEquals(List.of("reseed", "seed"), lastFlushEnterKeys(),
+                "a reseed completing before activation folds into the seed and lands atomically on activate");
+    }
 }
