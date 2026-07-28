@@ -65,7 +65,9 @@ public final class VirtualTablePipelineFactory {
         final Map<String, FieldType> schema =
                 new LinkedHashMap<>(requireSchema(tableSchemas, spec.sourceTable()));
         final List<PipelineStage> stages = new ArrayList<>();
-        for (final StageSpec stage : spec.pipeline()) {
+        for (int i = 0; i < spec.pipeline().size(); i++) {
+            final StageSpec stage = spec.pipeline().get(i);
+            final int stageIndex = i;
             switch (stage) {
                 case StageSpec.Filter filter -> {
                     final CelExpression predicate = CelExpression.compile(filter.expr(), schema);
@@ -135,6 +137,23 @@ public final class VirtualTablePipelineFactory {
                     final Map<String, FieldType> aggregated = aggregateSchema(aggregate, schema);
                     schema.clear();
                     schema.putAll(aggregated);
+                }
+                case StageSpec.Union union -> {
+                    if (stageIndex != 0) {
+                        throw new IllegalArgumentException("union must be the head (first) stage of the pipeline");
+                    }
+                    // inputs[0] is the source head (its schema is already in `schema`); every other input must
+                    // be schema-aligned (same columns + types). The merged output keeps inputs[0]'s schema, so
+                    // `schema` is unchanged. Key alignment is validated upstream (the parser has the keys).
+                    final List<String> inputs = union.inputs();
+                    for (int k = 1; k < inputs.size(); k++) {
+                        final Map<String, FieldType> inputSchema = requireSchema(tableSchemas, inputs.get(k));
+                        if (!inputSchema.equals(schema)) {
+                            throw new IllegalArgumentException("union input '" + inputs.get(k)
+                                    + "' is not schema-aligned with '" + inputs.get(0) + "'");
+                        }
+                    }
+                    stages.add(new PipelineStage.Union(new UnionOperator(), inputs.subList(1, inputs.size())));
                 }
             }
         }

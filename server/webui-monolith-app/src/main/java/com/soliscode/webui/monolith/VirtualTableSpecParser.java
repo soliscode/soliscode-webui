@@ -99,7 +99,18 @@ public final class VirtualTableSpecParser {
             final Map<String, List<String>> sourceKeys,
             final Map<String, VirtualTableCatalog.Compiled> resolved) {
         final JsonNode pipeline = node.path("pipeline");
-        final String sourceTable = pipeline.path(0).path("input").asText("");
+        final JsonNode head = pipeline.path(0);
+        // A union head declares an ordered `inputs` list (precedence) instead of a single `input`; the
+        // source table is the first (highest-precedence) input.
+        final boolean union = "union".equals(head.path("op").asText(""));
+        final List<String> unionInputs = union ? strings(head.path("inputs")) : List.of();
+        if (union) {
+            if (unionInputs.size() < 2) {
+                throw new IllegalArgumentException(id + ": a union must merge at least two inputs");
+            }
+            requireNoDuplicates(id, "union inputs", unionInputs);
+        }
+        final String sourceTable = union ? unionInputs.get(0) : head.path("input").asText("");
         if (sourceTable.isEmpty()) {
             throw new IllegalArgumentException(id + ": the first pipeline stage must declare an 'input'");
         }
@@ -127,6 +138,17 @@ public final class VirtualTableSpecParser {
                 throw new IllegalArgumentException(id + ": unknown input table '" + input + "'");
             }
             inputSchemas.put(input, schema);
+        }
+        // Union inputs must share the head input's KEY (the factory checks column/type alignment; only the
+        // parser has the per-table keys). A same-schema-but-different-key merge would misrepresent identity.
+        if (union) {
+            for (final String input : unionInputs) {
+                if (!keyOf(input, sourceKeys, resolved).equals(sourceKey)) {
+                    throw new IllegalArgumentException(id + ": union input '" + input
+                            + "' key " + keyOf(input, sourceKeys, resolved)
+                            + " does not match the head input '" + sourceTable + "' key " + sourceKey);
+                }
+            }
         }
         // The factory is the authoritative type-check: a bad expression / mistyped join / non-numeric
         // aggregate throws here, so a broken pipeline never enters the catalog. It also reports the output.
@@ -263,6 +285,14 @@ public final class VirtualTableSpecParser {
                     schema.putAll(aggregated);
                     currentKey = groupBy; // the aggregate re-keys its output by the group-by
                 }
+                case "union" -> {
+                    if (i != 0) {
+                        throw new IllegalArgumentException(id + ": union must be the head (first) pipeline stage");
+                    }
+                    // The merged output has the head input's schema + key (both preserved here); the factory
+                    // validates the other inputs are schema-aligned, and compile() validates their keys.
+                    stages.add(new StageSpec.Union(strings(stage.path("inputs"))));
+                }
                 default -> throw new IllegalArgumentException(
                         id + ": unsupported pipeline op '" + stage.path("op").asText("") + "'");
             }
@@ -300,9 +330,14 @@ public final class VirtualTableSpecParser {
     private static Set<String> inputTables(final JsonNode node) {
         final Set<String> inputs = new LinkedHashSet<>();
         final JsonNode pipeline = node.path("pipeline");
-        final String source = pipeline.path(0).path("input").asText("");
-        if (!source.isEmpty()) {
-            inputs.add(source);
+        final JsonNode head = pipeline.path(0);
+        if ("union".equals(head.path("op").asText(""))) {
+            inputs.addAll(strings(head.path("inputs"))); // a union head reads all of its merge inputs
+        } else {
+            final String source = head.path("input").asText("");
+            if (!source.isEmpty()) {
+                inputs.add(source);
+            }
         }
         for (final JsonNode stage : pipeline) {
             // Only a join names a right input; a stray `right` on another op is not a dependency.
