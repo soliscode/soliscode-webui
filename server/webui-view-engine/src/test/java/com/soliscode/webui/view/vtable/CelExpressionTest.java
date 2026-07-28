@@ -86,8 +86,8 @@ class CelExpressionTest {
         assertEquals(CelExpression.ResultKind.BOOL,
                 CelExpression.compile("true", Map.of("t", FieldType.TIMESTAMP)).resultKind());
         assertEquals(CelExpression.ResultKind.INT,
-                CelExpression.compile("qty * 2",
-                        Map.of("qty", FieldType.INT64, "ts", FieldType.TIMESTAMP, "blob", FieldType.BYTES))
+                CelExpression.compile("qty * 2", Map.of("qty", FieldType.INT64,
+                        "ts", FieldType.TIMESTAMP, "blob", FieldType.BYTES, "kind", FieldType.ENUM))
                         .resultKind());
     }
 

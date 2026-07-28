@@ -79,8 +79,9 @@ class SwpVirtualTableIntegrationTest {
 
             final SwpFrame subscribed = client.await(MsgType.MSG_TYPE_SUBSCRIBED, 5_000);
             assertNotNull(subscribed, "no SUBSCRIBED for the virtual table");
-            // The announced schema is the COMPUTED output (derived `size` present, projected-away `lastUpdate`
-            // absent) — not the raw source schema — proving it is the virtual table, not `prices`.
+            // The announced schema is the COMPUTED output: the derived `size` is present on top of the
+            // passed-through source columns (incl. the `lastUpdate` timestamp) — proving it is the virtual
+            // table's output, not something else (only the virtual table carries `size`).
             final Set<String> columns = ((Subscribed) subscribed.payload()).getSchemaList().stream()
                     .map(ColumnSchema::getId).collect(Collectors.toSet());
             assertEquals(Set.of("symbol", "price", "bidSize", "askSize", "lastUpdate", "size"), columns,
