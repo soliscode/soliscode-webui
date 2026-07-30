@@ -46,6 +46,17 @@ public final class OperatorPipeline {
                             (RecordDelta delta) -> joinStage.join().applyRight(delta, next));
                     yield (RecordDelta delta) -> joinStage.join().applyLeft(delta, next);
                 }
+                case PipelineStage.Union unionStage -> {
+                    // Input 0 is the chain head (the source table, wired below); each additional input feeds a
+                    // further port at index 1..N — precedence follows the head-then-additional order.
+                    final List<String> additional = unionStage.additionalInputs();
+                    for (int j = 0; j < additional.size(); j++) {
+                        final int inputIndex = j + 1;
+                        addPort(inputPorts, additional.get(j),
+                                (RecordDelta delta) -> unionStage.union().applyInput(inputIndex, delta, next));
+                    }
+                    yield (RecordDelta delta) -> unionStage.union().applyInput(0, delta, next);
+                }
             };
         }
         // The head (left source) port is delivered before any join-right port for the same table.

@@ -134,6 +134,65 @@ class VirtualTablePipelineFactoryTest {
     }
 
     @Test
+    void unionMergesSchemaAlignedInputsKeepingTheHeadSchemaAndPrecedence() {
+        final VirtualTableSpec spec = new VirtualTableSpec("u", "a", List.of(
+                new StageSpec.Union(List.of("a", "b"))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of(
+                "a", Map.of("k", FieldType.STRING, "v", FieldType.INT64),
+                "b", Map.of("k", FieldType.STRING, "v", FieldType.INT64));
+
+        final VirtualTablePipelineFactory.CompiledPipeline compiled =
+                VirtualTablePipelineFactory.compile(spec, schemas, sink);
+        assertEquals(Map.of("k", FieldType.STRING, "v", FieldType.INT64), compiled.outputSchema(),
+                "the merged output keeps the head input's schema");
+
+        compiled.pipeline().apply("b", new RecordDelta.Upsert(RecordKey.of("x"),
+                FieldMap.builder().string("k", "x").int64("v", 99).build()));
+        compiled.pipeline().apply("a", new RecordDelta.Upsert(RecordKey.of("x"),
+                FieldMap.builder().string("k", "x").int64("v", 1).build()));
+        assertEquals(1L, output.get(RecordKey.of("x")).getLong("v"), "input 'a' (precedence 0) wins the key");
+    }
+
+    @Test
+    void rejectsAUnionInputThatIsNotSchemaAligned() {
+        final VirtualTableSpec spec = new VirtualTableSpec("u", "a", List.of(
+                new StageSpec.Union(List.of("a", "b"))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of(
+                "a", Map.of("k", FieldType.STRING, "v", FieldType.INT64),
+                "b", Map.of("k", FieldType.STRING, "v", FieldType.STRING)); // v type differs
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
+    }
+
+    @Test
+    void rejectsAUnionWhoseFirstInputIsNotTheSourceTable() {
+        // inputs[0] is wired as the chain head, so it must equal the pipeline source table.
+        final VirtualTableSpec spec = new VirtualTableSpec("u", "a", List.of(
+                new StageSpec.Union(List.of("b", "c"))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of(
+                "a", Map.of("k", FieldType.STRING), "b", Map.of("k", FieldType.STRING),
+                "c", Map.of("k", FieldType.STRING));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
+    }
+
+    @Test
+    void aUnionStageRejectsDuplicateInputsAtConstruction() {
+        // A repeated input would wire the same table to two precedence slots — rejected at the type level.
+        assertThrows(IllegalArgumentException.class, () -> new StageSpec.Union(List.of("a", "a")));
+    }
+
+    @Test
+    void rejectsAUnionThatIsNotTheHeadStage() {
+        final VirtualTableSpec spec = new VirtualTableSpec("u", "a", List.of(
+                new StageSpec.Filter("true"), new StageSpec.Union(List.of("a", "b"))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of(
+                "a", Map.of("k", FieldType.STRING), "b", Map.of("k", FieldType.STRING));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
+    }
+
+    @Test
     void rejectsAProjectionOfAMissingColumn() {
         final VirtualTableSpec spec = new VirtualTableSpec("proj", "t", List.of(
                 new StageSpec.Project(List.of("a", "nope"))));

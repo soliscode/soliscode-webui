@@ -12,7 +12,8 @@ import com.soliscode.webui.common.field.FieldType;
  * CEL expressions against the schema in force at each stage.
  */
 public sealed interface StageSpec
-        permits StageSpec.Filter, StageSpec.Project, StageSpec.Join, StageSpec.Derive, StageSpec.Aggregate {
+        permits StageSpec.Filter, StageSpec.Project, StageSpec.Join, StageSpec.Derive, StageSpec.Aggregate,
+                StageSpec.Union {
 
     /** {@code {op: filter, expr}} — keep rows where the CEL predicate holds. */
     record Filter(String expr) implements StageSpec {
@@ -61,6 +62,24 @@ public sealed interface StageSpec
         public Aggregate {
             groupBy = List.copyOf(Objects.requireNonNull(groupBy, "groupBy"));
             aggregates = List.copyOf(Objects.requireNonNull(aggregates, "aggregates"));
+        }
+    }
+
+    /**
+     * {@code {op: union, inputs}} — a head-only schema-aligned merge of {@code inputs} (all sharing the same
+     * columns/types and key). {@code inputs} is the precedence order: on a key present in more than one input,
+     * the earliest input wins. {@code inputs[0]} is the pipeline's source table.
+     */
+    record Union(List<String> inputs) implements StageSpec {
+        public Union {
+            inputs = List.copyOf(Objects.requireNonNull(inputs, "inputs"));
+            if (inputs.size() < 2) {
+                throw new IllegalArgumentException("union must merge at least two inputs");
+            }
+            if (inputs.stream().distinct().count() != inputs.size()) {
+                // A repeated input would wire the same table to two precedence slots (a double-route).
+                throw new IllegalArgumentException("union inputs must be distinct: " + inputs);
+            }
         }
     }
 }

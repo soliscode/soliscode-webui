@@ -121,6 +121,97 @@ class VirtualTableSpecParserTest {
     }
 
     @Test
+    void compilesAUnionOfSchemaAlignedSources() {
+        final VirtualTableCatalog catalog = parse("""
+            { "tables": [
+              { "id":"eu", "type":"source", "source":"s", "key":["id"],
+                "columns":[{"id":"id","type":"string"},{"id":"px","type":"decimal"}] },
+              { "id":"us", "type":"source", "source":"s", "key":["id"],
+                "columns":[{"id":"id","type":"string"},{"id":"px","type":"decimal"}] },
+              { "id":"all-quotes", "type":"virtual", "key":["id"],
+                "pipeline":[ {"op":"union","inputs":["eu","us"]} ] }
+            ] }""");
+
+        final VirtualTableCatalog.Compiled vt = catalog.virtualTables().get("all-quotes");
+        assertEquals("eu", vt.spec().sourceTable(), "the first union input is the source head");
+        assertEquals(Set.of("eu", "us"), vt.immediateInputs());
+        assertEquals(Set.of("eu", "us"), vt.physicalSourceClosure());
+        assertEquals(Map.of("id", FieldType.STRING, "px", FieldType.DECIMAL), vt.outputSchema());
+        assertEquals(List.of("id"), vt.key());
+    }
+
+    @Test
+    void aUnionInputMayBeAnotherVirtualTable() {
+        final VirtualTableCatalog catalog = parse("""
+            { "tables": [
+              { "id":"src", "type":"source", "source":"s", "key":["id"],
+                "columns":[{"id":"id","type":"string"},{"id":"v","type":"int64"}] },
+              { "id":"filtered", "type":"virtual", "key":["id"],
+                "pipeline":[ {"op":"filter","input":"src","expr":"v > 0"} ] },
+              { "id":"merged", "type":"virtual", "key":["id"],
+                "pipeline":[ {"op":"union","inputs":["src","filtered"]} ] }
+            ] }""");
+
+        final VirtualTableCatalog.Compiled merged = catalog.virtualTables().get("merged");
+        assertEquals(Set.of("src", "filtered"), merged.immediateInputs());
+        assertEquals(Set.of("src"), merged.physicalSourceClosure(),
+                "the closure reaches the physical source through the virtual-table input");
+    }
+
+    @Test
+    void rejectsAUnionWithFewerThanTwoInputs() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id":"a", "type":"source", "source":"s", "key":["id"], "columns":[{"id":"id","type":"string"}] },
+              { "id":"u", "type":"virtual", "key":["id"], "pipeline":[ {"op":"union","inputs":["a"]} ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsAUnionWithDuplicateInputs() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id":"a", "type":"source", "source":"s", "key":["id"], "columns":[{"id":"id","type":"string"}] },
+              { "id":"u", "type":"virtual", "key":["id"], "pipeline":[ {"op":"union","inputs":["a","a"]} ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsAUnionWithMismatchedColumnTypes() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id":"a", "type":"source", "source":"s", "key":["id"],
+                "columns":[{"id":"id","type":"string"},{"id":"v","type":"int64"}] },
+              { "id":"b", "type":"source", "source":"s", "key":["id"],
+                "columns":[{"id":"id","type":"string"},{"id":"v","type":"string"}] },
+              { "id":"u", "type":"virtual", "key":["id"], "pipeline":[ {"op":"union","inputs":["a","b"]} ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsAUnionWhoseInputsHaveDifferentKeys() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id":"a", "type":"source", "source":"s", "key":["id"],
+                "columns":[{"id":"id","type":"string"},{"id":"k2","type":"string"},{"id":"v","type":"int64"}] },
+              { "id":"b", "type":"source", "source":"s", "key":["k2"],
+                "columns":[{"id":"id","type":"string"},{"id":"k2","type":"string"},{"id":"v","type":"int64"}] },
+              { "id":"u", "type":"virtual", "key":["id"], "pipeline":[ {"op":"union","inputs":["a","b"]} ] }
+            ] }"""));
+    }
+
+    @Test
+    void rejectsAUnionThatIsNotTheHeadStage() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id":"a", "type":"source", "source":"s", "key":["id"], "columns":[{"id":"id","type":"string"}] },
+              { "id":"b", "type":"source", "source":"s", "key":["id"], "columns":[{"id":"id","type":"string"}] },
+              { "id":"u", "type":"virtual", "key":["id"],
+                "pipeline":[ {"op":"filter","input":"a","expr":"true"}, {"op":"union","inputs":["a","b"]} ] }
+            ] }"""));
+    }
+
+    @Test
     void rejectsAnInputOnANonHeadStage() {
         assertThrows(IllegalArgumentException.class, () -> parse("""
             { "tables": [

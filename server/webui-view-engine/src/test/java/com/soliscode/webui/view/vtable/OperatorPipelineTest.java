@@ -12,6 +12,7 @@ import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 
 /**
  * The operator pipeline run as a DAG: the doc-07 position-summary shape — filter → join(quotes) →
@@ -36,6 +37,30 @@ class OperatorPipelineTest {
                         AggregateSpec.of("qty", AggregateFn.SUM, "qty", AggregateType.LONG),
                         AggregateSpec.of("mktValue", AggregateFn.SUM, "mktValue", AggregateType.LONG)))));
         return new OperatorPipeline("positions", stages, delta -> OperatorTestSupport.apply(output, delta));
+    }
+
+    @Test
+    void routesUnionInputsByPrecedenceAndFeedsTheDownstreamStage() {
+        // union(a, b) → filter(v > 0): a is input 0 (the head), b is input 1 (an additional port).
+        final List<PipelineStage> stages = List.of(
+                new PipelineStage.Union(new UnionOperator(), List.of("b")),
+                new PipelineStage.Single(new FilterOperator(
+                        row -> row.getLong("v") != null && row.getLong("v") > 0)));
+        final OperatorPipeline pipeline =
+                new OperatorPipeline("a", stages, delta -> OperatorTestSupport.apply(output, delta));
+        assertEquals(Set.of("a", "b"), pipeline.inputTables(), "the head plus the additional union input");
+
+        pipeline.apply("b", new RecordDelta.Upsert(RecordKey.of("x"), row(9)));  // input 1
+        pipeline.apply("b", new RecordDelta.Upsert(RecordKey.of("y"), row(0)));  // filtered out downstream
+        pipeline.apply("a", new RecordDelta.Upsert(RecordKey.of("x"), row(5)));  // input 0 wins x
+
+        assertEquals(5L, output.get(RecordKey.of("x")).getLong("v"),
+                "input 'a' (precedence 0) wins the key and passes the downstream filter");
+        assertFalse(output.containsKey(RecordKey.of("y")), "y (v=0) is filtered downstream of the union");
+    }
+
+    private static FieldMap row(final long v) {
+        return FieldMap.builder().int64("v", v).build();
     }
 
     @Test
