@@ -13,6 +13,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
@@ -72,11 +73,21 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     private static final Duration RECONCILE_ACTION_TIMEOUT = Duration.ofSeconds(30);
 
 
-    /** Distinguishes this host instance as an adapter-group member when contending for source leases. */
+    /** Distinguishes co-located host instances (one JVM) as adapter-group members contending for leases. */
     private static final AtomicLong MEMBER_SEQ = new AtomicLong();
 
-    /** This host's adapter-group member id; distinct per instance so co-located hosts contend correctly. */
-    private final String memberId = "host-" + MEMBER_SEQ.incrementAndGet();
+    /**
+     * Process-unique member-id component (issue #44). The Kafka lease keys the holder by {@code memberId}, so
+     * it MUST be unique across adapter processes — a JVM-local sequence alone would make the first host in
+     * every process {@code host-1} and let two adapters both believe they hold a singleton's lease. Defaults
+     * to a per-process random UUID (always unique, and stable for this process's lifetime — all a lease
+     * needs); an operator may pin a human-readable id via {@code -Dwebui.adapter.instance-id=…}, which then
+     * must be unique per concurrently-running process (a reused id reintroduces the collision).
+     */
+    private static final String INSTANCE_ID = resolveInstanceId();
+
+    /** This host's adapter-group member id: {@code host-<process-unique>-<co-located seq>}. */
+    private final String memberId = "host-" + INSTANCE_ID + "-" + MEMBER_SEQ.incrementAndGet();
 
     private final Transport transport;
     private final Clock clock;
@@ -153,6 +164,13 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
     public static DefaultPluginHost create(final Transport bus, final PluginRegistry registry) {
         return new DefaultPluginHost(registry, bus, Clock.systemUTC(), RestartPolicy::defaults,
                 SupervisionConfig.defaults(), DEFAULT_DEMAND_POLL_INTERVAL);
+    }
+
+    private static String resolveInstanceId() {
+        final String configured = System.getProperty("webui.adapter.instance-id");
+        return configured != null && !configured.isBlank()
+                ? configured.trim()
+                : UUID.randomUUID().toString().replace("-", "").substring(0, 12);
     }
 
     /**
