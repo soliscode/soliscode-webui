@@ -91,10 +91,11 @@ class UnionOperatorTest {
         final UnionOperator union = new UnionOperator();
         union.applyInput(0, up(0, "k", 1).delta(), emitted::add); // input 0 wins → emits
         emitted.clear();
-        union.applyInput(1, up(1, "k", 99).delta(), emitted::add); // non-winner upsert → nothing
-        union.applyInput(1, up(1, "k", 88).delta(), emitted::add); // non-winner update → nothing
-        union.applyInput(1, del(1, "k").delta(), emitted::add);     // non-winner delete → nothing
-        assertTrue(emitted.isEmpty(), "a non-winning input's change emits nothing");
+        union.applyInput(1, up(1, "k", 99).delta(), emitted::add);    // non-winner upsert → nothing
+        union.applyInput(1, up(1, "k", 88).delta(), emitted::add);    // non-winner update → nothing
+        union.applyInput(1, patch(1, "k", 77).delta(), emitted::add); // non-winner patch → nothing
+        union.applyInput(1, del(1, "k").delta(), emitted::add);       // non-winner delete → nothing
+        assertTrue(emitted.isEmpty(), "a non-winning input's upsert/patch/delete emits nothing");
     }
 
     @Property
