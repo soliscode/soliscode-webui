@@ -83,6 +83,20 @@ class UnionOperatorTest {
         assertFalse(out.containsKey(RecordKey.of("b")), "'b' had only input 0 → removed");
     }
 
+    @Test
+    void aNonWinningInputChangeEmitsNothing() {
+        // The contract: a non-winner's upsert/delete produces NO output delta (not caught by a final-state
+        // oracle, since it leaves the winner unchanged) — assert on the emitted stream directly.
+        final List<RecordDelta> emitted = new ArrayList<>();
+        final UnionOperator union = new UnionOperator();
+        union.applyInput(0, up(0, "k", 1).delta(), emitted::add); // input 0 wins → emits
+        emitted.clear();
+        union.applyInput(1, up(1, "k", 99).delta(), emitted::add); // non-winner upsert → nothing
+        union.applyInput(1, up(1, "k", 88).delta(), emitted::add); // non-winner update → nothing
+        union.applyInput(1, del(1, "k").delta(), emitted::add);     // non-winner delete → nothing
+        assertTrue(emitted.isEmpty(), "a non-winning input's change emits nothing");
+    }
+
     @Property
     void outputIsTheLowestPrecedenceInputPerKey(@ForAll("eventStreams") final List<Event> events) {
         final Map<RecordKey, FieldMap> out = run(events.toArray(Event[]::new));

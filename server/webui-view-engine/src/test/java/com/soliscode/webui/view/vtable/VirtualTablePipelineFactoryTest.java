@@ -165,6 +165,24 @@ class VirtualTablePipelineFactoryTest {
     }
 
     @Test
+    void rejectsAUnionWhoseFirstInputIsNotTheSourceTable() {
+        // inputs[0] is wired as the chain head, so it must equal the pipeline source table.
+        final VirtualTableSpec spec = new VirtualTableSpec("u", "a", List.of(
+                new StageSpec.Union(List.of("b", "c"))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of(
+                "a", Map.of("k", FieldType.STRING), "b", Map.of("k", FieldType.STRING),
+                "c", Map.of("k", FieldType.STRING));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.build(spec, schemas, sink));
+    }
+
+    @Test
+    void aUnionStageRejectsDuplicateInputsAtConstruction() {
+        // A repeated input would wire the same table to two precedence slots — rejected at the type level.
+        assertThrows(IllegalArgumentException.class, () -> new StageSpec.Union(List.of("a", "a")));
+    }
+
+    @Test
     void rejectsAUnionThatIsNotTheHeadStage() {
         final VirtualTableSpec spec = new VirtualTableSpec("u", "a", List.of(
                 new StageSpec.Filter("true"), new StageSpec.Union(List.of("a", "b"))));

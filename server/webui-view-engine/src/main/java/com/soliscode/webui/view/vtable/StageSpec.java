@@ -76,6 +76,10 @@ public sealed interface StageSpec
             if (inputs.size() < 2) {
                 throw new IllegalArgumentException("union must merge at least two inputs");
             }
+            if (inputs.stream().distinct().count() != inputs.size()) {
+                // A repeated input would wire the same table to two precedence slots (a double-route).
+                throw new IllegalArgumentException("union inputs must be distinct: " + inputs);
+            }
         }
     }
 }

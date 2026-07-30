@@ -142,10 +142,15 @@ public final class VirtualTablePipelineFactory {
                     if (stageIndex != 0) {
                         throw new IllegalArgumentException("union must be the head (first) stage of the pipeline");
                     }
-                    // inputs[0] is the source head (its schema is already in `schema`); every other input must
-                    // be schema-aligned (same columns + types). The merged output keeps inputs[0]'s schema, so
-                    // `schema` is unchanged. Key alignment is validated upstream (the parser has the keys).
+                    // inputs[0] IS the pipeline source head (they must agree — the head port is wired to input 0).
                     final List<String> inputs = union.inputs();
+                    if (!inputs.get(0).equals(spec.sourceTable())) {
+                        throw new IllegalArgumentException("union inputs[0] '" + inputs.get(0)
+                                + "' must be the pipeline source table '" + spec.sourceTable() + "'");
+                    }
+                    // Its schema is already in `schema`; every other input must be schema-aligned (same columns
+                    // + types). The merged output keeps inputs[0]'s schema, so `schema` is unchanged. Key
+                    // alignment is validated upstream (the parser has the per-table keys, the factory does not).
                     for (int k = 1; k < inputs.size(); k++) {
                         final Map<String, FieldType> inputSchema = requireSchema(tableSchemas, inputs.get(k));
                         if (!inputSchema.equals(schema)) {
