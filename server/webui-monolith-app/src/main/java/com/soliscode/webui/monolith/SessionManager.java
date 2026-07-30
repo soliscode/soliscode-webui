@@ -228,6 +228,11 @@ public final class SessionManager {
      * clients re-subscribe. Dispatched per session off the reconcile thread (a slow socket write must not
      * block metadata activation); each session's schema compare makes it race-safe with a concurrent
      * re-subscribe. Detached sessions queue the reject for their next resume.
+     *
+     * <p>The per-session tasks are independent, so back-to-back schema changes (A→B, then B→C) can run out of
+     * order for one session; a late B task would then STALE-reject a sub that already re-subscribed to C.
+     * This is self-correcting — the client re-subscribes and converges on the current (C) schema; the only
+     * cost is one extra re-subscribe blip — so per-session ordering is not enforced here.
      */
     public void invalidateTableSchema(final String tableRef, final Map<String, FieldType> newSchema) {
         for (final ResumableSession session : byToken.values()) {

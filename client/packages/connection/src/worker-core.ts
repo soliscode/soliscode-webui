@@ -704,13 +704,26 @@ export function runConnectionWorker(
         startHeartbeat();
         reconnectAttempt = 0;
         ready = true;
+        const listed = new Set<number>();
         for (const sub of resumed?.subs ?? []) {
+          listed.add(sub.subId);
           if (sub.subId !== 0 && sub.verdict === ResumeVerdict.GAP) {
             // The server dropped this stream's window; we re-SUBSCRIBE (re-snapshot). It is NOT confirmed
             // in the resumed session until the new SUBSCRIBED arrives — so a reject in the meantime is a
             // teardown, not an update-reject. Clear the stale confirmation (set before the disconnect).
             confirmedSubs.delete(sub.subId);
             resubscribe(sub.subId);
+          }
+        }
+        // Reconcile: a remembered stream the server did NOT list in RESUMED was dropped server-side while we
+        // were away and its terminal frame never reached us — e.g. a STALE schema-change drop (#45) or a
+        // role-downgrade drop (#100) whose SUBSCRIBE_REJECT was lost to the disconnect race. Re-subscribe it
+        // so it re-snapshots (or gets a fresh terminal reject), rather than silently showing stale data as
+        // live forever. resume() lists EVERY server-side sub, so an unlisted remembered sub is truly gone.
+        for (const subId of subscriptions.keys()) {
+          if (!listed.has(subId)) {
+            confirmedSubs.delete(subId);
+            resubscribe(subId);
           }
         }
         flushPending();

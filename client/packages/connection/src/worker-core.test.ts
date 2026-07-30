@@ -835,6 +835,17 @@ describe('worker reconnect + resume', () => {
     expect(sentTypes(socket(1)).filter((t) => t === MsgType.SUBSCRIBE)).toHaveLength(0);
   });
 
+  it('re-subscribes a remembered stream the server OMITS from RESUMED (dropped server-side, #45/#100)', async () => {
+    connectSubscribeAndDrop();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    // RESUMED lists no data subs — sub 7 was dropped server-side while we were away (e.g. a STALE
+    // schema-change drop) and its terminal reject was lost to the disconnect. resume() lists every
+    // server-side sub, so an unlisted-but-remembered sub is truly gone: re-subscribe it, don't orphan it.
+    socket(1).emit(serverFrame(7, MsgType.RESUMED, 0, create(ResumedSchema, { subs: [] })));
+    expect(sentTypes(socket(1)).filter((t) => t === MsgType.SUBSCRIBE)).toHaveLength(1);
+  });
+
   it('re-subscribes everything when the reconnect yields a fresh session (WELCOME, not RESUMED)', async () => {
     connectSubscribeAndDrop();
     await vi.advanceTimersByTimeAsync(250);

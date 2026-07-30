@@ -44,36 +44,69 @@ class SwpVirtualTableSchemaChangeTest {
     private int port;
 
     @Test
-    void aSchemaChangingRepublishStaleRejectsActiveSubscribers() throws Exception {
-        publishDerivedColumn("9.9.1", "colA"); // v = derive prices + colA
-        final ResumeTestClient client = ResumeTestClient.connect(port);
+    void aValueSchemaChangeStaleRejectsActiveSubscribers() throws Exception {
+        publishVtable("9.9.1", derive("colA")); // v = derive prices + colA
+        final ResumeTestClient client = subscribeToV();
         try {
-            client.hello(null);
-            assertNotNull(client.await(MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
-
-            client.send(new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, SUB_ID, 0, Subscribe.newBuilder()
-                    .setTableRef("v")
-                    .addSort(SortKey.newBuilder().setColumn("symbol").setDir(SortDir.SORT_DIR_ASC))
-                    .setViewport(Viewport.newBuilder().setFirst(0).setLast(9))
-                    .setCadenceMs(100)
-                    .build()));
-            assertNotNull(client.await(MsgType.MSG_TYPE_SUBSCRIBED, 5_000), "no SUBSCRIBED for v");
-
-            // Republish v with a DIFFERENT output column (colA → colB) — a schema change.
-            publishDerivedColumn("9.9.2", "colB");
-
-            final SwpFrame reject = client.await(MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
-            assertNotNull(reject, "the schema change did not terminate the active subscription");
-            assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE,
-                    ((SubscribeReject) reject.payload()).getCode(),
-                    "a schema change rejects with STALE (re-subscribe), not another code");
+            // Republish v with a DIFFERENT output column (colA → colB) — a schema VALUE change.
+            publishVtable("9.9.2", derive("colB"));
+            assertStaleReject(client);
         } finally {
             client.close();
         }
     }
 
-    /** Publish (replacing any prior) a virtual table `v` = derive over prices adding an int64 {@code column}. */
-    private void publishDerivedColumn(final String version, final String column) throws Exception {
+    @Test
+    void aColumnReorderAlsoStaleRejectsActiveSubscribers() throws Exception {
+        publishVtable("9.9.3", project("\"symbol\",\"price\"")); // v = project prices [symbol, price]
+        final ResumeTestClient client = subscribeToV();
+        try {
+            // Republish v with the SAME columns/types in a different ORDER — still a schema change, so the
+            // server serves a fresh output table and the order-sensitive compare must STALE-reject the sub.
+            publishVtable("9.9.4", project("\"price\",\"symbol\""));
+            assertStaleReject(client);
+        } finally {
+            client.close();
+        }
+    }
+
+    private ResumeTestClient subscribeToV() throws Exception {
+        final ResumeTestClient client = ResumeTestClient.connect(port);
+        client.hello(null);
+        assertNotNull(client.await(MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+        client.send(new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, SUB_ID, 0, Subscribe.newBuilder()
+                .setTableRef("v")
+                .addSort(SortKey.newBuilder().setColumn("symbol").setDir(SortDir.SORT_DIR_ASC))
+                .setViewport(Viewport.newBuilder().setFirst(0).setLast(9))
+                .setCadenceMs(100)
+                .build()));
+        assertNotNull(client.await(MsgType.MSG_TYPE_SUBSCRIBED, 5_000), "no SUBSCRIBED for v");
+        return client;
+    }
+
+    private static void assertStaleReject(final ResumeTestClient client) throws Exception {
+        final SwpFrame reject = client.await(MsgType.MSG_TYPE_SUBSCRIBE_REJECT, 5_000);
+        assertNotNull(reject, "the schema change did not terminate the active subscription");
+        assertEquals(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE,
+                ((SubscribeReject) reject.payload()).getCode(),
+                "a schema change rejects with STALE (re-subscribe), not another code");
+    }
+
+    private static String derive(final String column) {
+        return """
+                { "id":"v", "type":"virtual", "key":["symbol"],
+                  "pipeline":[ {"op":"derive","input":"prices",
+                    "columns":[{"id":"%s","type":"int64","expr":"bidSize + askSize"}]} ] }""".formatted(column);
+    }
+
+    private static String project(final String columns) {
+        return """
+                { "id":"v", "type":"virtual", "key":["symbol"],
+                  "pipeline":[ {"op":"project","input":"prices","columns":[%s]} ] }""".formatted(columns);
+    }
+
+    /** Publish (replacing any prior) the given virtual-table `v` definition at {@code version}. */
+    private void publishVtable(final String version, final String vtableJson) throws Exception {
         final MetadataService metadata = MetadataService.instance();
         final ObjectNode root = (ObjectNode) MAPPER.readTree(metadata.active(metadata.activeAppId()).orElseThrow()
                 .json());
@@ -84,11 +117,7 @@ class SwpVirtualTableSchemaChangeTest {
                 tables.remove(i); // replace the prior definition
             }
         }
-        tables.add(MAPPER.readTree("""
-                { "id":"v", "type":"virtual", "key":["symbol"],
-                  "pipeline":[ {"op":"derive","input":"prices",
-                    "columns":[{"id":"%s","type":"int64","expr":"bidSize + askSize"}]} ] }"""
-                .formatted(column)));
+        tables.add(MAPPER.readTree(vtableJson));
         metadata.publishAndNotify(MAPPER.writeValueAsString(root));
     }
 }

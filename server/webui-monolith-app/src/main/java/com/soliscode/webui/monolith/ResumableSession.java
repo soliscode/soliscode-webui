@@ -5,8 +5,8 @@ import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -274,8 +274,13 @@ final class ResumableSession {
                 return;
             }
             for (final int subId : List.copyOf(views.keySet())) {
+                // Drop when the sub's CAPTURED schema differs from the new one by value OR column ORDER —
+                // the same order-sensitive criterion VirtualTableService uses to decide a fresh output table
+                // (a pure reorder is a schema change). An order-insensitive Map.equals here would miss a
+                // reorder, stranding subs on the detached old table. A sub that re-subscribed to the fresh
+                // table already carries the new schema (sameSchema ⇒ true) and is left alone — race-safe.
                 if (tableRef.equals(subTableRefs.get(subId))
-                        && !newSchema.equals(subFieldTypes.getOrDefault(subId, Map.of()))) {
+                        && !sameSchema(subFieldTypes.getOrDefault(subId, Map.of()), newSchema)) {
                     dropSub(subId);
                     dropped.add(new DroppedSub(subId, tableRef));
                 }
@@ -288,6 +293,14 @@ final class ResumableSession {
         if (deliverNow) {
             rejectStale(dropped);
         }
+    }
+
+    /**
+     * Schema equality by value AND column order — mirrors {@code VirtualTableService.sameSchema}, so the
+     * subscription-drop decision is consistent with the fresh-output-table decision (a reorder is a change).
+     */
+    private static boolean sameSchema(final Map<String, FieldType> a, final Map<String, FieldType> b) {
+        return a.equals(b) && List.copyOf(a.keySet()).equals(List.copyOf(b.keySet()));
     }
 
     /** Emit a terminal {@code SUBSCRIBE_REJECT} {@code STALE} for each schema-invalidated subscription. */
@@ -699,8 +712,11 @@ final class ResumableSession {
         return RowFilters.compile(FilterCodec.parse(json), fieldTypes);
     }
 
+    // LinkedHashMap (insertion order = the served ColumnSchema order): the captured schema is compared for
+    // schema-change invalidation with the order-sensitive {@link #sameSchema}, so the column order must be
+    // preserved (a pure reorder is a schema change — VirtualTableService serves a fresh output table for it).
     private static Map<String, FieldType> fieldTypes(final List<ColumnSchema> schema) {
-        final Map<String, FieldType> types = new HashMap<>(schema.size() * 2);
+        final Map<String, FieldType> types = new LinkedHashMap<>();
         for (final ColumnSchema column : schema) {
             types.put(column.getId(), fieldType(column.getType()));
         }
