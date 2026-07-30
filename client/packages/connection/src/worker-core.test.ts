@@ -1718,7 +1718,7 @@ describe('worker notification routing', () => {
 
 function rejectsFor(posted: unknown[], subId: number) {
   return posted.filter(
-    (m): m is { kind: 'reject'; subId: number; code: number; terminal: boolean } =>
+    (m): m is { kind: 'reject'; subId: number; code: number; terminal: boolean; stale: boolean } =>
       typeof m === 'object' &&
       m !== null &&
       (m as { kind?: string }).kind === 'reject' &&
@@ -1852,6 +1852,27 @@ describe('worker user filter (transport)', () => {
       )
     );
     expect(rejectsFor(d.posted, 9).at(-1)?.terminal).toBe(true);
+  });
+
+  it('a STALE reject (code 6) after SUBSCRIBED is a structural teardown flagged stale (#45)', () => {
+    const d = connectDev();
+    d.send({ type: 'subscribe', subId: 10, spec: { tableRef: 'v' } });
+    socket().emit(
+      serverFrame(5, MsgType.SUBSCRIBED, 10, create(SubscribedSchema, { totalRows: 1n }))
+    );
+    // code 6 = STALE: the vtable's output schema changed under us — the stream is gone even though it was
+    // confirmed, and `stale` marks it so the window remounts + re-subscribes rather than showing reject text.
+    socket().emit(
+      serverFrame(
+        6,
+        MsgType.SUBSCRIBE_REJECT,
+        10,
+        create(SubscribeRejectSchema, { code: 6, message: 'schema changed; re-subscribe to v' })
+      )
+    );
+    const reject = rejectsFor(d.posted, 10).at(-1);
+    expect(reject?.terminal).toBe(true);
+    expect(reject?.stale).toBe(true);
   });
 
   it('a non-structural reject of a GAP re-subscribe (before the new SUBSCRIBED) is terminal', async () => {

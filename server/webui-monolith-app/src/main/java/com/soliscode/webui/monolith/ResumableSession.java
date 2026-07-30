@@ -100,6 +100,10 @@ final class ResumableSession {
     private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
     // Per-subscription table ref, so a role downgrade can re-run canSubscribe against each active sub (#100).
     private final Map<Integer, String> subTableRefs = new ConcurrentHashMap<>();
+    // Terminal STALE rejects for subscriptions dropped by a schema change while DETACHED (#45): a detached
+    // send would buffer-and-lose them, so they are queued and flushed on the next rebind. Guarded by
+    // lifecycleLock (populated + drained under it, atomic with the bound-socket transition).
+    private final List<DroppedSub> pendingStaleRejects = new ArrayList<>();
     private final Object sendLock = new Object();
     private final ResumeBuffer resumeBuffer;
     private final ConflationScheduler conflation;
@@ -178,6 +182,7 @@ final class ResumableSession {
      */
     boolean rebindAndReauthorize(final Session newSocket, final Set<String> newRoles) {
         final List<DroppedSub> dropped;
+        final List<DroppedSub> stale;
         synchronized (lifecycleLock) {
             if (closed) {
                 return false; // torn down concurrently: the caller starts a fresh session
@@ -190,8 +195,12 @@ final class ResumableSession {
             this.socket = newSocket; // bind the new socket now that the forbidden streams are deregistered
             this.bound = true;
             bindGen.incrementAndGet();
+            // Deliver any STALE rejects for subscriptions the schema-change dropped while we were detached.
+            stale = List.copyOf(pendingStaleRejects);
+            pendingStaleRejects.clear();
         }
         rejectDropped(dropped);
+        rejectStale(stale);
         return true;
     }
 
@@ -244,6 +253,51 @@ final class ResumableSession {
             send(d.subId(), MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
                     .setMessage("no longer entitled to " + d.tableRef())
+                    .build());
+        }
+    }
+
+    /**
+     * A virtual table republished with a DIFFERENT output schema (#45): drop every subscription on
+     * {@code tableRef} whose captured schema differs from {@code newSchema}, and emit a terminal STALE reject
+     * so the client re-subscribes to pick up the new columns. A subscription that already carries the new
+     * schema (one that subscribed AFTER the table was swapped) is left alone — so this is race-safe with a
+     * concurrent SUBSCRIBE. If the socket is detached the reject is QUEUED and flushed on the next rebind (a
+     * detached send would buffer-and-lose it), so a client offline during the change still learns to
+     * re-subscribe when it resumes.
+     */
+    void invalidateSchemaChangedSubscriptions(final String tableRef, final Map<String, FieldType> newSchema) {
+        final List<DroppedSub> dropped = new ArrayList<>();
+        final boolean deliverNow;
+        synchronized (lifecycleLock) {
+            if (closed) {
+                return;
+            }
+            for (final int subId : List.copyOf(views.keySet())) {
+                if (tableRef.equals(subTableRefs.get(subId))
+                        && !newSchema.equals(subFieldTypes.getOrDefault(subId, Map.of()))) {
+                    dropSub(subId);
+                    dropped.add(new DroppedSub(subId, tableRef));
+                }
+            }
+            deliverNow = bound;
+            if (!deliverNow) {
+                pendingStaleRejects.addAll(dropped); // flushed on the next rebind (see rebindAndReauthorize)
+            }
+        }
+        if (deliverNow) {
+            rejectStale(dropped);
+        }
+    }
+
+    /** Emit a terminal {@code SUBSCRIBE_REJECT} {@code STALE} for each schema-invalidated subscription. */
+    private void rejectStale(final List<DroppedSub> stale) {
+        for (final DroppedSub d : stale) {
+            log.info("SWP schema-change subscription drop: session={} subId={} table={}",
+                    sessionId, d.subId(), d.tableRef());
+            send(d.subId(), MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+                    .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE)
+                    .setMessage("table schema changed; re-subscribe to " + d.tableRef())
                     .build());
         }
     }

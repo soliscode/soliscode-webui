@@ -1092,7 +1092,12 @@ export function AppShell({
             modelRef.current.panels.get(panelId) ?? panel,
             connection,
             trackerRef.current,
-            (viewKey) => createPanelHost(viewKey, viewStateRef.current, scheduleSave),
+            // reloadPanelRef (not reloadPanel) so a mounted view's requestReload routes to the latest
+            // reloadPanel without adding it to this closure's deps (which would churn the mount closures).
+            (viewKey) =>
+              createPanelHost(viewKey, viewStateRef.current, scheduleSave, () => {
+                reloadPanelRef.current(panelId);
+              }),
             editingServices,
             engine,
             frames,
@@ -1142,7 +1147,12 @@ export function AppShell({
               modelRef.current.panels.get(contentId) ?? panel,
               connection,
               trackerRef.current,
-              (viewKey) => createPanelHost(viewKey, viewStateRef.current, scheduleSave),
+              // reloadPanelRef so a mounted view's requestReload reloads its panel via the latest
+              // reloadPanel without churning this closure's deps (see openWith).
+              (viewKey) =>
+                createPanelHost(viewKey, viewStateRef.current, scheduleSave, () => {
+                  reloadPanelRef.current(contentId);
+                }),
               editingServices,
               engine,
               frames,

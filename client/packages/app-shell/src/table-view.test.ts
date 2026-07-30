@@ -89,6 +89,17 @@ function view(config: TableViewConfig): ViewModel {
   };
 }
 
+function panelHost(overrides: Partial<PanelHost> = {}): PanelHost {
+  return {
+    initialViewState: undefined,
+    setViewState: vi.fn(),
+    selection: createPanelSelection(),
+    link: createPanelLinkOverlay(),
+    requestReload: vi.fn(),
+    ...overrides,
+  };
+}
+
 describe('mountTableView filter/search', () => {
   let container: HTMLElement;
   beforeEach(() => {
@@ -123,7 +134,7 @@ describe('mountTableView filter/search', () => {
 
     // The server rejects it (non-terminal). The revert must re-send the last-good (empty) filter so the
     // worker's optimistically-cached bad filter is overwritten — otherwise a later sort/reconnect resends it.
-    h.emitReject({ code: 4, message: 'invalid filter', terminal: false });
+    h.emitReject({ code: 4, message: 'invalid filter', terminal: false, stale: false });
     expect(h.updateFilterCalls.at(-1)).toBe(''); // re-sent the reverted no-filter
     dispose();
   });
@@ -208,7 +219,7 @@ describe('mountTableView filter/search', () => {
     vi.advanceTimersByTime(300);
     // A storm of non-terminal rejects must NOT keep re-sending a non-empty (rejected) filter forever.
     for (let i = 0; i < 5; i += 1) {
-      h.emitReject({ code: 4, message: 'bad', terminal: false });
+      h.emitReject({ code: 4, message: 'bad', terminal: false, stale: false });
     }
     expect(h.updateFilterCalls.at(-1)).toBe(''); // settled on the always-valid empty filter
     expect(h.updateFilterCalls.slice(-2).every((f) => f === '')).toBe(true); // no bad filter resurfaces
@@ -382,12 +393,7 @@ describe('mountTableView panel linking (ADR-0016)', () => {
     const selection = createPanelSelection();
     const unsub = vi.fn();
     const onApply = vi.spyOn(selection, 'onApply').mockReturnValue(unsub);
-    const host: PanelHost = {
-      initialViewState: undefined,
-      setViewState: vi.fn(),
-      selection,
-      link: createPanelLinkOverlay(),
-    };
+    const host = panelHost({ selection });
 
     const { dispose } = mountTableView(
       container,
@@ -407,12 +413,7 @@ describe('mountTableView panel linking (ADR-0016)', () => {
   it('never leaks the link filter into the persisted user filter on a reject rollback (#74)', () => {
     const setViewState = vi.fn();
     const link = createPanelLinkOverlay();
-    const host: PanelHost = {
-      initialViewState: undefined,
-      setViewState,
-      selection: createPanelSelection(),
-      link,
-    };
+    const host = panelHost({ setViewState, link });
     const h = makeHarness();
     const { dispose } = mountTableView(
       container,
@@ -436,7 +437,7 @@ describe('mountTableView panel linking (ADR-0016)', () => {
     };
     typeFilter('AAP'); // user filter committed (server holds AAP AND LINKVAL)
     typeFilter('MSF'); // a second edit, pending
-    h.emitReject({ code: 4, message: 'invalid filter', terminal: false }); // …rejected
+    h.emitReject({ code: 4, message: 'invalid filter', terminal: false, stale: false }); // …rejected
 
     // #74: the persisted user filter reverts to the user's OWN prior filter (AAP), NOT the combined —
     // the link clause must never enter user state (it would survive unlink + workspace save).
@@ -456,15 +457,14 @@ describe('mountTableView panel linking (ADR-0016)', () => {
     // A link context is already retained on the channel BEFORE this panel mounts (the cross-window race:
     // another window emitted while this one was loading). The overlay replays it on registration.
     link.applyFilter([{ column: 'symbol', op: 'eq', values: ['LINKVAL'] }]);
-    const host: PanelHost = {
+    const host = panelHost({
       // The user's OWN filter, persisted from a prior session — it must survive the mount.
       initialViewState: {
         filter: { clauses: [{ column: 'symbol', op: 'eq', values: ['SAVED'] }] },
       },
       setViewState,
-      selection: createPanelSelection(),
       link,
-    };
+    });
     const h = makeHarness();
     const { dispose } = mountTableView(
       container,
@@ -490,12 +490,7 @@ describe('mountTableView panel linking (ADR-0016)', () => {
   it('reverts to the correct user floor when a link change lands between a user edit and its reject (#74)', () => {
     const setViewState = vi.fn();
     const link = createPanelLinkOverlay();
-    const host: PanelHost = {
-      initialViewState: undefined,
-      setViewState,
-      selection: createPanelSelection(),
-      link,
-    };
+    const host = panelHost({ setViewState, link });
     const h = makeHarness();
     const { dispose } = mountTableView(
       container,
@@ -519,7 +514,7 @@ describe('mountTableView panel linking (ADR-0016)', () => {
     typeFilter('AAP'); // user filter A committed (the last GOOD user state → the rollback floor)
     typeFilter('MSF'); // user edits to B (pending); the floor snapshot must remain A
     link.applyFilter([{ column: 'symbol', op: 'eq', values: ['L2VAL'] }]); // link swaps to L2 — NOT a user edit
-    h.emitReject({ code: 4, message: 'invalid filter', terminal: false }); // B+L2 rejected
+    h.emitReject({ code: 4, message: 'invalid filter', terminal: false, stale: false }); // B+L2 rejected
 
     // The link-only change must not have advanced the user rollback floor: the revert lands on A (AAP),
     // recomputed against the CURRENT link L2 — not dropped to empty (which is what happened when a link
@@ -530,6 +525,69 @@ describe('mountTableView panel linking (ADR-0016)', () => {
     expect(persisted).not.toContain('L2VAL'); // …and never the link overlay
     expect(h.updateFilterCalls.at(-1)).toContain('AAP'); // wire resends the reverted user floor…
     expect(h.updateFilterCalls.at(-1)).toContain('L2VAL'); // …ANDed with the current link overlay
+    dispose();
+  });
+});
+
+describe('mountTableView STALE reject (vtable schema change, #45)', () => {
+  let container: HTMLElement;
+  beforeEach(() => {
+    // Real timers here: the STALE reload defers via queueMicrotask, flushed by `await Promise.resolve()`.
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+  afterEach(() => {
+    container.remove();
+  });
+
+  it('reloads the panel through the host (not rejection text) on a terminal STALE reject', async () => {
+    const h = makeHarness();
+    const requestReload = vi.fn();
+    const host = panelHost({ requestReload });
+    const { dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler(),
+      host
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+
+    // The vtable republished with a new output schema: the server tears this stream down with STALE.
+    h.emitReject({
+      code: 6,
+      message: 'table schema changed; re-subscribe to v',
+      terminal: true,
+      stale: true,
+    });
+
+    // The reload is deferred so the reject dispatch unwinds before the panel remounts + disposes this channel.
+    expect(requestReload).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(requestReload).toHaveBeenCalledTimes(1);
+    // A STALE reject reloads rather than stranding the grid under the generic rejection text.
+    expect(container.textContent).not.toContain('rejected');
+    dispose();
+  });
+
+  it('renders rejection text (no reload) on a terminal non-STALE reject', async () => {
+    const h = makeHarness();
+    const requestReload = vi.fn();
+    const host = panelHost({ requestReload });
+    const { dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler(),
+      host
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+
+    h.emitReject({ code: 2, message: 'no such table', terminal: true, stale: false });
+
+    await Promise.resolve();
+    expect(requestReload).not.toHaveBeenCalled();
+    expect(container.textContent).toContain('rejected');
     dispose();
   });
 });

@@ -2,6 +2,7 @@ package com.soliscode.webui.monolith;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
@@ -21,6 +22,7 @@ import org.springframework.core.env.Environment;
 import org.springframework.stereotype.Component;
 
 import com.google.protobuf.Message;
+import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.protocol.v1.MsgType;
 
 /**
@@ -218,5 +220,24 @@ public final class SessionManager {
                 }
             });
         });
+    }
+
+    /**
+     * A virtual table republished with a new output schema (#45): across every session, fence + STALE-reject
+     * the subscriptions on {@code tableRef} whose captured schema differs from {@code newSchema}, so their
+     * clients re-subscribe. Dispatched per session off the reconcile thread (a slow socket write must not
+     * block metadata activation); each session's schema compare makes it race-safe with a concurrent
+     * re-subscribe. Detached sessions queue the reject for their next resume.
+     */
+    public void invalidateTableSchema(final String tableRef, final Map<String, FieldType> newSchema) {
+        for (final ResumableSession session : byToken.values()) {
+            broadcastPool.execute(() -> {
+                try {
+                    session.invalidateSchemaChangedSubscriptions(tableRef, newSchema);
+                } catch (final RuntimeException e) {
+                    log.warn("schema-change invalidation for session {} failed", session.sessionId(), e);
+                }
+            });
+        }
     }
 }

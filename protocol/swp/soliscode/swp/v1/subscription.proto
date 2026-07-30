@@ -19,6 +19,9 @@ enum SubscribeRejectCode {
   SUBSCRIBE_REJECT_CODE_INVALID_FILTER = 4;
   // The hierarchy descriptor names a parent_key that is not a real column of the table.
   SUBSCRIBE_REJECT_CODE_INVALID_HIERARCHY = 5;
+  // The table's schema changed under this subscription (a virtual table republished with a different output
+  // schema): the stream is torn down and the client should re-subscribe to pick up the new schema (#45).
+  SUBSCRIBE_REJECT_CODE_STALE = 6;
 }
 
 enum TableHealth {

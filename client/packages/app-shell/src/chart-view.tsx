@@ -107,6 +107,16 @@ export function mountChartView(
   const offReject = channel.onReject((rejection) => {
     // A chart has no SUBSCRIBE_UPDATE inputs (no user filter/sort), so any reject is terminal here.
     // Re-render through the same React root rather than overwriting React-owned DOM with textContent.
+    if (rejection.stale) {
+      // The table's output schema changed under us (a virtual table republished, #45): reload the whole
+      // panel through the shell's reload machinery — it remounts + re-subscribes to the new schema, and
+      // dedupes with the reload badge / METADATA_UPDATE readopt to one remount. Deferred to a microtask so
+      // this reject dispatch unwinds before the reload disposes this channel + React root.
+      queueMicrotask(() => {
+        host?.requestReload();
+      });
+      return;
+    }
     if (rejection.terminal) {
       root.render(
         <div className="sc-chart-error" role="alert">

@@ -60,6 +60,7 @@ import {
   type Resumed,
   type Row,
   type SubscribeReject,
+  SubscribeRejectCode,
   type Subscribed,
   type TableStatus,
   type Welcome,
@@ -311,9 +312,16 @@ export function runConnectionWorker(
   const subscriptions = new Map<number, SubscribeSpec>(); // remembered for re-subscribe
   const confirmedSubs = new Set<number>(); // subIds that have received SUBSCRIBED (drives reject terminality)
   // SubscribeRejectCode values (subscription.proto) that tear a stream down even after it was confirmed,
-  // because the stream no longer exists server-side: UNAUTHORIZED(1), UNKNOWN_TABLE(2), LIMIT_EXCEEDED(3).
-  // INVALID_FILTER(4)/INVALID_HIERARCHY(5) reject only the attempted update — the live stream survives.
-  const STRUCTURAL_REJECT_CODES = new Set<number>([1, 2, 3]);
+  // because the stream no longer exists server-side: UNAUTHORIZED, UNKNOWN_TABLE, LIMIT_EXCEEDED, and STALE
+  // (the table's output schema changed under us — a virtual table republished with a different schema — so
+  // the old stream is gone; the panel re-subscribes to pick up the new schema, #45). INVALID_FILTER /
+  // INVALID_HIERARCHY reject only the attempted update — the live stream survives.
+  const STRUCTURAL_REJECT_CODES = new Set<number>([
+    SubscribeRejectCode.UNAUTHORIZED,
+    SubscribeRejectCode.UNKNOWN_TABLE,
+    SubscribeRejectCode.LIMIT_EXCEEDED,
+    SubscribeRejectCode.STALE,
+  ]);
   // Bumped on logout / expiry so an in-flight exchange or refresh that resolves afterwards is
   // discarded instead of repopulating tokens for a session the user already ended.
   let authEpoch = 0;
@@ -744,6 +752,9 @@ export function runConnectionWorker(
           code: reject.code,
           message: reject.message,
           terminal,
+          // STALE = the table's output schema changed under us (a virtual table republished, #45): the
+          // window remounts + re-subscribes to pick up the new schema, rather than showing rejection text.
+          stale: reject.code === SubscribeRejectCode.STALE,
         });
         if (terminal) {
           subPorts.delete(frame.subId);

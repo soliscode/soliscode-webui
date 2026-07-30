@@ -11,6 +11,7 @@ import java.util.concurrent.ConcurrentHashMap;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.metadata.AppDefinition;
@@ -191,6 +192,37 @@ class VirtualTableServiceTest {
     }
 
     @Test
+    void firesTheSchemaChangeInvalidatorWithTheNewSchemaOnASchemaChangingRebuild() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        final List<Invalidation> fired = new ArrayList<>();
+        final VirtualTableService service = new VirtualTableService(tables,
+                (ref, schema) -> fired.add(new Invalidation(ref, schema)));
+
+        service.onActivated(def(BIG_OVER_PRICES));       // initial build (retained == null) — not a change
+        assertTrue(fired.isEmpty(), "the initial build of a virtual table is not a schema change");
+
+        service.onActivated(def(BIG_PROJECTED));         // output schema {symbol, qty} → {symbol}
+
+        assertEquals(1, fired.size(), "a schema-changing rebuild fires the invalidator exactly once");
+        assertEquals("big", fired.get(0).ref(), "the invalidation names the changed virtual table");
+        assertEquals(List.of("symbol"), List.copyOf(fired.get(0).schema().keySet()),
+                "the invalidation carries the NEW output schema (so live subscribers can compare + re-subscribe)");
+    }
+
+    @Test
+    void doesNotFireTheSchemaChangeInvalidatorWhenTheOutputSchemaIsUnchanged() {
+        final Map<String, TableHandle> tables = tablesWith(seededPrices());
+        final List<Invalidation> fired = new ArrayList<>();
+        final VirtualTableService service = new VirtualTableService(tables,
+                (ref, schema) -> fired.add(new Invalidation(ref, schema)));
+
+        service.onActivated(def(BIG_OVER_PRICES));       // output schema {symbol, qty}
+        service.onActivated(def(BIG_WIDER));             // same schema {symbol, qty}, a wider predicate
+
+        assertTrue(fired.isEmpty(), "a same-schema rebuild REUSES the table (subscribers converge) — no invalidation");
+    }
+
+    @Test
     void tearsDownAVirtualTableWhenItIsUndefined() {
         final MaterializedTable prices = seededPrices();
         final Map<String, TableHandle> tables = tablesWith(prices);
@@ -212,6 +244,10 @@ class VirtualTableServiceTest {
         new VirtualTableService(tables).onActivated(def(VTABLE_OVER_GHOST));
 
         assertFalse(tables.containsKey("v"), "a virtual table over an un-materialized source is skipped");
+    }
+
+    /** A captured schema-change invalidation: the changed virtual table's ref + its new output schema. */
+    private record Invalidation(String ref, Map<String, FieldType> schema) {
     }
 
     private static MaterializedTable seededPrices() {
