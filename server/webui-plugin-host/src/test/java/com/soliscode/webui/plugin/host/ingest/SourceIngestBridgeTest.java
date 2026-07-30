@@ -15,6 +15,7 @@ import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.common.record.TableRecord;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.RecordHandler;
+import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.SnapshotRequest;
 import com.soliscode.webui.transport.spi.SnapshotResponse;
 import com.soliscode.webui.transport.spi.TableStatus;
@@ -189,6 +190,42 @@ class SourceIngestBridgeTest {
 
         List<RecordDelta> snapshot() {
             return new ArrayList<>(deltas);
+        }
+    }
+
+    @Test
+    void stampsTheTenureLeaseEpochOnPublishedRecords() {
+        final CapturingPublisher fenced = new CapturingPublisher();
+        new SourceIngestBridge(TABLE, new LastValueCache(), fenced, new Object(), 7L)
+                .onRecord(RecordKey.of("a"), n(1));
+        assertEquals(7L, fenced.lastEpoch, "a singleton tenure stamps its lease epoch on every record (#44)");
+
+        final CapturingPublisher unfenced = new CapturingPublisher();
+        new SourceIngestBridge(TABLE, new LastValueCache(), unfenced).onRecord(RecordKey.of("b"), n(2));
+        assertEquals(0L, unfenced.lastEpoch, "a non-singleton source publishes unfenced (epoch 0)");
+    }
+
+    private static final class CapturingPublisher implements RecordPublisher {
+        volatile long lastEpoch = -1L;
+
+        @Override
+        public void publish(final RecordDelta delta, final long srcTimestampMicros) {
+            publish(delta, srcTimestampMicros, 0L);
+        }
+
+        @Override
+        public void publish(final RecordDelta delta, final long srcTimestampMicros, final long leaseEpoch) {
+            lastEpoch = leaseEpoch;
+        }
+
+        @Override
+        public void status(final TableStatus status) {
+            // unused
+        }
+
+        @Override
+        public void close() {
+            // unused
         }
     }
 

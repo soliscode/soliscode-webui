@@ -37,6 +37,18 @@ public interface Transport extends AutoCloseable {
     }
 
     /**
+     * UI-server side: subscribe with a starting lease {@code fromEpoch} (issue #44 slice 2). The
+     * subscription treats a record whose lease epoch is below this as a fenced-out zombie holder's
+     * straggler, and one above it as a singleton failover (reported via {@link RecordHandler#onTakeover}).
+     * The default ignores {@code fromEpoch} — only a multi-holder transport (Kafka) fences records; the
+     * monolith/in-proc transport is seq-continuous across a clean handoff and needs no fence.
+     */
+    default RecordSubscription subscribeRecords(final String tableId,
+            final Map<Integer, Long> fromWatermark, final long fromEpoch, final RecordHandler handler) {
+        return subscribeRecords(tableId, fromWatermark, handler);
+    }
+
+    /**
      * Adapter side: register the provider that serves snapshot requests for a table. The transport
      * captures the per-partition high-water {@code seq} when serving and stamps it on the response, so
      * the provider supplies only rows (transport-spi.md §Snapshots).

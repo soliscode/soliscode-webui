@@ -62,6 +62,11 @@ final class SourceTableFeed implements AutoCloseable {
     // The current generation. A callback from a handler bound to a stale epoch is ignored — this fences the
     // old subscription's trailing/late deltas from applying after a recovery reset.
     private final AtomicLong epoch = new AtomicLong();
+    // The current singleton-source lease epoch (issue #44) — DISTINCT from the generation `epoch` above.
+    // A record below it is a superseded holder's straggler (fenced in the transport); a higher one is a
+    // failover (onTakeover). Updated monotonically because subscribe() can briefly run two generations, so a
+    // stale generation's lower takeover must never clobber a higher one. Seeds each (re)subscription's fence.
+    private final AtomicLong leaseEpoch = new AtomicLong();
     private final AtomicBoolean recovering = new AtomicBoolean();
     private volatile boolean closed;
     private RecordSubscription subscription; // guarded by this
@@ -142,7 +147,10 @@ final class SourceTableFeed implements AutoCloseable {
             return; // a concurrent close() won the race — do not (re-)install a subscription
         }
         final long generation = epoch.get();
-        final RecordSubscription next = transport.subscribeRecords(tableId, watermark, handler(generation));
+        // Seed the fresh subscription's fence with the current lease epoch, so the (post-failover) new
+        // holder's records are AT the expected epoch — not seen as a takeover again, which would loop.
+        final RecordSubscription next =
+                transport.subscribeRecords(tableId, watermark, leaseEpoch.get(), handler(generation));
         if (subscription != null) {
             subscription.close();
         }
@@ -174,6 +182,22 @@ final class SourceTableFeed implements AutoCloseable {
                 }
                 log.warn("bus gap on {} partition {}: expected {} got {} — re-snapshotting",
                         tableId, partition, expectedSeq, gotSeq);
+                recover();
+            }
+
+            @Override
+            public void onTakeover(final long newEpoch) {
+                if (generation != epoch.get()) {
+                    return; // a stale generation's takeover — the current generation is already established
+                }
+                // Monotonic: two subscription generations can briefly overlap, so a lower epoch must not
+                // clobber a higher one; only a genuinely higher epoch drives a recovery.
+                final long prev = leaseEpoch.getAndUpdate(cur -> Math.max(cur, newEpoch));
+                if (newEpoch <= prev) {
+                    return;
+                }
+                log.warn("singleton takeover on {}: lease epoch {} → {} — re-snapshotting from the new holder",
+                        tableId, prev, newEpoch);
                 recover();
             }
 

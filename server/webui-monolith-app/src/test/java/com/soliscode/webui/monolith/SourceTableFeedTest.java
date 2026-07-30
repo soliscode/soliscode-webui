@@ -37,6 +37,7 @@ class SourceTableFeedTest {
     private static final class FakeTransport implements Transport {
         private RecordHandler handler;
         private Map<Integer, Long> lastWatermark;
+        private long lastFromEpoch;
         private int subscribes;
         private final List<Boolean> closed = new ArrayList<>();
         private SnapshotResponse snapshot;
@@ -46,8 +47,15 @@ class SourceTableFeedTest {
         @Override
         public RecordSubscription subscribeRecords(final String tableId, final Map<Integer, Long> fromWatermark,
                 final RecordHandler recordHandler) {
+            return subscribeRecords(tableId, fromWatermark, 0L, recordHandler);
+        }
+
+        @Override
+        public RecordSubscription subscribeRecords(final String tableId, final Map<Integer, Long> fromWatermark,
+                final long fromEpoch, final RecordHandler recordHandler) {
             this.handler = recordHandler;
             this.lastWatermark = fromWatermark;
+            this.lastFromEpoch = fromEpoch;
             this.subscribes++;
             final int index = closed.size();
             closed.add(false);
@@ -195,6 +203,42 @@ class SourceTableFeedTest {
         transport.handler.onGap(0, 2, 5);
         // Best-effort: even without a snapshot, resubscribe so the table keeps healing from live deltas.
         assertEquals(2, transport.subscribes, "re-subscribed despite the snapshot failure");
+        feed.close();
+    }
+
+    @Test
+    void reSnapshotsAndResubscribesSeededWithTheNewEpochOnASingletonTakeover() {
+        final MaterializedTable target = new MaterializedTable("t");
+        final FakeTransport transport = new FakeTransport();
+        transport.snapshot = new SnapshotResponse(List.of(row("b", 10)), Map.of(0, 42L), false);
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target, Runnable::run);
+        feed.start();
+        assertEquals(1, transport.subscribes);
+        assertEquals(0L, transport.lastFromEpoch, "the initial subscription starts at epoch 0");
+
+        // A singleton source failed over (the new holder publishes at a higher lease epoch).
+        transport.handler.onTakeover(2L);
+
+        assertEquals(2, transport.subscribes, "a takeover re-snapshots + resubscribes");
+        assertEquals(2L, transport.lastFromEpoch,
+                "the fresh subscription is seeded with the new epoch (loop-safe: the new holder isn't re-taken-over)");
+        feed.close();
+    }
+
+    @Test
+    void ignoresAnEqualOrLowerTakeoverEpoch() {
+        final MaterializedTable target = new MaterializedTable("t");
+        final FakeTransport transport = new FakeTransport();
+        transport.snapshot = new SnapshotResponse(List.of(), Map.of(), false);
+        final SourceTableFeed feed = new SourceTableFeed(transport, "grp", "t", target, Runnable::run);
+        feed.start();
+
+        transport.handler.onTakeover(2L);
+        assertEquals(2, transport.subscribes);
+        // A duplicate/stale takeover at an already-adopted (or lower) epoch must not re-recover — monotonic.
+        transport.handler.onTakeover(2L);
+        transport.handler.onTakeover(1L);
+        assertEquals(2, transport.subscribes, "a takeover epoch that doesn't advance is ignored");
         feed.close();
     }
 }

@@ -38,19 +38,29 @@ public final class SourceIngestBridge implements SubscriptionListener {
     private final LastValueCache cache;
     private final RecordPublisher publisher;
     private final Object writeLock;
+    // The active singleton tenure's lease epoch (issue #44), stamped on every published record so a
+    // subscriber fences a superseded holder's records; 0 for a non-singleton source (unfenced). Constant
+    // for the bridge's life — a new tenure is always a fresh bridge (one-shot activation).
+    private final long leaseEpoch;
     private volatile boolean detached;
 
     public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
             final RecordPublisher recordPublisher) {
-        this(table, lastValueCache, recordPublisher, new Object());
+        this(table, lastValueCache, recordPublisher, new Object(), 0L);
     }
 
     public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
             final RecordPublisher recordPublisher, final Object tableWriteLock) {
+        this(table, lastValueCache, recordPublisher, tableWriteLock, 0L);
+    }
+
+    public SourceIngestBridge(final String table, final LastValueCache lastValueCache,
+            final RecordPublisher recordPublisher, final Object tableWriteLock, final long tenureLeaseEpoch) {
         this.tableId = Objects.requireNonNull(table, "table");
         this.cache = Objects.requireNonNull(lastValueCache, "lastValueCache");
         this.publisher = Objects.requireNonNull(recordPublisher, "recordPublisher");
         this.writeLock = Objects.requireNonNull(tableWriteLock, "tableWriteLock");
+        this.leaseEpoch = tenureLeaseEpoch;
     }
 
     public String tableId() {
@@ -95,7 +105,7 @@ public final class SourceIngestBridge implements SubscriptionListener {
                 return;
             }
             cache.apply(delta);
-            publisher.publish(delta, nowMicros());
+            publisher.publish(delta, nowMicros(), leaseEpoch);
         }
     }
 

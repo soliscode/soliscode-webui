@@ -67,6 +67,10 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     private DataSourcePlugin active;
     private boolean started;
     private boolean closed;
+    // The active singleton tenure's lease epoch (issue #44), captured from the held SourceLease at
+    // activation and stamped on every published record; 0 for a non-singleton source (unfenced). Constant
+    // for the runtime's serving life — activation is one-shot, a new tenure is a new runtime/process.
+    private long leaseEpoch;
 
     private SourceRuntime(final String source, final boolean canSubscribe, final Map<String, Table> served,
             final SourceThrottle sourceThrottle, final Scheduler drainScheduler) {
@@ -119,14 +123,24 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         return new SourceRuntime(definition.sourceId(), subscribeCapable, served, throttle, scheduler);
     }
 
-    /** Register the snapshot provider for each served table. Called once, after the source id is claimed. */
+    /** Start unfenced (epoch 0) — a non-singleton source or a test fixture. */
     synchronized void start() {
+        start(0L);
+    }
+
+    /**
+     * Register the snapshot provider for each served table. Called once, after the source id is claimed,
+     * with the tenure's lease epoch ({@code 0} for a non-singleton source) — stamped on every record so a
+     * subscriber fences a superseded holder after a failover (issue #44).
+     */
+    synchronized void start(final long tenureLeaseEpoch) {
         if (closed) {
             throw new IllegalStateException("source runtime already closed: " + sourceId);
         }
         if (started) {
             throw new IllegalStateException("source runtime already started: " + sourceId);
         }
+        this.leaseEpoch = tenureLeaseEpoch;
         started = true;
         for (final Table table : tables.values()) {
             table.registerSnapshotProvider();
@@ -254,7 +268,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
                 continue;
             }
             final Table table = tables.get(tableId);
-            final SourceIngestBridge bridge = table.newBridge();
+            final SourceIngestBridge bridge = table.newBridge(leaseEpoch);
             // When throttling, the plugin feeds a throttle stage that forwards to the bridge; otherwise it
             // feeds the bridge directly. The drain must run before subscribe so updates arriving during
             // subscribe are handled; a failed open closes it (cancels the drain) below.
@@ -357,8 +371,8 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             this.transport = bus;
         }
 
-        SourceIngestBridge newBridge() {
-            return new SourceIngestBridge(spec.tableId(), cache, publisher, writeLock);
+        SourceIngestBridge newBridge(final long leaseEpoch) {
+            return new SourceIngestBridge(spec.tableId(), cache, publisher, writeLock, leaseEpoch);
         }
 
         void registerSnapshotProvider() {

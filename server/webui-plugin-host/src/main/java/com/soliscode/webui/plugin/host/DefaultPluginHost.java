@@ -695,7 +695,10 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
 
         // Caller holds lock. Register providers, catch up to current demand, start the instance — once.
         private void activate(final DemandRouter router) {
-            runtime.start();
+            // Capture the tenure's fencing epoch from the held lease (valid here — the heartbeat just won
+            // it, and activation is one-shot); 0 for a non-singleton source (unfenced). Stamped on every
+            // record so a subscriber discards a superseded holder's stragglers after a failover (#44).
+            runtime.start(lease != null ? lease.epoch() : 0L);
             runtime.reconcileDemand(router::currentDemand);
             // Fence the start inside the supervisor: if this source is abandoned while start() is blocked, the
             // supervisor stops the instance WITHOUT entering service (no subscriptions, no LIVE publish), so

@@ -17,6 +17,17 @@ public interface RecordPublisher extends AutoCloseable {
      */
     void publish(RecordDelta delta, long srcTimestampMicros);
 
+    /**
+     * Publish a delta stamped with the active tenure's {@code leaseEpoch} (issue #44 slice 2): the
+     * subscriber fences out records from a superseded (lower-epoch) singleton holder after a failover.
+     * {@code leaseEpoch == 0} means unfenced (a non-singleton source, or a single-adapter deployment). The
+     * default drops the epoch (delegates to {@link #publish(RecordDelta, long)}); a multi-holder transport
+     * (Kafka) overrides it to carry the epoch on the record.
+     */
+    default void publish(final RecordDelta delta, final long srcTimestampMicros, final long leaseEpoch) {
+        publish(delta, srcTimestampMicros);
+    }
+
     /** Publish a source-health transition for the table. */
     void status(TableStatus status);
 
