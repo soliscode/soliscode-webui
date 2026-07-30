@@ -92,15 +92,17 @@ final class LockMaterializer {
                 // else: a stale/duplicate renewal that isn't a genuine mid-tenure recovery — ignored.
             }
             case RELEASE -> {
-                final long a = claim.acqOffset();
-                // Record the released tenure's epoch even when it can't free the CURRENT tenure (a truncated
-                // replay whose first retained record is the release): so a later stale renewal below it is
-                // rejected by the strict adopt guard above.
-                if (a >= 0 && a < offset) {
-                    maxAcqOffset.merge(sourceId, a, Math::max);
-                }
-                if (cur != null && cur.holder().equals(claim.memberId()) && cur.acqOffset() == a) {
-                    current.remove(sourceId); // only the current holder can free the lease (maxAcqOffset stays)
+                // Only the current holder can free the lease; maxAcqOffset stays (it was set by the ACQUIRE
+                // and never decreases, so a later stale renewal below it is still rejected by the adopt guard).
+                // A RELEASE deliberately does NOT itself raise maxAcqOffset: a well-shaped-but-phantom release
+                // (one referencing a tenure that was never acquired here — e.g. a truncated replay, or a
+                // buggy writer) must not be able to inflate the epoch floor and reject the real holder's
+                // renewals. The only cost is that a truncated replay whose window BEGINS at a release (the
+                // acquisition aged out — vanishingly rare, since retention ≫ TTL) can adopt a following stale
+                // zombie renewal; that is the documented split-brain residual (fence-covered, self-healing).
+                if (cur != null && cur.holder().equals(claim.memberId())
+                        && cur.acqOffset() == claim.acqOffset()) {
+                    current.remove(sourceId);
                 }
             }
             default -> {

@@ -169,6 +169,12 @@ public final class KafkaTransport implements Transport {
      *                 host heartbeat must be ≤ {@code leaseTtl}/3.
      */
     public KafkaTransport(final String servers, final String topicNamespace, final Duration ttl) {
+        // A floor of 1 s keeps the per-op lease bounds (send ≤ TTL/3, ack + read-back ≤ TTL/4 each) meaningful
+        // — a sub-second TTL would round them to ~0 and break the "one heartbeat < TTL" guarantee — and
+        // matches the design (TTL ≈ 3× the seconds-scale demand-poll heartbeat).
+        if (ttl == null || ttl.toMillis() < 1000) {
+            throw new IllegalArgumentException("lease TTL must be >= 1s: " + ttl);
+        }
         this.bootstrapServers = servers;
         this.namespace = topicNamespace;
         this.leaseTtl = ttl;

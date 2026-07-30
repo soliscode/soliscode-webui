@@ -131,16 +131,6 @@ class LockMaterializerTest {
     }
 
     @Test
-    void aReleaseAsTheFirstRetainedRecordSeedsTheMaxSoAStaleRenewalIsRejected() {
-        // Truncated replay: the acquisition aged out, the first retained record is the release. It must still
-        // seed maxAcqOffset so a following stale lower-epoch renewal is rejected rather than adopted.
-        final LockMaterializer m = new LockMaterializer(TTL);
-        m.apply(S, release("A", 5L), 6L, 1_000L); // records maxAcqOffset = 5 even though it frees nothing
-        m.apply(S, renew("B", 3L), 7L, 1_100L);   // 3 < 5 → rejected
-        assertNull(m.holderIfLive(S, 1_100L));
-    }
-
-    @Test
     void aBackwardAppendTimestampIsClampedSoItCannotShortenTheTenure() {
         // A backward broker append-time (clock step / leader change) must not shrink lastTs and let a bid
         // wrongly see the holder as expired.
