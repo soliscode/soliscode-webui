@@ -111,6 +111,10 @@ public final class KafkaTransport implements Transport {
      * reordering on a partitioned log) are dropped — making Clear commutative with surrounding deltas.
      */
     static final String HEADER_CLEAR_WATERMARK = "swp.clearWm";
+    /** Present iff the record is from a fenced (singleton) source: the tenure's lease epoch (#44). Absent
+     *  ⇒ unfenced (reads back as 0). A subscriber discards records below its current epoch (a superseded
+     *  holder's stragglers) and reports a higher one as a failover ({@link RecordHandler#onTakeover}). */
+    static final String HEADER_LEASE_EPOCH = "swp.leaseEpoch";
 
     private static final short REPLICATION_FACTOR = 1;
     private static final Duration POLL_TIMEOUT = Duration.ofMillis(200);
@@ -284,6 +288,12 @@ public final class KafkaTransport implements Transport {
         return new RecordPublisher() {
             @Override
             public void publish(final RecordDelta delta, final long srcTimestampMicros) {
+                publish(delta, srcTimestampMicros, 0L); // unfenced
+            }
+
+            @Override
+            public void publish(final RecordDelta delta, final long srcTimestampMicros,
+                    final long leaseEpoch) {
                 final RecordKey key = keyOf(delta);
                 if (key == null) {
                     // Clear — one table-wide reset record (no seq) on partition 0 so a consumer reading
@@ -292,9 +302,11 @@ public final class KafkaTransport implements Transport {
                     // clear-watermark (the high-water seq as of now); the consumer floors each partition
                     // to it, dropping pre-Clear deltas that arrive after the Clear. Sources publish Clear
                     // quiescently (no concurrent same-table deltas), so reading the counters un-locked
-                    // captures the exact high-water.
+                    // captures the exact high-water. The lease epoch is carried so a superseded holder's
+                    // Clear is fenced like its deltas (issue #44).
                     final Headers headers = new RecordHeaders()
                             .add(HEADER_CLEAR_WATERMARK, packWatermark(seqs));
+                    addLeaseEpoch(headers, leaseEpoch);
                     send(topic, 0, null, BusRecordCodec.encode(delta), headers);
                     return;
                 }
@@ -304,7 +316,7 @@ public final class KafkaTransport implements Transport {
                 synchronized (seqs[partition]) {
                     final long seq = seqs[partition].incrementAndGet();
                     send(topic, partition, key.value(), BusRecordCodec.encode(delta),
-                            deltaHeaders(seq, srcTimestampMicros));
+                            deltaHeaders(seq, srcTimestampMicros, leaseEpoch));
                 }
             }
 
@@ -331,10 +343,16 @@ public final class KafkaTransport implements Transport {
      */
     void injectDelta(final String tableId, final int partition, final long seq,
             final long srcTimestampMicros, final RecordDelta delta) {
+        injectDelta(tableId, partition, seq, srcTimestampMicros, 0L, delta);
+    }
+
+    /** Test seam: publish a delta with an explicit seq AND lease epoch, to exercise the #44 record fence. */
+    void injectDelta(final String tableId, final int partition, final long seq,
+            final long srcTimestampMicros, final long leaseEpoch, final RecordDelta delta) {
         ensureTopic(tableId);
         final RecordKey key = keyOf(delta);
         send(topicFor(tableId), partition, key == null ? null : key.value(),
-                BusRecordCodec.encode(delta), deltaHeaders(seq, srcTimestampMicros));
+                BusRecordCodec.encode(delta), deltaHeaders(seq, srcTimestampMicros, leaseEpoch));
     }
 
     /**
@@ -362,9 +380,24 @@ public final class KafkaTransport implements Transport {
     }
 
     private static Headers deltaHeaders(final long seq, final long srcTimestampMicros) {
-        return new RecordHeaders()
+        return deltaHeaders(seq, srcTimestampMicros, 0L);
+    }
+
+    private static Headers deltaHeaders(final long seq, final long srcTimestampMicros,
+            final long leaseEpoch) {
+        final Headers headers = new RecordHeaders()
                 .add(new RecordHeader(HEADER_SEQ, longToBytes(seq)))
                 .add(new RecordHeader(HEADER_SRC_TS, longToBytes(srcTimestampMicros)));
+        addLeaseEpoch(headers, leaseEpoch);
+        return headers;
+    }
+
+    /** Stamp the lease epoch (issue #44), but only when fenced ({@code > 0}) — a non-singleton source's
+     *  records stay header-free and read back as epoch 0 (unfenced). */
+    private static void addLeaseEpoch(final Headers headers, final long leaseEpoch) {
+        if (leaseEpoch != 0L) {
+            headers.add(new RecordHeader(HEADER_LEASE_EPOCH, longToBytes(leaseEpoch)));
+        }
     }
 
     /**
@@ -382,8 +415,15 @@ public final class KafkaTransport implements Transport {
     @Override
     public RecordSubscription subscribeRecords(
             final String tableId, final Map<Integer, Long> fromWatermark, final RecordHandler handler) {
+        return subscribeRecords(tableId, fromWatermark, 0L, handler);
+    }
+
+    @Override
+    public RecordSubscription subscribeRecords(final String tableId, final Map<Integer, Long> fromWatermark,
+            final long fromEpoch, final RecordHandler handler) {
         ensureTopic(tableId);
-        final KafkaSubscription subscription = new KafkaSubscription(tableId, fromWatermark, handler);
+        final KafkaSubscription subscription =
+                new KafkaSubscription(tableId, fromWatermark, fromEpoch, handler);
         subscriptions.add(subscription);
         subscription.start();
         return subscription;
@@ -738,11 +778,15 @@ public final class KafkaTransport implements Transport {
         private final boolean resumedFromSnapshot;
         private final Thread thread;
         private volatile boolean running = true;
+        // The highest lease epoch seen on this subscription (issue #44); seeded from the subscribe-time
+        // fromEpoch. Touched only on the single consumer thread (deliver), so a plain field is safe.
+        private long currentEpoch;
 
         KafkaSubscription(final String table, final Map<Integer, Long> fromWatermark,
-                final RecordHandler recordHandler) {
+                final long fromEpoch, final RecordHandler recordHandler) {
             this.tableId = table;
             this.handler = recordHandler;
+            this.currentEpoch = fromEpoch;
             this.resumedFromSnapshot = !fromWatermark.isEmpty();
             for (int p = 0; p < PARTITIONS; p++) {
                 this.lastSeq[p] = fromWatermark.getOrDefault(p, 0L);
@@ -810,6 +854,25 @@ public final class KafkaTransport implements Transport {
                 LOG.log(System.Logger.Level.WARNING,
                         () -> "dropping malformed bus record on " + tableId, malformed);
                 return;
+            }
+            // Lease-epoch fence (issue #44), applied to deltas AND Clear (before the Clear branch, so a
+            // superseded holder's stale Clear can't wipe state / mutate lastSeq). Epoch 0 = unfenced.
+            final long epoch = readLong(record.headers(), HEADER_LEASE_EPOCH);
+            if (epoch != 0L && epoch < currentEpoch) {
+                return; // a superseded (lower-epoch) holder's straggler — discard, touch nothing
+            }
+            if (epoch > currentEpoch) {
+                final boolean takeover = currentEpoch != 0L; // 0 → first-epoch adoption, not a failover
+                currentEpoch = epoch;
+                if (takeover) {
+                    // A singleton source failed over to a new adapter process (its seqs reset). The record's
+                    // own seq is below the stale watermark and would be dropped anyway; the subscriber
+                    // re-establishes from the new holder (SourceTableFeed re-snapshots + resubscribes at this
+                    // epoch, which is authoritative cross-Kafka once snapshot routing lands, #44 slice 3).
+                    handler.onTakeover(epoch);
+                    return;
+                }
+                // adopt-first-epoch: fall through and process this record normally.
             }
             if (delta instanceof Clear) {
                 final long[] watermark = clearWatermarkOf(record);

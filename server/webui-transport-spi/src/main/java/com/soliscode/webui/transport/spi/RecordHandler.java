@@ -22,6 +22,18 @@ public interface RecordHandler {
     /** A detected sequence discontinuity on a partition (expected vs received). */
     void onGap(int partition, long expectedSeq, long gotSeq);
 
+    /**
+     * A singleton source failed over: records now carry a higher lease {@code newEpoch} (issue #44 slice
+     * 2). The new holder is a different adapter process with its own {@code seq} counters (reset to 1), so
+     * the consumer must re-establish the stream from the new holder — re-snapshot then resubscribe at
+     * {@code newEpoch} (see {@code SourceTableFeed}). The default is a no-op: this is <em>source-compatible</em>,
+     * not failover-correct — a consumer that serves a singleton-source table over Kafka MUST implement it or
+     * its stream freezes after the seq reset. Never fired by a seq-continuous transport (in-proc/monolith).
+     */
+    default void onTakeover(long newEpoch) {
+        // default: unhandled — see the javadoc contract.
+    }
+
     /** Source health transitions (LIVE/STALE/ERROR). */
     void onStatus(TableStatus status);
 }
