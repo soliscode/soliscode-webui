@@ -2,6 +2,7 @@ package com.soliscode.webui.transport.kafka;
 
 import java.nio.ByteBuffer;
 import java.nio.charset.StandardCharsets;
+import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -113,6 +114,8 @@ public final class KafkaTransport implements Transport {
 
     private static final short REPLICATION_FACTOR = 1;
     private static final Duration POLL_TIMEOUT = Duration.ofMillis(200);
+    /** Adapter-group lease TTL (plugin-host.md §adapterGroup): ≈ 3× the host's demand-poll heartbeat. */
+    private static final Duration DEFAULT_LEASE_TTL = Duration.ofSeconds(15);
     /** Upper bound on the {@link #isConnected()} broker probe so readiness never blocks indefinitely. */
     private static final Duration CONNECT_PROBE_TIMEOUT = Duration.ofSeconds(2);
     private static final String HEADER_STATUS_DETAIL = "swp.status.detail";
@@ -143,6 +146,10 @@ public final class KafkaTransport implements Transport {
     private final Object demandLock = new Object();
     private DemandConsumer demandConsumer;
 
+    private final Duration leaseTtl;
+    private final Object leaseLock = new Object();
+    private volatile KafkaLeaseManager leaseManagerImpl;
+
     /** Production constructor: no namespace prefix. */
     public KafkaTransport(final String servers) {
         this(servers, "");
@@ -154,8 +161,17 @@ public final class KafkaTransport implements Transport {
      *                       (empty for production; a unique value per test case).
      */
     public KafkaTransport(final String servers, final String topicNamespace) {
+        this(servers, topicNamespace, DEFAULT_LEASE_TTL);
+    }
+
+    /**
+     * @param leaseTtl the adapter-group lease TTL (a test uses a short value to drive failover quickly); the
+     *                 host heartbeat must be ≤ {@code leaseTtl}/3.
+     */
+    public KafkaTransport(final String servers, final String topicNamespace, final Duration ttl) {
         this.bootstrapServers = servers;
         this.namespace = topicNamespace;
+        this.leaseTtl = ttl;
     }
 
     private static int partitionOf(final RecordKey key) {
@@ -591,21 +607,39 @@ public final class KafkaTransport implements Transport {
     }
 
     /**
-     * Adapter-group leadership over Kafka (the compacted {@code swp.lock} topic) is not implemented yet, so
-     * this fails fast rather than inheriting the always-grant single-member default — which would let two
-     * Kafka adapters both believe they are active and double-publish a singleton source. Until the
-     * compacted-topic lease lands (issue #15 follow-up), run singleton sources only in the monolith / over
-     * the in-proc transport.
+     * Adapter-group single-active election over Kafka (issue #44): a {@link KafkaLeaseManager} backed by the
+     * single-partition, delete-retention, {@code LogAppendTime} {@code swp.lock} log. Lazily created once
+     * (its folding consumer + topic ensure/verify) and shared across sources — the epoch it hands out is the
+     * fencing token for the record path (slice 2). Reuses this transport's producer + admin.
      */
+    private String lockTopic() {
+        return namespace.isEmpty() ? "swp.lock" : namespace + ".swp.lock";
+    }
+
     @Override
     public LeaseManager leaseManager() {
-        throw new UnsupportedOperationException(
-                "adapter-group lease is not yet implemented for the Kafka transport "
-                        + "(single-active sources unsupported over Kafka)");
+        KafkaLeaseManager m = leaseManagerImpl;
+        if (m == null) {
+            synchronized (leaseLock) {
+                m = leaseManagerImpl;
+                if (m == null) {
+                    m = new KafkaLeaseManager(bootstrapServers, lockTopic(), leaseTtl, Clock.systemUTC(),
+                            producer(), admin());
+                    leaseManagerImpl = m;
+                }
+            }
+        }
+        return m;
     }
 
     @Override
     public void close() {
+        synchronized (leaseLock) {
+            if (leaseManagerImpl != null) {
+                leaseManagerImpl.close(); // closes only its consumer; the producer/admin are closed below
+                leaseManagerImpl = null;
+            }
+        }
         synchronized (demandLock) {
             if (demandConsumer != null) {
                 demandConsumer.close();

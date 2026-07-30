@@ -1,0 +1,63 @@
+package com.soliscode.webui.transport.kafka;
+
+import java.nio.charset.StandardCharsets;
+
+/**
+ * One record on the {@code swp.lock} adapter-group lease log (issue #44; plugin-host.md §adapterGroup).
+ * The value of a claim record; the record's Kafka key is the {@code sourceId} and its
+ * {@code LogAppendTime} timestamp is the logical clock the {@link LockMaterializer} elects on.
+ *
+ * <ul>
+ *   <li>{@link Kind#ACQUIRE} — a bid for a free/expired lease. Its {@code acqOffset} is ignored; the
+ *       tenure's acquisition offset IS this record's own offset (assigned by the materializer).</li>
+ *   <li>{@link Kind#RENEW} — the holder refreshing its tenure; carries the tenure's {@code acqOffset} so a
+ *       materializer that bootstraps mid-tenure (the acquisition record aged out of the retention window)
+ *       recovers the original epoch.</li>
+ *   <li>{@link Kind#RELEASE} — the holder stepping down; carries {@code acqOffset} so only the current
+ *       holder's release frees the lease.</li>
+ * </ul>
+ *
+ * <p>Wire form (Java-only internal bus): {@code [kind:1][acqOffset:8 big-endian][memberId:utf8…]}.
+ */
+record LockClaim(String memberId, Kind kind, long acqOffset) {
+
+    enum Kind {
+        ACQUIRE,
+        RENEW,
+        RELEASE;
+
+        private static final Kind[] VALUES = values();
+    }
+
+    private static final int HEADER_LEN = 1 + Long.BYTES;
+
+    byte[] encode() {
+        final byte[] member = memberId.getBytes(StandardCharsets.UTF_8);
+        final byte[] out = new byte[HEADER_LEN + member.length];
+        out[0] = (byte) kind.ordinal();
+        long v = acqOffset;
+        for (int i = Long.BYTES; i >= 1; i--) {
+            out[i] = (byte) (v & 0xFF);
+            v >>>= Byte.SIZE;
+        }
+        System.arraycopy(member, 0, out, HEADER_LEN, member.length);
+        return out;
+    }
+
+    /** Decodes a claim, or {@code null} if the bytes are malformed (an unknown kind or a short record). */
+    static LockClaim decode(final byte[] value) {
+        if (value == null || value.length < HEADER_LEN) {
+            return null;
+        }
+        final int ordinal = value[0];
+        if (ordinal < 0 || ordinal >= Kind.VALUES.length) {
+            return null;
+        }
+        long acqOffset = 0;
+        for (int i = 1; i <= Long.BYTES; i++) {
+            acqOffset = (acqOffset << Byte.SIZE) | (value[i] & 0xFF);
+        }
+        final String member = new String(value, HEADER_LEN, value.length - HEADER_LEN, StandardCharsets.UTF_8);
+        return new LockClaim(member, Kind.VALUES[ordinal], acqOffset);
+    }
+}

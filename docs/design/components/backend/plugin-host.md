@@ -101,11 +101,20 @@ harmless. Snapshot serving runs on virtual threads off the ingest path.
 **adapterGroup and active/standby lease.** Instances are assigned a group by configuration;
 sources whose definition targets that group are theirs. Naturally-partitioned plugins (Kafka
 consumer) run on all group members via consumer groups. Singleton-by-nature sources (a REST
-poller) elect one active member via a **bus lease**: a compacted lock topic keyed by sourceId;
-the holder re-publishes a heartbeat lease (TTL ~3 × heartbeat) and others stay `STANDBY` with the
-plugin instantiated but not started; on lease expiry a standby acquires (fencing token = lease
-epoch carried in published records' headers so a zombie's late publishes are discardable).
-Failover bound: lease TTL + start time, within the doc 11 adapter-crash budget.
+poller) elect one active member via a **bus lease**: a single-partition, delete-retention
+`swp.lock` log keyed by sourceId, with the broker `LogAppendTime` of each record as the **logical
+election clock** (so a bootstrap replay of the log reaches the identical holder as live tailing —
+accept/ignore decisions never use wall time; issue #44). The holder heartbeats a `RENEW` (TTL ~3 ×
+heartbeat) and others stay `STANDBY` with the plugin instantiated but not started; the first
+`ACQUIRE` against a free/expired lease wins (a bid against a live holder is ignored). On lease
+expiry a standby acquires; the **fencing token is the lease epoch = the acquisition record's log
+offset + 1** (unique per tenure, monotone), carried in published records' headers so a zombie's
+late publishes are discardable. Member ids are process-unique (a per-process UUID, operator-
+pinnable) so co-located and cross-process members contend correctly. Failover bound: lease TTL +
+start time, within the doc 11 adapter-crash budget. Retention on `swp.lock` is kept well above the
+TTL so the current tenure's renewals are always in the window; a fresh bootstrap coinciding with an
+active split-brain (a network partition — two members writing `RENEW` within a TTL) is the one
+residual, self-healing via re-election and covered by the record-path epoch fence.
 
 ## Interactions
 
