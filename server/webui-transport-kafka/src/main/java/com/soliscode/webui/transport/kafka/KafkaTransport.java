@@ -623,8 +623,10 @@ public final class KafkaTransport implements Transport {
             synchronized (leaseLock) {
                 m = leaseManagerImpl;
                 if (m == null) {
+                    // The lease uses this transport's shared admin for the one-time topic ensure/verify, but
+                    // its OWN producer (bounded max.block.ms) so a broker stall can't hang the heartbeat.
                     m = new KafkaLeaseManager(bootstrapServers, lockTopic(), leaseTtl, Clock.systemUTC(),
-                            producer(), admin());
+                            admin());
                     leaseManagerImpl = m;
                 }
             }

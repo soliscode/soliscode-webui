@@ -170,7 +170,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         final String configured = System.getProperty("webui.adapter.instance-id");
         return configured != null && !configured.isBlank()
                 ? configured.trim()
-                : UUID.randomUUID().toString().substring(0, 8);
+                : UUID.randomUUID().toString().replace("-", "").substring(0, 12);
     }
 
     /**

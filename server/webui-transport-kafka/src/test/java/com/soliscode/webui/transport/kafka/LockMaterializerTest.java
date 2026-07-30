@@ -97,6 +97,29 @@ class LockMaterializerTest {
     }
 
     @Test
+    void aStaleRenewalCannotResurrectAnOlderTenureBelowTheHighestEpoch() {
+        // A holds (epoch 1); after TTL B takes over at a higher offset (epoch 11). Later, once B has also
+        // expired, a stale A renews with its OLD acqOffset — adopting it would regress the epoch 11 → 1.
+        final LockMaterializer m = new LockMaterializer(TTL);
+        m.apply(S, acquire("A"), 0L, 1_000L);
+        m.apply(S, acquire("B"), 10L, 3_000L); // A expired → B, epoch 11
+        m.apply(S, renew("A", 0L), 20L, 6_000L); // B expired, but A(0) < maxAcqOffset(10) → NOT adopted
+
+        assertNull(m.holderIfLive(S, 6_000L), "the stale lower-epoch renewal was rejected, not adopted");
+        m.apply(S, acquire("C"), 21L, 6_001L); // a fresh acquire still advances
+        assertEquals(21L, m.holderIfLive(S, 6_100L).acqOffset(), "the epoch only ever advances");
+    }
+
+    @Test
+    void aStaleRenewalAfterAReleaseCannotRegressTheEpoch() {
+        final LockMaterializer m = new LockMaterializer(TTL);
+        m.apply(S, acquire("A"), 5L, 1_000L);   // A, epoch 6, maxAcqOffset 5
+        m.apply(S, release("A", 5L), 6L, 1_100L); // free (maxAcqOffset stays 5)
+        m.apply(S, renew("B", 3L), 7L, 1_200L);   // stale B(3) < maxAcqOffset(5) → ignored (would be epoch 4)
+        assertNull(m.holderIfLive(S, 1_200L), "a release does not reopen the epoch to a lower stale tenure");
+    }
+
+    @Test
     void aBackwardAppendTimestampIsClampedSoItCannotShortenTheTenure() {
         // A backward broker append-time (clock step / leader change) must not shrink lastTs and let a bid
         // wrongly see the holder as expired.

@@ -37,6 +37,10 @@ final class LockMaterializer {
     private final long ttlMillis;
     private final Map<String, Tenure> current = new ConcurrentHashMap<>();
     private final Map<String, Long> logicalTs = new ConcurrentHashMap<>();
+    // Highest acquisition offset (⇒ epoch) ever accepted per source — never decreases, so a stale renewal
+    // carrying an OLDER tenure's acqOffset can't resurrect it below a higher epoch that already existed
+    // (the fencing token must be monotone; cf. InProcLeaseManager#lastEpoch).
+    private final Map<String, Long> maxAcqOffset = new ConcurrentHashMap<>();
     private final Object progressLock = new Object();
     private long lastProcessedOffset = -1L;
 
@@ -65,34 +69,43 @@ final class LockMaterializer {
         final boolean expired = cur != null && logical - cur.lastTs() >= ttlMillis;
         switch (claim.kind()) {
             case ACQUIRE -> {
-                // The acquisition offset IS this record's own offset; the value's acqOffset is ignored.
+                // The acquisition offset IS this record's own offset (monotone) so an acquire never regresses
+                // the epoch; the value's acqOffset is ignored.
                 if (cur == null || expired) {
-                    current.put(sourceId, new Tenure(claim.memberId(), offset, logical));
+                    accept(sourceId, new Tenure(claim.memberId(), offset, logical));
                 }
                 // else: a losing bid against a live holder — ignored (deterministically re-ignored on replay).
             }
             case RENEW -> {
-                if (cur != null && cur.holder().equals(claim.memberId()) && cur.acqOffset() == claim.acqOffset()
-                        && !expired) {
+                final long a = claim.acqOffset();
+                if (cur != null && cur.holder().equals(claim.memberId()) && cur.acqOffset() == a && !expired) {
                     current.put(sourceId, new Tenure(cur.holder(), cur.acqOffset(), logical)); // refresh lastTs
                 } else if ((cur == null || expired)
-                        && claim.acqOffset() >= 0 && claim.acqOffset() < offset) {
+                        && a >= 0 && a < offset && a >= maxAcqOffset.getOrDefault(sourceId, -1L)) {
                     // Mid-tenure bootstrap: the acquisition aged out of the window; adopt the tenure with its
-                    // ORIGINAL epoch. Guarded (0 <= A < O) so a malformed/self/future offset can't be adopted.
-                    current.put(sourceId, new Tenure(claim.memberId(), claim.acqOffset(), logical));
+                    // ORIGINAL epoch. Guarded 0 <= A < O (no malformed/self/future offset) AND A >= the highest
+                    // epoch ever seen, so a stale renewal from an OLDER tenure can't resurrect it and regress
+                    // the fencing token.
+                    accept(sourceId, new Tenure(claim.memberId(), a, logical));
                 }
                 // else: a stale renewal from a non-holder — ignored.
             }
             case RELEASE -> {
                 if (cur != null && cur.holder().equals(claim.memberId())
                         && cur.acqOffset() == claim.acqOffset()) {
-                    current.remove(sourceId); // only the current holder can free the lease
+                    current.remove(sourceId); // only the current holder can free the lease (maxAcqOffset stays)
                 }
             }
             default -> {
                 // unreachable: Kind is exhaustive
             }
         }
+    }
+
+    /** Install a new tenure and advance the never-decreasing max epoch (so no later record can regress it). */
+    private void accept(final String sourceId, final Tenure tenure) {
+        current.put(sourceId, tenure);
+        maxAcqOffset.merge(sourceId, tenure.acqOffset(), Math::max);
     }
 
     /** The tenure holding {@code sourceId} iff live as of {@code nowMillis} (wall clock), else {@code null}. */

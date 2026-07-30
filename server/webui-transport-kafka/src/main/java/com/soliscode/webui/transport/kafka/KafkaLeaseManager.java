@@ -3,12 +3,15 @@ package com.soliscode.webui.transport.kafka;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Objects;
 import java.util.Properties;
+import java.util.Set;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
+import java.util.stream.Collectors;
 
 import org.apache.kafka.clients.admin.Admin;
 import org.apache.kafka.clients.admin.Config;
@@ -17,7 +20,9 @@ import org.apache.kafka.clients.consumer.ConsumerConfig;
 import org.apache.kafka.clients.consumer.ConsumerRecord;
 import org.apache.kafka.clients.consumer.ConsumerRecords;
 import org.apache.kafka.clients.consumer.KafkaConsumer;
+import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.Producer;
+import org.apache.kafka.clients.producer.ProducerConfig;
 import org.apache.kafka.clients.producer.ProducerRecord;
 import org.apache.kafka.clients.producer.RecordMetadata;
 import org.apache.kafka.common.TopicPartition;
@@ -26,6 +31,7 @@ import org.apache.kafka.common.config.TopicConfig;
 import org.apache.kafka.common.errors.TopicExistsException;
 import org.apache.kafka.common.errors.WakeupException;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
+import org.apache.kafka.common.serialization.ByteArraySerializer;
 
 import com.soliscode.webui.transport.spi.LeaseManager;
 import com.soliscode.webui.transport.spi.SourceLease;
@@ -49,24 +55,25 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
     private final String bootstrapServers;
     private final String lockTopic;
     private final long ttlMillis;
-    private final long opTimeoutMillis; // per-op bound on send + read-back (each < TTL)
+    private final long opTimeoutMillis; // per-op bound on the ack read-back (< TTL)
     private final Clock clock;
-    private final Producer<byte[], byte[]> producer;
-    private final Admin admin;
+    private final Admin admin; // the transport's shared admin — used only for one-time topic ensure/verify
     private final LockMaterializer materializer;
 
     private final Object startLock = new Object();
+    // A DEDICATED producer (not the transport's) so its max.block.ms bounds the heartbeat append — the shared
+    // record-path producer's default 60 s block would hang the heartbeat under the source-controller lock.
+    private Producer<byte[], byte[]> producer;
     private LockConsumer consumer;
     private volatile boolean closed;
 
     KafkaLeaseManager(final String servers, final String topic, final Duration ttl,
-            final Clock wallClock, final Producer<byte[], byte[]> sharedProducer, final Admin sharedAdmin) {
+            final Clock wallClock, final Admin sharedAdmin) {
         this.bootstrapServers = servers;
         this.lockTopic = topic;
         this.ttlMillis = ttl.toMillis();
         this.opTimeoutMillis = Math.max(1L, this.ttlMillis / 3);
         this.clock = wallClock;
-        this.producer = sharedProducer;
         this.admin = sharedAdmin;
         this.materializer = new LockMaterializer(this.ttlMillis);
     }
@@ -78,16 +85,30 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
                 Objects.requireNonNull(memberId, "memberId"));
     }
 
-    /** Create/verify the lock topic and start the folding consumer, once. */
+    /** Create/verify the lock topic, its dedicated producer, and start the folding consumer, once. */
     private void ensureStarted() {
         synchronized (startLock) {
             if (consumer == null) {
                 ensureLockTopic();
+                producer = new KafkaProducer<>(producerProps());
                 final LockConsumer c = new LockConsumer();
                 c.start();
                 consumer = c;
             }
         }
+    }
+
+    private Properties producerProps() {
+        final Properties props = new Properties();
+        props.put(ProducerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+        props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
+        props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
+        props.put(ProducerConfig.ACKS_CONFIG, "all");
+        // Bound the send() call itself (metadata fetch / buffer) at ≈ TTL so a broker stall can't hang the
+        // heartbeat far past the lease TTL (the failover budget); the ack wait is separately capped by
+        // .get(opTimeoutMillis). Idempotence is unnecessary — a duplicated lock append is harmless.
+        props.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, Long.toString(ttlMillis));
+        return props;
     }
 
     /**
@@ -127,9 +148,14 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
             final ConfigResource resource = new ConfigResource(ConfigResource.Type.TOPIC, lockTopic);
             final Config config = admin.describeConfigs(List.of(resource)).all().get().get(resource);
             final String cleanup = value(config, TopicConfig.CLEANUP_POLICY_CONFIG);
-            if (cleanup == null || !cleanup.contains(TopicConfig.CLEANUP_POLICY_DELETE)) {
-                throw new IllegalStateException("lock topic " + lockTopic + " must use delete retention, is: "
-                        + cleanup);
+            final Set<String> policies = cleanup == null ? Set.of()
+                    : Arrays.stream(cleanup.split(",")).map(String::trim).collect(Collectors.toSet());
+            // Must be delete-ONLY: any compaction (including `compact,delete`) can remove historical
+            // acquire/renew/release records the deterministic replay depends on.
+            if (policies.contains(TopicConfig.CLEANUP_POLICY_COMPACT) || !policies.contains(
+                    TopicConfig.CLEANUP_POLICY_DELETE)) {
+                throw new IllegalStateException("lock topic " + lockTopic
+                        + " must use delete-only retention (no compaction), is: " + cleanup);
             }
             final String tsType = value(config, TopicConfig.MESSAGE_TIMESTAMP_TYPE_CONFIG);
             if (!"LogAppendTime".equals(tsType)) {
@@ -169,12 +195,18 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
 
     /** Append a claim; returns its offset, or {@code -1} on a bounded-send failure/timeout. */
     private long append(final String sourceId, final LockClaim claim) {
+        final Producer<byte[], byte[]> p = producer;
+        if (closed || p == null) {
+            return -1L;
+        }
         try {
-            final RecordMetadata md = producer.send(new ProducerRecord<>(lockTopic, 0,
+            // send() is bounded by max.block.ms (props) and can itself throw (e.g. producer closed under a
+            // shutdown race) — hence the RuntimeException catch; the ack wait is bounded by opTimeoutMillis.
+            final RecordMetadata md = p.send(new ProducerRecord<>(lockTopic, 0,
                             sourceId.getBytes(StandardCharsets.UTF_8), claim.encode()))
                     .get(opTimeoutMillis, TimeUnit.MILLISECONDS);
             return md.offset();
-        } catch (final ExecutionException | TimeoutException e) {
+        } catch (final ExecutionException | TimeoutException | RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, () -> "lock append failed for " + sourceId, e);
             return -1L;
         } catch (final InterruptedException e) {
@@ -190,6 +222,10 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
             if (consumer != null) {
                 consumer.close();
                 consumer = null;
+            }
+            if (producer != null) {
+                producer.close(Duration.ofSeconds(2));
+                producer = null;
             }
         }
     }
@@ -250,10 +286,13 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
 
         @Override
         public void close() {
-            if (held) {
+            // Holder-gated + shutdown-safe: only the current holder publishes RELEASE, and never after the
+            // manager (its producer) is closed — so a retained handle's close during teardown is a no-op, not
+            // a throw on a closed producer. append() is itself no-throw. Idempotent.
+            if (held && !closed) {
                 append(source, new LockClaim(member, LockClaim.Kind.RELEASE, heldAcqOffset));
-                held = false;
             }
+            held = false;
         }
     }
 
@@ -294,9 +333,19 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
                 while (running) {
                     final ConsumerRecords<byte[], byte[]> records = kafka.poll(POLL_TIMEOUT);
                     for (final ConsumerRecord<byte[], byte[]> record : records) {
-                        final String sourceId = new String(record.key(), StandardCharsets.UTF_8);
-                        materializer.apply(sourceId, LockClaim.decode(record.value()),
-                                record.offset(), record.timestamp());
+                        final byte[] key = record.key();
+                        // A null-key record is malformed (a lock record is always keyed by sourceId) — skip
+                        // its election but still ADVANCE the read-back watermark (apply() with a null claim),
+                        // so one bad record can't NPE-kill the consumer and strand every handle's read-back.
+                        if (key == null) {
+                            LOG.log(System.Logger.Level.WARNING,
+                                    () -> "swp.lock record with null key at offset " + record.offset()
+                                            + "; skipping");
+                            materializer.apply(null, null, record.offset(), record.timestamp());
+                            continue;
+                        }
+                        materializer.apply(new String(key, StandardCharsets.UTF_8),
+                                LockClaim.decode(record.value()), record.offset(), record.timestamp());
                     }
                 }
             } catch (final WakeupException expected) {
