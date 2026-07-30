@@ -55,7 +55,11 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
     private final String bootstrapServers;
     private final String lockTopic;
     private final long ttlMillis;
-    private final long opTimeoutMillis; // per-op bound on the ack read-back (< TTL)
+    // Per-op bound on the ack wait AND the read-back (TTL/4 each). With the send() bounded at TTL/3 by
+    // max.block.ms, one tryAcquireOrRenew is capped at TTL/3 + TTL/4 + TTL/4 = 5/6 TTL < TTL — so the
+    // heartbeat, held under the source-controller lock, never blocks past the lease TTL.
+    private final long opTimeoutMillis;
+    private final long sendBlockMillis;
     private final Clock clock;
     private final Admin admin; // the transport's shared admin — used only for one-time topic ensure/verify
     private final LockMaterializer materializer;
@@ -72,7 +76,8 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
         this.bootstrapServers = servers;
         this.lockTopic = topic;
         this.ttlMillis = ttl.toMillis();
-        this.opTimeoutMillis = Math.max(1L, this.ttlMillis / 3);
+        this.opTimeoutMillis = Math.max(1L, this.ttlMillis / 4);
+        this.sendBlockMillis = Math.max(1L, this.ttlMillis / 3);
         this.clock = wallClock;
         this.admin = sharedAdmin;
         this.materializer = new LockMaterializer(this.ttlMillis);
@@ -90,7 +95,15 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
         synchronized (startLock) {
             if (consumer == null) {
                 ensureLockTopic();
-                producer = new KafkaProducer<>(producerProps());
+                final Producer<byte[], byte[]> p = new KafkaProducer<>(producerProps());
+                // Warm the producer's cluster/topic metadata now (off the heartbeat path) so the first
+                // heartbeat send doesn't spend its whole max.block.ms budget on a cold metadata fetch.
+                try {
+                    p.partitionsFor(lockTopic);
+                } catch (final RuntimeException e) {
+                    LOG.log(System.Logger.Level.WARNING, () -> "lock producer metadata prewarm failed", e);
+                }
+                producer = p;
                 final LockConsumer c = new LockConsumer();
                 c.start();
                 consumer = c;
@@ -104,10 +117,10 @@ final class KafkaLeaseManager implements LeaseManager, AutoCloseable {
         props.put(ProducerConfig.KEY_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
         props.put(ProducerConfig.VALUE_SERIALIZER_CLASS_CONFIG, ByteArraySerializer.class.getName());
         props.put(ProducerConfig.ACKS_CONFIG, "all");
-        // Bound the send() call itself (metadata fetch / buffer) at ≈ TTL so a broker stall can't hang the
-        // heartbeat far past the lease TTL (the failover budget); the ack wait is separately capped by
-        // .get(opTimeoutMillis). Idempotence is unnecessary — a duplicated lock append is harmless.
-        props.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, Long.toString(ttlMillis));
+        // Bound the send() call itself (metadata fetch / buffer) at TTL/3 so that, with the ack + read-back
+        // each bounded at TTL/4, one heartbeat can't block past the lease TTL. Idempotence is unnecessary —
+        // a duplicated lock append is harmless.
+        props.put(ProducerConfig.MAX_BLOCK_MS_CONFIG, Long.toString(sendBlockMillis));
         return props;
     }
 

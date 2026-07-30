@@ -120,6 +120,27 @@ class LockMaterializerTest {
     }
 
     @Test
+    void aDuplicateRenewalOfAReleasedTenureIsNotResurrected() {
+        // A late/duplicate renewal of the SAME tenure that was just released (a == maxAcqOffset) must not
+        // revive it — the strict adopt guard requires a genuinely higher epoch, so A must re-ACQUIRE.
+        final LockMaterializer m = new LockMaterializer(TTL);
+        m.apply(S, acquire("A"), 5L, 1_000L);
+        m.apply(S, release("A", 5L), 6L, 1_100L);
+        m.apply(S, renew("A", 5L), 7L, 1_200L); // a(5) == maxAcqOffset(5) → not adopted
+        assertNull(m.holderIfLive(S, 1_200L), "a released tenure is not resurrected by a duplicate renewal");
+    }
+
+    @Test
+    void aReleaseAsTheFirstRetainedRecordSeedsTheMaxSoAStaleRenewalIsRejected() {
+        // Truncated replay: the acquisition aged out, the first retained record is the release. It must still
+        // seed maxAcqOffset so a following stale lower-epoch renewal is rejected rather than adopted.
+        final LockMaterializer m = new LockMaterializer(TTL);
+        m.apply(S, release("A", 5L), 6L, 1_000L); // records maxAcqOffset = 5 even though it frees nothing
+        m.apply(S, renew("B", 3L), 7L, 1_100L);   // 3 < 5 → rejected
+        assertNull(m.holderIfLive(S, 1_100L));
+    }
+
+    @Test
     void aBackwardAppendTimestampIsClampedSoItCannotShortenTheTenure() {
         // A backward broker append-time (clock step / leader change) must not shrink lastTs and let a bid
         // wrongly see the holder as expired.

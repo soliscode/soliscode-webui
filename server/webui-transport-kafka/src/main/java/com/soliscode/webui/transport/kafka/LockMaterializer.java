@@ -81,18 +81,25 @@ final class LockMaterializer {
                 if (cur != null && cur.holder().equals(claim.memberId()) && cur.acqOffset() == a && !expired) {
                     current.put(sourceId, new Tenure(cur.holder(), cur.acqOffset(), logical)); // refresh lastTs
                 } else if ((cur == null || expired)
-                        && a >= 0 && a < offset && a >= maxAcqOffset.getOrDefault(sourceId, -1L)) {
+                        && a >= 0 && a < offset && a > maxAcqOffset.getOrDefault(sourceId, -1L)) {
                     // Mid-tenure bootstrap: the acquisition aged out of the window; adopt the tenure with its
-                    // ORIGINAL epoch. Guarded 0 <= A < O (no malformed/self/future offset) AND A >= the highest
-                    // epoch ever seen, so a stale renewal from an OLDER tenure can't resurrect it and regress
+                    // ORIGINAL epoch. Guarded 0 <= A < O (no malformed/self/future offset) AND A STRICTLY above
+                    // the highest epoch ever seen — so a late/duplicate renewal of a RELEASED or expired tenure
+                    // (a == max) can't resurrect it (it must re-ACQUIRE), and a stale older tenure can't regress
                     // the fencing token.
                     accept(sourceId, new Tenure(claim.memberId(), a, logical));
                 }
-                // else: a stale renewal from a non-holder — ignored.
+                // else: a stale/duplicate renewal that isn't a genuine mid-tenure recovery — ignored.
             }
             case RELEASE -> {
-                if (cur != null && cur.holder().equals(claim.memberId())
-                        && cur.acqOffset() == claim.acqOffset()) {
+                final long a = claim.acqOffset();
+                // Record the released tenure's epoch even when it can't free the CURRENT tenure (a truncated
+                // replay whose first retained record is the release): so a later stale renewal below it is
+                // rejected by the strict adopt guard above.
+                if (a >= 0 && a < offset) {
+                    maxAcqOffset.merge(sourceId, a, Math::max);
+                }
+                if (cur != null && cur.holder().equals(claim.memberId()) && cur.acqOffset() == a) {
                     current.remove(sourceId); // only the current holder can free the lease (maxAcqOffset stays)
                 }
             }
