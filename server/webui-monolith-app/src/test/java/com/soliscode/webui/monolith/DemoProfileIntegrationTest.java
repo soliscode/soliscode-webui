@@ -1,5 +1,8 @@
 package com.soliscode.webui.monolith;
 
+import java.util.Set;
+import java.util.stream.Collectors;
+
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 import org.springframework.boot.test.web.server.LocalServerPort;
@@ -8,8 +11,15 @@ import org.springframework.test.context.ActiveProfiles;
 
 import com.soliscode.webui.command.CommandCatalog;
 import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.Metadata;
 import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.v1.SortDir;
+import com.soliscode.webui.protocol.v1.SortKey;
+import com.soliscode.webui.protocol.v1.Subscribe;
+import com.soliscode.webui.protocol.v1.Subscribed;
+import com.soliscode.webui.protocol.v1.Viewport;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -54,5 +64,32 @@ class DemoProfileIntegrationTest {
         // compiles at startup — so it is routable under the demo app.
         final AppDefinition def = MetadataService.instance().active("demo").orElseThrow();
         assertTrue(CommandCatalog.compile(def).find("cmd.order").isPresent(), "cmd.order routable");
+    }
+
+    @Test
+    void servesTheBundledDemoVirtualTableAtStartup() throws Exception {
+        // The demo defines a `top-of-book` virtual table (derive totalSize = bidSize + askSize over prices);
+        // VirtualTableService runs it from the active metadata at startup, so a client can subscribe to it.
+        final ResumeTestClient client = ResumeTestClient.connect(port);
+        try {
+            client.hello(null);
+            assertNotNull(client.await(MsgType.MSG_TYPE_WELCOME, 5_000), "no WELCOME");
+
+            client.send(new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, 7, 0, Subscribe.newBuilder()
+                    .setTableRef("top-of-book")
+                    .addSort(SortKey.newBuilder().setColumn("symbol").setDir(SortDir.SORT_DIR_ASC))
+                    .setViewport(Viewport.newBuilder().setFirst(0).setLast(9))
+                    .setCadenceMs(100)
+                    .build()));
+
+            final SwpFrame subscribed = client.await(MsgType.MSG_TYPE_SUBSCRIBED, 5_000);
+            assertNotNull(subscribed, "the bundled demo virtual table is not served over SWP");
+            final Set<String> columns = ((Subscribed) subscribed.payload()).getSchemaList().stream()
+                    .map(ColumnSchema::getId).collect(Collectors.toSet());
+            assertTrue(columns.contains("totalSize"),
+                    "the derived column proves the virtual table's computed schema is served: " + columns);
+        } finally {
+            client.close();
+        }
     }
 }

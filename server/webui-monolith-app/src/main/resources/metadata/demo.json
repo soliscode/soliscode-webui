@@ -123,6 +123,20 @@
           "type": "timestamp"
         }
       ]
+    },
+    {
+      "id": "top-of-book",
+      "type": "virtual",
+      "key": ["symbol"],
+      "pipeline": [
+        {
+          "op": "derive",
+          "input": "prices",
+          "columns": [
+            { "id": "totalSize", "type": "int64", "expr": "bidSize + askSize" }
+          ]
+        }
+      ]
     }
   ],
   "commands": [
@@ -514,6 +528,24 @@
         "type": "form",
         "command": "cmd.order"
       }
+    },
+    {
+      "id": "panel.top-of-book",
+      "title": "Top of Book",
+      "view": {
+        "type": "table",
+        "table": "top-of-book",
+        "config": {
+          "columns": [
+            { "ref": "symbol", "pinned": "left", "width": 160, "searchable": true },
+            { "ref": "price", "flashOnChange": true, "width": 120, "align": "right" },
+            { "ref": "bidSize", "width": 110, "align": "right" },
+            { "ref": "askSize", "width": 110, "align": "right" },
+            { "ref": "totalSize", "flashOnChange": true, "width": 120, "align": "right" }
+          ],
+          "defaultSort": [ { "column": "symbol", "dir": "asc" } ]
+        }
+      }
     }
   ],
   "menus": [
@@ -548,6 +580,10 @@
         {
           "type": "open-panel",
           "panel": "panel.order"
+        },
+        {
+          "type": "open-panel",
+          "panel": "panel.top-of-book"
         },
         {
           "type": "builtin",
