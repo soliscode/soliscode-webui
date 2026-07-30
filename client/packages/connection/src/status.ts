@@ -389,5 +389,14 @@ export type SubMessage =
   // reject, e.g. INVALID_FILTER): the subscription stays live and the panel reverts the change, rather
   // than tearing the stream down. A reject before SUBSCRIBED (unknown table, bad initial filter) is
   // terminal.
-  | { kind: 'reject'; subId: number; code: number; message: string; terminal: boolean }
+  // `stale` marks the STALE reject (the table's output schema changed under us, #45) — always terminal;
+  // the window remounts + re-subscribes to the new schema rather than surfacing the rejection text.
+  | {
+      kind: 'reject';
+      subId: number;
+      code: number;
+      message: string;
+      terminal: boolean;
+      stale: boolean;
+    }
   | { kind: 'tableStatus'; subId: number; status: SubStatus };

@@ -46,14 +46,33 @@ final class VirtualTableService implements MetadataChangeListener {
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
     private final Map<String, TableHandle> tables;
+    private final SchemaChangeInvalidator invalidator;
     /** Running virtual tables in dependency order (upstream before downstream); teardown reverses it. */
     private final Map<String, Running> running = new LinkedHashMap<>();
 
     private record Running(VirtualTableCatalog.Compiled compiled, MaterializedTable output, VirtualTable table) {
     }
 
+    /**
+     * Notified when a virtual table's OUTPUT SCHEMA changes on a rebuild (so the served fresh table has a
+     * different schema than the one live subscribers captured), so the SWP layer can fence + STALE-reject the
+     * now-stale subscriptions and prompt a re-subscribe (#45).
+     */
+    @FunctionalInterface
+    interface SchemaChangeInvalidator {
+        void schemaChanged(String tableRef, Map<String, FieldType> newSchema);
+    }
+
     VirtualTableService(final Map<String, TableHandle> servedTables) {
+        this(servedTables, (ref, schema) -> {
+            // no SWP layer wired (tests): a schema change just serves the fresh table
+        });
+    }
+
+    VirtualTableService(final Map<String, TableHandle> servedTables,
+            final SchemaChangeInvalidator schemaChangeInvalidator) {
         this.tables = servedTables;
+        this.invalidator = schemaChangeInvalidator;
     }
 
     @Override
@@ -155,6 +174,14 @@ final class VirtualTableService implements MetadataChangeListener {
         }
         tables.put(id, new TableHandle(output, columns(compiled.outputSchema())));
         running.put(id, new Running(compiled, output, table));
+        if (retained != null && !reuse) {
+            // A persisting id whose OUTPUT SCHEMA changed: the fresh table (registered above) has a different
+            // schema than live subscribers captured, and they're stranded on the now-detached old table —
+            // fence + STALE-reject them so they re-subscribe to the new schema (#45). Invalidate AFTER the
+            // fresh handle is registered so a racing re-subscribe attaches to the new table (and, carrying the
+            // new schema, is not itself invalidated).
+            invalidator.schemaChanged(id, compiled.outputSchema());
+        }
         log.info("virtual table instantiated + served: {} over {}", id, compiled.immediateInputs());
     }
 

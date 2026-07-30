@@ -337,6 +337,20 @@
         }
       },
       "json": "{\"seq\":12,\"type\":\"SUBSCRIBE_UPDATE\",\"subId\":7,\"payload\":{\"filter\":\"{\\\"all\\\":[{\\\"col\\\":\\\"symbol\\\",\\\"op\\\":\\\"contains\\\",\\\"values\\\":[\\\"AAP\\\"]}]}\",\"sort\":[{\"column\":\"symbol\",\"dir\":\"SORT_DIR_ASC\"}]}}"
+    },
+    {
+      "name": "subscribe-reject-stale.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 13,
+        "type": "SUBSCRIBE_REJECT",
+        "subId": 7,
+        "payload": {
+          "code": "SUBSCRIBE_REJECT_CODE_STALE",
+          "message": "table schema changed; re-subscribe to v"
+        }
+      },
+      "json": "{\"seq\":13,\"type\":\"SUBSCRIBE_REJECT\",\"subId\":7,\"payload\":{\"code\":\"SUBSCRIBE_REJECT_CODE_STALE\",\"message\":\"table schema changed; re-subscribe to v\"}}"
     }
   ]
 }

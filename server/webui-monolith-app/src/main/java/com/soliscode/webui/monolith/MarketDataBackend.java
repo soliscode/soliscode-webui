@@ -201,7 +201,14 @@ public final class MarketDataBackend {
         // another TableHandle, exactly like a source table. subscribe() reconciles the active version
         // synchronously — the source tables are already registered above, so a virtual table over them taps a
         // live snapshot at once. Nothing is republished onto the bus (one evaluation per UI server).
-        virtualTableService = new VirtualTableService(tables);
+        // On a virtual-table SCHEMA change the service serves a fresh output table, so fence + STALE-reject the
+        // now-stale subscriptions across sessions (#45) — they re-subscribe to the new schema.
+        virtualTableService = new VirtualTableService(tables, (ref, schema) -> {
+            final SessionManager sessions = SessionManager.instance();
+            if (sessions != null) {
+                sessions.invalidateTableSchema(ref, schema);
+            }
+        });
         metadataService.subscribe(virtualTableService);
 
         instance = this;

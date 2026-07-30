@@ -5,8 +5,8 @@ import java.io.UncheckedIOException;
 import java.math.BigDecimal;
 import java.nio.ByteBuffer;
 import java.util.ArrayList;
-import java.util.HashMap;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -100,6 +100,10 @@ final class ResumableSession {
     private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
     // Per-subscription table ref, so a role downgrade can re-run canSubscribe against each active sub (#100).
     private final Map<Integer, String> subTableRefs = new ConcurrentHashMap<>();
+    // Terminal STALE rejects for subscriptions dropped by a schema change while DETACHED (#45): a detached
+    // send would buffer-and-lose them, so they are queued and flushed on the next rebind. Guarded by
+    // lifecycleLock (populated + drained under it, atomic with the bound-socket transition).
+    private final List<DroppedSub> pendingStaleRejects = new ArrayList<>();
     private final Object sendLock = new Object();
     private final ResumeBuffer resumeBuffer;
     private final ConflationScheduler conflation;
@@ -178,6 +182,7 @@ final class ResumableSession {
      */
     boolean rebindAndReauthorize(final Session newSocket, final Set<String> newRoles) {
         final List<DroppedSub> dropped;
+        final List<DroppedSub> stale;
         synchronized (lifecycleLock) {
             if (closed) {
                 return false; // torn down concurrently: the caller starts a fresh session
@@ -190,8 +195,12 @@ final class ResumableSession {
             this.socket = newSocket; // bind the new socket now that the forbidden streams are deregistered
             this.bound = true;
             bindGen.incrementAndGet();
+            // Deliver any STALE rejects for subscriptions the schema-change dropped while we were detached.
+            stale = List.copyOf(pendingStaleRejects);
+            pendingStaleRejects.clear();
         }
         rejectDropped(dropped);
+        rejectStale(stale);
         return true;
     }
 
@@ -244,6 +253,64 @@ final class ResumableSession {
             send(d.subId(), MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
                     .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_UNAUTHORIZED)
                     .setMessage("no longer entitled to " + d.tableRef())
+                    .build());
+        }
+    }
+
+    /**
+     * A virtual table republished with a DIFFERENT output schema (#45): drop every subscription on
+     * {@code tableRef} whose captured schema differs from {@code newSchema}, and emit a terminal STALE reject
+     * so the client re-subscribes to pick up the new columns. A subscription that already carries the new
+     * schema (one that subscribed AFTER the table was swapped) is left alone — so this is race-safe with a
+     * concurrent SUBSCRIBE. If the socket is detached the reject is QUEUED and flushed on the next rebind (a
+     * detached send would buffer-and-lose it), so a client offline during the change still learns to
+     * re-subscribe when it resumes.
+     */
+    void invalidateSchemaChangedSubscriptions(final String tableRef, final Map<String, FieldType> newSchema) {
+        final List<DroppedSub> dropped = new ArrayList<>();
+        final boolean deliverNow;
+        synchronized (lifecycleLock) {
+            if (closed) {
+                return;
+            }
+            for (final int subId : List.copyOf(views.keySet())) {
+                // Drop when the sub's CAPTURED schema differs from the new one by value OR column ORDER —
+                // the same order-sensitive criterion VirtualTableService uses to decide a fresh output table
+                // (a pure reorder is a schema change). An order-insensitive Map.equals here would miss a
+                // reorder, stranding subs on the detached old table. A sub that re-subscribed to the fresh
+                // table already carries the new schema (sameSchema ⇒ true) and is left alone — race-safe.
+                if (tableRef.equals(subTableRefs.get(subId))
+                        && !sameSchema(subFieldTypes.getOrDefault(subId, Map.of()), newSchema)) {
+                    dropSub(subId);
+                    dropped.add(new DroppedSub(subId, tableRef));
+                }
+            }
+            deliverNow = bound;
+            if (!deliverNow) {
+                pendingStaleRejects.addAll(dropped); // flushed on the next rebind (see rebindAndReauthorize)
+            }
+        }
+        if (deliverNow) {
+            rejectStale(dropped);
+        }
+    }
+
+    /**
+     * Schema equality by value AND column order — mirrors {@code VirtualTableService.sameSchema}, so the
+     * subscription-drop decision is consistent with the fresh-output-table decision (a reorder is a change).
+     */
+    private static boolean sameSchema(final Map<String, FieldType> a, final Map<String, FieldType> b) {
+        return a.equals(b) && List.copyOf(a.keySet()).equals(List.copyOf(b.keySet()));
+    }
+
+    /** Emit a terminal {@code SUBSCRIBE_REJECT} {@code STALE} for each schema-invalidated subscription. */
+    private void rejectStale(final List<DroppedSub> stale) {
+        for (final DroppedSub d : stale) {
+            log.info("SWP schema-change subscription drop: session={} subId={} table={}",
+                    sessionId, d.subId(), d.tableRef());
+            send(d.subId(), MsgType.MSG_TYPE_SUBSCRIBE_REJECT, SubscribeReject.newBuilder()
+                    .setCode(SubscribeRejectCode.SUBSCRIBE_REJECT_CODE_STALE)
+                    .setMessage("table schema changed; re-subscribe to " + d.tableRef())
                     .build());
         }
     }
@@ -645,8 +712,11 @@ final class ResumableSession {
         return RowFilters.compile(FilterCodec.parse(json), fieldTypes);
     }
 
+    // LinkedHashMap (insertion order = the served ColumnSchema order): the captured schema is compared for
+    // schema-change invalidation with the order-sensitive {@link #sameSchema}, so the column order must be
+    // preserved (a pure reorder is a schema change — VirtualTableService serves a fresh output table for it).
     private static Map<String, FieldType> fieldTypes(final List<ColumnSchema> schema) {
-        final Map<String, FieldType> types = new HashMap<>(schema.size() * 2);
+        final Map<String, FieldType> types = new LinkedHashMap<>();
         for (final ColumnSchema column : schema) {
             types.put(column.getId(), fieldType(column.getType()));
         }

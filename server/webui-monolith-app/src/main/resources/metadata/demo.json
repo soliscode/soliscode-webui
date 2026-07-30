@@ -132,9 +132,7 @@
         {
           "op": "derive",
           "input": "prices",
-          "columns": [
-            { "id": "totalSize", "type": "int64", "expr": "bidSize + askSize" }
-          ]
+          "columns": [{ "id": "totalSize", "type": "int64", "expr": "bidSize + askSize" }]
         }
       ]
     }
@@ -543,7 +541,7 @@
             { "ref": "askSize", "width": 110, "align": "right" },
             { "ref": "totalSize", "flashOnChange": true, "width": 120, "align": "right" }
           ],
-          "defaultSort": [ { "column": "symbol", "dir": "asc" } ]
+          "defaultSort": [{ "column": "symbol", "dir": "asc" }]
         }
       }
     }

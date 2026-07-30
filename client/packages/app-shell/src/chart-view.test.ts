@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { buildChartSubscribeSpec, mountChartView } from './chart-view.js';
 import type { ViewModel } from './interpreter.js';
+import type { PanelHost } from './panel-host.js';
 import { createPanelLinkOverlay } from './panel-link-overlay.js';
 import { createPanelSelection } from './panel-selection.js';
 
@@ -118,12 +119,17 @@ function chartView(overrides: Partial<ViewModel> = {}): ViewModel {
 }
 
 const theme = { tokens: () => ({}), onChange: () => () => undefined };
-const host = {
-  initialViewState: undefined,
-  setViewState: vi.fn(),
-  selection: createPanelSelection(),
-  link: createPanelLinkOverlay(),
-};
+function panelHost(overrides: Partial<PanelHost> = {}): PanelHost {
+  return {
+    initialViewState: undefined,
+    setViewState: vi.fn(),
+    selection: createPanelSelection(),
+    link: createPanelLinkOverlay(),
+    requestReload: vi.fn(),
+    ...overrides,
+  };
+}
+const host = panelHost();
 const visibility = { visible: true, onChange: () => () => undefined };
 
 function delta(partial: Partial<DecodedDelta>): DecodedDelta {
@@ -216,12 +222,7 @@ describe('mountChartView', () => {
     const h = makeHarness();
     const container = document.createElement('div');
     // An isolated host so the overlay listener doesn't leak across tests.
-    const localHost = {
-      initialViewState: undefined,
-      setViewState: vi.fn(),
-      selection: createPanelSelection(),
-      link: createPanelLinkOverlay(),
-    };
+    const localHost = panelHost();
     const { dispose } = mountChartView(
       container,
       chartView(),
@@ -250,12 +251,7 @@ describe('mountChartView', () => {
       config: ChartViewConfig
     ): { repoint: ReturnType<typeof vi.spyOn>; dispose: () => void } => {
       const h = makeHarness();
-      const localHost = {
-        initialViewState: undefined,
-        setViewState: vi.fn(),
-        selection: createPanelSelection(),
-        link: createPanelLinkOverlay(),
-      };
+      const localHost = panelHost();
       const { dispose } = mountChartView(
         document.createElement('div'),
         chartView({ chartConfig: config }),
@@ -318,7 +314,7 @@ describe('mountChartView', () => {
     const container = document.createElement('div');
     mountChartView(container, chartView(), h.connection, theme, createFrameScheduler(), host);
 
-    h.emitReject({ terminal: true, code: 7, message: 'no such table' });
+    h.emitReject({ terminal: true, code: 7, message: 'no such table', stale: false });
 
     expect(h.root.render).toHaveBeenCalledTimes(2);
     const error = renderedElement(h.root, 1);
@@ -338,8 +334,31 @@ describe('mountChartView', () => {
       createFrameScheduler(),
       host
     );
-    h.emitReject({ terminal: false, code: 3, message: 'transient' });
+    h.emitReject({ terminal: false, code: 3, message: 'transient', stale: false });
     expect(h.root.render).toHaveBeenCalledTimes(1); // only the initial SolisChart render
+  });
+
+  it('reloads the panel (does not render an error) on a STALE reject — the vtable schema changed (#45)', async () => {
+    const h = makeHarness();
+    const requestReload = vi.fn();
+    const localHost = panelHost({ requestReload });
+    mountChartView(
+      document.createElement('div'),
+      chartView(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      localHost
+    );
+
+    h.emitReject({ terminal: true, code: 6, message: 'schema changed; re-subscribe', stale: true });
+
+    // The reload is deferred to a microtask so the reject dispatch unwinds before the panel remounts.
+    expect(requestReload).not.toHaveBeenCalled();
+    await Promise.resolve();
+    expect(requestReload).toHaveBeenCalledTimes(1);
+    // A STALE reject reloads rather than replacing the chart with rejection text (only the initial render).
+    expect(h.root.render).toHaveBeenCalledTimes(1);
   });
 
   it('renders a placeholder and opens no subscription when the chart config is missing', () => {

@@ -696,6 +696,17 @@ export function mountTableView(
       setStatus(`Filter rejected: ${rejection.message}`);
       return;
     }
+    if (rejection.stale) {
+      // The table's output schema changed under us (a virtual table republished, #45): the stream is gone.
+      // Reload the whole panel through the shell's reload machinery — it remounts and re-subscribes, picking
+      // up the new schema, instead of stranding the grid on a dead stream or showing rejection text. Routing
+      // through the same path as the reload badge + METADATA_UPDATE readopt dedupes to ONE remount. Deferred
+      // to a microtask so this reject dispatch unwinds before the reload disposes this very channel.
+      queueMicrotask(() => {
+        host?.requestReload();
+      });
+      return;
+    }
     container.textContent = `Subscription to "${view.table ?? ''}" rejected: ${rejection.message} (code ${String(rejection.code)}).`;
   });
 

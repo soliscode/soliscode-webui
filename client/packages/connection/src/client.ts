@@ -70,6 +70,12 @@ export interface SubscribeRejection {
    * confirmed (unknown table, bad initial filter); the channel is then released.
    */
   terminal: boolean;
+  /**
+   * True for the STALE reject: the table's output schema changed under this subscription — a virtual table
+   * republished with a different output schema (#45). Always {@link terminal}; the caller should remount /
+   * re-subscribe to pick up the new schema rather than surface the rejection text.
+   */
+  stale: boolean;
 }
 
 /** The resolved answer to a {@link SubscriptionChannel.locate}: the row's sorted-order index + key. */
@@ -694,7 +700,12 @@ export function createConnectionClient(
           break;
         case 'reject':
           for (const cb of rejectCbs) {
-            cb({ code: message.code, message: message.message, terminal: message.terminal });
+            cb({
+              code: message.code,
+              message: message.message,
+              terminal: message.terminal,
+              stale: message.stale,
+            });
           }
           // Release the channel only when the reject tore the stream down; a non-terminal reject (a
           // rejected SUBSCRIBE_UPDATE, e.g. a bad filter) leaves the live subscription in place.

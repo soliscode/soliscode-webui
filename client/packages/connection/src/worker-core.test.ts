@@ -835,6 +835,17 @@ describe('worker reconnect + resume', () => {
     expect(sentTypes(socket(1)).filter((t) => t === MsgType.SUBSCRIBE)).toHaveLength(0);
   });
 
+  it('re-subscribes a remembered stream the server OMITS from RESUMED (dropped server-side, #45/#100)', async () => {
+    connectSubscribeAndDrop();
+    await vi.advanceTimersByTimeAsync(250);
+    socket(1).open();
+    // RESUMED lists no data subs — sub 7 was dropped server-side while we were away (e.g. a STALE
+    // schema-change drop) and its terminal reject was lost to the disconnect. resume() lists every
+    // server-side sub, so an unlisted-but-remembered sub is truly gone: re-subscribe it, don't orphan it.
+    socket(1).emit(serverFrame(7, MsgType.RESUMED, 0, create(ResumedSchema, { subs: [] })));
+    expect(sentTypes(socket(1)).filter((t) => t === MsgType.SUBSCRIBE)).toHaveLength(1);
+  });
+
   it('re-subscribes everything when the reconnect yields a fresh session (WELCOME, not RESUMED)', async () => {
     connectSubscribeAndDrop();
     await vi.advanceTimersByTimeAsync(250);
@@ -1718,7 +1729,7 @@ describe('worker notification routing', () => {
 
 function rejectsFor(posted: unknown[], subId: number) {
   return posted.filter(
-    (m): m is { kind: 'reject'; subId: number; code: number; terminal: boolean } =>
+    (m): m is { kind: 'reject'; subId: number; code: number; terminal: boolean; stale: boolean } =>
       typeof m === 'object' &&
       m !== null &&
       (m as { kind?: string }).kind === 'reject' &&
@@ -1852,6 +1863,27 @@ describe('worker user filter (transport)', () => {
       )
     );
     expect(rejectsFor(d.posted, 9).at(-1)?.terminal).toBe(true);
+  });
+
+  it('a STALE reject (code 6) after SUBSCRIBED is a structural teardown flagged stale (#45)', () => {
+    const d = connectDev();
+    d.send({ type: 'subscribe', subId: 10, spec: { tableRef: 'v' } });
+    socket().emit(
+      serverFrame(5, MsgType.SUBSCRIBED, 10, create(SubscribedSchema, { totalRows: 1n }))
+    );
+    // code 6 = STALE: the vtable's output schema changed under us — the stream is gone even though it was
+    // confirmed, and `stale` marks it so the window remounts + re-subscribes rather than showing reject text.
+    socket().emit(
+      serverFrame(
+        6,
+        MsgType.SUBSCRIBE_REJECT,
+        10,
+        create(SubscribeRejectSchema, { code: 6, message: 'schema changed; re-subscribe to v' })
+      )
+    );
+    const reject = rejectsFor(d.posted, 10).at(-1);
+    expect(reject?.terminal).toBe(true);
+    expect(reject?.stale).toBe(true);
   });
 
   it('a non-structural reject of a GAP re-subscribe (before the new SUBSCRIBED) is terminal', async () => {
