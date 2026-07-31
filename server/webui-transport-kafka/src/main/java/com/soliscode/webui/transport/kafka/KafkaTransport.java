@@ -21,8 +21,10 @@ import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
@@ -137,6 +139,8 @@ public final class KafkaTransport implements Transport {
     private static final int SNAPSHOT_MAX_ROWS = 5_000_000;
     /** Max concurrent snapshot serves — bounds the expensive full-table materialization + OS threads. */
     private static final int SNAPSHOT_SERVE_THREADS = 4;
+    /** Max queued snapshot serves before overflow is discarded (bounds memory under a request storm). */
+    private static final int SNAPSHOT_SERVE_QUEUE = 256;
     private static final String HEADER_SNAP_CORR = "swp.snap.corr";
     private static final String HEADER_SNAP_TABLE = "swp.snap.table";
     private static final String HEADER_SNAP_UI = "swp.snap.ui";
@@ -587,12 +591,15 @@ public final class KafkaTransport implements Transport {
         synchronized (snapshotExecLock) {
             if (snapshotScheduler == null) {
                 snapshotScheduler = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "kafka-snap-timeout"));
-                // BOUNDED serve concurrency (issue #44 slice 3): a full-table snapshot is expensive (it
-                // materializes the row set), so a gap storm or a noisy requester must not spawn unbounded
-                // concurrent serves + OS threads. Excess requests queue behind the bound; a requester whose
-                // serve is delayed past its timeout retries — natural backpressure, not thread exhaustion.
-                snapshotServeExecutor = Executors.newFixedThreadPool(SNAPSHOT_SERVE_THREADS,
-                        r -> daemon(r, "kafka-snap-serve"));
+                // BOUNDED serve concurrency AND queue (issue #44 slice 3): a full-table snapshot is expensive
+                // (it materializes the row set), so a gap storm or a noisy requester must not spawn unbounded
+                // concurrent serves, OS threads, OR queued tasks (many for requesters that already timed out).
+                // Overflow is DISCARDED (logged) — the requester times out and retries: natural backpressure.
+                snapshotServeExecutor = new ThreadPoolExecutor(SNAPSHOT_SERVE_THREADS, SNAPSHOT_SERVE_THREADS,
+                        0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(SNAPSHOT_SERVE_QUEUE),
+                        r -> daemon(r, "kafka-snap-serve"),
+                        (r, executor) -> LOG.log(System.Logger.Level.WARNING,
+                                () -> "snapshot serve rejected (overloaded); the requester will time out + retry"));
             }
         }
     }
@@ -618,6 +625,12 @@ public final class KafkaTransport implements Transport {
         try {
             final Map<Integer, Long> watermark = watermarkOf(tableId); // captured BEFORE reading rows
             final List<TableRecord> rows = provider.rows(new SnapshotRequest(epoch));
+            // Re-fence AFTER the (possibly slow, blocking) provider read: the lease can be lost while
+            // provider.rows() runs, so every send below — data, empty terminal, over-cap, error — must be
+            // gated, not just the data chunks. A superseded holder answers NOTHING (issue #44 slice 3).
+            if (!stillServing(tableId, provider, epoch)) {
+                return;
+            }
             if (rows.size() > SNAPSHOT_MAX_ROWS) {
                 sendChunk(respTopic, corr, serveId, chunkSeq, List.of(), true, Map.of(), epoch, true,
                         "snapshot exceeds " + SNAPSHOT_MAX_ROWS + " rows");
@@ -638,7 +651,10 @@ public final class KafkaTransport implements Transport {
             }
         } catch (final RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, () -> "snapshot serve failed for " + tableId, e);
-            sendChunk(respTopic, corr, serveId, chunkSeq, List.of(), true, Map.of(), epoch, true, e.toString());
+            if (stillServing(tableId, provider, epoch)) { // don't let a superseded holder even signal an error
+                sendChunk(respTopic, corr, serveId, chunkSeq, List.of(), true, Map.of(), epoch, true,
+                        e.toString());
+            }
         }
     }
 
@@ -1418,7 +1434,10 @@ public final class KafkaTransport implements Transport {
             } else if (!chunk.getServeId().equals(lockedServeId)) {
                 return false; // a different serve at the same/lower epoch — drop
             }
-            if (chunk.getChunkSeq() != expectedSeq) {
+            if (chunk.getChunkSeq() < expectedSeq) {
+                return false; // a duplicate redelivery of an already-folded chunk (at-least-once) — ignore
+            }
+            if (chunk.getChunkSeq() > expectedSeq) {
                 // A chunk was dropped (send failed / broker loss): fail CLOSED rather than silently complete a
                 // partial snapshot whose watermark would suppress replay of the missing rows (issue #44).
                 future.completeExceptionally(new IllegalStateException("snapshot chunk gap for " + tableId
@@ -1431,7 +1450,15 @@ public final class KafkaTransport implements Transport {
                         "snapshot serve failed for " + tableId + ": " + chunk.getErrorMessage()));
                 return true;
             }
-            rows.addAll(BusSnapshotCodec.rows(tableId, chunk));
+            try {
+                rows.addAll(BusSnapshotCodec.rows(tableId, chunk));
+            } catch (final RuntimeException malformed) {
+                // A malformed row set (conversion failed / a non-Upsert row) — fail CLOSED rather than leave
+                // the pending open for a later terminal to complete it with rows missing (issue #44).
+                future.completeExceptionally(new IllegalStateException(
+                        "malformed snapshot chunk for " + tableId, malformed));
+                return true;
+            }
             if (chunk.getLast()) {
                 future.complete(new SnapshotResponse(List.copyOf(rows), chunk.getHighWaterMap(), false,
                         lockedEpoch));

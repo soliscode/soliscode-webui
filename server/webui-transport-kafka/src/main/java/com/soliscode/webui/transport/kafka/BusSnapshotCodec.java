@@ -49,14 +49,21 @@ final class BusSnapshotCodec {
         }
     }
 
-    /** The chunk's rows as {@link TableRecord}s (seq/srcTs 0 — a snapshot row is keyed last-value). */
+    /**
+     * The chunk's rows as {@link TableRecord}s (seq/srcTs 0 — a snapshot row is keyed last-value). A snapshot
+     * row is always an {@link Upsert} (that is how {@code serveSnapshot} encodes it); a non-Upsert is a
+     * protocol violation and throws so the caller fails the request closed rather than silently drop a row
+     * (which would complete a partial snapshot whose watermark suppresses replay of the missing key).
+     */
     static List<TableRecord> rows(final String tableId, final BusSnapshotChunk chunk) {
         final List<TableRecord> rows = new ArrayList<>(chunk.getRowsCount());
         for (final BusRecord record : chunk.getRowsList()) {
             final RecordDelta delta = BusRecordCodec.toDelta(record);
-            if (delta instanceof Upsert upsert) {
-                rows.add(new TableRecord(tableId, upsert.key(), 0L, 0L, upsert.fields()));
+            if (!(delta instanceof Upsert upsert)) {
+                throw new IllegalArgumentException(
+                        "snapshot row is not an Upsert: " + delta.getClass().getSimpleName());
             }
+            rows.add(new TableRecord(tableId, upsert.key(), 0L, 0L, upsert.fields()));
         }
         return rows;
     }
