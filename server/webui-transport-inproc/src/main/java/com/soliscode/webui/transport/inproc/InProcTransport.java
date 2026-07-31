@@ -66,6 +66,8 @@ public final class InProcTransport implements Transport {
     // listener (the plugin host's demand router) can re-poll promptly instead of waiting a poll cycle.
     private final CopyOnWriteArrayList<Runnable> demandListeners = new CopyOnWriteArrayList<>();
     private final Map<String, SnapshotProvider> providersByTable = new ConcurrentHashMap<>();
+    /** The serving tenure's lease epoch per table (issue #44); 0 = unfenced. */
+    private final Map<String, Long> epochByTable = new ConcurrentHashMap<>();
     private final Map<String, CommandHandler> commandHandlersByGroup = new ConcurrentHashMap<>();
     // adapterGroup -> the UI subscribers of that group's notification stream (fan-out to all).
     private final Map<String, CopyOnWriteArrayList<NotificationHandler>> notificationHandlersByGroup =
@@ -168,26 +170,41 @@ public final class InProcTransport implements Transport {
 
     @Override
     public SnapshotServer snapshotServer(final String tableId, final SnapshotProvider provider) {
+        return snapshotServer(tableId, 0L, provider);
+    }
+
+    @Override
+    public SnapshotServer snapshotServer(final String tableId, final long leaseEpoch,
+            final SnapshotProvider provider) {
         providersByTable.put(tableId, provider);
-        return () -> providersByTable.remove(tableId, provider);
+        epochByTable.put(tableId, leaseEpoch);
+        return () -> {
+            if (providersByTable.remove(tableId, provider)) {
+                epochByTable.remove(tableId);
+            }
+        };
     }
 
     /**
      * Serves from the locally-registered provider (single process — {@code adapterGroup} is not used
      * for routing). The per-partition watermark is captured from the current seq counters before the
-     * provider's rows are read, so the rows reflect every record up to the watermark.
+     * provider's rows are read, so the rows reflect every record up to the watermark. The registered lease
+     * epoch fences a stale request (issue #44): a request whose {@code fromEpoch} exceeds the provider's
+     * epoch is rejected, and the served epoch is stamped on the response.
      */
     @Override
     public CompletionStage<SnapshotResponse> requestSnapshot(
             final String adapterGroup, final String tableId, final SnapshotRequest request) {
         final SnapshotProvider provider = providersByTable.get(tableId);
-        if (provider == null) {
+        final long epoch = epochByTable.getOrDefault(tableId, 0L);
+        if (provider == null || epoch < request.fromEpoch()) {
             return CompletableFuture.failedFuture(
-                    new IllegalStateException("no snapshot provider for table " + tableId));
+                    new IllegalStateException("no snapshot provider at epoch >= " + request.fromEpoch()
+                            + " for table " + tableId));
         }
         final Map<Integer, Long> watermark = watermarkOf(tableId);
         return CompletableFuture.completedFuture(
-                new SnapshotResponse(provider.rows(request), watermark, false));
+                new SnapshotResponse(provider.rows(request), watermark, false, epoch));
     }
 
     /**

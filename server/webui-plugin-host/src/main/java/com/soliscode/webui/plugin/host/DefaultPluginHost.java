@@ -723,6 +723,10 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         // republish (FAILED-sticky semantics). Idempotent with close().
         private void stepDown() {
             active = false;
+            // Stop serving snapshots first: a cross-process requester whose expected epoch has advanced must
+            // get no reply from this superseded holder and re-route to the new owner (issue #44 slice 3). The
+            // rest of the runtime (subscriptions, publisher) tears down when the supervisor stops the instance.
+            runtime.deregisterSnapshotProviders();
             publishStale();
             supervisor.stop();
             if (leaseHeartbeat != null) {
