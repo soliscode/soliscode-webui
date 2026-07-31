@@ -143,7 +143,20 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
         this.leaseEpoch = tenureLeaseEpoch;
         started = true;
         for (final Table table : tables.values()) {
-            table.registerSnapshotProvider();
+            table.registerSnapshotProvider(tenureLeaseEpoch);
+        }
+    }
+
+    /**
+     * Deregister the snapshot providers only (issue #44 slice 3) — a narrow step-down op that stops this
+     * host from serving snapshots the instant it loses the lease, WITHOUT tearing down subscriptions or the
+     * publisher (those follow when the supervisor stops the instance). A cross-process requester whose
+     * expected epoch has moved on then gets no reply from this superseded holder and re-routes to the new
+     * owner. Idempotent; called only on the lease-loss path (never on a same-tenure restart/deactivate).
+     */
+    synchronized void deregisterSnapshotProviders() {
+        for (final Table table : tables.values()) {
+            table.deregisterSnapshotProvider();
         }
     }
 
@@ -375,8 +388,9 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             return new SourceIngestBridge(spec.tableId(), cache, publisher, writeLock, leaseEpoch);
         }
 
-        void registerSnapshotProvider() {
-            snapshotServer = transport.snapshotServer(spec.tableId(), request -> cache.rows(spec.tableId()));
+        void registerSnapshotProvider(final long tenureLeaseEpoch) {
+            snapshotServer =
+                    transport.snapshotServer(spec.tableId(), tenureLeaseEpoch, request -> cache.rows(spec.tableId()));
         }
 
         void deregisterSnapshotProvider() {

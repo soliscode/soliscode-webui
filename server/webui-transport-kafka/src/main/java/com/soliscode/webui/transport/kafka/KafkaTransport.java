@@ -9,15 +9,24 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Properties;
 import java.util.Set;
 import java.util.TreeSet;
+import java.util.UUID;
 import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CompletionStage;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutionException;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.ScheduledFuture;
+import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.TimeoutException;
 import java.util.concurrent.atomic.AtomicLong;
 
 import org.apache.kafka.clients.admin.Admin;
@@ -42,12 +51,14 @@ import org.apache.kafka.common.header.internals.RecordHeaders;
 import org.apache.kafka.common.serialization.ByteArrayDeserializer;
 import org.apache.kafka.common.serialization.ByteArraySerializer;
 
+import com.soliscode.webui.bus.v1.BusSnapshotChunk;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordDelta.Clear;
 import com.soliscode.webui.common.record.RecordDelta.Delete;
 import com.soliscode.webui.common.record.RecordDelta.Patch;
 import com.soliscode.webui.common.record.RecordDelta.Upsert;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.common.record.TableRecord;
 import com.soliscode.webui.transport.spi.BusNotification;
 import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.transport.spi.DemandView;
@@ -120,6 +131,20 @@ public final class KafkaTransport implements Transport {
     private static final Duration POLL_TIMEOUT = Duration.ofMillis(200);
     /** Adapter-group lease TTL (plugin-host.md §adapterGroup): ≈ 3× the host's demand-poll heartbeat. */
     private static final Duration DEFAULT_LEASE_TTL = Duration.ofSeconds(15);
+    /** Cross-process snapshot request timeout (issue #44): no reply within it ⇒ no owner served (fail-closed). */
+    private static final Duration DEFAULT_SNAPSHOT_TIMEOUT = Duration.ofSeconds(10);
+    /** Rows per snapshot response chunk (bounds the Kafka message size for normal rows). */
+    private static final int SNAPSHOT_CHUNK_ROWS = 1_000;
+    /** Snapshot row cap: beyond it the serve fails closed (a truncated snapshot would silently drop state). */
+    private static final int SNAPSHOT_MAX_ROWS = 5_000_000;
+    /** Max concurrent snapshot serves — bounds the expensive full-table materialization + OS threads. */
+    private static final int SNAPSHOT_SERVE_THREADS = 4;
+    /** Max queued snapshot serves before overflow is discarded (bounds memory under a request storm). */
+    private static final int SNAPSHOT_SERVE_QUEUE = 256;
+    private static final String HEADER_SNAP_CORR = "swp.snap.corr";
+    private static final String HEADER_SNAP_TABLE = "swp.snap.table";
+    private static final String HEADER_SNAP_UI = "swp.snap.ui";
+    private static final String HEADER_SNAP_FROM_EPOCH = "swp.snap.fromEpoch";
     /** Upper bound on the {@link #isConnected()} broker probe so readiness never blocks indefinitely. */
     private static final Duration CONNECT_PROBE_TIMEOUT = Duration.ofSeconds(2);
     private static final String HEADER_STATUS_DETAIL = "swp.status.detail";
@@ -143,16 +168,32 @@ public final class KafkaTransport implements Transport {
     // a poll cycle. (The consumer lag remains — inherent to Kafka — but the router-poll lag on top is removed.)
     private final CopyOnWriteArrayList<Runnable> demandListeners = new CopyOnWriteArrayList<>();
     private final ConcurrentHashMap<String, SnapshotProvider> providersByTable = new ConcurrentHashMap<>();
+    /** The serving tenure's lease epoch per table (issue #44 slice 3); 0 = unfenced. */
+    private final ConcurrentHashMap<String, Long> epochByTable = new ConcurrentHashMap<>();
+    /** The per-table fan-out request consumers (one per registered provider), keyed by tableId. */
+    private final ConcurrentHashMap<String, SnapshotRequestConsumer> snapshotRequestConsumers =
+            new ConcurrentHashMap<>();
+    /** In-flight snapshot requests this UI server issued, keyed by correlation id. */
+    private final ConcurrentHashMap<String, PendingSnapshot> pendingSnapshots = new ConcurrentHashMap<>();
     private final ConcurrentHashMap<String, Boolean> ensuredNotifyGroups = new ConcurrentHashMap<>();
     private final CopyOnWriteArrayList<NotificationConsumer> notificationConsumers = new CopyOnWriteArrayList<>();
     private final AtomicLong subscriberIds = new AtomicLong();
 
     private final Object demandLock = new Object();
     private DemandConsumer demandConsumer;
+    private final Object snapshotLock = new Object();
+    private SnapshotResponseConsumer snapshotResponseConsumer;
 
     private final Duration leaseTtl;
+    private final String replyServerId;
+    private final Duration snapshotTimeout;
     private final Object leaseLock = new Object();
     private volatile KafkaLeaseManager leaseManagerImpl;
+    // Snapshot request timeouts + off-ingest-thread serving (a slow serialize must not stall the shared
+    // request consumer); lazily created so a transport that never snapshots stays thread-free.
+    private final Object snapshotExecLock = new Object();
+    private ScheduledExecutorService snapshotScheduler;
+    private ExecutorService snapshotServeExecutor;
 
     /** Production constructor: no namespace prefix. */
     public KafkaTransport(final String servers) {
@@ -173,6 +214,18 @@ public final class KafkaTransport implements Transport {
      *                 host heartbeat must be ≤ {@code leaseTtl}/3.
      */
     public KafkaTransport(final String servers, final String topicNamespace, final Duration ttl) {
+        this(servers, topicNamespace, ttl, "ui-" + UUID.randomUUID().toString().replace("-", "")
+                .substring(0, 12), DEFAULT_SNAPSHOT_TIMEOUT);
+    }
+
+    /**
+     * @param serverId        this UI-server instance's reply identity — its {@code swp.snap.resp.<uiServerId>}
+     *                        topic (issue #44). Must be unique per concurrently-running UI server.
+     * @param snapshotTimeoutValue how long a cross-process snapshot request waits before failing closed (a
+     *                        test uses a short value; the no-owner case resolves as a timeout).
+     */
+    public KafkaTransport(final String servers, final String topicNamespace, final Duration ttl,
+            final String serverId, final Duration snapshotTimeoutValue) {
         // A floor of 1 s keeps the per-op lease bounds (send ≤ TTL/3, ack + read-back ≤ TTL/4 each) meaningful
         // — a sub-second TTL would round them to ~0 and break the "one heartbeat < TTL" guarantee — and
         // matches the design (TTL ≈ 3× the seconds-scale demand-poll heartbeat).
@@ -182,6 +235,8 @@ public final class KafkaTransport implements Transport {
         this.bootstrapServers = servers;
         this.namespace = topicNamespace;
         this.leaseTtl = ttl;
+        this.replyServerId = Objects.requireNonNull(serverId, "serverId");
+        this.snapshotTimeout = Objects.requireNonNull(snapshotTimeoutValue, "snapshotTimeoutValue");
     }
 
     private static int partitionOf(final RecordKey key) {
@@ -431,39 +486,208 @@ public final class KafkaTransport implements Transport {
 
     @Override
     public SnapshotServer snapshotServer(final String tableId, final SnapshotProvider provider) {
-        providersByTable.put(tableId, provider);
-        return () -> providersByTable.remove(tableId, provider);
+        return snapshotServer(tableId, 0L, provider);
     }
 
     /**
-     * Serves from the locally-registered provider, stamping the per-partition watermark from this
-     * transport's seq counters (captured before the provider's rows are read). The provider must reflect
-     * every record this transport has emitted ({@link SnapshotProvider}); a provider that lags the
-     * producer counters (e.g. a consumer-built cache that hasn't caught up) would have a sub-watermark
-     * delta silently dropped on resume — so production adapters update the cache on the publish path, not
-     * by re-consuming. INTERIM: routing over the {@code swp.snap.req.<adapterGroup>} /
-     * {@code swp.snap.resp.<uiServerId>} topics — so a UI-server can snapshot a table owned by a different
-     * adapter process — lands with the adapter app (#15), the same step that moves demand off the
-     * in-memory map onto the compacted topic. Today {@code adapterGroup} is not used for routing.
+     * Registers a provider and starts (once) a per-table FAN-OUT request consumer (issue #44 slice 3): a
+     * unique group, {@code seekToEnd}-positioned before returning, so EVERY member that registered a
+     * provider for the table sees every request for it. A stale/lower-epoch provider drops the request; the
+     * valid holder responds (fenced by {@code leaseEpoch}). Closing the returned handle deregisters + stops
+     * consuming — so a superseded holder (its {@code SnapshotServer} closed on step-down) stops serving.
+     */
+    @Override
+    public SnapshotServer snapshotServer(final String tableId, final long leaseEpoch,
+            final SnapshotProvider provider) {
+        providersByTable.put(tableId, provider);
+        epochByTable.put(tableId, leaseEpoch);
+        snapshotRequestConsumers.computeIfAbsent(tableId, t -> {
+            ensureEventTopic(snapReqTopic(t)); // exist before the consumer assigns + seeks to its end
+            final SnapshotRequestConsumer consumer = new SnapshotRequestConsumer(t);
+            consumer.start();
+            return consumer;
+        });
+        return () -> {
+            if (providersByTable.remove(tableId, provider)) {
+                epochByTable.remove(tableId);
+                final SnapshotRequestConsumer consumer = snapshotRequestConsumers.remove(tableId);
+                if (consumer != null) {
+                    consumer.close();
+                }
+            }
+        };
+    }
+
+    /**
+     * Requests a snapshot from the owning adapter over Kafka (issue #44 slice 3): ensures the reply consumer
+     * + the per-table request topic, registers a correlation-keyed pending future (with a fail-closed
+     * timeout), and publishes the request (headers) to {@code swp.snap.req.<tableId>}. The owner streams
+     * chunks back on {@code swp.snap.resp.<uiServerId>}; the reply consumer assembles them (fencing a stale
+     * responder by {@code fromEpoch}). No owner ⇒ no reply ⇒ the timeout completes exceptionally.
+     * {@code adapterGroup} is not used for routing — table ids are globally unique and only owners consume.
      */
     @Override
     public CompletionStage<SnapshotResponse> requestSnapshot(
             final String adapterGroup, final String tableId, final SnapshotRequest request) {
-        final SnapshotProvider provider = providersByTable.get(tableId);
-        if (provider == null) {
-            return CompletableFuture.failedFuture(
-                    new IllegalStateException("no snapshot provider for table " + tableId));
-        }
-        final Map<Integer, Long> watermark = watermarkOf(tableId);
-        return CompletableFuture.completedFuture(
-                new SnapshotResponse(provider.rows(request), watermark, false));
+        ensureResponseConsumer();
+        ensureEventTopic(snapReqTopic(tableId));
+        final String corr = UUID.randomUUID().toString();
+        final PendingSnapshot pending = new PendingSnapshot(tableId, request.fromEpoch());
+        pendingSnapshots.put(corr, pending);
+        pending.timeout = snapshotScheduler().schedule(() -> {
+            final PendingSnapshot p = pendingSnapshots.remove(corr);
+            if (p != null) {
+                p.future.completeExceptionally(new TimeoutException(
+                        "no snapshot provider served table " + tableId + " within " + snapshotTimeout));
+            }
+        }, snapshotTimeout.toMillis(), TimeUnit.MILLISECONDS);
+        final Headers headers = new RecordHeaders()
+                .add(new RecordHeader(HEADER_SNAP_CORR, corr.getBytes(StandardCharsets.UTF_8)))
+                .add(new RecordHeader(HEADER_SNAP_TABLE, tableId.getBytes(StandardCharsets.UTF_8)))
+                .add(new RecordHeader(HEADER_SNAP_UI, replyServerId.getBytes(StandardCharsets.UTF_8)))
+                .add(new RecordHeader(HEADER_SNAP_FROM_EPOCH, longToBytes(request.fromEpoch())));
+        send(snapReqTopic(tableId), 0, corr, new byte[0], headers);
+        return pending.future;
     }
 
+    private String snapReqTopic(final String tableId) {
+        return namespace.isEmpty() ? "swp.snap.req." + tableId : namespace + ".swp.snap.req." + tableId;
+    }
+
+    private String snapRespTopic(final String serverId) {
+        return namespace.isEmpty() ? "swp.snap.resp." + serverId : namespace + ".swp.snap.resp." + serverId;
+    }
+
+    private void ensureResponseConsumer() {
+        synchronized (snapshotLock) {
+            if (snapshotResponseConsumer == null) {
+                ensureEventTopic(snapRespTopic(replyServerId));
+                final SnapshotResponseConsumer consumer = new SnapshotResponseConsumer();
+                consumer.start();
+                snapshotResponseConsumer = consumer;
+            }
+        }
+    }
+
+    /** Create a single-partition, delete-retention event topic (idempotent) — reused for req/resp topics. */
+    private void ensureEventTopic(final String topic) {
+        ensuredTopics.computeIfAbsent("event:" + topic, ignored -> {
+            createEventTopic(topic);
+            return Boolean.TRUE;
+        });
+    }
+
+    private ScheduledExecutorService snapshotScheduler() {
+        ensureSnapshotExecutors();
+        return snapshotScheduler;
+    }
+
+    private ExecutorService snapshotServeExecutor() {
+        ensureSnapshotExecutors();
+        return snapshotServeExecutor;
+    }
+
+    private void ensureSnapshotExecutors() {
+        synchronized (snapshotExecLock) {
+            if (snapshotScheduler == null) {
+                snapshotScheduler = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "kafka-snap-timeout"));
+                // BOUNDED serve concurrency AND queue (issue #44 slice 3): a full-table snapshot is expensive
+                // (it materializes the row set), so a gap storm or a noisy requester must not spawn unbounded
+                // concurrent serves, OS threads, OR queued tasks (many for requesters that already timed out).
+                // Overflow is DISCARDED (logged) — the requester times out and retries: natural backpressure.
+                snapshotServeExecutor = new ThreadPoolExecutor(SNAPSHOT_SERVE_THREADS, SNAPSHOT_SERVE_THREADS,
+                        0L, TimeUnit.MILLISECONDS, new LinkedBlockingQueue<>(SNAPSHOT_SERVE_QUEUE),
+                        r -> daemon(r, "kafka-snap-serve"),
+                        (r, executor) -> LOG.log(System.Logger.Level.WARNING,
+                                () -> "snapshot serve rejected (overloaded); the requester will time out + retry"));
+            }
+        }
+    }
+
+    private static Thread daemon(final Runnable runnable, final String name) {
+        final Thread thread = new Thread(runnable, name);
+        thread.setDaemon(true);
+        return thread;
+    }
+
+    /** Serve a snapshot (off the request-consumer thread): stream the provider's rows in size-capped chunks. */
+    private void serveSnapshot(final String corr, final String tableId, final String requesterId,
+            final long epoch, final SnapshotProvider provider) {
+        // Re-fence: a serve queued just before this holder lost the lease (its provider deregistered on
+        // step-down) must NOT answer — go silent so the requester routes to the new owner (issue #44).
+        if (!stillServing(tableId, provider, epoch)) {
+            return;
+        }
+        final String respTopic = snapRespTopic(requesterId);
+        final String serveId = UUID.randomUUID().toString();
+        ensureEventTopic(respTopic);
+        long chunkSeq = 0;
+        try {
+            final Map<Integer, Long> watermark = watermarkOf(tableId); // captured BEFORE reading rows
+            final List<TableRecord> rows = provider.rows(new SnapshotRequest(epoch));
+            // Re-fence AFTER the (possibly slow, blocking) provider read: the lease can be lost while
+            // provider.rows() runs, so every send below — data, empty terminal, over-cap, error — must be
+            // gated, not just the data chunks. A superseded holder answers NOTHING (issue #44 slice 3).
+            if (!stillServing(tableId, provider, epoch)) {
+                return;
+            }
+            if (rows.size() > SNAPSHOT_MAX_ROWS) {
+                sendChunk(respTopic, corr, serveId, chunkSeq, List.of(), true, Map.of(), epoch, true,
+                        "snapshot exceeds " + SNAPSHOT_MAX_ROWS + " rows");
+                return;
+            }
+            final int n = rows.size();
+            for (int i = 0; i < n; i += SNAPSHOT_CHUNK_ROWS) {
+                if (!stillServing(tableId, provider, epoch)) {
+                    return; // superseded mid-stream — stop; the requester sees no terminal and re-routes
+                }
+                final int end = Math.min(i + SNAPSHOT_CHUNK_ROWS, n);
+                final boolean last = end == n;
+                sendChunk(respTopic, corr, serveId, chunkSeq++, rows.subList(i, end), last,
+                        last ? watermark : Map.of(), epoch, false, "");
+            }
+            if (n == 0) { // an empty snapshot still needs a terminal chunk carrying the watermark
+                sendChunk(respTopic, corr, serveId, chunkSeq, List.of(), true, watermark, epoch, false, "");
+            }
+        } catch (final RuntimeException e) {
+            LOG.log(System.Logger.Level.WARNING, () -> "snapshot serve failed for " + tableId, e);
+            if (stillServing(tableId, provider, epoch)) { // don't let a superseded holder even signal an error
+                sendChunk(respTopic, corr, serveId, chunkSeq, List.of(), true, Map.of(), epoch, true,
+                        e.toString());
+            }
+        }
+    }
+
+    /**
+     * Whether this transport still holds the exact registration + epoch it accepted the request under. A
+     * step-down deregisters the provider (and drops its epoch), so a serve queued on the executor just before
+     * the lease was lost fails this check and stays silent — the superseded-holder fence extends to in-flight
+     * serves, not just newly-arriving requests (issue #44 slice 3).
+     */
+    private boolean stillServing(final String tableId, final SnapshotProvider provider, final long epoch) {
+        return providersByTable.get(tableId) == provider && epochByTable.getOrDefault(tableId, -1L) == epoch;
+    }
+
+    private void sendChunk(final String respTopic, final String corr, final String serveId, final long chunkSeq,
+            final List<TableRecord> rows, final boolean last, final Map<Integer, Long> highWater,
+            final long epoch, final boolean error, final String errorMessage) {
+        send(respTopic, 0, corr,
+                BusSnapshotCodec.encode(corr, serveId, chunkSeq, rows, last, highWater, epoch, error, errorMessage),
+                new RecordHeaders());
+    }
+
+    /**
+     * Captures the per-partition high-water seq under the same per-partition lock publish holds (like the
+     * in-proc oracle), so the counter is never read between an increment and its matching enqueue — a
+     * provider fed on the publish path reflects every record up to the watermark.
+     */
     private Map<Integer, Long> watermarkOf(final String tableId) {
         final AtomicLong[] seqs = seqArray(tableId);
         final Map<Integer, Long> watermark = new HashMap<>(PARTITIONS);
         for (int p = 0; p < PARTITIONS; p++) {
-            watermark.put(p, seqs[p].get());
+            synchronized (seqs[p]) {
+                watermark.put(p, seqs[p].get());
+            }
         }
         return watermark;
     }
@@ -702,6 +926,33 @@ public final class KafkaTransport implements Transport {
             consumer.close();
         }
         notificationConsumers.clear();
+        for (final SnapshotRequestConsumer consumer : snapshotRequestConsumers.values()) {
+            consumer.close();
+        }
+        snapshotRequestConsumers.clear();
+        synchronized (snapshotLock) {
+            if (snapshotResponseConsumer != null) {
+                snapshotResponseConsumer.close();
+                snapshotResponseConsumer = null;
+            }
+        }
+        for (final PendingSnapshot pending : pendingSnapshots.values()) {
+            if (pending.timeout != null) {
+                pending.timeout.cancel(false);
+            }
+            pending.future.completeExceptionally(new IllegalStateException("transport closed"));
+        }
+        pendingSnapshots.clear();
+        synchronized (snapshotExecLock) {
+            if (snapshotScheduler != null) {
+                snapshotScheduler.shutdownNow();
+                snapshotScheduler = null;
+            }
+            if (snapshotServeExecutor != null) {
+                snapshotServeExecutor.shutdownNow();
+                snapshotServeExecutor = null;
+            }
+        }
         synchronized (producerLock) {
             if (producer != null) {
                 producer.close();
@@ -956,6 +1207,264 @@ public final class KafkaTransport implements Transport {
             } catch (final InterruptedException e) {
                 Thread.currentThread().interrupt();
             }
+        }
+    }
+
+    private static String headerString(final Headers headers, final String name) {
+        final Header header = headers.lastHeader(name);
+        return header == null ? null : new String(header.value(), StandardCharsets.UTF_8);
+    }
+
+    /**
+     * A per-table FAN-OUT consumer of {@code swp.snap.req.<tableId>} on the adapter side (issue #44 slice 3).
+     * A UNIQUE group (manual assign, seek-to-end) so EVERY member that registered a provider for the table
+     * sees every request; a stale/lower-epoch provider drops it and the valid holder responds. The serve
+     * runs off this thread (a slow serialize must not stall request intake). At-most-once (no commit): a
+     * request that predates this consumer's start position is missed and the requester times out + retries.
+     */
+    private final class SnapshotRequestConsumer {
+
+        private final String tableId;
+        private final KafkaConsumer<byte[], byte[]> consumer;
+        private final Thread thread;
+        private volatile boolean running = true;
+
+        SnapshotRequestConsumer(final String table) {
+            this.tableId = table;
+            final Properties props = new Properties();
+            props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+            props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+            props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+            props.put(ConsumerConfig.GROUP_ID_CONFIG,
+                    "snap-req-" + snapReqTopic(table) + "-" + System.identityHashCode(this));
+            props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+            props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
+            this.consumer = new KafkaConsumer<>(props);
+            this.thread = new Thread(this::run, "kafka-snap-req-" + table);
+            this.thread.setDaemon(true);
+        }
+
+        void start() {
+            final TopicPartition partition = new TopicPartition(snapReqTopic(tableId), 0);
+            consumer.assign(List.of(partition));
+            consumer.seekToEnd(List.of(partition));
+            consumer.position(partition); // resolve the end now — no request published after start slips ahead
+            thread.start();
+        }
+
+        private void run() {
+            try {
+                while (running) {
+                    final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
+                    for (final ConsumerRecord<byte[], byte[]> record : records) {
+                        try {
+                            handleRequest(record.headers());
+                        } catch (final RuntimeException e) {
+                            // Isolate a poisoned request: one bad record must not kill the consumer (which
+                            // would silently stop this holder from serving every future snapshot).
+                            LOG.log(System.Logger.Level.WARNING,
+                                    () -> "dropping a bad snapshot request for " + tableId, e);
+                        }
+                    }
+                }
+            } catch (final WakeupException expected) {
+                // close() called — release below.
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR, () -> "snapshot request consumer failed for " + tableId, e);
+            } finally {
+                consumer.close();
+            }
+        }
+
+        private void handleRequest(final Headers headers) {
+            final String corr = headerString(headers, HEADER_SNAP_CORR);
+            final String requesterId = headerString(headers, HEADER_SNAP_UI);
+            final long fromEpoch = readLong(headers, HEADER_SNAP_FROM_EPOCH);
+            if (corr == null || requesterId == null || !tableId.equals(headerString(headers, HEADER_SNAP_TABLE))) {
+                return; // malformed / not this table
+            }
+            final long epoch = epochByTable.getOrDefault(tableId, 0L);
+            final SnapshotProvider provider = providersByTable.get(tableId);
+            if (provider == null || epoch < fromEpoch) {
+                return; // deregistered concurrently, or a stale/lower-epoch holder — a valid holder responds
+            }
+            snapshotServeExecutor().execute(() -> serveSnapshot(corr, tableId, requesterId, epoch, provider));
+        }
+
+        private long readLong(final Headers headers, final String name) {
+            final Header header = headers.lastHeader(name);
+            return header == null ? 0L : bytesToLong(header.value());
+        }
+
+        void close() {
+            if (!running) {
+                return;
+            }
+            running = false;
+            consumer.wakeup();
+            try {
+                thread.join(5_000);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * The per-UI-server consumer of {@code swp.snap.resp.<uiServerId>} (issue #44 slice 3): assembles reply
+     * chunks into the {@link PendingSnapshot} keyed by correlation id, fencing a stale responder by epoch and
+     * deduping an at-least-once redelivery by {@code serve_id}.
+     */
+    private final class SnapshotResponseConsumer {
+
+        private final KafkaConsumer<byte[], byte[]> consumer;
+        private final Thread thread;
+        private volatile boolean running = true;
+
+        SnapshotResponseConsumer() {
+            final Properties props = new Properties();
+            props.put(ConsumerConfig.BOOTSTRAP_SERVERS_CONFIG, bootstrapServers);
+            props.put(ConsumerConfig.KEY_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+            props.put(ConsumerConfig.VALUE_DESERIALIZER_CLASS_CONFIG, ByteArrayDeserializer.class.getName());
+            props.put(ConsumerConfig.GROUP_ID_CONFIG,
+                    "snap-resp-" + snapRespTopic(replyServerId) + "-" + System.identityHashCode(this));
+            props.put(ConsumerConfig.ENABLE_AUTO_COMMIT_CONFIG, false);
+            props.put(ConsumerConfig.AUTO_OFFSET_RESET_CONFIG, "latest");
+            this.consumer = new KafkaConsumer<>(props);
+            this.thread = new Thread(this::run, "kafka-snap-resp-" + replyServerId);
+            this.thread.setDaemon(true);
+        }
+
+        void start() {
+            final TopicPartition partition = new TopicPartition(snapRespTopic(replyServerId), 0);
+            consumer.assign(List.of(partition));
+            consumer.seekToEnd(List.of(partition));
+            consumer.position(partition);
+            thread.start();
+        }
+
+        private void run() {
+            try {
+                while (running) {
+                    final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
+                    for (final ConsumerRecord<byte[], byte[]> record : records) {
+                        try {
+                            handleChunk(record.value());
+                        } catch (final RuntimeException e) {
+                            // Isolate a poisoned chunk: one bad record must not kill the consumer (which stays
+                            // non-null, so no future requestSnapshot would ever restart it — routing dies).
+                            LOG.log(System.Logger.Level.WARNING, () -> "dropping a bad snapshot chunk", e);
+                        }
+                    }
+                }
+            } catch (final WakeupException expected) {
+                // close() called — release below.
+            } catch (final RuntimeException e) {
+                LOG.log(System.Logger.Level.ERROR, () -> "snapshot response consumer failed", e);
+            } finally {
+                consumer.close();
+            }
+        }
+
+        private void handleChunk(final byte[] value) {
+            final BusSnapshotChunk chunk;
+            try {
+                chunk = BusSnapshotCodec.decode(value);
+            } catch (final IllegalArgumentException malformed) {
+                LOG.log(System.Logger.Level.WARNING, () -> "dropping malformed snapshot chunk", malformed);
+                return;
+            }
+            final PendingSnapshot pending = pendingSnapshots.get(chunk.getCorrelationId());
+            if (pending == null) {
+                return; // unknown / already-completed / timed-out correlation
+            }
+            if (pending.accept(chunk)) { // terminal
+                pendingSnapshots.remove(chunk.getCorrelationId(), pending);
+                if (pending.timeout != null) {
+                    pending.timeout.cancel(false);
+                }
+            }
+        }
+
+        void close() {
+            if (!running) {
+                return;
+            }
+            running = false;
+            consumer.wakeup();
+            try {
+                thread.join(5_000);
+            } catch (final InterruptedException e) {
+                Thread.currentThread().interrupt();
+            }
+        }
+    }
+
+    /**
+     * An in-flight snapshot request: accumulates reply chunks (epoch-aware, single response-consumer thread).
+     * Package-visible so {@code PendingSnapshotTest} can drive {@link #accept} deterministically (the chunk
+     * gap / epoch-relock / serve dedup paths are impractical to induce over a real broker).
+     */
+    static final class PendingSnapshot {
+
+        final CompletableFuture<SnapshotResponse> future = new CompletableFuture<>();
+        private final String tableId;
+        private final long fromEpoch;
+        private final List<TableRecord> rows = new ArrayList<>();
+        private String lockedServeId;
+        private long lockedEpoch = -1L;
+        private long expectedSeq;
+        private volatile ScheduledFuture<?> timeout;
+
+        PendingSnapshot(final String table, final long from) {
+            this.tableId = table;
+            this.fromEpoch = from;
+        }
+
+        /** Fold a chunk; returns {@code true} iff this completed the future (terminal). Single-threaded. */
+        boolean accept(final BusSnapshotChunk chunk) {
+            if (chunk.getLeaseEpoch() < fromEpoch) {
+                return false; // a stale/lower-epoch responder slipped through — drop
+            }
+            if (lockedServeId == null || chunk.getLeaseEpoch() > lockedEpoch) {
+                lockedServeId = chunk.getServeId(); // lock the first serve, or a HIGHER-epoch serve wins (reset)
+                lockedEpoch = chunk.getLeaseEpoch();
+                rows.clear();
+                expectedSeq = 0L;
+            } else if (!chunk.getServeId().equals(lockedServeId)) {
+                return false; // a different serve at the same/lower epoch — drop
+            }
+            if (chunk.getChunkSeq() < expectedSeq) {
+                return false; // a duplicate redelivery of an already-folded chunk (at-least-once) — ignore
+            }
+            if (chunk.getChunkSeq() > expectedSeq) {
+                // A chunk was dropped (send failed / broker loss): fail CLOSED rather than silently complete a
+                // partial snapshot whose watermark would suppress replay of the missing rows (issue #44).
+                future.completeExceptionally(new IllegalStateException("snapshot chunk gap for " + tableId
+                        + ": expected seq " + expectedSeq + ", got " + chunk.getChunkSeq()));
+                return true;
+            }
+            expectedSeq++;
+            if (chunk.getError()) {
+                future.completeExceptionally(new IllegalStateException(
+                        "snapshot serve failed for " + tableId + ": " + chunk.getErrorMessage()));
+                return true;
+            }
+            try {
+                rows.addAll(BusSnapshotCodec.rows(tableId, chunk));
+            } catch (final RuntimeException malformed) {
+                // A malformed row set (conversion failed / a non-Upsert row) — fail CLOSED rather than leave
+                // the pending open for a later terminal to complete it with rows missing (issue #44).
+                future.completeExceptionally(new IllegalStateException(
+                        "malformed snapshot chunk for " + tableId, malformed));
+                return true;
+            }
+            if (chunk.getLast()) {
+                future.complete(new SnapshotResponse(List.copyOf(rows), chunk.getHighWaterMap(), false,
+                        lockedEpoch));
+                return true;
+            }
+            return false;
         }
     }
 

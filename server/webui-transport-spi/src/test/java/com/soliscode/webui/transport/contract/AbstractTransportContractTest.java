@@ -361,9 +361,19 @@ public abstract class AbstractTransportContractTest {
         try (Transport t = newTransport()) {
             final ExecutionException ex = assertThrows(ExecutionException.class,
                     () -> t.requestSnapshot(GROUP, TABLE, new SnapshotRequest())
-                            .toCompletableFuture().get(5, TimeUnit.SECONDS));
-            assertInstanceOf(IllegalStateException.class, ex.getCause());
+                            .toCompletableFuture().get(10, TimeUnit.SECONDS));
+            assertInstanceOf(noProviderCause(), ex.getCause());
         }
+    }
+
+    /**
+     * The exception a no-provider {@code requestSnapshot} completes with. A local transport (in-proc) knows
+     * synchronously that no provider is registered and fails fast with {@link IllegalStateException}; a wire
+     * transport (Kafka) cannot distinguish "no provider" from "a provider that never answers", so it fails
+     * closed with a {@link java.util.concurrent.TimeoutException}. Subclasses override to match.
+     */
+    protected Class<? extends Throwable> noProviderCause() {
+        return IllegalStateException.class;
     }
 
     private static void awaitQuietly(final CountDownLatch latch) {

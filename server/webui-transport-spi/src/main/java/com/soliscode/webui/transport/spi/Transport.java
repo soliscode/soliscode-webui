@@ -56,6 +56,18 @@ public interface Transport extends AutoCloseable {
     SnapshotServer snapshotServer(String tableId, SnapshotProvider provider);
 
     /**
+     * Adapter side: register a provider with the serving tenure's {@code leaseEpoch} (issue #44 slice 3) —
+     * a cross-process requester serves only from a provider whose epoch is at least its expected epoch, so a
+     * superseded singleton holder's snapshot is fenced out. {@code leaseEpoch == 0} means unfenced (a
+     * non-singleton source). The default drops the epoch (delegates to {@link #snapshotServer(String,
+     * SnapshotProvider)}); a multi-holder transport (Kafka) overrides it to route + fence by epoch.
+     */
+    default SnapshotServer snapshotServer(final String tableId, final long leaseEpoch,
+            final SnapshotProvider provider) {
+        return snapshotServer(tableId, provider);
+    }
+
+    /**
      * UI-server side: request a point-in-time snapshot of a table, routed to the owning
      * {@code adapterGroup} (the caller resolves the group from metadata). Completes exceptionally if no
      * provider is registered for the table in that group.

@@ -100,7 +100,11 @@ final class SourceTableFeed implements AutoCloseable {
         // snapshot. The old subscription is left running until the snapshot completes and is then closed off
         // the delivery thread (avoiding Kafka's self-join).
         epoch.incrementAndGet();
-        transport.requestSnapshot(adapterGroup, tableId, new SnapshotRequest())
+        // The minimum lease epoch we will accept a snapshot from (issue #44 slice 3): a reply from a holder
+        // whose tenure is below this is a superseded singleton's — fence it out and resume from the stream,
+        // where its stragglers are already discarded by the record-level fence.
+        final long expectedEpoch = leaseEpoch.get();
+        transport.requestSnapshot(adapterGroup, tableId, new SnapshotRequest(expectedEpoch))
                 .toCompletableFuture()
                 .orTimeout(SNAPSHOT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
                 // On the recovery executor, NOT the delivery thread: some transports complete requestSnapshot
@@ -117,14 +121,22 @@ final class SourceTableFeed implements AutoCloseable {
                             // table keeps healing from live deltas rather than freezing.
                             log.warn("snapshot for {} failed; resuming the stream from start: {}",
                                     tableId, error.toString());
+                        } else if (response.leaseEpoch() < expectedEpoch) {
+                            // A superseded holder answered (its epoch < what we've already seen). Don't apply
+                            // its rows; resume from the stream — the new owner's deltas heal the table.
+                            log.warn("snapshot for {} came from a superseded holder (epoch {} < expected {});"
+                                    + " resuming from stream", tableId, response.leaseEpoch(), expectedEpoch);
                         } else {
+                            // Adopt the serving tenure's epoch BEFORE resubscribe seeds its fence, so the new
+                            // owner's live deltas sit AT the expected epoch (not re-read as another takeover).
+                            leaseEpoch.getAndUpdate(cur -> Math.max(cur, response.leaseEpoch()));
                             target.apply(new RecordDelta.Clear());
                             for (final TableRecord row : response.rows()) {
                                 target.apply(new RecordDelta.Upsert(row.key(), row.fields()));
                             }
                             watermark = response.highWaterSeqByPartition();
-                            log.info("re-snapshotted {} after a gap: {} rows, watermark {}",
-                                    tableId, response.rows().size(), watermark);
+                            log.info("re-snapshotted {} after a gap: {} rows, watermark {}, epoch {}",
+                                    tableId, response.rows().size(), watermark, response.leaseEpoch());
                         }
                     } catch (final RuntimeException e) {
                         // A snapshot-apply failure (e.g. a view sink threw) must not wedge the feed with

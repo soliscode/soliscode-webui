@@ -21,13 +21,22 @@ import com.soliscode.webui.common.record.TableRecord;
  * @param rows                    keyed last-value rows (defensively copied; immutable)
  * @param highWaterSeqByPartition per-partition watermark the rows reflect (defensively copied; immutable)
  * @param truncated               whether the row set was size-capped (always {@code false} today)
+ * @param leaseEpoch              the serving tenure's lease epoch (issue #44 slice 3): the caller rejects a
+ *                                response below its expected epoch (a stale holder). {@code 0} = unfenced.
  */
 public record SnapshotResponse(
-        List<TableRecord> rows, Map<Integer, Long> highWaterSeqByPartition, boolean truncated) {
+        List<TableRecord> rows, Map<Integer, Long> highWaterSeqByPartition, boolean truncated,
+        long leaseEpoch) {
 
     public SnapshotResponse {
         rows = List.copyOf(Objects.requireNonNull(rows, "rows"));
         highWaterSeqByPartition =
                 Map.copyOf(Objects.requireNonNull(highWaterSeqByPartition, "highWaterSeqByPartition"));
+    }
+
+    /** An unfenced response (lease epoch 0) — a non-singleton source / single-adapter deployment. */
+    public SnapshotResponse(final List<TableRecord> snapshotRows,
+            final Map<Integer, Long> watermark, final boolean sizeCapped) {
+        this(snapshotRows, watermark, sizeCapped, 0L);
     }
 }
