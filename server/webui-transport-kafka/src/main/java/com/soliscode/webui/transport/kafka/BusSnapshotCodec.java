@@ -23,12 +23,13 @@ final class BusSnapshotCodec {
     private BusSnapshotCodec() {
     }
 
-    static byte[] encode(final String correlationId, final String serveId, final List<TableRecord> rows,
-            final boolean last, final Map<Integer, Long> highWater, final long leaseEpoch,
-            final boolean error, final String errorMessage) {
+    static byte[] encode(final String correlationId, final String serveId, final long chunkSeq,
+            final List<TableRecord> rows, final boolean last, final Map<Integer, Long> highWater,
+            final long leaseEpoch, final boolean error, final String errorMessage) {
         final BusSnapshotChunk.Builder chunk = BusSnapshotChunk.newBuilder()
                 .setCorrelationId(correlationId)
                 .setServeId(serveId)
+                .setChunkSeq(chunkSeq)
                 .setLast(last)
                 .setLeaseEpoch(leaseEpoch)
                 .setError(error)

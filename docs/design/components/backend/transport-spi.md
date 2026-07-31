@@ -21,9 +21,9 @@ public interface Transport extends AutoCloseable {
   RecordSubscription subscribeRecords(String tableId, RecordHandler h);  // UI-server side
   SnapshotServer snapshotServer(String tableId, SnapshotProvider p);     // adapter side
   CompletionStage<SnapshotResponse> requestSnapshot(String adapterGroup, String tableId,
-                                                    SnapshotRequest req); // routed to the owning
-                                                    // group (Kafka: swp.snap.req.<adapterGroup>);
-                                                    // the caller resolves the group from metadata
+                                                    SnapshotRequest req); // routed by table
+                                                    // (Kafka: swp.snap.req.<tableId>, fan-out);
+                                                    // the owning holder is fenced by lease epoch
   CommandClient commandClient();                                    // see command-router.md
   CommandServer commandServer(String adapterGroup, CommandHandler h);
   DemandPublisher demandPublisher(String uiServerId);               // UI server declares demand
@@ -67,11 +67,11 @@ record SnapshotResponse(TableSchema schema, Stream<TableRecord> rows,
 | Record stream | Topic `swp.records.<tableId>`, partitioned by record key (murmur2 on `RecordKey`); message value = Protobuf `TableRecord` (bus encoding versioned with `webui-protocol`) |
 | Headers | `traceparent`/`tracestate` (doc 10 — trace context across the bus), `schemaVersion`, `leaseEpoch` (fencing, plugin-host.md), `srcTsMicros` |
 | Table status | `swp.status.<adapterGroup>` low-volume topic, compacted per (tableId) |
-| Snapshot | Request topic `swp.snap.req.<adapterGroup>`; response streamed on `swp.snap.resp.<uiServerId>` in size-capped chunks correlated by request id (request/reply, not compacted topics — snapshots are point-in-time, and a compacted topic cannot carry the watermark atomically) |
+| Snapshot | Request **fanned out** on `swp.snap.req.<tableId>` (every member that registered a provider sees it; the holder whose lease epoch ≥ the request's `fromEpoch` responds, a superseded holder stays silent); response streamed on `swp.snap.resp.<uiServerId>` in size-capped chunks correlated by request id, each stamped with a `serveId` (dedupe at-least-once redelivery; a higher-epoch serve supersedes) and a 0-based `chunkSeq` (the requester detects a dropped chunk and fails closed rather than complete a partial snapshot). Request/reply, not compacted topics — snapshots are point-in-time, and a compacted topic cannot carry the watermark atomically |
 | Command | `swp.cmd.<adapterGroup>` keyed by `routeId`; replies on `swp.cmd.reply.<uiServerId>` |
 | Demand | Compacted topic `swp.demand`, key `(uiServerId, tableId)`, tombstone on release; adapter side materializes the union; UI-server liveness TTL (stale demand expires so a dead UI server's demand is dropped) |
 | Lease | Single-partition, **delete-retention** (`message.timestamp.type=LogAppendTime`, retention ≫ TTL) `swp.lock` log, key = `sourceId`, value = `(memberId, kind∈{ACQUIRE,RENEW,RELEASE}, acqOffset)`; single-active election for singleton sources (plugin-host.md §adapterGroup). Broker append-time is the logical election clock so replay ≡ live; epoch (fencing token) = acquisition offset + 1, carried in the record `leaseEpoch` header |
-| Consumer groups | Record consumption: **one group per UI-server instance** (`ui-<instanceId>`) — every instance independently consumes the tables it demands (fan-out by design, doc 04 scaling). Command/snapshot servers: one shared group per `adapterGroup` (work-sharing). |
+| Consumer groups | Record consumption: **one group per UI-server instance** (`ui-<instanceId>`) — every instance independently consumes the tables it demands (fan-out by design, doc 04 scaling). Snapshot request servers: **fan-out** (a unique group per registered provider, manual assign + seek-to-end) so every holder sees every request and the epoch fence — not the consumer group — picks the one that answers; a work-sharing group would starve the valid holder when a superseded one grabs the request. Command servers: one shared group per `adapterGroup` (work-sharing). |
 | Retention | Record topics: time retention ≥ resume horizon (30 s) with a large safety factor — default 1 h — since UI-server recovery beyond it falls back to snapshot anyway (doc 11: retention sized ≥ resume horizon + snapshot fallback); reply/snapshot topics: short (minutes) |
 
 Producer settings: `acks=all`, idempotent producer, `linger.ms` small (bus hop budget 25 ms,

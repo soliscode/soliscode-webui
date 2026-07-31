@@ -135,6 +135,8 @@ public final class KafkaTransport implements Transport {
     private static final int SNAPSHOT_CHUNK_ROWS = 1_000;
     /** Snapshot row cap: beyond it the serve fails closed (a truncated snapshot would silently drop state). */
     private static final int SNAPSHOT_MAX_ROWS = 5_000_000;
+    /** Max concurrent snapshot serves — bounds the expensive full-table materialization + OS threads. */
+    private static final int SNAPSHOT_SERVE_THREADS = 4;
     private static final String HEADER_SNAP_CORR = "swp.snap.corr";
     private static final String HEADER_SNAP_TABLE = "swp.snap.table";
     private static final String HEADER_SNAP_UI = "swp.snap.ui";
@@ -585,7 +587,12 @@ public final class KafkaTransport implements Transport {
         synchronized (snapshotExecLock) {
             if (snapshotScheduler == null) {
                 snapshotScheduler = Executors.newSingleThreadScheduledExecutor(r -> daemon(r, "kafka-snap-timeout"));
-                snapshotServeExecutor = Executors.newCachedThreadPool(r -> daemon(r, "kafka-snap-serve"));
+                // BOUNDED serve concurrency (issue #44 slice 3): a full-table snapshot is expensive (it
+                // materializes the row set), so a gap storm or a noisy requester must not spawn unbounded
+                // concurrent serves + OS threads. Excess requests queue behind the bound; a requester whose
+                // serve is delayed past its timeout retries — natural backpressure, not thread exhaustion.
+                snapshotServeExecutor = Executors.newFixedThreadPool(SNAPSHOT_SERVE_THREADS,
+                        r -> daemon(r, "kafka-snap-serve"));
             }
         }
     }
@@ -599,38 +606,57 @@ public final class KafkaTransport implements Transport {
     /** Serve a snapshot (off the request-consumer thread): stream the provider's rows in size-capped chunks. */
     private void serveSnapshot(final String corr, final String tableId, final String requesterId,
             final long epoch, final SnapshotProvider provider) {
+        // Re-fence: a serve queued just before this holder lost the lease (its provider deregistered on
+        // step-down) must NOT answer — go silent so the requester routes to the new owner (issue #44).
+        if (!stillServing(tableId, provider, epoch)) {
+            return;
+        }
         final String respTopic = snapRespTopic(requesterId);
         final String serveId = UUID.randomUUID().toString();
         ensureEventTopic(respTopic);
+        long chunkSeq = 0;
         try {
             final Map<Integer, Long> watermark = watermarkOf(tableId); // captured BEFORE reading rows
             final List<TableRecord> rows = provider.rows(new SnapshotRequest(epoch));
             if (rows.size() > SNAPSHOT_MAX_ROWS) {
-                sendChunk(respTopic, corr, serveId, List.of(), true, Map.of(), epoch, true,
+                sendChunk(respTopic, corr, serveId, chunkSeq, List.of(), true, Map.of(), epoch, true,
                         "snapshot exceeds " + SNAPSHOT_MAX_ROWS + " rows");
                 return;
             }
             final int n = rows.size();
             for (int i = 0; i < n; i += SNAPSHOT_CHUNK_ROWS) {
+                if (!stillServing(tableId, provider, epoch)) {
+                    return; // superseded mid-stream — stop; the requester sees no terminal and re-routes
+                }
                 final int end = Math.min(i + SNAPSHOT_CHUNK_ROWS, n);
                 final boolean last = end == n;
-                sendChunk(respTopic, corr, serveId, rows.subList(i, end), last,
+                sendChunk(respTopic, corr, serveId, chunkSeq++, rows.subList(i, end), last,
                         last ? watermark : Map.of(), epoch, false, "");
             }
             if (n == 0) { // an empty snapshot still needs a terminal chunk carrying the watermark
-                sendChunk(respTopic, corr, serveId, List.of(), true, watermark, epoch, false, "");
+                sendChunk(respTopic, corr, serveId, chunkSeq, List.of(), true, watermark, epoch, false, "");
             }
         } catch (final RuntimeException e) {
             LOG.log(System.Logger.Level.WARNING, () -> "snapshot serve failed for " + tableId, e);
-            sendChunk(respTopic, corr, serveId, List.of(), true, Map.of(), epoch, true, e.toString());
+            sendChunk(respTopic, corr, serveId, chunkSeq, List.of(), true, Map.of(), epoch, true, e.toString());
         }
     }
 
-    private void sendChunk(final String respTopic, final String corr, final String serveId,
+    /**
+     * Whether this transport still holds the exact registration + epoch it accepted the request under. A
+     * step-down deregisters the provider (and drops its epoch), so a serve queued on the executor just before
+     * the lease was lost fails this check and stays silent — the superseded-holder fence extends to in-flight
+     * serves, not just newly-arriving requests (issue #44 slice 3).
+     */
+    private boolean stillServing(final String tableId, final SnapshotProvider provider, final long epoch) {
+        return providersByTable.get(tableId) == provider && epochByTable.getOrDefault(tableId, -1L) == epoch;
+    }
+
+    private void sendChunk(final String respTopic, final String corr, final String serveId, final long chunkSeq,
             final List<TableRecord> rows, final boolean last, final Map<Integer, Long> highWater,
             final long epoch, final boolean error, final String errorMessage) {
         send(respTopic, 0, corr,
-                BusSnapshotCodec.encode(corr, serveId, rows, last, highWater, epoch, error, errorMessage),
+                BusSnapshotCodec.encode(corr, serveId, chunkSeq, rows, last, highWater, epoch, error, errorMessage),
                 new RecordHeaders());
     }
 
@@ -1215,7 +1241,14 @@ public final class KafkaTransport implements Transport {
                 while (running) {
                     final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
                     for (final ConsumerRecord<byte[], byte[]> record : records) {
-                        handleRequest(record.headers());
+                        try {
+                            handleRequest(record.headers());
+                        } catch (final RuntimeException e) {
+                            // Isolate a poisoned request: one bad record must not kill the consumer (which
+                            // would silently stop this holder from serving every future snapshot).
+                            LOG.log(System.Logger.Level.WARNING,
+                                    () -> "dropping a bad snapshot request for " + tableId, e);
+                        }
                     }
                 }
             } catch (final WakeupException expected) {
@@ -1299,7 +1332,13 @@ public final class KafkaTransport implements Transport {
                 while (running) {
                     final ConsumerRecords<byte[], byte[]> records = consumer.poll(POLL_TIMEOUT);
                     for (final ConsumerRecord<byte[], byte[]> record : records) {
-                        handleChunk(record.value());
+                        try {
+                            handleChunk(record.value());
+                        } catch (final RuntimeException e) {
+                            // Isolate a poisoned chunk: one bad record must not kill the consumer (which stays
+                            // non-null, so no future requestSnapshot would ever restart it — routing dies).
+                            LOG.log(System.Logger.Level.WARNING, () -> "dropping a bad snapshot chunk", e);
+                        }
                     }
                 }
             } catch (final WakeupException expected) {
@@ -1345,15 +1384,20 @@ public final class KafkaTransport implements Transport {
         }
     }
 
-    /** An in-flight snapshot request: accumulates reply chunks (epoch-aware, single response-consumer thread). */
-    private static final class PendingSnapshot {
+    /**
+     * An in-flight snapshot request: accumulates reply chunks (epoch-aware, single response-consumer thread).
+     * Package-visible so {@code PendingSnapshotTest} can drive {@link #accept} deterministically (the chunk
+     * gap / epoch-relock / serve dedup paths are impractical to induce over a real broker).
+     */
+    static final class PendingSnapshot {
 
+        final CompletableFuture<SnapshotResponse> future = new CompletableFuture<>();
         private final String tableId;
         private final long fromEpoch;
-        private final CompletableFuture<SnapshotResponse> future = new CompletableFuture<>();
         private final List<TableRecord> rows = new ArrayList<>();
         private String lockedServeId;
         private long lockedEpoch = -1L;
+        private long expectedSeq;
         private volatile ScheduledFuture<?> timeout;
 
         PendingSnapshot(final String table, final long from) {
@@ -1370,9 +1414,18 @@ public final class KafkaTransport implements Transport {
                 lockedServeId = chunk.getServeId(); // lock the first serve, or a HIGHER-epoch serve wins (reset)
                 lockedEpoch = chunk.getLeaseEpoch();
                 rows.clear();
+                expectedSeq = 0L;
             } else if (!chunk.getServeId().equals(lockedServeId)) {
                 return false; // a different serve at the same/lower epoch — drop
             }
+            if (chunk.getChunkSeq() != expectedSeq) {
+                // A chunk was dropped (send failed / broker loss): fail CLOSED rather than silently complete a
+                // partial snapshot whose watermark would suppress replay of the missing rows (issue #44).
+                future.completeExceptionally(new IllegalStateException("snapshot chunk gap for " + tableId
+                        + ": expected seq " + expectedSeq + ", got " + chunk.getChunkSeq()));
+                return true;
+            }
+            expectedSeq++;
             if (chunk.getError()) {
                 future.completeExceptionally(new IllegalStateException(
                         "snapshot serve failed for " + tableId + ": " + chunk.getErrorMessage()));

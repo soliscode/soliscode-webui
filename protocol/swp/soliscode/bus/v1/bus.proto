@@ -54,9 +54,11 @@ message BusNotificationAction {
 // `swp.snap.resp.<uiServerId>` correlated by `correlation_id`. The row set is streamed in size-capped
 // chunks; the terminal chunk sets `last=true` and carries the per-partition `high_water` the rows reflect.
 // `serve_id` is unique per serving so the requester can dedupe an at-least-once redelivery and, on a
-// failover, prefer the higher-`lease_epoch` serve. `lease_epoch` is the served tenure's fencing epoch
-// (0 = unfenced) so a stale holder's snapshot is rejected. `error=true` (terminal, no rows) marks a real
-// serve failure (the provider threw, or the row set exceeded the cap) — the requester fails closed.
+// failover, prefer the higher-`lease_epoch` serve. `chunk_seq` is a 0-based per-serving index so the
+// requester detects a dropped chunk (a gap fails the request closed instead of silently completing a
+// partial snapshot). `lease_epoch` is the served tenure's fencing epoch (0 = unfenced) so a stale holder's
+// snapshot is rejected. `error=true` (terminal, no rows) marks a real serve failure (the provider threw, or
+// the row set exceeded the cap) — the requester fails closed.
 message BusSnapshotChunk {
   string correlation_id = 1;
   string serve_id = 2;
@@ -66,4 +68,5 @@ message BusSnapshotChunk {
   int64 lease_epoch = 6;
   bool error = 7;
   string error_message = 8;
+  int64 chunk_seq = 9;
 }
