@@ -49,9 +49,14 @@ class AdapterKafkaKilloverTest {
 
     private static final String TABLE = "prices";
     private static final String SOURCE = "src.prices";
-    // >= 3s so the host's default 1s demand-poll heartbeat satisfies the transport's heartbeat <= TTL/3
-    // guard, with CI slack (a sub-second TTL would be rejected outright).
-    private static final Duration LEASE_TTL = Duration.ofSeconds(4);
+    // A DELIBERATELY long TTL so a graceful (RELEASE-driven) failover — which happens in a few seconds — is
+    // unambiguously faster than a TTL-expiry failover. The default 1s host heartbeat satisfies the
+    // transport's heartbeat <= TTL/3 guard with huge slack.
+    private static final Duration LEASE_TTL = Duration.ofSeconds(30);
+    // The standby must take over well within this bound after a graceful kill; that is far below the TTL, so
+    // reaching it proves the takeover came from the active's RELEASE record — NOT a slow TTL-expiry crash
+    // recovery. Generous enough to absorb CI/broker jitter on the release → materialize → re-acquire path.
+    private static final Duration MAX_GRACEFUL_FAILOVER = Duration.ofSeconds(15);
     private static final long AWAIT_SECONDS = 60;
 
     private final List<DefaultPluginHost> hosts = new CopyOnWriteArrayList<>();
@@ -102,27 +107,34 @@ class AdapterKafkaKilloverTest {
         final DefaultPluginHost active = aActive ? hostA : hostB;
         final DefaultPluginHost standby = aActive ? hostB : hostA;
         final KafkaTransport activeTransport = aActive ? transportA : transportB;
+        final long killNanos = System.nanoTime();
         active.close();
         activeTransport.close();
 
-        // The standby takes over. A GRACEFUL kill (host closed before its transport) publishes STALE on the
-        // way out, which the long-lived subscriber sees — that is the signal that distinguishes this from a
-        // TTL-expiry crash (a crashed holder publishes nothing and the standby would still go RUNNING within
-        // the TTL, silently passing a weaker test).
+        // The standby takes over. Two independent proofs that this is a GRACEFUL failover, not a TTL-expiry
+        // crash recovery: (1) it happens well within MAX_GRACEFUL_FAILOVER, far below the 30s TTL, so the
+        // standby must have acquired from the active's RELEASE record, not by waiting out the TTL; and
+        // (2) the long-lived subscriber sees STALE, which the active publishes on its way out (a crashed
+        // holder publishes nothing). Either alone would let a regressed kill path pass silently.
         await(() -> stateOf(standby) == SupervisionState.RUNNING, "the standby took over as active");
+        final Duration failover = Duration.ofNanos(System.nanoTime() - killNanos);
+        assertTrue(failover.compareTo(MAX_GRACEFUL_FAILOVER) < 0,
+                "the standby took over in " + failover.toMillis() + "ms — via the RELEASE record, well below the "
+                        + LEASE_TTL.toSeconds() + "s TTL (a graceful failover, not a slow crash recovery)");
         await(() -> longLived.staleSeen.get(),
                 "the killed active published STALE on graceful step-down (not a TTL-expiry crash)");
         // The record fence flags the takeover at a higher epoch (the lease epoch bumped across the real
         // Kafka handoff — slices 1+2).
         await(() -> longLived.takeoverEpoch.get() > 0, "the UI saw a higher-epoch takeover after the failover");
 
-        // A subscriber SEEDED with the takeover epoch sees records from the NEW active — the old holder's
-        // lower-epoch records (replayed from the stream start) are fenced out. Assert the count keeps GROWING
-        // after it attaches, so this proves data is still flowing live, not just a replay of the one retained
-        // higher-epoch record that already triggered the takeover.
+        // Prove the new active is publishing LIVE via a subscriber SEEDED with the takeover epoch and a RESET
+        // watermark — the faithful recovery path (this is exactly what SourceTableFeed does on a takeover: the
+        // new holder's seqs reset below the old subscriber's lastSeq, so a plain long-lived subscriber DROPS
+        // them; only a re-established subscriber sees them). It fences out the old holder's lower-epoch replay,
+        // and its count keeps GROWING — proving records still flow live, not a one-shot.
         final Recorder fresh = new Recorder();
         register(ui.subscribeRecords(TABLE, Map.of(), longLived.takeoverEpoch.get(), fresh));
-        await(() -> fresh.records.get() >= 1, "records from the new active reached the seeded subscriber");
+        await(() -> fresh.records.get() >= 1, "an epoch-seeded subscriber sees the new active's records");
         final int seen = fresh.records.get();
         await(() -> fresh.records.get() > seen, "records keep flowing live from the new active after failover");
 
