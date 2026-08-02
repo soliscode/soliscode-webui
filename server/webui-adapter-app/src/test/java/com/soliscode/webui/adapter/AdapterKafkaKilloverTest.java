@@ -7,6 +7,7 @@ import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.concurrent.locks.LockSupport;
@@ -61,8 +62,11 @@ class AdapterKafkaKilloverTest {
         for (final DefaultPluginHost host : hosts) {
             closeQuietly(host);
         }
-        for (final AutoCloseable closeable : closeables) {
-            closeQuietly(closeable);
+        // Reverse registration order: a child handle (DemandPublisher / subscription) must close BEFORE its
+        // owning transport — DemandPublisher.close() writes a tombstone through the transport, which would
+        // otherwise resurrect a producer on an already-closed transport.
+        for (int i = closeables.size() - 1; i >= 0; i--) {
+            closeQuietly(closeables.get(i));
         }
     }
 
@@ -101,16 +105,26 @@ class AdapterKafkaKilloverTest {
         active.close();
         activeTransport.close();
 
-        // The standby takes over, and the long-lived subscriber sees the record fence flag the takeover at a
-        // higher epoch (proves the lease epoch bumped across the real Kafka handoff — slices 1+2).
+        // The standby takes over. A GRACEFUL kill (host closed before its transport) publishes STALE on the
+        // way out, which the long-lived subscriber sees — that is the signal that distinguishes this from a
+        // TTL-expiry crash (a crashed holder publishes nothing and the standby would still go RUNNING within
+        // the TTL, silently passing a weaker test).
         await(() -> stateOf(standby) == SupervisionState.RUNNING, "the standby took over as active");
+        await(() -> longLived.staleSeen.get(),
+                "the killed active published STALE on graceful step-down (not a TTL-expiry crash)");
+        // The record fence flags the takeover at a higher epoch (the lease epoch bumped across the real
+        // Kafka handoff — slices 1+2).
         await(() -> longLived.takeoverEpoch.get() > 0, "the UI saw a higher-epoch takeover after the failover");
 
-        // A subscriber SEEDED with the takeover epoch sees fresh records from the NEW active — the old
-        // holder's lower-epoch records (replayed from the stream start) are fenced out.
+        // A subscriber SEEDED with the takeover epoch sees records from the NEW active — the old holder's
+        // lower-epoch records (replayed from the stream start) are fenced out. Assert the count keeps GROWING
+        // after it attaches, so this proves data is still flowing live, not just a replay of the one retained
+        // higher-epoch record that already triggered the takeover.
         final Recorder fresh = new Recorder();
         register(ui.subscribeRecords(TABLE, Map.of(), longLived.takeoverEpoch.get(), fresh));
-        await(() -> fresh.records.get() >= 1, "records resumed flowing from the new active after the failover");
+        await(() -> fresh.records.get() >= 1, "records from the new active reached the seeded subscriber");
+        final int seen = fresh.records.get();
+        await(() -> fresh.records.get() > seen, "records keep flowing live from the new active after failover");
 
         assertTrue(longLived.takeoverEpoch.get() > 0);
     }
@@ -170,6 +184,7 @@ class AdapterKafkaKilloverTest {
 
         private final AtomicInteger records = new AtomicInteger();
         private final AtomicLong takeoverEpoch = new AtomicLong();
+        private final AtomicBoolean staleSeen = new AtomicBoolean();
 
         @Override
         public void onDelta(final int partition, final long seq, final long srcTs, final RecordDelta delta) {
@@ -191,6 +206,9 @@ class AdapterKafkaKilloverTest {
 
         @Override
         public void onStatus(final TableStatus status) {
+            if (status.state() == TableStatus.State.STALE) {
+                staleSeen.set(true);
+            }
         }
     }
 }
