@@ -68,17 +68,23 @@ public record AdapterProperties(
     /**
      * A configured source. {@code config} values are strings (the plugin parses them); {@code tables}
      * lists the tables this source serves with their key columns.
+     *
+     * @param singleton whether this is a singleton-by-nature source — the host runs at most one active
+     *                  instance across the adapter group, electing it via the transport lease
+     *                  (plugin-host.md §adapterGroup). Default {@code false} (naturally-partitioned: runs
+     *                  on every member). A singleton source needs a lease-capable transport (Kafka).
      */
     public record Source(
             String id,
             String pluginId,
             @DefaultValue Map<String, String> config,
             @DefaultValue List<Table> tables,
-            @DefaultValue InboundThrottle inboundThrottle) {
+            @DefaultValue InboundThrottle inboundThrottle,
+            @DefaultValue("false") boolean singleton) {
 
         SourceDefinition toDefinition() {
             return new SourceDefinition(id, pluginId, config,
-                    tables.stream().map(Table::toSpec).toList(), inboundThrottle.toConfig());
+                    tables.stream().map(Table::toSpec).toList(), inboundThrottle.toConfig(), singleton);
         }
     }
 

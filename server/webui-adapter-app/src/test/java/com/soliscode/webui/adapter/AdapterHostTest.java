@@ -32,7 +32,7 @@ class AdapterHostTest {
                 new Adapter("default", true, false, List.of(new Source("prices-sim",
                         "soliscode.market-simulator", Map.of(),
                         List.of(new Table("prices", List.of("symbol"))),
-                        new InboundThrottle(0, 0, true)))));
+                        new InboundThrottle(0, 0, true), false))));
         final AdapterHost host = new AdapterHost(props);
         try {
             assertThatThrownBy(host::start)

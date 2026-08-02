@@ -40,6 +40,8 @@ here (libraries use APIs only). Actuator exposure is limited to `/health/live`,
   (plugin command outcomes). Image `webui-adapter`.
 - **Configuration surface**: `webui.adapter.group=${WEBUI_ADAPTER_GROUP}` (static source
   assignment, doc 04), `webui.plugins.dir=/opt/webui/plugins`, `webui.kafka.bootstrap=…`,
+  `webui.adapter.sources[n].singleton=true` to opt a source into single-active election across
+  the group (default `false` — runs on every member; needs the Kafka transport's lease),
   per-source secrets resolved from env via metadata `${...}` placeholders (doc 07 — secrets
   never in metadata).
 - **Health**: `/health/ready` = bus connected ∧ all configured plugins started; per-plugin
