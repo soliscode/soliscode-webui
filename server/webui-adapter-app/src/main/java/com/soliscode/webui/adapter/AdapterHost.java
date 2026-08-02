@@ -4,6 +4,7 @@ import java.nio.file.Path;
 import java.util.Collection;
 import java.util.List;
 import java.util.Locale;
+import java.util.UUID;
 
 import jakarta.annotation.PreDestroy;
 
@@ -79,7 +80,12 @@ public final class AdapterHost {
             throw new IllegalStateException("adapter supports only the kafka transport, got '"
                     + props.transport() + "' (the monolith runs inproc)");
         }
-        return new KafkaTransport(props.kafka().bootstrap(), props.kafka().namespace());
+        // Give the transport a group-attributable, per-process-unique bus identity (issue #44) rather than
+        // an anonymous random one, so its bus interactions are traceable to this adapter group + process.
+        final String serverId = props.adapter().group() + "-"
+                + UUID.randomUUID().toString().replace("-", "").substring(0, 8);
+        return new KafkaTransport(props.kafka().bootstrap(), props.kafka().namespace(),
+                KafkaTransport.DEFAULT_LEASE_TTL, serverId, KafkaTransport.DEFAULT_SNAPSHOT_TIMEOUT);
     }
 
     private DefaultPluginHost buildHost(final Transport bus) {

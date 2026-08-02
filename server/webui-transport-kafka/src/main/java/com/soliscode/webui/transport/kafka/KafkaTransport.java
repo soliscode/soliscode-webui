@@ -107,6 +107,11 @@ import com.soliscode.webui.transport.spi.Transport;
  */
 public final class KafkaTransport implements Transport {
 
+    /** Default adapter-group lease TTL (plugin-host.md §adapterGroup): ≈ 3× the host's demand-poll heartbeat. */
+    public static final Duration DEFAULT_LEASE_TTL = Duration.ofSeconds(15);
+    /** Default cross-process snapshot request timeout (issue #44): no reply within it ⇒ no owner (fail-closed). */
+    public static final Duration DEFAULT_SNAPSHOT_TIMEOUT = Duration.ofSeconds(10);
+
     /** Partitions per record topic; matches {@code InProcTransport} so partitioning agrees. */
     static final int PARTITIONS = 4;
     /** Per-(table, partition) monotonic seq; big-endian 8 bytes. Absent on Clear/status records. */
@@ -129,10 +134,6 @@ public final class KafkaTransport implements Transport {
 
     private static final short REPLICATION_FACTOR = 1;
     private static final Duration POLL_TIMEOUT = Duration.ofMillis(200);
-    /** Adapter-group lease TTL (plugin-host.md §adapterGroup): ≈ 3× the host's demand-poll heartbeat. */
-    private static final Duration DEFAULT_LEASE_TTL = Duration.ofSeconds(15);
-    /** Cross-process snapshot request timeout (issue #44): no reply within it ⇒ no owner served (fail-closed). */
-    private static final Duration DEFAULT_SNAPSHOT_TIMEOUT = Duration.ofSeconds(10);
     /** Rows per snapshot response chunk (bounds the Kafka message size for normal rows). */
     private static final int SNAPSHOT_CHUNK_ROWS = 1_000;
     /** Snapshot row cap: beyond it the serve fails closed (a truncated snapshot would silently drop state). */
