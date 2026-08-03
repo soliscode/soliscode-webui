@@ -1,5 +1,5 @@
 {
-  "description": "1.12 query codec vectors (doc 08 §Queries; #53). LOCATE (C→S) is a correlated request on a sub_id asking where a row is in the view's sorted order — a prefix match (full-table type-ahead) or a key lookup; LOCATED (S→C) echoes the correlation with the found index+key, or found=false. bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Append-only within a minor version.",
+  "description": "query codec vectors (doc 08 §Queries; #53). LOCATE (C→S) is a correlated request on a sub_id asking where a row is in the view's sorted order — a prefix match (full-table type-ahead) or a key lookup; LOCATED (S→C) echoes the correlation with the found index+key, or found=false. RANGE (C→S, 1.14) asks for the key set of a selection range between two anchors; RANGED (S→C) echoes the resolved keys (or unresolved / truncated). bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Append-only within a minor version.",
   "vectors": [
     {
       "name": "query.locate.prefix.proto",
@@ -65,6 +65,71 @@
         }
       },
       "bytesB64": "CCsQKRgHIGQ="
+    },
+    {
+      "name": "query.range.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 22,
+        "type": "RANGE",
+        "subId": 7,
+        "correlation": 101,
+        "payload": {
+          "anchorKey": "SIM00005",
+          "targetKey": "SIM00042"
+        }
+      },
+      "bytesB64": "CBYQKhgHIGUqFAoIU0lNMDAwMDUSCFNJTTAwMDQy"
+    },
+    {
+      "name": "query.ranged.resolved.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 44,
+        "type": "RANGED",
+        "subId": 7,
+        "correlation": 101,
+        "payload": {
+          "resolved": true,
+          "keys": [
+            "SIM00005",
+            "SIM00006",
+            "SIM00007"
+          ],
+          "spanCount": 3
+        }
+      },
+      "bytesB64": "CCwQKxgHIGUqIggBEghTSU0wMDAwNRIIU0lNMDAwMDYSCFNJTTAwMDA3IAM="
+    },
+    {
+      "name": "query.ranged.unresolved.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 45,
+        "type": "RANGED",
+        "subId": 7,
+        "correlation": 102,
+        "payload": {
+          "resolved": false
+        }
+      },
+      "bytesB64": "CC0QKxgHIGY="
+    },
+    {
+      "name": "query.ranged.truncated.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 46,
+        "type": "RANGED",
+        "subId": 7,
+        "correlation": 103,
+        "payload": {
+          "resolved": true,
+          "truncated": true,
+          "spanCount": 50000
+        }
+      },
+      "bytesB64": "CC4QKxgHIGcqCAgBGAEg0IYD"
     }
   ]
 }

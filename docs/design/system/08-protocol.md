@@ -96,13 +96,24 @@ total?}` (chunked) | `QUERY_ERROR` ; `QUERY_CANCEL` from client. Bounded page si
 **`LOCATE` → `LOCATED`** (1.12, #53) — a correlated, single-reply query addressed to a LIVE subscription's
 `sub_id` (not a named query): "where is X in THIS view's current sorted order?". `LOCATE` carries a oneof —
 `prefix {column, prefix, from_index, forward}` (full-table type-ahead: the first row whose primary sort
-column starts with the prefix, cycling from `from_index`) or `key {key}` (a row key's index, the range-
-selection anchor). `LOCATED {found, index, key}` echoes the frame `correlation` with the row's position in
-the sorted order, or `found=false` when unanswerable (non-string / non-sort column, tree view) or no match
-— the client then keeps its loaded-window behavior. The server answers from the view's order index
-(`OrderStatisticTree`, O(log n)); match semantics are **case-sensitive on the raw field value** (what the
-index sorts by), so the client matches the same way. Gated by `Welcome.capabilities` containing `"locate"`
-so a `1.12` client never sends `LOCATE` to a `1.11` server.
+column starts with the prefix, cycling from `from_index`) or an inert, deprecated `key {key}` stub
+(superseded by `RANGE`; the server replies `found=false`). `LOCATED {found, index, key}` echoes the frame
+`correlation` with the row's position in the sorted order, or `found=false` when unanswerable (non-string /
+non-sort column, tree view) or no match — the client then keeps its loaded-window behavior. The server
+answers from the view's order index (`OrderStatisticTree`, O(log n)); match semantics are **case-sensitive on
+the raw field value** (what the index sorts by), so the client matches the same way. Gated by
+`Welcome.capabilities` containing `"locate"` so a `1.12` client never sends `LOCATE` to a `1.11` server.
+
+**`RANGE` → `RANGED`** (1.14, #53 slice 2) — a correlated, single-reply query on a LIVE subscription's
+`sub_id` for the **key set of a contiguous selection range** between two row-key anchors in THIS view's
+current sorted order. Used when a Shift range's anchor has scrolled out of the client's loaded window:
+`RANGE {anchor_key, target_key}` → `RANGED {resolved, keys, truncated, span_count}` returns the keys in
+`[min, max]` inclusive of the two anchors' indices (resolved via the `OrderStatisticTree`). The keys are
+drift-safe — the client folds them into its row-key-keyed selection, so later `DELTA` reorders don't
+invalidate it. `resolved=false` when an anchor key is no longer in the view (deleted/filtered) → the client
+single-selects the target. A span exceeding the server's bound (a `span_count` cap **and** a byte budget) is
+`truncated` with `keys` omitted — the client does **not** silently partial-select; it keeps a single-select
+and surfaces `span_count` in a notice. Gated by `Welcome.capabilities` containing `"range"`.
 
 ### Commands
 

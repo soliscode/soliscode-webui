@@ -32,7 +32,12 @@ import {
   MetadataUpdateSchema,
 } from './gen/soliscode/swp/v1/metadata_pb.js';
 import { NotificationSchema } from './gen/soliscode/swp/v1/notification_pb.js';
-import { LocateSchema, LocatedSchema } from './gen/soliscode/swp/v1/query_pb.js';
+import {
+  LocateSchema,
+  LocatedSchema,
+  RangeSchema,
+  RangedSchema,
+} from './gen/soliscode/swp/v1/query_pb.js';
 import {
   ByeSchema,
   ErrorSchema,
@@ -93,6 +98,8 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.UNSUBSCRIBE, UnsubscribeSchema],
   [MsgType.LOCATE, LocateSchema],
   [MsgType.LOCATED, LocatedSchema],
+  [MsgType.RANGE, RangeSchema],
+  [MsgType.RANGED, RangedSchema],
   [MsgType.COMMAND, CommandSchema],
   [MsgType.COMMAND_ACK, CommandAckSchema],
   [MsgType.COMMAND_RESULT, CommandResultSchema],
@@ -131,6 +138,8 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.UNSUBSCRIBE, 'UNSUBSCRIBE'],
   [MsgType.LOCATE, 'LOCATE'],
   [MsgType.LOCATED, 'LOCATED'],
+  [MsgType.RANGE, 'RANGE'],
+  [MsgType.RANGED, 'RANGED'],
   [MsgType.COMMAND, 'COMMAND'],
   [MsgType.COMMAND_ACK, 'COMMAND_ACK'],
   [MsgType.COMMAND_RESULT, 'COMMAND_RESULT'],

@@ -15,10 +15,13 @@
  *  1.11: FieldValue.list_value (ListValue carrier for list command params/results) + Command.group_id
  *  (bulk fan-out audit correlation) (#67).
  *  1.12: LOCATE/LOCATED (correlated row-locator query on a sub_id — full-table type-ahead) +
- *  Welcome.capabilities (feature-gate advertisement) (#53). All additive. */
-export const PROTOCOL_VERSION = '1.13';
+ *  Welcome.capabilities (feature-gate advertisement) (#53).
+ *  1.13: subscription-layer schema-change STALE invalidation for virtual tables (#45).
+ *  1.14: RANGE/RANGED (correlated key-range query on a sub_id — selection across an unloaded anchor)
+ *  (#53 slice 2). All additive. */
+export const PROTOCOL_VERSION = '1.14';
 export const PROTOCOL_VERSION_MAJOR = 1;
-export const PROTOCOL_VERSION_MINOR = 13;
+export const PROTOCOL_VERSION_MINOR = 14;
 
 /** WebSocket subprotocol tokens (doc 08 §Transport and negotiation). */
 export const SUBPROTOCOL_PROTO = 'swp.v1.proto';
