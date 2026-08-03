@@ -31,7 +31,7 @@ message Locate {
   // DEPRECATED / inert: an earlier stub for a single row-key's index. Superseded by the RANGE/RANGED
   // query (below), which returns the KEY SET of a range in one reply — a lone index cannot drive a
   // key-based selection. Kept only because it is shipped wire surface (1.12) pinned by the codec vectors;
-  // the server does not answer it. New clients use RANGE.
+  // the server treats it as unanswerable and replies LOCATED{found=false}. New clients use RANGE.
   message Key {
     string key = 1;
   }
