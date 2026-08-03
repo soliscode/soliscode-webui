@@ -79,11 +79,27 @@ public final class SqlPlugin implements DataSourcePlugin {
     @Override
     public void init(final PluginContext context) {
         this.ctx = context;
+        // Register the bundled JDBC driver via THIS (plugin) classloader. When packaged as a discoverable
+        // shaded jar (#46) the plugin runs under the host's child-first isolation, and DriverManager's
+        // ServiceLoader auto-discovery scans the app classpath — not the isolated plugin jar — so it would
+        // otherwise never find the bundled driver. Explicit registration makes the driver visible to
+        // DriverManager.getConnection calls originating from this plugin's classloader. Idempotent enough:
+        // a duplicate registration (e.g. in a non-isolated unit test where the driver auto-registers too) is
+        // harmless.
+        registerJdbcDriver();
         this.jdbcUrl = context.config().getString("jdbcUrl").orElseThrow(
                 () -> new IllegalStateException("sql plugin requires 'jdbcUrl'"));
         this.username = context.config().getString("username", "");
         this.password = context.config().getString("password", "");
         this.pollIntervalMs = context.config().getLong("pollIntervalMs", 500);
+    }
+
+    private static void registerJdbcDriver() {
+        try {
+            DriverManager.registerDriver(new org.postgresql.Driver());
+        } catch (final SQLException e) {
+            throw new IllegalStateException("failed to register the PostgreSQL JDBC driver", e);
+        }
     }
 
     @Override

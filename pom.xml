@@ -78,6 +78,8 @@
     <maven-failsafe-plugin.version>3.5.4</maven-failsafe-plugin.version>
     <maven-enforcer-plugin.version>3.6.1</maven-enforcer-plugin.version>
     <maven-checkstyle-plugin.version>3.6.0</maven-checkstyle-plugin.version>
+    <!-- Packages each data-source plugin as a self-contained, discoverable jar (#46). -->
+    <maven-shade-plugin.version>3.6.0</maven-shade-plugin.version>
     <license-maven-plugin.version>2.6.0</license-maven-plugin.version>
     <dependency-check-maven.version>12.1.3</dependency-check-maven.version>
     <jacoco-maven-plugin.version>0.8.13</jacoco-maven-plugin.version>
@@ -206,6 +208,66 @@
                 <goal>integration-test</goal>
                 <goal>verify</goal>
               </goals>
+            </execution>
+          </executions>
+        </plugin>
+        <!-- Shared packaging for the data-source plugins (#46): a plugin module enables this by declaring
+             the plugin (empty), then sets its own <solis.spi.version> (must equal the plugin's
+             PluginDescriptor.spiVersion() — the host cross-checks). Produces an ATTACHED `-plugin`-classified
+             shaded jar (the discoverable deliverable) while the main jar stays a normal library (the TCK
+             target; the simulator is also a monolith/adapter compile dep). The host provides
+             webui-datasource-spi + webui-common (parent-pinned in the child-first loader), so they are
+             excluded from the bundle; the plugin's own runtime deps (JDBC driver, kafka-clients, jackson)
+             are bundled so they resolve child-first under isolation (plugin-host.md §discovery). -->
+        <plugin>
+          <groupId>org.apache.maven.plugins</groupId>
+          <artifactId>maven-shade-plugin</artifactId>
+          <version>${maven-shade-plugin.version}</version>
+          <executions>
+            <execution>
+              <id>plugin-bundle</id>
+              <phase>package</phase>
+              <goals>
+                <goal>shade</goal>
+              </goals>
+              <configuration>
+                <shadedArtifactAttached>true</shadedArtifactAttached>
+                <shadedClassifierName>plugin</shadedClassifierName>
+                <!-- Keep the main jar's dependency metadata intact (it stays a normal library). -->
+                <createDependencyReducedPom>false</createDependencyReducedPom>
+                <artifactSet>
+                  <excludes>
+                    <exclude>com.soliscode.webui:webui-datasource-spi</exclude>
+                    <exclude>com.soliscode.webui:webui-common</exclude>
+                  </excludes>
+                </artifactSet>
+                <filters>
+                  <filter>
+                    <artifact>*:*</artifact>
+                    <excludes>
+                      <!-- A classpath plugin jar is not a JPMS module; drop bundled module-info and jar
+                           signatures so overlapping deps shade cleanly. -->
+                      <exclude>module-info.class</exclude>
+                      <exclude>META-INF/versions/*/module-info.class</exclude>
+                      <exclude>META-INF/*.SF</exclude>
+                      <exclude>META-INF/*.DSA</exclude>
+                      <exclude>META-INF/*.RSA</exclude>
+                    </excludes>
+                  </filter>
+                </filters>
+                <transformers>
+                  <!-- Merge ServiceLoader files: the plugin's own DataSourcePlugin registration plus any
+                       bundled driver's (e.g. postgres java.sql.Driver). -->
+                  <transformer
+                      implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                  <transformer
+                      implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                    <manifestEntries>
+                      <SolisCode-SPI-Version>${solis.spi.version}</SolisCode-SPI-Version>
+                    </manifestEntries>
+                  </transformer>
+                </transformers>
+              </configuration>
             </execution>
           </executions>
         </plugin>

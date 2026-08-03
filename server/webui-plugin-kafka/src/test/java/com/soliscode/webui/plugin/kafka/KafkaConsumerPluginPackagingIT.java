@@ -1,0 +1,56 @@
+package com.soliscode.webui.plugin.kafka;
+
+import java.io.IOException;
+import java.nio.file.Files;
+import java.nio.file.Path;
+import java.util.stream.Stream;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.api.io.TempDir;
+
+import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
+import com.soliscode.webui.plugin.host.discovery.PluginDiscovery;
+import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * Packaging IT (#46): the {@code -plugin} shaded jar is discoverable by the real host {@link PluginDiscovery},
+ * loaded in an isolated child-first classloader, instantiable, and bundles kafka-clients inside the jar.
+ * Runs under Failsafe (post-{@code package}).
+ */
+class KafkaConsumerPluginPackagingIT {
+
+    private static final String PLUGIN_ID = "soliscode.kafka-consumer";
+
+    @Test
+    void theShadedJarIsDiscoverableWithItsBundledClient(@TempDir final Path pluginDir) throws Exception {
+        final Path jar = shadedPluginJar();
+        Files.copy(jar, pluginDir.resolve(jar.getFileName()));
+
+        final PluginRegistry registry = PluginDiscovery.discover(pluginDir);
+
+        assertTrue(registry.contains(PLUGIN_ID), "the shaded jar registers the plugin for discovery");
+        final DiscoveredPlugin discovered = registry.find(PLUGIN_ID).orElseThrow();
+        final ClassLoader pluginLoader = discovered.pluginClass().getClassLoader();
+        assertNotSame(getClass().getClassLoader(), pluginLoader,
+                "the plugin is loaded in an isolated classloader");
+        final Class<?> consumer = pluginLoader.loadClass("org.apache.kafka.clients.consumer.KafkaConsumer");
+        assertSame(pluginLoader, consumer.getClassLoader(),
+                "kafka-clients is bundled in the shaded plugin jar, not the app classpath");
+        assertNotNull(discovered.newInstance(), "the discovered plugin is instantiable");
+        assertEquals(PLUGIN_ID, discovered.newInstance().descriptor().pluginId());
+    }
+
+    private static Path shadedPluginJar() throws IOException {
+        try (Stream<Path> files = Files.list(Path.of("target"))) {
+            return files.filter(p -> p.getFileName().toString().endsWith("-plugin.jar"))
+                    .findFirst()
+                    .orElseThrow(() -> new AssertionError("no *-plugin.jar in target/ — did shade run?"));
+        }
+    }
+}
