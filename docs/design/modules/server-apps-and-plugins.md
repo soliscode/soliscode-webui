@@ -80,6 +80,11 @@ load, and cross-checked for equality against the plugin's `PluginDescriptor.spiV
 and version come from the descriptor, not the manifest. A JDBC plugin registers its bundled driver
 explicitly (`DriverManager` auto-discovery does not scan an isolated plugin jar).
 
+**Deployment wiring**: the built `*-plugin.jar` artifacts are staged into an adapter/monolith's
+`webui.plugins.dir` (default `/opt/webui/plugins`) by the container image build (a distribution assembly of
+the selected plugin jars); the host then discovers them at startup via `PluginDiscovery`. The monolith may
+instead preload a compiled-in plugin (the simulator) for dev without a directory.
+
 ### webui-plugin-sql
 
 - **Capabilities**: `QUERY` (parameterized SQL), `SUBSCRIBE` (polling with keyed diffing),

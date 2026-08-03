@@ -79,26 +79,25 @@ public final class SqlPlugin implements DataSourcePlugin {
     @Override
     public void init(final PluginContext context) {
         this.ctx = context;
-        // Register the bundled JDBC driver via THIS (plugin) classloader. When packaged as a discoverable
-        // shaded jar (#46) the plugin runs under the host's child-first isolation, and DriverManager's
-        // ServiceLoader auto-discovery scans the app classpath — not the isolated plugin jar — so it would
-        // otherwise never find the bundled driver. Explicit registration makes the driver visible to
-        // DriverManager.getConnection calls originating from this plugin's classloader. Idempotent enough:
-        // a duplicate registration (e.g. in a non-isolated unit test where the driver auto-registers too) is
-        // harmless.
-        registerJdbcDriver();
         this.jdbcUrl = context.config().getString("jdbcUrl").orElseThrow(
                 () -> new IllegalStateException("sql plugin requires 'jdbcUrl'"));
         this.username = context.config().getString("username", "");
         this.password = context.config().getString("password", "");
         this.pollIntervalMs = context.config().getLong("pollIntervalMs", 500);
+        // Load the bundled JDBC driver via THIS (plugin) classloader, AFTER config validation so a bad
+        // config fails before any side effect. Loading the class triggers the driver's own one-time
+        // self-registration with DriverManager — idempotent (the class loads once per classloader, no matter
+        // how many instances init). This is necessary because when packaged as a discoverable shaded jar
+        // (#46) the plugin runs under the host's child-first isolation, where DriverManager's ServiceLoader
+        // auto-discovery scans the app classpath, not the isolated plugin jar.
+        ensureJdbcDriverLoaded();
     }
 
-    private static void registerJdbcDriver() {
+    private static void ensureJdbcDriverLoaded() {
         try {
-            DriverManager.registerDriver(new org.postgresql.Driver());
-        } catch (final SQLException e) {
-            throw new IllegalStateException("failed to register the PostgreSQL JDBC driver", e);
+            Class.forName("org.postgresql.Driver");
+        } catch (final ClassNotFoundException e) {
+            throw new IllegalStateException("the bundled PostgreSQL JDBC driver is missing from the plugin", e);
         }
     }
 

@@ -3,6 +3,7 @@ package com.soliscode.webui.datasource.simulator;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.util.List;
 import java.util.stream.Stream;
 
 import org.junit.jupiter.api.Test;
@@ -47,10 +48,12 @@ class MarketSimulatorPluginPackagingIT {
 
     /** The single {@code *-plugin.jar} maven-shade produced in this module's {@code target} dir. */
     private static Path shadedPluginJar() throws IOException {
+        final List<Path> jars;
         try (Stream<Path> files = Files.list(Path.of("target"))) {
-            return files.filter(p -> p.getFileName().toString().endsWith("-plugin.jar"))
-                    .findFirst()
-                    .orElseThrow(() -> new AssertionError("no *-plugin.jar in target/ — did shade run?"));
+            jars = files.filter(p -> p.getFileName().toString().endsWith("-plugin.jar")).toList();
         }
+        assertEquals(1, jars.size(),
+                "expected exactly one *-plugin.jar in target/ (stale jar? run mvn clean): " + jars);
+        return jars.get(0);
     }
 }
