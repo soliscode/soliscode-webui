@@ -3,6 +3,7 @@ package com.soliscode.webui.monolith;
 import java.net.URI;
 import java.nio.ByteBuffer;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Set;
 import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.LinkedBlockingQueue;
@@ -32,6 +33,8 @@ import com.soliscode.webui.protocol.v1.Locate;
 import com.soliscode.webui.protocol.v1.Located;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.ProtocolVersion;
+import com.soliscode.webui.protocol.v1.Range;
+import com.soliscode.webui.protocol.v1.Ranged;
 import com.soliscode.webui.protocol.v1.Row;
 import com.soliscode.webui.protocol.v1.RowRef;
 import com.soliscode.webui.protocol.v1.SortDir;
@@ -185,6 +188,56 @@ class SwpSubscriptionTest {
             final SwpFrame capped = await(client, MsgType.MSG_TYPE_LOCATED, SUB_ID, 5_000);
             assertNotNull(capped, "no LOCATED for the over-long prefix");
             assertFalse(((Located) capped.payload()).getFound(), "an over-long prefix is rejected");
+
+            send(session, new SwpFrame(5, MsgType.MSG_TYPE_UNSUBSCRIBE, SUB_ID, 0,
+                    Unsubscribe.getDefaultInstance()));
+        } finally {
+            session.close();
+        }
+    }
+
+    @Test
+    void rangeAnswersAKeySpanAcrossAnUnloadedAnchor() throws Exception {
+        // #53 slice 2: a RANGE query returns the key set of the selection span between two anchors in the
+        // server-sorted order, even when an anchor lies OFF the loaded viewport (0-9). Symbols SIM00000..
+        // sorted ASC → SIM00005 at index 5 (loaded), SIM00010 at index 10 (off-window); the span [5,10] is
+        // the six keys SIM00005..SIM00010.
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            send(session, SwpFrame.of(1, MsgType.MSG_TYPE_HELLO, Hello.newBuilder().setToken("dev")
+                    .setProto(ProtocolVersion.newBuilder().setMajor(1).setMinor(2)).build()));
+            final SwpFrame welcome = await(client, MsgType.MSG_TYPE_WELCOME, 0, 5_000);
+            assertNotNull(welcome, "no WELCOME");
+            assertTrue(((com.soliscode.webui.protocol.v1.Welcome) welcome.payload()).getCapabilitiesList()
+                    .contains("range"), "WELCOME advertises the range capability");
+
+            send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, SUB_ID, 0, Subscribe.newBuilder()
+                    .setTableRef(MarketDataBackend.TABLE_REF)
+                    .addSort(SortKey.newBuilder().setColumn("symbol").setDir(SortDir.SORT_DIR_ASC))
+                    .setViewport(Viewport.newBuilder().setFirst(0).setLast(9))
+                    .setCadenceMs(100)
+                    .build()));
+            assertNotNull(await(client, MsgType.MSG_TYPE_SUBSCRIBED, SUB_ID, 5_000), "no SUBSCRIBED");
+
+            send(session, new SwpFrame(3, MsgType.MSG_TYPE_RANGE, SUB_ID, 77L, Range.newBuilder()
+                    .setAnchorKey("SIM00010").setTargetKey("SIM00005").build()));
+            final SwpFrame reply = await(client, MsgType.MSG_TYPE_RANGED, SUB_ID, 5_000);
+            assertNotNull(reply, "no RANGED");
+            assertEquals(77L, reply.correlation(), "RANGED echoes the request correlation");
+            final Ranged ranged = (Ranged) reply.payload();
+            assertTrue(ranged.getResolved(), "both anchors resolve");
+            assertFalse(ranged.getTruncated(), "a 6-row span is well within the cap");
+            assertEquals(6, ranged.getSpanCount(), "SIM00005..SIM00010 inclusive");
+            assertEquals(List.of("SIM00005", "SIM00006", "SIM00007", "SIM00008", "SIM00009", "SIM00010"),
+                    ranged.getKeysList(), "the span keys in sorted order, spanning the 0-9 viewport edge");
+
+            // An anchor no longer in the view fails closed → resolved=false (client single-selects the target).
+            send(session, new SwpFrame(4, MsgType.MSG_TYPE_RANGE, SUB_ID, 78L, Range.newBuilder()
+                    .setAnchorKey("NOPE").setTargetKey("SIM00005").build()));
+            final SwpFrame unresolved = await(client, MsgType.MSG_TYPE_RANGED, SUB_ID, 5_000);
+            assertNotNull(unresolved, "no RANGED for the missing anchor");
+            assertFalse(((Ranged) unresolved.payload()).getResolved(), "a missing anchor is unresolved");
 
             send(session, new SwpFrame(5, MsgType.MSG_TYPE_UNSUBSCRIBE, SUB_ID, 0,
                     Unsubscribe.getDefaultInstance()));

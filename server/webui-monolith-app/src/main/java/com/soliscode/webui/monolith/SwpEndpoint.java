@@ -49,6 +49,7 @@ import com.soliscode.webui.protocol.v1.MetadataUpdate;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.Pong;
+import com.soliscode.webui.protocol.v1.Range;
 import com.soliscode.webui.protocol.v1.Resume;
 import com.soliscode.webui.protocol.v1.Subscribe;
 import com.soliscode.webui.protocol.v1.SubscribeUpdate;
@@ -178,6 +179,14 @@ public final class SwpEndpoint {
                 if (frame.payload() instanceof final Locate request) {
                     session.runIfCurrent(src,
                             () -> session.onLocate(frame.subId(), frame.correlation(), request));
+                }
+            }
+            case MSG_TYPE_RANGE -> {
+                // Correlated key-range query on a subscription (selection across an unloaded anchor, #53
+                // slice 2): replies RANGED with the range's key set.
+                if (frame.payload() instanceof final Range request) {
+                    session.runIfCurrent(src,
+                            () -> session.onRange(frame.subId(), frame.correlation(), request));
                 }
             }
             // Commands route to the router (no owner-scoped state) and reply via the resumable session, so
