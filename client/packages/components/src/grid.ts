@@ -828,6 +828,9 @@ export class SolisGrid {
           return; // not over a body row (e.g. the header has its own column-chooser menu)
         }
         event.preventDefault();
+        // Opening the row menu finalizes the current selection intent — supersede any in-flight off-window
+        // range so a late reply can't overwrite it, even when the clicked row is already selected (#53).
+        this.selectionToken += 1;
         if (this.selectionMode !== 'none' && !this.selected.has(rowKey)) {
           this.selected.clear();
           this.selected.add(rowKey);

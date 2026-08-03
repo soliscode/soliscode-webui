@@ -1400,6 +1400,24 @@ export function runConnectionWorker(
           });
         }
         return;
+      case 'range':
+        // Same owner-scoping as LOCATE (#53 slice 2): a RANGE never queues (a buffered query would answer a
+        // stale gesture after reconnect), sends only on a ready socket, and ONLY for a sub_id THIS window
+        // owns — a peer window must neither query nor receive an answer for a subscription it doesn't hold.
+        // Otherwise reply resolved=false at once so the caller keeps a single-select.
+        if (wantConnected && ready && socket && subPorts.get(request.subId) === port) {
+          processRequest(port, request);
+        } else {
+          port.postMessage({
+            kind: 'ranged',
+            correlation: request.correlation,
+            resolved: false,
+            keys: [],
+            truncated: false,
+            spanCount: 0,
+          });
+        }
+        return;
       case 'actionLog':
       case 'clientMetrics':
         // Telemetry accumulates in its own bounded rings independent of connection state — buffer

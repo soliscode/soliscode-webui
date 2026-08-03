@@ -23,6 +23,8 @@ import {
   MetadataUpdateSchema,
   MsgType,
   NotificationSchema,
+  type Range,
+  RangedSchema,
   Severity,
   ResumedSchema,
   ResumeVerdict,
@@ -675,6 +677,64 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
     // No LOCATE frame left the socket for the unowned sub.
     expect(sentTypes(socket())).toHaveLength(before);
     expect(sentTypes(socket())).not.toContain(MsgType.LOCATE);
+  });
+
+  it('sends a RANGE frame on the sub_id envelope and routes RANGED back by correlation', () => {
+    const drivers = connectDev(['range']);
+    drivers.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } }); // this window owns sub 7
+    drivers.send({
+      type: 'range',
+      subId: 7,
+      correlation: 55,
+      anchorKey: 'SIM00010',
+      targetKey: 'SIM00005',
+    });
+
+    const frame = lastFrame(socket().sent);
+    expect(frame.type).toBe(MsgType.RANGE);
+    expect(frame.subId).toBe(7); // rides the subscription's sub_id, not the control lane
+    expect(frame.payload as Range).toMatchObject({ anchorKey: 'SIM00010', targetKey: 'SIM00005' });
+
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.RANGED,
+        subId: 7,
+        correlation: frame.correlation,
+        payload: create(RangedSchema, {
+          resolved: true,
+          keys: ['SIM00005', 'SIM00006'],
+          truncated: false,
+          spanCount: 2,
+        }),
+      })
+    );
+    expect(drivers.posted).toContainEqual({
+      kind: 'ranged',
+      correlation: 55,
+      resolved: true,
+      keys: ['SIM00005', 'SIM00006'],
+      truncated: false,
+      spanCount: 2,
+    });
+  });
+
+  it('rejects a RANGE for a sub_id this window does not own (no frame, resolved=false)', () => {
+    const drivers = connectDev(['range']);
+    drivers.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } });
+    const before = sentTypes(socket()).length;
+    // sub 8 was never subscribed by this port — a SharedWorker peer must not query another's subscription.
+    drivers.send({ type: 'range', subId: 8, correlation: 4, anchorKey: 'a', targetKey: 'b' });
+    expect(drivers.posted).toContainEqual({
+      kind: 'ranged',
+      correlation: 4,
+      resolved: false,
+      keys: [],
+      truncated: false,
+      spanCount: 0,
+    });
+    expect(sentTypes(socket())).toHaveLength(before);
+    expect(sentTypes(socket())).not.toContain(MsgType.RANGE);
   });
 
   it('replies found=false at once for a LOCATE issued while disconnected (never queues)', () => {

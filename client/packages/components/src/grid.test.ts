@@ -419,7 +419,8 @@ describe('SolisGrid range selection across an unloaded anchor (#53 slice 2)', ()
   // off-window RANGE path (the store reports 1000 total rows but loads only a slice).
   const offWindowShiftRange = (
     onRange: SolisGridOptions['onRange'],
-    onRangeTooLarge?: SolisGridOptions['onRangeTooLarge']
+    onRangeTooLarge?: SolisGridOptions['onRangeTooLarge'],
+    extra?: Partial<SolisGridOptions>
   ): {
     container: HTMLElement;
     grid: SolisGrid;
@@ -443,6 +444,7 @@ describe('SolisGrid range selection across an unloaded anchor (#53 slice 2)', ()
         onRange,
         onRangeTooLarge,
         onSelectionSetChange,
+        ...extra,
       }
     );
     const cell = (key: string): HTMLElement | null =>
@@ -493,6 +495,27 @@ describe('SolisGrid range selection across an unloaded anchor (#53 slice 2)', ()
     container
       .querySelector<HTMLElement>('.sc-row[data-key="r2"] .sc-cell')
       ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    resolvers[0]?.({ resolved: true, keys: ['r0', 'r1', 'r2'], truncated: false, spanCount: 3 });
+    await flush();
+    expect(onSelectionSetChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keys: ['r2'] })
+    );
+    grid.destroy();
+    container.remove();
+  });
+
+  it('a row context menu supersedes an in-flight off-window range', async () => {
+    type RangeReply = { resolved: boolean; keys: string[]; truncated: boolean; spanCount: number };
+    const resolvers: ((r: RangeReply) => void)[] = [];
+    const onRange = vi.fn(() => new Promise<RangeReply>((r) => resolvers.push(r)));
+    const { container, grid, onSelectionSetChange } = offWindowShiftRange(onRange, undefined, {
+      onRowContextMenu: vi.fn(),
+    });
+    // Right-click r2 → opens the row menu, which finalizes the selection intent (bumps the token).
+    container
+      .querySelector<HTMLElement>('.sc-row[data-key="r2"] .sc-cell')
+      ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 0, clientY: 0 }));
+    // The stale range reply arrives — it must NOT overwrite the context-menu selection.
     resolvers[0]?.({ resolved: true, keys: ['r0', 'r1', 'r2'], truncated: false, spanCount: 3 });
     await flush();
     expect(onSelectionSetChange).toHaveBeenLastCalledWith(
