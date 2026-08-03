@@ -109,4 +109,14 @@ class ViewInstanceRangeTest {
         // keys a,b,c,d are 1 byte each; a budget of 2 bytes is exceeded on the 3rd key.
         assertEquals(RangeResult.truncated(4), v.range("a", "d", MAX_KEYS, 2));
     }
+
+    @Test
+    void theKeyByteBudgetCountsUtf8BytesNotChars() {
+        // Keys "é" and "ë" are 1 char but 2 UTF-8 bytes each. A 3-byte budget truncates on the 2nd key
+        // (2 + 2 = 4 > 3); a char count (1 + 1 = 2) would not — proving the budget uses UTF-8 byte length.
+        row("é", "A", 1);
+        row("ë", "B", 2);
+        final ViewInstance v = view(List.of(SortKey.asc("sym"))); // é(0), ë(1)
+        assertEquals(RangeResult.truncated(2), v.range("é", "ë", MAX_KEYS, 3));
+    }
 }

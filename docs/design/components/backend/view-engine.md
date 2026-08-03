@@ -26,8 +26,21 @@ public interface ViewInstance {
   void updateFilter(FilterExpr f); void updateSort(List<SortKey> s);
   void setViewport(Viewport w);    void setExpanded(RecordKey k, boolean expanded);
   long membershipSize();           // C3 accounting
+  // Row queries answered from the order-statistic tree, off the loaded viewport (#53; docs 08 §Queries).
+  LocateResult locatePrefix(String col, String prefix, int fromIndex, boolean forward); // type-ahead
+  RangeResult  range(String anchorKey, String targetKey, int maxKeys, long maxKeyBytes); // selection span
   void close();
 }
+```
+
+`locatePrefix` binary-searches the sort tree for the first row whose (string) primary-sort value starts
+with a prefix (case-sensitive on the raw value), or `notFound`. `range` resolves two anchor keys to their
+ranks and returns the row keys of `[lo, hi]` inclusive in sorted order — index-based, so it answers any
+comparable sort. Both fail closed: an unanswerable/absent query returns `notFound`/`unresolved`, and a
+`range` span over the count/byte bound returns `truncated` (no keys) so a too-large selection is never
+silently partial-selected. Tree (hierarchy) views have no order tree and return the unanswerable defaults.
+
+```java
 
 public interface ViewDeltaSink {   // implemented by the Conflation Scheduler
   void onViewDelta(int subId, ViewDelta d);  // enters/leaves/patches/moves/totalRows
