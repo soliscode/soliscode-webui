@@ -144,6 +144,17 @@ export type PortRequest =
       fromIndex: number;
       forward: boolean;
     }
+  // A RANGE key-set query (#53 slice 2, SWP 1.14): the row keys of the selection span between two anchor
+  // keys, in the server's full sorted order, for a Shift range whose anchor scrolled out of the loaded
+  // window. The worker routes the correlated RANGED reply back by `correlation`. Answerable only when the
+  // server advertised the `'range'` capability (else resolved=false).
+  | {
+      type: 'range';
+      subId: number;
+      correlation: number;
+      anchorKey: string;
+      targetKey: string;
+    }
   | { type: 'unsubscribe'; subId: number }
   // Client telemetry/audit (doc 10): windows post semantic actions + metric samples; the worker
   // accumulates them in bounded ring buffers and flushes each to one ACTION_LOG / CLIENT_METRICS frame
@@ -305,6 +316,22 @@ export interface LocatedMessage {
   found: boolean;
   index: number;
   key: string;
+}
+
+/**
+ * Worker→window reply to a `range` (matched by correlation, #53 slice 2): the row `keys` of the selection
+ * span between the two anchors, in sorted order. `resolved = false` when an anchor key is no longer in the
+ * view (the window single-selects the target); `truncated = true` when the span exceeds the server bound —
+ * `keys` is empty and `spanCount` (the full size) drives a notice, so a too-large range is never silently
+ * partial-selected.
+ */
+export interface RangedMessage {
+  kind: 'ranged';
+  correlation: number;
+  resolved: boolean;
+  keys: string[];
+  truncated: boolean;
+  spanCount: number;
 }
 
 /** Worker→window reply to a wsRequest (matched by correlation); the affected/listed resources. */

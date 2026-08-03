@@ -183,6 +183,22 @@ export interface SolisGridOptions {
     forward: boolean
   ) => Promise<{ found: boolean; index: number; key: string }>;
   /**
+   * Requests the row keys of a selection range between two anchor keys in the server's full sorted order,
+   * for a Shift range whose anchor scrolled out of the loaded window (#53 slice 2). Resolves
+   * `resolved=false` (anchor gone / no host support) or `truncated` (too large) — the grid then keeps a
+   * single-select. Absent → range selection stays viewport-scoped. Wired to `channel.range`.
+   */
+  onRange?: (
+    anchorKey: string,
+    targetKey: string
+  ) => Promise<{ resolved: boolean; keys: string[]; truncated: boolean; spanCount: number }>;
+  /**
+   * Notified when an off-window range is too large to select ({@link onRange} returned `truncated`), with
+   * the full span row count — the host surfaces a "range too large: N rows" notice. The grid keeps a
+   * single-select rather than partial-selecting.
+   */
+  onRangeTooLarge?: (spanCount: number) => void;
+  /**
    * Enables the client-only **quick search** (tables.md T9): a fixed-height toolbar above the grid that
    * highlights + jumps between matches within the currently LOADED viewport rows, with zero server
    * round-trip (labelled "loaded rows" to distinguish it from the server-side full search). Independent
@@ -526,6 +542,9 @@ export class SolisGrid {
   private readonly onSelectionSetChange?: (snapshot: GridSelectionSnapshot) => void;
   // Signature of the last emitted selection set, so a data rebind (same keys) doesn't re-emit.
   private lastSelectionSig = '';
+  // Set by a selection GESTURE (not the per-render data rebind); gates the selection-signature recompute
+  // so a large (e.g. off-window range) selection isn't re-sorted on every streaming render (#53 slice 2).
+  private selectionDirty = false;
   private readonly sortable: boolean;
   private readonly hierarchical: boolean;
   private readonly onToggleExpand?: (rowKey: string, expand: boolean) => void;
@@ -543,6 +562,11 @@ export class SolisGrid {
     fromIndex: number,
     forward: boolean
   ) => Promise<{ found: boolean; index: number; key: string }>;
+  private readonly onRange?: (
+    anchorKey: string,
+    targetKey: string
+  ) => Promise<{ resolved: boolean; keys: string[]; truncated: boolean; spanCount: number }>;
+  private readonly onRangeTooLarge?: (spanCount: number) => void;
   private searchInputEl?: HTMLInputElement;
   private searchDebounce: ReturnType<typeof setTimeout> | undefined;
   // Quick search (client-only find within loaded rows). Match state is fully derived from the loaded
@@ -578,6 +602,9 @@ export class SolisGrid {
   // superseding keystroke (or the reset) can't let a late reply yank focus. Independent of typeaheadQuery
   // so a valid reply arriving AFTER the 1s query reset still lands (the token, unlike the string, survives).
   private locateToken = 0;
+  // Bumped by every selection gesture (and destroy); an in-flight off-window RANGE reply applies only while
+  // its captured token is still current, so a stale span can't clobber a newer selection (#53 slice 2).
+  private selectionToken = 0;
   // Type-ahead (issue #53): keystrokes accumulate a prefix (reset after TYPEAHEAD_RESET_MS idle) matched
   // against the sort column of the LOADED rows — a jump within the viewport window, like quick search.
   private typeaheadQuery = '';
@@ -676,6 +703,8 @@ export class SolisGrid {
     this.searchable = options.searchable ?? false;
     this.onSearchChange = options.onSearchChange;
     this.onLocate = options.onLocate;
+    this.onRange = options.onRange;
+    this.onRangeTooLarge = options.onRangeTooLarge;
     this.quickSearchEnabled = options.quickSearch ?? false;
     this.keyboardNav = options.keyboardNavigation ?? false;
     this.selectionMode = options.selectionMode ?? 'none';
@@ -803,7 +832,7 @@ export class SolisGrid {
           this.selected.clear();
           this.selected.add(rowKey);
           this.selectionAnchor = rowKey;
-          this.applySelection();
+          this.applySelection(true);
         }
         this.onRowContextMenu?.(
           rowKey,
@@ -1462,11 +1491,12 @@ export class SolisGrid {
    * loaded window (selection is viewport-scoped, tables.md T20).
    */
   applyLinkSelection(rowKey: string): void {
+    this.selectionToken += 1; // a new selection supersedes any in-flight off-window range (#53 slice 2)
     if (this.selectionMode !== 'none') {
       this.selected.clear();
       this.selected.add(rowKey);
       this.selectionAnchor = rowKey;
-      this.applySelection();
+      this.applySelection(true);
     }
     const row = this.store.rows().find((r) => r.key === rowKey);
     if (row) {
@@ -1484,6 +1514,7 @@ export class SolisGrid {
    * row, assuming that column's formatted cell value equals the row key (the symbol-keyed metadata).
    */
   applyLinkSelectionByField(field: string, value: string): void {
+    this.selectionToken += 1; // a new selection supersedes any in-flight off-window range (#53 slice 2)
     if (this.selectionMode === 'none') {
       return;
     }
@@ -1498,51 +1529,100 @@ export class SolisGrid {
       }
     }
     this.selectionAnchor = this.selected.values().next().value;
-    this.applySelection();
+    this.applySelection(true);
     if (firstIndex >= 0) {
       this.scrollRowIndexIntoView(firstIndex);
     }
   }
 
   private selectSingle(rowKey: string): void {
+    this.selectionToken += 1; // a new selection supersedes any in-flight off-window range (#53 slice 2)
     this.selected.clear();
     this.selected.add(rowKey);
     this.selectionAnchor = rowKey;
-    this.applySelection();
+    this.applySelection(true);
   }
 
   private toggleSelect(rowKey: string): void {
+    this.selectionToken += 1; // a new selection supersedes any in-flight off-window range (#53 slice 2)
     if (this.selected.has(rowKey)) {
       this.selected.delete(rowKey);
     } else {
       this.selected.add(rowKey);
     }
     this.selectionAnchor = rowKey;
-    this.applySelection();
+    this.applySelection(true);
   }
 
-  /** Select the inclusive index range from the anchor to rowKey (both must be loaded; else fall back). */
+  /**
+   * Select the inclusive range from the anchor to rowKey. When both are loaded, fill from the window (fast
+   * path). When the anchor has scrolled out of the loaded window but the target is loaded, ask the server
+   * for the span's keys so the selection spans unloaded rows (#53 slice 2); otherwise fall back to a single.
+   */
   private selectRange(rowKey: string): void {
+    // Any range gesture supersedes an in-flight off-window RANGE reply (this one, or a later gesture).
+    this.selectionToken += 1;
     const rows = this.store.rows();
     const anchorRow =
       this.selectionAnchor !== undefined
         ? rows.find((r) => r.key === this.selectionAnchor)
         : undefined;
     const toRow = rows.find((r) => r.key === rowKey);
-    if (!anchorRow || !toRow) {
-      // The anchor scrolled out of the loaded window (selection is viewport-scoped): reset to a single.
+    if (anchorRow && toRow) {
+      const lo = Math.min(anchorRow.index, toRow.index);
+      const hi = Math.max(anchorRow.index, toRow.index);
+      this.selected.clear();
+      for (const row of rows) {
+        if (row.index >= lo && row.index <= hi) {
+          this.selected.add(row.key);
+        }
+      }
+      this.applySelection(true);
+      return;
+    }
+    if (this.selectionAnchor === undefined || toRow === undefined) {
+      // No anchor, or the target itself isn't loaded — fall back to a single-select of the target.
       this.selectSingle(rowKey);
       return;
     }
-    const lo = Math.min(anchorRow.index, toRow.index);
-    const hi = Math.max(anchorRow.index, toRow.index);
-    this.selected.clear();
-    for (const row of rows) {
-      if (row.index >= lo && row.index <= hi) {
-        this.selected.add(row.key);
-      }
+    // The target is loaded but the anchor scrolled out: fetch the span's keys from the server (#53 slice 2).
+    this.selectRangeOffWindow(this.selectionAnchor, rowKey, this.selectionToken);
+  }
+
+  /**
+   * Extend a Shift range across an unloaded anchor by asking the host for the span's key set (#53 slice 2),
+   * then REPLACING the selection with those keys (clear-then-set, like the loaded-window range). Applied
+   * only if no later selection gesture superseded this request (the token). Fails closed: no host support,
+   * an unresolved anchor, or a too-large (truncated) span keeps a single-select of the target — a truncated
+   * span is never silently partial-selected; its size is surfaced via {@link SolisGridOptions.onRangeTooLarge}.
+   */
+  private selectRangeOffWindow(anchorKey: string, targetKey: string, token: number): void {
+    const requestRange = this.onRange;
+    if (!requestRange) {
+      this.selectSingle(targetKey); // no host support — keep the viewport-scoped single-select
+      return;
     }
-    this.applySelection();
+    void requestRange(anchorKey, targetKey).then((result) => {
+      if (this.selectionToken !== token) {
+        return; // a later gesture (or destroy) superseded this request — drop the stale reply
+      }
+      if (result.truncated) {
+        this.selectSingle(targetKey);
+        this.onRangeTooLarge?.(result.spanCount);
+        return;
+      }
+      if (!result.resolved || result.keys.length === 0) {
+        this.selectSingle(targetKey); // an anchor left the view — behave like a fresh single-select
+        return;
+      }
+      // Replace the selection with the returned span (its keys already include both edges, contiguous).
+      this.selected.clear();
+      for (const key of result.keys) {
+        this.selected.add(key);
+      }
+      this.selectionAnchor = anchorKey; // keep the pivot so a further Shift-extend works
+      this.applySelection(true);
+    });
   }
 
   /**
@@ -1588,8 +1668,16 @@ export class SolisGrid {
     }
   }
 
-  /** Re-derive the sc-selected class + aria-selected on the bound rows from the selection set. */
-  private applySelection(): void {
+  /**
+   * Re-derive the sc-selected class + aria-selected on the bound rows from the selection set.
+   * {@code selectionChanged} is set by the gesture callers (not the per-render data rebind), so a large
+   * selection's signature is recomputed only when the set actually changed — a 10k-key range must not be
+   * re-sorted on every streaming render (#53 slice 2).
+   */
+  private applySelection(selectionChanged = false): void {
+    if (selectionChanged) {
+      this.selectionDirty = true;
+    }
     if (this.selectionMode === 'none') {
       return;
     }
@@ -1611,6 +1699,12 @@ export class SolisGrid {
     if (this.onSelectionSetChange === undefined) {
       return;
     }
+    // Skip the (potentially large) sort when no gesture changed the set since the last emit — the data
+    // rebind that re-applies the same selection every render must not re-sort a big range (#53 slice 2).
+    if (!this.selectionDirty) {
+      return;
+    }
+    this.selectionDirty = false;
     const sig = [...this.selected].sort().join('\u0001');
     if (sig === this.lastSelectionSig) {
       return;
@@ -2588,6 +2682,7 @@ export class SolisGrid {
   /** Detaches store/timer listeners (call on panel teardown). */
   destroy(): void {
     this.unsubscribe();
+    this.selectionToken += 1; // drop any in-flight off-window RANGE reply that would apply post-teardown
     this.cancelEdit();
     this.endResizeDrag(); // a drag interrupted by teardown must not leak document listeners
     this.endReorderDrag();

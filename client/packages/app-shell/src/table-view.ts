@@ -588,6 +588,19 @@ export function mountTableView(
           ? (prefix, column, fromIndex, forward) =>
               channel.locate(column, prefix, fromIndex, forward)
           : undefined,
+      // Range-selection across an unloaded anchor (#53 slice 2): a Shift range whose anchor scrolled out
+      // asks the server for the span's keys. Flat views only — a tree view has no server order tree.
+      onRange:
+        tableConfig.hierarchy === undefined
+          ? (anchorKey, targetKey) => channel.range(anchorKey, targetKey)
+          : undefined,
+      onRangeTooLarge: (spanCount) => {
+        editing?.raiseNotification({
+          severity: 'info',
+          title: 'Range too large to select',
+          body: `That range spans ${spanCount.toLocaleString()} rows — select a smaller range.`,
+        });
+      },
       onViewport: (first, last) => {
         channel.setViewport(first, last);
       },

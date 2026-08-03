@@ -72,6 +72,9 @@ function makeHarness(): Harness {
     updateExpanded: vi.fn(),
     updateFilter,
     locate: vi.fn(() => Promise.resolve({ found: false, index: 0, key: '' })),
+    range: vi.fn(() =>
+      Promise.resolve({ resolved: false, keys: [], truncated: false, spanCount: 0 })
+    ),
     unsubscribe,
   };
   const connection = {
