@@ -35,8 +35,11 @@ enum MsgType {
   MSG_TYPE_UNSUBSCRIBE = 28;
   // Queries (40-49), doc 08 §Queries. Correlated request/response addressed to a live sub_id: LOCATE
   // asks "where is X in this view's sorted order" (full-table type-ahead, #53), LOCATED echoes the answer.
+  // RANGE asks for the key set of a selection range between two anchors (#53 slice 2), RANGED echoes it.
   MSG_TYPE_LOCATE = 40;
   MSG_TYPE_LOCATED = 41;
+  MSG_TYPE_RANGE = 42;
+  MSG_TYPE_RANGED = 43;
   // Commands (50-59), doc 08 §Commands; command-router.md (M5.18). ACK → RESULT|REJECT|TIMEOUT.
   MSG_TYPE_COMMAND = 50;
   MSG_TYPE_COMMAND_ACK = 51;

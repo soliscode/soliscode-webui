@@ -31,6 +31,8 @@ import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Notification;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.Pong;
+import com.soliscode.webui.protocol.v1.Range;
+import com.soliscode.webui.protocol.v1.Ranged;
 import com.soliscode.webui.protocol.v1.Resumed;
 import com.soliscode.webui.protocol.v1.Snapshot;
 import com.soliscode.webui.protocol.v1.Subscribe;
@@ -83,6 +85,8 @@ public final class SwpCodec {
         PROTOTYPES.put(MsgType.MSG_TYPE_UNSUBSCRIBE, Unsubscribe.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_LOCATE, Locate.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_LOCATED, Located.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_RANGE, Range.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_RANGED, Ranged.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_COMMAND, Command.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_COMMAND_ACK, CommandAck.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_COMMAND_RESULT, CommandResult.getDefaultInstance());

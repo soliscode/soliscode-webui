@@ -28,7 +28,10 @@ message Locate {
     // Search direction for the cycle (forward = down the sorted order). Reverse is the reverse cycle.
     bool forward = 4;
   }
-  // The index of a specific row key in the current sorted order (a range-selection anchor; slice 2).
+  // DEPRECATED / inert: an earlier stub for a single row-key's index. Superseded by the RANGE/RANGED
+  // query (below), which returns the KEY SET of a range in one reply — a lone index cannot drive a
+  // key-based selection. Kept only because it is shipped wire surface (1.12) pinned by the codec vectors;
+  // the server does not answer it. New clients use RANGE.
   message Key {
     string key = 1;
   }
@@ -46,4 +49,32 @@ message Located {
   // The located row's index in the current sorted order, and its key. Meaningful only when `found`.
   uint32 index = 2;
   string key = 3;
+}
+
+// C→S: the keys of a contiguous selection range in THIS view's current sorted order, between two row-key
+// anchors (1.14, #53 slice 2). Used when a Shift-range's anchor has scrolled out of the client's loaded
+// window: the server returns the full key set so the selection can span unloaded rows. Rides the Frame
+// envelope's `sub_id` + `correlation` (matched by the RANGED reply). Keys are drift-safe — the client folds
+// them into its row-key-keyed selection, so later DELTA reorders don't invalidate it.
+message Range {
+  // The selection anchor's row key (the earlier pivot; may be outside the client's loaded window).
+  string anchor_key = 1;
+  // The target row's key (a loaded row the user shift-clicked / shift-navigated to).
+  string target_key = 2;
+}
+
+// S→C: the range answer, echoing the request's `correlation`.
+message Ranged {
+  // Whether both anchor keys are still present in the view. `false` ⇒ an anchor was deleted / filtered out;
+  // the client falls back to a single-select of the target.
+  bool resolved = 1;
+  // The row keys in [min, max] INCLUSIVE of the two anchors' indices, in the current sorted order. EMPTY
+  // when `truncated` (a too-large span is not silently partial-selected).
+  repeated string keys = 2;
+  // The span exceeded the server's bound (`span_count` rows, or a byte budget); `keys` is omitted and the
+  // client does NOT apply a partial range — it keeps a single-select and surfaces `span_count` in a notice.
+  bool truncated = 3;
+  // The total number of rows in the span (whether or not truncated) — for the "range too large: N rows"
+  // notice / an explicit partial-selection affordance later.
+  uint32 span_count = 4;
 }
