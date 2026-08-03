@@ -33,6 +33,7 @@ import {
   PingSchema,
   PROTOCOL_VERSION_MAJOR,
   PROTOCOL_VERSION_MINOR,
+  RangeSchema,
   ResumeVerdict,
   Severity,
   SortDir,
@@ -57,6 +58,7 @@ import {
   type Metadata,
   type MetadataUpdate,
   type Notification,
+  type Ranged,
   type Resumed,
   type Row,
   type SubscribeReject,
@@ -100,6 +102,8 @@ const RECONNECT_MAX_MS = 5_000;
 const METADATA_REPLY_TIMEOUT_MS = 20_000;
 /** Drop a LOCATE routing entry if no LOCATED arrives in this long (bounds the worker-side map). */
 const LOCATE_REPLY_TIMEOUT_MS = 10_000;
+/** Drop a RANGE routing entry if no RANGED arrives in this long (bounds the worker-side map). */
+const RANGE_REPLY_TIMEOUT_MS = 10_000;
 /** Drop a WS routing entry if no WS_RESULT arrives in this long (bounds the worker-side map). */
 const WS_REPLY_TIMEOUT_MS = 20_000;
 /**
@@ -258,6 +262,10 @@ export function runConnectionWorker(
   // its own correlation. One LOCATED reply per LOCATE frees the entry; a TTL backstop bounds the map.
   const locatePorts = new Map<number, { port: MessagePort; correlation: number }>();
   let locateSeq = 0;
+  // RANGE routing (#53 slice 2), same worker-assigned-correlation scheme as LOCATE: wire correlation →
+  // requesting window + its own correlation. One RANGED reply per RANGE frees the entry; a TTL bounds it.
+  const rangePorts = new Map<number, { port: MessagePort; correlation: number }>();
+  let rangeSeq = 0;
   // WS_* request routing, same scheme as metadata: worker-assigned wire correlation → requesting
   // window + its own correlation. `op`/`resource`/`id` are remembered so a CONFIRMED WS_RESULT for a
   // syncable-kind mutation can be fanned to the other windows (live cross-window sync, #99).
@@ -814,6 +822,20 @@ export function runConnectionWorker(
         });
         break;
       }
+      case MsgType.RANGED: {
+        const ranged = frame.payload as Ranged | undefined;
+        const entry = rangePorts.get(Number(frame.correlation));
+        rangePorts.delete(Number(frame.correlation)); // one reply per RANGE
+        entry?.port.postMessage({
+          kind: 'ranged',
+          correlation: entry.correlation, // the requesting window's own correlation
+          resolved: ranged?.resolved ?? false,
+          keys: ranged?.keys ?? [],
+          truncated: ranged?.truncated ?? false,
+          spanCount: ranged?.spanCount ?? 0,
+        });
+        break;
+      }
       case MsgType.METADATA_UPDATE: {
         // Server push (no correlation): fan out to every window so each re-fetches + adopts live.
         const update = frame.payload as MetadataUpdate | undefined;
@@ -1149,6 +1171,22 @@ export function runConnectionWorker(
         );
         break;
       }
+      case 'range': {
+        const wire = ++rangeSeq;
+        rangePorts.set(wire, { port, correlation: request.correlation });
+        // Bound the worker-side map: drop the route if no RANGED ever arrives. The reply deletes it first.
+        setTimeout(() => {
+          rangePorts.delete(wire);
+        }, RANGE_REPLY_TIMEOUT_MS);
+        // RANGE rides the subscription's own sub_id envelope (like LOCATE, unlike metadata's control sub 0).
+        sendFrameCorr(
+          MsgType.RANGE,
+          request.subId,
+          BigInt(wire),
+          create(RangeSchema, { anchorKey: request.anchorKey, targetKey: request.targetKey })
+        );
+        break;
+      }
       case 'command': {
         commandSeq += 1n; // bigint end-to-end — no precision loss before the string key
         const wireCorr = commandSeq;
@@ -1359,6 +1397,24 @@ export function runConnectionWorker(
             found: false,
             index: 0,
             key: '',
+          });
+        }
+        return;
+      case 'range':
+        // Same owner-scoping as LOCATE (#53 slice 2): a RANGE never queues (a buffered query would answer a
+        // stale gesture after reconnect), sends only on a ready socket, and ONLY for a sub_id THIS window
+        // owns — a peer window must neither query nor receive an answer for a subscription it doesn't hold.
+        // Otherwise reply resolved=false at once so the caller keeps a single-select.
+        if (wantConnected && ready && socket && subPorts.get(request.subId) === port) {
+          processRequest(port, request);
+        } else {
+          port.postMessage({
+            kind: 'ranged',
+            correlation: request.correlation,
+            resolved: false,
+            keys: [],
+            truncated: false,
+            spanCount: 0,
           });
         }
         return;

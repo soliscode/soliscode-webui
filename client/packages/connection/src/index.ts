@@ -5,6 +5,7 @@ export {
   type MetadataResult,
   type SubscriptionChannel,
   type LocatedResult,
+  type RangedResult,
   type SubscribedInfo,
   type SubscribeRejection,
   type ResourceClient,

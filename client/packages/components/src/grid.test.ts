@@ -409,6 +409,123 @@ describe('SolisGrid selection (panel linking, ADR-0016)', () => {
   });
 });
 
+describe('SolisGrid range selection across an unloaded anchor (#53 slice 2)', () => {
+  const flush = (): Promise<void> =>
+    new Promise<void>((resolve) => {
+      setTimeout(resolve, 0);
+    });
+
+  // Click an anchor, then drop it out of the loaded window so a subsequent Shift-click takes the
+  // off-window RANGE path (the store reports 1000 total rows but loads only a slice).
+  const offWindowShiftRange = (
+    onRange: SolisGridOptions['onRange'],
+    onRangeTooLarge?: SolisGridOptions['onRangeTooLarge'],
+    extra?: Partial<SolisGridOptions>
+  ): {
+    container: HTMLElement;
+    grid: SolisGrid;
+    onSelectionSetChange: ReturnType<typeof vi.fn>;
+  } => {
+    let loaded: PanelRow[] = [
+      { index: 0, key: 'r0', fields: { a: 'AAPL' } },
+      { index: 1, key: 'r1', fields: { a: 'MSFT' } },
+      { index: 2, key: 'r2', fields: { a: 'TSLA' } },
+    ];
+    const onSelectionSetChange = vi.fn();
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const grid = new SolisGrid(
+      container,
+      { rows: () => loaded, total: () => 1000, onChange: () => () => undefined },
+      {
+        columns: [{ id: 'a', title: 'A' }],
+        selectionMode: 'multiple',
+        keyboardNavigation: true,
+        onRange,
+        onRangeTooLarge,
+        onSelectionSetChange,
+        ...extra,
+      }
+    );
+    const cell = (key: string): HTMLElement | null =>
+      container.querySelector<HTMLElement>(`.sc-row[data-key="${key}"] .sc-cell`);
+    cell('r0')?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 })); // anchor = r0
+    loaded = [{ index: 2, key: 'r2', fields: { a: 'TSLA' } }]; // r0 scrolled out; r2 stays as the target
+    cell('r2')?.dispatchEvent(
+      new MouseEvent('mousedown', { bubbles: true, button: 0, shiftKey: true }) // off-window Shift range
+    );
+    return { container, grid, onSelectionSetChange };
+  };
+
+  it('replaces the selection with the server-returned span keys', async () => {
+    const onRange = vi.fn(() =>
+      Promise.resolve({ resolved: true, keys: ['r0', 'r1', 'r2'], truncated: false, spanCount: 3 })
+    );
+    const { container, grid, onSelectionSetChange } = offWindowShiftRange(onRange);
+    expect(onRange).toHaveBeenCalledWith('r0', 'r2');
+    await flush();
+    expect(onSelectionSetChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keys: ['r0', 'r1', 'r2'] })
+    );
+    grid.destroy();
+    container.remove();
+  });
+
+  it('does not partial-select a truncated range: single-selects the target + reports the span', async () => {
+    const onRange = vi.fn(() =>
+      Promise.resolve({ resolved: true, keys: [], truncated: true, spanCount: 12345 })
+    );
+    const onRangeTooLarge = vi.fn();
+    const { container, grid, onSelectionSetChange } = offWindowShiftRange(onRange, onRangeTooLarge);
+    await flush();
+    expect(onRangeTooLarge).toHaveBeenCalledWith(12345);
+    expect(onSelectionSetChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keys: ['r2'] })
+    );
+    grid.destroy();
+    container.remove();
+  });
+
+  it('drops a superseded off-window range reply (a later gesture wins)', async () => {
+    type RangeReply = { resolved: boolean; keys: string[]; truncated: boolean; spanCount: number };
+    const resolvers: ((r: RangeReply) => void)[] = [];
+    const onRange = vi.fn(() => new Promise<RangeReply>((r) => resolvers.push(r)));
+    const { container, grid, onSelectionSetChange } = offWindowShiftRange(onRange);
+    // A new gesture supersedes the in-flight range: single-select r2 (bumps the selection token).
+    container
+      .querySelector<HTMLElement>('.sc-row[data-key="r2"] .sc-cell')
+      ?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    resolvers[0]?.({ resolved: true, keys: ['r0', 'r1', 'r2'], truncated: false, spanCount: 3 });
+    await flush();
+    expect(onSelectionSetChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keys: ['r2'] })
+    );
+    grid.destroy();
+    container.remove();
+  });
+
+  it('a row context menu supersedes an in-flight off-window range', async () => {
+    type RangeReply = { resolved: boolean; keys: string[]; truncated: boolean; spanCount: number };
+    const resolvers: ((r: RangeReply) => void)[] = [];
+    const onRange = vi.fn(() => new Promise<RangeReply>((r) => resolvers.push(r)));
+    const { container, grid, onSelectionSetChange } = offWindowShiftRange(onRange, undefined, {
+      onRowContextMenu: vi.fn(),
+    });
+    // Right-click r2 → opens the row menu, which finalizes the selection intent (bumps the token).
+    container
+      .querySelector<HTMLElement>('.sc-row[data-key="r2"] .sc-cell')
+      ?.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, clientX: 0, clientY: 0 }));
+    // The stale range reply arrives — it must NOT overwrite the context-menu selection.
+    resolvers[0]?.({ resolved: true, keys: ['r0', 'r1', 'r2'], truncated: false, spanCount: 3 });
+    await flush();
+    expect(onSelectionSetChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ keys: ['r2'] })
+    );
+    grid.destroy();
+    container.remove();
+  });
+});
+
 describe('SolisGrid type-ahead (loaded rows, issue #53)', () => {
   const NAMES: PanelRow[] = [
     { index: 0, key: 'r0', fields: { a: 'Apple' } },

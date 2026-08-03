@@ -11,6 +11,7 @@ import type {
   LocatedMessage,
   MetadataMessage,
   PortRequest,
+  RangedMessage,
   SubMessage,
   WsResultMessage,
   WsErrorMessage,
@@ -265,6 +266,48 @@ describe('createConnectionClient', () => {
     expect(result).toEqual({ found: false, index: 0, key: '' });
     // The gate short-circuits: no locate frame is ever sent to the worker.
     expect(sent.some((m) => (m as PortRequest).type === 'locate')).toBe(false);
+  });
+
+  it('channel.range sends a range request and resolves on the matching reply', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit({ state: 'connected', capabilities: ['range'] } satisfies ConnStatus); // gate open
+    const channel = client.subscribe({ tableRef: 'prices' });
+
+    const promise = channel.range('SIM00010', 'SIM00005');
+    const req = sent.find(
+      (m): m is Extract<PortRequest, { type: 'range' }> => (m as PortRequest).type === 'range'
+    );
+    expect(req).toMatchObject({
+      type: 'range',
+      subId: channel.subId,
+      anchorKey: 'SIM00010',
+      targetKey: 'SIM00005',
+    });
+
+    const keys = ['SIM00005', 'SIM00006', 'SIM00007', 'SIM00008', 'SIM00009', 'SIM00010'];
+    emit({
+      kind: 'ranged',
+      correlation: req?.correlation ?? -1,
+      resolved: true,
+      keys,
+      truncated: false,
+      spanCount: 6,
+    } satisfies RangedMessage);
+
+    expect(await promise).toEqual({ resolved: true, keys, truncated: false, spanCount: 6 });
+  });
+
+  it('channel.range resolves resolved=false without a round-trip when range is not advertised', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit({ state: 'connected', capabilities: [] } satisfies ConnStatus); // no 'range' capability
+    const channel = client.subscribe({ tableRef: 'prices' });
+
+    const result = await channel.range('SIM00010', 'SIM00005');
+    expect(result).toEqual({ resolved: false, keys: [], truncated: false, spanCount: 0 });
+    // The gate short-circuits: no range frame is ever sent to the worker.
+    expect(sent.some((m) => (m as PortRequest).type === 'range')).toBe(false);
   });
 
   it('workspaces.save sends a put wsRequest and resolves the stored entry', async () => {

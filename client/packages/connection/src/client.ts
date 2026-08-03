@@ -33,6 +33,7 @@ import type {
   MetadataUpdateMessage,
   NotificationMessage,
   PortRequest,
+  RangedMessage,
   ResourceChangedMessage,
   SortSpec,
   SubMessage,
@@ -85,6 +86,18 @@ export interface LocatedResult {
   key: string;
 }
 
+/**
+ * The resolved answer to a {@link SubscriptionChannel.range}: the row `keys` of the selection span between
+ * two anchors, in sorted order. `resolved = false` when an anchor is no longer in the view; `truncated`
+ * (with empty `keys` + the full `spanCount`) when the span exceeds the server bound.
+ */
+export interface RangedResult {
+  resolved: boolean;
+  keys: string[];
+  truncated: boolean;
+  spanCount: number;
+}
+
 /** A live subscription: callbacks for its frames plus viewport/teardown controls. */
 export interface SubscriptionChannel {
   readonly subId: number;
@@ -122,6 +135,13 @@ export interface SubscriptionChannel {
     fromIndex: number,
     forward: boolean
   ): Promise<LocatedResult>;
+  /**
+   * Request the row keys of a contiguous selection range between two anchor keys, in the server's full
+   * sorted order (#53 slice 2) — for a Shift range whose anchor scrolled out of the loaded window. Resolves
+   * `resolved = false` — never rejects — when the server lacks the `'range'` capability or an anchor is no
+   * longer in the view, and `truncated` when the span is too large; the caller then keeps a single-select.
+   */
+  range(anchorKey: string, targetKey: string): Promise<RangedResult>;
   unsubscribe(): void;
 }
 
@@ -282,6 +302,8 @@ const PKCE_STORAGE_KEY = 'swp.oidc.pkce';
 const METADATA_TIMEOUT_MS = 15_000;
 /** Backstop a pending LOCATE; on expiry it resolves found=false (the worker replies well within this). */
 const LOCATE_TIMEOUT_MS = 12_000;
+/** Backstop a pending RANGE; on expiry it resolves resolved=false (the worker replies well within this). */
+const RANGE_TIMEOUT_MS = 12_000;
 /** The WS_* repository kind for workspaces (settings + user themes reuse the family later). */
 const WS_RESOURCE = 'workspace';
 
@@ -303,6 +325,9 @@ export function createConnectionClient(
   // A LOCATE settles on a `located` reply (matched by correlation) or the timeout; either resolves the
   // promise (never rejects) so a type-ahead miss silently falls back to the loaded-window scan (#53).
   const pendingLocate = new Map<number, (result: LocatedMessage) => void>();
+  // A RANGE settles on a `ranged` reply (matched by correlation) or the timeout; either resolves the
+  // promise (never rejects) so an off-window range that can't be answered falls back to a single-select.
+  const pendingRange = new Map<number, (result: RangedMessage) => void>();
   // A WS_* request settles on a wsResult (success) OR a wsError (a correlated server ERROR / disconnect,
   // #96) — hence both a resolve and a reject; the shared timeout is the third settle path.
   const pendingWs = new Map<
@@ -346,6 +371,7 @@ export function createConnectionClient(
       | AuthMessage
       | MetadataMessage
       | LocatedMessage
+      | RangedMessage
       | MetadataUpdateMessage
       | WsResultMessage
       | WsErrorMessage
@@ -391,6 +417,11 @@ export function createConnectionClient(
       if (data.kind === 'located') {
         pendingLocate.get(data.correlation)?.(data);
         pendingLocate.delete(data.correlation);
+        return;
+      }
+      if (data.kind === 'ranged') {
+        pendingRange.get(data.correlation)?.(data);
+        pendingRange.delete(data.correlation);
         return;
       }
       if (data.kind === 'wsResult') {
@@ -673,6 +704,31 @@ export function createConnectionClient(
             resolve({ found: result.found, index: result.index, key: result.key });
           });
           send({ type: 'locate', subId, correlation, column, prefix, fromIndex, forward });
+        });
+      },
+      range(anchorKey, targetKey) {
+        return new Promise<RangedResult>((resolve) => {
+          // Gate on the advertised capability — a server without 'range' would not answer, so resolve
+          // resolved=false without a round-trip and keep a single-select of the target.
+          if (!current.capabilities?.includes('range')) {
+            resolve({ resolved: false, keys: [], truncated: false, spanCount: 0 });
+            return;
+          }
+          const correlation = idBase + ++idCounter;
+          const timer = setTimeout(() => {
+            pendingRange.delete(correlation);
+            resolve({ resolved: false, keys: [], truncated: false, spanCount: 0 }); // degrade to single-select
+          }, RANGE_TIMEOUT_MS);
+          pendingRange.set(correlation, (result) => {
+            clearTimeout(timer);
+            resolve({
+              resolved: result.resolved,
+              keys: result.keys,
+              truncated: result.truncated,
+              spanCount: result.spanCount,
+            });
+          });
+          send({ type: 'range', subId, correlation, anchorKey, targetKey });
         });
       },
       unsubscribe() {
