@@ -35,6 +35,8 @@ import com.soliscode.webui.protocol.v1.FieldValue;
 import com.soliscode.webui.protocol.v1.Locate;
 import com.soliscode.webui.protocol.v1.Located;
 import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.v1.Range;
+import com.soliscode.webui.protocol.v1.Ranged;
 import com.soliscode.webui.protocol.v1.ResumeVerdict;
 import com.soliscode.webui.protocol.v1.Resumed;
 import com.soliscode.webui.protocol.v1.Row;
@@ -50,6 +52,7 @@ import com.soliscode.webui.protocol.v1.ViewportUpdate;
 import com.soliscode.webui.protocol.v1.Welcome;
 import com.soliscode.webui.view.FilterCompileException;
 import com.soliscode.webui.view.LocateResult;
+import com.soliscode.webui.view.RangeResult;
 import com.soliscode.webui.view.RowFilter;
 import com.soliscode.webui.view.RowFilters;
 import com.soliscode.webui.view.SortKey;
@@ -80,6 +83,13 @@ final class ResumableSession {
     // A type-ahead prefix beyond this cannot be a real prefix; a longer one fails closed (matches
     // RowFilters.MAX_VALUE_LENGTH intent) so a client cannot spam giant-prefix LOCATE frames.
     private static final int MAX_LOCATE_PREFIX = 256;
+    // Welcome capability advertising the RANGE key-range query (selection across an unloaded anchor, #53).
+    private static final String CAPABILITY_RANGE = "range";
+    // A RANGE spanning more rows than this, or whose keys exceed the byte budget, truncates (no keys) rather
+    // than partial-selecting. The byte budget keeps one RANGED reply well under the 1 MB default max frame
+    // size and a small fraction of the resume buffer, whatever the key lengths.
+    private static final int MAX_RANGE_KEYS = 10_000;
+    private static final long MAX_RANGE_KEY_BYTES = 512L * 1024;
 
     private final String sessionId;
     private final String resumeToken;
@@ -442,6 +452,8 @@ final class ResumableSession {
                 // Advertise the LOCATE row-locator capability so a 1.12 client enables off-window type-ahead
                 // (#53); an older client ignores the field, a 1.11 server never sends it (fail closed).
                 .addCapabilities(CAPABILITY_LOCATE)
+                // Advertise RANGE so a client extends a Shift range across an unloaded anchor (#53 slice 2).
+                .addCapabilities(CAPABILITY_RANGE)
                 .build());
     }
 
@@ -618,6 +630,26 @@ final class ResumableSession {
                 .setFound(result.found())
                 .setIndex(result.found() ? result.index() : 0)
                 .setKey(result.found() ? result.key() : "")
+                .build());
+    }
+
+    /**
+     * Answer a RANGE query on a subscription with a correlated RANGED reply (#53 slice 2): the key set of the
+     * selection range between the two anchors, from the view's order tree. A missing view or an anchor no
+     * longer in the view yields {@code resolved = false}, and a span over {@link #MAX_RANGE_KEYS} rows /
+     * {@link #MAX_RANGE_KEY_BYTES} yields {@code truncated} (no keys) — in both cases the client keeps a
+     * single-select of the target.
+     */
+    void onRange(final int subId, final long correlation, final Range request) {
+        final SubscriptionView view = views.get(subId);
+        final RangeResult result = view != null
+                ? view.range(request.getAnchorKey(), request.getTargetKey(), MAX_RANGE_KEYS, MAX_RANGE_KEY_BYTES)
+                : RangeResult.unresolved();
+        send(subId, MsgType.MSG_TYPE_RANGED, correlation, Ranged.newBuilder()
+                .setResolved(result.resolved())
+                .setTruncated(result.truncated())
+                .addAllKeys(result.keys())
+                .setSpanCount(result.spanCount())
                 .build());
     }
 

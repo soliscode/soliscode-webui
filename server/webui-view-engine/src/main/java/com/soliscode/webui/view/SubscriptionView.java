@@ -72,6 +72,18 @@ public abstract class SubscriptionView implements AutoCloseable {
     }
 
     /**
+     * The row keys of a contiguous selection range between the two anchor keys, in this view's current
+     * sorted order (#53 slice 2) — used when a Shift range's anchor has scrolled out of the client's loaded
+     * window. Bounded by {@code maxKeys} (row count) and {@code maxKeyBytes} (summed UTF-8 key bytes, a
+     * conservative transport-frame budget); a larger span returns {@link RangeResult#truncated}. The default
+     * is unanswerable (a tree view has no order tree) — the client keeps its viewport-scoped range.
+     */
+    public RangeResult range(final String anchorKey, final String targetKey, final int maxKeys,
+            final long maxKeyBytes) {
+        return RangeResult.unresolved();
+    }
+
+    /**
      * Applies a full-state SUBSCRIBE_UPDATE (doc 08 T19) — sort, the membership filter, and the expand
      * set together — as one atomic change emitting a single window diff. The default applies them
      * sequentially; the concrete views override it to do their relevant pair under one monitor with a

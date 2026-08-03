@@ -1,5 +1,7 @@
 package com.soliscode.webui.view;
 
+import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
@@ -81,6 +83,50 @@ public final class ViewInstance extends SubscriptionView {
             final int target = inBlock ? fromIndex : (forward ? lo : hi - 1);
             return LocateResult.at(target, tree.select(target).key().value());
         }
+    }
+
+    /**
+     * Range keys for a Shift-selection across an unloaded anchor (#53 slice 2): resolve both anchor keys to
+     * their ranks in the order tree (via the membership map), then return the keys in {@code [lo, hi]}
+     * inclusive in sorted order. Fails closed — an anchor absent from the view (deleted / filtered) is
+     * {@link RangeResult#unresolved}; a span over {@code maxKeys} rows or {@code maxKeyBytes} of summed
+     * UTF-8 key bytes is {@link RangeResult#truncated} (no keys), so a too-large range is never silently
+     * partial-selected.
+     */
+    @Override
+    public RangeResult range(final String anchorKey, final String targetKey, final int maxKeys,
+            final long maxKeyBytes) {
+        synchronized (table) {
+            final int anchorIndex = indexOfKey(anchorKey);
+            final int targetIndex = indexOfKey(targetKey);
+            if (anchorIndex < 0 || targetIndex < 0) {
+                return RangeResult.unresolved();
+            }
+            final int lo = Math.min(anchorIndex, targetIndex);
+            final int hi = Math.max(anchorIndex, targetIndex);
+            final int spanCount = hi - lo + 1;
+            if (spanCount > maxKeys) {
+                return RangeResult.truncated(spanCount);
+            }
+            final List<String> keys = new ArrayList<>(spanCount);
+            long bytes = 0;
+            for (final Row row : tree.range(lo, hi + 1)) {
+                final String key = row.key().value();
+                bytes += key.getBytes(StandardCharsets.UTF_8).length;
+                if (bytes > maxKeyBytes) {
+                    return RangeResult.truncated(spanCount);
+                }
+                keys.add(key);
+            }
+            return RangeResult.of(keys, spanCount);
+        }
+    }
+
+    /** The rank of {@code key} in the order tree, or {@code -1} if it is not a member of this view. */
+    private int indexOfKey(final String key) {
+        final RecordKey recordKey = RecordKey.of(key);
+        final FieldMap fields = members.get(recordKey);
+        return fields == null ? -1 : tree.rank(new Row(recordKey, fields));
     }
 
     private String sortValue(final String column, final int index) {
