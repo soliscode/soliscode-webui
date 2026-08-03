@@ -18,6 +18,12 @@
     instrument universe with a random-walk price feed for the M1 vertical slice and load tests.
     Runs the plugin TCK.</description>
 
+  <properties>
+    <!-- Must equal MarketSimulatorPlugin's PluginDescriptor.spiVersion() — the host cross-checks the
+         manifest header against the descriptor (#46). -->
+    <solis.spi.version>0.2.0</solis.spi.version>
+  </properties>
+
   <dependencies>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
@@ -43,5 +49,27 @@
       <type>test-jar</type>
       <scope>test</scope>
     </dependency>
+    <!-- The real host discovery, to prove the shaded jar is discoverable (packaging IT). -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-plugin-host</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+      <scope>test</scope>
+    </dependency>
   </dependencies>
+
+  <build>
+    <plugins>
+      <!-- Package the discoverable `-plugin` shaded jar; config inherited from the parent. -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-shade-plugin</artifactId>
+      </plugin>
+      <!-- Run the packaging IT (post-package, so the shaded jar exists). -->
+      <plugin>
+        <groupId>org.apache.maven.plugins</groupId>
+        <artifactId>maven-failsafe-plugin</artifactId>
+      </plugin>
+    </plugins>
+  </build>
 </project>

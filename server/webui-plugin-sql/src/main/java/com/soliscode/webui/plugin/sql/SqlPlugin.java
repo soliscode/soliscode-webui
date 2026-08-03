@@ -84,6 +84,21 @@ public final class SqlPlugin implements DataSourcePlugin {
         this.username = context.config().getString("username", "");
         this.password = context.config().getString("password", "");
         this.pollIntervalMs = context.config().getLong("pollIntervalMs", 500);
+        // Load the bundled JDBC driver via THIS (plugin) classloader, AFTER config validation so a bad
+        // config fails before any side effect. Loading the class triggers the driver's own one-time
+        // self-registration with DriverManager — idempotent (the class loads once per classloader, no matter
+        // how many instances init). This is necessary because when packaged as a discoverable shaded jar
+        // (#46) the plugin runs under the host's child-first isolation, where DriverManager's ServiceLoader
+        // auto-discovery scans the app classpath, not the isolated plugin jar.
+        ensureJdbcDriverLoaded();
+    }
+
+    private static void ensureJdbcDriverLoaded() {
+        try {
+            Class.forName("org.postgresql.Driver");
+        } catch (final ClassNotFoundException e) {
+            throw new IllegalStateException("the bundled PostgreSQL JDBC driver is missing from the plugin", e);
+        }
     }
 
     @Override

@@ -68,11 +68,22 @@ JSON config schema (validated by `webui-metadata` at publish and by `PluginConte
 registers via `META-INF/services`, and runs the TCK plus source-specific tests. One plugin
 class, many configured sources (doc 06).
 
-**Packaging — shaded plugin jars**: `maven-shade-plugin` bundles and relocates all third-party
-dependencies under `com.soliscode.webui.plugins.shaded.*` (SPI + `webui-common` are
-`provided`, supplied by the host). Manifest entries:
-`SolisCode-Plugin-Id`, `SolisCode-Plugin-Version`, `SolisCode-SPI-Version` (checked by
-`webui-plugin-host` against its supported range at load).
+**Packaging — shaded plugin jars** (#46): `maven-shade-plugin` bundles each plugin's own third-party
+runtime dependencies into an **attached `-plugin`-classified** shaded jar (the discoverable deliverable;
+the main jar stays a normal library — the TCK target, and the simulator is also a monolith/adapter compile
+dep). The SPI (`webui-datasource-spi`) and `webui-common` are **excluded** from the bundle (`artifactSet`
+excludes), supplied by the host. No dependency relocation is needed: the host loads each jar in an isolated
+**child-first classloader** (`plugin-host.md` §discovery), so two plugins bundling different versions of the
+same library don't collide — the classloader boundary provides the isolation relocation otherwise would.
+The one host-read manifest entry is `SolisCode-SPI-Version` (checked against the host's supported range at
+load, and cross-checked for equality against the plugin's `PluginDescriptor.spiVersion()`); the plugin id
+and version come from the descriptor, not the manifest. A JDBC plugin registers its bundled driver
+explicitly (`DriverManager` auto-discovery does not scan an isolated plugin jar).
+
+**Deployment wiring**: the built `*-plugin.jar` artifacts are staged into an adapter/monolith's
+`webui.plugins.dir` (default `/opt/webui/plugins`) by the container image build (a distribution assembly of
+the selected plugin jars); the host then discovers them at startup via `PluginDiscovery`. The monolith may
+instead preload a compiled-in plugin (the simulator) for dev without a directory.
 
 ### webui-plugin-sql
 
