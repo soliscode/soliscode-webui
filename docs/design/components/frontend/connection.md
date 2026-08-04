@@ -147,10 +147,14 @@ the normal subscribe path and re-snapshot — stale-then-swap, never silence.
 1. Accession: take epoch, `LEADER_ANNOUNCE{epoch, leaderKey}`.
 2. Every window's client (the leader's own included) replays on the new epoch: `start`, then per
    live subscription `subscribe{reattach: true}` carrying the client-retained **effective** spec
-   (initial spec merged with every sort/expand/filter update and the latest viewport), then its
-   `linkJoin`s. The client retains this state itself — the old leader's merged copy died with it.
+   (initial spec merged with every sort/expand/filter update and the latest viewport) and the
+   highest stream seq that window **applied** (`lastSeq` — the successor max-merges it into its
+   watermarks before `HELLO`, so resume never re-delivers frames the UI already consumed, even
+   when the cached snapshot's watermarks lag by up to a publication interval), then its
+   `linkJoin`s, closed by an explicit **`reattachDone`** end-of-replay marker.
 3. The leader holds the socket closed for a short re-attach window (bounded, ~300 ms, ended early
-   when every bus key seen alive in the last liveness interval has re-attached), binding
+   when every bus key seen alive in the last liveness interval has delivered its `reattachDone` —
+   the `start` alone is no proof the replay's tail arrived over an async channel), binding
    `subPorts`/link members as replays arrive.
 4. Only then `HELLO` with the cached resume token + watermarks. A sub the `RESUMED` verdict marks
    CONTINUOUS whose re-attach is already bound needs no wire frame (routing-bind only, replay

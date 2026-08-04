@@ -2210,6 +2210,168 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
   });
 });
 
+// The takeover seam (ADR-0005 fallback slice 2; connection.md §Host state seam + §Takeover
+// re-attach): a successor leader seeds the incumbent's session and binds re-attached routes
+// without disturbing CONTINUOUS streams; the incumbent publishes its state for that successor.
+describe('worker takeover seam (seeding, reattach, state publication)', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const SEED = {
+    sessionId: 's-prev',
+    resumeToken: 'r-cached',
+    lastSeqBySub: { '7': 42n },
+    capabilities: ['locate'],
+    heartbeatMs: 5000,
+    authState: 'authenticated' as const,
+  };
+
+  function bootSeeded() {
+    const scope: HostScope = { onconnect: null };
+    runConnectionWorker(scope, { initialState: SEED });
+    const { port, posted, send } = fakePort();
+    scope.onconnect?.({ ports: [port] });
+    return { posted, send };
+  }
+
+  it('a seeded host resumes the incumbent session: HELLO carries the cached token + watermarks', () => {
+    const { send } = bootSeeded();
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev-1' });
+    const ws = socket();
+    ws.open();
+
+    const hello = lastFrame(ws.sent).payload as Hello;
+    expect(hello.resume?.sessionToken).toBe('r-cached');
+    expect(hello.resume?.lastSeq[7]).toBe(42n);
+  });
+
+  it('a re-attach APPLIED watermark newer than the cached one wins the HELLO ack (Codex !280)', () => {
+    const { send } = bootSeeded(); // cached watermark for sub 7 is 42
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev-1' });
+    // The window applied up to 45 before the old leader died (the cache lags by ≤ one tick) —
+    // and another window's stale 40 must NOT regress the merged value.
+    send({
+      type: 'subscribe',
+      subId: 7,
+      spec: { tableRef: 'prices' },
+      reattach: true,
+      lastSeq: 45n,
+    });
+    send({
+      type: 'subscribe',
+      subId: 8,
+      spec: { tableRef: 'orders' },
+      reattach: true,
+      lastSeq: 40n,
+    });
+    const ws = socket();
+    ws.open();
+
+    const hello = lastFrame(ws.sent).payload as Hello;
+    expect(hello.resume?.lastSeq[7]).toBe(45n); // max(cached 42, applied 45)
+    expect(hello.resume?.lastSeq[8]).toBe(40n); // unknown to the cache — the applied value
+  });
+
+  it('a reattach flushed inside the RESUMED window binds a CONTINUOUS sub with NO wire frame', () => {
+    const { posted, send } = bootSeeded();
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev-1' });
+    // The re-attach arrives BEFORE the handshake settles (the barrier flushed it): it queues.
+    send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' }, reattach: true });
+    const ws = socket();
+    ws.open();
+    ws.emit(
+      serverFrame(
+        1,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.CONTINUOUS }] })
+      )
+    );
+
+    // Bind-only: no SUBSCRIBE went out, no resnapshot was signalled…
+    expect(sentTypes(ws)).not.toContain(MsgType.SUBSCRIBE);
+    expect(posted.some((m) => (m as { kind?: string }).kind === 'resnapshot')).toBe(false);
+    // …and the continuous stream's replay routes to the re-attached window.
+    ws.emit(serverFrame(43, MsgType.DELTA, 7, create(DeltaSchema, { upserts: [], totalRows: 5n })));
+    expect(posted.some((m) => (m as { kind?: string }).kind === 'delta')).toBe(true);
+  });
+
+  it('a GAP-verdict reattach re-subscribes with the resnapshot flow', () => {
+    const { posted, send } = bootSeeded();
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev-1' });
+    send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' }, reattach: true });
+    const ws = socket();
+    ws.open();
+    ws.emit(
+      serverFrame(
+        1,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.GAP }] })
+      )
+    );
+
+    expect(sentTypes(ws)).toContain(MsgType.SUBSCRIBE);
+    expect(posted.some((m) => (m as { kind?: string }).kind === 'resnapshot')).toBe(true);
+  });
+
+  it('a LATE reattach (after the RESUMED flush) re-snapshots even though the verdict was CONTINUOUS', () => {
+    const { posted, send } = bootSeeded();
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev-1' });
+    const ws = socket();
+    ws.open();
+    ws.emit(
+      serverFrame(
+        1,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, { subs: [{ subId: 7, verdict: ResumeVerdict.CONTINUOUS }] })
+      )
+    );
+
+    // The re-attach missed the flush window — its replay already passed. Fail-safe: re-snapshot.
+    send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' }, reattach: true });
+    expect(sentTypes(ws)).toContain(MsgType.SUBSCRIBE);
+    expect(posted.some((m) => (m as { kind?: string }).kind === 'resnapshot')).toBe(true);
+  });
+
+  it('publishes the host state on WELCOME and refreshes watermarks on the periodic tick', () => {
+    const snapshots: { resumeToken?: string; lastSeqBySub: Record<string, bigint> }[] = [];
+    const scope: HostScope = { onconnect: null };
+    runConnectionWorker(scope, {
+      onStateChange: (s) =>
+        snapshots.push({ resumeToken: s.resumeToken, lastSeqBySub: s.lastSeqBySub }),
+    });
+    const { port, send: sendReq } = fakePort();
+    scope.onconnect?.({ ports: [port] });
+    sendReq({ type: 'start', url: 'ws://x/swp', devToken: 'dev-1' });
+    const ws = socket();
+    ws.open();
+    ws.emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-1', resumeToken: 'r-1' })
+      )
+    );
+    expect(snapshots.at(-1)?.resumeToken).toBe('r-1');
+
+    sendReq({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } });
+    ws.emit(serverFrame(9, MsgType.DELTA, 7, create(DeltaSchema, { upserts: [], totalRows: 1n })));
+    vi.advanceTimersByTime(5_000); // the watermark tick
+    expect(snapshots.at(-1)?.lastSeqBySub['7']).toBe(9n);
+  });
+});
+
 // The full-detach path (connection.md §Worker lifecycle + §Follower liveness, ADR-0005 fallback):
 // portClosing must free EVERYTHING the window owned, not just its link members — the server must
 // stop paying for a dead window's streams, and status fan-out must stop reaching its port.

@@ -2,7 +2,10 @@ import { create } from '@bufbuild/protobuf';
 import {
   decodeProto,
   encodeProto,
+  DeltaSchema,
   MsgType,
+  ResumedSchema,
+  ResumeVerdict,
   SubscribedSchema,
   WelcomeSchema,
   type Hello,
@@ -297,5 +300,154 @@ describe('fallback connection (ADR-0005): windows share one session behind the c
     expect(second.role()).toBe('leader');
     expect(stored.get(EPOCH_STORAGE_KEY)).toBe('1'); // garbage → 0 → bumped to 1
     second.stop();
+  });
+});
+
+// The ordered, loss-free takeover (ADR-0005 slice 2; connection.md §Takeover re-attach): a
+// promoted follower collects every window's session replay behind the barrier, boots the host
+// seeded with the incumbent's published snapshot, and only then reconnects — CONTINUOUS streams
+// bind without a wire frame and their replay flows to the re-attached windows.
+describe('fallback takeover (barrier + seeded resume)', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const flush = (): Promise<void> => Promise.resolve();
+
+  function takeoverEnv() {
+    const hub = busHub();
+    const locks = fakeLockManager();
+    const epochStore = memoryEpochStore();
+    const barrierTasks: (() => void)[] = [];
+    let nowMs = 0;
+    const makeWindow = (busKey: string): FallbackConnection =>
+      createFallbackConnection({
+        workerOptions: {},
+        busKey,
+        locks,
+        channel: hub.make(),
+        epochStore,
+        schedule: () => () => undefined,
+        delay: (task) => {
+          barrierTasks.push(task);
+          return () => undefined;
+        },
+        now: () => nowMs,
+      });
+    return {
+      makeWindow,
+      fireBarrier: (): void => {
+        barrierTasks.shift()?.();
+      },
+      advance: (ms: number): void => {
+        nowMs += ms;
+      },
+    };
+  }
+
+  it('a leader death promotes a follower; sessions re-attach and resume the incumbent session', async () => {
+    const env = takeoverEnv();
+    const a = env.makeWindow('A');
+    createConnectionClient(a, { url: 'ws://x/swp', devToken: 'dev-1' });
+    const b = env.makeWindow('B');
+    createConnectionClient(b, { url: 'ws://x/swp', devToken: 'dev-1' });
+    const c = env.makeWindow('C');
+    const clientC = createConnectionClient(c, { url: 'ws://x/swp', devToken: 'dev-1' });
+
+    // The incumbent session: A leads, connects, publishes its state (r-1) to every follower.
+    const ws0 = socket();
+    ws0.open();
+    ws0.emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-1', resumeToken: 'r-1', heartbeatMs: 5000 })
+      )
+    );
+    const channel = clientC.subscribe({ tableRef: 'prices' });
+    const deltas: unknown[] = [];
+    channel.onDelta((d) => deltas.push(d));
+    ws0.emit(
+      serverFrame(2, MsgType.SUBSCRIBED, channel.subId, create(SubscribedSchema, { totalRows: 1n }))
+    );
+
+    // The leader dies. B (next in the lock queue) accedes and collects re-attaches.
+    a.stop();
+    await flush();
+    expect(b.role()).toBe('leader');
+    // Loss-free ordering: NO new socket until the barrier ends — routes bind first.
+    expect(FakeWebSocket.instances).toHaveLength(1);
+
+    env.fireBarrier();
+    expect(FakeWebSocket.instances).toHaveLength(2);
+    const ws1 = socket(1);
+    ws1.open();
+    // The successor resumed the INCUMBENT session: the cached snapshot's token rode HELLO.
+    const hello = decodeProto(ws1.sent[0] ?? new Uint8Array()).payload as Hello;
+    expect(hello.resume?.sessionToken).toBe('r-1');
+
+    // C's re-attach was collected behind the barrier: a CONTINUOUS verdict binds it with NO
+    // wire frame, and the resumed stream's replay reaches C's client across the bus.
+    ws1.emit(
+      serverFrame(
+        1,
+        MsgType.RESUMED,
+        0,
+        create(ResumedSchema, {
+          subs: [{ subId: channel.subId, verdict: ResumeVerdict.CONTINUOUS }],
+        })
+      )
+    );
+    const resubscribes = ws1.sent
+      .map((bts) => decodeProto(bts))
+      .filter((f) => f.type === MsgType.SUBSCRIBE);
+    expect(resubscribes).toHaveLength(0);
+    ws1.emit(
+      serverFrame(
+        9,
+        MsgType.DELTA,
+        channel.subId,
+        create(DeltaSchema, { upserts: [], totalRows: 1n })
+      )
+    );
+    expect(deltas).toHaveLength(1);
+    expect(c.role()).toBe('follower');
+  });
+
+  it('the barrier ends early when every recently-alive window has re-attached', async () => {
+    const env = takeoverEnv();
+    const a = env.makeWindow('A');
+    createConnectionClient(a, { url: 'ws://x/swp', devToken: 'dev-1' });
+    const b = env.makeWindow('B');
+    createConnectionClient(b, { url: 'ws://x/swp', devToken: 'dev-1' });
+    const ws0 = socket();
+    ws0.open();
+    ws0.emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-1', resumeToken: 'r-1', heartbeatMs: 5000 })
+      )
+    );
+
+    // A's liveness signal goes stale before it dies: B then only waits for ITSELF, so its own
+    // synchronous replay closes the barrier without any timer — the takeover is instant.
+    env.advance(60_000);
+    a.stop();
+    await flush();
+    expect(b.role()).toBe('leader');
+    expect(FakeWebSocket.instances).toHaveLength(2); // no fireBarrier() needed
+    socket(1).open(); // HELLO goes out on open — carrying the seeded resume token
+    const hello = decodeProto(socket(1).sent[0] ?? new Uint8Array()).payload as Hello;
+    expect(hello.resume?.sessionToken).toBe('r-1');
   });
 });

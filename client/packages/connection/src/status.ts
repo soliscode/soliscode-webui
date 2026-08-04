@@ -119,7 +119,13 @@ export type PortRequest =
   | { type: 'start'; url: string; devToken?: string; windowId?: string; clientApp?: string }
   | { type: 'authExchange'; code: string; verifier: string }
   | { type: 'logout' }
-  | { type: 'subscribe'; subId: number; spec: SubscribeSpec }
+  // `reattach` marks a takeover session-replay subscribe (ADR-0005 fallback; connection.md
+  // §Takeover re-attach): the client re-supplies a subscription the OLD leader held. The new host
+  // binds routing without a wire frame when the sub resumed CONTINUOUS inside the re-attach
+  // window; otherwise (GAP / unknown / late) it re-subscribes with the resnapshot flow.
+  // `lastSeq` rides only with `reattach`: the highest stream seq this window APPLIED — merged
+  // into the successor's watermarks BEFORE its HELLO so resume never re-delivers applied frames.
+  | { type: 'subscribe'; subId: number; spec: SubscribeSpec; reattach?: boolean; lastSeq?: bigint }
   // A full-state SUBSCRIBE_UPDATE (doc 08 T19). Any dimension may be omitted; the worker fills the
   // missing ones from the remembered spec so the wire frame always carries the complete sort + filter +
   // expand.
@@ -199,7 +205,12 @@ export type PortRequest =
   // The window is going away (`pagehide`): drop all of this port's link members so a closed/reloaded window
   // does not leave stale (windowId, panelId) entries fanning to a dead port (issue #58). Best-effort — a
   // crash skips it; a future heartbeat would reap those. Sent before unload while the port can still post.
-  | { type: 'portClosing' };
+  | { type: 'portClosing' }
+  // End-of-replay marker (ADR-0005 takeover): the client sends this after its `hostChanged`
+  // session replay (start → subscribes → linkJoins), so the successor's re-attach barrier counts
+  // a window complete only once its WHOLE replay arrived — the `start` alone is not enough over
+  // an async channel (Codex !280). The host itself ignores it.
+  | { type: 'reattachDone' };
 
 /** A panel-linking channel id: the unlinked sentinel `'none'` or a framework palette colour. */
 export type ChannelId = string;
@@ -223,6 +234,16 @@ export interface Context {
  * A **replay-on-join** carries `target` (the joining panel, the only recipient) with empty origin fields.
  * `originWindow` is optional for new-client/old-worker skew: absent → fall back to origin-by-panelId only.
  */
+/**
+ * The connection host changed underneath this window (ADR-0005 leader-fallback takeover; the
+ * SharedWorker path never sends it). The client replays its retained session — `start`, every
+ * live subscription as `subscribe{reattach}` with its EFFECTIVE spec, link joins — and fails its
+ * in-flight correlated requests fast (the dead leader cannot run its own failure paths).
+ */
+export interface HostChangedMessage {
+  kind: 'hostChanged';
+}
+
 export interface LinkContextMessage {
   kind: 'linkContext';
   channel: ChannelId;
@@ -406,12 +427,16 @@ export interface NotificationMessage {
  * bare {@link ConnStatus}; these carry a `kind` discriminator so the window can tell them apart.
  */
 export type SubMessage =
-  | { kind: 'subscribed'; subId: number; schema: DecodedColumn[]; totalRows: number }
+  // `seq` on `subscribed`/`delta` is the frame's stream sequence: the client retains the highest
+  // it has APPLIED per sub and hands it back on a takeover re-attach (`subscribe.lastSeq`), so a
+  // successor's HELLO acks exactly what the windows consumed — a stale cached watermark cannot
+  // make the server re-deliver frames the UI already applied (ADR-0005; Codex !280).
+  | { kind: 'subscribed'; subId: number; schema: DecodedColumn[]; totalRows: number; seq: bigint }
   // The worker is re-SUBSCRIBING this stream after a gap (RESUMED{GAP}) or a non-resumed reconnect — a
   // re-snapshot is incoming. The window arms its store for an atomic epoch swap (keep stale rows shown);
   // the swap commits on the following `subscribed` echo. Purely internal (not an SWP wire frame).
   | { kind: 'resnapshot'; subId: number }
-  | { kind: 'delta'; subId: number; delta: DecodedDelta }
+  | { kind: 'delta'; subId: number; delta: DecodedDelta; seq: bigint }
   // `terminal` is false for a reject that arrives AFTER the stream was confirmed (a SUBSCRIBE_UPDATE
   // reject, e.g. INVALID_FILTER): the subscription stays live and the panel reverts the change, rather
   // than tearing the stream down. A reject before SUBSCRIBED (unknown table, bad initial filter) is

@@ -27,6 +27,7 @@ import type {
   Context,
   DecodedColumn,
   DecodedDelta,
+  HostChangedMessage,
   LinkContextMessage,
   LocatedMessage,
   MetadataMessage,
@@ -324,7 +325,12 @@ export function createConnectionClient(
   const statusListeners = new Set<(s: ConnStatus) => void>();
   const authListeners = new Set<(a: AuthMessage) => void>();
   const channels = new Map<number, ChannelInternals>();
-  const pendingMetadata = new Map<number, (result: MetadataResult) => void>();
+  // A metadata fetch keeps its reject so a leader change can fail it FAST (ADR-0005 takeover) —
+  // the dead host can't answer, and waiting out the 15s timeout would stall the app shell.
+  const pendingMetadata = new Map<
+    number,
+    { resolve: (result: MetadataResult) => void; reject: (error: Error) => void }
+  >();
   // A LOCATE settles on a `located` reply (matched by correlation) or the timeout; either resolves the
   // promise (never rejects) so a type-ahead miss silently falls back to the loaded-window scan (#53).
   const pendingLocate = new Map<number, (result: LocatedMessage) => void>();
@@ -348,6 +354,18 @@ export function createConnectionClient(
   const linkListeners = new Map<string, (context: Context, cause: string) => void>();
   const linkChannelOf = new Map<string, ChannelId>();
   let linkCauseCounter = 0;
+
+  // Session-replay retention (ADR-0005 takeover; connection.md §Takeover re-attach): the client —
+  // not the host, whose merged copy dies with a dead leader — retains each live subscription's
+  // EFFECTIVE spec (initial spec merged with every sort/expand/filter update + latest viewport)
+  // and its in-flight command correlations. On `hostChanged` it replays start → per-sub
+  // subscribe{reattach} → linkJoins, and synthesizes the failure paths the dead host can't run.
+  // Unused (but harmless) on the SharedWorker path, which never sends `hostChanged`.
+  const retainedSubs = new Map<number, SubscribeSpec>();
+  // The highest stream seq this window APPLIED per sub (from `subscribed`/`delta` dispatch) —
+  // handed back on re-attach so the successor's resume never re-delivers applied frames.
+  const appliedSeqOfSub = new Map<number, bigint>();
+  const liveCommands = new Set<number>();
 
   // This window's stable identity for panel linking (issue #58): sent to the worker at `start` so link
   // members key by (windowId, panelId) — two windows on the same panel id don't collide — and used here
@@ -381,8 +399,62 @@ export function createConnectionClient(
       | ResourceChangedMessage
       | CommandMessage
       | NotificationMessage
-      | LinkContextMessage;
+      | LinkContextMessage
+      | HostChangedMessage;
     if ('kind' in data) {
+      if (data.kind === 'hostChanged') {
+        // The connection host changed underneath us (a leader-fallback takeover; the SharedWorker
+        // path never sends this). Fail the in-flight correlated work FAST — the dead host cannot
+        // run its own failure paths — then replay the retained session to the new host.
+        for (const [, entry] of pendingMetadata) {
+          entry.reject(new Error('connection host changed'));
+        }
+        pendingMetadata.clear();
+        for (const [correlation, settle] of [...pendingLocate]) {
+          settle({ kind: 'located', correlation, found: false, index: 0, key: '' });
+        }
+        pendingLocate.clear();
+        for (const [correlation, settle] of [...pendingRange]) {
+          settle({
+            kind: 'ranged',
+            correlation,
+            resolved: false,
+            keys: [],
+            truncated: false,
+            spanCount: 0,
+          });
+        }
+        pendingRange.clear();
+        for (const [, entry] of pendingWs) {
+          entry.reject(new Error('connection host changed'));
+        }
+        pendingWs.clear();
+        // Commands are never retried (D1): every in-flight one surfaces unknown-outcome.
+        for (const correlation of [...liveCommands]) {
+          for (const cb of commandListeners) {
+            cb({ kind: 'commandDisconnected', correlation });
+          }
+        }
+        liveCommands.clear();
+        // Replay: identity, then every live subscription with its effective spec + applied
+        // watermark, then links — closed by the end-of-replay marker the successor's barrier
+        // counts (the `start` alone is not proof the whole replay arrived; Codex !280).
+        sendStart();
+        for (const [subId, spec] of retainedSubs) {
+          send({
+            type: 'subscribe',
+            subId,
+            spec: { ...spec },
+            reattach: true,
+            lastSeq: appliedSeqOfSub.get(subId),
+          });
+        }
+        for (const [panelId, channel] of linkChannelOf) {
+          send({ type: 'linkJoin', panelId, channel });
+        }
+        send({ type: 'reattachDone' });
+        return;
+      }
       if (data.kind === 'linkContext') {
         // A targeted message (replay-on-join) goes only to its `target` panel; an untargeted broadcast
         // goes to every local panel on that channel except the origin (origin exclusion). The origin is
@@ -413,7 +485,7 @@ export function createConnectionClient(
         return;
       }
       if (data.kind === 'metadata') {
-        pendingMetadata.get(data.correlation)?.(data);
+        pendingMetadata.get(data.correlation)?.resolve(data);
         pendingMetadata.delete(data.correlation);
         return;
       }
@@ -468,6 +540,9 @@ export function createConnectionClient(
         data.kind === 'commandTimeout' ||
         data.kind === 'commandDisconnected'
       ) {
+        if (data.kind !== 'commandAck') {
+          liveCommands.delete(data.correlation); // one terminal per command frees the retention
+        }
         for (const cb of commandListeners) {
           cb(data);
         }
@@ -485,13 +560,17 @@ export function createConnectionClient(
   // The worker takes OIDC endpoints from its own build-time options, never from this message — so
   // `start` carries only the connect URL (origin-checked worker-side), an optional dev token, and this
   // window's link identity (bound per-port worker-side for panel-linking member keying, issue #58).
-  send({
-    type: 'start',
-    url: opts.url,
-    devToken: opts.devToken,
-    windowId,
-    clientApp: opts.clientApp,
-  });
+  // Factored so a leader-fallback `hostChanged` replay re-sends the identical identity.
+  function sendStart(): void {
+    send({
+      type: 'start',
+      url: opts.url,
+      devToken: opts.devToken,
+      windowId,
+      clientApp: opts.clientApp,
+    });
+  }
+  sendStart();
   if (oidc) {
     consumeRedirect();
   }
@@ -572,9 +651,15 @@ export function createConnectionClient(
         pendingMetadata.delete(correlation);
         reject(new Error('metadata request timed out'));
       }, METADATA_TIMEOUT_MS);
-      pendingMetadata.set(correlation, (result) => {
-        clearTimeout(timer);
-        resolve(result);
+      pendingMetadata.set(correlation, {
+        resolve: (result) => {
+          clearTimeout(timer);
+          resolve(result);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
       });
       send({ type: 'metadataGet', correlation, appId, etag });
     });
@@ -678,15 +763,32 @@ export function createConnectionClient(
         return () => resnapshotCbs.delete(cb);
       },
       setViewport(first, last) {
+        const retained = retainedSubs.get(subId);
+        if (retained !== undefined) {
+          retained.first = first;
+          retained.last = last;
+        }
         send({ type: 'viewport', subId, first, last });
       },
       updateSort(sort) {
+        const retained = retainedSubs.get(subId);
+        if (retained !== undefined) {
+          retained.sort = sort;
+        }
         send({ type: 'subscribeUpdate', subId, sort });
       },
       updateExpanded(expandedKeys) {
+        const retained = retainedSubs.get(subId);
+        if (retained !== undefined) {
+          retained.hierarchyExpand = expandedKeys;
+        }
         send({ type: 'subscribeUpdate', subId, expandedKeys });
       },
       updateFilter(filter) {
+        const retained = retainedSubs.get(subId);
+        if (retained !== undefined) {
+          retained.filter = filter;
+        }
         send({ type: 'subscribeUpdate', subId, filter });
       },
       locate(column, prefix, fromIndex, forward) {
@@ -737,12 +839,15 @@ export function createConnectionClient(
       unsubscribe() {
         send({ type: 'unsubscribe', subId });
         channels.delete(subId);
+        retainedSubs.delete(subId);
+        appliedSeqOfSub.delete(subId);
       },
     };
 
     const dispatch = (message: SubMessage): void => {
       switch (message.kind) {
         case 'subscribed':
+          appliedSeqOfSub.set(subId, message.seq); // this window's applied watermark (takeover)
           for (const cb of subscribedCbs) {
             cb({ schema: message.schema, totalRows: message.totalRows });
           }
@@ -753,6 +858,7 @@ export function createConnectionClient(
           }
           break;
         case 'delta':
+          appliedSeqOfSub.set(subId, message.seq); // this window's applied watermark (takeover)
           for (const cb of deltaCbs) {
             cb(message.delta);
           }
@@ -770,6 +876,8 @@ export function createConnectionClient(
           // rejected SUBSCRIBE_UPDATE, e.g. a bad filter) leaves the live subscription in place.
           if (message.terminal) {
             channels.delete(subId);
+            retainedSubs.delete(subId); // a torn-down stream must not be replayed on takeover
+            appliedSeqOfSub.delete(subId);
           }
           break;
         case 'tableStatus':
@@ -783,6 +891,7 @@ export function createConnectionClient(
     };
 
     channels.set(subId, { dispatch });
+    retainedSubs.set(subId, { ...spec }); // effective spec; updates merge in for takeover replay
     send({ type: 'subscribe', subId, spec });
     return channel;
   };
@@ -866,6 +975,7 @@ export function createConnectionClient(
     },
     subscribe,
     submitCommand(correlation, commandId, params, timeoutMs, groupId) {
+      liveCommands.add(correlation); // retained until its terminal (takeover unknown-outcome)
       send({ type: 'command', correlation, commandId, params, timeoutMs, groupId });
     },
     onCommandEvent(cb) {
@@ -873,6 +983,7 @@ export function createConnectionClient(
       return () => commandListeners.delete(cb);
     },
     releaseCommand(correlation) {
+      liveCommands.delete(correlation); // the tracker gave up — no takeover synthesis either
       send({ type: 'commandRelease', correlation });
     },
     recordAction(action, opts) {

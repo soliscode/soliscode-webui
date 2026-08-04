@@ -130,14 +130,21 @@ describe('createConnectionClient', () => {
       subId: channel.subId,
       schema: [{ id: 'symbol', type: 1 }],
       totalRows: 3,
+      seq: 2n,
     } satisfies SubMessage);
     emit({
       kind: 'delta',
       subId: channel.subId,
       delta: decoded({ upserts: [{ index: 0, key: 'AAPL', fields: {} }], totalRows: 3 }),
+      seq: 3n,
     } satisfies SubMessage);
     // A frame for an unknown subId is ignored.
-    emit({ kind: 'delta', subId: 424242, delta: decoded({ totalRows: 0 }) } satisfies SubMessage);
+    emit({
+      kind: 'delta',
+      subId: 424242,
+      delta: decoded({ totalRows: 0 }),
+      seq: 4n,
+    } satisfies SubMessage);
 
     expect(totals).toEqual([3]);
     expect(deltas).toHaveLength(1);
@@ -158,6 +165,7 @@ describe('createConnectionClient', () => {
       kind: 'delta',
       subId: channel.subId,
       delta: decoded({ totalRows: 9 }),
+      seq: 5n,
     } satisfies SubMessage);
     expect(deltas).toHaveLength(1);
   });
@@ -712,5 +720,114 @@ describe('panel linking window routing (window-scoped origin exclusion, issue #5
     // Old-worker skew (no `originWindow`): fall back to origin-by-panelId (treat as own → excluded).
     emit(linkPush({}, 'TSLA'));
     expect(got).toEqual(['AAPL']);
+  });
+});
+
+// Session replay on a leader-fallback takeover (ADR-0005; connection.md §Takeover re-attach): the
+// client — not the (dead) host — retains its session vocabulary and replays it on `hostChanged`,
+// and synthesizes the failure paths the dead host can no longer run. SharedWorker path unaffected
+// (it never sends `hostChanged`).
+describe('client session replay (hostChanged, ADR-0005 takeover)', () => {
+  it('replays start (same windowId), each live sub with its EFFECTIVE spec, and link joins', () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const firstStart = sent.find((m) => (m as PortRequest).type === 'start') as {
+      windowId?: string;
+    };
+
+    const channel = client.subscribe({ tableRef: 'prices', sort: [{ column: 'sym', dir: 'asc' }] });
+    channel.updateSort([{ column: 'px', dir: 'desc' }]);
+    channel.updateFilter('{"all":[]}');
+    channel.setViewport(10, 60);
+    client.linkBus.join('watchlist', 'red');
+    // The applied watermark rides the replay: the last delta this window consumed was seq 7.
+    emit({ kind: 'delta', subId: channel.subId, delta: decoded({}), seq: 7n });
+
+    sent.length = 0;
+    emit({ kind: 'hostChanged' });
+
+    const replayedStart = sent.find((m) => (m as PortRequest).type === 'start') as {
+      windowId?: string;
+    };
+    expect(replayedStart).toBeDefined();
+    expect(replayedStart.windowId).toBe(firstStart.windowId); // identical identity, not a fresh one
+
+    const replayedSub = sent.find((m) => (m as PortRequest).type === 'subscribe') as {
+      subId: number;
+      reattach?: boolean;
+      lastSeq?: bigint;
+      spec: { tableRef: string; sort?: unknown; filter?: string; first?: number; last?: number };
+    };
+    expect(replayedSub.subId).toBe(channel.subId);
+    expect(replayedSub.reattach).toBe(true);
+    expect(replayedSub.lastSeq).toBe(7n); // the applied watermark — no duplicate replay (Codex !280)
+    // The EFFECTIVE spec: initial spec merged with every later update + the latest viewport.
+    expect(replayedSub.spec.sort).toEqual([{ column: 'px', dir: 'desc' }]);
+    expect(replayedSub.spec.filter).toBe('{"all":[]}');
+    expect(replayedSub.spec.first).toBe(10);
+    expect(replayedSub.spec.last).toBe(60);
+
+    expect(sent).toContainEqual({ type: 'linkJoin', panelId: 'watchlist', channel: 'red' });
+    // The end-of-replay marker closes the replay — the successor's barrier keys on it.
+    expect(sent.at(-1)).toEqual({ type: 'reattachDone' });
+  });
+
+  it('does not replay an unsubscribed or terminally-rejected subscription', () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const gone = client.subscribe({ tableRef: 'a' });
+    gone.unsubscribe();
+    const rejected = client.subscribe({ tableRef: 'b' });
+    emit({
+      kind: 'reject',
+      subId: rejected.subId,
+      code: 1,
+      message: 'unknown table',
+      terminal: true,
+      stale: false,
+    });
+    const kept = client.subscribe({ tableRef: 'c' });
+
+    sent.length = 0;
+    emit({ kind: 'hostChanged' });
+    const replayed = sent
+      .filter((m) => (m as PortRequest).type === 'subscribe')
+      .map((m) => (m as { subId: number }).subId);
+    expect(replayed).toEqual([kept.subId]);
+  });
+
+  it('fails in-flight correlated work fast: locate degrades, metadata and WS reject', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit({ state: 'connected', sessionId: 's', capabilities: ['locate', 'range'] });
+    const channel = client.subscribe({ tableRef: 'prices' });
+
+    const located = channel.locate('sym', 'A', 0, true);
+    const metadata = client.getMetadata();
+    const loaded = client.workspaces.load('w-1');
+    expect(sent.filter((m) => (m as PortRequest).type === 'locate')).toHaveLength(1);
+
+    emit({ kind: 'hostChanged' });
+
+    await expect(located).resolves.toEqual({ found: false, index: 0, key: '' });
+    await expect(metadata).rejects.toThrow('connection host changed');
+    await expect(loaded).rejects.toThrow('connection host changed');
+  });
+
+  it('surfaces commandDisconnected for in-flight commands only (terminals already freed theirs)', () => {
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const events: { kind: string; correlation: number }[] = [];
+    client.onCommandEvent((e) => events.push({ kind: e.kind, correlation: e.correlation }));
+
+    client.submitCommand(101, 'order.submit', {});
+    client.submitCommand(102, 'order.submit', {});
+    client.submitCommand(103, 'order.submit', {});
+    emit({ kind: 'commandResult', correlation: 101, payload: {} }); // completed before the takeover
+    client.releaseCommand(103); // tracker gave up before the takeover
+
+    events.length = 0;
+    emit({ kind: 'hostChanged' });
+    expect(events).toEqual([{ kind: 'commandDisconnected', correlation: 102 }]);
   });
 });
