@@ -74,7 +74,41 @@ export {
   type SeriesBufferOptions,
   type SeriesRange,
 } from './series-buffer.js';
-export { runConnectionWorker } from './worker-core.js';
+export { runConnectionWorker, type ConnectionWorkerOptions } from './worker-core.js';
+export {
+  directPortPair,
+  type HostConnectEvent,
+  type HostPort,
+  type HostScope,
+} from './host-port.js';
+export {
+  BUS_CHANNEL_NAME,
+  BUS_VERSION,
+  LEADER_LOCK_NAME,
+  TO_ALL,
+  createLeaderElection,
+  type BusChannel,
+  type BusControl,
+  type BusEnvelope,
+  type ElectionRole,
+  type EpochStore,
+  type LeaderElection,
+  type LeaderElectionOptions,
+  type LockManagerLike,
+} from './leader-election.js';
+export {
+  FOLLOWER_PING_INTERVAL_MS,
+  FOLLOWER_TTL_INTERVALS,
+  startLeaderHost,
+  type LeaderHost,
+  type LeaderHostOptions,
+} from './leader-host.js';
+export {
+  EPOCH_STORAGE_KEY,
+  createFallbackConnection,
+  type FallbackConnection,
+  type FallbackConnectionOptions,
+} from './fallback.js';
 export {
   createTelemetryCollector,
   type TelemetrySink,

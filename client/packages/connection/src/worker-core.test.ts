@@ -48,6 +48,7 @@ import type {
   PortRequest,
   SubMessage,
 } from './index.js';
+import type { HostScope } from './host-port.js';
 import { runConnectionWorker } from './worker-core.js';
 
 const OIDC: OidcConfig = {
@@ -116,25 +117,25 @@ function fakePort() {
 
 /** Boots the worker (OIDC mode by default), attaches one window port, returns the drivers. */
 function bootWorker(opts: { oidc?: OidcConfig; allowedWsOrigins?: string[] } = { oidc: OIDC }) {
-  const scope: { onconnect: ((e: MessageEvent) => void) | null } = { onconnect: null };
+  const scope: HostScope = { onconnect: null };
   runConnectionWorker(scope, {
     oidc: opts.oidc,
     allowedWsOrigins: opts.allowedWsOrigins ?? ['ws://x'],
   });
   const { port, posted, send } = fakePort();
-  const event = { ports: [port] } as unknown as MessageEvent;
+  const event = { ports: [port] };
   scope.onconnect?.(event);
   return { posted, send };
 }
 
 /** Boot a dev-mode worker with TWO windows attached to the same SharedWorker (cross-window fan-out, #99). */
 function bootTwoWindows() {
-  const scope: { onconnect: ((e: MessageEvent) => void) | null } = { onconnect: null };
+  const scope: HostScope = { onconnect: null };
   runConnectionWorker(scope, { oidc: undefined, allowedWsOrigins: ['ws://x'] });
   const a = fakePort();
-  scope.onconnect?.({ ports: [a.port] } as unknown as MessageEvent);
+  scope.onconnect?.({ ports: [a.port] });
   const b = fakePort();
-  scope.onconnect?.({ ports: [b.port] } as unknown as MessageEvent);
+  scope.onconnect?.({ ports: [b.port] });
   return { a, b };
 }
 
@@ -1712,12 +1713,12 @@ describe('worker notification routing', () => {
     );
 
   it('decodes a NOTIFICATION and fans it to every window', () => {
-    const scope: { onconnect: ((e: MessageEvent) => void) | null } = { onconnect: null };
+    const scope: HostScope = { onconnect: null };
     runConnectionWorker(scope, { allowedWsOrigins: ['ws://x'] });
     const a = fakePort();
     const b = fakePort();
-    scope.onconnect?.({ ports: [a.port] } as unknown as MessageEvent);
-    scope.onconnect?.({ ports: [b.port] } as unknown as MessageEvent);
+    scope.onconnect?.({ ports: [a.port] });
+    scope.onconnect?.({ ports: [b.port] });
     a.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
     socket().open();
     socket().emit(
@@ -1766,10 +1767,10 @@ describe('worker notification routing', () => {
   });
 
   it('maps an unspecified severity to info', () => {
-    const scope: { onconnect: ((e: MessageEvent) => void) | null } = { onconnect: null };
+    const scope: HostScope = { onconnect: null };
     runConnectionWorker(scope, { allowedWsOrigins: ['ws://x'] });
     const a = fakePort();
-    scope.onconnect?.({ ports: [a.port] } as unknown as MessageEvent);
+    scope.onconnect?.({ ports: [a.port] });
     a.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
     socket().open();
     socket().emit(
@@ -2113,12 +2114,12 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
   /** Boot the worker and attach two independent window ports to the one shared link bus. */
   function bootTwoWindows() {
     FakeWebSocket.instances.length = 0; // isolate the "no socket opened" assertion from prior tests
-    const scope: { onconnect: ((e: MessageEvent) => void) | null } = { onconnect: null };
+    const scope: HostScope = { onconnect: null };
     runConnectionWorker(scope, { oidc: OIDC, allowedWsOrigins: ['ws://x'] });
     const w1 = fakePort();
     const w2 = fakePort();
-    scope.onconnect?.({ ports: [w1.port] } as unknown as MessageEvent);
-    scope.onconnect?.({ ports: [w2.port] } as unknown as MessageEvent);
+    scope.onconnect?.({ ports: [w1.port] });
+    scope.onconnect?.({ ports: [w2.port] });
     return { w1, w2 };
   }
   const linkMsgs = (posted: unknown[]): LinkContextMessage[] =>
@@ -2206,5 +2207,119 @@ describe('panel linking (worker bus wiring, ADR-0016)', () => {
       cause: 'user',
     });
     expect(linkMsgs(w1.posted)).toHaveLength(1); // no new delivery — w1's member was reaped
+  });
+});
+
+// The full-detach path (connection.md §Worker lifecycle + §Follower liveness, ADR-0005 fallback):
+// portClosing must free EVERYTHING the window owned, not just its link members — the server must
+// stop paying for a dead window's streams, and status fan-out must stop reaching its port.
+describe('worker port detach (portClosing full cleanup)', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  /** Boot dev-mode, connect, and open one confirmed subscription per window. */
+  function connectTwoWindows() {
+    const { a, b } = bootTwoWindows();
+    a.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-1' });
+    const ws = socket();
+    ws.open();
+    ws.emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-1' })));
+    a.send({ type: 'subscribe', subId: 7, spec: { tableRef: 'prices' } });
+    b.send({ type: 'subscribe', subId: 8, spec: { tableRef: 'orders' } });
+    return { a, b, ws };
+  }
+
+  it('UNSUBSCRIBEs the closing window’s streams (and only its streams)', () => {
+    const { a, ws } = connectTwoWindows();
+    a.send({ type: 'portClosing' });
+
+    const unsubscribed = ws.sent
+      .map((bytes) => decodeProto(bytes))
+      .filter((f) => f.type === MsgType.UNSUBSCRIBE)
+      .map((f) => f.subId);
+    expect(unsubscribed).toEqual([7]); // w1's stream only — w2's sub 8 survives
+  });
+
+  it('a detached stream is forgotten: a resume-triggered re-subscribe sweep skips it', () => {
+    const { a, ws } = connectTwoWindows();
+    a.send({ type: 'portClosing' });
+
+    // Kill the socket; reconnect lands on a FRESH session (WELCOME again) — the worker
+    // re-subscribes everything it remembers. Sub 7 must not be remembered.
+    ws.close();
+    vi.advanceTimersByTime(250);
+    const ws2 = socket(1);
+    ws2.open();
+    ws2.emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-2' })));
+    const resubscribed = ws2.sent
+      .map((bytes) => decodeProto(bytes))
+      .filter((f) => f.type === MsgType.SUBSCRIBE)
+      .map((f) => f.subId);
+    expect(resubscribed).toEqual([8]); // only the live window's stream came back
+  });
+
+  it('stops fanning status to a detached port', () => {
+    const { a, ws } = connectTwoWindows();
+    const before = a.posted.length;
+    a.send({ type: 'portClosing' });
+
+    ws.close(); // would broadcast 'disconnected' to every attached port
+    expect(a.posted.length).toBe(before); // the detached port got nothing
+  });
+
+  it('detach is terminal: a post-portClosing request recreates nothing (Codex !279)', () => {
+    const { a, ws } = connectTwoWindows();
+    a.send({ type: 'portClosing' });
+    const framesAfterDetach = ws.sent.length;
+
+    // The raw port's handler is still installed — but the worker must ignore a detached port.
+    a.send({ type: 'subscribe', subId: 9, spec: { tableRef: 'sneaky' } });
+    expect(ws.sent.length).toBe(framesAfterDetach); // no SUBSCRIBE went out
+
+    // And the ignored sub is not remembered: a fresh-session reconnect re-subscribes only w2's.
+    ws.close();
+    vi.advanceTimersByTime(250);
+    const ws2 = socket(1);
+    ws2.open();
+    ws2.emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-2' })));
+    const resubscribed = ws2.sent
+      .map((bytes) => decodeProto(bytes))
+      .filter((f) => f.type === MsgType.SUBSCRIBE)
+      .map((f) => f.subId);
+    expect(resubscribed).toEqual([8]);
+  });
+
+  it('purges correlated reply routes on detach: a late reply is not delivered (Codex !279)', () => {
+    const { a, ws } = connectTwoWindows();
+    a.send({ type: 'metadataGet', correlation: 41, appId: '', etag: '' });
+    a.send({ type: 'portClosing' });
+    const before = a.posted.length;
+
+    // The METADATA reply lands AFTER the detach — its route must be gone (in fallback mode the
+    // port's outbound side is the bus, where a late reply could hit a recreated same-key window).
+    // Reply on the worker-assigned wire correlation (the first metadataGet gets wire 1).
+    ws.emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.METADATA,
+        subId: 0,
+        correlation: 1n,
+        payload: create(MetadataSchema, {
+          appId: 'app',
+          version: '1',
+          etag: 'e',
+          definition: '{}',
+        }),
+      })
+    );
+    expect(a.posted.length).toBe(before);
   });
 });

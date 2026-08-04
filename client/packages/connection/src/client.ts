@@ -45,6 +45,7 @@ import type {
   WsErrorMessage,
 } from './status.js';
 import { CHANNEL_NONE } from './link-bus.js';
+import type { HostPort } from './host-port.js';
 
 /** The Application Definition fetched via {@link ConnectionClient.getMetadata} (doc 07/08). */
 export interface MetadataResult {
@@ -308,7 +309,9 @@ const RANGE_TIMEOUT_MS = 12_000;
 const WS_RESOURCE = 'workspace';
 
 export function createConnectionClient(
-  worker: SharedWorker,
+  // Structurally `{ port }`: a real `SharedWorker`, or the leader-fallback connection (ADR-0005 —
+  // `createFallbackConnection` returns the same shape, so window code cannot tell the difference).
+  worker: { port: HostPort },
   urlOrOptions: string | ConnectionOptions
 ): ConnectionClient {
   const opts: ConnectionOptions =
@@ -364,7 +367,7 @@ export function createConnectionClient(
     port.postMessage(request);
   };
 
-  port.onmessage = (event: MessageEvent): void => {
+  port.onmessage = (event: { data: unknown }): void => {
     const data = event.data as
       | ConnStatus
       | SubMessage

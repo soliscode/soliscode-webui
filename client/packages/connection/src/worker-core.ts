@@ -70,6 +70,7 @@ import {
 } from '@soliscode/protocol';
 
 import { exchangeCode, refreshTokens, type OidcConfig, type TokenSet } from './auth.js';
+import { type HostConnectEvent, type HostPort, type HostScope } from './host-port.js';
 import { LinkBusCore } from './link-bus.js';
 import {
   DEFAULT_HEARTBEAT_MS,
@@ -221,10 +222,6 @@ function severityName(severity: Severity): NotificationSeverity {
   }
 }
 
-type SharedWorkerScope = {
-  onconnect: ((event: MessageEvent) => void) | null;
-};
-
 /**
  * Build-time options baked into the app's SharedWorker entry (NOT supplied by window code, which is
  * attacker-controlled under XSS).
@@ -245,46 +242,43 @@ export interface ConnectionWorkerOptions {
   allowedWsOrigins?: string[];
 }
 
-export function runConnectionWorker(
-  scope: SharedWorkerScope,
-  options: ConnectionWorkerOptions = {}
-): void {
+export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerOptions = {}): void {
   // Trusted, build-time config. Endpoints + allowlist are never taken from window messages.
   const oidc = options.oidc;
   const allowedWsOrigins = options.allowedWsOrigins ?? [];
-  const ports = new Set<MessagePort>();
-  const subPorts = new Map<number, MessagePort>();
+  const ports = new Set<HostPort>();
+  const subPorts = new Map<number, HostPort>();
   // Worker-assigned wire correlation → the requesting window + its own correlation. A worker-side
   // id avoids cross-window collisions (two windows could generate the same client correlation).
-  const metadataPorts = new Map<number, { port: MessagePort; correlation: number }>();
+  const metadataPorts = new Map<number, { port: HostPort; correlation: number }>();
   let metadataSeq = 0;
   // LOCATE routing, same worker-assigned-correlation scheme (#53): wire correlation → requesting window +
   // its own correlation. One LOCATED reply per LOCATE frees the entry; a TTL backstop bounds the map.
-  const locatePorts = new Map<number, { port: MessagePort; correlation: number }>();
+  const locatePorts = new Map<number, { port: HostPort; correlation: number }>();
   let locateSeq = 0;
   // RANGE routing (#53 slice 2), same worker-assigned-correlation scheme as LOCATE: wire correlation →
   // requesting window + its own correlation. One RANGED reply per RANGE frees the entry; a TTL bounds it.
-  const rangePorts = new Map<number, { port: MessagePort; correlation: number }>();
+  const rangePorts = new Map<number, { port: HostPort; correlation: number }>();
   let rangeSeq = 0;
   // WS_* request routing, same scheme as metadata: worker-assigned wire correlation → requesting
   // window + its own correlation. `op`/`resource`/`id` are remembered so a CONFIRMED WS_RESULT for a
   // syncable-kind mutation can be fanned to the other windows (live cross-window sync, #99).
   const wsPorts = new Map<
     number,
-    { port: MessagePort; correlation: number; op: WsOp; resource: string; id: string }
+    { port: HostPort; correlation: number; op: WsOp; resource: string; id: string }
   >();
   let wsSeq = 0;
   // Command routing: worker wire-correlation (string — no bigint precision loss) → requesting window +
   // its correlation. A command yields ACK then ONE terminal; the entry is freed on the terminal (never
   // the ACK). The tracker owns the user-facing timeout and sends 'commandRelease' when it fires; a TTL
   // backstop bounds the map if neither a terminal nor a release ever arrives.
-  const commandPorts = new Map<string, { port: MessagePort; correlation: number }>();
+  const commandPorts = new Map<string, { port: HostPort; correlation: number }>();
   let commandSeq = 0n;
   // A queued (buffered-during-disconnect) request. For a WS_* request, `timer` bounds its lifetime and
   // `expiresAt` is the ABSOLUTE deadline flushPending re-checks — so a reconnect that settles after the
   // deadline but before the timer task runs still can't stale-send it (#96).
   const pending: Array<{
-    port: MessagePort;
+    port: HostPort;
     request: PortRequest;
     timer?: ReturnType<typeof setTimeout>;
     expiresAt?: number;
@@ -389,7 +383,7 @@ export function runConnectionWorker(
   // the same `ports` set and adds no SWP frame (handled before the connection gate in handleRequest). It
   // reports each channel's member count as a per-channel `client.link.members` distribution (NOT
   // a gauge — membership is client-side, so there's no authoritative current count) through the metric ring.
-  const linkBus = new LinkBusCore<MessagePort>((channel, count) => {
+  const linkBus = new LinkBusCore<HostPort>((channel, count) => {
     pushBounded(metricRing, [
       { name: 'client.link.members', value: count, tsMicros: Date.now() * 1000, tags: { channel } },
     ]);
@@ -399,9 +393,9 @@ export function runConnectionWorker(
   // keyed by (windowId, panelId), so two windows on the same panel id don't collide. Bound per-PORT here,
   // not trusted per link message, so a window can't spoof another's id. An old client that sends no
   // `windowId` (or a link op before `start`) gets a synthetic per-port fallback so keying still holds.
-  const portWindow = new Map<MessagePort, string>();
+  const portWindow = new Map<HostPort, string>();
   let fallbackWindowSeq = 0;
-  const windowIdOf = (port: MessagePort): string => {
+  const windowIdOf = (port: HostPort): string => {
     let windowId = portWindow.get(port);
     if (windowId === undefined) {
       fallbackWindowSeq += 1;
@@ -1067,7 +1061,7 @@ export function runConnectionWorker(
     return { sessionToken: resumeToken, lastSeq, controlSeq: lastSeqBySub.get(0) ?? 0n };
   };
 
-  const processRequest = (port: MessagePort, request: PortRequest): void => {
+  const processRequest = (port: HostPort, request: PortRequest): void => {
     switch (request.type) {
       case 'subscribe':
         subPorts.set(request.subId, port);
@@ -1328,7 +1322,69 @@ export function runConnectionWorker(
     broadcastAuth('unauthenticated');
   };
 
-  const handleRequest = (port: MessagePort, request: PortRequest): void => {
+  // Fully detach a window's port: UNSUBSCRIBE every stream it owns (the server must stop paying
+  // for a dead window — connection.md §Worker lifecycle), drop its queued-but-unsent requests,
+  // purge its correlated reply routes (a late reply must NOT be delivered — in fallback mode the
+  // synthetic port's outbound side is the bus, where it could interleave with a recreated port
+  // for the same window; Codex !279), reap its link members + window binding (issue #58), and
+  // stop fanning status to it. Detach is terminal: handleRequest ignores a detached port. Serves
+  // both the `pagehide` portClosing and the fallback host's liveness detach of a silent follower.
+  const detachPort = (port: HostPort): void => {
+    for (const [subId, owner] of [...subPorts]) {
+      if (owner === port) {
+        sendFrame(MsgType.UNSUBSCRIBE, subId, create(UnsubscribeSchema, {}));
+        subPorts.delete(subId);
+        subscriptions.delete(subId);
+        confirmedSubs.delete(subId);
+        lastSeqBySub.delete(subId);
+      }
+    }
+    for (let i = pending.length - 1; i >= 0; i -= 1) {
+      const entry = pending[i];
+      if (entry !== undefined && entry.port === port) {
+        if (entry.timer !== undefined) {
+          clearTimeout(entry.timer);
+        }
+        pending.splice(i, 1);
+      }
+    }
+    for (const [wire, entry] of [...metadataPorts]) {
+      if (entry.port === port) {
+        metadataPorts.delete(wire);
+      }
+    }
+    for (const [wire, entry] of [...locatePorts]) {
+      if (entry.port === port) {
+        locatePorts.delete(wire);
+      }
+    }
+    for (const [wire, entry] of [...rangePorts]) {
+      if (entry.port === port) {
+        rangePorts.delete(wire);
+      }
+    }
+    for (const [wire, entry] of [...wsPorts]) {
+      if (entry.port === port) {
+        wsPorts.delete(wire);
+      }
+    }
+    for (const [wire, entry] of [...commandPorts]) {
+      if (entry.port === port) {
+        commandPorts.delete(wire);
+      }
+    }
+    linkBus.removePort(port);
+    portWindow.delete(port);
+    ports.delete(port);
+  };
+
+  const handleRequest = (port: HostPort, request: PortRequest): void => {
+    // Detach is terminal (Codex !279): a port that announced portClosing (or was TTL-detached by
+    // the fallback host) must not recreate state — its handler stays installed on the raw port,
+    // so gate on membership. onconnect adds the port before any message can arrive.
+    if (!ports.has(port)) {
+      return;
+    }
     switch (request.type) {
       case 'start':
         url = request.url;
@@ -1438,11 +1494,10 @@ export function runConnectionWorker(
         linkBus.broadcast(windowIdOf(port), request.panelId, request.context, request.cause);
         return;
       case 'portClosing':
-        // The window is unloading (its `pagehide`, non-bfcache): reap all of this port's link members so
-        // they don't linger fanning to a dead port. Keying by windowId means a reload can't self-heal them
-        // via re-join (a fresh id), so this explicit reap is required, not just hygiene (issue #58).
-        linkBus.removePort(port);
-        portWindow.delete(port);
+        // The window is going away (its `pagehide`, non-bfcache — or, in leader-fallback mode, the
+        // host detaching a follower whose liveness pings stopped). Full detach, per connection.md
+        // §Worker lifecycle + §Follower liveness.
+        detachPort(port);
         return;
       default:
         break;
@@ -1461,7 +1516,7 @@ export function runConnectionWorker(
       processRequest(port, request);
     } else {
       const entry: {
-        port: MessagePort;
+        port: HostPort;
         request: PortRequest;
         timer?: ReturnType<typeof setTimeout>;
         expiresAt?: number;
@@ -1494,13 +1549,13 @@ export function runConnectionWorker(
     }
   };
 
-  scope.onconnect = (event: MessageEvent): void => {
+  scope.onconnect = (event: HostConnectEvent): void => {
     const port = event.ports[0];
     if (!port) {
       return;
     }
     ports.add(port);
-    port.onmessage = (message: MessageEvent): void => {
+    port.onmessage = (message: { data: unknown }): void => {
       handleRequest(port, message.data as PortRequest);
     };
     port.start();

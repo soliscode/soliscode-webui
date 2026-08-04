@@ -60,7 +60,11 @@ containers.
 **Negative**: two connection-ownership code paths (worker + leader fallback) must be maintained
 and tested forever; SharedWorker debugging tooling is weaker than page context; cross-browser
 worker lifecycle quirks (R3) are a standing test burden; binary payloads must be transferred
-(`ArrayBuffer` transferables) to avoid copy costs at C5 rates.
+(`ArrayBuffer` transferables) to avoid copy costs at C5 rates. *(Amended 2026-08-04)* In fallback
+mode the token-custody guarantee necessarily degrades: the leader holds tokens in a window realm
+and takeover requires sharing the custody set over the same-origin `BroadcastChannel`
+(connection.md §Fallback details) — accepted as inherent to any design in which a window can own
+the socket; the SharedWorker path is unaffected.
 
 **Follow-up obligations**: CI runs the connection suite on Chromium, Firefox, and WebKit in both
 modes ([13-testing-strategy](../system/13-testing-strategy.md)); re-validate the A4 Safari floor

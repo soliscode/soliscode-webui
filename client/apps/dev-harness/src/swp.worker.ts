@@ -1,6 +1,6 @@
 // SharedWorker entry for the dev-harness. Owned by the app so Vite bundles the worker; the
 // reusable connection logic lives in @soliscode/connection.
-import { runConnectionWorker } from '@soliscode/connection';
+import { runConnectionWorker, type HostScope } from '@soliscode/connection';
 
 import { readOidcConfig } from './oidc-env.js';
 
@@ -9,7 +9,7 @@ import { readOidcConfig } from './oidc-env.js';
 // host as the page.
 const host = self.location.hostname;
 
-runConnectionWorker(self as unknown as { onconnect: ((e: MessageEvent) => void) | null }, {
+runConnectionWorker(self as unknown as HostScope, {
   oidc: readOidcConfig(),
   allowedWsOrigins: [`ws://${host}:8080`, `wss://${host}:8080`],
 });
