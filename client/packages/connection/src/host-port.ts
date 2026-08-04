@@ -33,11 +33,40 @@ export interface HostScope {
   onconnect: ((event: HostConnectEvent) => void) | null;
 }
 
-interface DirectPort extends HostPort {
-  /** The peer pushes inbound data here; queued until this side has started (with a listener). */
-  deliver(data: unknown): void;
+/**
+ * One end of a {@link directPortPair}. Deliberately a CLASS, not a self-referencing object
+ * literal: Rollup's object-literal property tracking mis-proved the literal's late-bound `peer`
+ * to be always-undefined (the mutation happens after the factory returns, outside its escape
+ * analysis) and tree-shook the entire buffering path out of the production bundle — shipping a
+ * port whose `postMessage` was an empty function. Class methods on `this` are exempt from that
+ * analysis. Caught only in the built-dist e2e; the source-level unit tests can't see it.
+ */
+class DirectPortEnd implements HostPort {
+  onmessage: HostPort['onmessage'] = null;
   /** Late-bound peer (the pair is created before the two ends can reference each other). */
-  peer?: DirectPort;
+  peer: DirectPortEnd | undefined = undefined;
+  private started = false;
+  private readonly queue: unknown[] = [];
+
+  postMessage(message: unknown): void {
+    this.peer?.deliver(message);
+  }
+
+  start(): void {
+    this.started = true;
+    while (this.queue.length > 0) {
+      this.onmessage?.({ data: this.queue.shift() });
+    }
+  }
+
+  /** The peer pushes inbound data here; queued until this side has started (with a listener). */
+  deliver(data: unknown): void {
+    if (this.started && this.onmessage) {
+      this.onmessage({ data });
+    } else {
+      this.queue.push(data);
+    }
+  }
 }
 
 /**
@@ -47,33 +76,8 @@ interface DirectPort extends HostPort {
  * no real `MessageChannel`, so delivery is synchronous and deterministic under test.
  */
 export function directPortPair(): [HostPort, HostPort] {
-  const makeEnd = (): DirectPort => {
-    const queue: unknown[] = [];
-    let started = false;
-    const end: DirectPort = {
-      onmessage: null,
-      peer: undefined,
-      postMessage(message: unknown): void {
-        end.peer?.deliver(message);
-      },
-      start(): void {
-        started = true;
-        while (queue.length > 0) {
-          end.onmessage?.({ data: queue.shift() });
-        }
-      },
-      deliver(data: unknown): void {
-        if (started && end.onmessage) {
-          end.onmessage({ data });
-        } else {
-          queue.push(data);
-        }
-      },
-    };
-    return end;
-  };
-  const a = makeEnd();
-  const b = makeEnd();
+  const a = new DirectPortEnd();
+  const b = new DirectPortEnd();
   a.peer = b;
   b.peer = a;
   return [a, b];

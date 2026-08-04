@@ -3,7 +3,7 @@
 // and mounts <AppShell> — which renders the menus + view catalog and opens views as Dockview panels
 // hosting the data plane (SolisGrid). The vanilla walking-skeleton page (index.html) is left intact.
 import { AppShell, interpret } from '@soliscode/app-shell';
-import { createConnectionClient } from '@soliscode/connection';
+import { createConnectionClient, selectConnectionHost } from '@soliscode/connection';
 import { createRoot, type Root } from 'react-dom/client';
 import 'dockview/dist/styles/dockview.css';
 
@@ -15,14 +15,27 @@ const loginBtn = document.querySelector<HTMLButtonElement>('[data-testid="login"
 const logoutBtn = document.querySelector<HTMLButtonElement>('[data-testid="logout"]');
 const rootEl = document.getElementById('root');
 
-const worker = new SharedWorker(new URL('./swp.worker.ts', import.meta.url), {
-  type: 'module',
-  name: 'swp',
-});
-
 const wsUrl = `ws://${location.hostname}:8080/swp`;
 const oidc = readOidcConfig();
-const client = createConnectionClient(worker, { url: wsUrl, oidc, clientApp: 'dev-harness' });
+
+// Connection-host selection ladder (ADR-0005): SharedWorker → leader fallback → solo. `?fallback`
+// forces the fallback rung so the multi-tab leader-takeover e2e can exercise it.
+const host = selectConnectionHost({
+  createWorker: () =>
+    new SharedWorker(new URL('./swp.worker.ts', import.meta.url), { type: 'module', name: 'swp' }),
+  workerOptions: {
+    oidc,
+    allowedWsOrigins: [`ws://${location.hostname}:8080`, `wss://${location.hostname}:8080`],
+  },
+  forceFallback: new URLSearchParams(location.search).has('fallback'),
+});
+const client = createConnectionClient(host, { url: wsUrl, oidc, clientApp: 'dev-harness' });
+
+// Diagnostic for the fallback multi-tab e2e: the ladder rung + election role.
+(globalThis as { __swpHost?: { mode: string; role: () => string } }).__swpHost = {
+  mode: host.mode,
+  role: () => host.role(),
+};
 
 client.onStatus((status) => {
   if (stateEl) {

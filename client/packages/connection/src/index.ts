@@ -116,6 +116,11 @@ export {
   type FallbackConnectionOptions,
 } from './fallback.js';
 export {
+  selectConnectionHost,
+  type ConnectionHostSelection,
+  type SelectConnectionHostOptions,
+} from './select-host.js';
+export {
   createTelemetryCollector,
   type TelemetrySink,
   type TelemetryGauges,

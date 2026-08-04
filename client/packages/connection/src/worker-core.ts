@@ -1412,6 +1412,9 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         return;
       }
       tokens = exchanged;
+      // Same invariant as `start`: arm the connection before 'authenticated' is observable, so a
+      // synchronous subscribe reaction (fallback's direct port) isn't dropped by the gate.
+      wantConnected = true;
       broadcastAuth('authenticated');
       scheduleRefresh();
       oidcConnect();
@@ -1525,14 +1528,21 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           }
           portWindow.set(port, request.windowId);
         }
+        // INVARIANT: `wantConnected` is armed BEFORE `broadcastAuth('authenticated')` fires. On
+        // the leader-fallback path port delivery is SYNCHRONOUS (host-port.ts), so a window that
+        // reacts to 'authenticated' by subscribing re-enters handleRequest mid-`start` — with the
+        // old order the connection gate silently dropped that subscribe (caught by the fallback
+        // e2e; invisible over an async MessagePort, where reactions land in a later task).
         if (!oidc) {
           // Dev mode (no IdP): the dev-profile server accepts the dev token; no login screen.
-          broadcastAuth('authenticated');
           wantConnected = true; // arm auto-reconnect for transient drops
           openSocket(url);
+          broadcastAuth('authenticated');
         } else if (tokens) {
           // OIDC mode, already authenticated (this window after exchange, or a sibling window that
-          // authenticated this shared worker) — connect straight away (origin-checked).
+          // authenticated this shared worker) — connect straight away (origin-checked; a failed
+          // origin check expires the session, which clears wantConnected again).
+          wantConnected = true;
           broadcastAuth('authenticated');
           oidcConnect();
         } else {
