@@ -155,3 +155,12 @@ fixed palette (unknown/missing → `other`) so it can't grow the registry's labe
   converges and never loops.
 - Playwright multi-window: join red in two windows, user-select in one, assert the other re-points;
   cross-window move keeps membership; unlink restores the panel's own filter; leader-fallback parity.
+- Leader-fallback parity (#58 item 3): pinned by `link-bus-parity.test.ts` in
+  `@soliscode/connection` — the same bus semantics (fan-out + origin exclusion, (windowId,
+  panelId) member keying, per-type retention replay, de-dupe, member reap on window close) over
+  the leader-elected host and its `swp-bus` bridge, plus the leader-change contract: membership
+  re-syncs through the takeover session replay; per-type retained context is deliberately lost;
+  a broadcast issued before its window learns of the successor is a documented bounded loss
+  (panels re-sync on the next broadcast — the Failure-modes entry above), while one issued after
+  the announce survives the re-attach barrier ordered. Includes an async-delivery variant so the
+  barrier is proven against deferred bus timing, not same-tick side effects.
