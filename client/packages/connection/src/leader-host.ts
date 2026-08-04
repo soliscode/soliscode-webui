@@ -107,8 +107,14 @@ export function startLeaderHost(options: LeaderHostOptions): LeaderHost {
     },
 
     recordPing(busKey: string): void {
+      // Refresh only an EXISTING follower's liveness — a ping must not materialize a port
+      // (attachment happens on real traffic; a ping-only window would otherwise get onconnect
+      // greetings and join the broadcast fan-out from liveness alone; Codex !279).
       if (!stopped) {
-        followerPort(busKey).lastSeenMs = now();
+        const entry = followers.get(busKey);
+        if (entry !== undefined) {
+          entry.lastSeenMs = now();
+        }
       }
     },
 

@@ -176,7 +176,11 @@ export function createLeaderElection(options: LeaderElectionOptions): LeaderElec
     const envelope = data as Partial<BusEnvelope>;
     if (
       envelope.v !== BUS_VERSION ||
+      // A finite, safe, non-negative integer — an `epoch: Infinity` announce would otherwise win
+      // the newer-epoch check and wedge every window behind a phantom leader forever (Codex !279).
       typeof envelope.epoch !== 'number' ||
+      !Number.isSafeInteger(envelope.epoch) ||
+      envelope.epoch < 0 ||
       typeof envelope.from !== 'string' ||
       typeof envelope.to !== 'string' ||
       envelope.from === busKey

@@ -2274,4 +2274,52 @@ describe('worker port detach (portClosing full cleanup)', () => {
     ws.close(); // would broadcast 'disconnected' to every attached port
     expect(a.posted.length).toBe(before); // the detached port got nothing
   });
+
+  it('detach is terminal: a post-portClosing request recreates nothing (Codex !279)', () => {
+    const { a, ws } = connectTwoWindows();
+    a.send({ type: 'portClosing' });
+    const framesAfterDetach = ws.sent.length;
+
+    // The raw port's handler is still installed — but the worker must ignore a detached port.
+    a.send({ type: 'subscribe', subId: 9, spec: { tableRef: 'sneaky' } });
+    expect(ws.sent.length).toBe(framesAfterDetach); // no SUBSCRIBE went out
+
+    // And the ignored sub is not remembered: a fresh-session reconnect re-subscribes only w2's.
+    ws.close();
+    vi.advanceTimersByTime(250);
+    const ws2 = socket(1);
+    ws2.open();
+    ws2.emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-2' })));
+    const resubscribed = ws2.sent
+      .map((bytes) => decodeProto(bytes))
+      .filter((f) => f.type === MsgType.SUBSCRIBE)
+      .map((f) => f.subId);
+    expect(resubscribed).toEqual([8]);
+  });
+
+  it('purges correlated reply routes on detach: a late reply is not delivered (Codex !279)', () => {
+    const { a, ws } = connectTwoWindows();
+    a.send({ type: 'metadataGet', correlation: 41, appId: '', etag: '' });
+    a.send({ type: 'portClosing' });
+    const before = a.posted.length;
+
+    // The METADATA reply lands AFTER the detach — its route must be gone (in fallback mode the
+    // port's outbound side is the bus, where a late reply could hit a recreated same-key window).
+    // Reply on the worker-assigned wire correlation (the first metadataGet gets wire 1).
+    ws.emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.METADATA,
+        subId: 0,
+        correlation: 1n,
+        payload: create(MetadataSchema, {
+          appId: 'app',
+          version: '1',
+          etag: 'e',
+          definition: '{}',
+        }),
+      })
+    );
+    expect(a.posted.length).toBe(before);
+  });
 });

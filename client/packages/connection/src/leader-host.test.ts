@@ -201,6 +201,17 @@ describe('leader host (ADR-0005 fallback: the same worker core behind synthetic 
     expect(unsubscribed).toEqual([7]); // w2's stream only — w3 survived
   });
 
+  it('a ping alone does not materialize a follower port (no greeting, nothing to sweep)', () => {
+    const { host, toWindows, advance } = bootHost();
+    host.recordPing('ghost'); // liveness from a window that never sent real traffic
+    expect(toWindows).toEqual([]); // no onconnect greeting fanned to it
+
+    advance(FOLLOWER_PING_INTERVAL_MS * FOLLOWER_TTL_INTERVALS + 1);
+    host.sweepIdleFollowers();
+    expect(toWindows).toEqual([]); // and nothing existed to detach
+    expect(FakeWebSocket.instances).toHaveLength(0);
+  });
+
   it('a stopped host ignores late traffic', () => {
     const { host, toWindows } = bootHost();
     host.stop();

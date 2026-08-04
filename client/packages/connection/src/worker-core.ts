@@ -1324,10 +1324,11 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
 
   // Fully detach a window's port: UNSUBSCRIBE every stream it owns (the server must stop paying
   // for a dead window — connection.md §Worker lifecycle), drop its queued-but-unsent requests,
-  // reap its link members + window binding (issue #58), and stop fanning status to it. Reply
-  // routes (metadata/ws/locate/command) are left to their existing TTL backstops — the window is
-  // gone, so nothing will read a late reply anyway. Serves both the `pagehide` portClosing and,
-  // in leader-fallback mode, the host-side liveness detach of a silent follower.
+  // purge its correlated reply routes (a late reply must NOT be delivered — in fallback mode the
+  // synthetic port's outbound side is the bus, where it could interleave with a recreated port
+  // for the same window; Codex !279), reap its link members + window binding (issue #58), and
+  // stop fanning status to it. Detach is terminal: handleRequest ignores a detached port. Serves
+  // both the `pagehide` portClosing and the fallback host's liveness detach of a silent follower.
   const detachPort = (port: HostPort): void => {
     for (const [subId, owner] of [...subPorts]) {
       if (owner === port) {
@@ -1347,12 +1348,43 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         pending.splice(i, 1);
       }
     }
+    for (const [wire, entry] of [...metadataPorts]) {
+      if (entry.port === port) {
+        metadataPorts.delete(wire);
+      }
+    }
+    for (const [wire, entry] of [...locatePorts]) {
+      if (entry.port === port) {
+        locatePorts.delete(wire);
+      }
+    }
+    for (const [wire, entry] of [...rangePorts]) {
+      if (entry.port === port) {
+        rangePorts.delete(wire);
+      }
+    }
+    for (const [wire, entry] of [...wsPorts]) {
+      if (entry.port === port) {
+        wsPorts.delete(wire);
+      }
+    }
+    for (const [wire, entry] of [...commandPorts]) {
+      if (entry.port === port) {
+        commandPorts.delete(wire);
+      }
+    }
     linkBus.removePort(port);
     portWindow.delete(port);
     ports.delete(port);
   };
 
   const handleRequest = (port: HostPort, request: PortRequest): void => {
+    // Detach is terminal (Codex !279): a port that announced portClosing (or was TTL-detached by
+    // the fallback host) must not recreate state — its handler stays installed on the raw port,
+    // so gate on membership. onconnect adds the port before any message can arrive.
+    if (!ports.has(port)) {
+      return;
+    }
     switch (request.type) {
       case 'start':
         url = request.url;

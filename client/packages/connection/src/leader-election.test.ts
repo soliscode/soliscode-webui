@@ -325,6 +325,33 @@ describe('leader election (ADR-0005 fallback; connection.md §Fallback details)'
     expect(b.snapshots).toHaveLength(1);
   });
 
+  it('rejects a malformed epoch: an Infinity announce cannot install a phantom leader', () => {
+    const env = sharedEnv();
+    const a = makeWindow('A', env);
+    const b = makeWindow('B', env);
+    a.election.start();
+    b.election.start();
+
+    // Would wedge every window behind an unbeatable phantom forever if accepted (Codex !279).
+    const phantom: BusEnvelope = {
+      v: BUS_VERSION,
+      epoch: Number.POSITIVE_INFINITY,
+      from: 'PHANTOM',
+      to: TO_ALL,
+      ctl: { kind: 'leaderAnnounce' },
+    };
+    env.hub.inject(phantom);
+    env.hub.inject({ ...phantom, epoch: Number.NaN });
+    env.hub.inject({ ...phantom, epoch: 1.5 });
+    env.hub.inject({ ...phantom, epoch: -1 });
+
+    expect(b.election.leaderKey()).toBe('A'); // still the real leader
+    expect(b.election.epoch()).toBe(1);
+    // And the real election remains functional past the injection attempts.
+    b.election.postToLeader({ n: 1 });
+    expect(a.traffic).toEqual([{ from: 'B', msg: { n: 1 } }]);
+  });
+
   it('a stopped election releases the lock so a peer can accede', async () => {
     const env = sharedEnv();
     const a = makeWindow('A', env);
