@@ -54,6 +54,13 @@ export interface LinkMembership {
 /** Provided by {@link LayoutHost} from its `linkMembership` prop; undefined ⇒ no link control rendered. */
 export const LinkControlContext = createContext<LinkMembership | undefined>(undefined);
 
+/**
+ * The host's cross-window move action (layout-manager.md §Cross-window move v1), provided to the
+ * tabs via context like {@link LinkControlContext} so this package stays free of the connection.
+ * undefined ⇒ no move control rendered. The host implements capture → `window.open` → adoption.
+ */
+export const MoveControlContext = createContext<((panelId: string) => void) | undefined>(undefined);
+
 /** The colored-channel picker shown in a panel tab. */
 function LinkControl({
   channels,
@@ -121,6 +128,7 @@ function LinkControl({
  */
 export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
   const membership = useContext(LinkControlContext);
+  const movePanel = useContext(MoveControlContext);
   const panelId = props.api.id;
   const [channel, setChannel] = useState<string>(() => membership?.get(panelId) ?? CHANNEL_NONE);
   useEffect(() => {
@@ -146,6 +154,37 @@ export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
             membership.set(panelId, ch);
           }}
         />
+      ) : null}
+      {movePanel ? (
+        <button
+          type="button"
+          className="sc-move-window"
+          aria-label="Move panel to new window"
+          title="Move to new window"
+          data-testid={`move-window-${panelId}`}
+          // Interactive chrome inside a draggable tab: don't start a tab drag (same as LinkControl).
+          onPointerDown={(e) => {
+            e.stopPropagation();
+          }}
+          onMouseDown={(e) => {
+            e.stopPropagation();
+          }}
+          onClick={(e) => {
+            e.stopPropagation();
+            movePanel(panelId); // MUST run in this user gesture: window.open is popup-safe here
+          }}
+          style={{
+            font: 'inherit',
+            fontSize: '11px',
+            background: 'transparent',
+            border: 'none',
+            color: 'var(--sc-color-text-secondary, #555)',
+            cursor: 'pointer',
+            padding: '0 2px',
+          }}
+        >
+          ↗
+        </button>
       ) : null}
       <DockviewDefaultTab {...props} />
     </div>

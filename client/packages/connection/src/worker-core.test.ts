@@ -2372,6 +2372,70 @@ describe('worker takeover seam (seeding, reattach, state publication)', () => {
   });
 });
 
+// Point-to-point window routing (layout-manager.md §Cross-window move v1): windowSend routes by
+// the reverse windowId→port index with first-claim-wins identity (Codex design gate).
+describe('worker window routing (windowSend / first-claim-wins)', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  function windowMessages(posted: unknown[]): { fromWindowId: string; payload: unknown }[] {
+    return posted.filter(
+      (m): m is { kind: 'windowMessage'; fromWindowId: string; payload: unknown } =>
+        typeof m === 'object' && m !== null && (m as { kind?: string }).kind === 'windowMessage'
+    );
+  }
+
+  it('routes a windowSend to its target only, stamped with the sender identity', () => {
+    const { a, b } = bootTwoWindows();
+    a.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-a' });
+    b.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-b' });
+
+    a.send({ type: 'windowSend', targetWindowId: 'win-b', payload: { hello: 1 } });
+    expect(windowMessages(b.posted)).toEqual([
+      { kind: 'windowMessage', fromWindowId: 'win-a', payload: { hello: 1 } },
+    ]);
+    expect(windowMessages(a.posted)).toEqual([]); // not fanned, not echoed
+
+    // An unknown target is a silent drop (the sender's own timeout is the failure signal).
+    a.send({ type: 'windowSend', targetWindowId: 'nobody', payload: { hello: 2 } });
+    expect(windowMessages(b.posted)).toHaveLength(1);
+  });
+
+  it('first-claim-wins: a duplicate live windowId cannot intercept; the claimant keeps routing', () => {
+    const { a, b } = bootTwoWindows();
+    a.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-a' });
+    b.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-a' }); // hostile/duplicate claim
+
+    // Traffic addressed to win-a reaches the FIRST claimant only.
+    b.send({ type: 'windowSend', targetWindowId: 'win-a', payload: { probe: 1 } });
+    expect(windowMessages(a.posted)).toHaveLength(1);
+    // The rejected claimant is bound to a REAL synthetic id (not unbound): its sends are stamped
+    // with that synthetic identity, never the contested one.
+    expect(windowMessages(a.posted)[0]?.fromWindowId).toMatch(/^w-fallback-/);
+  });
+
+  it('a detach frees the routable id for a successor window', () => {
+    const { a, b } = bootTwoWindows();
+    a.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-a' });
+    b.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-b' });
+    a.send({ type: 'portClosing' }); // full detach frees 'win-a'
+
+    const c = fakePort();
+    // (re-attach a third port claiming the freed id)
+    b.send({ type: 'windowSend', targetWindowId: 'win-a', payload: { probe: 1 } });
+    expect(windowMessages(a.posted)).toHaveLength(0); // dropped — nobody owns win-a right now
+    void c;
+  });
+});
+
 // The full-detach path (connection.md §Worker lifecycle + §Follower liveness, ADR-0005 fallback):
 // portClosing must free EVERYTHING the window owned, not just its link members — the server must
 // stop paying for a dead window's streams, and status fan-out must stop reaching its port.

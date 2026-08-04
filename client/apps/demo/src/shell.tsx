@@ -2,7 +2,7 @@
 // connection, fetches the active Application Definition (the monolith serves `demo.json` under the
 // `demo` profile), interprets it, and mounts <AppShell> with a default first-run layout so the demo
 // opens with views already showing. All functionality is the framework's — only the metadata differs.
-import { AppShell, interpret } from '@soliscode/app-shell';
+import { AppShell, interpret, readWindowDirectives } from '@soliscode/app-shell';
 import { createConnectionClient, selectConnectionHost } from '@soliscode/connection';
 import { createRoot, type Root } from 'react-dom/client';
 import 'dockview/dist/styles/dockview.css';
@@ -50,7 +50,15 @@ const host = selectConnectionHost({
   },
   forceFallback: new URLSearchParams(location.search).has('fallback'),
 });
-const client = createConnectionClient(host, { url: wsUrl, oidc, clientApp: 'demo' });
+// An ADOPTED window (cross-window move v1) registers under its opener-generated identity so the
+// opener can address it point-to-point; a normal window generates its own id.
+const directives = readWindowDirectives(location.hash);
+const client = createConnectionClient(host, {
+  url: wsUrl,
+  oidc,
+  clientApp: 'demo',
+  windowId: directives?.windowId,
+});
 
 client.onStatus((status) => {
   if (stateEl) {

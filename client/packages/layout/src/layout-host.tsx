@@ -21,7 +21,12 @@ import {
   type MountResolver,
   type PanelMount,
 } from './mounted-panel.js';
-import { LinkControlContext, PanelTab, type LinkMembership } from './panel-tab.js';
+import {
+  LinkControlContext,
+  MoveControlContext,
+  PanelTab,
+  type LinkMembership,
+} from './panel-tab.js';
 
 export interface LayoutHostProps {
   /** Receives the {@link LayoutController} once the dock tree is ready (panel open/close, serialize). */
@@ -33,6 +38,11 @@ export interface LayoutHostProps {
    * channel picker wired to it; omit it and tabs render the plain default (no link control).
    */
   linkMembership?: LinkMembership;
+  /**
+   * Cross-window move action (layout-manager.md §Cross-window move v1). When provided, each panel
+   * tab renders a "move to new window" control invoking it in the user's gesture; omit ⇒ none.
+   */
+  movePanel?: (panelId: string) => void;
 }
 
 // Every Soliscode panel renders through the one MountedPanel shell (it bridges to imperative content).
@@ -41,7 +51,12 @@ const COMPONENTS: Record<string, FunctionComponent<IDockviewPanelProps>> = {
   [MOUNTED_COMPONENT]: MountedPanel as FunctionComponent<IDockviewPanelProps>,
 };
 
-export function LayoutHost({ onReady, className, linkMembership }: LayoutHostProps): ReactElement {
+export function LayoutHost({
+  onReady,
+  className,
+  linkMembership,
+  movePanel,
+}: LayoutHostProps): ReactElement {
   const controllerRef = useRef<LayoutControllerHandle | undefined>(undefined);
   // The live mount closures keyed by panel id. Owned here (stable across renders), written by the
   // controller's openPanel, and read by each MountedPanel through MountResolverContext — so the
@@ -69,12 +84,14 @@ export function LayoutHost({ onReady, className, linkMembership }: LayoutHostPro
   return (
     <MountResolverContext.Provider value={resolveMount}>
       <LinkControlContext.Provider value={linkMembership}>
-        <DockviewReact
-          className={className ?? 'sc-layout-host'}
-          onReady={handleReady}
-          components={COMPONENTS}
-          defaultTabComponent={PanelTab}
-        />
+        <MoveControlContext.Provider value={movePanel}>
+          <DockviewReact
+            className={className ?? 'sc-layout-host'}
+            onReady={handleReady}
+            components={COMPONENTS}
+            defaultTabComponent={PanelTab}
+          />
+        </MoveControlContext.Provider>
       </LinkControlContext.Provider>
     </MountResolverContext.Provider>
   );

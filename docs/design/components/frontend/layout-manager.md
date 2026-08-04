@@ -82,6 +82,52 @@ down), (3) send `PANEL_OPEN{...}` to the target window via the worker's window r
 (4) target opens the panel, rejoins its link channel, and hydrates a fresh subscription from
 `viewState`. Brief re-snapshot is accepted; the panel shows the standard hydrating state.
 
+### Cross-window move v1 (elaborated 2026-08-04; #58 item 1, #34 partial)
+
+The first implemented slice narrows the above in three explicit, documented ways (the rest of
+the multi-window model — the full registry, move-to-existing-window, multi-window workspace
+persistence and the restore prompt — remains #34/OQ5):
+
+- **Transport: a generic worker-routed window message**, not a registry channel yet. The
+  connection grows a point-to-point seam — `windowSend{targetWindowId, payload}` in,
+  `windowMessage{fromWindowId, payload}` out — routed host-side by a **reverse `windowId → port`
+  index** kept alongside the per-port binding panel-linking uses (issue #58), and therefore
+  working identically over the SharedWorker and the ADR-0005 leader-fallback hosts.
+  `PANEL_OPEN`/acks ride it now; registry sync rides it later. Payloads are opaque to the host
+  (client-only, no SWP frame — like the link bus). **A window id is first-claim-wins**: a `start`
+  claiming a windowId already live on ANOTHER port keeps its synthetic per-port fallback id
+  instead (it cannot intercept the claimant's messages or its link membership); the index entry
+  is freed by the full port detach. Ids are unguessable (crypto UUIDs) on both the normal and the
+  adopted path, and the adoption handshake is additionally correlated by an `adoptId` nonce.
+- **Targets: a NEW window only.** The panel-header menu gains "Move to new window": in the user's
+  click (popup-safe — no restore-prompt problem, which is exactly OQ5's still-open concern), the
+  source generates the target's window id + an `adoptId` nonce, installs its `windowMessage`
+  listener and records the pending move (keyed by `adoptId`, holding the capture) BEFORE calling
+  `window.open(appUrl#swpWindow=<targetId>&swpOpener=<sourceId>&swpAdopt=<adoptId>)`; a null
+  return (popup blocked despite the gesture) aborts the move with the panel untouched. Then it
+  captures + closes the panel locally. The target boots, registers under EXACTLY that window id
+  (the connection accepts a caller-supplied id and exposes the window's own id), and — only once
+  its message listener AND layout controller are ready — announces `adoptReady{adoptId}` to the
+  opener, RETRYING on an interval until `PANEL_OPEN` arrives (the announce may beat nothing: the
+  listener predates the open, but retry also covers a slow source). The source answers every
+  `adoptReady` for a live pending move with `PANEL_OPEN{adoptId, capture}` (idempotent: duplicate
+  readies re-send the same capture); the target opens the panel — rejoining
+  `framework.linkChannel`, which is the membership the #43/#58 AC pins — and acks
+  `panelAdopted{adoptId}` (idempotent: if already adopted, just re-ack). On the source's timeout
+  (target died / never booted), it REOPENS the panel from the held capture (the spec'd fallback
+  above) and raises a notification.
+- **Move persistence is transactional.** Workspace autosave is SUSPENDED while a move is pending:
+  the panel's removal is committed (autosave resumed + scheduled) only on `panelAdopted`; a
+  timeout reopens the panel and then resumes autosave — so a source crash mid-move can lose at
+  most the move, never the panel (the last saved workspace still contains it).
+- **Adopted windows are ephemeral in v1.** A `#swpWindow` window skips the ENTIRE boot layout
+  path — workspace restore AND first-run default seeding — and suppresses workspace autosave; it
+  hosts only adopted panels. The persisted document is still single-window, and a secondary
+  window autosaving would clobber the primary's layout. Closing OR reloading a secondary window
+  loses its adopted panels (the reload cannot re-adopt — the capture is gone). This is the
+  documented interim until the multi-window workspace schema + restore UX land (#34; the
+  restore-prompt-vs-popup-blocker decision is OQ5's M3 usability pass and is NOT resolved here).
+
 **Window registry.** A Zustand store mirrored in every window, synced through the SharedWorker
 (registration in [connection](connection.md) doubles as registry membership). Tracks window ids,
 titles, bounds (best-effort via `moveend`/`resize`), and panel ids — powering the "move to

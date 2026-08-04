@@ -2,7 +2,7 @@
 // SharedWorker and connection, fetches the Application Definition through the worker, interprets it,
 // and mounts <AppShell> — which renders the menus + view catalog and opens views as Dockview panels
 // hosting the data plane (SolisGrid). The vanilla walking-skeleton page (index.html) is left intact.
-import { AppShell, interpret } from '@soliscode/app-shell';
+import { AppShell, interpret, readWindowDirectives } from '@soliscode/app-shell';
 import { createConnectionClient, selectConnectionHost } from '@soliscode/connection';
 import { createRoot, type Root } from 'react-dom/client';
 import 'dockview/dist/styles/dockview.css';
@@ -29,7 +29,15 @@ const host = selectConnectionHost({
   },
   forceFallback: new URLSearchParams(location.search).has('fallback'),
 });
-const client = createConnectionClient(host, { url: wsUrl, oidc, clientApp: 'dev-harness' });
+// An ADOPTED window (cross-window move v1) registers under its opener-generated identity so the
+// opener can address it point-to-point; a normal window generates its own id.
+const directives = readWindowDirectives(location.hash);
+const client = createConnectionClient(host, {
+  url: wsUrl,
+  oidc,
+  clientApp: 'dev-harness',
+  windowId: directives?.windowId,
+});
 
 // Diagnostic for the fallback multi-tab e2e: the ladder rung + election role.
 (globalThis as { __swpHost?: { mode: string; role: () => string } }).__swpHost = {

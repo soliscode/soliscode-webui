@@ -40,6 +40,7 @@ import type {
   SubMessage,
   SubscribeSpec,
   SubStatus,
+  WindowMessage,
   WsEntryData,
   WsOp,
   WsResultMessage,
@@ -229,6 +230,16 @@ export interface ConnectionClient {
   resources(kind: string): ResourceClient;
   /** Client-only panel-linking context bus (colored channels, FDC3 Context Data; ADR-0016). */
   readonly linkBus: LinkBus;
+  /** This window's identity (link keying + windowSend routing; see ConnectionOptions.windowId). */
+  windowId(): string;
+  /**
+   * Send an opaque payload to another window, point-to-point (layout-manager.md §Cross-window
+   * move v1). Routed by the host's reverse windowId index; an unknown target is a silent drop —
+   * the caller's own timeout is the failure signal. Client-only, no SWP frame.
+   */
+  sendToWindow(targetWindowId: string, payload: unknown): void;
+  /** Receive payloads other windows sent to THIS window. Returns an unsubscribe. */
+  onWindowMessage(cb: (fromWindowId: string, payload: unknown) => void): () => void;
   subscribe(spec: SubscribeSpec): SubscriptionChannel;
   /**
    * Raw command transport (the CommandTracker builds the lifecycle state machine on top). Submit a
@@ -289,6 +300,13 @@ export interface ConnectionOptions {
    * row; it is a support/diagnostic aid only, so setting it wrong cannot affect server-side scoping.
    */
   clientApp?: string;
+  /**
+   * This window's identity for link keying + point-to-point window routing. Normally omitted (a
+   * fresh UUID per load); an ADOPTED window (layout-manager.md §Cross-window move v1) passes the
+   * id its opener generated in `#swpWindow` so the opener can address it. First-claim-wins
+   * host-side: a duplicate live id silently degrades to a synthetic binding.
+   */
+  windowId?: string;
   storage?: Storage;
   location?: BrowserLocation;
   history?: BrowserHistory;
@@ -354,6 +372,7 @@ export function createConnectionClient(
   const linkListeners = new Map<string, (context: Context, cause: string) => void>();
   const linkChannelOf = new Map<string, ChannelId>();
   let linkCauseCounter = 0;
+  const windowMessageListeners = new Set<(fromWindowId: string, payload: unknown) => void>();
 
   // Session-replay retention (ADR-0005 takeover; connection.md §Takeover re-attach): the client —
   // not the host, whose merged copy dies with a dead leader — retains each live subscription's
@@ -367,14 +386,17 @@ export function createConnectionClient(
   const appliedSeqOfSub = new Map<number, bigint>();
   const liveCommands = new Set<number>();
 
-  // This window's stable identity for panel linking (issue #58): sent to the worker at `start` so link
-  // members key by (windowId, panelId) — two windows on the same panel id don't collide — and used here
-  // to exclude only our OWN panel's echo, so a same-id panel in ANOTHER window still receives a broadcast.
-  // Fresh per load (the worker reaps it on unload); `crypto` is guarded for non-browser test runtimes.
+  // This window's stable identity for panel linking (issue #58) and point-to-point window routing
+  // (layout-manager.md §Cross-window move v1): sent to the worker at `start` so link members key by
+  // (windowId, panelId) and windowSend can address this window; used here to exclude only our OWN
+  // panel's echo, so a same-id panel in ANOTHER window still receives a broadcast. Fresh per load
+  // (the worker reaps it on unload) unless an adopted window supplies its opener-generated id;
+  // `crypto` is guarded for non-browser test runtimes.
   const windowId =
-    typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    opts.windowId ??
+    (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
-      : `w-${String(Math.floor(Math.random() * 1_000_000_000))}`;
+      : `w-${String(Math.floor(Math.random() * 1_000_000_000))}`);
 
   // v1: allocate sub ids + metadata correlations client-side from a random base + counter,
   // unique-enough across the few windows sharing one worker.
@@ -400,8 +422,15 @@ export function createConnectionClient(
       | CommandMessage
       | NotificationMessage
       | LinkContextMessage
-      | HostChangedMessage;
+      | HostChangedMessage
+      | WindowMessage;
     if ('kind' in data) {
+      if (data.kind === 'windowMessage') {
+        for (const cb of windowMessageListeners) {
+          cb(data.fromWindowId, data.payload);
+        }
+        return;
+      }
       if (data.kind === 'hostChanged') {
         // The connection host changed underneath us (a leader-fallback takeover; the SharedWorker
         // path never sends this). Fail the in-flight correlated work FAST — the dead host cannot
@@ -972,6 +1001,14 @@ export function createConnectionClient(
           }
         };
       },
+    },
+    windowId: () => windowId,
+    sendToWindow(targetWindowId, payload) {
+      send({ type: 'windowSend', targetWindowId, payload });
+    },
+    onWindowMessage(cb) {
+      windowMessageListeners.add(cb);
+      return () => windowMessageListeners.delete(cb);
     },
     subscribe,
     submitCommand(correlation, commandId, params, timeoutMs, groupId) {

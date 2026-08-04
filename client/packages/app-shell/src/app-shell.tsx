@@ -85,6 +85,15 @@ import {
   type ViewAdoptResult,
 } from './panel-host.js';
 import { mountTableView, type TableEditingServices } from './table-view.js';
+import {
+  ADOPT_READY_GIVE_UP_MS,
+  ADOPT_READY_INTERVAL_MS,
+  MOVE_TIMEOUT_MS,
+  parseMovePayload,
+  readWindowDirectives,
+  windowDirectivesHash,
+  type MoveCapture,
+} from './window-move.js';
 import { createViewSelectionRegistry, type ViewSelectionRegistry } from './selection-store.js';
 import { ActionToolbar, type ScopedAction } from './action-toolbar.js';
 import { PanelHeaderBar } from './panel-header-bar.js';
@@ -812,6 +821,20 @@ export function AppShell({
   // it's not reactive UI state (tabs observe it through the membership's own subscribers), just a
   // mutable container the membership + serialize/restore share. Keyed by panelId.
   const [panelFramework] = useState<Map<string, string>>(() => new Map());
+  // Cross-window move v1 (layout-manager.md; #58 item 1). `adoption` is non-null when THIS window
+  // was opened to adopt a moved panel (#swpWindow…): it then skips the entire boot layout path
+  // (restore AND default seeding) and suppresses autosave — the persisted document is still
+  // single-window (ephemeral secondary; #34). Source side: pending moves keyed by adoptId, each
+  // holding the capture until the target's `panelAdopted` commits the removal (or the timeout
+  // reopens the panel) — autosave is suspended while any move is pending (transactional).
+  const [adoption] = useState(() =>
+    typeof location === 'undefined' ? null : readWindowDirectives(location.hash)
+  );
+  const pendingMovesRef = useRef<
+    Map<string, { capture: MoveCapture; timer?: ReturnType<typeof setTimeout> }>
+  >(new Map());
+  const adoptedRef = useRef(false);
+  const announceTimerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   // Defined ahead of the panel-mount builders so a panel's PanelHost.setViewState calls the real
   // scheduleSave directly (no ref indirection, no mount-time no-op window).
   const saveWorkspace = useCallback((): void => {
@@ -849,16 +872,24 @@ export function AppShell({
   }, [connection, panelFramework]);
 
   const scheduleSave = useCallback((): void => {
-    // Don't autosave while restoring (saving the layout back over itself) or before the initial load
-    // has settled (a window in which we might still restore the saved document over the current one).
-    if (restoringRef.current || !loadSettledRef.current) {
+    // Don't autosave while restoring (saving the layout back over itself), before the initial load
+    // has settled (a window in which we might still restore the saved document over the current
+    // one), in an ADOPTED (ephemeral secondary) window — its layout must never clobber the
+    // primary's single-window document — or while a cross-window move is pending (the removal
+    // commits only on `panelAdopted`; a timeout reopens first — layout-manager.md v1).
+    if (
+      restoringRef.current ||
+      !loadSettledRef.current ||
+      adoption !== null ||
+      pendingMovesRef.current.size > 0
+    ) {
       return;
     }
     if (saveTimerRef.current !== undefined) {
       clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = setTimeout(saveWorkspace, AUTOSAVE_DEBOUNCE_MS);
-  }, [saveWorkspace]);
+  }, [saveWorkspace, adoption]);
 
   // Panel-linking membership (ADR-0016): the bridge the layout tabs drive — joins/leaves the worker
   // bus, persists the framework-owned panel state, audits, and notifies tabs. Stable across renders;
@@ -1184,6 +1215,133 @@ export function AppShell({
     ]
   );
 
+  // Reopen a captured panel locally (a failed move's fallback): restore its view state + link
+  // membership, then open it through the normal path. Also the target's adoption open.
+  const openFromCapture = useCallback(
+    (controller: LayoutController, capture: MoveCapture): void => {
+      for (const [key, value] of Object.entries(capture.viewState)) {
+        viewStateRef.current.set(key, value);
+      }
+      if (capture.linkChannel !== undefined && capture.linkChannel !== CHANNEL_NONE) {
+        // seed (not set): re-establishing state, not a user action — no audit (link-membership.ts).
+        linkMembership.seed(capture.panelId, capture.linkChannel);
+      }
+      openWith(controller, capture.panelId);
+    },
+    [linkMembership, openWith]
+  );
+
+  // SOURCE side of a cross-window move (layout-manager.md §Cross-window move v1): in the user's
+  // click, record the pending move, open the target window, then capture + close the panel. The
+  // removal is committed (autosave resumed + scheduled) only on `panelAdopted`; the timeout
+  // reopens from the held capture. A null window.open (popup blocked) leaves the panel untouched.
+  const movePanelToNewWindow = useCallback(
+    (panelId: string): void => {
+      const controller = controllerRef.current;
+      if (!controller || typeof window === 'undefined') {
+        return;
+      }
+      const adoptId = crypto.randomUUID();
+      const targetWindowId = crypto.randomUUID();
+      const url = new URL(window.location.href);
+      url.hash = windowDirectivesHash({
+        windowId: targetWindowId,
+        opener: connection.windowId(),
+        adoptId,
+      });
+      const capture: MoveCapture = {
+        panelId,
+        viewState: Object.fromEntries(
+          [...viewStateRef.current].filter(([key]) => (key.split('/')[0] ?? key) === panelId)
+        ),
+        linkChannel: panelFramework.get(panelId),
+      };
+      // Pending state exists BEFORE window.open (design gate): the target's adoptReady can never
+      // beat it. Popup blocked ⇒ abort with the panel untouched.
+      const pending: { capture: MoveCapture; timer?: ReturnType<typeof setTimeout> } = { capture };
+      pendingMovesRef.current.set(adoptId, pending);
+      const opened = window.open(url.toString(), '_blank');
+      if (opened === null) {
+        pendingMovesRef.current.delete(adoptId);
+        return;
+      }
+      controller.closePanel(panelId);
+      pending.timer = setTimeout(() => {
+        // No panelAdopted in time (target died / never booted): reopen from the held capture.
+        pendingMovesRef.current.delete(adoptId);
+        const current = controllerRef.current;
+        if (current) {
+          openFromCapture(current, capture);
+        }
+        scheduleSave();
+        notificationRef.current?.center.raise({
+          severity: 'warning',
+          title: 'Move failed',
+          body: 'The new window did not adopt the panel; it was reopened here.',
+        });
+      }, MOVE_TIMEOUT_MS);
+      connection.recordAction('panel.moveToWindow', {
+        panelId,
+        detail: { target: targetWindowId },
+      });
+    },
+    [connection, panelFramework, openFromCapture, scheduleSave]
+  );
+
+  // The adoption message loop — BOTH roles route here (the seam is point-to-point, so a window
+  // only ever receives what was addressed to it): the source answers adoptReady (idempotently)
+  // and commits on panelAdopted; an adopted window opens the capture and acks (idempotently).
+  useEffect(() => {
+    return connection.onWindowMessage((fromWindowId, payload) => {
+      const message = parseMovePayload(payload);
+      if (message === null) {
+        return;
+      }
+      if (message.swpMove === 'adoptReady') {
+        const pending = pendingMovesRef.current.get(message.adoptId);
+        if (pending) {
+          connection.sendToWindow(fromWindowId, {
+            swpMove: 'panelOpen',
+            adoptId: message.adoptId,
+            capture: pending.capture,
+          });
+        }
+        return;
+      }
+      if (message.swpMove === 'panelAdopted') {
+        const pending = pendingMovesRef.current.get(message.adoptId);
+        if (pending) {
+          if (pending.timer !== undefined) {
+            clearTimeout(pending.timer);
+          }
+          pendingMovesRef.current.delete(message.adoptId); // commit: the removal may now persist
+          scheduleSave();
+          connection.recordAction('panel.moveToWindow.adopted', {
+            panelId: pending.capture.panelId,
+          });
+        }
+        return;
+      }
+      // panelOpen — only meaningful in an adopted window, for OUR adoption nonce.
+      if (adoption === null || message.adoptId !== adoption.adoptId) {
+        return;
+      }
+      if (!adoptedRef.current) {
+        const controller = controllerRef.current;
+        if (!controller) {
+          return; // layout not ready yet — the source re-sends on our next adoptReady
+        }
+        adoptedRef.current = true;
+        if (announceTimerRef.current !== undefined) {
+          clearInterval(announceTimerRef.current);
+          announceTimerRef.current = undefined;
+        }
+        openFromCapture(controller, message.capture);
+      }
+      connection.sendToWindow(fromWindowId, { swpMove: 'panelAdopted', adoptId: message.adoptId });
+    });
+  }, [connection, adoption, openFromCapture, scheduleSave]);
+
   const handleLayoutReady = useCallback(
     (controller: LayoutController): void => {
       controllerRef.current = controller;
@@ -1205,6 +1363,29 @@ export function AppShell({
       pendingViewsRef.current = [];
       for (const viewId of queued) {
         openWith(controller, viewId);
+      }
+
+      // An ADOPTED window (cross-window move v1): skip the ENTIRE boot layout path — no restore,
+      // no first-run defaults (design gate) — and announce readiness to the opener, retrying
+      // until the panel arrives (or giving up; the source's own timeout reopens it there). The
+      // announce starts only now: the layout controller is ready and the message loop is wired.
+      if (adoption !== null) {
+        loadSettledRef.current = true; // nothing to load; keeps later logic consistent
+        const announce = (): void => {
+          connection.sendToWindow(adoption.opener, {
+            swpMove: 'adoptReady',
+            adoptId: adoption.adoptId,
+          });
+        };
+        announce();
+        announceTimerRef.current = setInterval(announce, ADOPT_READY_INTERVAL_MS);
+        setTimeout(() => {
+          if (announceTimerRef.current !== undefined) {
+            clearInterval(announceTimerRef.current);
+            announceTimerRef.current = undefined;
+          }
+        }, ADOPT_READY_GIVE_UP_MS);
+        return;
       }
 
       // Restore the saved workspace unless the user already opened something (the click window above
@@ -1312,6 +1493,7 @@ export function AppShell({
       defaultLinkChannels,
       linkMembership,
       panelFramework,
+      adoption,
     ]
   );
 
@@ -1792,6 +1974,7 @@ export function AppShell({
               className={dockviewClass}
               onReady={handleLayoutReady}
               linkMembership={linkMembership}
+              movePanel={movePanelToNewWindow}
             />
           </main>
         </div>
