@@ -837,6 +837,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           subId: frame.subId,
           schema,
           totalRows: Number(sub.totalRows),
+          seq: frame.seq, // the window retains it as its applied watermark (takeover re-attach)
         });
         break;
       }
@@ -845,6 +846,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           kind: 'delta',
           subId: frame.subId,
           delta: decodeDelta(frame.payload as Delta),
+          seq: frame.seq, // the window retains it as its applied watermark (takeover re-attach)
         });
         break;
       case MsgType.SUBSCRIBE_REJECT: {
@@ -1495,6 +1497,18 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
     if (!ports.has(port)) {
       return;
     }
+    // A takeover re-attach carries the window's APPLIED watermark: adopt it NOW — before the
+    // connection gate can queue the request — so the HELLO this host is about to send acks what
+    // the windows actually consumed, not a possibly-stale cached snapshot (Codex !280). Max-merge:
+    // the cached value may be newer for frames the window had not applied when the leader died.
+    if (
+      request.type === 'subscribe' &&
+      request.reattach === true &&
+      request.lastSeq !== undefined &&
+      request.lastSeq > (lastSeqBySub.get(request.subId) ?? 0n)
+    ) {
+      lastSeqBySub.set(request.subId, request.lastSeq);
+    }
     switch (request.type) {
       case 'start':
         url = request.url;
@@ -1608,6 +1622,9 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         // host detaching a follower whose liveness pings stopped). Full detach, per connection.md
         // §Worker lifecycle + §Follower liveness.
         detachPort(port);
+        return;
+      case 'reattachDone':
+        // End-of-replay marker consumed by the fallback barrier (fallback.ts), not by the host.
         return;
       default:
         break;

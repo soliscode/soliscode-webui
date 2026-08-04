@@ -2253,6 +2253,33 @@ describe('worker takeover seam (seeding, reattach, state publication)', () => {
     expect(hello.resume?.lastSeq[7]).toBe(42n);
   });
 
+  it('a re-attach APPLIED watermark newer than the cached one wins the HELLO ack (Codex !280)', () => {
+    const { send } = bootSeeded(); // cached watermark for sub 7 is 42
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev-1' });
+    // The window applied up to 45 before the old leader died (the cache lags by ≤ one tick) —
+    // and another window's stale 40 must NOT regress the merged value.
+    send({
+      type: 'subscribe',
+      subId: 7,
+      spec: { tableRef: 'prices' },
+      reattach: true,
+      lastSeq: 45n,
+    });
+    send({
+      type: 'subscribe',
+      subId: 8,
+      spec: { tableRef: 'orders' },
+      reattach: true,
+      lastSeq: 40n,
+    });
+    const ws = socket();
+    ws.open();
+
+    const hello = lastFrame(ws.sent).payload as Hello;
+    expect(hello.resume?.lastSeq[7]).toBe(45n); // max(cached 42, applied 45)
+    expect(hello.resume?.lastSeq[8]).toBe(40n); // unknown to the cache — the applied value
+  });
+
   it('a reattach flushed inside the RESUMED window binds a CONTINUOUS sub with NO wire frame', () => {
     const { posted, send } = bootSeeded();
     send({ type: 'start', url: 'ws://x/swp', devToken: 'dev-1' });

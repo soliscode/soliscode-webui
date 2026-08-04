@@ -362,6 +362,9 @@ export function createConnectionClient(
   // subscribe{reattach} → linkJoins, and synthesizes the failure paths the dead host can't run.
   // Unused (but harmless) on the SharedWorker path, which never sends `hostChanged`.
   const retainedSubs = new Map<number, SubscribeSpec>();
+  // The highest stream seq this window APPLIED per sub (from `subscribed`/`delta` dispatch) —
+  // handed back on re-attach so the successor's resume never re-delivers applied frames.
+  const appliedSeqOfSub = new Map<number, bigint>();
   const liveCommands = new Set<number>();
 
   // This window's stable identity for panel linking (issue #58): sent to the worker at `start` so link
@@ -433,14 +436,23 @@ export function createConnectionClient(
           }
         }
         liveCommands.clear();
-        // Replay: identity, then every live subscription with its effective spec, then links.
+        // Replay: identity, then every live subscription with its effective spec + applied
+        // watermark, then links — closed by the end-of-replay marker the successor's barrier
+        // counts (the `start` alone is not proof the whole replay arrived; Codex !280).
         sendStart();
         for (const [subId, spec] of retainedSubs) {
-          send({ type: 'subscribe', subId, spec: { ...spec }, reattach: true });
+          send({
+            type: 'subscribe',
+            subId,
+            spec: { ...spec },
+            reattach: true,
+            lastSeq: appliedSeqOfSub.get(subId),
+          });
         }
         for (const [panelId, channel] of linkChannelOf) {
           send({ type: 'linkJoin', panelId, channel });
         }
+        send({ type: 'reattachDone' });
         return;
       }
       if (data.kind === 'linkContext') {
@@ -828,12 +840,14 @@ export function createConnectionClient(
         send({ type: 'unsubscribe', subId });
         channels.delete(subId);
         retainedSubs.delete(subId);
+        appliedSeqOfSub.delete(subId);
       },
     };
 
     const dispatch = (message: SubMessage): void => {
       switch (message.kind) {
         case 'subscribed':
+          appliedSeqOfSub.set(subId, message.seq); // this window's applied watermark (takeover)
           for (const cb of subscribedCbs) {
             cb({ schema: message.schema, totalRows: message.totalRows });
           }
@@ -844,6 +858,7 @@ export function createConnectionClient(
           }
           break;
         case 'delta':
+          appliedSeqOfSub.set(subId, message.seq); // this window's applied watermark (takeover)
           for (const cb of deltaCbs) {
             cb(message.delta);
           }
@@ -862,6 +877,7 @@ export function createConnectionClient(
           if (message.terminal) {
             channels.delete(subId);
             retainedSubs.delete(subId); // a torn-down stream must not be replayed on takeover
+            appliedSeqOfSub.delete(subId);
           }
           break;
         case 'tableStatus':

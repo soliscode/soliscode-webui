@@ -130,14 +130,21 @@ describe('createConnectionClient', () => {
       subId: channel.subId,
       schema: [{ id: 'symbol', type: 1 }],
       totalRows: 3,
+      seq: 2n,
     } satisfies SubMessage);
     emit({
       kind: 'delta',
       subId: channel.subId,
       delta: decoded({ upserts: [{ index: 0, key: 'AAPL', fields: {} }], totalRows: 3 }),
+      seq: 3n,
     } satisfies SubMessage);
     // A frame for an unknown subId is ignored.
-    emit({ kind: 'delta', subId: 424242, delta: decoded({ totalRows: 0 }) } satisfies SubMessage);
+    emit({
+      kind: 'delta',
+      subId: 424242,
+      delta: decoded({ totalRows: 0 }),
+      seq: 4n,
+    } satisfies SubMessage);
 
     expect(totals).toEqual([3]);
     expect(deltas).toHaveLength(1);
@@ -158,6 +165,7 @@ describe('createConnectionClient', () => {
       kind: 'delta',
       subId: channel.subId,
       delta: decoded({ totalRows: 9 }),
+      seq: 5n,
     } satisfies SubMessage);
     expect(deltas).toHaveLength(1);
   });
@@ -732,6 +740,8 @@ describe('client session replay (hostChanged, ADR-0005 takeover)', () => {
     channel.updateFilter('{"all":[]}');
     channel.setViewport(10, 60);
     client.linkBus.join('watchlist', 'red');
+    // The applied watermark rides the replay: the last delta this window consumed was seq 7.
+    emit({ kind: 'delta', subId: channel.subId, delta: decoded({}), seq: 7n });
 
     sent.length = 0;
     emit({ kind: 'hostChanged' });
@@ -745,10 +755,12 @@ describe('client session replay (hostChanged, ADR-0005 takeover)', () => {
     const replayedSub = sent.find((m) => (m as PortRequest).type === 'subscribe') as {
       subId: number;
       reattach?: boolean;
+      lastSeq?: bigint;
       spec: { tableRef: string; sort?: unknown; filter?: string; first?: number; last?: number };
     };
     expect(replayedSub.subId).toBe(channel.subId);
     expect(replayedSub.reattach).toBe(true);
+    expect(replayedSub.lastSeq).toBe(7n); // the applied watermark — no duplicate replay (Codex !280)
     // The EFFECTIVE spec: initial spec merged with every later update + the latest viewport.
     expect(replayedSub.spec.sort).toEqual([{ column: 'px', dir: 'desc' }]);
     expect(replayedSub.spec.filter).toBe('{"all":[]}');
@@ -756,6 +768,8 @@ describe('client session replay (hostChanged, ADR-0005 takeover)', () => {
     expect(replayedSub.spec.last).toBe(60);
 
     expect(sent).toContainEqual({ type: 'linkJoin', panelId: 'watchlist', channel: 'red' });
+    // The end-of-replay marker closes the replay — the successor's barrier keys on it.
+    expect(sent.at(-1)).toEqual({ type: 'reattachDone' });
   });
 
   it('does not replay an unsubscribed or terminally-rejected subscription', () => {

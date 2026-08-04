@@ -203,9 +203,16 @@ export function createFallbackConnection(options: FallbackConnectionOptions): Fa
     }
   };
 
-  /** A barrier-time replayed `start` marks its window re-attached; all expected ⇒ end early. */
+  // A window counts as re-attached only on its end-of-replay marker — the `start` alone proves
+  // nothing over an async channel: the subscribe/link tail could still be in flight, and booting
+  // then would degrade its CONTINUOUS streams to re-snapshots (Codex !280). Per-sender ordering
+  // (BroadcastChannel guarantees it) makes the marker proof the WHOLE replay was collected.
   const trackReattach = (from: string, msg: unknown): void => {
-    if (typeof msg === 'object' && msg !== null && (msg as { type?: string }).type === 'start') {
+    if (
+      typeof msg === 'object' &&
+      msg !== null &&
+      (msg as { type?: string }).type === 'reattachDone'
+    ) {
       barrierReattached.add(from);
       for (const expected of barrierExpected) {
         if (!barrierReattached.has(expected)) {
