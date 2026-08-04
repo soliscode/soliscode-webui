@@ -917,7 +917,7 @@ export function AppShell({
   // Publish this window's fragment to the live registry (windowBroadcast). Suppressed while a
   // move is pending — a merge must never observe the panel in neither window (design gate).
   const publishFragment = useCallback((): void => {
-    if (pendingMovesRef.current.size > 0 || windowEpochRef.current === 0) {
+    if (disposedRef.current || pendingMovesRef.current.size > 0 || windowEpochRef.current === 0) {
       return;
     }
     const own = buildOwnWindow();
@@ -976,15 +976,22 @@ export function AppShell({
       return;
     }
     saveInFlightRef.current = true;
+    // Settle in BOTH branches (Codex !284 round 2): a rejected save (wsError/timeout/expiry)
+    // must not wedge saveInFlight forever; the dirty follow-up is disposed-guarded.
+    const settleSave = (): void => {
+      saveInFlightRef.current = false;
+      if (saveDirtyRef.current) {
+        saveDirtyRef.current = false;
+        if (!disposedRef.current) {
+          scheduleMergeSaveRef.current(); // merge inputs moved mid-save — one follow-up
+        }
+      }
+    };
     const document = serializeWorkspace(windows);
     void connection.workspaces
       .save(DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, document)
       .then((stored) => {
-        saveInFlightRef.current = false;
-        if (saveDirtyRef.current) {
-          saveDirtyRef.current = false;
-          scheduleMergeSaveRef.current(); // merge inputs moved mid-save — one follow-up
-        }
+        settleSave();
         // Publish the saved revision as a data attribute — a deterministic signal that a save reached
         // the server (used by the e2e; a hook for a future save indicator). Skip if rejected/unmounted.
         if (stored && !disposedRef.current && rootRef.current) {
@@ -997,6 +1004,9 @@ export function AppShell({
             detail: { id: DEFAULT_WORKSPACE_ID, revision: stored.revision },
           });
         }
+      })
+      .catch(() => {
+        settleSave(); // failed save: un-wedge; the next change (or dirty follow-up) retries
       });
   }, [connection, buildOwnWindow]);
 
@@ -1832,6 +1842,15 @@ export function AppShell({
         clearTimeout(announceGiveUpRef.current);
         announceGiveUpRef.current = undefined;
       }
+      // Registry/saver hygiene (Codex !284 round 2): a pending fragment publish must not fire
+      // after the identity claim is released, and a save settling post-unmount must not enqueue
+      // another WS_PUT (the saver lock is gone with this shell).
+      if (publishTimerRef.current !== undefined) {
+        clearTimeout(publishTimerRef.current);
+        publishTimerRef.current = undefined;
+      }
+      saverRef.current = false;
+      saveDirtyRef.current = false;
       // Release the held window-identity claim so a successor (e.g. a re-login shell in this
       // same window, or another window) can claim the saved key (Codex !284).
       identityReleaseRef.current?.();
