@@ -51,9 +51,10 @@ function scopePrefix(appId: string, workspaceId: string): string {
 
 /**
  * Mint the persisted per-key incarnation epoch — call ONLY while holding the identity lock
- * (single writer ⇒ monotonic). Storage-less environments fall back to a time-free constant 1;
- * `(epoch, seq)` fencing then still orders within the incarnation, and identity locks prevent
- * concurrent incarnations outright.
+ * (single writer ⇒ monotonic). Storage-less environments return 0 — "no valid epoch": a fake
+ * constant would let a DELAYED fragment from a dead incarnation outrank the live one (same
+ * epoch, higher seq), so multi-window persistence is DISABLED instead (fragment publishing
+ * guards on epoch 0; the window still works, solo — Codex !284).
  */
 function mintEpoch(
   storage: Pick<Storage, 'getItem' | 'setItem'> | undefined,
@@ -62,7 +63,7 @@ function mintEpoch(
   key: string
 ): number {
   if (!storage) {
-    return 1;
+    return 0;
   }
   const storageKey = `${scopePrefix(appId, workspaceId)}:window-epoch:${key}`;
   try {
@@ -72,7 +73,7 @@ function mintEpoch(
     storage.setItem(storageKey, String(next));
     return next;
   } catch {
-    return 1;
+    return 0; // storage threw mid-mint — same rule: no valid epoch, no multi-window persistence
   }
 }
 

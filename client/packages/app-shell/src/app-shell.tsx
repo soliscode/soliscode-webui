@@ -859,6 +859,18 @@ export function AppShell({
   // fragments come from the DOCUMENT, not memory — re-loaded on accession).
   const savedKeyRef = useRef<string | undefined>(undefined);
   const windowEpochRef = useRef(0);
+  /** The held identity-claim release (main/scratch/adopted) — released on unmount (Codex !284). */
+  const identityReleaseRef = useRef<(() => void) | undefined>(undefined);
+  /** One WS_PUT at a time: a change landing mid-save marks dirty; ONE follow-up runs on settle. */
+  const saveInFlightRef = useRef(false);
+  const saveDirtyRef = useRef(false);
+  /** Merge inputs changed before the load settled — drained into a save once it does. */
+  const mergePendingRef = useRef(false);
+  // Stable indirection for effects that must not re-run on callback identity churn (the saver
+  // lock must be requested exactly once; re-running the effect would abandon + re-queue it).
+  const publishFragmentRef = useRef<() => void>(() => undefined);
+  const scheduleMergeSaveRef = useRef<() => void>(() => undefined);
+  const scheduleSaveRef = useRef<() => void>(() => undefined);
   const fragmentSeqRef = useRef(0);
   const mirrorRef = useRef(new WindowMirror());
   const saverRef = useRef(false);
@@ -959,10 +971,20 @@ export function AppShell({
     ];
     // Main first, for stable/readable documents (restore looks the main window up by key anyway).
     windows.sort((a, b) => (a.key === MAIN_WINDOW_KEY ? -1 : b.key === MAIN_WINDOW_KEY ? 1 : 0));
+    if (saveInFlightRef.current) {
+      saveDirtyRef.current = true; // a save is out — run exactly one follow-up when it settles
+      return;
+    }
+    saveInFlightRef.current = true;
     const document = serializeWorkspace(windows);
     void connection.workspaces
       .save(DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, document)
       .then((stored) => {
+        saveInFlightRef.current = false;
+        if (saveDirtyRef.current) {
+          saveDirtyRef.current = false;
+          scheduleMergeSaveRef.current(); // merge inputs moved mid-save — one follow-up
+        }
         // Publish the saved revision as a data attribute — a deterministic signal that a save reached
         // the server (used by the e2e; a hook for a future save indicator). Skip if rejected/unmounted.
         if (stored && !disposedRef.current && rootRef.current) {
@@ -1002,14 +1024,27 @@ export function AppShell({
   // The saver's merge-only schedule (no fragment re-publish): used when OTHER windows' registry
   // traffic changes what the merged document would contain.
   const scheduleMergeSave = useCallback((): void => {
-    if (!saverRef.current || restoringRef.current || !loadSettledRef.current) {
+    if (!saverRef.current) {
       return;
+    }
+    if (restoringRef.current || !loadSettledRef.current) {
+      mergePendingRef.current = true; // don't DROP pre-settle merge input (e.g. an announce
+      return; //                         reply racing boot) — drained by settleLoad()
     }
     if (saveTimerRef.current !== undefined) {
       clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = setTimeout(saveWorkspace, AUTOSAVE_DEBOUNCE_MS);
   }, [saveWorkspace]);
+
+  // Flip loadSettled and drain any merge input queued while the boot was unsettled.
+  const settleLoad = useCallback((): void => {
+    loadSettledRef.current = true;
+    if (mergePendingRef.current) {
+      mergePendingRef.current = false;
+      scheduleMergeSaveRef.current();
+    }
+  }, []);
 
   // Panel-linking membership (ADR-0016): the bridge the layout tabs drive — joins/leaves the worker
   // bus, persists the framework-owned panel state, audits, and notifies tabs. Stable across renders;
@@ -1414,11 +1449,6 @@ export function AppShell({
     [connection, panelFramework, openFromCapture, scheduleSave]
   );
 
-  // Stable indirection for effects that must not re-run on callback identity churn (the saver
-  // lock must be requested exactly once; re-running the effect would abandon + re-queue it).
-  const publishFragmentRef = useRef(publishFragment);
-  const scheduleMergeSaveRef = useRef(scheduleMergeSave);
-  const scheduleSaveRef = useRef(scheduleSave);
   useEffect(() => {
     publishFragmentRef.current = publishFragment;
     scheduleMergeSaveRef.current = scheduleMergeSave;
@@ -1468,24 +1498,19 @@ export function AppShell({
   }, [connection, registryScope]);
 
   // Graceful close: drop this window from peers' LIVE mirrors (its saved fragment persists — a
-  // crashed window is restorable; a closed one stays restorable until dismissed, slice 2).
+  // crashed window is restorable; a closed one stays restorable until dismissed, slice 2). Rides
+  // the connection's pre-close hook, NOT a raw pagehide listener: the client's own portClosing
+  // makes the detach terminal, so a broadcast after it would be dropped (Codex !284).
   useEffect(() => {
-    if (typeof globalThis.addEventListener !== 'function') {
-      return undefined;
-    }
-    const handler = (event: PageTransitionEvent): void => {
-      if (!event.persisted && savedKeyRef.current !== undefined) {
+    return connection.onBeforeClose(() => {
+      if (savedKeyRef.current !== undefined) {
         connection.broadcastToWindows({
           swpRegistry: 'windowClosed',
           scope: registryScope,
           savedKey: savedKeyRef.current,
         });
       }
-    };
-    globalThis.addEventListener('pagehide', handler);
-    return () => {
-      globalThis.removeEventListener('pagehide', handler);
-    };
+    });
   }, [connection, registryScope]);
 
   // The adoption message loop — BOTH roles route here (the seam is point-to-point, so a window
@@ -1555,6 +1580,10 @@ export function AppShell({
           announceTimerRef.current = undefined;
         }
         openFromCapture(controller, message.capture);
+        // Publish THIS window's fragment BEFORE the ack (same ordered channel): the source's
+        // mirror then holds the panel's new home before its commit-save can run — a merge can
+        // never observe the panel in neither window (Codex !284).
+        publishFragmentRef.current();
       }
       connection.sendToWindow(fromWindowId, { swpMove: 'panelAdopted', adoptId: message.adoptId });
     });
@@ -1588,24 +1617,32 @@ export function AppShell({
       // until the panel arrives (or giving up; the source's own timeout reopens it there). The
       // announce starts only now: the layout controller is ready and the message loop is wired.
       if (adoption !== null) {
-        loadSettledRef.current = true; // nothing to load; keeps later logic consistent
+        settleLoad(); // nothing to load; keeps later logic consistent
         // An adopted window persists in v2: mint its saved key + claim its identity (epoch fences
-        // its registry fragments), then announce readiness to the opener.
+        // its registry fragments) BEFORE announcing readiness — the panelOpen handler publishes
+        // this window's fragment synchronously pre-ack, which needs the epoch bound (Codex !284).
         const adoptionKey = mintSavedKey();
         void claimWindowIdentity(initialModel.app.id, DEFAULT_WORKSPACE_ID, adoptionKey).then(
           (claim) => {
+            if (disposedRef.current) {
+              claim.release();
+              return;
+            }
             savedKeyRef.current = adoptionKey;
             windowEpochRef.current = claim.epoch;
+            identityReleaseRef.current = (): void => {
+              claim.release();
+            };
+            const announce = (): void => {
+              connection.sendToWindow(adoption.opener, {
+                swpMove: 'adoptReady',
+                adoptId: adoption.adoptId,
+              });
+            };
+            announce();
+            announceTimerRef.current = setInterval(announce, ADOPT_READY_INTERVAL_MS);
           }
         );
-        const announce = (): void => {
-          connection.sendToWindow(adoption.opener, {
-            swpMove: 'adoptReady',
-            adoptId: adoption.adoptId,
-          });
-        };
-        announce();
-        announceTimerRef.current = setInterval(announce, ADOPT_READY_INTERVAL_MS);
         announceGiveUpRef.current = setTimeout(() => {
           announceGiveUpRef.current = undefined;
           if (announceTimerRef.current !== undefined) {
@@ -1632,19 +1669,29 @@ export function AppShell({
             const scratchKey = mintSavedKey();
             void claimWindowIdentity(initialModel.app.id, DEFAULT_WORKSPACE_ID, scratchKey).then(
               (scratch) => {
+                if (disposedRef.current) {
+                  scratch.release();
+                  return;
+                }
                 savedKeyRef.current = scratchKey;
                 windowEpochRef.current = scratch.epoch;
+                identityReleaseRef.current = (): void => {
+                  scratch.release();
+                };
               }
             );
-            loadSettledRef.current = true;
+            settleLoad();
             return;
           }
           savedKeyRef.current = MAIN_WINDOW_KEY;
           windowEpochRef.current = claim.epoch;
+          identityReleaseRef.current = (): void => {
+            claim.release();
+          };
           void connection.workspaces.load(DEFAULT_WORKSPACE_ID).then(
             (entry) => {
               // The load has settled: autosave may proceed from here (suppressed during restore below).
-              loadSettledRef.current = true;
+              settleLoad();
               if (disposedRef.current || !controller.isEmpty()) {
                 return; // disposed, or the user already opened something during the load window
               }
@@ -1739,7 +1786,7 @@ export function AppShell({
             },
             () => {
               // The load failed (e.g. session ended); allow autosave for later changes.
-              loadSettledRef.current = true;
+              settleLoad();
             }
           );
         }
@@ -1785,6 +1832,10 @@ export function AppShell({
         clearTimeout(announceGiveUpRef.current);
         announceGiveUpRef.current = undefined;
       }
+      // Release the held window-identity claim so a successor (e.g. a re-login shell in this
+      // same window, or another window) can claim the saved key (Codex !284).
+      identityReleaseRef.current?.();
+      identityReleaseRef.current = undefined;
     },
     []
   );

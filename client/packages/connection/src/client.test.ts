@@ -849,3 +849,29 @@ describe('window broadcast (registry seam, #34)', () => {
     expect(seen).toHaveLength(1); // unsubscribed
   });
 });
+
+describe('pre-close hook ordering (#34, Codex !284)', () => {
+  it('runs onBeforeClose callbacks BEFORE portClosing goes out on a real pagehide', () => {
+    const listeners = new Map<string, (event: { persisted: boolean }) => void>();
+    vi.stubGlobal('addEventListener', (name: string, cb: (event: { persisted: boolean }) => void) =>
+      listeners.set(name, cb)
+    );
+    try {
+      const { worker, sent } = fakeWorker();
+      const client = createConnectionClient(worker, 'ws://x/swp');
+      client.onBeforeClose(() => {
+        client.broadcastToWindows({ swpRegistry: 'windowClosed' });
+      });
+
+      listeners.get('pagehide')?.({ persisted: false });
+      const types = sent.map((m) => (m as { type?: string }).type);
+      const closing = types.indexOf('portClosing');
+      const goodbye = types.indexOf('windowBroadcast');
+      expect(goodbye).toBeGreaterThanOrEqual(0);
+      expect(closing).toBeGreaterThanOrEqual(0);
+      expect(goodbye).toBeLessThan(closing); // the goodbye beats the terminal detach
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+});
