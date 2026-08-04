@@ -109,6 +109,11 @@ function memoryEpochStore(): EpochStore {
 const instrument = (ticker: string): Context => ({ type: 'fdc3.instrument', id: { ticker } });
 const timeRange = (start: string): Context => ({ type: 'fdc3.timeRange', id: { start } });
 
+/** Fire the pending takeover-barrier timeout, if one is armed. */
+function fireBarrierIfPending(barrierTasks: (() => void)[]): void {
+  barrierTasks.shift()?.();
+}
+
 describe('link-bus leader-fallback parity (#58 item 3)', () => {
   beforeEach(() => {
     FakeWebSocket.instances = [];
@@ -237,9 +242,10 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     win('C').client.linkBus.join('prices', 'red');
     win('C').client.linkBus.onContext('prices', (c) => seenC.push(c));
 
-    // Pre-takeover state: a broadcast retained on the (old) leader's bus core.
+    // Pre-takeover state retained on the (old) leader's bus core: two distinct types.
     win('C').client.linkBus.broadcast('prices', instrument('AAPL'));
-    expect(seenB).toEqual([instrument('AAPL')]);
+    win('C').client.linkBus.broadcast('prices', timeRange('2026-01-01'));
+    expect(seenB).toEqual([instrument('AAPL'), timeRange('2026-01-01')]);
 
     // The leader dies; B takes over. The barrier collects B's and C's session replays (their
     // linkJoins re-sync membership); A never re-attaches, so the timeout ends the barrier.
@@ -248,20 +254,122 @@ describe('link-bus leader-fallback parity (#58 item 3)', () => {
     expect(win('B').connection.role()).toBe('leader');
     fireBarrier();
 
-    // (a) Membership survived the leader change — both directions, still origin-excluded.
-    win('C').client.linkBus.broadcast('prices', instrument('MSFT'));
-    expect(seenB).toEqual([instrument('AAPL'), instrument('MSFT')]);
-    expect(seenC).toEqual([]);
-    win('B').client.linkBus.broadcast('watchlist', instrument('TSLA'));
-    expect(seenC).toEqual([instrument('TSLA')]);
-    expect(seenB).toEqual([instrument('AAPL'), instrument('MSFT')]); // no self-echo
-
-    // (b) Per-type retention did NOT survive (spec'd: lost on leader change): a fresh joiner
-    // gets no replay of the pre-takeover context, only of contexts broadcast since.
+    // (a) Per-type retention did NOT survive (spec'd: lost on leader change): a joiner right
+    // after the takeover gets NO replay at all — neither retained type — before any new
+    // broadcast could re-seed the successor's retention (a preserved-retention bug cannot hide
+    // behind an overwrite here; Codex !281).
     const seenLate: Context[] = [];
     win('C').client.linkBus.onContext('late', (c) => seenLate.push(c));
     win('C').client.linkBus.join('late', 'red');
-    expect(seenLate).toEqual([instrument('TSLA')]); // TSLA re-seeded retention; AAPL is gone
+    expect(seenLate).toEqual([]);
+
+    // (b) Membership survived the leader change — both directions, still origin-excluded.
+    win('C').client.linkBus.broadcast('prices', instrument('MSFT'));
+    expect(seenB).toEqual([instrument('AAPL'), timeRange('2026-01-01'), instrument('MSFT')]);
+    expect(seenC).toEqual([]);
+    win('B').client.linkBus.broadcast('watchlist', instrument('TSLA'));
+    expect(seenC).toEqual([instrument('TSLA')]);
+    expect(seenB).toHaveLength(3); // no self-echo of B's own broadcast
+    expect(seenLate).toEqual([instrument('MSFT'), instrument('TSLA')]); // the late joiner is a member
+  });
+
+  it('takeover holds under ASYNC bus delivery: replay tails and a mid-barrier broadcast survive', async () => {
+    // A queued hub: nothing is delivered until drain() — per-sender order preserved (as the real
+    // BroadcastChannel guarantees), but every hop is deferred, so the barrier genuinely waits on
+    // the replay TAIL (reattachDone), not on same-tick side effects (the !280 lesson).
+    const members: BusChannel[] = [];
+    let queue: { target: BusChannel; data: unknown }[] = [];
+    const makeChannel = (): BusChannel => {
+      const channel: BusChannel = {
+        onmessage: null,
+        postMessage(data: unknown): void {
+          for (const other of members) {
+            if (other !== channel) {
+              queue.push({ target: other, data });
+            }
+          }
+        },
+        close(): void {
+          const index = members.indexOf(channel);
+          if (index >= 0) {
+            members.splice(index, 1);
+          }
+        },
+      };
+      members.push(channel);
+      return channel;
+    };
+    const drain = (): void => {
+      while (queue.length > 0) {
+        const batch = queue;
+        queue = [];
+        for (const item of batch) {
+          if (members.includes(item.target)) {
+            item.target.onmessage?.({ data: item.data });
+          }
+        }
+      }
+    };
+
+    const locks = fakeLockManager();
+    const epochStore = memoryEpochStore();
+    const barrierTasks: (() => void)[] = [];
+    const make = (busKey: string) => {
+      const connection = createFallbackConnection({
+        workerOptions: {},
+        busKey,
+        locks,
+        channel: makeChannel(),
+        epochStore,
+        schedule: () => () => undefined,
+        delay: (task) => {
+          barrierTasks.push(task);
+          return () => undefined;
+        },
+        now: () => 0,
+      });
+      const client = createConnectionClient(connection, { url: 'ws://x/swp', devToken: 'dev' });
+      return { connection, client };
+    };
+
+    const a = make('A');
+    const b = make('B');
+    const c = make('C');
+    drain(); // whoIsLeader/announce settle: A leads, B + C follow
+    expect(a.connection.role()).toBe('leader');
+
+    const seenB: Context[] = [];
+    b.client.linkBus.join('watchlist', 'red');
+    b.client.linkBus.onContext('watchlist', (ctx) => seenB.push(ctx));
+    c.client.linkBus.join('prices', 'red');
+    drain();
+    c.client.linkBus.broadcast('prices', instrument('AAPL'));
+    drain();
+    expect(seenB).toEqual([instrument('AAPL')]);
+
+    // The leader dies. B accedes and barriers; C's whole replay (start → linkJoin →
+    // reattachDone) travels the async bus.
+    a.connection.stop();
+    await flush();
+    expect(b.connection.role()).toBe('leader');
+
+    // A broadcast issued BEFORE C learns of the successor targets the dead leader and is lost —
+    // the documented bounded-loss window (panel-linking.md §Failure modes: panels keep their
+    // overlay and re-sync on the NEXT broadcast; the SharedWorker path recovers nothing at all
+    // from a host death). Pinned here so the contract is explicit, not accidental.
+    c.client.linkBus.broadcast('prices', instrument('MSFT'));
+    drain(); // announce reaches C → C replays; the MSFT envelope died addressed to A
+
+    // A broadcast issued AFTER the announce but WHILE the successor is still collecting (A never
+    // re-attaches, so the barrier is still open) must queue BEHIND C's replayed join and deliver
+    // after the boot — ordered, not lost, not duplicated.
+    c.client.linkBus.broadcast('prices', instrument('NVDA'));
+    drain();
+    fireBarrierIfPending(barrierTasks); // the timeout path ends the barrier
+    drain(); // post-boot deliveries fan back out
+
+    expect(seenB).toEqual([instrument('AAPL'), instrument('NVDA')]); // MSFT: documented loss
+    expect(c.connection.role()).toBe('follower');
   });
 
   it('same-panel-id keying holds across a takeover (fresh windowId binding on the successor)', async () => {

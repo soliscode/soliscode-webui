@@ -159,5 +159,8 @@ fixed palette (unknown/missing → `other`) so it can't grow the registry's labe
   `@soliscode/connection` — the same bus semantics (fan-out + origin exclusion, (windowId,
   panelId) member keying, per-type retention replay, de-dupe, member reap on window close) over
   the leader-elected host and its `swp-bus` bridge, plus the leader-change contract: membership
-  re-syncs through the takeover session replay while per-type retained context is deliberately
-  lost (the Failure-modes entry above).
+  re-syncs through the takeover session replay; per-type retained context is deliberately lost;
+  a broadcast issued before its window learns of the successor is a documented bounded loss
+  (panels re-sync on the next broadcast — the Failure-modes entry above), while one issued after
+  the announce survives the re-attach barrier ordered. Includes an async-delivery variant so the
+  barrier is proven against deferred bus timing, not same-tick side effects.
