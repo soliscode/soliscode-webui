@@ -210,7 +210,13 @@ export type PortRequest =
   // session replay (start → subscribes → linkJoins), so the successor's re-attach barrier counts
   // a window complete only once its WHOLE replay arrived — the `start` alone is not enough over
   // an async channel (Codex !280). The host itself ignores it.
-  | { type: 'reattachDone' };
+  | { type: 'reattachDone' }
+  // Point-to-point cross-window message (layout-manager.md §Cross-window move v1): routed by the
+  // host's reverse windowId→port index to the target window's port, payload OPAQUE to the host
+  // (client-only, no SWP frame — like the link bus). An unknown target is a silent drop (the
+  // sender's own timeout is the failure signal). Carries the panel-adoption handshake now; window
+  // registry sync rides it later (#34).
+  | { type: 'windowSend'; targetWindowId: string; payload: unknown };
 
 /** A panel-linking channel id: the unlinked sentinel `'none'` or a framework palette colour. */
 export type ChannelId = string;
@@ -242,6 +248,24 @@ export interface Context {
  */
 export interface HostChangedMessage {
   kind: 'hostChanged';
+}
+
+/** A `windowSend` delivered to its target window (layout-manager.md §Cross-window move v1). */
+export interface WindowMessage {
+  kind: 'windowMessage';
+  fromWindowId: string;
+  payload: unknown;
+}
+
+/**
+ * The host's confirmation of the identity it actually BOUND for this window after `start` — under
+ * first-claim-wins a requested id already live on another port degrades to a synthetic fallback,
+ * and the client must expose (and self-identify by) the EFFECTIVE id, not the requested one
+ * (Codex !283). Sent once per `start` (including a takeover replay's).
+ */
+export interface WindowBoundMessage {
+  kind: 'windowBound';
+  windowId: string;
 }
 
 export interface LinkContextMessage {

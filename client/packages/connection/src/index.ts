@@ -39,6 +39,8 @@ export {
   type Context,
   type HostChangedMessage,
   type LinkContextMessage,
+  type WindowBoundMessage,
+  type WindowMessage,
   DEFAULT_HEARTBEAT_MS,
 } from './status.js';
 export { LinkBusCore, CHANNEL_NONE, type LinkPort } from './link-bus.js';

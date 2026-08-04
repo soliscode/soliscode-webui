@@ -302,6 +302,9 @@ function makeConnection(
       broadcast: vi.fn(),
       onContext: () => () => {},
     },
+    windowId: () => 'test-window',
+    sendToWindow: vi.fn(),
+    onWindowMessage: () => () => {},
     subscribe: (spec: SubscribeSpec): SubscriptionChannel => {
       subscribeSpecs.push(spec);
       return {

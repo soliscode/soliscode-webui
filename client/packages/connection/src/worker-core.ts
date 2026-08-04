@@ -466,6 +466,11 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
   // not trusted per link message, so a window can't spoof another's id. An old client that sends no
   // `windowId` (or a link op before `start`) gets a synthetic per-port fallback so keying still holds.
   const portWindow = new Map<HostPort, string>();
+  // Reverse index for point-to-point window routing (layout-manager.md §Cross-window move v1):
+  // windowId → the port that FIRST claimed it. First-claim-wins is load-bearing (Codex design
+  // gate): a later `start` claiming a live id keeps its synthetic per-port fallback instead, so
+  // it can neither intercept the claimant's windowSend traffic nor collide its link membership.
+  const windowPorts = new Map<string, HostPort>();
   let fallbackWindowSeq = 0;
   const windowIdOf = (port: HostPort): string => {
     let windowId = portWindow.get(port);
@@ -473,6 +478,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
       fallbackWindowSeq += 1;
       windowId = `w-fallback-${String(fallbackWindowSeq)}`;
       portWindow.set(port, windowId);
+      windowPorts.set(windowId, port);
     }
     return windowId;
   };
@@ -1489,6 +1495,10 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
       }
     }
     linkBus.removePort(port);
+    const boundWindow = portWindow.get(port);
+    if (boundWindow !== undefined && windowPorts.get(boundWindow) === port) {
+      windowPorts.delete(boundWindow); // free the routable id with the full detach (design gate)
+    }
     portWindow.delete(port);
     ports.delete(port);
   };
@@ -1518,15 +1528,30 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         devToken = request.devToken;
         clientApp = request.clientApp ?? clientApp;
         if (request.windowId !== undefined) {
-          // Bind this window's identity for link keying (#58). If a link op raced before `start` (a
-          // synthetic fallback id was bound + members created under it) or the window re-identifies,
-          // reap those members first so they don't orphan under a key no later op will use. The product
-          // client sends `start` before it exposes `linkBus`, so this only guards the out-of-order path.
-          const bound = portWindow.get(port);
-          if (bound !== undefined && bound !== request.windowId) {
-            linkBus.removePort(port);
+          // Bind this window's identity for link keying (#58) + windowSend routing. FIRST-CLAIM-
+          // WINS (layout-manager.md §Cross-window move v1, Codex design gate): an id already live
+          // on ANOTHER port cannot be claimed — the late claimant keeps its current (or a fresh
+          // synthetic) binding, so it can neither intercept the claimant's point-to-point traffic
+          // nor collide its link membership. If a link op raced before `start` (a synthetic id
+          // was bound + members created under it) or the window re-identifies, reap those members
+          // first so they don't orphan under a key no later op will use.
+          const claimedBy = windowPorts.get(request.windowId);
+          if (claimedBy === undefined || claimedBy === port) {
+            const bound = portWindow.get(port);
+            if (bound !== undefined && bound !== request.windowId) {
+              linkBus.removePort(port);
+              windowPorts.delete(bound);
+            }
+            portWindow.set(port, request.windowId);
+            windowPorts.set(request.windowId, port);
+          } else {
+            // Rejected claim: bind a REAL synthetic id now (not left unbound), so this window
+            // still links and routes under an identity that collides with nothing.
+            windowIdOf(port);
           }
-          portWindow.set(port, request.windowId);
+          // Confirm the EFFECTIVE identity — under first-claim-wins it may be a synthetic
+          // fallback, and the client must self-identify by what the host actually bound.
+          port.postMessage({ kind: 'windowBound', windowId: windowIdOf(port) });
         }
         // INVARIANT: `wantConnected` is armed BEFORE `broadcastAuth('authenticated')` fires. On
         // the leader-fallback path port delivery is SYNCHRONOUS (host-port.ts), so a window that
@@ -1636,6 +1661,19 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
       case 'reattachDone':
         // End-of-replay marker consumed by the fallback barrier (fallback.ts), not by the host.
         return;
+      case 'windowSend': {
+        // Point-to-point cross-window routing (layout-manager.md §Cross-window move v1): deliver
+        // the OPAQUE payload to the target window's port via the reverse index only — an unknown
+        // target is a silent drop (the sender's own timeout is the failure signal). Client-only:
+        // handled before the connection gate, works while disconnected.
+        const target = windowPorts.get(request.targetWindowId);
+        target?.postMessage({
+          kind: 'windowMessage',
+          fromWindowId: windowIdOf(port),
+          payload: request.payload,
+        });
+        return;
+      }
       default:
         break;
     }
