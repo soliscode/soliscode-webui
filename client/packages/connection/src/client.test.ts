@@ -831,3 +831,21 @@ describe('client session replay (hostChanged, ADR-0005 takeover)', () => {
     expect(events).toEqual([{ kind: 'commandDisconnected', correlation: 102 }]);
   });
 });
+
+describe('window broadcast (registry seam, #34)', () => {
+  it('sends windowBroadcast and dispatches inbound windowMessage to listeners', () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    const seen: { from: string; payload: unknown }[] = [];
+    const off = client.onWindowMessage((from, payload) => seen.push({ from, payload }));
+
+    client.broadcastToWindows({ reg: 1 });
+    expect(sent).toContainEqual({ type: 'windowBroadcast', payload: { reg: 1 } });
+
+    emit({ kind: 'windowMessage', fromWindowId: 'w-2', payload: { reg: 2 } });
+    expect(seen).toEqual([{ from: 'w-2', payload: { reg: 2 } }]);
+    off();
+    emit({ kind: 'windowMessage', fromWindowId: 'w-2', payload: { reg: 3 } });
+    expect(seen).toHaveLength(1); // unsubscribed
+  });
+});

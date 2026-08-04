@@ -2409,6 +2409,29 @@ describe('worker window routing (windowSend / first-claim-wins)', () => {
     expect(windowMessages(b.posted)).toHaveLength(1);
   });
 
+  it('windowBroadcast fans to every OTHER window, never echoes the sender', () => {
+    const scope: HostScope = { onconnect: null };
+    runConnectionWorker(scope, { oidc: undefined, allowedWsOrigins: ['ws://x'] });
+    const a = fakePort();
+    const b = fakePort();
+    const c = fakePort();
+    for (const w of [a, b, c]) {
+      scope.onconnect?.({ ports: [w.port] });
+    }
+    a.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-a' });
+    b.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-b' });
+    c.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-c' });
+
+    a.send({ type: 'windowBroadcast', payload: { reg: 1 } });
+    expect(windowMessages(b.posted)).toEqual([
+      { kind: 'windowMessage', fromWindowId: 'win-a', payload: { reg: 1 } },
+    ]);
+    expect(windowMessages(c.posted)).toEqual([
+      { kind: 'windowMessage', fromWindowId: 'win-a', payload: { reg: 1 } },
+    ]);
+    expect(windowMessages(a.posted)).toEqual([]); // no self-echo
+  });
+
   it('first-claim-wins: a duplicate live windowId cannot intercept; the claimant keeps routing', () => {
     const { a, b } = bootTwoWindows();
     a.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-a' });

@@ -154,9 +154,19 @@ test('cross-window linking: a selection in one window re-points the blotter in a
 }) => {
   const win1 = await context.newPage();
   const win2 = await context.newPage();
-  for (const win of [win1, win2]) {
-    await boot(win);
-  }
+  await boot(win1);
+  // win2 is a SECOND normal window: under multi-window v2 (#34) the live win1 holds the
+  // main-window identity claim, so win2 boots as an EMPTY scratch secondary (no restore, no
+  // defaults — two tabs no longer duplicate the workspace). Open its Blotter from the catalog.
+  await win2.goto('/shell.html');
+  await expect(win2.getByTestId('state')).toHaveText('connected', { timeout: 20_000 });
+  await expect(win2.locator('[data-testid="shell-root"]')).toHaveAttribute('data-ready', 'true', {
+    timeout: 20_000,
+  });
+  await win2.locator('[data-panel="panel.blotter"]').first().click();
+  await expect(win2.locator('.sc-panel-tab', { hasText: 'Blotter' })).toBeVisible({
+    timeout: 15_000,
+  });
 
   const symbol = 'SIM00002';
   // Submit in win1; the blotter book is shared monolith state, so win2's blotter sees the order too.

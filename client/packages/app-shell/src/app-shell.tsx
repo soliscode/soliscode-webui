@@ -94,6 +94,8 @@ import {
   windowDirectivesHash,
   type MoveCapture,
 } from './window-move.js';
+import { parseRegistryPayload, WindowMirror, type WindowFragment } from './window-registry.js';
+import { acquireSaverRole, claimWindowIdentity } from './window-locks.js';
 import { createViewSelectionRegistry, type ViewSelectionRegistry } from './selection-store.js';
 import { ActionToolbar, type ScopedAction } from './action-toolbar.js';
 import { PanelHeaderBar } from './panel-header-bar.js';
@@ -113,7 +115,14 @@ import {
   type LinkCoordinator,
 } from './link-coordinator.js';
 import { coalesceReconcile, createLinkMembership } from './link-membership.js';
-import { parseWorkspace, serializeWorkspace, type PanelFramework } from './workspace-document.js';
+import {
+  MAIN_WINDOW_KEY,
+  parseWorkspace,
+  serializeWorkspace,
+  type PanelFramework,
+  type ParsedWorkspace,
+  type WorkspaceWindow,
+} from './workspace-document.js';
 
 /** The builtin notification panel id (notification-center.md); not part of metadata. */
 const NOTIFICATIONS_PANEL_ID = 'panel.sc-notifications';
@@ -502,6 +511,13 @@ const MAIN_STYLE = {
   position: 'relative',
 } as const;
 
+/** Mint a fresh saved-window key (scratch/adopted secondaries; layout-manager.md v2). */
+function mintSavedKey(): string {
+  return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+    ? `w-${crypto.randomUUID()}`
+    : `w-${String(Math.floor(Math.random() * 1_000_000_000))}`;
+}
+
 export function AppShell({
   model: initialModel,
   connection,
@@ -836,32 +852,114 @@ export function AppShell({
   const adoptedRef = useRef(false);
   const announceTimerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
   const announceGiveUpRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  // Multi-window v2 (layout-manager.md; #34): this window's saved-window identity (w-main for the
+  // lock-granted main window; a minted UUID for scratch/adopted secondaries), its lock-minted
+  // incarnation epoch + fragment seq, the live mirror of OTHER windows' fragments, whether THIS
+  // window currently holds the saver lock, and the last document parse (the saver's retained
+  // fragments come from the DOCUMENT, not memory — re-loaded on accession).
+  const savedKeyRef = useRef<string | undefined>(undefined);
+  const windowEpochRef = useRef(0);
+  const fragmentSeqRef = useRef(0);
+  const mirrorRef = useRef(new WindowMirror());
+  const saverRef = useRef(false);
+  const lastParsedRef = useRef<ParsedWorkspace | null>(null);
+  const publishTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const registryScope = `${initialModel.app.id}:${DEFAULT_WORKSPACE_ID}`;
   // Defined ahead of the panel-mount builders so a panel's PanelHost.setViewState calls the real
   // scheduleSave directly (no ref indirection, no mount-time no-op window).
-  const saveWorkspace = useCallback((): void => {
+  // THIS window's saved-window fragment: dock tree + per-window view/framework state (pruned to
+  // live panels) + advisory bounds (best-effort; never promised — layout-manager.md v2).
+  const buildOwnWindow = useCallback((): WorkspaceWindow | null => {
     const controller = controllerRef.current;
-    if (!controller) {
-      return;
+    const key = savedKeyRef.current;
+    if (!controller || key === undefined) {
+      return null;
     }
-    // Belt + braces with scheduleSave's gate (Codex !283): a debounce timer armed BEFORE a move
-    // became pending would otherwise fire mid-move and persist the panel's removal before the
-    // target acked — the exact loss the transactional design forbids. Adopted windows never save.
-    if (adoption !== null || pendingMovesRef.current.size > 0) {
-      return;
-    }
-    // Prune view state to panels still open, so closed panels don't accumulate in the envelope. Keys
-    // are `${panelId}/${viewId}` (a panel can host several views), so prune by the panel-id prefix.
+    // Keys are `${panelId}/${viewId}` (a panel can host several views): prune by panel-id prefix.
     const live = new Set(controller.panels().map((panel) => panel.id));
     const viewState = Object.fromEntries(
-      [...viewStateRef.current].filter(([key]) => live.has(key.split('/')[0] ?? key))
+      [...viewStateRef.current].filter(([stateKey]) => live.has(stateKey.split('/')[0] ?? stateKey))
     );
-    // Framework state is keyed by panelId directly; prune to live panels so closed panels don't linger.
     const frameworkDoc: Record<string, PanelFramework> = Object.fromEntries(
       [...panelFramework]
         .filter(([panelId]) => live.has(panelId))
         .map(([panelId, linkChannel]) => [panelId, { linkChannel }])
     );
-    const document = serializeWorkspace(controller.serialize(), viewState, frameworkDoc);
+    const own: WorkspaceWindow = {
+      key,
+      layout: controller.serialize(),
+      viewState,
+      panelFramework: frameworkDoc,
+    };
+    if (typeof window !== 'undefined' && Number.isFinite(window.outerWidth)) {
+      own.bounds = {
+        x: window.screenX,
+        y: window.screenY,
+        w: window.outerWidth,
+        h: window.outerHeight,
+      };
+    }
+    return own;
+  }, [panelFramework]);
+
+  // Publish this window's fragment to the live registry (windowBroadcast). Suppressed while a
+  // move is pending — a merge must never observe the panel in neither window (design gate).
+  const publishFragment = useCallback((): void => {
+    if (pendingMovesRef.current.size > 0 || windowEpochRef.current === 0) {
+      return;
+    }
+    const own = buildOwnWindow();
+    if (!own) {
+      return;
+    }
+    fragmentSeqRef.current += 1;
+    const fragment: WindowFragment = {
+      savedKey: own.key,
+      windowEpoch: windowEpochRef.current,
+      seq: fragmentSeqRef.current,
+      panelIds: controllerRef.current?.panels().map((panel) => panel.id) ?? [],
+      layout: own.layout,
+      viewState: own.viewState,
+      panelFramework: own.panelFramework,
+      bounds: own.bounds,
+    };
+    connection.broadcastToWindows({ swpRegistry: 'fragment', scope: registryScope, fragment });
+  }, [buildOwnWindow, connection, registryScope]);
+
+  const saveWorkspace = useCallback((): void => {
+    // Only the saver-lock holder writes the document (layout-manager.md v2); a debounce timer
+    // armed before a move became pending must not persist the removal pre-ack (Codex !283).
+    if (!saverRef.current || pendingMovesRef.current.size > 0) {
+      return;
+    }
+    const own = buildOwnWindow();
+    if (!own) {
+      return;
+    }
+    // Merge: own fragment + the latest live fragment per saved key + the RETAINED fragments of
+    // saved-but-not-live windows (from the last DOCUMENT parse — re-loaded on saver accession).
+    const liveFragments = mirrorRef.current.live().filter((f) => f.savedKey !== own.key);
+    const liveKeys = new Set([own.key, ...liveFragments.map((f) => f.savedKey)]);
+    const retained = (lastParsedRef.current?.windows ?? []).filter((w) => !liveKeys.has(w.key));
+    const windows: WorkspaceWindow[] = [
+      own,
+      ...liveFragments.map((f) => {
+        const entry: WorkspaceWindow = {
+          key: f.savedKey,
+          layout: f.layout,
+          viewState: f.viewState,
+          panelFramework: f.panelFramework,
+        };
+        if (f.bounds) {
+          entry.bounds = f.bounds;
+        }
+        return entry;
+      }),
+      ...retained,
+    ];
+    // Main first, for stable/readable documents (restore looks the main window up by key anyway).
+    windows.sort((a, b) => (a.key === MAIN_WINDOW_KEY ? -1 : b.key === MAIN_WINDOW_KEY ? 1 : 0));
+    const document = serializeWorkspace(windows);
     void connection.workspaces
       .save(DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, document)
       .then((stored) => {
@@ -871,32 +969,47 @@ export function AppShell({
           rootRef.current.dataset.workspaceSavedRevision = String(stored.revision);
         }
         if (stored) {
+          // What we just wrote IS the latest document — keep the retained set current without a re-load.
+          lastParsedRef.current = { windows };
           connection.recordAction('workspace.save', {
             detail: { id: DEFAULT_WORKSPACE_ID, revision: stored.revision },
           });
         }
       });
-  }, [connection, panelFramework, adoption]);
+  }, [connection, buildOwnWindow]);
 
+  // Persist a state change (layout-manager.md v2): EVERY window publishes its fragment to the
+  // live registry (debounced); the saver-lock holder ADDITIONALLY writes the merged document.
+  // Suppressed while restoring (saving the restore back over itself), before the initial role/
+  // load settles, and while a cross-window move is pending (removal commits only on ack).
   const scheduleSave = useCallback((): void => {
-    // Don't autosave while restoring (saving the layout back over itself), before the initial load
-    // has settled (a window in which we might still restore the saved document over the current
-    // one), in an ADOPTED (ephemeral secondary) window — its layout must never clobber the
-    // primary's single-window document — or while a cross-window move is pending (the removal
-    // commits only on `panelAdopted`; a timeout reopens first — layout-manager.md v1).
-    if (
-      restoringRef.current ||
-      !loadSettledRef.current ||
-      adoption !== null ||
-      pendingMovesRef.current.size > 0
-    ) {
+    if (restoringRef.current || !loadSettledRef.current || pendingMovesRef.current.size > 0) {
+      return;
+    }
+    if (publishTimerRef.current !== undefined) {
+      clearTimeout(publishTimerRef.current);
+    }
+    publishTimerRef.current = setTimeout(publishFragment, AUTOSAVE_DEBOUNCE_MS);
+    if (!saverRef.current) {
       return;
     }
     if (saveTimerRef.current !== undefined) {
       clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = setTimeout(saveWorkspace, AUTOSAVE_DEBOUNCE_MS);
-  }, [saveWorkspace, adoption]);
+  }, [saveWorkspace, publishFragment]);
+
+  // The saver's merge-only schedule (no fragment re-publish): used when OTHER windows' registry
+  // traffic changes what the merged document would contain.
+  const scheduleMergeSave = useCallback((): void => {
+    if (!saverRef.current || restoringRef.current || !loadSettledRef.current) {
+      return;
+    }
+    if (saveTimerRef.current !== undefined) {
+      clearTimeout(saveTimerRef.current);
+    }
+    saveTimerRef.current = setTimeout(saveWorkspace, AUTOSAVE_DEBOUNCE_MS);
+  }, [saveWorkspace]);
 
   // Panel-linking membership (ADR-0016): the bridge the layout tabs drive — joins/leaves the worker
   // bus, persists the framework-owned panel state, audits, and notifies tabs. Stable across renders;
@@ -1301,11 +1414,103 @@ export function AppShell({
     [connection, panelFramework, openFromCapture, scheduleSave]
   );
 
+  // Stable indirection for effects that must not re-run on callback identity churn (the saver
+  // lock must be requested exactly once; re-running the effect would abandon + re-queue it).
+  const publishFragmentRef = useRef(publishFragment);
+  const scheduleMergeSaveRef = useRef(scheduleMergeSave);
+  const scheduleSaveRef = useRef(scheduleSave);
+  useEffect(() => {
+    publishFragmentRef.current = publishFragment;
+    scheduleMergeSaveRef.current = scheduleMergeSave;
+    scheduleSaveRef.current = scheduleSave;
+  }, [publishFragment, scheduleMergeSave, scheduleSave]);
+
+  // Queue for the SAVER role (layout-manager.md v2): the lock holder is the only document
+  // writer; succession is automatic when the holder closes — secondaries outliving the main
+  // keep persisting. On accession, RE-LOAD the latest document first (retained fragments come
+  // from the document, not this window's memory), warm the mirror, then merge-save.
+  useEffect(() => {
+    const cancel = acquireSaverRole(initialModel.app.id, DEFAULT_WORKSPACE_ID, () => {
+      if (disposedRef.current) {
+        return;
+      }
+      void connection.workspaces.load(DEFAULT_WORKSPACE_ID).then(
+        (entry) => {
+          if (disposedRef.current) {
+            return;
+          }
+          if (entry?.document) {
+            const parsed = parseWorkspace(entry.document);
+            if (parsed) {
+              lastParsedRef.current = parsed;
+            }
+          }
+          saverRef.current = true;
+          connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
+          // Dirty-guarded (design gate): an eager accession save only matters when there IS
+          // something beyond this window to merge (a real takeover: live mirror entries, or
+          // retained fragments of other windows). A plain single-window boot skips it — the
+          // normal change-driven saves cover this window's own state.
+          const retainedOthers = (lastParsedRef.current?.windows ?? []).some(
+            (w) => w.key !== savedKeyRef.current
+          );
+          if (mirrorRef.current.live().length > 0 || retainedOthers) {
+            scheduleMergeSaveRef.current();
+          }
+        },
+        () => {
+          saverRef.current = true; // load failed — still the saver; retained set stays as-is
+        }
+      );
+    });
+    return cancel;
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- once per shell: the saver queue must not churn
+  }, [connection, registryScope]);
+
+  // Graceful close: drop this window from peers' LIVE mirrors (its saved fragment persists — a
+  // crashed window is restorable; a closed one stays restorable until dismissed, slice 2).
+  useEffect(() => {
+    if (typeof globalThis.addEventListener !== 'function') {
+      return undefined;
+    }
+    const handler = (event: PageTransitionEvent): void => {
+      if (!event.persisted && savedKeyRef.current !== undefined) {
+        connection.broadcastToWindows({
+          swpRegistry: 'windowClosed',
+          scope: registryScope,
+          savedKey: savedKeyRef.current,
+        });
+      }
+    };
+    globalThis.addEventListener('pagehide', handler);
+    return () => {
+      globalThis.removeEventListener('pagehide', handler);
+    };
+  }, [connection, registryScope]);
+
   // The adoption message loop — BOTH roles route here (the seam is point-to-point, so a window
   // only ever receives what was addressed to it): the source answers adoptReady (idempotently)
   // and commits on panelAdopted; an adopted window opens the capture and acks (idempotently).
+  // Registry traffic (broadcast, #34) is routed FIRST — it is the higher-volume steady state.
   useEffect(() => {
     return connection.onWindowMessage((fromWindowId, payload) => {
+      const registry = parseRegistryPayload(payload, registryScope);
+      if (registry !== null) {
+        if (registry.swpRegistry === 'fragment') {
+          if (registry.fragment.savedKey !== savedKeyRef.current) {
+            mirrorRef.current.apply(registry.fragment);
+            scheduleMergeSaveRef.current(); // no-op unless this window is the saver
+          }
+          return;
+        }
+        if (registry.swpRegistry === 'announce') {
+          publishFragmentRef.current(); // a new saver is warming its mirror — reply with ours
+          return;
+        }
+        mirrorRef.current.remove(registry.savedKey);
+        scheduleMergeSaveRef.current();
+        return;
+      }
       const message = parseMovePayload(payload);
       if (message === null) {
         return;
@@ -1353,7 +1558,7 @@ export function AppShell({
       }
       connection.sendToWindow(fromWindowId, { swpMove: 'panelAdopted', adoptId: message.adoptId });
     });
-  }, [connection, adoption, openFromCapture, scheduleSave]);
+  }, [connection, adoption, openFromCapture, scheduleSave, registryScope]);
 
   const handleLayoutReady = useCallback(
     (controller: LayoutController): void => {
@@ -1384,6 +1589,15 @@ export function AppShell({
       // announce starts only now: the layout controller is ready and the message loop is wired.
       if (adoption !== null) {
         loadSettledRef.current = true; // nothing to load; keeps later logic consistent
+        // An adopted window persists in v2: mint its saved key + claim its identity (epoch fences
+        // its registry fragments), then announce readiness to the opener.
+        const adoptionKey = mintSavedKey();
+        void claimWindowIdentity(initialModel.app.id, DEFAULT_WORKSPACE_ID, adoptionKey).then(
+          (claim) => {
+            savedKeyRef.current = adoptionKey;
+            windowEpochRef.current = claim.epoch;
+          }
+        );
         const announce = (): void => {
           connection.sendToWindow(adoption.opener, {
             swpMove: 'adoptReady',
@@ -1402,99 +1616,132 @@ export function AppShell({
         return;
       }
 
-      // Restore the saved workspace unless the user already opened something (the click window above
-      // or while the WS_GET is in flight). A corrupt/incompatible document is caught and the shell
+      // Claim the MAIN window identity first (layout-manager.md v2): granted ⇒ this window IS
+      // w-main (restore it); denied ⇒ another live main exists — boot as an EMPTY scratch
+      // secondary (fresh key, no restore, no defaults) so two normal windows never duplicate
+      // the workspace or contend for it. Then restore the saved workspace unless the user
+      // already opened something. A corrupt/incompatible document is caught and the shell
       // starts fresh (restore leaves the live layout untouched on a malformed snapshot).
-      void connection.workspaces.load(DEFAULT_WORKSPACE_ID).then(
-        (entry) => {
-          // The load has settled: autosave may proceed from here (suppressed during restore below).
-          loadSettledRef.current = true;
-          if (disposedRef.current || !controller.isEmpty()) {
-            return; // disposed, or the user already opened something during the load window
+      void claimWindowIdentity(initialModel.app.id, DEFAULT_WORKSPACE_ID, MAIN_WINDOW_KEY).then(
+        (claim) => {
+          if (disposedRef.current) {
+            claim.release();
+            return;
           }
-          if (!entry || !entry.document) {
-            // No saved workspace → open the app's default views (first-run layout). Suppress autosave
-            // during the opens so a fresh session always starts from defaults until the user changes the
-            // layout (which then persists). A present-but-empty saved layout is honoured by the restore
-            // path below, so an intentional empty workspace is never re-seeded with defaults. The first
-            // panel anchors the layout; the rest TILE around it (right, then below) so the demo lands on
-            // several panels at once rather than a stack of tabs.
-            if (defaultPanels && defaultPanels.length > 0) {
+          if (!claim.granted) {
+            const scratchKey = mintSavedKey();
+            void claimWindowIdentity(initialModel.app.id, DEFAULT_WORKSPACE_ID, scratchKey).then(
+              (scratch) => {
+                savedKeyRef.current = scratchKey;
+                windowEpochRef.current = scratch.epoch;
+              }
+            );
+            loadSettledRef.current = true;
+            return;
+          }
+          savedKeyRef.current = MAIN_WINDOW_KEY;
+          windowEpochRef.current = claim.epoch;
+          void connection.workspaces.load(DEFAULT_WORKSPACE_ID).then(
+            (entry) => {
+              // The load has settled: autosave may proceed from here (suppressed during restore below).
+              loadSettledRef.current = true;
+              if (disposedRef.current || !controller.isEmpty()) {
+                return; // disposed, or the user already opened something during the load window
+              }
+              if (!entry || !entry.document) {
+                // No saved workspace → open the app's default views (first-run layout). Suppress autosave
+                // during the opens so a fresh session always starts from defaults until the user changes the
+                // layout (which then persists). A present-but-empty saved layout is honoured by the restore
+                // path below, so an intentional empty workspace is never re-seeded with defaults. The first
+                // panel anchors the layout; the rest TILE around it (right, then below) so the demo lands on
+                // several panels at once rather than a stack of tabs.
+                if (defaultPanels && defaultPanels.length > 0) {
+                  restoringRef.current = true;
+                  try {
+                    const [anchor, ...rest] = defaultPanels;
+                    if (anchor !== undefined) {
+                      openWith(controller, anchor);
+                      rest.forEach((panelId, i) => {
+                        openWith(controller, panelId, {
+                          referencePanelId: anchor,
+                          direction: i === 0 ? 'right' : 'below',
+                        });
+                      });
+                    }
+                    // Seed the first-run link groups (#92): join each opened default panel to its configured
+                    // channel, so a showcase app lands already linked instead of three unlinked panels. Seed via
+                    // `seed` (no audit — not a user action, like the first-run panel.open), and ONLY for panels
+                    // that actually OPENED (openWith skips one with missing metadata — a configured id that never
+                    // opened must not ghost-join the bus). Under restoringRef, so it doesn't autosave until the
+                    // first genuine user change; the shared panelFramework map is then serialized with the layout.
+                    const opened = new Set(controller.panels().map((panel) => panel.id));
+                    for (const [panelId, channel] of Object.entries(defaultLinkChannels ?? {})) {
+                      if (channel !== CHANNEL_NONE && opened.has(panelId)) {
+                        linkMembership.seed(panelId, channel);
+                      }
+                    }
+                  } finally {
+                    restoringRef.current = false;
+                  }
+                }
+                return;
+              }
+              const parsed = parseWorkspace(entry.document);
+              if (!parsed) {
+                // Corrupt/incompatible document — start fresh rather than restore something we can't read.
+                return;
+              }
+              // Retain the FULL parse (all windows): if this window later accedes as the saver, the
+              // not-live fragments merge from here (and accession re-loads anyway).
+              lastParsedRef.current = parsed;
+              // This (lock-granted) main window restores ONLY ITS OWN fragment; the rest are offered
+              // by the restore prompt (slice 2) and persist untouched meanwhile.
+              const mainWindow = parsed.windows.find((w) => w.key === MAIN_WINDOW_KEY);
+              if (!mainWindow) {
+                return; // a doc with no main fragment (edge) — start fresh, fragments persist
+              }
+              connection.recordAction('workspace.load', { detail: { id: DEFAULT_WORKSPACE_ID } });
+              const previousViewState = viewStateRef.current;
+              // Snapshot the framework map's entries for rollback; it's mutated IN PLACE (the membership
+              // shares the same map instance), so we restore entries rather than reassign the ref.
+              const previousFramework = new Map(panelFramework);
               restoringRef.current = true;
               try {
-                const [anchor, ...rest] = defaultPanels;
-                if (anchor !== undefined) {
-                  openWith(controller, anchor);
-                  rest.forEach((panelId, i) => {
-                    openWith(controller, panelId, {
-                      referencePanelId: anchor,
-                      direction: i === 0 ? 'right' : 'below',
-                    });
-                  });
-                }
-                // Seed the first-run link groups (#92): join each opened default panel to its configured
-                // channel, so a showcase app lands already linked instead of three unlinked panels. Seed via
-                // `seed` (no audit — not a user action, like the first-run panel.open), and ONLY for panels
-                // that actually OPENED (openWith skips one with missing metadata — a configured id that never
-                // opened must not ghost-join the bus). Under restoringRef, so it doesn't autosave until the
-                // first genuine user change; the shared panelFramework map is then serialized with the layout.
-                const opened = new Set(controller.panels().map((panel) => panel.id));
-                for (const [panelId, channel] of Object.entries(defaultLinkChannels ?? {})) {
-                  if (channel !== CHANNEL_NONE && opened.has(panelId)) {
-                    linkMembership.seed(panelId, channel);
+                // Seed the view-state + framework maps BEFORE restore so each panel's mount sees its
+                // persisted state synchronously (restore-before-subscribe) and its tab shows the right
+                // channel, then rebuild the dock tree.
+                viewStateRef.current = new Map(Object.entries(mainWindow.viewState));
+                panelFramework.clear();
+                for (const [panelId, framework] of Object.entries(mainWindow.panelFramework)) {
+                  if (
+                    typeof framework.linkChannel === 'string' &&
+                    framework.linkChannel !== CHANNEL_NONE
+                  ) {
+                    panelFramework.set(panelId, framework.linkChannel);
                   }
+                }
+                controller.restore(mainWindow.layout, resolveMount);
+                // Rejoin each restored panel's channel on the worker bus so it re-syncs from retained context.
+                for (const [panelId, channel] of panelFramework) {
+                  connection.linkBus.join(panelId, channel);
+                }
+              } catch {
+                // Structurally-valid-but-bad layout — restore rolls the dock tree back; roll the view-state
+                // + framework maps back too so they can't outlive a layout that was never installed.
+                viewStateRef.current = previousViewState;
+                panelFramework.clear();
+                for (const [panelId, channel] of previousFramework) {
+                  panelFramework.set(panelId, channel);
                 }
               } finally {
                 restoringRef.current = false;
               }
+            },
+            () => {
+              // The load failed (e.g. session ended); allow autosave for later changes.
+              loadSettledRef.current = true;
             }
-            return;
-          }
-          const parsed = parseWorkspace(entry.document);
-          if (!parsed) {
-            // Corrupt/incompatible document — start fresh rather than restore something we can't read.
-            return;
-          }
-          connection.recordAction('workspace.load', { detail: { id: DEFAULT_WORKSPACE_ID } });
-          const previousViewState = viewStateRef.current;
-          // Snapshot the framework map's entries for rollback; it's mutated IN PLACE (the membership
-          // shares the same map instance), so we restore entries rather than reassign the ref.
-          const previousFramework = new Map(panelFramework);
-          restoringRef.current = true;
-          try {
-            // Seed the view-state + framework maps BEFORE restore so each panel's mount sees its
-            // persisted state synchronously (restore-before-subscribe) and its tab shows the right
-            // channel, then rebuild the dock tree.
-            viewStateRef.current = new Map(Object.entries(parsed.viewState));
-            panelFramework.clear();
-            for (const [panelId, framework] of Object.entries(parsed.panelFramework)) {
-              if (
-                typeof framework.linkChannel === 'string' &&
-                framework.linkChannel !== CHANNEL_NONE
-              ) {
-                panelFramework.set(panelId, framework.linkChannel);
-              }
-            }
-            controller.restore(parsed.layout, resolveMount);
-            // Rejoin each restored panel's channel on the worker bus so it re-syncs from retained context.
-            for (const [panelId, channel] of panelFramework) {
-              connection.linkBus.join(panelId, channel);
-            }
-          } catch {
-            // Structurally-valid-but-bad layout — restore rolls the dock tree back; roll the view-state
-            // + framework maps back too so they can't outlive a layout that was never installed.
-            viewStateRef.current = previousViewState;
-            panelFramework.clear();
-            for (const [panelId, channel] of previousFramework) {
-              panelFramework.set(panelId, channel);
-            }
-          } finally {
-            restoringRef.current = false;
-          }
-        },
-        () => {
-          // The load failed (e.g. session ended); allow autosave for later changes.
-          loadSettledRef.current = true;
+          );
         }
       );
     },
@@ -1508,6 +1755,7 @@ export function AppShell({
       linkMembership,
       panelFramework,
       adoption,
+      initialModel.app.id,
     ]
   );
 

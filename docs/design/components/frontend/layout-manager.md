@@ -128,28 +128,119 @@ persistence and the restore prompt — remains #34/OQ5):
   documented interim until the multi-window workspace schema + restore UX land (#34; the
   restore-prompt-vs-popup-blocker decision is OQ5's M3 usability pass and is NOT resolved here).
 
+### Multi-window v2 (elaborated 2026-08-04; #34, resolves OQ5)
+
+Supersedes the v1 "ephemeral adopted windows" narrowing. Authority and identity are lock-based
+throughout — Web Locks give race-free single-holder semantics with automatic succession (the
+pattern proven by the ADR-0005 fallback), independent of which connection host is in use.
+
+**Workspace document v2.** The envelope becomes multi-window, with per-window state scoping:
+
+```json
+{ "version": 2,
+  "windows": [ { "key": "w-main",
+                 "bounds": { "x": 0, "y": 0, "w": 1280, "h": 800 },
+                 "layout": { /* Dockview toJSON */ },
+                 "viewState": { "panel.x/view": {} },
+                 "panelFramework": { "panel.x": { "linkChannel": "red" } } } ] }
+```
+
+`key` is a stable per-saved-window identity (`w-main` for the main window; a UUID minted when a
+secondary first persists) — NOT the runtime `windowId`, which is per-load. `viewState` and
+`panelFramework` are scoped PER WINDOW (not flat): panel ids are NOT unique workspace-wide —
+two windows may open the same catalog panel independently (the link bus already keys members by
+`(windowId, panelId)` for exactly this reason), and per-window scoping means their states never
+collide in the document. A v1 document (or a legacy bare layout) parses as a one-window v2
+under `w-main`; a v3+ parses null (start fresh), the existing one-direction-forgiving rule.
+
+**Window identity locks.** Every window role is a Web Lock claim, so duplicates are impossible
+by construction, with no announce round-trips. Lock names are scoped
+`swp:<appId>:<workspaceId>:…` — Web Locks are origin-wide, and two same-origin apps (or two
+workspaces) must not contend:
+
+- `swp:<app>:<ws>:window:<key>` (exclusive, `ifAvailable`): held by the ONE live window
+  embodying that saved window. A NORMAL boot tries the `w-main` claim: granted ⇒ it IS the main
+  window (restore `w-main`, show the prompt); denied ⇒ another main is live — boot as an EMPTY
+  scratch secondary (fresh minted key, no restore, no prompt, no default seeding). A
+  `#swpRestoreKey` boot claims its key: denied ⇒ that saved window is already open — boot
+  scratch (the prompt also disables a window's Reopen button once clicked; the lock is the
+  backstop). **While holding the claim, the window mints its `windowEpoch`** — the persisted
+  per-key incarnation counter (the ADR-0005 epoch pattern: read `swp.window.epoch.<key>`+1,
+  write back; only a lock holder writes ⇒ monotonic) — so fragment consumers can fence stale
+  incarnations, not just stale sequence numbers.
+- `swp:<app>:<ws>:saver` (exclusive, queued): THE SAVER. Every window requests it and waits;
+  the holder is the only window that runs `WS_PUT`. **On accession the new saver re-loads the
+  latest saved document before its first save** (a restored/scratch secondary only ever parsed
+  its own fragment — the retained fragments of not-live windows must come from the document,
+  not its memory). When the holder closes — main or not — the next grantee takes over saving
+  seamlessly, so **secondaries outliving the main keep persisting** (this closes the OQ5
+  residual; no "saving stops" limitation).
+
+**Window registry.** App-shell-level, riding a new connection fan-out —
+`windowBroadcast{payload}` delivered to every OTHER window as `windowMessage` (the broadcast
+sibling of `windowSend`: opaque payload, no SWP frame, identical over the SharedWorker and
+ADR-0005 fallback hosts; connection.md lists both). Each window publishes its **fragment** —
+`{savedKey, windowEpoch, seq, panelIds, layout, viewState, panelFramework, bounds}` —
+debounced on every layout/link/view change, plus in reply to an `announce` request (sent by a
+newly-acceded saver to warm its mirror). Supersession is fenced by `(windowEpoch, seq)`: a
+receiver keeps the fragment with the higher epoch, or the higher seq within an epoch — a
+DELAYED fragment from a dead incarnation can never replace the live one (the raw
+runtimeWindowId proves nothing about order; the lock-minted epoch does).
+`bounds` are advisory (sampled opportunistically; `window.open` placement is best-effort and
+browsers may ignore it — never promised). A window's death (`windowClosed` broadcast on
+pagehide, or lock release observed by the saver's next merge) removes it from the LIVE registry
+only — its fragment persists in the saved document, so a crashed window is restorable. A window
+with a move PENDING (v1 rules) suppresses its fragment publish exactly as it suppresses
+autosave — a merge can never observe "removed from source, not yet adopted by target".
+
+**Saving.** The saver merges: its own fragment + the latest live fragment per savedKey + the
+RETAINED fragments of saved-but-not-live windows, minus dismissed ones. Dismissal is a tombstone
+on a NON-LIVE key (the prompt only lists non-live windows); a live publish for a tombstoned key
+clears the tombstone (the window demonstrably exists again — persist it). The merge is
+dirty-flag driven: a fragment or dismissal landing while a `WS_PUT` is in flight queues a
+follow-up save — last writer within the saver, and only ever ONE saver by lock.
+
+**Restore (the OQ5 decision — the provisional default, implemented).** On boot the main window
+restores its own fragment immediately (L7/L8 unchanged). If the document lists other windows,
+the shell shows a NON-MODAL prompt listing each non-live one (panel count as the label detail):
+
+- **Reopen** (per window): one click = one user gesture = one popup-safe
+  `window.open(url#swpRestoreKey=<key>)`. The restored window boots, loads the SHARED workspace
+  document itself (no capture handoff — everything it needs is in the doc), claims its identity
+  lock, restores its own fragment, and joins the registry. Its saved `key` persists; its runtime
+  id is fresh.
+- **Reopen all**: best-effort from one gesture; browsers may block the 2nd+ popup — blocked
+  windows simply remain listed (no all-or-nothing, per the failure mode above).
+- **Dismiss** (per window or all): records the tombstone — the fragment is PRUNED on the next
+  save (unless the window comes alive again first). Until reopened or dismissed a fragment
+  persists untouched, so declining costs nothing.
+
+**Move to an existing window (slice 3).** The move control lists live registry entries (a
+fragment's existence implies the target's listener + layout controller are ready) alongside
+"New window". An existing target receives `panelOpen{adoptId, capture}` DIRECTLY over
+`windowSend` (no `adoptReady` — liveness is registry-proven) with the same idempotent
+`panelAdopted` ack and timeout-reopen as v1; fragment publishes stay suppressed on the source
+until the ack, as above.
+
 **Window registry.** A Zustand store mirrored in every window, synced through the SharedWorker
 (registration in [connection](connection.md) doubles as registry membership). Tracks window ids,
 titles, bounds (best-effort via `moveend`/`resize`), and panel ids — powering the "move to
 window" menu and workspace capture. Worker port death removes a window from the registry; its
 layout fragment remains in the last-saved workspace.
 
-**Workspace serialization.** Per doc 05:
+**Workspace serialization.** Per doc 05 — the authoritative v2 envelope is the one under
+"Multi-window v2" below (`{version: 2, windows: [{key, bounds?, layout, viewState,
+panelFramework}]}`; per-window state scoping, stable saved-window keys). The earlier
+`windows[].windowId + shared panels` sketch is superseded by it.
 
-```json
-{ "windows": [ { "windowId": "w1", "bounds": {...}, "dockLayout": { /* Dockview toJSON */ } } ],
-  "panels": { "panel.watchlist": {
-                "viewState": { "<viewId>": { /* view-owned, per view-state schema */ } },
-                "framework": { "linkChannel": "red" } /* framework-owned, panel-linking.md */ } } }
-```
-
-`dockLayout` is Dockview's own serialized tree referencing panel ids (each a catalog panel);
-`panels` is flat so view state survives layout edits. `viewState` is view-owned, keyed per leaf
-view (`<viewId>`); `framework` is framework-owned panel state the view cannot reset (currently
-`linkChannel`). Saved via `WS_PUT` (debounced autosave on `onLayoutChange` + named
-saves); restore: open windows (popup blockers require a user gesture → restore prompt listing
-windows), apply each window's `dockLayout`, mount panels with stored `viewState`, then hydrate
-subscriptions asynchronously — interactivity does not await data (L7/L8).
+Each window's `layout` is Dockview's own serialized tree referencing panel ids (each a catalog
+panel); its `viewState` is view-owned, keyed `<panelId>/<viewId>` so state survives layout
+edits; its `panelFramework` is framework-owned panel state the view cannot reset (currently
+`linkChannel`). Saved via `WS_PUT` by the lock-designated saver (debounced autosave on
+`onLayoutChange` + named saves); restore: the main window applies its own fragment then prompts
+for the rest (popup blockers require a user gesture — the v2 restore prompt below), each
+reopened window applies ITS fragment and hydrates subscriptions asynchronously — interactivity
+does not await data (L7/L8).
 
 ## Interactions
 

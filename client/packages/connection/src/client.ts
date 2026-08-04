@@ -239,6 +239,8 @@ export interface ConnectionClient {
    * the caller's own timeout is the failure signal. Client-only, no SWP frame.
    */
   sendToWindow(targetWindowId: string, payload: unknown): void;
+  /** Broadcast an opaque payload to every OTHER window (the window registry rides this, #34). */
+  broadcastToWindows(payload: unknown): void;
   /** Receive payloads other windows sent to THIS window. Returns an unsubscribe. */
   onWindowMessage(cb: (fromWindowId: string, payload: unknown) => void): () => void;
   subscribe(spec: SubscribeSpec): SubscriptionChannel;
@@ -1015,6 +1017,9 @@ export function createConnectionClient(
     windowId: () => effectiveWindowId,
     sendToWindow(targetWindowId, payload) {
       send({ type: 'windowSend', targetWindowId, payload });
+    },
+    broadcastToWindows(payload) {
+      send({ type: 'windowBroadcast', payload });
     },
     onWindowMessage(cb) {
       windowMessageListeners.add(cb);

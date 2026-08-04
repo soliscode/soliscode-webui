@@ -1661,6 +1661,17 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
       case 'reattachDone':
         // End-of-replay marker consumed by the fallback barrier (fallback.ts), not by the host.
         return;
+      case 'windowBroadcast': {
+        // Fan the opaque payload to every OTHER window (layout-manager.md §Multi-window v2) —
+        // the broadcast sibling of windowSend; same opacity + pre-gate handling.
+        const fromWindowId = windowIdOf(port);
+        for (const other of ports) {
+          if (other !== port) {
+            other.postMessage({ kind: 'windowMessage', fromWindowId, payload: request.payload });
+          }
+        }
+        return;
+      }
       case 'windowSend': {
         // Point-to-point cross-window routing (layout-manager.md §Cross-window move v1): deliver
         // the OPAQUE payload to the target window's port via the reverse index only — an unknown
