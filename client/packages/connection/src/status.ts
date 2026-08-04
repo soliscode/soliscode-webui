@@ -119,7 +119,11 @@ export type PortRequest =
   | { type: 'start'; url: string; devToken?: string; windowId?: string; clientApp?: string }
   | { type: 'authExchange'; code: string; verifier: string }
   | { type: 'logout' }
-  | { type: 'subscribe'; subId: number; spec: SubscribeSpec }
+  // `reattach` marks a takeover session-replay subscribe (ADR-0005 fallback; connection.md
+  // §Takeover re-attach): the client re-supplies a subscription the OLD leader held. The new host
+  // binds routing without a wire frame when the sub resumed CONTINUOUS inside the re-attach
+  // window; otherwise (GAP / unknown / late) it re-subscribes with the resnapshot flow.
+  | { type: 'subscribe'; subId: number; spec: SubscribeSpec; reattach?: boolean }
   // A full-state SUBSCRIBE_UPDATE (doc 08 T19). Any dimension may be omitted; the worker fills the
   // missing ones from the remembered spec so the wire frame always carries the complete sort + filter +
   // expand.
@@ -223,6 +227,16 @@ export interface Context {
  * A **replay-on-join** carries `target` (the joining panel, the only recipient) with empty origin fields.
  * `originWindow` is optional for new-client/old-worker skew: absent → fall back to origin-by-panelId only.
  */
+/**
+ * The connection host changed underneath this window (ADR-0005 leader-fallback takeover; the
+ * SharedWorker path never sends it). The client replays its retained session — `start`, every
+ * live subscription as `subscribe{reattach}` with its EFFECTIVE spec, link joins — and fails its
+ * in-flight correlated requests fast (the dead leader cannot run its own failure paths).
+ */
+export interface HostChangedMessage {
+  kind: 'hostChanged';
+}
+
 export interface LinkContextMessage {
   kind: 'linkContext';
   channel: ChannelId;

@@ -37,6 +37,7 @@ export {
   type NotificationSeverity,
   type ChannelId,
   type Context,
+  type HostChangedMessage,
   type LinkContextMessage,
   DEFAULT_HEARTBEAT_MS,
 } from './status.js';
@@ -74,7 +75,11 @@ export {
   type SeriesBufferOptions,
   type SeriesRange,
 } from './series-buffer.js';
-export { runConnectionWorker, type ConnectionWorkerOptions } from './worker-core.js';
+export {
+  runConnectionWorker,
+  type ConnectionWorkerOptions,
+  type HostSnapshot,
+} from './worker-core.js';
 export {
   directPortPair,
   type HostConnectEvent,
@@ -105,6 +110,7 @@ export {
 } from './leader-host.js';
 export {
   EPOCH_STORAGE_KEY,
+  TAKEOVER_BARRIER_MS,
   createFallbackConnection,
   type FallbackConnection,
   type FallbackConnectionOptions,

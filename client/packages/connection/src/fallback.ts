@@ -9,6 +9,13 @@
  * leader host takes it over wholesale (worker-core owns its `onmessage` exactly as it owns a
  * SharedWorker `MessagePort`). Buffered traffic flushes in order at each resolution.
  *
+ * Takeover (connection.md §Takeover re-attach) is ordered and loss-free: the promoted window
+ * announces, tells its own client `hostChanged` (triggering the session replay), collects
+ * re-attach traffic behind a bounded barrier — ended early once every recently-alive window has
+ * replayed its `start` — and only THEN boots the host, seeded with the last cached
+ * `STATE_SNAPSHOT`, so every route binds before `HELLO.resume` goes out. A surviving follower
+ * of a changed leader likewise gets `hostChanged` and replays to the successor.
+ *
  * Browser primitives are injectable for tests; defaults use `navigator.locks`,
  * `BroadcastChannel('swp-bus')` and a guarded `localStorage` epoch store. Solo mode (primitives
  * missing) runs the host directly — a degenerate leader with no bus.
@@ -22,10 +29,14 @@ import {
   type LockManagerLike,
 } from './leader-election.js';
 import { FOLLOWER_PING_INTERVAL_MS, startLeaderHost, type LeaderHost } from './leader-host.js';
-import type { ConnectionWorkerOptions } from './worker-core.js';
+import type { ConnectionWorkerOptions, HostSnapshot } from './worker-core.js';
 
 /** The persisted epoch counter's storage key (non-secret; connection.md §Envelope). */
 export const EPOCH_STORAGE_KEY = 'swp.leader.epoch';
+/** The takeover re-attach collection window (connection.md §Takeover re-attach step 3). */
+export const TAKEOVER_BARRIER_MS = 300;
+/** A window counts as recently-alive (barrier early-exit waits for it) within this horizon. */
+const ALIVE_WINDOW_MS = FOLLOWER_PING_INTERVAL_MS * 2;
 
 export interface FallbackConnectionOptions {
   /**
@@ -43,6 +54,10 @@ export interface FallbackConnectionOptions {
   epochStore?: EpochStore;
   /** Injectable ping/sweep scheduler (tests); defaults to `setInterval`. */
   schedule?: (task: () => void, intervalMs: number) => () => void;
+  /** Injectable one-shot timer (the takeover barrier); defaults to `setTimeout`. */
+  delay?: (task: () => void, ms: number) => () => void;
+  /** Injectable clock (liveness horizon); defaults to `Date.now`. */
+  now?: () => number;
 }
 
 /** What the window's client construction needs — shaped like `SharedWorker` (`{ port }`). */
@@ -89,6 +104,13 @@ function defaultSchedule(task: () => void, intervalMs: number): () => void {
   };
 }
 
+function defaultDelay(task: () => void, ms: number): () => void {
+  const timer = setTimeout(task, ms);
+  return () => {
+    clearTimeout(timer);
+  };
+}
+
 /** The real `BroadcastChannel`, when present (undefined ⇒ solo mode). */
 function browserChannel(): BusChannel | undefined {
   if (typeof BroadcastChannel === 'undefined') {
@@ -106,6 +128,8 @@ export function createFallbackConnection(options: FallbackConnectionOptions): Fa
   const busKey = options.busKey ?? defaultBusKey();
   const epochStore = options.epochStore ?? browserEpochStore();
   const schedule = options.schedule ?? defaultSchedule;
+  const delay = options.delay ?? defaultDelay;
+  const now = options.now ?? Date.now;
   const locks = options.locks ?? browserLocks();
   // Solo mode when either primitive is missing: no bus coordination is possible, so the window
   // runs a degenerate leader host alone (connection.md §Availability and selection). The channel
@@ -119,6 +143,78 @@ export function createFallbackConnection(options: FallbackConnectionOptions): Fa
 
   let host: LeaderHost | undefined;
   let cancelPing: (() => void) | undefined;
+  /** The last accepted epoch (0 until any leader is known) — `> 0` on accession ⇒ a takeover. */
+  let lastEpoch = 0;
+  /** The last leader-published host state, cached as this window's takeover seed. */
+  let cachedSnapshot: HostSnapshot | undefined;
+  /** Peers recently seen on the bus (any valid envelope) — the barrier's early-exit set. */
+  const aliveKeys = new Map<string, number>();
+
+  // Takeover re-attach barrier state (connection.md §Takeover re-attach): between accession and
+  // host boot, replayed traffic queues here IN ORDER; the barrier ends at the timeout or as soon
+  // as every expected window's replayed `start` has arrived.
+  let barrierActive = false;
+  let barrierQueue: { from: string; msg: unknown }[] = [];
+  let barrierExpected = new Set<string>();
+  const barrierReattached = new Set<string>();
+  let cancelBarrier: (() => void) | undefined;
+
+  const publishSnapshot = (snapshot: HostSnapshot): void => {
+    election.publishSnapshot(snapshot);
+  };
+
+  /** Boot the host (seeded on takeover), hand it the local port, start the liveness sweep. */
+  const bootHost = (initialState: HostSnapshot | undefined): void => {
+    host = startLeaderHost({
+      election,
+      workerOptions: {
+        ...options.workerOptions,
+        initialState,
+        // Every leader publishes its state so followers always hold a takeover seed.
+        onStateChange: publishSnapshot,
+      },
+    });
+    host.attach(hostEnd);
+    cancelPing?.();
+    cancelPing = schedule(() => {
+      host?.sweepIdleFollowers();
+    }, FOLLOWER_PING_INTERVAL_MS);
+  };
+
+  const endBarrier = (): void => {
+    if (!barrierActive) {
+      return;
+    }
+    barrierActive = false;
+    cancelBarrier?.();
+    cancelBarrier = undefined;
+    bootHost(cachedSnapshot);
+    // Flush the collected re-attach traffic, in arrival order: the local client's replay goes
+    // straight into the (now host-owned) port handler; remote replays through the synthetic
+    // ports. All routes bind here — BEFORE the flushed `start` opens the socket downstream.
+    const queued = barrierQueue;
+    barrierQueue = [];
+    for (const item of queued) {
+      if (item.from === busKey) {
+        hostEnd.onmessage?.({ data: item.msg });
+      } else {
+        host?.deliverFrom(item.from, item.msg);
+      }
+    }
+  };
+
+  /** A barrier-time replayed `start` marks its window re-attached; all expected ⇒ end early. */
+  const trackReattach = (from: string, msg: unknown): void => {
+    if (typeof msg === 'object' && msg !== null && (msg as { type?: string }).type === 'start') {
+      barrierReattached.add(from);
+      for (const expected of barrierExpected) {
+        if (!barrierReattached.has(expected)) {
+          return;
+        }
+      }
+      endBarrier();
+    }
+  };
 
   const election = createLeaderElection({
     busKey,
@@ -130,19 +226,42 @@ export function createFallbackConnection(options: FallbackConnectionOptions): Fa
     onAccession(): void {
       cancelPing?.();
       cancelPing = undefined;
-      host = startLeaderHost({ election, workerOptions: options.workerOptions });
-      // The host takes over the host end: worker-core sets `onmessage` and `start()`s it, which
-      // flushes — in order — everything the client posted while the election was unresolved.
-      host.attach(hostEnd);
-      cancelPing = schedule(() => {
-        host?.sweepIdleFollowers();
-      }, FOLLOWER_PING_INTERVAL_MS);
-    },
-    onLeaderChanged(_epoch, leaderKey): void {
-      if (leaderKey === busKey || election.role() !== 'follower') {
+      if (lastEpoch === 0) {
+        // First-ever leader: nothing to take over — boot directly (no seed, no barrier).
+        bootHost(undefined);
         return;
       }
-      // Follower: relay the client's traffic to the leader over the fenced bus, and start
+      // Takeover: collect re-attach state behind the barrier BEFORE booting the host, so every
+      // route binds before its seeded HELLO.resume can go out (loss-free, connection.md).
+      barrierActive = true;
+      barrierQueue = [];
+      barrierReattached.clear();
+      const horizon = now() - ALIVE_WINDOW_MS;
+      barrierExpected = new Set<string>([busKey]);
+      for (const [key, seenMs] of aliveKeys) {
+        if (seenMs >= horizon) {
+          barrierExpected.add(key);
+        }
+      }
+      hostEnd.onmessage = (event): void => {
+        barrierQueue.push({ from: busKey, msg: event.data });
+        trackReattach(busKey, event.data);
+      };
+      cancelBarrier = delay(endBarrier, TAKEOVER_BARRIER_MS);
+      // Trigger our own client's session replay (it lands in the barrier queue synchronously).
+      hostEnd.postMessage({ kind: 'hostChanged' });
+    },
+    onLeaderChanged(epoch, leaderKey): void {
+      if (leaderKey === busKey) {
+        lastEpoch = epoch;
+        return;
+      }
+      const isTakeover = lastEpoch > 0;
+      lastEpoch = epoch;
+      if (election.role() !== 'follower') {
+        return;
+      }
+      // Follower: relay the client's traffic to the (new) leader over the fenced bus, and start
       // liveness pings. postToLeader buffers nothing here — a leader is known by definition.
       hostEnd.onmessage = (event): void => {
         election.postToLeader(event.data);
@@ -152,8 +271,18 @@ export function createFallbackConnection(options: FallbackConnectionOptions): Fa
       cancelPing = schedule(() => {
         election.ping();
       }, FOLLOWER_PING_INTERVAL_MS);
+      if (isTakeover) {
+        // The host changed underneath this window: the client replays its session to the
+        // successor (which is collecting re-attaches behind its barrier right now).
+        hostEnd.postMessage({ kind: 'hostChanged' });
+      }
     },
     onPortTraffic(from, msg): void {
+      if (barrierActive) {
+        barrierQueue.push({ from, msg });
+        trackReattach(from, msg);
+        return;
+      }
       if (host !== undefined) {
         host.deliverFrom(from, msg);
       } else {
@@ -164,6 +293,12 @@ export function createFallbackConnection(options: FallbackConnectionOptions): Fa
     onFollowerPing(from): void {
       host?.recordPing(from);
     },
+    onStateSnapshot(snapshot): void {
+      cachedSnapshot = snapshot as HostSnapshot;
+    },
+    onEnvelopeFrom(from): void {
+      aliveKeys.set(from, now());
+    },
   });
 
   election.start();
@@ -172,6 +307,8 @@ export function createFallbackConnection(options: FallbackConnectionOptions): Fa
     port: clientPort,
     role: () => election.role(),
     stop(): void {
+      cancelBarrier?.();
+      cancelBarrier = undefined;
       cancelPing?.();
       cancelPing = undefined;
       host?.stop();

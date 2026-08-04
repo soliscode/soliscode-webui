@@ -223,6 +223,29 @@ function severityName(severity: Severity): NotificationSeverity {
 }
 
 /**
+ * The host's transferable session state (connection.md §Host state seam): what a leader-fallback
+ * successor needs to seed a resumed session — published by the incumbent via
+ * {@link ConnectionWorkerOptions.onStateChange} (riding the fenced `STATE_SNAPSHOT` bus message)
+ * and cached by every follower as the takeover seed. The token set deliberately **omits
+ * `idToken`** (minimum custody: it is only ever a logout `id_token_hint`, which the logout flow
+ * already omits). The SharedWorker path neither publishes nor seeds.
+ */
+export interface HostSnapshot {
+  sessionId?: string;
+  resumeToken?: string;
+  /** The custody set minus `idToken` (doc 09 fallback exception; ADR-0005 amendment). */
+  tokens?: { accessToken: string; refreshToken?: string; expiresAt: number };
+  /** Per-stream resume watermarks (`subId → highest seq seen`; key stringified for cloning). */
+  lastSeqBySub: Record<string, bigint>;
+  capabilities: string[];
+  heartbeatMs: number;
+  authState: AuthState;
+}
+
+/** Republish the (possibly-changed) seq watermarks this often while a session is live. */
+const SNAPSHOT_INTERVAL_MS = 5_000;
+
+/**
  * Build-time options baked into the app's SharedWorker entry (NOT supplied by window code, which is
  * attacker-controlled under XSS).
  */
@@ -240,6 +263,21 @@ export interface ConnectionWorkerOptions {
    * OIDC refuses to connect (fail closed). Ignored in dev mode (the dev token is not sensitive).
    */
   allowedWsOrigins?: string[];
+  /**
+   * Leader-fallback takeover seed (connection.md §Host state seam): the successor leader passes
+   * the last cached {@link HostSnapshot} so its `HELLO` resumes the incumbent's session (cached
+   * resume token + watermarks → per-sub RESUMED verdict). Absent on the SharedWorker path and on
+   * a first-ever leader. With no snapshot the takeover fails closed per the spec: OIDC requires a
+   * fresh login; dev mode starts a fresh session; subs re-snapshot via the normal subscribe path.
+   */
+  initialState?: HostSnapshot;
+  /**
+   * Leader-fallback publication hook: invoked with the current {@link HostSnapshot} on every
+   * significant change (WELCOME/RESUMED, token exchange/refresh, auth transitions) plus a
+   * periodic watermark tick, so followers always hold a recent takeover seed. Absent on the
+   * SharedWorker path (nothing is published anywhere).
+   */
+  onStateChange?: (snapshot: HostSnapshot) => void;
 }
 
 export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerOptions = {}): void {
@@ -313,6 +351,11 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
   const lastSeqBySub = new Map<number, bigint>(); // subId → highest seq seen (0 = control)
   const subscriptions = new Map<number, SubscribeSpec>(); // remembered for re-subscribe
   const confirmedSubs = new Set<number>(); // subIds that have received SUBSCRIBED (drives reject terminality)
+  // Leader-fallback takeover (connection.md §Takeover re-attach): the subIds the last RESUMED
+  // verdict marked CONTINUOUS, honoured for `subscribe{reattach}` bind-only DURING the resumed
+  // flush and cleared right after — a LATE re-attach re-snapshots instead (its replay window
+  // already passed; fail-safe, never silent loss). Always empty on the SharedWorker path.
+  const reattachContinuous = new Set<number>();
   // SubscribeRejectCode values (subscription.proto) that tear a stream down even after it was confirmed,
   // because the stream no longer exists server-side: UNAUTHORIZED, UNKNOWN_TABLE, LIMIT_EXCEEDED, and STALE
   // (the table's output schema changed under us — a virtual table republished with a different schema — so
@@ -340,6 +383,35 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
     for (const port of ports) {
       port.postMessage(auth);
     }
+    publishState(); // auth/token transitions are part of the takeover seed
+  };
+
+  // Publish the current host state for a leader-fallback successor (connection.md §Host state
+  // seam). No-op on the SharedWorker path (no hook). idToken is deliberately excluded (minimum
+  // custody — see HostSnapshot).
+  const publishState = (): void => {
+    if (options.onStateChange === undefined) {
+      return;
+    }
+    const lastSeq: Record<string, bigint> = {};
+    for (const [subId, value] of lastSeqBySub) {
+      lastSeq[String(subId)] = value;
+    }
+    options.onStateChange({
+      sessionId,
+      resumeToken,
+      tokens: tokens
+        ? {
+            accessToken: tokens.accessToken,
+            refreshToken: tokens.refreshToken,
+            expiresAt: tokens.expiresAt,
+          }
+        : undefined,
+      lastSeqBySub: lastSeq,
+      capabilities,
+      heartbeatMs,
+      authState: auth.state,
+    });
   };
 
   const sendFrame = (type: MsgType, subId: number, payload: ReturnType<typeof create>): void => {
@@ -437,6 +509,12 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
   // Runs for the worker's whole life (a SharedWorker is a single long-lived instance); no teardown.
   setInterval(flushTelemetry, TELEMETRY_FLUSH_MS);
 
+  // Leader-fallback only: keep followers' takeover seed fresh (the seq watermarks move with every
+  // frame; the significant fields publish on-change). No hook ⇒ no timer (the SharedWorker path).
+  if (options.onStateChange !== undefined) {
+    setInterval(publishState, SNAPSHOT_INTERVAL_MS);
+  }
+
   const sendPing = (): void => {
     sendFrame(MsgType.PING, 0, create(PingSchema, { ts: BigInt(Date.now()) }));
   };
@@ -485,6 +563,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         create(TokenRefreshSchema, { token: tokens.accessToken })
       );
       scheduleRefresh();
+      publishState(); // the refreshed custody set is part of the takeover seed
     } catch (e) {
       if (epoch === authEpoch) {
         expire('expired', errorMessage(e));
@@ -675,7 +754,9 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         const welcome = frame.payload as Welcome | undefined;
         sessionId = welcome?.sessionId ?? sessionId;
         resumeToken = welcome?.resumeToken ?? resumeToken;
-        heartbeatMs = welcome?.heartbeatMs ?? DEFAULT_HEARTBEAT_MS;
+        // `||`, not `??`: proto3 implicit presence decodes an omitted heartbeatMs as 0, and a
+        // 0 ms heartbeat is a busy ping loop, never a negotiation.
+        heartbeatMs = welcome?.heartbeatMs || DEFAULT_HEARTBEAT_MS;
         capabilities = welcome?.capabilities ?? []; // 1.12+ feature flags; a pre-1.12 server sends none
         // A WELCOME after a reconnect means resume was NOT honoured (fresh session) — distinct from a
         // RESUMED. The first-ever WELCOME isn't a resume either.
@@ -693,8 +774,11 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           resubscribeAll();
         }
         everWelcomed = true;
+        // A fresh session invalidates any takeover fast-path: nothing is CONTINUOUS in it.
+        reattachContinuous.clear();
         flushPending();
         markAllSubs('live');
+        publishState();
         break;
       }
       case MsgType.RESUMED: {
@@ -728,8 +812,20 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
             resubscribe(subId);
           }
         }
+        // Takeover fast-path (connection.md §Takeover re-attach): a `subscribe{reattach}` flushed
+        // NOW, for a sub this verdict lists as CONTINUOUS, binds routing without a wire frame —
+        // the server-side stream continues and its replay follows this RESUMED. The window closes
+        // with the flush: a later re-attach re-snapshots instead (its replay already passed).
+        reattachContinuous.clear();
+        for (const sub of resumed?.subs ?? []) {
+          if (sub.subId !== 0 && sub.verdict !== ResumeVerdict.GAP) {
+            reattachContinuous.add(sub.subId);
+          }
+        }
         flushPending();
+        reattachContinuous.clear();
         markAllSubs('live');
+        publishState();
         break;
       }
       case MsgType.SUBSCRIBED: {
@@ -1067,6 +1163,20 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         subPorts.set(request.subId, port);
         // Remember the spec so a GAP / fresh-session reconnect can re-subscribe it.
         subscriptions.set(request.subId, { ...request.spec });
+        // A takeover re-attach for a CONTINUOUS-resumed stream binds routing ONLY (connection.md
+        // §Takeover re-attach): the server-side stream lives on and its replay follows the
+        // RESUMED — re-SUBSCRIBING would force a pointless re-snapshot. One-shot per sub.
+        if (request.reattach === true && reattachContinuous.has(request.subId)) {
+          reattachContinuous.delete(request.subId);
+          confirmedSubs.add(request.subId); // confirmed in the resumed session (pre-takeover)
+          break;
+        }
+        if (request.reattach === true) {
+          // GAP / unknown / late re-attach: full re-snapshot. Arm the window's atomic epoch swap
+          // first (keep stale rows rendered until the fresh SNAPSHOT swaps in) — the same signal
+          // resubscribe() sends on the primary path's gap recovery.
+          routeInbound(request.subId, { kind: 'resnapshot', subId: request.subId });
+        }
         sendFrame(MsgType.SUBSCRIBE, request.subId, subscribePayload(request.spec));
         break;
       case 'subscribeUpdate': {
@@ -1548,6 +1658,29 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
       pending.push(entry);
     }
   };
+
+  // Leader-fallback takeover seeding (connection.md §Host state seam): adopt the incumbent's
+  // session before any port attaches, so the replayed `start` reconnects with the cached resume
+  // token + watermarks (per-sub RESUMED verdict) under the seeded custody set. No snapshot ⇒
+  // fail closed: OIDC has no tokens (login required), dev mode starts fresh — spec'd behaviour.
+  const seed = options.initialState;
+  if (seed !== undefined) {
+    sessionId = seed.sessionId;
+    resumeToken = seed.resumeToken;
+    heartbeatMs = seed.heartbeatMs > 0 ? seed.heartbeatMs : DEFAULT_HEARTBEAT_MS;
+    capabilities = [...seed.capabilities];
+    for (const [subId, value] of Object.entries(seed.lastSeqBySub)) {
+      lastSeqBySub.set(Number(subId), value);
+    }
+    // A seeded session was already welcomed once: if the reconnect lands on a fresh WELCOME
+    // (resume not honoured), the stale watermarks must be cleared like any post-session WELCOME.
+    everWelcomed = resumeToken !== undefined;
+    if (seed.tokens !== undefined) {
+      tokens = { ...seed.tokens };
+      scheduleRefresh();
+    }
+    auth = { kind: 'auth', state: seed.authState };
+  }
 
   scope.onconnect = (event: HostConnectEvent): void => {
     const port = event.ports[0];

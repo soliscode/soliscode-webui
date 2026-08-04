@@ -97,6 +97,12 @@ export interface LeaderElectionOptions {
   onFollowerPing?: (from: string) => void;
   /** Leader only (slice 2): cache the published state snapshot for a future takeover. */
   onStateSnapshot?: (snapshot: unknown, epoch: number) => void;
+  /**
+   * Any structurally-valid envelope from a peer (before fencing): liveness signal feeding the
+   * takeover re-attach barrier's early exit — the promoted leader waits only for windows that
+   * were recently alive on the bus (connection.md §Takeover re-attach step 3).
+   */
+  onEnvelopeFrom?: (from: string) => void;
 }
 
 export interface LeaderElection {
@@ -164,8 +170,11 @@ export function createLeaderElection(options: LeaderElectionOptions): LeaderElec
     epochStore.store(next);
     epoch = next;
     leaderKey = busKey;
-    post({ v: BUS_VERSION, epoch, from: busKey, to: TO_ALL, ctl: { kind: 'leaderAnnounce' } });
+    // onAccession fires BEFORE the announce goes out: a peer may react to the announce
+    // synchronously (a same-thread test hub, or a takeover replay racing ahead), and the new
+    // leader must have its re-attach collection armed before the first peer message can land.
     options.onAccession?.(epoch);
+    post({ v: BUS_VERSION, epoch, from: busKey, to: TO_ALL, ctl: { kind: 'leaderAnnounce' } });
     options.onLeaderChanged?.(epoch, busKey);
   };
 
@@ -187,6 +196,7 @@ export function createLeaderElection(options: LeaderElectionOptions): LeaderElec
     ) {
       return;
     }
+    options.onEnvelopeFrom?.(envelope.from);
     const ctl = envelope.ctl;
     if (ctl?.kind === 'whoIsLeader') {
       // Any epoch: a fresh window knows none. Only the leader answers.
