@@ -206,7 +206,11 @@ of a `MessagePort`. Token custody moves to the main process (doc 09); no leader 
 - **Hosts**: the **panel-linking context bus core** (worker-side: channel registry, per-type
   retention, echo/loop suppression, cross-window fan-out like the window registry — never on the
   wire, panel-linking.md), exposed as a proxy since only this package may touch the SharedWorker
-  (modules/README.md).
+  (modules/README.md); and the **cross-window message seams** (layout-manager.md §Cross-window
+  move v1/v2): `windowSend` (point-to-point by the reverse windowId→port index, first-claim-wins
+  identity confirmed via `windowBound`) and `windowBroadcast` (fan to every other window) — both
+  opaque-payload, client-only, no SWP frame, identical over the SharedWorker and leader-fallback
+  hosts.
 - **Consumers**: `@soliscode/data` (PanelStore feeds, CommandTracker, link-bus proxy for consume
   translation), `@soliscode/app-shell` (metadata, workspace, auth state, link-bus emit),
   `@soliscode/layout` (window registry sync, link control).

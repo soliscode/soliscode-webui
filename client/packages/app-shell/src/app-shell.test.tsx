@@ -304,6 +304,8 @@ function makeConnection(
     },
     windowId: () => 'test-window',
     sendToWindow: vi.fn(),
+    broadcastToWindows: vi.fn(),
+    onBeforeClose: () => () => {},
     onWindowMessage: () => () => {},
     subscribe: (spec: SubscribeSpec): SubscriptionChannel => {
       subscribeSpecs.push(spec);
@@ -580,7 +582,7 @@ describe('AppShell', () => {
     const { client, loadCount } = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={client} />);
     await waitFor(() => {
-      expect(loadCount()).toBe(1);
+      expect(loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
   });
 
@@ -633,7 +635,7 @@ describe('AppShell', () => {
       <AppShell model={interpret(METADATA)} connection={client} defaultPanels={['panel.prices']} />
     );
     await waitFor(() => {
-      expect(loadCount()).toBe(1); // the load settled with a present document
+      expect(loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
     await flushMicrotasks();
     expect(subscribeSpecs.some((s) => s.tableRef === 'prices')).toBe(false); // defaults NOT seeded
@@ -801,7 +803,7 @@ describe('AppShell', () => {
     const first = makeConnection();
     const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
     await waitFor(() => {
-      expect(first.loadCount()).toBe(1);
+      expect(first.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
     await flushMicrotasks(); // let the load().then wire autosave before we make a change
 
@@ -835,7 +837,7 @@ describe('AppShell', () => {
     const first = makeConnection();
     const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
     await waitFor(() => {
-      expect(first.loadCount()).toBe(1);
+      expect(first.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
     await flushMicrotasks();
     fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
@@ -848,9 +850,13 @@ describe('AppShell', () => {
     // Inject a link channel into the saved doc's framework map (the picker UI is covered by the
     // layout panel-tab tests; here we exercise the shell's restore → re-join glue).
     const doc = JSON.parse(first.saves.at(-1)?.document ?? '{}') as {
-      panelFramework?: Record<string, { linkChannel: string }>;
+      windows: { panelFramework?: Record<string, { linkChannel: string }> }[];
     };
-    doc.panelFramework = { 'panel.prices': { linkChannel: 'red' } };
+    // v2: framework state lives inside the window's own fragment (per-window scoping, #34).
+    const mainEntry = doc.windows[0];
+    if (mainEntry) {
+      mainEntry.panelFramework = { 'panel.prices': { linkChannel: 'red' } };
+    }
     view.unmount();
 
     // Phase 2: a fresh shell restores → re-joins the bus on the restored channel.
@@ -869,7 +875,7 @@ describe('AppShell', () => {
     const first = makeConnection();
     const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
     await waitFor(() => {
-      expect(first.loadCount()).toBe(1);
+      expect(first.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
     await flushMicrotasks();
     fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
@@ -880,8 +886,16 @@ describe('AppShell', () => {
 
     // Inject a persisted sort for the panel into the saved envelope (the user re-sorted by price desc;
     // the view's default sort is symbol asc).
-    const envelope = JSON.parse(first.saves.at(-1)?.document ?? '{}') as Record<string, unknown>;
-    envelope['viewState'] = { 'panel.prices/view0': { sort: [{ column: 'price', dir: 'desc' }] } };
+    const envelope = JSON.parse(first.saves.at(-1)?.document ?? '{}') as {
+      windows: { viewState?: Record<string, unknown> }[];
+    };
+    // v2: view state lives inside the window's own fragment (per-window scoping, #34).
+    const mainWindowEntry = envelope.windows[0];
+    if (mainWindowEntry) {
+      mainWindowEntry.viewState = {
+        'panel.prices/view0': { sort: [{ column: 'price', dir: 'desc' }] },
+      };
+    }
 
     // Phase 2: a fresh shell restores → the first SUBSCRIBE carries the persisted sort, not the default.
     const second = makeConnection(JSON.stringify(envelope));
@@ -1026,7 +1040,7 @@ describe('AppShell', () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
     await waitFor(() => {
-      expect(conn.loadCount()).toBe(1);
+      expect(conn.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
     await flushMicrotasks();
     fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
@@ -1047,7 +1061,7 @@ describe('AppShell', () => {
     const first = makeConnection();
     const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
     await waitFor(() => {
-      expect(first.loadCount()).toBe(1);
+      expect(first.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
     await flushMicrotasks();
     fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);

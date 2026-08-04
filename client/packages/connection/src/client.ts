@@ -239,8 +239,16 @@ export interface ConnectionClient {
    * the caller's own timeout is the failure signal. Client-only, no SWP frame.
    */
   sendToWindow(targetWindowId: string, payload: unknown): void;
+  /** Broadcast an opaque payload to every OTHER window (the window registry rides this, #34). */
+  broadcastToWindows(payload: unknown): void;
   /** Receive payloads other windows sent to THIS window. Returns an unsubscribe. */
   onWindowMessage(cb: (fromWindowId: string, payload: unknown) => void): () => void;
+  /**
+   * Run just BEFORE this window's `portClosing` goes out on a real unload — the last chance to
+   * send anything through the host (a later send is dropped: detach is terminal). Best-effort
+   * (a crash skips it, like portClosing itself). Returns an unsubscribe.
+   */
+  onBeforeClose(cb: () => void): () => void;
   subscribe(spec: SubscribeSpec): SubscriptionChannel;
   /**
    * Raw command transport (the CommandTracker builds the lifecycle state machine on top). Submit a
@@ -374,6 +382,7 @@ export function createConnectionClient(
   const linkChannelOf = new Map<string, ChannelId>();
   let linkCauseCounter = 0;
   const windowMessageListeners = new Set<(fromWindowId: string, payload: unknown) => void>();
+  const beforeCloseCbs = new Set<() => void>();
 
   // Session-replay retention (ADR-0005 takeover; connection.md §Takeover re-attach): the client —
   // not the host, whose merged copy dies with a dead leader — retains each live subscription's
@@ -620,6 +629,15 @@ export function createConnectionClient(
   if (typeof globalThis.addEventListener === 'function') {
     globalThis.addEventListener('pagehide', (event) => {
       if (!event.persisted) {
+        // App-level goodbyes FIRST (e.g. the window registry's windowClosed broadcast, #34):
+        // portClosing makes the detach terminal host-side, so anything sent after it is dropped.
+        for (const cb of beforeCloseCbs) {
+          try {
+            cb();
+          } catch {
+            // best-effort during teardown — never block the close path
+          }
+        }
         send({ type: 'portClosing' });
       }
     });
@@ -1016,9 +1034,16 @@ export function createConnectionClient(
     sendToWindow(targetWindowId, payload) {
       send({ type: 'windowSend', targetWindowId, payload });
     },
+    broadcastToWindows(payload) {
+      send({ type: 'windowBroadcast', payload });
+    },
     onWindowMessage(cb) {
       windowMessageListeners.add(cb);
       return () => windowMessageListeners.delete(cb);
+    },
+    onBeforeClose(cb) {
+      beforeCloseCbs.add(cb);
+      return () => beforeCloseCbs.delete(cb);
     },
     subscribe,
     submitCommand(correlation, commandId, params, timeoutMs, groupId) {

@@ -216,7 +216,10 @@ export type PortRequest =
   // (client-only, no SWP frame — like the link bus). An unknown target is a silent drop (the
   // sender's own timeout is the failure signal). Carries the panel-adoption handshake now; window
   // registry sync rides it later (#34).
-  | { type: 'windowSend'; targetWindowId: string; payload: unknown };
+  | { type: 'windowSend'; targetWindowId: string; payload: unknown }
+  // The broadcast sibling (layout-manager.md §Multi-window v2): delivered to every OTHER window
+  // as a windowMessage. Same opacity rules; carries the window-registry fragments (#34).
+  | { type: 'windowBroadcast'; payload: unknown };
 
 /** A panel-linking channel id: the unlinked sentinel `'none'` or a framework palette colour. */
 export type ChannelId = string;
