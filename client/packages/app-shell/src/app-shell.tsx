@@ -835,11 +835,18 @@ export function AppShell({
   >(new Map());
   const adoptedRef = useRef(false);
   const announceTimerRef = useRef<ReturnType<typeof setInterval> | undefined>(undefined);
+  const announceGiveUpRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   // Defined ahead of the panel-mount builders so a panel's PanelHost.setViewState calls the real
   // scheduleSave directly (no ref indirection, no mount-time no-op window).
   const saveWorkspace = useCallback((): void => {
     const controller = controllerRef.current;
     if (!controller) {
+      return;
+    }
+    // Belt + braces with scheduleSave's gate (Codex !283): a debounce timer armed BEFORE a move
+    // became pending would otherwise fire mid-move and persist the panel's removal before the
+    // target acked — the exact loss the transactional design forbids. Adopted windows never save.
+    if (adoption !== null || pendingMovesRef.current.size > 0) {
       return;
     }
     // Prune view state to panels still open, so closed panels don't accumulate in the envelope. Keys
@@ -869,7 +876,7 @@ export function AppShell({
           });
         }
       });
-  }, [connection, panelFramework]);
+  }, [connection, panelFramework, adoption]);
 
   const scheduleSave = useCallback((): void => {
     // Don't autosave while restoring (saving the layout back over itself), before the initial load
@@ -1265,6 +1272,12 @@ export function AppShell({
         pendingMovesRef.current.delete(adoptId);
         return;
       }
+      // A debounce timer armed BEFORE this move would fire mid-move; kill it — saveWorkspace's
+      // own pending-move gate is the backstop (Codex !283).
+      if (saveTimerRef.current !== undefined) {
+        clearTimeout(saveTimerRef.current);
+        saveTimerRef.current = undefined;
+      }
       controller.closePanel(panelId);
       pending.timer = setTimeout(() => {
         // No panelAdopted in time (target died / never booted): reopen from the held capture.
@@ -1379,7 +1392,8 @@ export function AppShell({
         };
         announce();
         announceTimerRef.current = setInterval(announce, ADOPT_READY_INTERVAL_MS);
-        setTimeout(() => {
+        announceGiveUpRef.current = setTimeout(() => {
+          announceGiveUpRef.current = undefined;
           if (announceTimerRef.current !== undefined) {
             clearInterval(announceTimerRef.current);
             announceTimerRef.current = undefined;
@@ -1506,6 +1520,23 @@ export function AppShell({
         clearTimeout(saveTimerRef.current);
       }
       offChangeRef.current?.();
+      // Cross-window move hygiene (Codex !283): kill every pending-move timer (a late timeout
+      // must not reopen against a disposed controller) and drop the held captures; stop an
+      // adopted window's announce loop so no stale adoptReady outlives the shell.
+      for (const pending of pendingMovesRef.current.values()) {
+        if (pending.timer !== undefined) {
+          clearTimeout(pending.timer);
+        }
+      }
+      pendingMovesRef.current.clear();
+      if (announceTimerRef.current !== undefined) {
+        clearInterval(announceTimerRef.current);
+        announceTimerRef.current = undefined;
+      }
+      if (announceGiveUpRef.current !== undefined) {
+        clearTimeout(announceGiveUpRef.current);
+        announceGiveUpRef.current = undefined;
+      }
     },
     []
   );

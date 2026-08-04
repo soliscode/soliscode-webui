@@ -39,6 +39,7 @@ export {
   type Context,
   type HostChangedMessage,
   type LinkContextMessage,
+  type WindowBoundMessage,
   type WindowMessage,
   DEFAULT_HEARTBEAT_MS,
 } from './status.js';

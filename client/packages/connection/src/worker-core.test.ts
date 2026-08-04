@@ -2423,16 +2423,45 @@ describe('worker window routing (windowSend / first-claim-wins)', () => {
   });
 
   it('a detach frees the routable id for a successor window', () => {
-    const { a, b } = bootTwoWindows();
+    const scope: HostScope = { onconnect: null };
+    runConnectionWorker(scope, { oidc: undefined, allowedWsOrigins: ['ws://x'] });
+    const a = fakePort();
+    const b = fakePort();
+    scope.onconnect?.({ ports: [a.port] });
+    scope.onconnect?.({ ports: [b.port] });
     a.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-a' });
     b.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-b' });
     a.send({ type: 'portClosing' }); // full detach frees 'win-a'
 
-    const c = fakePort();
-    // (re-attach a third port claiming the freed id)
+    // While unclaimed, traffic to the freed id drops…
     b.send({ type: 'windowSend', targetWindowId: 'win-a', payload: { probe: 1 } });
-    expect(windowMessages(a.posted)).toHaveLength(0); // dropped — nobody owns win-a right now
-    void c;
+    expect(windowMessages(a.posted)).toHaveLength(0);
+
+    // …and a SUCCESSOR window can genuinely claim it: routing reaches the new port, not the old.
+    const c = fakePort();
+    scope.onconnect?.({ ports: [c.port] });
+    c.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-a' });
+    b.send({ type: 'windowSend', targetWindowId: 'win-a', payload: { probe: 2 } });
+    expect(windowMessages(c.posted)).toEqual([
+      { kind: 'windowMessage', fromWindowId: 'win-b', payload: { probe: 2 } },
+    ]);
+    expect(windowMessages(a.posted)).toHaveLength(0); // the detached original got nothing
+  });
+
+  it('confirms the EFFECTIVE bound identity to the window (windowBound; Codex !283)', () => {
+    const { a, b } = bootTwoWindows();
+    a.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-a' });
+    b.send({ type: 'start', url: 'ws://x/swp', windowId: 'win-a' }); // rejected duplicate claim
+
+    const boundOf = (posted: unknown[]): string[] =>
+      posted
+        .filter(
+          (m): m is { kind: 'windowBound'; windowId: string } =>
+            typeof m === 'object' && m !== null && (m as { kind?: string }).kind === 'windowBound'
+        )
+        .map((m) => m.windowId);
+    expect(boundOf(a.posted)).toEqual(['win-a']); // the claimant keeps its requested id
+    expect(boundOf(b.posted)[0]).toMatch(/^w-fallback-/); // the loser learns its synthetic id
   });
 });
 

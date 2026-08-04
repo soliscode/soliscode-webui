@@ -1549,6 +1549,9 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
             // still links and routes under an identity that collides with nothing.
             windowIdOf(port);
           }
+          // Confirm the EFFECTIVE identity — under first-claim-wins it may be a synthetic
+          // fallback, and the client must self-identify by what the host actually bound.
+          port.postMessage({ kind: 'windowBound', windowId: windowIdOf(port) });
         }
         // INVARIANT: `wantConnected` is armed BEFORE `broadcastAuth('authenticated')` fires. On
         // the leader-fallback path port delivery is SYNCHRONOUS (host-port.ts), so a window that

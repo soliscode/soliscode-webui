@@ -40,6 +40,7 @@ import type {
   SubMessage,
   SubscribeSpec,
   SubStatus,
+  WindowBoundMessage,
   WindowMessage,
   WsEntryData,
   WsOp,
@@ -397,6 +398,10 @@ export function createConnectionClient(
     (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
       ? crypto.randomUUID()
       : `w-${String(Math.floor(Math.random() * 1_000_000_000))}`);
+  // The identity the host ACTUALLY bound (first-claim-wins can degrade a requested id to a
+  // synthetic fallback; Codex !283). Starts as the requested id; updated by `windowBound`. Both
+  // windowId() and the link origin-exclusion self-identify by THIS, never the raw request.
+  let effectiveWindowId = windowId;
 
   // v1: allocate sub ids + metadata correlations client-side from a random base + counter,
   // unique-enough across the few windows sharing one worker.
@@ -423,8 +428,13 @@ export function createConnectionClient(
       | NotificationMessage
       | LinkContextMessage
       | HostChangedMessage
+      | WindowBoundMessage
       | WindowMessage;
     if ('kind' in data) {
+      if (data.kind === 'windowBound') {
+        effectiveWindowId = data.windowId;
+        return;
+      }
       if (data.kind === 'windowMessage') {
         for (const cb of windowMessageListeners) {
           cb(data.fromWindowId, data.payload);
@@ -498,7 +508,7 @@ export function createConnectionClient(
           } else {
             const isOwnBroadcast =
               panelId === data.origin &&
-              (data.originWindow === undefined || data.originWindow === windowId);
+              (data.originWindow === undefined || data.originWindow === effectiveWindowId);
             if (linkChannelOf.get(panelId) === data.channel && !isOwnBroadcast) {
               cb(data.context, data.cause);
             }
@@ -1002,7 +1012,7 @@ export function createConnectionClient(
         };
       },
     },
-    windowId: () => windowId,
+    windowId: () => effectiveWindowId,
     sendToWindow(targetWindowId, payload) {
       send({ type: 'windowSend', targetWindowId, payload });
     },

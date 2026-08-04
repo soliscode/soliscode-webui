@@ -257,6 +257,17 @@ export interface WindowMessage {
   payload: unknown;
 }
 
+/**
+ * The host's confirmation of the identity it actually BOUND for this window after `start` — under
+ * first-claim-wins a requested id already live on another port degrades to a synthetic fallback,
+ * and the client must expose (and self-identify by) the EFFECTIVE id, not the requested one
+ * (Codex !283). Sent once per `start` (including a takeover replay's).
+ */
+export interface WindowBoundMessage {
+  kind: 'windowBound';
+  windowId: string;
+}
+
 export interface LinkContextMessage {
   kind: 'linkContext';
   channel: ChannelId;
