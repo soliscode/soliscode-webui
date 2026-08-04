@@ -46,6 +46,9 @@ test('two fallback tabs share one leader-elected session; killing the leader pro
     .poll(() => follower.evaluate(() => window.__swpHost?.role()), { timeout: 15_000 })
     .toBe('leader');
   await expect(follower.getByTestId('state')).toHaveText('connected', { timeout: 15_000 });
+  // The takeover RESUMED the incumbent session (the cached snapshot's token was honoured) — a
+  // fresh-session re-snapshot would also show 'connected', so pin the RESUMED verdict itself.
+  await expect(follower.getByTestId('state')).toHaveAttribute('data-resumed', 'true');
 
   // The promoted tab's data plane is ALIVE: prices keep ticking into its grid.
   const before = await follower.locator('.sc-grid-body').textContent();

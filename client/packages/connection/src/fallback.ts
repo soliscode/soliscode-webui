@@ -325,6 +325,13 @@ export function createFallbackConnection(options: FallbackConnectionOptions): Fa
       cancelBarrier = undefined;
       cancelPing?.();
       cancelPing = undefined;
+      if (election.role() === 'follower') {
+        // Graceful follower close: tell the leader to detach this window NOW (UNSUBSCRIBE its
+        // streams, reap its link members) instead of waiting out the liveness TTL. The client's
+        // own pagehide portClosing can land AFTER this teardown (listener registration order —
+        // Codex !282), so the connection sends it itself before the channel closes.
+        election.postToLeader({ type: 'portClosing' });
+      }
       if (election.role() === 'leader') {
         // Graceful handoff: announce the drain so followers expect the takeover, then release
         // the lock — a queued follower promotes immediately instead of waiting on lock reaping.

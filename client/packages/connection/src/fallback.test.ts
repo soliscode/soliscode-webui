@@ -248,6 +248,31 @@ describe('fallback connection (ADR-0005): windows share one session behind the c
     expect(subscribe).toBeDefined();
   });
 
+  it('a follower stop() detaches it at the leader immediately (UNSUBSCRIBE, not TTL)', () => {
+    // The client's own pagehide portClosing can land after the connection teardown closed the
+    // channel (listener order), so the connection itself announces the close (Codex !282).
+    const { makeWindow } = fallbackEnv();
+    const a = makeWindow('A');
+    createConnectionClient(a, { url: 'ws://x/swp', devToken: 'dev-1' });
+    const ws = socket();
+    ws.open();
+    ws.emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-1' })));
+
+    const b = makeWindow('B');
+    const clientB = createConnectionClient(b, { url: 'ws://x/swp', devToken: 'dev-1' });
+    const channel = clientB.subscribe({ tableRef: 'prices' });
+    ws.emit(
+      serverFrame(2, MsgType.SUBSCRIBED, channel.subId, create(SubscribedSchema, { totalRows: 1n }))
+    );
+
+    b.stop(); // the follower window goes away gracefully
+    const unsubscribed = ws.sent
+      .map((bts) => decodeProto(bts))
+      .filter((f) => f.type === MsgType.UNSUBSCRIBE)
+      .map((f) => f.subId);
+    expect(unsubscribed).toEqual([channel.subId]); // detached NOW — no liveness TTL wait
+  });
+
   it('stop() cancels the liveness schedule and closes the injected channel', () => {
     const hub = busHub();
     const channel = hub.make();

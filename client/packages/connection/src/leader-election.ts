@@ -146,7 +146,14 @@ export function createLeaderElection(options: LeaderElectionOptions): LeaderElec
   const outbound: unknown[] = [];
 
   const post = (envelope: BusEnvelope): void => {
-    channel?.postMessage(envelope);
+    // A native BroadcastChannel THROWS after close(); a late post during page teardown (e.g. the
+    // client's own pagehide portClosing racing the connection's stop) must degrade silently — the
+    // leader's liveness TTL is the backstop for anything a lost teardown message would have done.
+    try {
+      channel?.postMessage(envelope);
+    } catch {
+      // Channel closed mid-teardown: drop the envelope.
+    }
   };
 
   // Accept another window's leadership (own-origin envelopes are filtered, so nextLeader is never
