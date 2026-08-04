@@ -147,6 +147,10 @@ export function createFallbackConnection(options: FallbackConnectionOptions): Fa
   let lastEpoch = 0;
   /** The last leader-published host state, cached as this window's takeover seed. */
   let cachedSnapshot: HostSnapshot | undefined;
+  /** The incumbent's bus key — EXCLUDED from the takeover barrier's expected set (it is dead or
+   * draining by definition; its drain announce would otherwise mark it "recently alive" and hold
+   * the barrier open for a window that will never re-attach). */
+  let previousLeader: string | undefined;
   /** Peers recently seen on the bus (any valid envelope) — the barrier's early-exit set. */
   const aliveKeys = new Map<string, number>();
 
@@ -246,7 +250,9 @@ export function createFallbackConnection(options: FallbackConnectionOptions): Fa
       const horizon = now() - ALIVE_WINDOW_MS;
       barrierExpected = new Set<string>([busKey]);
       for (const [key, seenMs] of aliveKeys) {
-        if (seenMs >= horizon) {
+        // The incumbent never re-attaches — it is dead, or draining (whose announce refreshed
+        // its liveness moments ago). Waiting for it would hold every takeover to the timeout.
+        if (key !== previousLeader && seenMs >= horizon) {
           barrierExpected.add(key);
         }
       }
@@ -265,6 +271,7 @@ export function createFallbackConnection(options: FallbackConnectionOptions): Fa
       }
       const isTakeover = lastEpoch > 0;
       lastEpoch = epoch;
+      previousLeader = leaderKey; // the incumbent to EXCLUDE if we accede next
       if (election.role() !== 'follower') {
         return;
       }
@@ -318,6 +325,11 @@ export function createFallbackConnection(options: FallbackConnectionOptions): Fa
       cancelBarrier = undefined;
       cancelPing?.();
       cancelPing = undefined;
+      if (election.role() === 'leader') {
+        // Graceful handoff: announce the drain so followers expect the takeover, then release
+        // the lock — a queued follower promotes immediately instead of waiting on lock reaping.
+        election.drain();
+      }
       host?.stop();
       election.stop();
       channel?.close();

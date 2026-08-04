@@ -1,4 +1,4 @@
-import { createConnectionClient, PanelStore } from '@soliscode/connection';
+import { createConnectionClient, PanelStore, selectConnectionHost } from '@soliscode/connection';
 import { SolisGrid } from '@soliscode/components';
 
 import { readOidcConfig } from './oidc-env.js';
@@ -11,11 +11,6 @@ const loginBtn = document.querySelector<HTMLButtonElement>('[data-testid="login"
 const logoutBtn = document.querySelector<HTMLButtonElement>('[data-testid="logout"]');
 const gridEl = document.querySelector<HTMLElement>('[data-testid="grid"]');
 
-const worker = new SharedWorker(new URL('./swp.worker.ts', import.meta.url), {
-  type: 'module',
-  name: 'swp',
-});
-
 // The monolith terminates the WebSocket on port 8080 (the page is served separately by Vite).
 const wsUrl = `ws://${location.hostname}:8080/swp`;
 
@@ -25,12 +20,30 @@ const wsUrl = `ws://${location.hostname}:8080/swp`;
 // the token exchange happens in the worker with the worker's own copy.
 const oidc = readOidcConfig();
 
-const client = createConnectionClient(worker, { url: wsUrl, oidc, clientApp: 'dev-harness' });
+// Connection-host selection ladder (ADR-0005): SharedWorker → leader fallback → solo. `?fallback`
+// forces the fallback rung so the multi-tab leader-takeover e2e (and manual testing) can exercise
+// it on browsers that have SharedWorker.
+const host = selectConnectionHost({
+  createWorker: () =>
+    new SharedWorker(new URL('./swp.worker.ts', import.meta.url), { type: 'module', name: 'swp' }),
+  workerOptions: {
+    oidc,
+    allowedWsOrigins: [`ws://${location.hostname}:8080`, `wss://${location.hostname}:8080`],
+  },
+  forceFallback: new URLSearchParams(location.search).has('fallback'),
+});
 
-// Diagnostic hook for the kill-and-resume e2e (L9): drop the worker's socket to force a
-// reconnect + resume. The dev-harness is a test app, so a window hook is fine here.
+const client = createConnectionClient(host, { url: wsUrl, oidc, clientApp: 'dev-harness' });
+
+// Diagnostic hooks for the e2e suites (the dev-harness is a test app, so window hooks are fine):
+// __forceReconnect drops the host's socket to force reconnect + resume (L9 kill-and-resume);
+// __swpHost surfaces the selection ladder rung + election role (the fallback multi-tab e2e).
 (globalThis as { __forceReconnect?: () => void }).__forceReconnect = (): void => {
-  worker.port.postMessage({ type: 'forceReconnect' });
+  host.port.postMessage({ type: 'forceReconnect' });
+};
+(globalThis as { __swpHost?: { mode: string; role: () => string } }).__swpHost = {
+  mode: host.mode,
+  role: () => host.role(),
 };
 
 client.onStatus((status) => {

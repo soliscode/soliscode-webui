@@ -3,7 +3,7 @@
 // `demo` profile), interprets it, and mounts <AppShell> with a default first-run layout so the demo
 // opens with views already showing. All functionality is the framework's — only the metadata differs.
 import { AppShell, interpret } from '@soliscode/app-shell';
-import { createConnectionClient } from '@soliscode/connection';
+import { createConnectionClient, selectConnectionHost } from '@soliscode/connection';
 import { createRoot, type Root } from 'react-dom/client';
 import 'dockview/dist/styles/dockview.css';
 
@@ -31,16 +31,26 @@ const loginBtn = document.querySelector<HTMLButtonElement>('[data-testid="login"
 const logoutBtn = document.querySelector<HTMLButtonElement>('[data-testid="logout"]');
 const rootEl = document.getElementById('root');
 
-const worker = new SharedWorker(new URL('./swp.worker.ts', import.meta.url), {
-  type: 'module',
-  name: 'swp-demo',
-});
-
 // Derive ws/wss from the page protocol so the demo works behind TLS, not just local http.
 const wsScheme = location.protocol === 'https:' ? 'wss' : 'ws';
 const wsUrl = `${wsScheme}://${location.hostname}:8080/swp`;
 const oidc = readOidcConfig();
-const client = createConnectionClient(worker, { url: wsUrl, oidc, clientApp: 'demo' });
+
+// Connection-host selection ladder (ADR-0005): SharedWorker → leader fallback → solo. `?fallback`
+// forces the fallback rung for testing on browsers that have SharedWorker.
+const host = selectConnectionHost({
+  createWorker: () =>
+    new SharedWorker(new URL('./swp.worker.ts', import.meta.url), {
+      type: 'module',
+      name: 'swp-demo',
+    }),
+  workerOptions: {
+    oidc,
+    allowedWsOrigins: [`ws://${location.hostname}:8080`, `wss://${location.hostname}:8080`],
+  },
+  forceFallback: new URLSearchParams(location.search).has('fallback'),
+});
+const client = createConnectionClient(host, { url: wsUrl, oidc, clientApp: 'demo' });
 
 client.onStatus((status) => {
   if (stateEl) {

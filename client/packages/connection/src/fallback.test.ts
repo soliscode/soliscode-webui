@@ -223,6 +223,31 @@ describe('fallback connection (ADR-0005): windows share one session behind the c
     expect(seen).toEqual([{ type: 'fdc3.instrument', id: { ticker: 'ACME' } }]);
   });
 
+  it('a subscribe issued synchronously from the auth callback is not dropped (main.ts wiring)', () => {
+    // The product shells subscribe from onAuth('authenticated'). Over the fallback's SYNCHRONOUS
+    // direct port that reaction re-enters the host mid-`start` — the connection gate used to drop
+    // it because wantConnected was armed only after the auth broadcast (caught by the e2e).
+    const { makeWindow } = fallbackEnv();
+    const a = makeWindow('A');
+    const client = createConnectionClient(a, { url: 'ws://x/swp', devToken: 'dev-1' });
+    const infos: unknown[] = [];
+    client.onAuth((auth) => {
+      if (auth.state === 'authenticated' && infos.length === 0) {
+        infos.push('subscribed');
+        client.subscribe({ tableRef: 'prices' }).onSubscribed((info) => infos.push(info));
+      }
+    });
+
+    const ws = socket();
+    ws.open();
+    ws.emit(serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { sessionId: 's-1' })));
+    // The queued subscribe flushed on WELCOME and went to the wire.
+    const subscribe = ws.sent
+      .map((bts) => decodeProto(bts))
+      .find((f) => f.type === MsgType.SUBSCRIBE);
+    expect(subscribe).toBeDefined();
+  });
+
   it('stop() cancels the liveness schedule and closes the injected channel', () => {
     const hub = busHub();
     const channel = hub.make();
@@ -360,6 +385,12 @@ describe('fallback takeover (barrier + seeded resume)', () => {
     createConnectionClient(b, { url: 'ws://x/swp', devToken: 'dev-1' });
     const c = env.makeWindow('C');
     const clientC = createConnectionClient(c, { url: 'ws://x/swp', devToken: 'dev-1' });
+    // D crashes silently before the takeover: it stays "recently alive" on the bus but will
+    // never re-attach — the barrier must hold for it until the TIMEOUT, pinning the ordering
+    // (the incumbent A, by contrast, is excluded from the expected set outright).
+    const d = env.makeWindow('D');
+    createConnectionClient(d, { url: 'ws://x/swp', devToken: 'dev-1' });
+    d.stop();
 
     // The incumbent session: A leads, connects, publishes its state (r-1) to every follower.
     const ws0 = socket();
