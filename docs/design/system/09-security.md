@@ -20,6 +20,11 @@
    SharedWorker** — never in `localStorage`/cookies readable by page JS, and never transiting
    page code after the exchange; windows request auth state via MessagePort. This contains XSS
    token-exfiltration risk to worker compromise (plus the login-time exchange window itself).
+   **Exception — leader-fallback mode** (ADR-0005; connection.md §Fallback details): where
+   SharedWorker is unavailable, the socket owner is a window, so tokens necessarily live in a
+   window realm and the custody set transits `BroadcastChannel` for leader takeover. In that mode
+   all same-origin, same-partition app JavaScript is part of the token trust boundary; tokens
+   remain memory-only (never web storage). The primary path is unaffected.
 2. **Connect**: the access token is sent in the first frame (`HELLO`), not in the URL (avoids
    token-in-logs). The gateway validates: signature (JWKS, cached with rotation), `iss`, `aud`,
    `exp`, required claims. Handshake completes only after validation; otherwise close with

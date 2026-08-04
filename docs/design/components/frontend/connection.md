@@ -95,13 +95,100 @@ LEADER:   owns the socket; runs full ConnectionHost; re-broadcasts decoded messa
           resume token + per-sub seq watermarks so followers can take over.
 FOLLOWER: ConnectionClient proxies over BroadcastChannel; keeps the pending lock request open.
 takeover: leader death (tab close/crash) releases the lock → a waiting follower's request is
-          granted → ELECTING→LEADER → reconnect with the cached resume token → RESUMED per sub
-          (GAP subs re-snapshot). Graceful close: leader sends LEADER_DRAINING, finishes
+          granted → ELECTING→LEADER → announce, collect re-attach state, THEN reconnect with the
+          cached resume token (the ordered sequence under "Takeover re-attach" below) → RESUMED
+          per sub (GAP subs re-snapshot). Graceful close: leader sends LEADER_DRAINING, finishes
           flushing, releases the lock.
 ```
 
 Transferables are unavailable over `BroadcastChannel` (clone only) — an accepted fallback cost.
 The `ConnectionClient` API is identical either way.
+
+### Fallback details (elaborated 2026-08-04, #58 item 3)
+
+**HostPort seam.** The worker host logic (`runConnectionWorker`) is port-shape-agnostic: it types
+its per-window ports as a structural `HostPort` (`postMessage`, `onmessage`, `start`) that a real
+`MessagePort` satisfies unchanged. The leader window runs the *same* `runConnectionWorker` against
+a synthetic scope: its own client attaches over a local `MessageChannel` (keeps transferables
+locally), and each follower window appears as one synthetic `HostPort` that bridges to
+`BroadcastChannel('swp-bus')`. The panel-linking bus core therefore runs in the leader host with
+identical semantics — worker/leader parity is a test obligation, not a second implementation.
+
+**Envelope and epoch fencing.** Every bus message is `{v, epoch, from, to, msg}` where
+`from`/`to` are per-load window bus keys; follower→leader traffic targets the *concrete*
+`leaderKey` from the last accepted announcement (never a bare `'leader'` alias). The epoch is a
+**persisted fencing token**: on accession, while holding the lock, the leader reads
+`localStorage['swp.leader.epoch']`, takes `stored + 1`, and writes it back — only the lock holder
+ever writes, so the counter is monotonic even for a fresh window that never saw an announcement
+(if storage is unavailable, fall back to `lastSeenEpoch + 1`; `{epoch, leaderKey}` matching below
+still fences). The epoch is not a secret. Every party drops leader-originated traffic unless BOTH
+`epoch` and `from` match the current `{epoch, leaderKey}`, and drops any message with a stale
+epoch — a deposed leader cannot ghost-drive followers. Control messages (not port traffic):
+`LEADER_ANNOUNCE{epoch, leaderKey}` (on accession and in reply to `WHO_IS_LEADER`),
+`LEADER_DRAINING{epoch}`, `FOLLOWER_PING{from}` (see liveness below), and `STATE_SNAPSHOT{epoch,
+sessionId, resumeToken, tokens, lastSeqBySub, capabilities, heartbeatMs, authState}` (periodic +
+on-change, leader→all, the takeover seed).
+
+**Host state seam.** `runConnectionWorker` grows two options for this: `initialState?:
+HostSnapshot` (seed session id, resume token, per-sub watermarks, token set + scheduled refresh,
+negotiated heartbeat/capabilities, auth state) and `onStateChange?: (s: HostSnapshot) => void`
+(the leader shim publishes `STATE_SNAPSHOT` from it). The snapshot's token set **omits
+`idToken`** deliberately (minimum custody): it is only ever used as a logout `id_token_hint`,
+which the logout flow already omits, so a successor loses nothing. The SharedWorker entry passes
+neither option. A
+takeover with **no cached snapshot** (first leader died before ever publishing): OIDC mode fails
+closed — no tokens means `AUTH_REQUIRED` is broadcast and the user logs in again; dev mode starts
+a fresh session (the replayed `start` supplies the dev token); either way subscriptions arrive by
+the normal subscribe path and re-snapshot — stale-then-swap, never silence.
+
+**Takeover re-attach (ordered, loss-free).** A new leader seeds its host from the cached
+`STATE_SNAPSHOT`, announces, and — critically — **collects re-attach state BEFORE connecting**:
+
+1. Accession: take epoch, `LEADER_ANNOUNCE{epoch, leaderKey}`.
+2. Every window's client (the leader's own included) replays on the new epoch: `start`, then per
+   live subscription `subscribe{reattach: true}` carrying the client-retained **effective** spec
+   (initial spec merged with every sort/expand/filter update and the latest viewport), then its
+   `linkJoin`s. The client retains this state itself — the old leader's merged copy died with it.
+3. The leader holds the socket closed for a short re-attach window (bounded, ~300 ms, ended early
+   when every bus key seen alive in the last liveness interval has re-attached), binding
+   `subPorts`/link members as replays arrive.
+4. Only then `HELLO` with the cached resume token + watermarks. A sub the `RESUMED` verdict marks
+   CONTINUOUS whose re-attach is already bound needs no wire frame (routing-bind only, replay
+   flows immediately — nothing was dropped because every bound route predates the socket); a GAP
+   or unknown sub follows the normal subscribe path (fresh SNAPSHOT, existing resnapshot flow).
+5. A **late** re-attach — arriving after `HELLO` was sent — must NOT bind-only even if the
+   verdict said CONTINUOUS: its replay window already passed, so the host treats it as GAP and
+   re-subscribes (fail-safe re-snapshot, never silent loss).
+
+In-flight correlated requests (metadata/WS_*/locate/range) are failed **client-side** on the
+epoch change (the dead leader cannot run its `failAll*` paths): each resolves its degraded
+default or rejects fast. In-flight commands surface `commandDisconnected` — the connection never
+retries a command (D1).
+
+**Follower liveness.** The SharedWorker path learns of window death from `portClosing`
+(`pagehide`) — a crash leaks only until the browser reaps the port. Synthetic bus ports have no
+such backstop, so followers send `FOLLOWER_PING` every 5 s; the leader detaches a synthetic port
+silent for 3 intervals via a shared detach path that does BOTH cleanups: `UNSUBSCRIBE` every sub
+the port owns (freeing server resources) and `linkBus.removePort` + window-binding removal. The
+same detach path serves `portClosing` in fallback mode.
+
+**Availability and selection.** Host selection at startup: `SharedWorker` present → primary path;
+else if `navigator.locks` + `BroadcastChannel` are present (Web Locks requires a secure context)
+→ leader fallback; else → **solo mode**: the window runs the leader host with no bus (a
+degenerate leader — everything works, nothing is shared across windows). Note `BroadcastChannel`
+is scoped by origin *and* storage partition: a same-origin iframe embedded third-party sits in a
+different partition and will run solo — accepted (the app is a top-level document).
+
+**Token custody in fallback.** SharedWorker custody ("tokens never in page JS") cannot hold when
+every window is a potential socket owner: the leader necessarily holds tokens in a window realm,
+and takeover requires the successor to hold them too, so the token set rides `STATE_SNAPSHOT`.
+In fallback mode, **all same-origin (and same-partition) app JavaScript is part of the token
+trust boundary** — `BroadcastChannel` is a same-origin transport, not a confidentiality boundary.
+This is an accepted, documented degradation of doc 09's custody posture **scoped to fallback
+mode** (no SharedWorker available); the primary path is unchanged, and doc 09 carries the
+matching exception. Mitigations: tokens stay out of `localStorage`/`sessionStorage` (memory
+only, per window; the persisted epoch is not a secret), and the snapshot carries the minimum
+custody set (access + refresh + resume tokens).
 
 **Electron/OpenFin variant.** The identical host logic runs in the Electron main process /
 OpenFin provider; `HostPort` is an IPC adapter (`MessagePortMain` / InterApplicationBus) instead
