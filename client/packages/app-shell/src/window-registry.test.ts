@@ -18,22 +18,31 @@ function fragment(overrides: Partial<WindowFragment> = {}): WindowFragment {
 describe('window registry (layout-manager.md §Multi-window v2; #34)', () => {
   it('keeps the latest fragment per key, fenced by (windowEpoch, seq)', () => {
     const mirror = new WindowMirror();
-    mirror.apply(fragment({ seq: 2, panelIds: ['panel.new'] }));
-    mirror.apply(fragment({ seq: 1, panelIds: ['panel.stale'] })); // older seq, same epoch
+    mirror.apply(fragment({ seq: 2, panelIds: ['panel.new'] }), 'rt-1');
+    mirror.apply(fragment({ seq: 1, panelIds: ['panel.stale'] }), 'rt-1'); // older seq, same epoch
     expect(mirror.live()[0]?.panelIds).toEqual(['panel.new']);
 
     // A NEW incarnation (higher epoch) supersedes even with a lower seq…
-    mirror.apply(fragment({ windowEpoch: 2, seq: 1, panelIds: ['panel.reborn'] }));
+    mirror.apply(fragment({ windowEpoch: 2, seq: 1, panelIds: ['panel.reborn'] }), 'rt-2');
     expect(mirror.live()[0]?.panelIds).toEqual(['panel.reborn']);
     // …and a DELAYED fragment from the dead incarnation can never resurrect (the Codex fence).
-    mirror.apply(fragment({ windowEpoch: 1, seq: 99, panelIds: ['panel.ghost'] }));
+    mirror.apply(fragment({ windowEpoch: 1, seq: 99, panelIds: ['panel.ghost'] }), 'rt-1');
     expect(mirror.live()[0]?.panelIds).toEqual(['panel.reborn']);
+  });
+
+  it('liveEntries expose the HOST-STAMPED runtime id of the latest incarnation (addressing)', () => {
+    const mirror = new WindowMirror();
+    mirror.apply(fragment({ windowEpoch: 1, seq: 5 }), 'rt-old');
+    mirror.apply(fragment({ windowEpoch: 2, seq: 1 }), 'rt-new'); // reborn incarnation
+    expect(mirror.liveEntries()).toEqual([
+      { fragment: fragment({ windowEpoch: 2, seq: 1 }), runtimeWindowId: 'rt-new' },
+    ]);
   });
 
   it('remove drops a window from the LIVE view only (per-key)', () => {
     const mirror = new WindowMirror();
-    mirror.apply(fragment({ savedKey: 'w-a' }));
-    mirror.apply(fragment({ savedKey: 'w-b' }));
+    mirror.apply(fragment({ savedKey: 'w-a' }), 'rt-a');
+    mirror.apply(fragment({ savedKey: 'w-b' }), 'rt-b');
     mirror.remove('w-a');
     expect(mirror.live().map((f) => f.savedKey)).toEqual(['w-b']);
   });

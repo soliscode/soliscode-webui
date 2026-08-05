@@ -26,6 +26,7 @@ import {
   MoveControlContext,
   PanelTab,
   type LinkMembership,
+  type MoveTargets,
 } from './panel-tab.js';
 
 export interface LayoutHostProps {
@@ -39,10 +40,11 @@ export interface LayoutHostProps {
    */
   linkMembership?: LinkMembership;
   /**
-   * Cross-window move action (layout-manager.md §Cross-window move v1). When provided, each panel
-   * tab renders a "move to new window" control invoking it in the user's gesture; omit ⇒ none.
+   * Cross-window move surface (layout-manager.md §Cross-window move v1 + v2 slice 3). When
+   * provided, each panel tab renders a move picker (new window + live registry targets) whose
+   * actions run in the user's gesture; omit ⇒ none.
    */
-  movePanel?: (panelId: string) => void;
+  moveTargets?: MoveTargets;
 }
 
 // Every Soliscode panel renders through the one MountedPanel shell (it bridges to imperative content).
@@ -55,7 +57,7 @@ export function LayoutHost({
   onReady,
   className,
   linkMembership,
-  movePanel,
+  moveTargets,
 }: LayoutHostProps): ReactElement {
   const controllerRef = useRef<LayoutControllerHandle | undefined>(undefined);
   // The live mount closures keyed by panel id. Owned here (stable across renders), written by the
@@ -84,7 +86,7 @@ export function LayoutHost({
   return (
     <MountResolverContext.Provider value={resolveMount}>
       <LinkControlContext.Provider value={linkMembership}>
-        <MoveControlContext.Provider value={movePanel}>
+        <MoveControlContext.Provider value={moveTargets}>
           <DockviewReact
             className={className ?? 'sc-layout-host'}
             onReady={handleReady}

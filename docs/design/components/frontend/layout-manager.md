@@ -130,7 +130,9 @@ persistence and the restore prompt — remains #34/OQ5):
 
 ### Multi-window v2 (elaborated 2026-08-04; #34, resolves OQ5)
 
-Supersedes the v1 "ephemeral adopted windows" narrowing. Authority and identity are lock-based
+Supersedes the v1 narrowings above ("ephemeral adopted windows" — secondaries persist via the
+registry; and "targets: a NEW window only" — the move picker lists live registry windows,
+slice 3). Authority and identity are lock-based
 throughout — Web Locks give race-free single-holder semantics with automatic succession (the
 pattern proven by the ADR-0005 fallback), independent of which connection host is in use.
 
