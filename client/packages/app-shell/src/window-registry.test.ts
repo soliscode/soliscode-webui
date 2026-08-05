@@ -48,6 +48,12 @@ describe('window registry (layout-manager.md §Multi-window v2; #34)', () => {
     expect(
       parseRegistryPayload({ swpRegistry: 'windowClosed', scope, savedKey: 'w-a' }, scope)
     ).toEqual({ swpRegistry: 'windowClosed', scope, savedKey: 'w-a' });
+    expect(
+      parseRegistryPayload({ swpRegistry: 'dismissWindow', scope, savedKey: 'w-a' }, scope)
+    ).toEqual({ swpRegistry: 'dismissWindow', scope, savedKey: 'w-a' });
+    expect(
+      parseRegistryPayload({ swpRegistry: 'dismissWindow', scope, savedKey: 9 }, scope)
+    ).toBeNull();
     expect(parseRegistryPayload({ swpRegistry: 'fragment', scope, fragment: frag }, scope)).toEqual(
       { swpRegistry: 'fragment', scope, fragment: frag }
     );

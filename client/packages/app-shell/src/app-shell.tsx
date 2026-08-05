@@ -1567,10 +1567,18 @@ export function AppShell({
     (key: string): void => {
       dismissedKeysRef.current.add(key);
       setRestorables((prev) => prev.filter((r) => r.key !== key));
-      scheduleMergeSave(); // prune the tombstoned fragment promptly
+      // The tombstone is CLUSTER state (Codex !285): after a saver succession THIS window may
+      // not be the saver — broadcast so the current saver prunes now and any FUTURE saver
+      // (every window records the tombstone) prunes after succession.
+      connection.broadcastToWindows({
+        swpRegistry: 'dismissWindow',
+        scope: registryScope,
+        savedKey: key,
+      });
+      scheduleMergeSave(); // prunes immediately when THIS window is the saver
       connection.recordAction('workspace.dismissWindow', { detail: { window: key } });
     },
-    [scheduleMergeSave, connection]
+    [scheduleMergeSave, connection, registryScope]
   );
 
   // The adoption message loop — BOTH roles route here (the seam is point-to-point, so a window
@@ -1592,7 +1600,15 @@ export function AppShell({
           return;
         }
         if (registry.swpRegistry === 'announce') {
-          publishFragmentRef.current(); // a new saver is warming its mirror — reply with ours
+          publishFragmentRef.current(); // a saver/main is warming its mirror — reply with ours
+          return;
+        }
+        if (registry.swpRegistry === 'dismissWindow') {
+          // Cluster tombstone (Codex !285): record it locally (succession-safe) + drop any
+          // prompt entry; the CURRENT saver prunes the document now.
+          dismissedKeysRef.current.add(registry.savedKey);
+          setRestorables((prev) => prev.filter((r) => r.key !== registry.savedKey));
+          scheduleMergeSaveRef.current();
           return;
         }
         mirrorRef.current.remove(registry.savedKey);
@@ -1796,7 +1812,34 @@ export function AppShell({
                 if (parsed) {
                   lastParsedRef.current = parsed; // saver-accession fallback state
                 }
-                if (fragment && controller.isEmpty()) {
+                if (!fragment) {
+                  // A stale restore URL (the fragment was dismissed/pruned meanwhile): do NOT
+                  // resurrect the key as an empty saved window (Codex !285) — release the claim
+                  // and degrade to a scratch identity.
+                  identityReleaseRef.current?.();
+                  identityReleaseRef.current = undefined;
+                  savedKeyRef.current = undefined;
+                  windowEpochRef.current = 0;
+                  const scratchKey = mintSavedKey();
+                  void claimWindowIdentity(
+                    initialModel.app.id,
+                    DEFAULT_WORKSPACE_ID,
+                    scratchKey
+                  ).then((scratch) => {
+                    if (disposedRef.current) {
+                      scratch.release();
+                      return;
+                    }
+                    savedKeyRef.current = scratchKey;
+                    windowEpochRef.current = scratch.epoch;
+                    identityReleaseRef.current = (): void => {
+                      scratch.release();
+                    };
+                  });
+                  settleLoad();
+                  return;
+                }
+                if (controller.isEmpty()) {
                   connection.recordAction('workspace.load', {
                     detail: { id: DEFAULT_WORKSPACE_ID, window: restoreKey },
                   });
@@ -1919,6 +1962,10 @@ export function AppShell({
                 setRestorables(
                   others.map((w) => ({ key: w.key, panelCount: countPanels(w.layout) }))
                 );
+                // A saved window may be LIVE right now (a secondary that outlived the old main —
+                // slice 1's saver succession): ask everyone to publish; each live fragment that
+                // arrives clears its prompt entry (Codex !285).
+                connection.broadcastToWindows({ swpRegistry: 'announce', scope: registryScope });
               }
             },
             () => {
@@ -1941,6 +1988,7 @@ export function AppShell({
       restoreFragment,
       restoreKey,
       settleLoad,
+      registryScope,
     ]
   );
 

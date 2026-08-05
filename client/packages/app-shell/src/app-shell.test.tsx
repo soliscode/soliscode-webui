@@ -1264,6 +1264,10 @@ describe('AppShell — multi-window restore (OQ5)', () => {
       { timeout: 3000 }
     );
     expect(screen.getByTestId('restore-window-w-abc').textContent).toContain('1 panel');
+    // The main also asked live windows to publish (a surviving secondary may hold the saver —
+    // its fragment reply clears its prompt entry; Codex !285).
+    const broadcasts = (second.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls;
+    expect(broadcasts).toContainEqual([expect.objectContaining({ swpRegistry: 'announce' })]);
 
     const savesBefore = second.saves.length;
     fireEvent.click(screen.getByTestId('dismiss-window-w-abc'));
