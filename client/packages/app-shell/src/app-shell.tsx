@@ -899,6 +899,9 @@ export function AppShell({
   const beginPanelDragRef = useRef<
     (panelId: string, nativeEvent: DragEvent | PointerEvent) => void
   >(() => undefined);
+  // End-of-drag logic, ref-indirected so the per-drag source-node dragend listener (bound in
+  // beginPanelDrag — see issue #103) always reaches the CURRENT handler.
+  const endActiveDragRef = useRef<(dragId: string) => void>(() => undefined);
   const fragmentSeqRef = useRef(0);
   const mirrorRef = useRef(new WindowMirror());
   /** Move-target menu subscribers (panel tabs), notified on live-registry changes (slice 3). */
@@ -1739,6 +1742,21 @@ export function AppShell({
       }
       const dragId = mintSavedKey(); // correlates this drag's messages (same mint as saved keys)
       activeDragRef.current = { dragId, panelId, lastBeatMs: Date.now() };
+      // dragend fires on the drag SOURCE NODE — and a within-window Dockview reposition detaches
+      // that node before it fires, leaving the event no propagation path to the window-level
+      // listener (issue #103: other windows' overlays sat out the lease). Bind per-drag directly
+      // to the node, exactly like Dockview's own cleanup listener; endActiveDrag is idempotent
+      // and dragId-guarded, so the double fire (connected case: node + window listeners both
+      // hear it) and a stale fire after a newer drag began are both inert.
+      if (nativeEvent.target instanceof Element) {
+        nativeEvent.target.addEventListener(
+          'dragend',
+          () => {
+            endActiveDragRef.current(dragId);
+          },
+          { once: true }
+        );
+      }
       connection.broadcastToWindows({
         swpDrag: 'start',
         scope: registryScope,
@@ -1755,23 +1773,30 @@ export function AppShell({
     if (typeof globalThis.addEventListener !== 'function') {
       return undefined;
     }
-    const onDragEnd = (): void => {
+    const endActiveDrag = (dragId: string): void => {
       const active = activeDragRef.current;
-      if (!active || active.endedAtMs !== undefined) {
+      if (!active || active.dragId !== dragId || active.endedAtMs !== undefined) {
         return;
       }
       active.endedAtMs = Date.now();
       connection.broadcastToWindows({
         swpDrag: 'end',
         scope: registryScope,
-        dragId: active.dragId,
+        dragId,
       });
       // A drop recorded mid-drag executes NOW that Dockview's native cleanup is done.
       const pending = pendingDropRef.current;
-      if (pending && pending.dragId === active.dragId) {
+      if (pending && pending.dragId === dragId) {
         clearTimeout(pending.fallback);
         pendingDropRef.current = undefined;
         executeDropRef.current(pending.panelId, pending.targetWindowId);
+      }
+    };
+    endActiveDragRef.current = endActiveDrag;
+    const onDragEnd = (): void => {
+      const active = activeDragRef.current;
+      if (active) {
+        endActiveDrag(active.dragId);
       }
     };
     // Heartbeat (throttled off the continuous native `drag` events): renew the overlay lease.
