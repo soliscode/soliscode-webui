@@ -281,9 +281,15 @@ from another workspace on the same origin is ignored, same fence as fragments an
   a worker-hop race yet expires before the first heartbeat could mask a stale drag; the lease
   survives two missed heartbeats so one dropped renewal never hides a live drag.
 - **End**: the source's native `dragend` (fires after a drop OR a cancel per the HTML spec)
-  broadcasts `{swpDrag: 'end', scope, dragId}` → the matching overlay hides. A drop on the
-  source's own dock is a plain Dockview reposition — untouched (the within-window membership
-  guard covers it).
+  broadcasts `{swpDrag: 'end', scope, dragId}` → the matching overlay hides. `dragend` targets
+  the drag SOURCE NODE, and a within-window Dockview reposition DETACHES that node before it
+  fires — a detached target has no propagation path, so a window-level listener alone would
+  miss it and strand every overlay until lease expiry (#103). The end handler therefore binds
+  per-drag to the source node itself (exactly like Dockview's own cleanup listener), with the
+  window-level listener kept as the connected-case backstop; end handling is idempotent and
+  `dragId`-guarded, so the double fire and a stale fire after a newer drag are inert. A drop on
+  the source's own dock is otherwise a plain Dockview reposition — untouched (the within-window
+  membership guard covers it).
 - **Failure mode = no-op, by construction.** A `drop` message only ever originates from a real
   native drop on a live overlay; everything that can go wrong after that — the message outlives
   the grace, the source crashed (the worker silently drops routing to a dead window), the panel
