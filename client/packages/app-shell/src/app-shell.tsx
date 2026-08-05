@@ -97,6 +97,14 @@ import {
   type MoveCapture,
 } from './window-move.js';
 import { parseRegistryPayload, WindowMirror, type WindowFragment } from './window-registry.js';
+import {
+  DRAG_HEARTBEAT_MS,
+  DRAG_OVERLAY_TTL_MS,
+  DROP_FALLBACK_MS,
+  DROP_GRACE_MS,
+  overlayDecision,
+  parseDragPayload,
+} from './window-drag.js';
 import { acquireSaverRole, claimWindowIdentity } from './window-locks.js';
 import { createViewSelectionRegistry, type ViewSelectionRegistry } from './selection-store.js';
 import { ActionToolbar, type ScopedAction } from './action-toolbar.js';
@@ -823,6 +831,7 @@ export function AppShell({
   const pendingViewsRef = useRef<string[]>([]);
   const saveTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
   const offChangeRef = useRef<(() => void) | undefined>(undefined);
+  const offWillDragRef = useRef<(() => void) | undefined>(undefined);
   // True while restore() is replacing the dock tree, so its synchronous onChange events don't autosave
   // the layout we're restoring back over itself.
   const restoringRef = useRef(false);
@@ -887,6 +896,9 @@ export function AppShell({
   const publishFragmentRef = useRef<() => void>(() => undefined);
   const scheduleMergeSaveRef = useRef<() => void>(() => undefined);
   const scheduleSaveRef = useRef<() => void>(() => undefined);
+  const beginPanelDragRef = useRef<
+    (panelId: string, nativeEvent: DragEvent | PointerEvent) => void
+  >(() => undefined);
   const fragmentSeqRef = useRef(0);
   const mirrorRef = useRef(new WindowMirror());
   /** Move-target menu subscribers (panel tabs), notified on live-registry changes (slice 3). */
@@ -898,6 +910,51 @@ export function AppShell({
       cb();
     }
   }, []);
+  // Cross-window tab drag (#102). SOURCE state: the active (or just-ended, within the grace)
+  // drag — `lastBeatMs` throttles the heartbeat re-broadcast, `consumed` makes drop acceptance
+  // single-consumer — and a drop that arrived before the native dragend (executed after it —
+  // never close a Dockview tab while Dockview still owns the native drag cleanup). TARGET
+  // state: the foreign drag's overlay {sourceWindowId, dragId} with its lease timer.
+  const activeDragRef = useRef<
+    | {
+        dragId: string;
+        panelId: string;
+        lastBeatMs: number;
+        endedAtMs?: number;
+        consumed?: boolean;
+      }
+    | undefined
+  >(undefined);
+  const pendingDropRef = useRef<
+    | {
+        dragId: string;
+        panelId: string;
+        targetWindowId: string;
+        fallback: ReturnType<typeof setTimeout>;
+      }
+    | undefined
+  >(undefined);
+  const [dragOverlay, setDragOverlay] = useState<{
+    sourceWindowId: string;
+    dragId: string;
+    panelId: string;
+    title: string;
+  } | null>(null);
+  // The overlay mirrored into a ref: the message handlers decide the single-slot arbitration
+  // (overlayDecision) synchronously against the CURRENT overlay, which React state can't give
+  // them — every write goes through setOverlay/clearDragOverlay so ref and state never split.
+  const dragOverlayRef = useRef<typeof dragOverlay>(null);
+  const overlayTtlRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
+  const clearDragOverlay = useCallback((): void => {
+    if (overlayTtlRef.current !== undefined) {
+      clearTimeout(overlayTtlRef.current);
+      overlayTtlRef.current = undefined;
+    }
+    dragOverlayRef.current = null;
+    setDragOverlay(null);
+  }, []);
+  // Execute a validated drop: the EXISTING move transaction — every guarantee applies unchanged.
+  const executeDropRef = useRef<(panelId: string, targetWindowId: string) => void>(() => undefined);
   const saverRef = useRef(false);
   const lastParsedRef = useRef<ParsedWorkspace | null>(null);
   const publishTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -1628,6 +1685,124 @@ export function AppShell({
     [movePanelToNewWindow, movePanelToWindow]
   );
 
+  // Keep the drop executor pointed at the CURRENT move transaction (defined just above).
+  useEffect(() => {
+    executeDropRef.current = (panelId, targetWindowId) => {
+      // Execution-time revalidation (Codex MR !287 round 1): a DEFERRED drop executes only if
+      // the panel is still hosted — the acceptance-time check does not survive the dragend /
+      // fallback gap. A close in that gap also cancels the whole drag (below), clearing the
+      // recorded drop before it can run, so a same-id reopen is unreachable from a stale drag.
+      const controller = controllerRef.current;
+      if (!controller || !controller.panels().some((p) => p.id === panelId)) {
+        return;
+      }
+      movePanelToWindow(panelId, targetWindowId);
+    };
+  }, [movePanelToWindow]);
+
+  // Cancel an in-flight drag the MOMENT its panel leaves the dock (event-driven off the layout
+  // change stream — a polled check would leave a close + same-id reopen movable inside the
+  // polling gap): clear a recorded pending drop FIRST so it can never execute, then broadcast
+  // the end so overlays fall. Runs harmlessly after our OWN executed move (the drop cleared
+  // pending before executing; a second end broadcast is idempotent UI cleanup).
+  const cancelDragOnPanelCloseRef = useRef<() => void>(() => undefined);
+  useEffect(() => {
+    cancelDragOnPanelCloseRef.current = () => {
+      const active = activeDragRef.current;
+      if (!active || active.endedAtMs !== undefined) {
+        return;
+      }
+      const controller = controllerRef.current;
+      if (!controller || controller.panels().some((p) => p.id === active.panelId)) {
+        return;
+      }
+      activeDragRef.current = undefined;
+      if (pendingDropRef.current !== undefined) {
+        clearTimeout(pendingDropRef.current.fallback);
+        pendingDropRef.current = undefined;
+      }
+      connection.broadcastToWindows({
+        swpDrag: 'end',
+        scope: registryScope,
+        dragId: active.dragId,
+      });
+    };
+  }, [connection, registryScope]);
+
+  // SOURCE side of a cross-window drag (#102): broadcast intent on a native-DragEvent tab drag,
+  // broadcast end on the native dragend, and honour a recorded drop after dragend (or a short
+  // fallback tick if dragend never fires — never mid-native-drag).
+  const beginPanelDrag = useCallback(
+    (panelId: string, nativeEvent: DragEvent | PointerEvent): void => {
+      if (typeof DragEvent === 'undefined' || !(nativeEvent instanceof DragEvent)) {
+        return; // pointer/touch drags stay plain same-window Dockview (design gate)
+      }
+      const dragId = mintSavedKey(); // correlates this drag's messages (same mint as saved keys)
+      activeDragRef.current = { dragId, panelId, lastBeatMs: Date.now() };
+      connection.broadcastToWindows({
+        swpDrag: 'start',
+        scope: registryScope,
+        dragId,
+        panelId,
+      });
+    },
+    [connection, registryScope]
+  );
+  useEffect(() => {
+    beginPanelDragRef.current = beginPanelDrag;
+  }, [beginPanelDrag]);
+  useEffect(() => {
+    if (typeof globalThis.addEventListener !== 'function') {
+      return undefined;
+    }
+    const onDragEnd = (): void => {
+      const active = activeDragRef.current;
+      if (!active || active.endedAtMs !== undefined) {
+        return;
+      }
+      active.endedAtMs = Date.now();
+      connection.broadcastToWindows({
+        swpDrag: 'end',
+        scope: registryScope,
+        dragId: active.dragId,
+      });
+      // A drop recorded mid-drag executes NOW that Dockview's native cleanup is done.
+      const pending = pendingDropRef.current;
+      if (pending && pending.dragId === active.dragId) {
+        clearTimeout(pending.fallback);
+        pendingDropRef.current = undefined;
+        executeDropRef.current(pending.panelId, pending.targetWindowId);
+      }
+    };
+    // Heartbeat (throttled off the continuous native `drag` events): renew the overlay lease.
+    // Pure renewal — the mid-drag-close cancel is event-driven off the layout change stream
+    // (cancelDragOnPanelClose), not polled here. Consumed drags are the move's business — skip.
+    const onDragBeat = (): void => {
+      const active = activeDragRef.current;
+      if (!active || active.endedAtMs !== undefined || active.consumed === true) {
+        return;
+      }
+      const now = Date.now();
+      if (now - active.lastBeatMs < DRAG_HEARTBEAT_MS) {
+        return;
+      }
+      active.lastBeatMs = now;
+      connection.broadcastToWindows({
+        swpDrag: 'start',
+        scope: registryScope,
+        dragId: active.dragId,
+        panelId: active.panelId,
+        beat: true,
+      });
+    };
+    globalThis.addEventListener('dragend', onDragEnd);
+    globalThis.addEventListener('drag', onDragBeat);
+    return () => {
+      globalThis.removeEventListener('dragend', onDragEnd);
+      globalThis.removeEventListener('drag', onDragBeat);
+    };
+  }, [connection, registryScope]);
+
   // The OQ5 restore prompt's actions. Reopen runs in the user's click (popup-safe); the entry
   // clears itself when the reopened window's fragment arrives live (or re-enables if it never
   // does — e.g. the popup was blocked after all). Dismiss tombstones the fragment: pruned on the
@@ -1699,9 +1874,102 @@ export function AppShell({
           scheduleMergeSaveRef.current();
           return;
         }
+        // If the closing window is the current drag source, clear its overlay too (#102). The
+        // closing window broadcasts its OWN close (the pre-detach hook), so the host-stamped
+        // sender IS the closing window — identity never derives from payload content (trust
+        // model; Codex MR !287 round 1).
+        if (dragOverlayRef.current?.sourceWindowId === fromWindowId) {
+          clearDragOverlay();
+        }
         mirrorRef.current.remove(registry.savedKey);
         notifyTargetListeners(); // the move-target menus refresh (slice 3)
         scheduleMergeSaveRef.current();
+        return;
+      }
+      const drag = parseDragPayload(payload, registryScope);
+      if (drag !== null) {
+        if (drag.swpDrag === 'start') {
+          // TARGET: the single-overlay-slot arbitration (overlayDecision): a fresh start
+          // replaces (latest wins), a start for the drag already shown renews its lease, and a
+          // heartbeat installs only into an empty slot — a delayed beat from an older drag can
+          // never retarget the overlay. The timer is a LEASE the heartbeats renew — expiry
+          // means the source is gone or stuck (dragend is never the only cleanup).
+          const decision = overlayDecision(dragOverlayRef.current, {
+            sourceWindowId: fromWindowId,
+            dragId: drag.dragId,
+            beat: drag.beat,
+          });
+          if (decision === 'ignore') {
+            return;
+          }
+          if (decision === 'install') {
+            dragOverlayRef.current = {
+              sourceWindowId: fromWindowId,
+              dragId: drag.dragId,
+              panelId: drag.panelId,
+              // Titled from OUR catalog (same metadata everywhere).
+              title: modelRef.current.panels.get(drag.panelId)?.title ?? drag.panelId,
+            };
+            setDragOverlay(dragOverlayRef.current);
+          }
+          if (overlayTtlRef.current !== undefined) {
+            clearTimeout(overlayTtlRef.current);
+          }
+          overlayTtlRef.current = setTimeout(clearDragOverlay, DRAG_OVERLAY_TTL_MS);
+          return;
+        }
+        if (drag.swpDrag === 'end') {
+          // Clear ONLY the matching overlay — an old source's end must not hide a newer one.
+          const current = dragOverlayRef.current;
+          if (
+            current !== null &&
+            current.sourceWindowId === fromWindowId &&
+            current.dragId === drag.dragId
+          ) {
+            clearDragOverlay();
+          }
+          return;
+        }
+        // 'drop' — SOURCE side. Explicit, bounded validation (design gate): we must have
+        // broadcast this exact drag (active, or ended within the grace), it must not already
+        // be consumed (first accepted drop wins — single-consumer), we must still host the
+        // panel, and the sender must not be us.
+        const active = activeDragRef.current;
+        const controller = controllerRef.current;
+        if (
+          !active ||
+          !controller ||
+          active.consumed === true ||
+          active.dragId !== drag.dragId ||
+          active.panelId !== drag.panelId ||
+          fromWindowId === connection.windowId() ||
+          (active.endedAtMs !== undefined && Date.now() - active.endedAtMs > DROP_GRACE_MS) ||
+          !controller.panels().some((p) => p.id === drag.panelId)
+        ) {
+          return;
+        }
+        active.consumed = true;
+        if (active.endedAtMs === undefined) {
+          // The drop beat our native dragend: record it — executed after dragend, or after the
+          // fallback tick if dragend never fires (never close a tab mid-native-drag).
+          if (pendingDropRef.current !== undefined) {
+            clearTimeout(pendingDropRef.current.fallback);
+          }
+          pendingDropRef.current = {
+            dragId: drag.dragId,
+            panelId: drag.panelId,
+            targetWindowId: fromWindowId,
+            fallback: setTimeout(() => {
+              const pending = pendingDropRef.current;
+              if (pending && pending.dragId === drag.dragId) {
+                pendingDropRef.current = undefined;
+                executeDropRef.current(pending.panelId, pending.targetWindowId);
+              }
+            }, DROP_FALLBACK_MS),
+          };
+          return;
+        }
+        executeDropRef.current(drag.panelId, fromWindowId);
         return;
       }
       const message = parseMovePayload(payload);
@@ -1782,7 +2050,15 @@ export function AppShell({
       }
       connection.sendToWindow(fromWindowId, { swpMove: 'panelAdopted', adoptId: message.adoptId });
     });
-  }, [connection, adoption, openFromCapture, scheduleSave, registryScope, notifyTargetListeners]);
+  }, [
+    connection,
+    adoption,
+    openFromCapture,
+    scheduleSave,
+    registryScope,
+    notifyTargetListeners,
+    clearDragOverlay,
+  ]);
 
   // Restore ONE saved window's fragment into this window's dock (used by the main boot and the
   // #swpRestoreKey secondary boot): seed the view-state + framework maps BEFORE the tree rebuild
@@ -1823,6 +2099,12 @@ export function AppShell({
   const handleLayoutReady = useCallback(
     (controller: LayoutController): void => {
       controllerRef.current = controller;
+      // Cross-window drag intent (#102): surface Dockview's tab-drag start (ref-indirected so
+      // this callback's identity doesn't churn on the drag handler's deps). Disposed on
+      // unmount like the onChange subscription below.
+      offWillDragRef.current = controller.onWillDragPanel((panelId, nativeEvent) => {
+        beginPanelDragRef.current(panelId, nativeEvent);
+      });
       // Coalesce the link reconcile onto a microtask so a within-window MOVE that fires a synchronous
       // remove→add doesn't transiently forget the moved panel's channel (issue #58 item 1); it reads the
       // live set only after the burst settles. A genuine close still forgets, one tick later.
@@ -1835,6 +2117,7 @@ export function AppShell({
       offChangeRef.current = controller.onChange(() => {
         scheduleReconcile();
         scheduleSave();
+        cancelDragOnPanelCloseRef.current(); // a panel close mid-drag cancels the drag (#102)
       });
 
       const queued = pendingViewsRef.current;
@@ -2117,6 +2400,7 @@ export function AppShell({
         clearTimeout(saveTimerRef.current);
       }
       offChangeRef.current?.();
+      offWillDragRef.current?.();
       // Cross-window move hygiene (Codex !283): kill every pending-move timer (a late timeout
       // must not reopen against a disposed controller) and drop the held captures; stop an
       // adopted window's announce loop so no stale adoptReady outlives the shell.
@@ -2133,6 +2417,15 @@ export function AppShell({
       if (announceGiveUpRef.current !== undefined) {
         clearTimeout(announceGiveUpRef.current);
         announceGiveUpRef.current = undefined;
+      }
+      // Drag hygiene (#102): kill the overlay TTL and a recorded drop's fallback tick.
+      if (overlayTtlRef.current !== undefined) {
+        clearTimeout(overlayTtlRef.current);
+        overlayTtlRef.current = undefined;
+      }
+      if (pendingDropRef.current !== undefined) {
+        clearTimeout(pendingDropRef.current.fallback);
+        pendingDropRef.current = undefined;
       }
       // Registry/saver hygiene (Codex !284 round 2): a pending fragment publish must not fire
       // after the identity claim is released, and a save settling post-unmount must not enqueue
@@ -2601,6 +2894,58 @@ export function AppShell({
             />
           </Modal>
         </div>
+        {dragOverlay !== null && (
+          <div
+            data-testid="drag-overlay"
+            role="region"
+            aria-label={`Drop to move ${dragOverlay.title} here`}
+            style={{
+              position: 'fixed',
+              inset: 0,
+              zIndex: 1000,
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'center',
+              background: 'var(--sc-color-overlay)',
+            }}
+            onDragOver={(e) => {
+              e.preventDefault(); // required: makes this a legal HTML5 drop target
+              e.dataTransfer.dropEffect = 'move';
+            }}
+            onDrop={(e) => {
+              e.preventDefault();
+              // The REF is authoritative at event time (Codex MR !287 round 1): a replacement,
+              // lease expiry, or windowClosed clear may not have re-rendered yet while the DOM
+              // overlay still catches the drop — never send for a superseded/expired drag.
+              const overlay = dragOverlayRef.current;
+              clearDragOverlay();
+              if (overlay === null) {
+                return;
+              }
+              // Ask the SOURCE to execute its move transaction toward us (host-stamped sender).
+              connection.sendToWindow(overlay.sourceWindowId, {
+                swpDrag: 'drop',
+                scope: registryScope,
+                dragId: overlay.dragId,
+                panelId: overlay.panelId,
+              });
+            }}
+          >
+            <div
+              style={{
+                padding: '16px 24px',
+                borderRadius: '8px',
+                border: '2px dashed var(--sc-color-primary)',
+                background: 'var(--sc-color-bg-elevated)',
+                color: 'var(--sc-color-text)',
+                fontSize: '14px',
+                pointerEvents: 'none',
+              }}
+            >
+              Drop to move “{dragOverlay.title}” here
+            </div>
+          </div>
+        )}
         {restorables.length > 0 && (
           <div
             className="sc-restore-prompt"

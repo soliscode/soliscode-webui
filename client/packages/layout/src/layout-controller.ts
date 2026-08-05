@@ -77,6 +77,14 @@ export interface LayoutController {
   restore(layout: WorkspaceLayout, resolveMount: MountForContent): void;
   /** Subscribe to panel open/close/active changes. Returns an unsubscribe function. */
   onChange(listener: () => void): () => void;
+  /**
+   * A panel tab drag is starting (Dockview's `onWillDragPanel`). The host uses it to broadcast
+   * cross-window drag intent (layout-manager.md §Cross-window tab DRAG, #102); `nativeEvent` is
+   * the underlying event — only a native `DragEvent` can cross windows. Returns an unsubscribe.
+   */
+  onWillDragPanel(
+    listener: (panelId: string, nativeEvent: DragEvent | PointerEvent) => void
+  ): () => void;
 }
 
 /** A {@link LayoutController} plus the teardown {@link LayoutHost} runs on unmount. Package-internal. */
@@ -248,6 +256,14 @@ export function createLayoutController(
       }
     },
     onChange: (listener) => registry.onChange(listener),
+    onWillDragPanel: (listener) => {
+      const disposable = api.onWillDragPanel((event) => {
+        listener(event.panel.id, event.nativeEvent);
+      });
+      return () => {
+        disposable.dispose();
+      };
+    },
     dispose: () => {
       for (const subscription of subscriptions) {
         subscription.dispose();

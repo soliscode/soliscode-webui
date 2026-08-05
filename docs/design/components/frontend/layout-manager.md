@@ -217,6 +217,84 @@ the shell shows a NON-MODAL prompt listing each non-live one (panel count as the
   save (unless the window comes alive again first). Until reopened or dismissed a fragment
   persists untouched, so declining costs nothing.
 
+**Cross-window tab DRAG (#102).** The drag UX over the same move transaction — the "drop-target
+overlay + drag intent" sketch above, elaborated.
+
+*Trust model first*: every participant is a same-origin window running THIS application, joined
+to the same shared worker — the drag layer is UX coordination inside one trust domain, not an
+authorization protocol. A `drop` request grants nothing its sender could not already do (any
+window can already invoke the move seam directly — the picker path is exactly that); the
+`dragId` CORRELATES one drag's messages, it does not authorize. What the payloads do pin:
+window identity comes ONLY from the host-stamped `fromWindowId` at delivery (never payload
+content), and every payload carries the workspace registry `scope`, checked on parse — traffic
+from another workspace on the same origin is ignored, same fence as fragments and moves.
+
+- **Start**: the layout controller surfaces Dockview's `onWillDragPanel`; cross-window drag
+  activates ONLY for `nativeEvent instanceof DragEvent` (HTML5 drags cross same-origin top-level
+  windows; pointer/touch drags stay plain same-window Dockview). The shell mints a `dragId` and
+  broadcasts `{swpDrag: 'start', scope, dragId, panelId}`. While the native drag lives, the
+  source RE-broadcasts that start on a heartbeat (throttled off the continuous native `drag`
+  events), MARKED `beat: true` — a renewal is payload-distinguishable from a fresh start: the
+  overlay TTL below is a liveness lease the heartbeat renews, so a lease expiry means the
+  source is genuinely gone or stuck, never that a healthy drag ran long. Independently, a
+  panel closed mid-drag by anything else cancels the drag EVENT-DRIVEN off the layout change
+  stream (clear any recorded drop first, broadcast `end`, forget the local state) — not polled,
+  so there is no gap in which a close + same-id reopen is movable by the stale drag.
+- **Overlays**: while a foreign drag is active every OTHER window shows a full-viewport drop
+  overlay — the panel title resolved from its own catalog. Each window holds AT MOST ONE
+  overlay, representing exactly one drag `{sourceWindowId, dragId}`, arbitrated by the `beat`
+  mark (`overlayDecision`, unit-pinned): a start for the drag ALREADY shown renews its lease; a
+  FRESH start replaces whatever is shown (latest wins — the user demonstrably began a new
+  drag); a heartbeat installs only into an EMPTY slot (a window opened mid-drag still gets its
+  overlay, and reinstating after a superseding drag ended is safe — same-sender FIFO ordering
+  means a beat can never trail its own `end`) and NEVER replaces a different drag's overlay (a
+  delayed beat from an older drag cannot retarget the slot). The overlay clears on a matching
+  `end`, on lease expiry, or on the source's `windowClosed` — `dragend` is the happy-path
+  cleanup, never the only one. `dragover` prevents default; `drop` hides the overlay and sends
+  `{swpDrag: 'drop', scope, dragId, panelId}` point-to-point to the source. A window that is
+  itself mid-move still overlays: the adoption it may receive inherits the mid-move defer and
+  the source's timeout-reopen unchanged (slice 3 rules).
+- **The SOURCE executes the drop** as the existing `movePanelToWindow` transaction (capture →
+  close → direct `panelOpen` → ack/timeout-reopen), so every established guarantee applies
+  unchanged: transactional persistence, pre-ack fragment publish, the mid-move defer, the
+  in-neither-window impossibility. The capture is taken AT EXECUTION from the live panel — a
+  window hosts at most one instance per `panelId`, but ids are catalog ids, NOT unique
+  workspace-wide (v2 above) — so a drop can never ship stale state. A drop on a window ALREADY hosting the
+  dragged `panelId` inherits the direct-move rule verbatim: the target keeps its own copy's
+  state (never clobbered by the capture) and acks, the source closes its copy — the two copies
+  coalesce into the target's, exactly what the move picker does for the same choice. Validation
+  is explicit and bounded: a window that never broadcast a `start` ignores drops; a drop must
+  match the ACTIVE `(dragId, panelId)` (or one ended within the grace — a real drop's message
+  legitimately races the `end` broadcast on an independent channel), the panel must still be
+  hosted, and the sender must not be self. The first accepted drop CONSUMES the drag — later
+  drops for the same `dragId` (a second overlay racing the end, a double-fired event) are
+  ignored, single-consumer by construction. A drop arriving BEFORE the native `dragend` is
+  recorded and executed after `dragend`, REVALIDATING hosting at execution (the acceptance-time
+  check does not survive the deferral gap) — never close a Dockview tab while Dockview still
+  owns the native drag cleanup — with one bounded, ACCEPTED-RISK exception: if `dragend` never
+  arrives (anomalous engine loss), the fallback tick executes the recorded drop anyway; in
+  that state Dockview's own dragend cleanup is equally absent, and the residual (a stale
+  drag-transfer entry) clears on the next dragstart.
+- **Timing constants** (pinned by a unit test, values in `window-drag.ts`): drop fallback
+  250 ms < drop grace 1.5 s < heartbeat 5 s < overlay lease 15 s. The ordering is the
+  contract: a recorded drop's fallback fires well inside the grace; the grace is generous for
+  a worker-hop race yet expires before the first heartbeat could mask a stale drag; the lease
+  survives two missed heartbeats so one dropped renewal never hides a live drag.
+- **End**: the source's native `dragend` (fires after a drop OR a cancel per the HTML spec)
+  broadcasts `{swpDrag: 'end', scope, dragId}` → the matching overlay hides. A drop on the
+  source's own dock is a plain Dockview reposition — untouched (the within-window membership
+  guard covers it).
+- **Failure mode = no-op, by construction.** A `drop` message only ever originates from a real
+  native drop on a live overlay; everything that can go wrong after that — the message outlives
+  the grace, the source crashed (the worker silently drops routing to a dead window), the panel
+  closed mid-flight, the drag was already consumed — makes the drop a NO-OP: the panel simply
+  stays where it was, every window consistent. A crashed source's panels are owned by the
+  fragment-retention + restore machinery above, not by the drag layer. Nothing in the drag
+  layer can lose a panel; only the move transaction moves one, and its guarantees are pinned.
+  Two residual risks are ACCEPTED, not open: a genuine drop whose message outlives the grace
+  silently no-ops (the user re-drags), and the lost-`dragend` fallback above trades the
+  Dockview-cleanup wait for liveness in an already-anomalous engine state.
+
 **Move to an existing window (slice 3).** The move control lists live registry entries (a
 fragment's existence implies the target's listener + layout controller are ready) alongside
 "New window". An existing target receives `panelOpen{adoptId, capture}` DIRECTLY over

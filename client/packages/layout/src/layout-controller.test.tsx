@@ -137,6 +137,30 @@ describe('LayoutController', () => {
     expect(controller.isEmpty()).toBe(true);
   });
 
+  it('surfaces a tab dragstart through onWillDragPanel (panel id + native event), until unsubscribed', async () => {
+    const controller = await mountHost();
+    const a = panelSpec('a');
+    controller.openPanel(a.spec);
+    await waitFor(() => {
+      expect(a.mount).toHaveBeenCalledTimes(1);
+    });
+
+    const listener = vi.fn();
+    const off = controller.onWillDragPanel(listener);
+    const tab = document.querySelector('.dv-tab');
+    expect(tab).not.toBeNull();
+    // A plain Event suffices in jsdom: Dockview's HTML5 drag source null-guards dataTransfer, and
+    // the seam forwards whatever native event fired (the DragEvent gate is the host's, not ours).
+    const dragstart = new Event('dragstart', { bubbles: true, cancelable: true });
+    (tab as HTMLElement).dispatchEvent(dragstart);
+    expect(listener).toHaveBeenCalledTimes(1);
+    expect(listener).toHaveBeenCalledWith('a', dragstart);
+
+    off();
+    (tab as HTMLElement).dispatchEvent(new Event('dragstart', { bubbles: true, cancelable: true }));
+    expect(listener).toHaveBeenCalledTimes(1);
+  });
+
   it('notifies onChange subscribers on open and close', async () => {
     const controller = await mountHost();
     const listener = vi.fn();
