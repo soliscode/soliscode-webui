@@ -171,30 +171,30 @@ test('closing the dragged panel mid-drag cancels the drag — overlays clear wit
   await expect(target.locator('[data-sc-panel="panel.watchlist"]')).toHaveCount(0);
 });
 
-test('a drop already recorded when the panel closes must not execute — the panel stays closed', async ({
+test('a drop whose dragend is LOST still completes via the fallback — the move is never dropped', async ({
   page,
 }) => {
+  // The accepted-risk liveness path (§Cross-window tab DRAG): a drop recorded before dragend
+  // executes on the fallback tick when dragend never arrives at all. Deterministic end-to-end:
+  // the drop WILL reach the source and record (nothing races it), the fallback WILL fire.
+  // (The companion interleaving — the panel closing while a drop is pending — lives inside
+  // the 250ms fallback window by design and is pinned at unit level in
+  // app-shell.test.tsx §cross-window drag source, where delivery is synchronous.)
   await bootShell(page, ['panel.prices', 'panel.watchlist']);
   const target = await moveToNewWindow(page, 'panel.prices', 'Prices');
 
-  const dataTransfer = await startTabDrag(page, 'Watchlist');
+  await startTabDrag(page, 'Watchlist');
   const overlay = target.getByTestId('drag-overlay');
   await expect(overlay).toBeVisible({ timeout: 15_000 });
 
-  // The drop lands FIRST (no dragend yet → the source records it as a pending, deferred drop)…
+  // Drop on the target — and never deliver a dragend to the source.
   const targetTransfer = await target.evaluateHandle(() => new DataTransfer());
   await overlay.dispatchEvent('drop', { dataTransfer: targetTransfer });
   await expect(overlay).toBeHidden();
-  // …then the panel closes before dragend. The close-cancel must clear the recorded drop and
-  // the deferred executor must revalidate — the drop may never move a just-closed panel.
-  await page.locator('.dv-tab', { hasText: 'Watchlist' }).locator('.dv-default-tab-action').click();
-  await expect(page.locator('[data-sc-panel="panel.watchlist"]')).toHaveCount(0);
-  // dragend still arrives (bubbling to the window-level listener) — it must find nothing to do.
-  await page.locator('body').dispatchEvent('dragend', { dataTransfer });
 
-  // The user closed the panel: closed it stays. Never adopted by the target, not resurrected
-  // at the source — give the would-be adoption a moment to (not) happen, then pin both sides.
-  await page.waitForTimeout(1_000);
-  await expect(target.locator('[data-sc-panel="panel.watchlist"]')).toHaveCount(0);
+  // The fallback executes the recorded move: adopted by the target, gone from the source.
+  await expect(target.locator('.sc-panel-tab', { hasText: 'Watchlist' })).toBeVisible({
+    timeout: 15_000,
+  });
   await expect(page.locator('[data-sc-panel="panel.watchlist"]')).toHaveCount(0);
 });
