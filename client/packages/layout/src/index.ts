@@ -17,4 +17,5 @@ export {
   DEFAULT_CHANNELS,
   type ChannelOption,
   type LinkMembership,
+  type MoveTargets,
 } from './panel-tab.js';

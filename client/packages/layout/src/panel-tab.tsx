@@ -55,11 +55,22 @@ export interface LinkMembership {
 export const LinkControlContext = createContext<LinkMembership | undefined>(undefined);
 
 /**
- * The host's cross-window move action (layout-manager.md §Cross-window move v1), provided to the
- * tabs via context like {@link LinkControlContext} so this package stays free of the connection.
- * undefined ⇒ no move control rendered. The host implements capture → `window.open` → adoption.
+ * The host's cross-window move surface (layout-manager.md §Cross-window move v1 + §Multi-window
+ * v2 slice 3), provided to the tabs via context like {@link LinkControlContext} so this package
+ * stays free of the connection/registry. undefined ⇒ no move control rendered.
  */
-export const MoveControlContext = createContext<((panelId: string) => void) | undefined>(undefined);
+export interface MoveTargets {
+  /** Live windows able to adopt a panel right now (registry-fed); may be empty. */
+  targets(): { windowId: string; label: string }[];
+  /** Observe target-set changes (windows opening/closing). Returns an unsubscribe. */
+  subscribe(cb: () => void): () => void;
+  /** Move to a NEW window. MUST run in the user's gesture (popup-safe `window.open`). */
+  moveToNewWindow(panelId: string): void;
+  /** Move to a live existing window (direct adoption over the host's point-to-point seam). */
+  moveToWindow(panelId: string, targetWindowId: string): void;
+}
+
+export const MoveControlContext = createContext<MoveTargets | undefined>(undefined);
 
 /** The colored-channel picker shown in a panel tab. */
 function LinkControl({
@@ -128,8 +139,20 @@ function LinkControl({
  */
 export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
   const membership = useContext(LinkControlContext);
-  const movePanel = useContext(MoveControlContext);
+  const moveTargets = useContext(MoveControlContext);
   const panelId = props.api.id;
+  // The live move-target list, kept current via the host's subscription (windows open/close).
+  const [moveTargetOptions, setMoveTargetOptions] = useState<{ windowId: string; label: string }[]>(
+    () => moveTargets?.targets() ?? []
+  );
+  useEffect(() => {
+    if (!moveTargets) {
+      return undefined;
+    }
+    return moveTargets.subscribe(() => {
+      setMoveTargetOptions(moveTargets.targets());
+    });
+  }, [moveTargets]);
   const [channel, setChannel] = useState<string>(() => membership?.get(panelId) ?? CHANNEL_NONE);
   useEffect(() => {
     if (!membership) {
@@ -155,13 +178,13 @@ export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
           }}
         />
       ) : null}
-      {movePanel ? (
-        <button
-          type="button"
+      {moveTargets ? (
+        <select
           className="sc-move-window"
-          aria-label="Move panel to new window"
-          title="Move to new window"
+          aria-label="Move panel to window"
+          title="Move to window"
           data-testid={`move-window-${panelId}`}
+          value=""
           // Interactive chrome inside a draggable tab: don't start a tab drag (same as LinkControl).
           onPointerDown={(e) => {
             e.stopPropagation();
@@ -169,9 +192,14 @@ export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
           onMouseDown={(e) => {
             e.stopPropagation();
           }}
-          onClick={(e) => {
-            e.stopPropagation();
-            movePanel(panelId); // MUST run in this user gesture: window.open is popup-safe here
+          onChange={(e) => {
+            // Runs in the user's gesture: the new-window path's window.open stays popup-safe.
+            const value = e.target.value;
+            if (value === 'new') {
+              moveTargets.moveToNewWindow(panelId);
+            } else if (value !== '') {
+              moveTargets.moveToWindow(panelId, value);
+            }
           }}
           style={{
             font: 'inherit',
@@ -180,11 +208,17 @@ export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
             border: 'none',
             color: 'var(--sc-color-text-secondary, #555)',
             cursor: 'pointer',
-            padding: '0 2px',
+            width: '2.4em',
           }}
         >
-          ↗
-        </button>
+          <option value="">↗</option>
+          <option value="new">New window</option>
+          {moveTargetOptions.map((target) => (
+            <option key={target.windowId} value={target.windowId}>
+              {target.label}
+            </option>
+          ))}
+        </select>
       ) : null}
       <DockviewDefaultTab {...props} />
     </div>

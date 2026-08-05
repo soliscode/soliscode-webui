@@ -110,33 +110,50 @@ function asFragment(value: unknown): WindowFragment | null {
   return fragment;
 }
 
+/** A mirrored live window: its latest fragment + the HOST-STAMPED runtime id for addressing. */
+export interface MirrorEntry {
+  fragment: WindowFragment;
+  /**
+   * The sender's runtime window id as stamped by the connection host on delivery (windowMessage
+   * `fromWindowId`) — used to ADDRESS the window (`windowSend`, e.g. a direct panel move), never
+   * for ordering (that is the epoch/seq fence). Host-stamped ⇒ unspoofable by the payload.
+   */
+  runtimeWindowId: string;
+}
+
 /**
  * The mirror of OTHER windows' latest fragments, `(windowEpoch, seq)`-fenced. Pure state — the
  * shell feeds it parsed payloads and reads it at merge time.
  */
 export class WindowMirror {
-  private readonly fragments = new Map<string, WindowFragment>();
+  private readonly entries = new Map<string, MirrorEntry>();
 
   /** Apply a fragment; stale (older epoch, or older seq within an epoch) ones are dropped. */
-  apply(fragment: WindowFragment): void {
-    const current = this.fragments.get(fragment.savedKey);
+  apply(fragment: WindowFragment, runtimeWindowId: string): void {
+    const current = this.entries.get(fragment.savedKey);
     if (
       current !== undefined &&
-      (fragment.windowEpoch < current.windowEpoch ||
-        (fragment.windowEpoch === current.windowEpoch && fragment.seq <= current.seq))
+      (fragment.windowEpoch < current.fragment.windowEpoch ||
+        (fragment.windowEpoch === current.fragment.windowEpoch &&
+          fragment.seq <= current.fragment.seq))
     ) {
       return;
     }
-    this.fragments.set(fragment.savedKey, fragment);
+    this.entries.set(fragment.savedKey, { fragment, runtimeWindowId });
   }
 
   /** Drop a window from the LIVE mirror (its saved fragment persists in the document). */
   remove(savedKey: string): void {
-    this.fragments.delete(savedKey);
+    this.entries.delete(savedKey);
   }
 
   /** The latest live fragment per saved key. */
   live(): WindowFragment[] {
-    return [...this.fragments.values()];
+    return [...this.entries.values()].map((entry) => entry.fragment);
+  }
+
+  /** The live windows with their addressable runtime ids (the move-target menu, slice 3). */
+  liveEntries(): MirrorEntry[] {
+    return [...this.entries.values()];
   }
 }

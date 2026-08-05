@@ -889,6 +889,15 @@ export function AppShell({
   const scheduleSaveRef = useRef<() => void>(() => undefined);
   const fragmentSeqRef = useRef(0);
   const mirrorRef = useRef(new WindowMirror());
+  /** Move-target menu subscribers (panel tabs), notified on live-registry changes (slice 3). */
+  const targetListenersRef = useRef<Set<() => void>>(new Set());
+  /** Direct-move adoptions already applied (idempotency: a re-sent panelOpen only re-acks). */
+  const processedAdoptsRef = useRef<Set<string>>(new Set());
+  const notifyTargetListeners = useCallback((): void => {
+    for (const cb of targetListenersRef.current) {
+      cb();
+    }
+  }, []);
   const saverRef = useRef(false);
   const lastParsedRef = useRef<ParsedWorkspace | null>(null);
   const publishTimerRef = useRef<ReturnType<typeof setTimeout> | undefined>(undefined);
@@ -1541,6 +1550,84 @@ export function AppShell({
     });
   }, [connection, registryScope]);
 
+  // Move a panel INTO a live existing window (slice 3): same capture/pending/timeout-reopen
+  // transaction as the new-window path, but the target is already running — panelOpen goes
+  // DIRECTLY over windowSend (liveness is registry-proven; no adoptReady handshake).
+  const movePanelToWindow = useCallback(
+    (panelId: string, targetWindowId: string): void => {
+      const controller = controllerRef.current;
+      if (!controller) {
+        return;
+      }
+      const adoptId =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID()
+          : `a-${String(Math.floor(Math.random() * 1_000_000_000))}`;
+      const capture: MoveCapture = {
+        panelId,
+        viewState: Object.fromEntries(
+          [...viewStateRef.current].filter(([key]) => (key.split('/')[0] ?? key) === panelId)
+        ),
+        linkChannel: panelFramework.get(panelId),
+      };
+      const pending: { capture: MoveCapture; timer?: ReturnType<typeof setTimeout> } = { capture };
+      pendingMovesRef.current.set(adoptId, pending);
+      controller.closePanel(panelId);
+      connection.sendToWindow(targetWindowId, {
+        swpMove: 'panelOpen',
+        adoptId,
+        capture,
+      });
+      pending.timer = setTimeout(() => {
+        // No panelAdopted in time (the target closed between the menu opening and the click):
+        // reopen from the held capture — the same fallback as the new-window path.
+        pendingMovesRef.current.delete(adoptId);
+        const current = controllerRef.current;
+        if (current) {
+          openFromCapture(current, capture);
+        }
+        scheduleSave();
+        notificationRef.current?.center.raise({
+          severity: 'warning',
+          title: 'Move failed',
+          body: 'The target window did not adopt the panel; it was reopened here.',
+        });
+      }, MOVE_TIMEOUT_MS);
+      connection.recordAction('panel.moveToWindow', {
+        panelId,
+        detail: { target: targetWindowId, existing: true },
+      });
+    },
+    [connection, panelFramework, openFromCapture, scheduleSave]
+  );
+
+  // The move-target surface the panel tabs render (layout MoveTargets): live registry windows
+  // labelled by panel count, kept current via the registry-change notifications.
+  const moveTargets = useMemo(
+    () => ({
+      targets: (): { windowId: string; label: string }[] =>
+        mirrorRef.current.liveEntries().map((entry) => ({
+          windowId: entry.runtimeWindowId,
+          label: `Window (${String(entry.fragment.panelIds.length)} ${
+            entry.fragment.panelIds.length === 1 ? 'panel' : 'panels'
+          })`,
+        })),
+      subscribe: (cb: () => void): (() => void) => {
+        targetListenersRef.current.add(cb);
+        return () => {
+          targetListenersRef.current.delete(cb);
+        };
+      },
+      moveToNewWindow: (panelId: string): void => {
+        movePanelToNewWindow(panelId);
+      },
+      moveToWindow: (panelId: string, targetWindowId: string): void => {
+        movePanelToWindow(panelId, targetWindowId);
+      },
+    }),
+    [movePanelToNewWindow, movePanelToWindow]
+  );
+
   // The OQ5 restore prompt's actions. Reopen runs in the user's click (popup-safe); the entry
   // clears itself when the reopened window's fragment arrives live (or re-enables if it never
   // does — e.g. the popup was blocked after all). Dismiss tombstones the fragment: pruned on the
@@ -1591,10 +1678,11 @@ export function AppShell({
       if (registry !== null) {
         if (registry.swpRegistry === 'fragment') {
           if (registry.fragment.savedKey !== savedKeyRef.current) {
-            mirrorRef.current.apply(registry.fragment);
+            mirrorRef.current.apply(registry.fragment, fromWindowId);
             // The window demonstrably exists: clear any dismiss tombstone and its prompt entry.
             dismissedKeysRef.current.delete(registry.fragment.savedKey);
             setRestorables((prev) => prev.filter((r) => r.key !== registry.fragment.savedKey));
+            notifyTargetListeners(); // the move-target menus refresh (slice 3)
             scheduleMergeSaveRef.current(); // no-op unless this window is the saver
           }
           return;
@@ -1612,6 +1700,7 @@ export function AppShell({
           return;
         }
         mirrorRef.current.remove(registry.savedKey);
+        notifyTargetListeners(); // the move-target menus refresh (slice 3)
         scheduleMergeSaveRef.current();
         return;
       }
@@ -1644,29 +1733,56 @@ export function AppShell({
         }
         return;
       }
-      // panelOpen — only meaningful in an adopted window, for OUR adoption nonce.
-      if (adoption === null || message.adoptId !== adoption.adoptId) {
+      // panelOpen — either OUR boot-adoption nonce (a window opened FOR this move, v1), or a
+      // DIRECT move into this already-live window (slice 3; sent over windowSend by a peer).
+      if (adoption !== null && message.adoptId === adoption.adoptId) {
+        if (!adoptedRef.current) {
+          const controller = controllerRef.current;
+          if (!controller) {
+            return; // layout not ready yet — the source re-sends on our next adoptReady
+          }
+          adoptedRef.current = true;
+          if (announceTimerRef.current !== undefined) {
+            clearInterval(announceTimerRef.current);
+            announceTimerRef.current = undefined;
+          }
+          openFromCapture(controller, message.capture);
+          // Publish THIS window's fragment BEFORE the ack (same ordered channel): the source's
+          // mirror then holds the panel's new home before its commit-save can run — a merge can
+          // never observe the panel in neither window (Codex !284).
+          publishFragmentRef.current();
+        }
+        connection.sendToWindow(fromWindowId, {
+          swpMove: 'panelAdopted',
+          adoptId: message.adoptId,
+        });
         return;
       }
-      if (!adoptedRef.current) {
-        const controller = controllerRef.current;
-        if (!controller) {
-          return; // layout not ready yet — the source re-sends on our next adoptReady
+      // Direct move: idempotent per adoptId (a re-send only re-acks); if this window already
+      // hosts the panel id, keep ITS state (focus semantics) — never clobber with the capture.
+      const controller = controllerRef.current;
+      if (!controller) {
+        return; // not ready — the source's timeout reopens the panel there (registry raced)
+      }
+      if (pendingMovesRef.current.size > 0) {
+        // This window is MID-MOVE itself: its fragment publish is suppressed (the pending
+        // removal must not leak), so the pre-ack publish guarantee cannot hold for an incoming
+        // adoption — do NOT adopt or ack. The source's timeout reopens the panel there, the
+        // same fail-safe as a dead target (Codex !286). Cross-moves are a rare race; failing
+        // toward the source never loses the panel.
+        return;
+      }
+      if (!processedAdoptsRef.current.has(message.adoptId)) {
+        processedAdoptsRef.current.add(message.adoptId);
+        const alreadyOpen = controller.panels().some((p) => p.id === message.capture.panelId);
+        if (!alreadyOpen) {
+          openFromCapture(controller, message.capture);
         }
-        adoptedRef.current = true;
-        if (announceTimerRef.current !== undefined) {
-          clearInterval(announceTimerRef.current);
-          announceTimerRef.current = undefined;
-        }
-        openFromCapture(controller, message.capture);
-        // Publish THIS window's fragment BEFORE the ack (same ordered channel): the source's
-        // mirror then holds the panel's new home before its commit-save can run — a merge can
-        // never observe the panel in neither window (Codex !284).
-        publishFragmentRef.current();
+        publishFragmentRef.current(); // pre-ack, as above: the panel's new home reaches the mirror first
       }
       connection.sendToWindow(fromWindowId, { swpMove: 'panelAdopted', adoptId: message.adoptId });
     });
-  }, [connection, adoption, openFromCapture, scheduleSave, registryScope]);
+  }, [connection, adoption, openFromCapture, scheduleSave, registryScope, notifyTargetListeners]);
 
   // Restore ONE saved window's fragment into this window's dock (used by the main boot and the
   // #swpRestoreKey secondary boot): seed the view-state + framework maps BEFORE the tree rebuild
@@ -2562,7 +2678,7 @@ export function AppShell({
               className={dockviewClass}
               onReady={handleLayoutReady}
               linkMembership={linkMembership}
-              movePanel={movePanelToNewWindow}
+              moveTargets={moveTargets}
             />
           </main>
         </div>
