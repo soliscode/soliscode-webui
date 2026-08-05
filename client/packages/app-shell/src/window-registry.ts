@@ -29,10 +29,16 @@ export interface WindowFragment {
 /** The registry traffic riding `windowBroadcast` (opaque to the connection host). */
 export type RegistryPayload =
   | { swpRegistry: 'fragment'; scope: string; fragment: WindowFragment }
-  /** A newly-acceded saver warming its mirror: every window replies with its fragment. */
+  /** A saver accession OR a fresh main boot warming its mirror: every window replies. */
   | { swpRegistry: 'announce'; scope: string }
   /** Graceful close (pagehide): drop the sender from the LIVE mirror (its fragment persists). */
-  | { swpRegistry: 'windowClosed'; scope: string; savedKey: string };
+  | { swpRegistry: 'windowClosed'; scope: string; savedKey: string }
+  /**
+   * A restore-prompt dismissal (OQ5): the tombstone is CLUSTER state — every window records it
+   * (so a future saver prunes after succession) and the CURRENT saver prunes now. A later live
+   * publish for the key clears it everywhere (the window demonstrably exists).
+   */
+  | { swpRegistry: 'dismissWindow'; scope: string; savedKey: string };
 
 /** Parse a windowMessage payload as registry traffic for THIS scope; null for anything else. */
 export function parseRegistryPayload(payload: unknown, scope: string): RegistryPayload | null {
@@ -48,6 +54,9 @@ export function parseRegistryPayload(payload: unknown, scope: string): RegistryP
   }
   if (record.swpRegistry === 'windowClosed' && typeof record.savedKey === 'string') {
     return { swpRegistry: 'windowClosed', scope, savedKey: record.savedKey };
+  }
+  if (record.swpRegistry === 'dismissWindow' && typeof record.savedKey === 'string') {
+    return { swpRegistry: 'dismissWindow', scope, savedKey: record.savedKey };
   }
   if (record.swpRegistry === 'fragment') {
     const fragment = asFragment(record.fragment);

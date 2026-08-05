@@ -1205,3 +1205,119 @@ describe('AppShell — intent resolver (#69)', () => {
     });
   });
 });
+
+// The OQ5 restore flow (layout-manager.md §Multi-window v2, #34 slice 2): the main window offers
+// saved secondary windows in a non-modal prompt; dismiss tombstones + prunes; a #swpRestoreKey
+// boot restores that window's OWN fragment from the shared document.
+describe('AppShell — multi-window restore (OQ5)', () => {
+  /** Capture a real serialized layout by opening a panel and reading the autosaved v2 doc. */
+  async function captureMainDocument(): Promise<{
+    windows: {
+      key: string;
+      layout: unknown;
+      viewState: Record<string, unknown>;
+      panelFramework: Record<string, unknown>;
+    }[];
+  }> {
+    const first = makeConnection();
+    const view = render(<AppShell model={interpret(METADATA)} connection={first.client} />);
+    await waitFor(() => {
+      expect(first.loadCount()).toBe(2);
+    });
+    await flushMicrotasks();
+    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await waitFor(
+      () => {
+        expect(first.saves.length).toBeGreaterThan(0);
+      },
+      { timeout: 3000 }
+    );
+    const doc = JSON.parse(first.saves.at(-1)?.document ?? '{}') as {
+      windows: {
+        key: string;
+        layout: unknown;
+        viewState: Record<string, unknown>;
+        panelFramework: Record<string, unknown>;
+      }[];
+    };
+    view.unmount();
+    return doc;
+  }
+
+  it('offers saved secondary windows in the prompt; dismiss tombstones and prunes on save', async () => {
+    const doc = await captureMainDocument();
+    const mainEntry = doc.windows[0];
+    expect(mainEntry).toBeDefined();
+    doc.windows.push({
+      key: 'w-abc',
+      layout: mainEntry?.layout,
+      viewState: {},
+      panelFramework: {},
+    });
+
+    const second = makeConnection(JSON.stringify(doc));
+    render(<AppShell model={interpret(METADATA)} connection={second.client} />);
+    await waitFor(
+      () => {
+        expect(screen.getByTestId('restore-prompt')).toBeTruthy();
+      },
+      { timeout: 3000 }
+    );
+    expect(screen.getByTestId('restore-window-w-abc').textContent).toContain('1 panel');
+    // The main also asked live windows to publish (a surviving secondary may hold the saver —
+    // its fragment reply clears its prompt entry; Codex !285).
+    const broadcasts = (second.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls;
+    expect(broadcasts).toContainEqual([expect.objectContaining({ swpRegistry: 'announce' })]);
+
+    const savesBefore = second.saves.length;
+    fireEvent.click(screen.getByTestId('dismiss-window-w-abc'));
+    expect(screen.queryByTestId('restore-prompt')).toBeNull(); // last entry dismissed
+    await waitFor(
+      () => {
+        expect(second.saves.length).toBeGreaterThan(savesBefore); // the prune save
+      },
+      { timeout: 3000 }
+    );
+    const pruned = JSON.parse(second.saves.at(-1)?.document ?? '{}') as {
+      windows: { key: string }[];
+    };
+    expect(pruned.windows.map((w) => w.key)).toEqual(['w-main']); // tombstone pruned w-abc
+  });
+
+  it('a #swpRestoreKey boot restores THAT window fragment (no prompt, no defaults)', async () => {
+    const doc = await captureMainDocument();
+    const mainEntry = doc.windows[0];
+    expect(mainEntry).toBeDefined();
+    // The secondary reuses the captured layout but carries its OWN view state (a distinct sort).
+    doc.windows.push({
+      key: 'w-abc',
+      layout: mainEntry?.layout,
+      viewState: { 'panel.prices/view0': { sort: [{ column: 'price', dir: 'desc' }] } },
+      panelFramework: {},
+    });
+
+    window.location.hash = '#swpRestoreKey=w-abc';
+    try {
+      const second = makeConnection(JSON.stringify(doc));
+      render(
+        <AppShell
+          model={interpret(METADATA)}
+          connection={second.client}
+          defaultPanels={['panel.prices']}
+        />
+      );
+      await waitFor(
+        () => {
+          expect(second.subscribeSpecs.length).toBeGreaterThan(0);
+        },
+        { timeout: 3000 }
+      );
+      // The restored fragment's sort — NOT the default (symbol asc) and NOT w-main's state.
+      expect(second.subscribeSpecs[0]?.sort).toEqual([{ column: 'price', dir: 'desc' }]);
+      // Secondaries never prompt (and defaults were skipped: exactly the fragment's panel).
+      expect(screen.queryByTestId('restore-prompt')).toBeNull();
+    } finally {
+      window.location.hash = '';
+    }
+  });
+});
