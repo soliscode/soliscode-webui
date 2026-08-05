@@ -1764,6 +1764,14 @@ export function AppShell({
       if (!controller) {
         return; // not ready — the source's timeout reopens the panel there (registry raced)
       }
+      if (pendingMovesRef.current.size > 0) {
+        // This window is MID-MOVE itself: its fragment publish is suppressed (the pending
+        // removal must not leak), so the pre-ack publish guarantee cannot hold for an incoming
+        // adoption — do NOT adopt or ack. The source's timeout reopens the panel there, the
+        // same fail-safe as a dead target (Codex !286). Cross-moves are a rare race; failing
+        // toward the source never loses the panel.
+        return;
+      }
       if (!processedAdoptsRef.current.has(message.adoptId)) {
         processedAdoptsRef.current.add(message.adoptId);
         const alreadyOpen = controller.panels().some((p) => p.id === message.capture.panelId);
