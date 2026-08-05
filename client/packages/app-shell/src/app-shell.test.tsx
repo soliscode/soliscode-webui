@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 
 import { AppShell } from './app-shell.js';
 import { interpret } from './interpreter.js';
+import { DROP_FALLBACK_MS } from './window-drag.js';
 
 // The dev-harness application definition (the shape the server serves via METADATA): a prices table,
 // a table view binding it with configured columns, and a menu opening that view.
@@ -201,6 +202,8 @@ function makeConnection(
   /** Deferred mode: resolve the nth pending getMetadata with a definition (out-of-order tests). */
   resolveMetadataAt: (index: number, json: string) => void;
   pendingMetadata: () => number;
+  /** Injects a cross-window message as the worker would deliver it (host-stamped sender; #104). */
+  emitWindowMessage: (fromWindowId: string, payload: unknown) => void;
 } {
   const subscribeSpecs: SubscribeSpec[] = [];
   const linkJoins: [string, string][] = [];
@@ -209,6 +212,7 @@ function makeConnection(
   const metadataUpdateCbs = new Set<(update: MetadataUpdateMessage) => void>();
   const notificationCbs = new Set<(notification: NotificationMessage) => void>();
   const resourceChangeCbs = new Map<string, Set<(id: string, document: string) => void>>();
+  const windowMessageCbs = new Set<(fromWindowId: string, payload: unknown) => void>();
   const metadataResolvers: ((definition: string) => void)[] = [];
   const saves: SavedWorkspace[] = [];
   const recordedActions: { action: string; panelId?: string; detail?: Record<string, unknown> }[] =
@@ -306,7 +310,10 @@ function makeConnection(
     sendToWindow: vi.fn(),
     broadcastToWindows: vi.fn(),
     onBeforeClose: () => () => {},
-    onWindowMessage: () => () => {},
+    onWindowMessage: (cb) => {
+      windowMessageCbs.add(cb);
+      return () => windowMessageCbs.delete(cb);
+    },
     subscribe: (spec: SubscribeSpec): SubscriptionChannel => {
       subscribeSpecs.push(spec);
       return {
@@ -382,6 +389,11 @@ function makeConnection(
     emitNotification: (notification) => {
       for (const cb of notificationCbs) {
         cb(notification);
+      }
+    },
+    emitWindowMessage: (fromWindowId, payload) => {
+      for (const cb of windowMessageCbs) {
+        cb(fromWindowId, payload);
       }
     },
     emitResourceChange: (id, document) => {
@@ -1318,6 +1330,66 @@ describe('AppShell — multi-window restore (OQ5)', () => {
       expect(screen.queryByTestId('restore-prompt')).toBeNull();
     } finally {
       window.location.hash = '';
+    }
+  });
+});
+
+describe('AppShell — cross-window drag source (#102/#104)', () => {
+  // The pending-drop-cleared-on-close interleaving lives inside the 250ms drop fallback by
+  // DESIGN, so it cannot be pinned reliably at e2e altitude (either side of the race can win
+  // under load). Here it is deterministic: emitWindowMessage delivers the drop synchronously,
+  // and the panel close runs in the same synchronous turn — the fallback timer cannot fire in
+  // between on a single thread.
+  it('clears a recorded pending drop when the dragged panel closes — the deferred drop never executes', async () => {
+    // jsdom has no DragEvent; the shell gates cross-window drag on `instanceof DragEvent`.
+    vi.stubGlobal('DragEvent', class extends Event {});
+    try {
+      const conn = makeConnection();
+      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+      const tab = await waitFor(() => {
+        const el = document.querySelector<HTMLElement>('.dv-tab');
+        expect(el).not.toBeNull();
+        return el as HTMLElement;
+      });
+
+      // A native tab drag begins: the shell broadcasts start — its dragId correlates the drag.
+      fireEvent(tab, new DragEvent('dragstart', { bubbles: true, cancelable: true }));
+      const broadcastCalls = (): unknown[][] =>
+        (conn.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls;
+      const start = broadcastCalls()
+        .map((c) => c[0] as { swpDrag?: string; dragId?: string })
+        .find((p) => p.swpDrag === 'start');
+      expect(start?.dragId).toBeDefined();
+
+      // The drop arrives BEFORE dragend → the source records it as the pending deferred drop…
+      conn.emitWindowMessage('w-target', {
+        swpDrag: 'drop',
+        scope: 'dev-harness:default',
+        dragId: start?.dragId,
+        panelId: 'panel.prices',
+      });
+      // …and the panel closes in the SAME synchronous turn (Dockview's tab close control):
+      // the close-cancel must clear the recorded drop and broadcast the end.
+      fireEvent.click(tab.querySelector('.dv-default-tab-action') as HTMLElement);
+      await waitFor(() => {
+        const ended = broadcastCalls()
+          .map((c) => c[0] as { swpDrag?: string; dragId?: string })
+          .some((p) => p.swpDrag === 'end' && p.dragId === start?.dragId);
+        expect(ended).toBe(true);
+      });
+
+      // Past the fallback tick AND through a late dragend: the deferred drop must never run —
+      // no panelOpen adoption is ever sent, and the closed panel stays closed.
+      await new Promise((resolve) => setTimeout(resolve, DROP_FALLBACK_MS + 150));
+      fireEvent(window, new DragEvent('dragend', { bubbles: true }));
+      const sends = (conn.client.sendToWindow as ReturnType<typeof vi.fn>).mock.calls;
+      expect(sends.filter((c) => (c[1] as { swpMove?: string }).swpMove === 'panelOpen')).toEqual(
+        []
+      );
+      expect(document.querySelector('.dv-tab')).toBeNull();
+    } finally {
+      vi.unstubAllGlobals();
     }
   });
 });
