@@ -108,3 +108,20 @@ export const ADOPT_READY_INTERVAL_MS = 500;
 export const ADOPT_READY_GIVE_UP_MS = 15_000;
 /** The source reopens the panel locally when no `panelAdopted` arrives within this. */
 export const MOVE_TIMEOUT_MS = 10_000;
+
+/**
+ * The restore directive (layout-manager.md §Multi-window v2 restore; OQ5): a window opened from
+ * the restore prompt boots with `#swpRestoreKey=<savedKey>` — no capture handoff, it loads the
+ * SHARED workspace document and restores its own fragment after claiming the key's identity
+ * lock. Null when absent (and adoption directives take precedence at the boot fork).
+ */
+export function readRestoreDirective(hash: string): string | null {
+  const params = new URLSearchParams(hash.startsWith('#') ? hash.slice(1) : hash);
+  const key = params.get('swpRestoreKey');
+  return key !== null && key !== '' ? key : null;
+}
+
+/** Build the `#` fragment for a restore-prompt window.open. */
+export function restoreDirectiveHash(savedKey: string): string {
+  return `#${new URLSearchParams({ swpRestoreKey: savedKey }).toString()}`;
+}

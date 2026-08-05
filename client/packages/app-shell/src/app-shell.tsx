@@ -90,7 +90,9 @@ import {
   ADOPT_READY_INTERVAL_MS,
   MOVE_TIMEOUT_MS,
   parseMovePayload,
+  readRestoreDirective,
   readWindowDirectives,
+  restoreDirectiveHash,
   windowDirectivesHash,
   type MoveCapture,
 } from './window-move.js';
@@ -511,6 +513,12 @@ const MAIN_STYLE = {
   position: 'relative',
 } as const;
 
+/** Count the panels in a serialized dock tree (the restore prompt's per-window label). */
+function countPanels(layout: unknown): number {
+  const panels = (layout as { panels?: unknown } | null)?.panels;
+  return typeof panels === 'object' && panels !== null ? Object.keys(panels).length : 0;
+}
+
 /** Mint a fresh saved-window key (scratch/adopted secondaries; layout-manager.md v2). */
 function mintSavedKey(): string {
   return typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
@@ -846,6 +854,14 @@ export function AppShell({
   const [adoption] = useState(() =>
     typeof location === 'undefined' ? null : readWindowDirectives(location.hash)
   );
+  const [restoreKey] = useState(() =>
+    typeof location === 'undefined' ? null : readRestoreDirective(location.hash)
+  );
+  // The restore prompt (OQ5's decided default): saved-but-not-live windows offered per-window;
+  // a Reopen click is a user gesture (popup-safe); Dismiss tombstones the fragment (pruned on
+  // the next save UNLESS the window comes alive again first — layout-manager.md v2).
+  const [restorables, setRestorables] = useState<{ key: string; panelCount: number }[]>([]);
+  const dismissedKeysRef = useRef<Set<string>>(new Set());
   const pendingMovesRef = useRef<
     Map<string, { capture: MoveCapture; timer?: ReturnType<typeof setTimeout> }>
   >(new Map());
@@ -952,7 +968,9 @@ export function AppShell({
     // saved-but-not-live windows (from the last DOCUMENT parse — re-loaded on saver accession).
     const liveFragments = mirrorRef.current.live().filter((f) => f.savedKey !== own.key);
     const liveKeys = new Set([own.key, ...liveFragments.map((f) => f.savedKey)]);
-    const retained = (lastParsedRef.current?.windows ?? []).filter((w) => !liveKeys.has(w.key));
+    const retained = (lastParsedRef.current?.windows ?? []).filter(
+      (w) => !liveKeys.has(w.key) && !dismissedKeysRef.current.has(w.key)
+    );
     const windows: WorkspaceWindow[] = [
       own,
       ...liveFragments.map((f) => {
@@ -1523,6 +1541,38 @@ export function AppShell({
     });
   }, [connection, registryScope]);
 
+  // The OQ5 restore prompt's actions. Reopen runs in the user's click (popup-safe); the entry
+  // clears itself when the reopened window's fragment arrives live (or re-enables if it never
+  // does — e.g. the popup was blocked after all). Dismiss tombstones the fragment: pruned on the
+  // next save unless the window comes alive again first (layout-manager.md v2).
+  const [reopening, setReopening] = useState<Set<string>>(() => new Set());
+  const reopenWindow = useCallback((key: string): void => {
+    if (typeof window === 'undefined') {
+      return;
+    }
+    const url = new URL(window.location.href);
+    url.hash = restoreDirectiveHash(key);
+    window.open(url.toString(), '_blank');
+    setReopening((prev) => new Set(prev).add(key));
+    setTimeout(() => {
+      // Still listed after the grace (blocked popup / dead click)? Re-enable the button.
+      setReopening((prev) => {
+        const next = new Set(prev);
+        next.delete(key);
+        return next;
+      });
+    }, 5_000);
+  }, []);
+  const dismissWindow = useCallback(
+    (key: string): void => {
+      dismissedKeysRef.current.add(key);
+      setRestorables((prev) => prev.filter((r) => r.key !== key));
+      scheduleMergeSave(); // prune the tombstoned fragment promptly
+      connection.recordAction('workspace.dismissWindow', { detail: { window: key } });
+    },
+    [scheduleMergeSave, connection]
+  );
+
   // The adoption message loop — BOTH roles route here (the seam is point-to-point, so a window
   // only ever receives what was addressed to it): the source answers adoptReady (idempotently)
   // and commits on panelAdopted; an adopted window opens the capture and acks (idempotently).
@@ -1534,6 +1584,9 @@ export function AppShell({
         if (registry.swpRegistry === 'fragment') {
           if (registry.fragment.savedKey !== savedKeyRef.current) {
             mirrorRef.current.apply(registry.fragment);
+            // The window demonstrably exists: clear any dismiss tombstone and its prompt entry.
+            dismissedKeysRef.current.delete(registry.fragment.savedKey);
+            setRestorables((prev) => prev.filter((r) => r.key !== registry.fragment.savedKey));
             scheduleMergeSaveRef.current(); // no-op unless this window is the saver
           }
           return;
@@ -1599,6 +1652,42 @@ export function AppShell({
     });
   }, [connection, adoption, openFromCapture, scheduleSave, registryScope]);
 
+  // Restore ONE saved window's fragment into this window's dock (used by the main boot and the
+  // #swpRestoreKey secondary boot): seed the view-state + framework maps BEFORE the tree rebuild
+  // (restore-before-subscribe), re-join link channels, roll everything back on a bad layout.
+  const restoreFragment = useCallback(
+    (controller: LayoutController, fragment: WorkspaceWindow): void => {
+      const previousViewState = viewStateRef.current;
+      const previousFramework = new Map(panelFramework);
+      restoringRef.current = true;
+      try {
+        viewStateRef.current = new Map(Object.entries(fragment.viewState));
+        panelFramework.clear();
+        for (const [panelId, framework] of Object.entries(fragment.panelFramework)) {
+          if (typeof framework.linkChannel === 'string' && framework.linkChannel !== CHANNEL_NONE) {
+            panelFramework.set(panelId, framework.linkChannel);
+          }
+        }
+        controller.restore(fragment.layout, resolveMount);
+        // Rejoin each restored panel's channel on the worker bus so it re-syncs from retained context.
+        for (const [panelId, channel] of panelFramework) {
+          connection.linkBus.join(panelId, channel);
+        }
+      } catch {
+        // Structurally-valid-but-bad layout — restore rolls the dock tree back; roll the state
+        // maps back too so they can't outlive a layout that was never installed.
+        viewStateRef.current = previousViewState;
+        panelFramework.clear();
+        for (const [panelId, channel] of previousFramework) {
+          panelFramework.set(panelId, channel);
+        }
+      } finally {
+        restoringRef.current = false;
+      }
+    },
+    [connection, panelFramework, resolveMount]
+  );
+
   const handleLayoutReady = useCallback(
     (controller: LayoutController): void => {
       controllerRef.current = controller;
@@ -1660,6 +1749,70 @@ export function AppShell({
             announceTimerRef.current = undefined;
           }
         }, ADOPT_READY_GIVE_UP_MS);
+        return;
+      }
+
+      // A RESTORED secondary (#swpRestoreKey, the OQ5 prompt's window.open): claim the saved
+      // key's identity — denied ⇒ that window is already open somewhere (boot scratch); granted
+      // ⇒ load the SHARED document and restore THIS window's own fragment (no capture handoff).
+      // No prompt, no defaults in secondaries.
+      if (restoreKey !== null) {
+        void claimWindowIdentity(initialModel.app.id, DEFAULT_WORKSPACE_ID, restoreKey).then(
+          (claim) => {
+            if (disposedRef.current) {
+              claim.release();
+              return;
+            }
+            if (!claim.granted) {
+              const scratchKey = mintSavedKey();
+              void claimWindowIdentity(initialModel.app.id, DEFAULT_WORKSPACE_ID, scratchKey).then(
+                (scratch) => {
+                  if (disposedRef.current) {
+                    scratch.release();
+                    return;
+                  }
+                  savedKeyRef.current = scratchKey;
+                  windowEpochRef.current = scratch.epoch;
+                  identityReleaseRef.current = (): void => {
+                    scratch.release();
+                  };
+                }
+              );
+              settleLoad();
+              return;
+            }
+            savedKeyRef.current = restoreKey;
+            windowEpochRef.current = claim.epoch;
+            identityReleaseRef.current = (): void => {
+              claim.release();
+            };
+            void connection.workspaces.load(DEFAULT_WORKSPACE_ID).then(
+              (entry) => {
+                if (disposedRef.current) {
+                  return;
+                }
+                const parsed = entry?.document ? parseWorkspace(entry.document) : null;
+                const fragment = parsed?.windows.find((w) => w.key === restoreKey);
+                if (parsed) {
+                  lastParsedRef.current = parsed; // saver-accession fallback state
+                }
+                if (fragment && controller.isEmpty()) {
+                  connection.recordAction('workspace.load', {
+                    detail: { id: DEFAULT_WORKSPACE_ID, window: restoreKey },
+                  });
+                  restoreFragment(controller, fragment);
+                }
+                settleLoad();
+                // Announce this window to the registry NOW (not just on the next change): the
+                // main window clears its prompt entry when the fragment arrives live.
+                publishFragmentRef.current();
+              },
+              () => {
+                settleLoad();
+              }
+            );
+          }
+        );
         return;
       }
 
@@ -1758,40 +1911,14 @@ export function AppShell({
                 return; // a doc with no main fragment (edge) — start fresh, fragments persist
               }
               connection.recordAction('workspace.load', { detail: { id: DEFAULT_WORKSPACE_ID } });
-              const previousViewState = viewStateRef.current;
-              // Snapshot the framework map's entries for rollback; it's mutated IN PLACE (the membership
-              // shares the same map instance), so we restore entries rather than reassign the ref.
-              const previousFramework = new Map(panelFramework);
-              restoringRef.current = true;
-              try {
-                // Seed the view-state + framework maps BEFORE restore so each panel's mount sees its
-                // persisted state synchronously (restore-before-subscribe) and its tab shows the right
-                // channel, then rebuild the dock tree.
-                viewStateRef.current = new Map(Object.entries(mainWindow.viewState));
-                panelFramework.clear();
-                for (const [panelId, framework] of Object.entries(mainWindow.panelFramework)) {
-                  if (
-                    typeof framework.linkChannel === 'string' &&
-                    framework.linkChannel !== CHANNEL_NONE
-                  ) {
-                    panelFramework.set(panelId, framework.linkChannel);
-                  }
-                }
-                controller.restore(mainWindow.layout, resolveMount);
-                // Rejoin each restored panel's channel on the worker bus so it re-syncs from retained context.
-                for (const [panelId, channel] of panelFramework) {
-                  connection.linkBus.join(panelId, channel);
-                }
-              } catch {
-                // Structurally-valid-but-bad layout — restore rolls the dock tree back; roll the view-state
-                // + framework maps back too so they can't outlive a layout that was never installed.
-                viewStateRef.current = previousViewState;
-                panelFramework.clear();
-                for (const [panelId, channel] of previousFramework) {
-                  panelFramework.set(panelId, channel);
-                }
-              } finally {
-                restoringRef.current = false;
+              restoreFragment(controller, mainWindow);
+              // The OQ5 restore prompt: offer every OTHER saved window (none are live yet — this
+              // main window just booted). Each Reopen click is its own user gesture (popup-safe).
+              const others = parsed.windows.filter((w) => w.key !== MAIN_WINDOW_KEY);
+              if (others.length > 0) {
+                setRestorables(
+                  others.map((w) => ({ key: w.key, panelCount: countPanels(w.layout) }))
+                );
               }
             },
             () => {
@@ -1805,14 +1932,15 @@ export function AppShell({
     [
       openWith,
       connection,
-      resolveMount,
       scheduleSave,
       defaultPanels,
       defaultLinkChannels,
       linkMembership,
-      panelFramework,
       adoption,
       initialModel.app.id,
+      restoreFragment,
+      restoreKey,
+      settleLoad,
     ]
   );
 
@@ -2309,6 +2437,69 @@ export function AppShell({
             />
           </Modal>
         </div>
+        {restorables.length > 0 && (
+          <div
+            className="sc-restore-prompt"
+            data-testid="restore-prompt"
+            role="region"
+            aria-label="Reopen saved windows"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: '8px',
+              padding: '4px 8px',
+              borderBottom: '1px solid var(--sc-color-border)',
+              background: 'var(--sc-color-bg-surface)',
+              fontSize: '12px',
+            }}
+          >
+            <span>
+              This workspace has {restorables.length === 1 ? 'a saved window' : 'saved windows'}:
+            </span>
+            {restorables.map((r) => (
+              <span
+                key={r.key}
+                style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}
+              >
+                <button
+                  type="button"
+                  data-testid={`restore-window-${r.key}`}
+                  disabled={reopening.has(r.key)}
+                  onClick={() => {
+                    reopenWindow(r.key);
+                  }}
+                >
+                  Reopen window ({r.panelCount} {r.panelCount === 1 ? 'panel' : 'panels'})
+                </button>
+                <button
+                  type="button"
+                  aria-label="Dismiss saved window"
+                  data-testid={`dismiss-window-${r.key}`}
+                  onClick={() => {
+                    dismissWindow(r.key);
+                  }}
+                >
+                  ✕
+                </button>
+              </span>
+            ))}
+            {restorables.length > 1 && (
+              <button
+                type="button"
+                data-testid="restore-all-windows"
+                onClick={() => {
+                  // Best-effort from ONE gesture: browsers may block the 2nd+ popup — blocked
+                  // windows simply remain listed (no all-or-nothing; layout-manager.md v2).
+                  for (const r of restorables) {
+                    reopenWindow(r.key);
+                  }
+                }}
+              >
+                Reopen all
+              </button>
+            )}
+          </div>
+        )}
         <div className="sc-app-body" style={BODY_STYLE}>
           <PanelCatalog
             panels={
