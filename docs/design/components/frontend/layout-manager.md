@@ -236,10 +236,10 @@ from another workspace on the same origin is ignored, same fence as fragments an
   source RE-broadcasts that start on a heartbeat (throttled off the continuous native `drag`
   events), MARKED `beat: true` — a renewal is payload-distinguishable from a fresh start: the
   overlay TTL below is a liveness lease the heartbeat renews, so a lease expiry means the
-  source is genuinely gone or stuck, never that a healthy drag ran long. The heartbeat also
-  re-checks that the dragged panel is still hosted — a panel closed mid-drag by anything else
-  cancels the drag (broadcast `end`, forget the local state), so a stale drag can never move a
-  later same-id reopen.
+  source is genuinely gone or stuck, never that a healthy drag ran long. Independently, a
+  panel closed mid-drag by anything else cancels the drag EVENT-DRIVEN off the layout change
+  stream (clear any recorded drop first, broadcast `end`, forget the local state) — not polled,
+  so there is no gap in which a close + same-id reopen is movable by the stale drag.
 - **Overlays**: while a foreign drag is active every OTHER window shows a full-viewport drop
   overlay — the panel title resolved from its own catalog. Each window holds AT MOST ONE
   overlay, representing exactly one drag `{sourceWindowId, dragId}`, arbitrated by the `beat`
@@ -269,8 +269,9 @@ from another workspace on the same origin is ignored, same fence as fragments an
   hosted, and the sender must not be self. The first accepted drop CONSUMES the drag — later
   drops for the same `dragId` (a second overlay racing the end, a double-fired event) are
   ignored, single-consumer by construction. A drop arriving BEFORE the native `dragend` is
-  recorded and executed after `dragend` — never close a Dockview tab while Dockview still owns
-  the native drag cleanup — with one bounded, ACCEPTED-RISK exception: if `dragend` never
+  recorded and executed after `dragend`, REVALIDATING hosting at execution (the acceptance-time
+  check does not survive the deferral gap) — never close a Dockview tab while Dockview still
+  owns the native drag cleanup — with one bounded, ACCEPTED-RISK exception: if `dragend` never
   arrives (anomalous engine loss), the fallback tick executes the recorded drop anyway; in
   that state Dockview's own dragend cleanup is equally absent, and the residual (a stale
   drag-transfer entry) clears on the next dragstart.
