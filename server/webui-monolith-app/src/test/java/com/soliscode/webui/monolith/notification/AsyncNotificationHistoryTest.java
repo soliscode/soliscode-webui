@@ -3,8 +3,10 @@ package com.soliscode.webui.monolith.notification;
 import java.time.Duration;
 import java.util.List;
 import java.util.Set;
+import java.util.concurrent.CompletableFuture;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.function.BooleanSupplier;
 
 import org.junit.jupiter.api.Test;
@@ -16,6 +18,7 @@ import io.micrometer.core.instrument.MeterRegistry;
 import io.micrometer.core.instrument.simple.SimpleMeterRegistry;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assertions.fail;
 
@@ -26,6 +29,7 @@ class AsyncNotificationHistoryTest {
     /** In-memory repository; {@code gate} (when set) blocks appends to hold the buffer full. */
     private static final class FakeRepository implements NotificationHistoryRepository {
         private final List<NotificationRecord> appended = new CopyOnWriteArrayList<>();
+        private final CountDownLatch entered = new CountDownLatch(1); // an append reached the gate
         private volatile CountDownLatch gate;
         private volatile boolean failWrites;
         private volatile long sweptBefore = -1;
@@ -34,6 +38,7 @@ class AsyncNotificationHistoryTest {
         public void append(final NotificationRecord record) {
             final CountDownLatch g = gate;
             if (g != null) {
+                entered.countDown();
                 try {
                     g.await();
                 } catch (final InterruptedException e) {
@@ -167,6 +172,24 @@ class AsyncNotificationHistoryTest {
             repo.failWrites = false;
             history.persist(event("n-2", Audience.all()));
             awaitUntil(() -> repo.appended.size() == 1, 5_000); // drainer survived the failure
+        }
+    }
+
+    @Test
+    void recentWaitsForRowsAcceptedBeforeTheRead() throws Exception {
+        final FakeRepository repo = new FakeRepository();
+        repo.gate = new CountDownLatch(1); // wedge the drainer inside the append
+        try (var history = new AsyncNotificationHistory(repo, new SimpleMeterRegistry())) {
+            history.persist(event("n-1", Audience.all()));
+            assertTrue(repo.entered.await(5, TimeUnit.SECONDS), "drainer wedged");
+
+            // The heal-consistency barrier: a read issued now (a gap → GET round-trip) must not return
+            // until the accepted row is written — the pre-barrier code would serve stale history here.
+            final var future = CompletableFuture.supplyAsync(() -> history.recent("u-1", Set.of(), APP, 10));
+            assertFalse(future.isDone(), "read parked behind the pending write");
+            repo.gate.countDown();
+            assertEquals(1, future.get(5, TimeUnit.SECONDS).size(),
+                    "the read includes the row whose write it waited for");
         }
     }
 

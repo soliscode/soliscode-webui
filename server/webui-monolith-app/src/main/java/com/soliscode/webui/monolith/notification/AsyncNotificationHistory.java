@@ -9,6 +9,9 @@ import java.util.concurrent.BlockingQueue;
 import java.util.concurrent.Executors;
 import java.util.concurrent.ScheduledExecutorService;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.locks.LockSupport;
 
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
@@ -30,9 +33,22 @@ import io.micrometer.core.instrument.MeterRegistry;
  * the payload once, and enqueues into a bounded buffer — it never backpressures {@code raise()}; on a
  * full buffer rows are counted into {@code notification.history.dropped{reason=overflow}} and lost
  * (Q4-style observable loss, same discipline as {@code AsyncAuditSink}). A single drainer virtual
- * thread writes rows through; a failed write counts {@code reason=sink_error}. {@link #recent} is a
- * synchronous read on the caller's (virtual) thread. A scheduler runs the retention age sweep daily
- * (and once at startup); the per-principal count trim rides the repository's append path.
+ * thread writes rows through; a failed write counts {@code reason=sink_error}. A scheduler runs the
+ * retention age sweep daily (and once at startup); the per-principal count trim rides the
+ * repository's append path.
+ *
+ * <p>{@link #recent} is a synchronous read on the caller's (virtual) thread behind a <em>drain
+ * barrier</em>: it waits (bounded) until every row accepted before the call has been written, so a
+ * {@code NOTIFICATION_GAP} → {@code NOTIFICATIONS_GET} round-trip cannot heal against history that is
+ * missing the very event whose drop raised the gap — serving that read would end the overflow episode
+ * on stale data (#51 heal-consistency; the Codex !294 finding).
+ *
+ * <p>Lifecycle gate (the {@code AsyncAuditSink} discipline): {@code inFlight} counts {@link #persist}
+ * calls between joining and finishing their offers; a writer increments BEFORE re-checking
+ * {@code closed}, so any writer that gets past the check is observed by the drainer's exit condition
+ * ({@code closed && inFlight == 0 && buffer.isEmpty()}) — the drainer, not {@link #close}, owns
+ * quiescence, no in-flight append is ever interrupted, and {@code written + dropped == offered} holds
+ * through shutdown.
  */
 public final class AsyncNotificationHistory implements NotificationHistory, AutoCloseable {
 
@@ -40,6 +56,8 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
     public static final int DEFAULT_CAPACITY = 4096;
     /** Default age retention (notification-service.md: 7 days). */
     public static final Duration DEFAULT_RETENTION = Duration.ofDays(7);
+    /** Bound on the read-side drain barrier: past this, serve the (best-effort) read anyway. */
+    private static final Duration BARRIER_TIMEOUT = Duration.ofSeconds(2);
 
     private static final Logger log = LoggerFactory.getLogger(AsyncNotificationHistory.class);
     private static final ObjectMapper MAPPER = new ObjectMapper();
@@ -52,6 +70,12 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
     private final long retentionMicros;
     private final Thread drainer;
     private final ScheduledExecutorService sweeper;
+    // Drain-barrier watermarks: rows accepted into the buffer vs rows the drainer has resolved
+    // (written or counted as sink_error). FIFO buffer + single drainer make them comparable.
+    private final AtomicLong accepted = new AtomicLong();
+    private final AtomicLong resolved = new AtomicLong();
+    // Lifecycle gate: see the class javadoc. `inFlight` writers joined but not yet done offering.
+    private final AtomicInteger inFlight = new AtomicInteger();
     private volatile boolean closed;
 
     public AsyncNotificationHistory(final NotificationHistoryRepository historyRepository,
@@ -89,10 +113,17 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
             return;
         }
         for (final NotificationRecord row : expand(event, json)) {
-            if (closed) {
-                droppedShutdown.increment(); // graceful-stop artefact, alerted separately from overflow
-            } else if (!buffer.offer(row)) {
-                droppedOverflow.increment(); // bounded + observable, never backpressure raise()
+            inFlight.incrementAndGet(); // BEFORE the closed re-check: the drainer's exit observes us
+            try {
+                if (closed) {
+                    droppedShutdown.increment(); // graceful-stop artefact, alerted separately
+                } else if (buffer.offer(row)) {
+                    accepted.incrementAndGet();
+                } else {
+                    droppedOverflow.increment(); // bounded + observable, never backpressure raise()
+                }
+            } finally {
+                inFlight.decrementAndGet();
             }
         }
     }
@@ -100,6 +131,7 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
     @Override
     public List<NotificationEvent> recent(final String userId, final Set<String> roles, final String appId,
             final int limit) {
+        awaitDrained(accepted.get()); // heal-consistency barrier: see the class javadoc
         final List<NotificationEvent> events = new ArrayList<>();
         for (final NotificationRecord row : repository.recentFor(userId, roles, appId, limit)) {
             try {
@@ -128,33 +160,46 @@ public final class AsyncNotificationHistory implements NotificationHistory, Auto
     public void close() {
         closed = true;
         sweeper.shutdownNow();
-        drainer.interrupt();
+        // No interrupt: the drainer owns quiescence (it exits once in-flight writers are done and the
+        // buffer is empty), so an in-flight repository append is never aborted mid-write. The interrupt
+        // is a last resort if the backend wedges past the join bound.
         try {
-            drainer.join(Duration.ofSeconds(5));
+            drainer.join(Duration.ofSeconds(10));
         } catch (final InterruptedException e) {
             Thread.currentThread().interrupt();
+        }
+        if (drainer.isAlive()) {
+            drainer.interrupt();
         }
     }
 
     private void drain() {
-        while (!closed || !buffer.isEmpty()) {
+        while (true) {
             final NotificationRecord row;
             try {
-                row = buffer.poll(200, TimeUnit.MILLISECONDS);
+                row = buffer.poll(50, TimeUnit.MILLISECONDS);
             } catch (final InterruptedException e) {
-                drainRemaining(); // close(): flush what is already buffered, then exit
-                return;
+                return; // last-resort interrupt from close(): the backend wedged, give up
             }
             if (row != null) {
                 write(row);
+                resolved.incrementAndGet();
+            } else if (closed && inFlight.get() == 0 && buffer.isEmpty()) {
+                // Order matters: inFlight==0 first — any writer past the closed check has finished its
+                // offer, so a final isEmpty() after that observes every row that will ever arrive.
+                return;
             }
         }
     }
 
-    private void drainRemaining() {
-        NotificationRecord row;
-        while ((row = buffer.poll()) != null) {
-            write(row);
+    private void awaitDrained(final long target) {
+        final long deadline = System.nanoTime() + BARRIER_TIMEOUT.toNanos();
+        while (resolved.get() < target) {
+            if (System.nanoTime() > deadline) {
+                log.warn("notification history drain barrier timed out; serving a best-effort read");
+                return;
+            }
+            LockSupport.parkNanos(TimeUnit.MILLISECONDS.toNanos(1));
         }
     }
 
