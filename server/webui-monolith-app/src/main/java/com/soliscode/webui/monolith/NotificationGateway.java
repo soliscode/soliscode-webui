@@ -219,10 +219,13 @@ public final class NotificationGateway {
         public void notifyGap(final long droppedCount) {
             // The compatibility gate (doc 08 §Notification recovery): an older client's codec rejects an
             // unknown MsgType, so the unsolicited push goes only to sessions that negotiated >= 1.15.
+            // Fast-path check here; the send itself re-checks ATOMICALLY with rebind (a gap task that
+            // passes this gate then stalls must not write to a since-downgraded binding's socket).
             if (!gapCapable(session.clientProtocolMinor())) {
                 return;
             }
-            session.send(0, MsgType.MSG_TYPE_NOTIFICATION_GAP,
+            session.sendIfMinorAtLeast(NOTIFICATION_RECOVERY_MIN_MINOR, 0,
+                    MsgType.MSG_TYPE_NOTIFICATION_GAP,
                     NotificationGap.newBuilder().setDropped(droppedCount).build());
         }
     }

@@ -475,6 +475,25 @@ final class ResumableSession {
         return clientProtocolMinor;
     }
 
+    /**
+     * Sends {@code payload} only if the CURRENT binding's negotiated minor is at least
+     * {@code minMinor}, atomically with rebind (under {@code lifecycleLock}) — closing the gate-then-send
+     * TOCTOU where a version-gated push passes the gate on an old binding, stalls, and then writes to a
+     * since-downgraded client's socket (#51). Same lock discipline as {@link #runIfCurrent} (the
+     * lifecycleLock → sendLock order is already established by the WS_* reply path; nothing takes them
+     * in reverse). Returns whether the frame was sent.
+     */
+    boolean sendIfMinorAtLeast(final int minMinor, final int subId, final MsgType type,
+            final Message payload) {
+        synchronized (lifecycleLock) {
+            if (closed || clientProtocolMinor < minMinor) {
+                return false;
+            }
+            send(subId, type, payload);
+            return true;
+        }
+    }
+
     /** Sends a control frame on this session's seq/buffer/socket (PONG/ERROR/etc.). */
     void send(final int subId, final MsgType type, final Message payload) {
         send(subId, type, 0L, payload);
