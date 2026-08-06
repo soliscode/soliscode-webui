@@ -1,0 +1,225 @@
+package com.soliscode.webui.monolith.notification;
+
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Set;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.Executors;
+import java.util.concurrent.ScheduledExecutorService;
+import java.util.concurrent.TimeUnit;
+
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.webui.observability.Metrics;
+import com.soliscode.webui.repository.NotificationHistoryRepository;
+import com.soliscode.webui.repository.NotificationRecord;
+
+import io.micrometer.core.instrument.Counter;
+import io.micrometer.core.instrument.Gauge;
+import io.micrometer.core.instrument.MeterRegistry;
+
+/**
+ * The {@link NotificationHistory} adapter over the {@link NotificationHistoryRepository} SPI
+ * (notification-service.md §Persistence, #51). {@link #persist} expands the event's audience into its
+ * principal rows (ALL → one empty-principal row; Roles → one per role; Users → one per user), serializes
+ * the payload once, and enqueues into a bounded buffer — it never backpressures {@code raise()}; on a
+ * full buffer rows are counted into {@code notification.history.dropped{reason=overflow}} and lost
+ * (Q4-style observable loss, same discipline as {@code AsyncAuditSink}). A single drainer virtual
+ * thread writes rows through; a failed write counts {@code reason=sink_error}. {@link #recent} is a
+ * synchronous read on the caller's (virtual) thread. A scheduler runs the retention age sweep daily
+ * (and once at startup); the per-principal count trim rides the repository's append path.
+ */
+public final class AsyncNotificationHistory implements NotificationHistory, AutoCloseable {
+
+    /** Default bounded buffer: a pathology bound, not a load bound (notifications are low-rate). */
+    public static final int DEFAULT_CAPACITY = 4096;
+    /** Default age retention (notification-service.md: 7 days). */
+    public static final Duration DEFAULT_RETENTION = Duration.ofDays(7);
+
+    private static final Logger log = LoggerFactory.getLogger(AsyncNotificationHistory.class);
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final NotificationHistoryRepository repository;
+    private final BlockingQueue<NotificationRecord> buffer;
+    private final Counter droppedOverflow;
+    private final Counter droppedSinkError;
+    private final Counter droppedShutdown;
+    private final long retentionMicros;
+    private final Thread drainer;
+    private final ScheduledExecutorService sweeper;
+    private volatile boolean closed;
+
+    public AsyncNotificationHistory(final NotificationHistoryRepository historyRepository,
+            final MeterRegistry registry) {
+        this(historyRepository, registry, DEFAULT_CAPACITY, DEFAULT_RETENTION);
+    }
+
+    public AsyncNotificationHistory(final NotificationHistoryRepository historyRepository,
+            final MeterRegistry registry, final int capacity, final Duration retention) {
+        this.repository = historyRepository;
+        this.buffer = new ArrayBlockingQueue<>(capacity);
+        this.droppedOverflow = registry.counter(
+                Metrics.NOTIFICATION_HISTORY_DROPPED, Metrics.TAG_REASON, Metrics.REASON_OVERFLOW);
+        this.droppedSinkError = registry.counter(
+                Metrics.NOTIFICATION_HISTORY_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SINK_ERROR);
+        this.droppedShutdown = registry.counter(
+                Metrics.NOTIFICATION_HISTORY_DROPPED, Metrics.TAG_REASON, Metrics.REASON_SHUTDOWN);
+        Gauge.builder(Metrics.NOTIFICATION_HISTORY_BUFFER_DEPTH, buffer, BlockingQueue::size)
+                .register(registry);
+        this.retentionMicros = retention.toNanos() / 1000L;
+        this.drainer = Thread.ofVirtual().name("notification-history-writer").start(this::drain);
+        this.sweeper = Executors.newSingleThreadScheduledExecutor(
+                task -> Thread.ofVirtual().name("notification-history-sweep").unstarted(task));
+        this.sweeper.scheduleAtFixedRate(this::sweepNow, 0, 1, TimeUnit.DAYS);
+    }
+
+    @Override
+    public void persist(final NotificationEvent event) {
+        final String json;
+        try {
+            json = MAPPER.writeValueAsString(StoredEvent.from(event));
+        } catch (final JsonProcessingException e) {
+            droppedSinkError.increment();
+            log.warn("notification history serialization failed: id={}", event.id(), e);
+            return;
+        }
+        for (final NotificationRecord row : expand(event, json)) {
+            if (closed) {
+                droppedShutdown.increment(); // graceful-stop artefact, alerted separately from overflow
+            } else if (!buffer.offer(row)) {
+                droppedOverflow.increment(); // bounded + observable, never backpressure raise()
+            }
+        }
+    }
+
+    @Override
+    public List<NotificationEvent> recent(final String userId, final Set<String> roles, final String appId,
+            final int limit) {
+        final List<NotificationEvent> events = new ArrayList<>();
+        for (final NotificationRecord row : repository.recentFor(userId, roles, appId, limit)) {
+            try {
+                events.add(MAPPER.readValue(row.eventJson(), StoredEvent.class).toEvent(row));
+            } catch (final JsonProcessingException e) {
+                log.warn("skipping unreadable notification-history row: id={}", row.id(), e);
+            }
+        }
+        return events;
+    }
+
+    /** Runs the age sweep now (also the scheduler's task; package-visible as the test seam). */
+    void sweepNow() {
+        try {
+            final long cutoff = System.currentTimeMillis() * 1000L - retentionMicros;
+            final int removed = repository.deleteOlderThan(cutoff);
+            if (removed > 0) {
+                log.debug("notification history sweep removed {} rows", removed);
+            }
+        } catch (final RuntimeException e) {
+            log.warn("notification history sweep failed", e);
+        }
+    }
+
+    @Override
+    public void close() {
+        closed = true;
+        sweeper.shutdownNow();
+        drainer.interrupt();
+        try {
+            drainer.join(Duration.ofSeconds(5));
+        } catch (final InterruptedException e) {
+            Thread.currentThread().interrupt();
+        }
+    }
+
+    private void drain() {
+        while (!closed || !buffer.isEmpty()) {
+            final NotificationRecord row;
+            try {
+                row = buffer.poll(200, TimeUnit.MILLISECONDS);
+            } catch (final InterruptedException e) {
+                drainRemaining(); // close(): flush what is already buffered, then exit
+                return;
+            }
+            if (row != null) {
+                write(row);
+            }
+        }
+    }
+
+    private void drainRemaining() {
+        NotificationRecord row;
+        while ((row = buffer.poll()) != null) {
+            write(row);
+        }
+    }
+
+    private void write(final NotificationRecord row) {
+        try {
+            repository.append(row);
+        } catch (final RuntimeException e) {
+            droppedSinkError.increment();
+            log.warn("notification history write failed: id={}", row.id(), e);
+        }
+    }
+
+    private static List<NotificationRecord> expand(final NotificationEvent event, final String json) {
+        final List<NotificationRecord> rows = new ArrayList<>();
+        switch (event.audience()) {
+            case Audience.All _ ->
+                    rows.add(new NotificationRecord(event.id(), "", "", event.appId(), json, event.tsMicros()));
+            case Audience.Roles roles -> {
+                for (final String role : roles.roles()) {
+                    rows.add(new NotificationRecord(event.id(), "", role, event.appId(), json,
+                            event.tsMicros()));
+                }
+            }
+            case Audience.Users users -> {
+                for (final String userId : users.userIds()) {
+                    rows.add(new NotificationRecord(event.id(), userId, "", event.appId(), json,
+                            event.tsMicros()));
+                }
+            }
+            case Audience.Session _ -> throw new IllegalArgumentException(
+                    "session-audience events are ephemeral and never persisted");
+        }
+        return rows;
+    }
+
+    /** The persisted payload shape: exactly the NOTIFICATION frame fields (id/app/ts ride the row). */
+    record StoredEvent(String severity, String title, String body, String eventClass,
+            List<StoredAction> actions) {
+
+        static StoredEvent from(final NotificationEvent event) {
+            final List<StoredAction> stored = event.actions().stream()
+                    .map(action -> new StoredAction(action.type(), action.label(), action.target()))
+                    .toList();
+            return new StoredEvent(event.severity().name(), event.title(), event.body(),
+                    event.eventClass(), stored);
+        }
+
+        NotificationEvent toEvent(final NotificationRecord row) {
+            final List<NotificationAction> restored = (actions == null ? List.<StoredAction>of() : actions)
+                    .stream()
+                    .map(action -> new NotificationAction(action.type(), action.label(), action.target()))
+                    .toList();
+            return new NotificationEvent(row.id(), parseSeverity(severity), title, body, eventClass,
+                    Audience.all(), restored, row.serverTsMicros(), row.appId());
+        }
+
+        private static Severity parseSeverity(final String name) {
+            try {
+                return Severity.valueOf(name);
+            } catch (final IllegalArgumentException | NullPointerException unknown) {
+                return Severity.INFO; // a newer producer's severity degrades, matching the client rule
+            }
+        }
+    }
+
+    record StoredAction(String type, String label, String target) {
+    }
+}

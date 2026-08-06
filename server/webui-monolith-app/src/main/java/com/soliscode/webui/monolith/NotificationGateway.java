@@ -17,6 +17,7 @@ import com.soliscode.webui.monolith.notification.Audience;
 import com.soliscode.webui.monolith.notification.DefaultNotificationService;
 import com.soliscode.webui.monolith.notification.NotificationAction;
 import com.soliscode.webui.monolith.notification.NotificationEvent;
+import com.soliscode.webui.monolith.notification.NotificationHistory;
 import com.soliscode.webui.monolith.notification.NotificationService;
 import com.soliscode.webui.monolith.notification.SessionRegistry;
 import com.soliscode.webui.monolith.notification.SessionView;
@@ -41,11 +42,13 @@ public final class NotificationGateway {
     private final ExecutorService deliveryExecutor = Executors.newVirtualThreadPerTaskExecutor();
     private final NotificationService service;
 
-    public NotificationGateway(final SessionManager sessionManager, final MetadataService metadataService) {
+    public NotificationGateway(final SessionManager sessionManager, final MetadataService metadataService,
+            final NotificationHistory history) {
         this.sessions = sessionManager;
         this.metadata = metadataService;
         final SessionRegistry registry = this::liveViews;
-        this.service = new DefaultNotificationService(registry, deliveryExecutor);
+        this.service = new DefaultNotificationService(registry, deliveryExecutor,
+                DefaultNotificationService.DEFAULT_MAILBOX_CAPACITY, history);
     }
 
     @PostConstruct
@@ -61,6 +64,12 @@ public final class NotificationGateway {
     /** Raise a server-originated notification; resolves the audience and delivers it (ordered per session). */
     public void raise(final NotificationEvent event) {
         service.raise(event);
+    }
+
+    /** The caller's recent notification history (panel backfill + gap healing, #51) — newest first. */
+    public List<NotificationEvent> recent(final String userId, final Set<String> roles, final String appId,
+            final int limit) {
+        return service.recent(userId, roles, appId, limit);
     }
 
     /**
