@@ -62,8 +62,9 @@ public final class SettingsService {
         repository.delete(subject, id);
     }
 
-    /** Dev/test only: clear every tenancy's settings (the e2e harness resets shared state; #105). */
-    public void clearAll() {
+    /** Dev/test only: clear every tenancy's settings (the e2e harness resets shared state; #105). Package-private:
+     * only the dev-profile reset controller (same package) may reach the wipe — it is not app-wide service API. */
+    void clearAll() {
         repository.clearAll();
     }
 }
