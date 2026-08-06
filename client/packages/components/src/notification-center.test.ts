@@ -40,6 +40,14 @@ describe('NotificationCenter', () => {
     expect(center.unackBySeverity().info).toBe(3);
   });
 
+  it('backfill keeps arrival order among equal timestamps (#51)', () => {
+    const center = createNotificationCenter();
+    center.ingestBackfill(at('tie-1', 100));
+    center.ingestBackfill(at('tie-2', 100));
+    center.ingestBackfill(at('tie-3', 100)); // wire micros collapse to millis: ties are common
+    expect(center.list().map((n) => n.id)).toEqual(['tie-1', 'tie-2', 'tie-3']);
+  });
+
   it('backfill dedupes against live items and respects capacity (#51)', () => {
     const center = createNotificationCenter({ capacity: 2 });
     center.ingest(at('live', 300));

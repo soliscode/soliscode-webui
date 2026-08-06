@@ -779,6 +779,10 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
     subscriptions.clear();
     confirmedSubs.clear();
     subPorts.clear();
+    // The notification backlog is the SESSION's history: a later window or the next login in this
+    // worker's lifetime must never see the logged-out user's notifications replayed (#51).
+    clearBacklog();
+    pendingHealCorr = 0n;
     metadataPorts.clear(); // abandon in-flight metadata requests (windows time out)
     failAllCommands(); // in-flight commands get an unknown-outcome terminal (never resent)
     failAllWsRequests(); // reject in-flight WS_* requests (#96) rather than leave them to time out

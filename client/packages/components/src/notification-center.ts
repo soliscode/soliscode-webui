@@ -124,7 +124,9 @@ export function createNotificationCenter(
     ids.add(notification.id);
     Object.freeze(notification.actions);
     let index = 0;
-    while (index < items.length && (items[index]?.ts ?? 0) > notification.ts) {
+    // Equal-inclusive walk: same-ts items keep their relative (arrival) order — wire micros collapse
+    // to millis, so ties are common; the new arrival slots BELOW its equal-ts peers, never above.
+    while (index < items.length && (items[index]?.ts ?? 0) >= notification.ts) {
       index += 1;
     }
     items.splice(index, 0, Object.freeze(notification));

@@ -1903,6 +1903,19 @@ describe('worker notification recovery (#51)', () => {
     ]);
   });
 
+  it('logout clears the backlog — a later window never sees the previous user notifications', () => {
+    const { scope, a } = bootConnected(['notification-recovery']);
+    socket().emit(
+      serverFrame(2, MsgType.NOTIFICATION, 0, wireNotification('n-private', 1_000_000n))
+    );
+    expect(notifications(a.posted)).toHaveLength(1);
+
+    a.send({ type: 'logout' });
+    const late = fakePort();
+    scope.onconnect?.({ ports: [late.port] });
+    expect(notifications(late.posted)).toHaveLength(0); // session history gone with the session
+  });
+
   it('clears the backlog when a reconnect yields a FRESH session', async () => {
     const { scope, a } = bootConnected(['notification-recovery']);
     socket().emit(
