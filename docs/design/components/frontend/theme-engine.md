@@ -85,10 +85,11 @@ function useToken(name: `--sc-${string}`): string;                         // ra
 
 **Two-tier-editable tokens on `:root` via `var()` chains (ADR-0020, refining ADR-0017).** The color
 axis has two everyday tiers plus an optional generator tier: **Tier 1 — semantic anchors**
-(`--sc-color-primary`, `--sc-color-bg-{base,surface,elevated}`, `--sc-color-border{,-subtle}`,
+(`--sc-color-primary`, `--sc-color-bg-{base,surface,elevated}`, `--sc-color-border{,-strong,-subtle}`,
 `--sc-color-text{,-secondary,-disabled}`, `--sc-color-{success,warning,error,info}`,
 `--sc-color-selected`, `--sc-color-overlay`) — the editable layer, AntD-v5-aligned, carrying the
-light/dark values; **Tier 2 — component** (`--sc-table-*`, `--sc-dock-*`, `--sc-form-*`,
+light/dark values (`-strong` is the heavier border step for edges that must read at a glance —
+the dock chrome's tab/group boundaries, #106); **Tier 2 — component** (`--sc-table-*`, `--sc-dock-*`, `--sc-form-*`,
 `--sc-chart-*`, and the finance domain tokens `--sc-up`/`--sc-down`/`--sc-flash-*`/`--sc-grid-*`) each
 defaulting from a Tier-1 anchor — e.g. `--sc-table-header-bg: var(--sc-color-bg-base)`,
 `--sc-up: var(--sc-color-success)`, `--sc-grid-up: var(--sc-up)` — so overriding an anchor cascades to
@@ -100,6 +101,17 @@ base sets (light, dark, three densities) ship with the package; a theme overlays
 overrides. Applying a theme writes the merged map onto `document.documentElement.style` in one batch.
 All framework component CSS consumes only `--sc-*` variables — switching themes is a variable swap,
 never a stylesheet swap or React re-render.
+
+**The dock chrome bridge (#106).** Dockview styles its chrome from its own `--dv-*` variables, and
+stock `dockview.css` gives its theme classes literal palettes only — left alone, the dock ignores
+the theme entirely. The layout package injects a bridge stylesheet (`dock-theme.ts`, once per
+document) that (a) binds the `--dv-*` chrome variables to the Tier-2 `--sc-dock-*` tokens under
+both `dockview-theme-light|dark` classes — so app/user themes reach the dock through the normal
+anchor cascade — and (b) draws the edges stock dockview lacks (it separates tabs and groups by
+background contrast alone): tab dividers, the tab-bar/content boundary, and the group separator
+are real 1px borders off `--sc-color-border-strong`, and each group's front tab carries an inset
+`--sc-dock-active-outline` accent. Guards: the layout unit suite pins the bindings; the theme e2e
+pins that the edges exist and follow the mode.
 
 **Stored-theme key aliasing.** Themes saved before ADR-0020 reference the old anchor names; the engine
 applies a **read-time alias map** (old→new, e.g. `--sc-color-bg`→`--sc-color-bg-base`,
