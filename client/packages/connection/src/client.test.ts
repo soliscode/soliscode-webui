@@ -710,6 +710,20 @@ describe('notification pre-listener buffer (#51 boot race)', () => {
     expect(got).toEqual(['n-1:true', 'n-2:true', 'n-3:false']); // live stays unflagged
   });
 
+  it('logout/expiry clears the ring — a post-re-login subscriber never sees the prior user history', () => {
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit(message('n-private'));
+    emit({ kind: 'auth', state: 'unauthenticated' }); // logout boundary (module-scope client survives)
+
+    const got: string[] = [];
+    client.onNotification((n) => got.push(n.id));
+    expect(got).toHaveLength(0); // no replay across the auth boundary
+
+    emit(message('n-next-session'));
+    expect(got).toEqual(['n-next-session']); // live delivery unaffected
+  });
+
   it('replays to EVERY new subscriber (StrictMode remount discards the first store) and stays bounded', () => {
     const { worker, emit } = fakeWorker();
     const client = createConnectionClient(worker, 'ws://x/swp');

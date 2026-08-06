@@ -536,6 +536,12 @@ export function createConnectionClient(
       }
       if (data.kind === 'auth') {
         currentAuth = data.state;
+        if (data.state === 'unauthenticated' || data.state === 'expired') {
+          // Auth boundary: the replay ring is the SESSION's history (same rule as the worker
+          // backlog, #51). The module-scope client outlives a logout → remount, and a runtime
+          // mounted after re-login must never be backfilled the previous user's notifications.
+          notificationReplay.length = 0;
+        }
         for (const cb of authListeners) {
           cb(data);
         }
