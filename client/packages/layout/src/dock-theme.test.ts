@@ -27,9 +27,17 @@ describe('dock theme bridge (#106)', () => {
     );
     expect(css).toContain('--dv-separator-border: var(--sc-dock-sash)');
     // …and the edge rules stock dockview lacks are real borders off the STRONG border anchor,
-    // with the front tab of each group carrying the primary accent.
+    // with the front tab of each group carrying the primary accent. INTERNAL tab edges are OUR
+    // divider, mutually exclusive with dockview's (dead in default horizontal docks — see the
+    // stylesheet comment): ours matches only :not(.dv-horizontal), so exactly one can render
+    // and edges can never double to 2px (Codex !291). The physical border applies ONLY to the
+    // last tab.
+    expect(css).toContain('--dv-tab-divider-color: var(--sc-color-border-strong)');
+    expect(css).toContain(':not(.dv-horizontal)');
+    expect(css).toContain('background-color: var(--dv-tab-divider-color)');
     expect(css).toContain('border-bottom: 1px solid var(--sc-color-border-strong)');
-    expect(css).toContain('border-right: 1px solid var(--sc-color-border-strong)');
+    expect(css).toContain('.dv-tab:last-child');
+    expect(css).not.toMatch(/\.dv-tab \{[^}]*border-right/);
     expect(css).toContain('.dv-tab.dv-active-tab');
     expect(css).toContain('inset 0 2px 0 0 var(--sc-dock-active-outline)');
     // Scoped to the dockview theme classes only — an unthemed dock keeps stock rendering.

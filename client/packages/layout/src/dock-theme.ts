@@ -32,19 +32,41 @@ const DOCK_THEME_CSS = `
   --dv-inactivegroup-hiddenpanel-tab-color: var(--sc-dock-tab-text);
   --dv-separator-border: var(--sc-dock-sash);
   --dv-paneview-active-outline-color: var(--sc-dock-active-outline);
+  --dv-paneview-header-border-color: var(--sc-color-border-strong);
   --dv-drag-over-background-color: var(--sc-dock-dragover-bg);
+  --dv-drag-over-border-color: var(--sc-dock-active-outline);
+  --dv-icon-hover-background-color: var(--sc-color-selected);
   --dv-tab-divider-color: var(--sc-color-border-strong);
 }
 /* Discernible edges (#106): real borders where stock dockview relies on background contrast —
    off the STRONG border anchor (the generic border reads ~invisible against the neutral
-   surfaces; edges that orient the user get the heavier step). */
+   surfaces; edges that orient the user get the heavier step). INTERNAL tab edges: dockview's
+   own 1px divider (::before, colored by the --dv-tab-divider-color binding above) is DEAD in
+   default horizontal docks — its rule requires the dv-horizontal class, which the orientation
+   setter only applies on a direction CHANGE (the initial value early-returns) — so we draw the
+   same divider ourselves, scoped :not(.dv-horizontal): if dockview ever fixes the class, its
+   rule takes over and ours stops matching — exactly one divider can ever render (a blanket tab
+   border here would risk 2px edges; Codex !291). Only the LAST tab carries a physical trailing
+   border. */
+.dockview-theme-light .dv-tabs-container:not(.dv-horizontal):not(.dv-tabs-container-vertical) .dv-tab:not(:first-child)::before,
+.dockview-theme-dark .dv-tabs-container:not(.dv-horizontal):not(.dv-tabs-container-vertical) .dv-tab:not(:first-child)::before {
+  content: ' ';
+  position: absolute;
+  top: 0;
+  left: 0;
+  z-index: 5;
+  pointer-events: none;
+  width: 1px;
+  height: 100%;
+  background-color: var(--dv-tab-divider-color);
+}
 .dockview-theme-light .dv-tabs-and-actions-container,
 .dockview-theme-dark .dv-tabs-and-actions-container {
   border-bottom: 1px solid var(--sc-color-border-strong);
   box-sizing: border-box;
 }
-.dockview-theme-light .dv-tab,
-.dockview-theme-dark .dv-tab {
+.dockview-theme-light .dv-tabs-container .dv-tab:last-child,
+.dockview-theme-dark .dv-tabs-container .dv-tab:last-child {
   border-right: 1px solid var(--sc-color-border-strong);
 }
 /* Each group's front tab carries the primary accent (inset — no layout shift): with edges on

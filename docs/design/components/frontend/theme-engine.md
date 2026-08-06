@@ -12,7 +12,7 @@ every component, framework or AntD or canvas, renders from one token source.
 
 > **Color model (ADR-0020, refining ADR-0017).** The color axis is a **two-tier-editable palette**:
 > the editable layer is **Tier 1 — ~15 AntD-v5-aligned semantic anchors** (`--sc-color-primary`,
-> `--sc-color-bg-{base,surface,elevated}`, `--sc-color-border{,-subtle}`,
+> `--sc-color-bg-{base,surface,elevated}`, `--sc-color-border{,-strong,-subtle}`,
 > `--sc-color-text{,-secondary,-disabled}`, `--sc-color-{success,warning,error,info}`,
 > `--sc-color-selected`, `--sc-color-overlay`); **Tier 2 — component tokens** (`--sc-table-*`,
 > `--sc-dock-*`, `--sc-form-*`, `--sc-chart-*`, and the retained finance domain tokens
@@ -109,9 +109,16 @@ document) that (a) binds the `--dv-*` chrome variables to the Tier-2 `--sc-dock-
 both `dockview-theme-light|dark` classes — so app/user themes reach the dock through the normal
 anchor cascade — and (b) draws the edges stock dockview lacks (it separates tabs and groups by
 background contrast alone): tab dividers, the tab-bar/content boundary, and the group separator
-are real 1px borders off `--sc-color-border-strong`, and each group's front tab carries an inset
-`--sc-dock-active-outline` accent. Guards: the layout unit suite pins the bindings; the theme e2e
-pins that the edges exist and follow the mode.
+are real 1px borders off `--sc-color-border-strong` (internal tab edges are the bridge's OWN 1px
+divider — dockview's is dead in default horizontal docks (its rule needs a `dv-horizontal` class
+the orientation setter only applies on a direction change) — scoped `:not(.dv-horizontal)` so if
+dockview ever fixes that class its divider takes over and ours stops matching: exactly one can
+render, edges never double; only the last tab carries a physical trailing border), and each
+group's front tab carries an inset `--sc-dock-active-outline` accent. Secondary chrome (drop-target border color, icon hover, paneview header border) is bound
+too; the floating-group variables are deliberately NOT bound — the shell does not expose floating
+groups — and pick up bindings if that ever changes. Guards: the layout unit suite pins the
+bindings; the theme e2e pins that the edges exist, follow the mode, and are exactly 1px between
+adjacent tabs.
 
 **Stored-theme key aliasing.** Themes saved before ADR-0020 reference the old anchor names; the engine
 applies a **read-time alias map** (old→new, e.g. `--sc-color-bg`→`--sc-color-bg-base`,

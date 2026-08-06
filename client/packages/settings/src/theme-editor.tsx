@@ -32,6 +32,7 @@ const ANCHOR_LABELS: Record<string, string> = {
   '--sc-color-bg-surface': 'Surface',
   '--sc-color-bg-elevated': 'Elevated surface',
   '--sc-color-border': 'Border',
+  '--sc-color-border-strong': 'Strong border',
   '--sc-color-border-subtle': 'Subtle border',
   '--sc-color-text': 'Text',
   '--sc-color-text-secondary': 'Secondary text',
