@@ -21,4 +21,11 @@ public interface SessionView {
 
     /** Encode + send the notification to this session. Called serially per session (ordered). */
     void deliver(NotificationEvent event);
+
+    /**
+     * Tell this session its mailbox lost {@code droppedCount} deliveries so far (#51): sent out-of-band
+     * (never through the droppable mailbox), on the delivery executor. The implementation owns the
+     * compatibility gate — a session that negotiated {@code < 1.15} must never receive the push.
+     */
+    void notifyGap(long droppedCount);
 }

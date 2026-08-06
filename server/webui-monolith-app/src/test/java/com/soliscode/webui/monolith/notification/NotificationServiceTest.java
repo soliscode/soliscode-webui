@@ -29,6 +29,7 @@ class NotificationServiceTest {
         private final Set<String> roles;
         private final String appId;
         private final List<String> received = new CopyOnWriteArrayList<>();
+        private final List<Long> gaps = new CopyOnWriteArrayList<>();
         private volatile boolean active = true;
         private Runnable afterDeliver = () -> { };
 
@@ -69,6 +70,11 @@ class NotificationServiceTest {
         public void deliver(final NotificationEvent event) {
             received.add(event.id());
             afterDeliver.run(); // signal AFTER recording so a latch can't fire before the add is visible
+        }
+
+        @Override
+        public void notifyGap(final long droppedCount) {
+            gaps.add(droppedCount);
         }
     }
 
@@ -285,6 +291,86 @@ class NotificationServiceTest {
         final List<NotificationEvent> read = service.recent("u1", Set.of("trader"), APP, 10);
         assertEquals(1, read.size());
         assertEquals("n-old", read.get(0).id());
+    }
+
+    @Test
+    void overflowSignalsOneGapPerEpisode() {
+        final List<Runnable> deferred = new ArrayList<>();
+        final FakeSession session = new FakeSession("s1", "u1", Set.of(), APP);
+        final var service = new DefaultNotificationService(registryOf(session), deferred::add, 2);
+
+        for (int i = 0; i < 5; i++) {
+            service.raise(event("n" + i, Audience.all())); // capacity 2 → 3 drops, ONE episode
+        }
+        deferred.forEach(Runnable::run); // the drain + the single out-of-band gap dispatch
+
+        assertEquals(List.of(1L), session.gaps, "one gap per episode, stamped with the first drop's count");
+        assertEquals(List.of("n0", "n1"), session.received);
+    }
+
+    @Test
+    void episodeRearmsAfterFullDrain() {
+        final List<Runnable> deferred = new ArrayList<>();
+        final FakeSession session = new FakeSession("s1", "u1", Set.of(), APP);
+        final var service = new DefaultNotificationService(registryOf(session), deferred::add, 1);
+
+        service.raise(event("n0", Audience.all()));
+        service.raise(event("n1", Audience.all())); // drop → gap #1
+        deferred.forEach(Runnable::run); // drain (queue empties → episode re-arms) + gap dispatch
+        deferred.clear();
+
+        service.raise(event("n2", Audience.all()));
+        service.raise(event("n3", Audience.all())); // drop → NEW episode → gap #2
+        deferred.forEach(Runnable::run);
+
+        assertEquals(List.of(1L, 2L), session.gaps, "a drained mailbox re-arms; cumulative count carried");
+        assertEquals(List.of("n0", "n2"), session.received);
+    }
+
+    @Test
+    void healServedRearmsWithoutDraining() {
+        final List<Runnable> deferred = new ArrayList<>();
+        final FakeSession session = new FakeSession("s1", "u1", Set.of(), APP);
+        final var service = new DefaultNotificationService(registryOf(session), deferred::add, 1);
+
+        service.raise(event("n0", Audience.all()));
+        service.raise(event("n1", Audience.all())); // drop → gap #1 (queue still full: never drained)
+        service.raise(event("n2", Audience.all())); // drop, same episode → no new gap
+        service.healServed("s1"); // the heal consumed the signal
+        service.raise(event("n3", Audience.all())); // drop → fresh episode → gap #2
+        deferred.forEach(Runnable::run);
+
+        assertEquals(List.of(1L, 3L), session.gaps, "healServed re-arms even while the queue is full");
+    }
+
+    @Test
+    void gapTargetsOnlyTheOverflowedSession() {
+        final List<Runnable> deferred = new ArrayList<>();
+        final FakeSession slow = new FakeSession("s1", "u1", Set.of(), APP);
+        final FakeSession healthy = new FakeSession("s2", "u2", Set.of(), APP);
+        final var service = new DefaultNotificationService(registryOf(slow, healthy), deferred::add, 1);
+
+        service.raise(event("n0", Audience.session("s1")));
+        service.raise(event("n1", Audience.session("s1"))); // only s1's mailbox overflows
+        deferred.forEach(Runnable::run);
+
+        assertEquals(List.of(1L), slow.gaps);
+        assertTrue(healthy.gaps.isEmpty(), "a healthy session never sees another session's gap");
+    }
+
+    @Test
+    void gapDispatchSkipsASessionThatLeftTheRegistry() {
+        final List<Runnable> deferred = new ArrayList<>();
+        final FakeSession session = new FakeSession("s1", "u1", Set.of(), APP);
+        final List<SessionView> live = new ArrayList<>(List.of(session));
+        final var service = new DefaultNotificationService(() -> live, deferred::add, 1);
+
+        service.raise(event("n0", Audience.all()));
+        service.raise(event("n1", Audience.all())); // drop → gap dispatch queued
+        live.clear(); // session disconnects before the dispatch task runs
+        deferred.forEach(Runnable::run);
+
+        assertTrue(session.gaps.isEmpty(), "dispatch re-resolves the session and skips a closed one");
     }
 
     @Test

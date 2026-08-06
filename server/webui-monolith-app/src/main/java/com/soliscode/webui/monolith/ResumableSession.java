@@ -85,6 +85,8 @@ final class ResumableSession {
     private static final int MAX_LOCATE_PREFIX = 256;
     // Welcome capability advertising the RANGE key-range query (selection across an unloaded anchor, #53).
     private static final String CAPABILITY_RANGE = "range";
+    // Welcome capability advertising the NOTIFICATIONS_GET recent-history query (gap/heal recovery, #51).
+    private static final String CAPABILITY_NOTIFICATION_RECOVERY = "notification-recovery";
     // A RANGE spanning more rows than this, or whose keys exceed the byte budget, truncates (no keys) rather
     // than partial-selecting. The byte budget keeps one RANGED reply well under the 1 MB default max frame
     // size and a small fraction of the resume buffer, whatever the key lengths.
@@ -125,6 +127,9 @@ final class ResumableSession {
     private volatile Session socket;
     private volatile boolean bound;
     private volatile boolean closed;
+    // The minor the CURRENT binding's HELLO negotiated (per-binding: a client may upgrade between
+    // connects). Gates unsolicited pushes a pre-1.15 codec would reject (NOTIFICATION_GAP, #51).
+    private volatile int clientProtocolMinor;
     // Bumped on every bind/detach; lets a stale retention-teardown task detect it was superseded.
     private final AtomicLong bindGen = new AtomicLong();
 
@@ -190,7 +195,8 @@ final class ResumableSession {
      * The terminal rejects are emitted AFTER the lock, since a detached send would only buffer-and-lose
      * them. Returns false if the session was torn down concurrently (the caller starts a fresh session).
      */
-    boolean rebindAndReauthorize(final Session newSocket, final Set<String> newRoles) {
+    boolean rebindAndReauthorize(final Session newSocket, final Set<String> newRoles,
+            final int negotiatedMinor) {
         final List<DroppedSub> dropped;
         final List<DroppedSub> stale;
         synchronized (lifecycleLock) {
@@ -202,6 +208,10 @@ final class ResumableSession {
             final boolean changed = !newRoles.equals(this.roles);
             this.roles = newRoles;
             dropped = changed ? dropForbiddenSubscriptions() : List.of();
+            // The minor is per-binding and must be visible BEFORE the session re-attaches: a
+            // version-gated push (NOTIFICATION_GAP, #51) racing the rebind must never gate on the
+            // previous binding's version (a downgraded reconnect would receive an undecodable frame).
+            this.clientProtocolMinor = negotiatedMinor;
             this.socket = newSocket; // bind the new socket now that the forbidden streams are deregistered
             this.bound = true;
             bindGen.incrementAndGet();
@@ -389,9 +399,10 @@ final class ResumableSession {
         return true;
     }
 
-    /** Binds the initial socket on session creation. */
-    void bind(final Session newSocket) {
+    /** Binds the initial socket on session creation, recording the binding's negotiated minor with it. */
+    void bind(final Session newSocket, final int negotiatedMinor) {
         synchronized (lifecycleLock) {
+            this.clientProtocolMinor = negotiatedMinor;
             this.socket = newSocket;
             this.bound = true;
             bindGen.incrementAndGet();
@@ -454,7 +465,33 @@ final class ResumableSession {
                 .addCapabilities(CAPABILITY_LOCATE)
                 // Advertise RANGE so a client extends a Shift range across an unloaded anchor (#53 slice 2).
                 .addCapabilities(CAPABILITY_RANGE)
+                // Advertise the recent-history backfill query so a 1.15 client heals gaps (#51).
+                .addCapabilities(CAPABILITY_NOTIFICATION_RECOVERY)
                 .build());
+    }
+
+    /** The current binding's negotiated protocol minor — gates version-sensitive unsolicited pushes. */
+    int clientProtocolMinor() {
+        return clientProtocolMinor;
+    }
+
+    /**
+     * Sends {@code payload} only if the CURRENT binding's negotiated minor is at least
+     * {@code minMinor}, atomically with rebind (under {@code lifecycleLock}) — closing the gate-then-send
+     * TOCTOU where a version-gated push passes the gate on an old binding, stalls, and then writes to a
+     * since-downgraded client's socket (#51). Same lock discipline as {@link #runIfCurrent} (the
+     * lifecycleLock → sendLock order is already established by the WS_* reply path; nothing takes them
+     * in reverse). Returns whether the frame was sent.
+     */
+    boolean sendIfMinorAtLeast(final int minMinor, final int subId, final MsgType type,
+            final Message payload) {
+        synchronized (lifecycleLock) {
+            if (closed || clientProtocolMinor < minMinor) {
+                return false;
+            }
+            send(subId, type, payload);
+            return true;
+        }
     }
 
     /** Sends a control frame on this session's seq/buffer/socket (PONG/ERROR/etc.). */

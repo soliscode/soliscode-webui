@@ -2,6 +2,7 @@ package com.soliscode.webui.monolith;
 
 import javax.sql.DataSource;
 
+import org.springframework.boot.sql.init.dependency.DependsOnDatabaseInitialization;
 import org.springframework.context.annotation.Bean;
 import org.springframework.context.annotation.Configuration;
 
@@ -21,6 +22,9 @@ import io.micrometer.core.instrument.MeterRegistry;
 public class NotificationHistoryConfiguration {
 
     @Bean(destroyMethod = "close")
+    // The adapter's startup retention sweep touches notification_history immediately, so the bean must
+    // initialize AFTER Flyway has applied V4 — without this it races the migration in a fresh context.
+    @DependsOnDatabaseInitialization
     AsyncNotificationHistory notificationHistory(final DataSource dataSource, final MeterRegistry registry) {
         return new AsyncNotificationHistory(new SqlNotificationHistoryRepository(dataSource), registry);
     }

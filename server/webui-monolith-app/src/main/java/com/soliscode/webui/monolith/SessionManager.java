@@ -92,16 +92,20 @@ public final class SessionManager {
         return instance;
     }
 
-    /** Creates a fresh session bound to {@code socket}, owned by {@code principal}'s subject. */
+    /**
+     * Creates a fresh session bound to {@code socket}, owned by {@code principal}'s subject.
+     * {@code negotiatedMinor} is the HELLO's protocol minor, recorded atomically with the bind (it
+     * gates version-sensitive pushes, #51).
+     */
     ResumableSession create(final Session socket, final AuthPrincipal principal,
-            final MarketDataBackend backend) {
+            final MarketDataBackend backend, final int negotiatedMinor) {
         final String sessionId = "s-" + UUID.randomUUID().toString().substring(0, 8);
         // Unguessable resume token (a guessable one would let any client claim the session).
         final String token = "r-" + UUID.randomUUID();
         final ResumableSession session = new ResumableSession(sessionId, token, principal, authorizer,
                 limits, backend, bufferFrames, bufferBytes, frameMetrics);
         byToken.put(token, session);
-        session.bind(socket);
+        session.bind(socket, negotiatedMinor);
         log.info("SWP session created: session={}", sessionId);
         return session;
     }
@@ -111,7 +115,8 @@ public final class SessionManager {
      * resuming principal is a different subject (no cross-user hijack). The caller then drives
      * {@link ResumableSession#resume}; a null return means fall back to {@link #create}.
      */
-    ResumableSession resume(final String token, final Session socket, final AuthPrincipal principal) {
+    ResumableSession resume(final String token, final Session socket, final AuthPrincipal principal,
+            final int negotiatedMinor) {
         final ResumableSession session = byToken.get(token);
         if (session == null || !session.subject().equals(principal.subject())) {
             return null;
@@ -121,7 +126,7 @@ public final class SessionManager {
         // downgraded reconnect leaks no delta during the rebind and the forbidden sub is neither replayed
         // from the resume buffer nor listed CONTINUOUS in the RESUMED the caller then drives. rebind is
         // serialized with retention teardown; false means it was torn down concurrently (start fresh).
-        if (!session.rebindAndReauthorize(socket, principal.roles())) {
+        if (!session.rebindAndReauthorize(socket, principal.roles(), negotiatedMinor)) {
             return null;
         }
         log.info("SWP session resumed: session={}", session.sessionId());

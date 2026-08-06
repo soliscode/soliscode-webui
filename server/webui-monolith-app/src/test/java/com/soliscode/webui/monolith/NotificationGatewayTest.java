@@ -10,11 +10,14 @@ import com.soliscode.webui.transport.spi.BusNotification;
 import com.soliscode.webui.transport.spi.BusNotificationAction;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
  * The UI-server adapt of a bus notification (issue #52): a notification arriving from a remote adapter maps
  * to a domain event that PRESERVES the adapter-stamped id + timestamp (never re-stamped) so an at-least-once
- * redelivery dedupes on id; an unknown severity name degrades to INFO (forward-compat).
+ * redelivery dedupes on id; an unknown severity name degrades to INFO (forward-compat). Also pins the
+ * NOTIFICATION_GAP compatibility gate (doc 08 §Notification recovery, #51).
  */
 class NotificationGatewayTest {
 
@@ -40,5 +43,15 @@ class NotificationGatewayTest {
         final BusNotification bus =
                 new BusNotification("id", "src", "PANIC", "T", "B", "e", List.of(), 1L);
         assertEquals(Severity.INFO, NotificationGateway.toEvent(bus, "app").severity());
+    }
+
+    @Test
+    void gapPushRequiresTheRecoveryMinor() {
+        // The unsolicited push goes only to sessions that negotiated >= 1.15 — an older client's codec
+        // rejects an unknown MsgType, so pushing at it would break the session it is meant to heal (#51).
+        assertFalse(NotificationGateway.gapCapable(0), "pre-capability HELLO never gets the push");
+        assertFalse(NotificationGateway.gapCapable(14), "a 1.14 client cannot decode MsgType 71");
+        assertTrue(NotificationGateway.gapCapable(15), "the introducing minor");
+        assertTrue(NotificationGateway.gapCapable(16), "and every later minor (additive)");
     }
 }

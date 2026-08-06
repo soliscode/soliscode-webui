@@ -9,6 +9,9 @@ import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.Executor;
 import java.util.concurrent.atomic.AtomicLong;
 
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+
 /**
  * Default fan-out: resolves an event's audience against the {@link SessionRegistry} (app- and
  * entitlement-scoped) and enqueues delivery to each matching session's ordered {@link SessionMailbox}.
@@ -22,6 +25,8 @@ public final class DefaultNotificationService implements NotificationService {
 
     /** Default per-session mailbox depth before overflow (counted) — notifications are low-rate. */
     public static final int DEFAULT_MAILBOX_CAPACITY = 256;
+
+    private static final Logger log = LoggerFactory.getLogger(DefaultNotificationService.class);
 
     private final SessionRegistry registry;
     private final Executor executor;
@@ -71,6 +76,14 @@ public final class DefaultNotificationService implements NotificationService {
     }
 
     @Override
+    public void healServed(final String sessionId) {
+        final SessionMailbox mailbox = mailboxes.get(sessionId);
+        if (mailbox != null) {
+            mailbox.rearm(); // the heal consumed the signal: a later drop starts a new episode
+        }
+    }
+
+    @Override
     public void forget(final String sessionId) {
         mailboxes.remove(sessionId);
     }
@@ -86,7 +99,29 @@ public final class DefaultNotificationService implements NotificationService {
     }
 
     private SessionMailbox mailbox(final String sessionId) {
-        return mailboxes.computeIfAbsent(sessionId, id -> new SessionMailbox(executor, mailboxCapacity, dropped));
+        return mailboxes.computeIfAbsent(sessionId,
+                id -> new SessionMailbox(executor, mailboxCapacity, dropped, count -> dispatchGap(id, count)));
+    }
+
+    /**
+     * Sends the gap signal out-of-band (#51): as its own task on the delivery executor — never inline on
+     * the producer's raise() thread (the socket write is synchronous) and never through the droppable
+     * mailbox. The session is re-resolved at dispatch time so a since-closed session is simply skipped;
+     * the view owns the version gate.
+     */
+    private void dispatchGap(final String sessionId, final long droppedCount) {
+        executor.execute(() -> {
+            for (final SessionView session : registry.sessions()) {
+                if (session.sessionId().equals(sessionId)) {
+                    try {
+                        session.notifyGap(droppedCount);
+                    } catch (final RuntimeException e) {
+                        log.warn("NOTIFICATION_GAP send failed: session={}", sessionId, e);
+                    }
+                    return;
+                }
+            }
+        });
     }
 
     private static boolean matches(final Audience audience, final SessionView session) {

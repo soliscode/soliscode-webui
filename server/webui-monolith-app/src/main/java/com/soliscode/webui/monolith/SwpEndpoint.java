@@ -47,6 +47,8 @@ import com.soliscode.webui.protocol.v1.Metadata;
 import com.soliscode.webui.protocol.v1.MetadataGet;
 import com.soliscode.webui.protocol.v1.MetadataUpdate;
 import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.v1.Notifications;
+import com.soliscode.webui.protocol.v1.NotificationsGet;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.Pong;
 import com.soliscode.webui.protocol.v1.Range;
@@ -196,6 +198,7 @@ public final class SwpEndpoint {
             case MSG_TYPE_ACTION_LOG -> onActionLog(frame);
             case MSG_TYPE_CLIENT_METRICS -> onClientMetrics(frame);
             case MSG_TYPE_METADATA_GET -> onMetadataGet(frame);
+            case MSG_TYPE_NOTIFICATIONS_GET -> onNotificationsGet(src, frame);
             // WS_* read and mutate owner-scoped state and reply on this socket; guard atomically (like
             // the subscription ops) so a stale socket that loses the session to a reconnect mid-flight
             // can't still persist/serve through the newly bound one (runIfCurrent holds the lifecycleLock).
@@ -305,9 +308,13 @@ public final class SwpEndpoint {
             return;
         }
         // Reconnect path: rejoin the named session if it is still retained and ours.
+        // This HELLO's minor rides the bind/rebind atomically (a version-gated push racing the rebind
+        // must never gate on the previous binding's version, #51).
+        final int negotiatedMinor = hello.getProto().getMinor();
         final Resume resume = hello.hasResume() ? hello.getResume() : null;
         if (resume != null && !resume.getSessionToken().isEmpty()) {
-            final ResumableSession resumed = sessions.resume(resume.getSessionToken(), socket, principal);
+            final ResumableSession resumed =
+                    sessions.resume(resume.getSessionToken(), socket, principal, negotiatedMinor);
             if (resumed != null) {
                 this.session = resumed;
                 this.handshaken = true;
@@ -316,7 +323,7 @@ public final class SwpEndpoint {
             }
             // Unknown/expired/foreign token: fall through to a fresh session (new WELCOME).
         }
-        this.session = sessions.create(socket, principal, backend);
+        this.session = sessions.create(socket, principal, backend, negotiatedMinor);
         this.handshaken = true;
         // Server-originated session-start audit (#84). Recorded HERE — after authentication, where the
         // subject, session id and app id are all known and server-derived — rather than relying on the
@@ -463,6 +470,35 @@ public final class SwpEndpoint {
             }
         }
         session.send(0, MsgType.MSG_TYPE_METADATA, frame.correlation(), reply.build());
+    }
+
+    /**
+     * NOTIFICATIONS_GET → NOTIFICATIONS (doc 08 §Notification recovery, #51): the session's
+     * entitlement-scoped recent history (subject + roles are server-derived, never client input), for
+     * panel backfill on connect/reconnect and NOTIFICATION_GAP healing. Ordering matters: the overflow
+     * episode is re-armed BEFORE the read (a drop after the rearm re-signals; the reverse order would
+     * consume the gap signal against a read that missed the drop), and both state-touching steps run
+     * under {@code runIfCurrent} so a stale socket that lost the session to a reconnect can neither
+     * clear the new binding's episode nor emit its reply — while the history read itself (which may
+     * park briefly on the drain barrier) stays OUTSIDE the lifecycle lock. Gateway not up yet → empty
+     * reply, the correlated contract still holds.
+     */
+    private void onNotificationsGet(final Session src, final SwpFrame frame) {
+        final NotificationsGet get = frame.payload() instanceof final NotificationsGet g
+                ? g : NotificationsGet.getDefaultInstance();
+        final NotificationGateway gateway = NotificationGateway.instance();
+        if (gateway == null) {
+            session.runIfCurrent(src, () -> session.send(0, MsgType.MSG_TYPE_NOTIFICATIONS,
+                    frame.correlation(), Notifications.getDefaultInstance()));
+            return;
+        }
+        if (!session.runIfCurrent(src, () -> gateway.healServed(session.sessionId()))) {
+            return; // superseded by a reconnect: the new binding heals itself on WELCOME/RESUMED
+        }
+        final Notifications reply =
+                gateway.recentAsProto(session.subject(), Set.copyOf(session.roles()), get.getLimit());
+        session.runIfCurrent(src,
+                () -> session.send(0, MsgType.MSG_TYPE_NOTIFICATIONS, frame.correlation(), reply));
     }
 
     // Owner-scoped resource CRUD (doc 08 §workspace; doc 09 §Tenancy). Every op is scoped to the
