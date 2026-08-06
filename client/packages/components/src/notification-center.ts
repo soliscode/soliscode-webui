@@ -16,6 +16,11 @@ export interface Notification {
   actions: NotificationActionData[];
   origin: 'server' | 'client';
   ack?: { by: 'user'; ts: number };
+  /**
+   * Healed history (doc 08 §Notification recovery, #51): ingested via {@link NotificationCenter.ingestBackfill}
+   * — panel-only presentation (the toast presenter and sound engine skip it), still counted unacked.
+   */
+  backfill?: boolean;
 }
 
 /** A client-raised notification (command reject/timeout, error boundaries) — the store assigns id/ts. */
@@ -34,6 +39,13 @@ export interface NotificationCenter {
    * effects like sound on a genuinely-new notification.
    */
   ingest(notification: Notification): boolean;
+  /**
+   * Ingest healed history (#51): deduped by id like {@link ingest}, but inserted at its ts-ordered
+   * position in the newest-first ring (a blind head-unshift would corrupt panel order — backfill is
+   * usually OLDER than live items) and flagged {@code backfill} so presentation stays panel-only.
+   * Returns whether it was accepted.
+   */
+  ingestBackfill(notification: Notification): boolean;
   /** Raise a client-originated notification; returns its generated id. */
   raise(notification: ClientNotification): string;
   ack(id: string): void;
@@ -82,6 +94,15 @@ export function createNotificationCenter(
     }
   };
 
+  const evictPastCapacity = (): void => {
+    while (items.length > capacity) {
+      const evicted = items.pop();
+      if (evicted) {
+        ids.delete(evicted.id);
+      }
+    }
+  };
+
   const add = (notification: Notification): boolean => {
     if (ids.has(notification.id)) {
       return false; // dedupe by id (multi-window / resume backfill show each once)
@@ -89,18 +110,41 @@ export function createNotificationCenter(
     ids.add(notification.id);
     Object.freeze(notification.actions);
     items.unshift(Object.freeze(notification));
-    while (items.length > capacity) {
-      const evicted = items.pop();
-      if (evicted) {
-        ids.delete(evicted.id);
-      }
+    evictPastCapacity();
+    return true;
+  };
+
+  // Backfill takes the ts-ordered path (#51): walk forward from the head (newest first) to the first
+  // item at-or-older and insert there — healed history is usually older than live items, and a blind
+  // unshift would show it above them in the panel.
+  const addOrdered = (notification: Notification): boolean => {
+    if (ids.has(notification.id)) {
+      return false;
     }
+    ids.add(notification.id);
+    Object.freeze(notification.actions);
+    let index = 0;
+    // Equal-inclusive walk: same-ts items keep their relative (arrival) order — wire micros collapse
+    // to millis, so ties are common; the new arrival slots BELOW its equal-ts peers, never above.
+    while (index < items.length && (items[index]?.ts ?? 0) >= notification.ts) {
+      index += 1;
+    }
+    items.splice(index, 0, Object.freeze(notification));
+    evictPastCapacity();
     return true;
   };
 
   return {
     ingest(notification) {
       const added = add({ ...notification, origin: 'server' });
+      if (added) {
+        publish();
+      }
+      return added;
+    },
+
+    ingestBackfill(notification) {
+      const added = addOrdered({ ...notification, origin: 'server', backfill: true });
       if (added) {
         publish();
       }

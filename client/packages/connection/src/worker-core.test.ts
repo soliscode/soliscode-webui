@@ -22,7 +22,9 @@ import {
   MetadataSchema,
   MetadataUpdateSchema,
   MsgType,
+  NotificationGapSchema,
   NotificationSchema,
+  NotificationsSchema,
   type Range,
   RangedSchema,
   Severity,
@@ -1785,6 +1787,161 @@ describe('worker notification routing', () => {
       serverFrame(2, MsgType.NOTIFICATION, 0, create(NotificationSchema, { id: 'n-2', title: 'x' }))
     );
     expect(notifications(a.posted)[0]?.severity).toBe('info');
+  });
+});
+
+describe('worker notification recovery (#51)', () => {
+  beforeEach(() => {
+    FakeWebSocket.instances = [];
+    vi.stubGlobal('WebSocket', FakeWebSocket);
+    vi.useFakeTimers();
+    vi.setSystemTime(0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  });
+
+  const notifications = (posted: unknown[]): NotificationMessage[] =>
+    posted.filter(
+      (m): m is NotificationMessage =>
+        typeof m === 'object' && m !== null && (m as { kind?: string }).kind === 'notification'
+    );
+
+  /** The decoded NOTIFICATIONS_GET frames the worker sent, in order. */
+  const healRequests = (ws: FakeWebSocket) =>
+    ws.sent.map((b) => decodeProto(b)).filter((f) => f.type === MsgType.NOTIFICATIONS_GET);
+
+  const bootConnected = (capabilities: string[]) => {
+    const scope: HostScope = { onconnect: null };
+    runConnectionWorker(scope, { allowedWsOrigins: ['ws://x'] });
+    const a = fakePort();
+    scope.onconnect?.({ ports: [a.port] });
+    a.send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, { sessionId: 's-1', heartbeatMs: 5000, capabilities })
+      )
+    );
+    return { scope, a };
+  };
+
+  const wireNotification = (id: string, tsMicros: bigint) =>
+    create(NotificationSchema, { id, severity: Severity.INFO, title: id, tsMicros });
+
+  /** Emit the server's NOTIFICATIONS reply echoing the worker's pending heal correlation. */
+  const emitHealReply = (ids: [string, bigint][], correlationOverride?: bigint) => {
+    const pending = healRequests(socket()).at(-1);
+    const correlation = correlationOverride ?? pending?.correlation ?? 0n;
+    socket().emit(
+      encodeProto({
+        seq: 50n,
+        type: MsgType.NOTIFICATIONS,
+        subId: 0,
+        correlation,
+        payload: create(NotificationsSchema, {
+          notifications: ids.map(([id, ts]) => wireNotification(id, ts)),
+        }),
+      })
+    );
+  };
+
+  it('heals on WELCOME when the server advertises notification-recovery', () => {
+    bootConnected(['notification-recovery']);
+    const requests = healRequests(socket());
+    expect(requests).toHaveLength(1);
+    expect(requests[0]?.correlation).toBeGreaterThan(0n);
+  });
+
+  it('never sends NOTIFICATIONS_GET without the capability (fail closed)', () => {
+    bootConnected(['locate', 'range']);
+    expect(healRequests(socket())).toHaveLength(0);
+  });
+
+  it('heals again on NOTIFICATION_GAP', () => {
+    bootConnected(['notification-recovery']);
+    socket().emit(
+      serverFrame(2, MsgType.NOTIFICATION_GAP, 0, create(NotificationGapSchema, { dropped: 3n }))
+    );
+    expect(healRequests(socket())).toHaveLength(2); // WELCOME heal + gap heal
+  });
+
+  it('fans the heal reply backfill-flagged and ignores a stale correlation', () => {
+    const { a } = bootConnected(['notification-recovery']);
+    emitHealReply([['n-old', 1_000_000n]]);
+    const got = notifications(a.posted);
+    expect(got).toHaveLength(1);
+    expect(got[0]).toMatchObject({ id: 'n-old', backfill: true, ts: 1_000 });
+
+    emitHealReply([['n-stale', 2_000_000n]], 999n); // no pending GET with this correlation
+    expect(notifications(a.posted)).toHaveLength(1);
+  });
+
+  it('replays the session backlog (live + healed, ts-ordered, deduped) to a late window', () => {
+    const { scope, a } = bootConnected(['notification-recovery']);
+    socket().emit(serverFrame(2, MsgType.NOTIFICATION, 0, wireNotification('n-live', 5_000_000n)));
+    emitHealReply([
+      ['n-heal', 1_000_000n],
+      ['n-live', 5_000_000n], // overlaps live delivery: deduped, not doubled
+    ]);
+
+    const late = fakePort();
+    scope.onconnect?.({ ports: [late.port] });
+    const replayed = notifications(late.posted);
+    expect(replayed.map((m) => m.id)).toEqual(['n-heal', 'n-live']); // ts-ascending, deduped
+    expect(replayed.every((m) => m.backfill === true)).toBe(true);
+
+    // The original window saw the live one unflagged and the healed one flagged, no duplicate.
+    const first = notifications(a.posted);
+    expect(first.map((m) => [m.id, m.backfill ?? false])).toEqual([
+      ['n-live', false],
+      ['n-heal', true],
+    ]);
+  });
+
+  it('logout clears the backlog — a later window never sees the previous user notifications', () => {
+    const { scope, a } = bootConnected(['notification-recovery']);
+    socket().emit(
+      serverFrame(2, MsgType.NOTIFICATION, 0, wireNotification('n-private', 1_000_000n))
+    );
+    expect(notifications(a.posted)).toHaveLength(1);
+
+    a.send({ type: 'logout' });
+    const late = fakePort();
+    scope.onconnect?.({ ports: [late.port] });
+    expect(notifications(late.posted)).toHaveLength(0); // session history gone with the session
+  });
+
+  it('clears the backlog when a reconnect yields a FRESH session', async () => {
+    const { scope, a } = bootConnected(['notification-recovery']);
+    socket().emit(
+      serverFrame(2, MsgType.NOTIFICATION, 0, wireNotification('n-old-session', 1_000_000n))
+    );
+    socket().close();
+    await vi.advanceTimersByTimeAsync(1_000);
+    socket(1).open();
+    socket(1).emit(
+      serverFrame(
+        1,
+        MsgType.WELCOME,
+        0,
+        create(WelcomeSchema, {
+          sessionId: 's-2', // fresh session: resume not honoured
+          heartbeatMs: 5000,
+          capabilities: ['notification-recovery'],
+        })
+      )
+    );
+
+    const late = fakePort();
+    scope.onconnect?.({ ports: [late.port] });
+    expect(notifications(late.posted)).toHaveLength(0); // old session's backlog is gone
+    expect(healRequests(socket(1))).toHaveLength(1); // and the fresh session healed itself
+    expect(notifications(a.posted).map((m) => m.id)).toEqual(['n-old-session']); // pre-drop history kept in-window
   });
 });
 

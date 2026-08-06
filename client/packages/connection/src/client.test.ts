@@ -682,6 +682,70 @@ describe('createConnectionClient', () => {
   });
 });
 
+describe('notification pre-listener buffer (#51 boot race)', () => {
+  const message = (id: string, backfill?: boolean) => ({
+    kind: 'notification' as const,
+    id,
+    severity: 'info' as const,
+    title: id,
+    body: '',
+    eventClass: 'evt',
+    actions: [],
+    ts: 1,
+    ...(backfill ? { backfill: true } : {}),
+  });
+
+  it('replays pre-subscribe arrivals backfill-flagged, then passes live through unflagged', () => {
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit(message('n-1')); // heal/live arrivals before the runtime mounts (React effect)
+    emit(message('n-2', true));
+
+    const got: string[] = [];
+    client.onNotification((n) => got.push(`${n.id}:${String(n.backfill ?? false)}`));
+    // Replay is history to the subscriber regardless of how it arrived: flagged, panel-only.
+    expect(got).toEqual(['n-1:true', 'n-2:true']);
+
+    emit(message('n-3'));
+    expect(got).toEqual(['n-1:true', 'n-2:true', 'n-3:false']); // live stays unflagged
+  });
+
+  it('logout/expiry clears the ring — a post-re-login subscriber never sees the prior user history', () => {
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit(message('n-private'));
+    emit({ kind: 'auth', state: 'unauthenticated' }); // logout boundary (module-scope client survives)
+
+    const got: string[] = [];
+    client.onNotification((n) => got.push(n.id));
+    expect(got).toHaveLength(0); // no replay across the auth boundary
+
+    emit(message('n-next-session'));
+    expect(got).toEqual(['n-next-session']); // live delivery unaffected
+  });
+
+  it('replays to EVERY new subscriber (StrictMode remount discards the first store) and stays bounded', () => {
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    for (let i = 0; i < 510; i += 1) {
+      emit(message(`n-${String(i)}`));
+    }
+    const got: string[] = [];
+    const off = client.onNotification((n) => got.push(n.id));
+    expect(got).toHaveLength(500); // bounded: oldest 10 dropped
+    expect(got[0]).toBe('n-10');
+
+    // StrictMode: the first runtime (and its store) is disposed; the remounted one must get the
+    // same replay — the ring is permanent, not consumed by the first subscriber.
+    off();
+    emit(message('n-live'));
+    const later: string[] = [];
+    client.onNotification((n) => later.push(n.id));
+    expect(later).toHaveLength(500); // 'n-live' rode the ring in; oldest dropped to stay bounded
+    expect(later.at(-1)).toBe('n-live');
+  });
+});
+
 describe('panel linking window routing (window-scoped origin exclusion, issue #58)', () => {
   const linkPush = (over: Partial<LinkContextMessage>, ticker: string): LinkContextMessage => ({
     kind: 'linkContext',
