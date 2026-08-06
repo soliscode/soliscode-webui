@@ -31,7 +31,12 @@ import {
   MetadataSchema,
   MetadataUpdateSchema,
 } from './gen/soliscode/swp/v1/metadata_pb.js';
-import { NotificationSchema } from './gen/soliscode/swp/v1/notification_pb.js';
+import {
+  NotificationGapSchema,
+  NotificationSchema,
+  NotificationsGetSchema,
+  NotificationsSchema,
+} from './gen/soliscode/swp/v1/notification_pb.js';
 import {
   LocateSchema,
   LocatedSchema,
@@ -116,6 +121,9 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.NOTIFICATION, NotificationSchema],
   [MsgType.ACTION_LOG, ActionLogSchema],
   [MsgType.CLIENT_METRICS, ClientMetricsSchema],
+  [MsgType.NOTIFICATION_GAP, NotificationGapSchema],
+  [MsgType.NOTIFICATIONS_GET, NotificationsGetSchema],
+  [MsgType.NOTIFICATIONS, NotificationsSchema],
 ]);
 
 const TYPE_NAMES = new Map<MsgType, string>([
@@ -156,6 +164,9 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.NOTIFICATION, 'NOTIFICATION'],
   [MsgType.ACTION_LOG, 'ACTION_LOG'],
   [MsgType.CLIENT_METRICS, 'CLIENT_METRICS'],
+  [MsgType.NOTIFICATION_GAP, 'NOTIFICATION_GAP'],
+  [MsgType.NOTIFICATIONS_GET, 'NOTIFICATIONS_GET'],
+  [MsgType.NOTIFICATIONS, 'NOTIFICATIONS'],
 ]);
 
 const TYPES_BY_NAME = new Map<string, MsgType>([...TYPE_NAMES].map(([t, n]) => [n, t]));

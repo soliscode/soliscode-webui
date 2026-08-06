@@ -63,6 +63,12 @@ enum MsgType {
   MSG_TYPE_ACTION_LOG = 69;
   // C→S batched client telemetry samples, aggregated server-side into Micrometer (doc 10 §Client; M6.24).
   MSG_TYPE_CLIENT_METRICS = 70;
+  // Notification recovery (doc 08 §Notification recovery; 1.15, #51). GAP is an unsolicited S→C push,
+  // version-gated: sent only to sessions whose HELLO negotiated minor >= 15. GET → NOTIFICATIONS is a
+  // correlated request/reply for recent history, gated by Welcome.capabilities "notification-recovery".
+  MSG_TYPE_NOTIFICATION_GAP = 71;
+  MSG_TYPE_NOTIFICATIONS_GET = 72;
+  MSG_TYPE_NOTIFICATIONS = 73;
 }
 
 // Negotiated protocol version (`major.minor`, ADR-0015). Carried in HELLO/WELCOME;
