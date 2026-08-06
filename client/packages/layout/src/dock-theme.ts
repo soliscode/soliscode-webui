@@ -63,8 +63,9 @@ const DOCK_THEME_CSS = `
 /* The tab-bar/content boundary is drawn PER PIECE, not on the container (#107): each tab and
    the empty bar space carry the line, and each group's front tab sets it transparent — the
    connected-tab treatment: active tab and panel read as ONE surface, which is also the
-   strongest "this one is open" affordance. The action containers get the line too so it never
-   gaps if group actions ever render. */
+   strongest "this one is open" affordance. The action containers and tab-group chips (chips:
+   unused by the shell today; covered so the line never gaps if tab-group support is ever
+   exposed — Codex !292) get the line too. */
 .dockview-theme-light .dv-tab,
 .dockview-theme-dark .dv-tab,
 .dockview-theme-light .dv-void-container,
@@ -74,7 +75,9 @@ const DOCK_THEME_CSS = `
 .dockview-theme-light .dv-left-actions-container,
 .dockview-theme-dark .dv-left-actions-container,
 .dockview-theme-light .dv-right-actions-container,
-.dockview-theme-dark .dv-right-actions-container {
+.dockview-theme-dark .dv-right-actions-container,
+.dockview-theme-light .dv-tab-group-chip,
+.dockview-theme-dark .dv-tab-group-chip {
   border-bottom: 1px solid var(--sc-color-border-strong);
   box-sizing: border-box;
 }

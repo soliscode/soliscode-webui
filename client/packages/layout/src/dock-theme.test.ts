@@ -40,6 +40,7 @@ describe('dock theme bridge (#106)', () => {
     // panel — never a container-wide border that would run under the active tab.
     expect(css).toContain('border-bottom: 1px solid var(--sc-color-border-strong)');
     expect(css).toContain('.dv-void-container');
+    expect(css).toContain('.dv-tab-group-chip');
     expect(css).toContain('border-bottom-color: transparent');
     expect(css).not.toMatch(/\.dv-tabs-and-actions-container[^{]*\{[^}]*border-bottom/);
     expect(css).toContain('.dv-tab:last-child');
