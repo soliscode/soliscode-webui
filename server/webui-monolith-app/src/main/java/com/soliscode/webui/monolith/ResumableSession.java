@@ -195,7 +195,8 @@ final class ResumableSession {
      * The terminal rejects are emitted AFTER the lock, since a detached send would only buffer-and-lose
      * them. Returns false if the session was torn down concurrently (the caller starts a fresh session).
      */
-    boolean rebindAndReauthorize(final Session newSocket, final Set<String> newRoles) {
+    boolean rebindAndReauthorize(final Session newSocket, final Set<String> newRoles,
+            final int negotiatedMinor) {
         final List<DroppedSub> dropped;
         final List<DroppedSub> stale;
         synchronized (lifecycleLock) {
@@ -207,6 +208,10 @@ final class ResumableSession {
             final boolean changed = !newRoles.equals(this.roles);
             this.roles = newRoles;
             dropped = changed ? dropForbiddenSubscriptions() : List.of();
+            // The minor is per-binding and must be visible BEFORE the session re-attaches: a
+            // version-gated push (NOTIFICATION_GAP, #51) racing the rebind must never gate on the
+            // previous binding's version (a downgraded reconnect would receive an undecodable frame).
+            this.clientProtocolMinor = negotiatedMinor;
             this.socket = newSocket; // bind the new socket now that the forbidden streams are deregistered
             this.bound = true;
             bindGen.incrementAndGet();
@@ -394,9 +399,10 @@ final class ResumableSession {
         return true;
     }
 
-    /** Binds the initial socket on session creation. */
-    void bind(final Session newSocket) {
+    /** Binds the initial socket on session creation, recording the binding's negotiated minor with it. */
+    void bind(final Session newSocket, final int negotiatedMinor) {
         synchronized (lifecycleLock) {
+            this.clientProtocolMinor = negotiatedMinor;
             this.socket = newSocket;
             this.bound = true;
             bindGen.incrementAndGet();
@@ -462,11 +468,6 @@ final class ResumableSession {
                 // Advertise the recent-history backfill query so a 1.15 client heals gaps (#51).
                 .addCapabilities(CAPABILITY_NOTIFICATION_RECOVERY)
                 .build());
-    }
-
-    /** Records the minor the current binding's HELLO negotiated (see {@link #clientProtocolMinor()}). */
-    void clientProtocolMinor(final int minor) {
-        this.clientProtocolMinor = minor;
     }
 
     /** The current binding's negotiated protocol minor — gates version-sensitive unsolicited pushes. */

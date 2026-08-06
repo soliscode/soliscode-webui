@@ -91,12 +91,21 @@ public final class NotificationGateway {
     }
 
     /**
-     * Serves a NOTIFICATIONS_GET (#51): the session's entitlement-scoped recent history as the reply
-     * payload (a requested limit of 0 or beyond the server cap clamps to the cap), then ends the
-     * session's overflow episode — the heal consumed the gap signal.
+     * Ends {@code sessionId}'s overflow episode (#51). The endpoint calls this BEFORE reading the
+     * history for a NOTIFICATIONS_GET: a drop that lands after the rearm starts a fresh episode and
+     * re-signals, so nothing lost between the rearm and the read snapshot ever goes silent — the
+     * opposite order would let a drop during the read consume its signal against stale data.
      */
-    Notifications serveRecent(final String sessionId, final String subject, final Set<String> roles,
-            final int requestedLimit) {
+    void healServed(final String sessionId) {
+        service.healServed(sessionId);
+    }
+
+    /**
+     * The NOTIFICATIONS reply payload for a NOTIFICATIONS_GET (#51): the caller's entitlement-scoped
+     * recent history (a requested limit of 0 or beyond the server cap clamps to the cap). Pure read —
+     * episode state is handled separately by {@link #healServed}, and the caller orders the two.
+     */
+    Notifications recentAsProto(final String subject, final Set<String> roles, final int requestedLimit) {
         final int limit = requestedLimit <= 0 || requestedLimit > MAX_RECENT_LIMIT
                 ? MAX_RECENT_LIMIT
                 : requestedLimit;
@@ -104,7 +113,6 @@ public final class NotificationGateway {
         for (final NotificationEvent event : recent(subject, roles, metadata.activeAppId(), limit)) {
             reply.addNotifications(toProto(event));
         }
-        service.healServed(sessionId);
         return reply.build();
     }
 

@@ -110,10 +110,15 @@ final class SessionMailbox {
             // A task enqueued during the window between the last poll and clearing the latch must still
             // be drained; re-schedule if so (compareAndSet guards against double-scheduling). A fully
             // drained queue ends the overflow episode (#51): the client caught up, so a later drop is a
-            // NEW gap worth signaling.
+            // NEW gap worth signaling. The drop-count guard narrows the stale-rearm race (empty observed,
+            // then a producer refills and drops before rearm() — clearing THAT new episode would emit a
+            // duplicate gap). The guard is not airtight, and does not need to be: a rare duplicate gap
+            // costs one extra idempotent heal; the signal is at-least-once per loss window, never missed
+            // (rearm can only enable signaling, never suppress it).
+            final long droppedBefore = droppedLocal.get();
             if (!queue.isEmpty()) {
                 scheduleDrain();
-            } else {
+            } else if (droppedLocal.get() == droppedBefore) {
                 rearm();
             }
         }
