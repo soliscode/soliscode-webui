@@ -372,13 +372,15 @@ export function createConnectionClient(
   >();
   const metadataUpdateListeners = new Set<(update: MetadataUpdateMessage) => void>();
   const notificationListeners = new Set<(notification: NotificationMessage) => void>();
-  // Boot-race buffer (notification-center.md §Backfill heal, #51): the worker heals on WELCOME, but a
-  // window's notification runtime subscribes in a React effect after mount — notification messages
-  // arriving before the FIRST listener attaches are buffered (bounded, store-capacity-sized) and
-  // flushed to it on subscribe; afterwards the path is pass-through. Fixes heal-before-mount and
-  // live-before-mount alike.
-  const NOTIFICATION_PREBUFFER_CAP = 500;
-  let notificationPrebuffer: NotificationMessage[] | undefined = [];
+  // Window-side notification replay ring (notification-center.md §Backfill heal, #51): the worker
+  // heals on WELCOME, but a window's notification runtime subscribes in a React effect after mount —
+  // and a StrictMode remount DISPOSES that first runtime (store and all) and mounts a fresh one. So
+  // the ring retains the last N messages permanently (bounded) and replays them, backfill-flagged
+  // (history to the new subscriber: panel-only, id-deduped by its store), to EVERY newly-attached
+  // listener — the same replay contract the worker gives a late-attaching port. Fixes
+  // heal-before-mount, live-before-mount, and remount-after-flush alike.
+  const NOTIFICATION_REPLAY_CAP = 500;
+  const notificationReplay: NotificationMessage[] = [];
   // Live cross-window resource sync (#99): per-kind listeners for another window's committed WS_* write.
   const resourceChangeListeners = new Map<string, Set<(id: string, document: string) => void>>();
   const commandListeners = new Set<(event: CommandMessage) => void>();
@@ -577,12 +579,9 @@ export function createConnectionClient(
         return;
       }
       if (data.kind === 'notification') {
-        if (notificationListeners.size === 0 && notificationPrebuffer !== undefined) {
-          notificationPrebuffer.push(data);
-          if (notificationPrebuffer.length > NOTIFICATION_PREBUFFER_CAP) {
-            notificationPrebuffer.shift(); // drop-oldest; the store ring would evict it anyway
-          }
-          return;
+        notificationReplay.push(data);
+        if (notificationReplay.length > NOTIFICATION_REPLAY_CAP) {
+          notificationReplay.shift(); // drop-oldest; the store ring would evict it anyway
         }
         for (const cb of notificationListeners) {
           cb(data);
@@ -989,13 +988,10 @@ export function createConnectionClient(
     },
     onNotification(cb) {
       notificationListeners.add(cb);
-      // First subscriber: flush what arrived before it, then retire the buffer for good (pass-through).
-      if (notificationPrebuffer !== undefined) {
-        const buffered = notificationPrebuffer;
-        notificationPrebuffer = undefined;
-        for (const message of buffered) {
-          cb(message);
-        }
+      // Replay the ring to the new subscriber, backfill-flagged: history to IT, however it arrived —
+      // its store id-dedupes, its presenter/sounds skip the flag (no toast storm on a remount).
+      for (const message of [...notificationReplay]) {
+        cb({ ...message, backfill: true });
       }
       return () => notificationListeners.delete(cb);
     },

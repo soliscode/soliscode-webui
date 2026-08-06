@@ -695,7 +695,7 @@ describe('notification pre-listener buffer (#51 boot race)', () => {
     ...(backfill ? { backfill: true } : {}),
   });
 
-  it('buffers notifications until the first listener attaches, then flushes in order', () => {
+  it('replays pre-subscribe arrivals backfill-flagged, then passes live through unflagged', () => {
     const { worker, emit } = fakeWorker();
     const client = createConnectionClient(worker, 'ws://x/swp');
     emit(message('n-1')); // heal/live arrivals before the runtime mounts (React effect)
@@ -703,13 +703,14 @@ describe('notification pre-listener buffer (#51 boot race)', () => {
 
     const got: string[] = [];
     client.onNotification((n) => got.push(`${n.id}:${String(n.backfill ?? false)}`));
-    expect(got).toEqual(['n-1:false', 'n-2:true']); // flushed on subscribe, order + flags kept
+    // Replay is history to the subscriber regardless of how it arrived: flagged, panel-only.
+    expect(got).toEqual(['n-1:true', 'n-2:true']);
 
     emit(message('n-3'));
-    expect(got).toEqual(['n-1:false', 'n-2:true', 'n-3:false']); // pass-through afterwards
+    expect(got).toEqual(['n-1:true', 'n-2:true', 'n-3:false']); // live stays unflagged
   });
 
-  it('drops oldest past the buffer cap and retires the buffer after the first subscriber', () => {
+  it('replays to EVERY new subscriber (StrictMode remount discards the first store) and stays bounded', () => {
     const { worker, emit } = fakeWorker();
     const client = createConnectionClient(worker, 'ws://x/swp');
     for (let i = 0; i < 510; i += 1) {
@@ -720,13 +721,14 @@ describe('notification pre-listener buffer (#51 boot race)', () => {
     expect(got).toHaveLength(500); // bounded: oldest 10 dropped
     expect(got[0]).toBe('n-10');
 
-    // A later (second) subscriber gets no replay — the buffer is gone, not re-armed.
+    // StrictMode: the first runtime (and its store) is disposed; the remounted one must get the
+    // same replay — the ring is permanent, not consumed by the first subscriber.
     off();
+    emit(message('n-live'));
     const later: string[] = [];
     client.onNotification((n) => later.push(n.id));
-    expect(later).toHaveLength(0);
-    emit(message('n-live'));
-    expect(later).toEqual(['n-live']);
+    expect(later).toHaveLength(500); // 'n-live' rode the ring in; oldest dropped to stay bounded
+    expect(later.at(-1)).toBe('n-live');
   });
 });
 

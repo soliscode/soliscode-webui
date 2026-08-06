@@ -54,10 +54,13 @@ unacked — it was never seen — but presents silently).
 Two delivery races are closed structurally, with no delivery-ready handshake:
 
 - **Boot race** — the heal fires on `WELCOME`, but a window's notification runtime subscribes in
-  a React effect after mount, and `onNotification` had no replay. The connection client keeps a
-  **bounded pre-listener buffer** (store-capacity-sized): notification messages arriving before
-  the first listener attaches are buffered and flushed to it on subscribe, then the buffer is
-  disabled (pass-through). Fixes live-before-mount as well as heal-before-mount.
+  a React effect after mount, and `onNotification` had no replay — and a StrictMode remount
+  DISPOSES the first runtime (store and all) and mounts a fresh one, so a flush-once buffer would
+  hand the history to a store that is then thrown away. The connection client keeps a **bounded
+  window-side replay ring** (store-capacity-sized, permanent): every notification message rides
+  it, and each newly-attached listener gets it replayed `backfill`-flagged (history to the new
+  subscriber, panel-only, id-deduped by its store) — the same replay contract the worker gives a
+  late-attaching port. Fixes live-before-mount, heal-before-mount, and remount-after-flush alike.
 - **Late window** — a window opened mid-session attaches a fresh port after the heal already ran
   and after live notifications flowed. The worker keeps a **bounded session notification backlog**
   (id-deduped, ts-ordered, store-capacity-sized): live `NOTIFICATION`s append to it as they fan
