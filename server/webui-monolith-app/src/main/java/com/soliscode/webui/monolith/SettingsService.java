@@ -61,4 +61,9 @@ public final class SettingsService {
     public void delete(final String subject, final String id) {
         repository.delete(subject, id);
     }
+
+    /** Dev/test only: clear every tenancy's settings (the e2e harness resets shared state; #105). */
+    public void clearAll() {
+        repository.clearAll();
+    }
 }

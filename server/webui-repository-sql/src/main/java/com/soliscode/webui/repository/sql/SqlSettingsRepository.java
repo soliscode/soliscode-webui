@@ -118,6 +118,11 @@ public final class SqlSettingsRepository implements SettingsRepository {
         jdbc.update("DELETE FROM user_setting WHERE user_id = ? AND id = ?", userId, id);
     }
 
+    @Override
+    public void clearAll() {
+        jdbc.update("DELETE FROM user_setting");
+    }
+
     private int update(final String userId, final SettingDoc document) {
         return jdbc.update(
                 "UPDATE user_setting SET name = ?, document_json = ?, revision = revision + 1, "

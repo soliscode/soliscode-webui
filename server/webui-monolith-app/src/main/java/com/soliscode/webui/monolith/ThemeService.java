@@ -60,4 +60,9 @@ public final class ThemeService {
     public void delete(final String subject, final String appId, final String id) {
         repository.delete(subject, appId, id);
     }
+
+    /** Dev/test only: clear every tenancy's themes (the e2e harness resets shared state; #105). */
+    public void clearAll() {
+        repository.clearAll();
+    }
 }

@@ -36,4 +36,11 @@ public interface ThemeRepository {
 
     /** Removes a theme by id within the {@code (userId, appId)} tenancy; idempotent (no-op if absent). */
     void delete(String userId, String appId, String themeId);
+
+    /**
+     * Removes EVERY theme across ALL {@code (userId, appId)} tenancies. An administrative escape hatch
+     * for the dev/test reset seam (the e2e harness clears shared user state between tests, issue #105) —
+     * deliberately NOT reachable from the WS_* family, which stays strictly owner-scoped.
+     */
+    void clearAll();
 }

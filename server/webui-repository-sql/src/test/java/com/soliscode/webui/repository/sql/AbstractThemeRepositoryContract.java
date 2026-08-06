@@ -143,4 +143,22 @@ abstract class AbstractThemeRepositoryContract {
         assertTrue(repo.put(USER_A, APP_X, doc(longId, "n", "{}")).isEmpty());
         assertTrue(repo.list(USER_A, APP_X).isEmpty());
     }
+
+    @Test
+    void clearAllWipesEveryTenancy() {
+        // The dev/test reset seam (#105): clearAll is a FULL wipe — every user, every app — unlike
+        // delete, which stays inside one tenancy.
+        assertTrue(repo.put(USER_A, APP_X, doc("t1", "a-x", "{}")).isPresent());
+        assertTrue(repo.put(USER_A, APP_Y, doc("t2", "a-y", "{}")).isPresent());
+        assertTrue(repo.put(USER_B, APP_X, doc("t3", "b-x", "{}")).isPresent());
+
+        repo.clearAll();
+
+        assertTrue(repo.list(USER_A, APP_X).isEmpty());
+        assertTrue(repo.list(USER_A, APP_Y).isEmpty());
+        assertTrue(repo.list(USER_B, APP_X).isEmpty());
+        // Idempotent on an already-empty store, and the store remains writable afterwards.
+        repo.clearAll();
+        assertTrue(repo.put(USER_A, APP_X, doc("t1", "again", "{}")).isPresent());
+    }
 }

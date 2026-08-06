@@ -1,10 +1,11 @@
 import { type APIRequestContext, test as base, expect } from '@playwright/test';
 
-// The suite runs one worker sharing a single monolith server AND one owner-scoped `default` workspace
-// (see playwright.config header). A spec that opens panels autosaves that layout server-side, so without
-// isolation the NEXT spec restores it and sees extra grids (the shared-workspace flake). Reset the
-// workspace to the app's first-run layout around EVERY test via the dev-only endpoint, so each test starts
-// clean regardless of what a prior one left. `auto: true` runs it without any per-spec wiring.
+// The suite runs one worker sharing a single monolith server AND one synthetic principal (see
+// playwright.config header), so ANY user state a spec persists — the autosaved workspace layout, a saved
+// user theme, a settings write — leaks into the next test, and (because `reuseExistingServer` keeps a
+// local server across suite runs) into the next RUN: #105 was a leftover user theme breaking the theme
+// editor's read-only assertion. The dev-only reset clears all three user-scoped stores (workspaces, user
+// themes, settings) around EVERY test. `auto: true` runs it without any per-spec wiring.
 async function resetWorkspace(request: APIRequestContext): Promise<void> {
   const res = await request.post('http://localhost:8080/dev/workspace/reset');
   if (!res.ok()) {

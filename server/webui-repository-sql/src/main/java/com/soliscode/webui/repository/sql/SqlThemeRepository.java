@@ -124,6 +124,11 @@ public final class SqlThemeRepository implements ThemeRepository {
                 themeId);
     }
 
+    @Override
+    public void clearAll() {
+        jdbc.update("DELETE FROM user_theme");
+    }
+
     private int update(final String userId, final String appId, final ThemeDoc theme) {
         return jdbc.update(
                 "UPDATE user_theme SET name = ?, document_json = ?, revision = revision + 1, "
