@@ -15,6 +15,7 @@ import {
   type LayoutController,
   type LayoutControllerHandle,
 } from './layout-controller.js';
+import { injectDockTheme } from './dock-theme.js';
 import {
   MountedPanel,
   MountResolverContext,
@@ -74,6 +75,12 @@ export function LayoutHost({
     },
     [onReady]
   );
+
+  // The dock-chrome theme bridge (#106): binds dockview's --dv-* chrome to the theme tokens and
+  // draws the panel/tab edges stock dockview lacks. Idempotent per document.
+  useEffect(() => {
+    injectDockTheme();
+  }, []);
 
   // Detach the controller's Dockview lifecycle subscriptions when the host unmounts.
   useEffect(

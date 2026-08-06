@@ -135,3 +135,37 @@ test('theme editor: copy a built-in, save a user theme (live-switch), built-ins 
   const mineRow = editor.locator('.ant-list-item', { hasText: 'My Dark' });
   await expect(mineRow.getByRole('button', { name: 'Delete' })).toBeVisible();
 });
+
+// #106: the dock chrome follows the theme. Stock dockview separated tabs by background contrast
+// alone and ignored our tokens entirely; the layout package's dock-theme bridge binds the --dv-*
+// chrome to the --sc-dock-* tokens and draws real edges off the strong border anchor. This pins
+// both halves: the edges EXIST (non-transparent, 1px) and they FOLLOW the theme (light and dark
+// resolve different colors through the same var chain).
+test('the dock chrome has visible, theme-following edges in both modes', async ({ page }) => {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await page.locator('[data-panel="panel.prices"]').first().click();
+  await page.locator('[data-panel="panel.watchlist"]').first().click();
+
+  // Adjacent-tab separation is EXACTLY 1px (Codex !291: a blanket tab border would double
+  // dockview's own ::before divider to 2px): the internal edge is the second tab's divider
+  // alone — the first tab carries no physical border — and only the LAST tab has the real
+  // trailing border.
+  const first = page.locator('.dv-tab').first();
+  const second = page.locator('.dv-tab').nth(1);
+  expect(await first.evaluate((el) => getComputedStyle(el).borderRightWidth)).toBe('0px');
+  expect(await second.evaluate((el) => getComputedStyle(el, '::before').width)).toBe('1px');
+  expect(await second.evaluate((el) => getComputedStyle(el).borderRightWidth)).toBe('1px');
+  const tabbar = page.locator('.dv-tabs-and-actions-container').first();
+  await expect
+    .poll(() => tabbar.evaluate((el) => getComputedStyle(el).borderBottomWidth))
+    .toBe('1px');
+  const lightEdge = await second.evaluate((el) => getComputedStyle(el, '::before').backgroundColor);
+  expect(lightEdge).not.toBe('rgba(0, 0, 0, 0)');
+
+  await page.getByText('dark', { exact: true }).click();
+  await expect(page.locator('.dockview-theme-dark')).toHaveCount(1);
+  const darkEdge = await second.evaluate((el) => getComputedStyle(el, '::before').backgroundColor);
+  expect(darkEdge).not.toBe('rgba(0, 0, 0, 0)');
+  expect(darkEdge).not.toBe(lightEdge);
+});
