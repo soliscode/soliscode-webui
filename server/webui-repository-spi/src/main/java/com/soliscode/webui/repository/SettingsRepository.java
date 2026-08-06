@@ -34,4 +34,11 @@ public interface SettingsRepository {
 
     /** Removes a settings document by scope-path id within the {@code userId} tenancy; idempotent. */
     void delete(String userId, String id);
+
+    /**
+     * Removes EVERY settings document across ALL {@code userId} tenancies. An administrative escape
+     * hatch for the dev/test reset seam (the e2e harness clears shared user state between tests,
+     * issue #105) — deliberately NOT reachable from the WS_* family, which stays strictly owner-scoped.
+     */
+    void clearAll();
 }

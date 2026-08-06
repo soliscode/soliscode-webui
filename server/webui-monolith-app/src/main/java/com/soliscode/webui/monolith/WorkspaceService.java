@@ -56,7 +56,7 @@ public final class WorkspaceService {
     }
 
     /** Dev/test only: clear every subject's workspaces (the e2e harness resets shared state between tests). */
-    public void clearAll() {
+    void clearAll() {
         repository.clearAll();
     }
 }
