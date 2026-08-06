@@ -25,6 +25,8 @@ import com.soliscode.webui.monolith.notification.Severity;
 import com.soliscode.webui.plugin.host.PluginNotifications;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Notification;
+import com.soliscode.webui.protocol.v1.NotificationGap;
+import com.soliscode.webui.protocol.v1.Notifications;
 import com.soliscode.webui.transport.spi.BusNotification;
 
 /**
@@ -36,6 +38,15 @@ import com.soliscode.webui.transport.spi.BusNotification;
  */
 @Component
 public final class NotificationGateway {
+
+    /** Minimum negotiated minor for the unsolicited NOTIFICATION_GAP push (doc 08 §Notification recovery). */
+    private static final int NOTIFICATION_RECOVERY_MIN_MINOR = 15;
+    /** Server cap on a NOTIFICATIONS_GET limit (matches the history's per-principal retention cap). */
+    private static final int MAX_RECENT_LIMIT = 200;
+
+    // The SwpEndpoint (a JSR-356 endpoint, not a Spring bean) reaches this via instance() — the same
+    // static-holder pattern as AuditGateway and the other endpoint-facing services.
+    private static volatile NotificationGateway instance;
 
     private final SessionManager sessions;
     private final MetadataService metadata;
@@ -54,11 +65,18 @@ public final class NotificationGateway {
     @PostConstruct
     void register() {
         sessions.addSessionClosedListener(service::forget);
+        instance = this;
     }
 
     @PreDestroy
     void shutdown() {
+        instance = null;
         deliveryExecutor.shutdownNow();
+    }
+
+    /** The running gateway, for the (non-Spring) SwpEndpoint; null until the context is up. */
+    static NotificationGateway instance() {
+        return instance;
     }
 
     /** Raise a server-originated notification; resolves the audience and delivers it (ordered per session). */
@@ -70,6 +88,24 @@ public final class NotificationGateway {
     public List<NotificationEvent> recent(final String userId, final Set<String> roles, final String appId,
             final int limit) {
         return service.recent(userId, roles, appId, limit);
+    }
+
+    /**
+     * Serves a NOTIFICATIONS_GET (#51): the session's entitlement-scoped recent history as the reply
+     * payload (a requested limit of 0 or beyond the server cap clamps to the cap), then ends the
+     * session's overflow episode — the heal consumed the gap signal.
+     */
+    Notifications serveRecent(final String sessionId, final String subject, final Set<String> roles,
+            final int requestedLimit) {
+        final int limit = requestedLimit <= 0 || requestedLimit > MAX_RECENT_LIMIT
+                ? MAX_RECENT_LIMIT
+                : requestedLimit;
+        final Notifications.Builder reply = Notifications.newBuilder();
+        for (final NotificationEvent event : recent(subject, roles, metadata.activeAppId(), limit)) {
+            reply.addNotifications(toProto(event));
+        }
+        service.healServed(sessionId);
+        return reply.build();
     }
 
     /**
@@ -170,6 +206,22 @@ public final class NotificationGateway {
         public void deliver(final NotificationEvent event) {
             session.send(0, MsgType.MSG_TYPE_NOTIFICATION, toProto(event));
         }
+
+        @Override
+        public void notifyGap(final long droppedCount) {
+            // The compatibility gate (doc 08 §Notification recovery): an older client's codec rejects an
+            // unknown MsgType, so the unsolicited push goes only to sessions that negotiated >= 1.15.
+            if (!gapCapable(session.clientProtocolMinor())) {
+                return;
+            }
+            session.send(0, MsgType.MSG_TYPE_NOTIFICATION_GAP,
+                    NotificationGap.newBuilder().setDropped(droppedCount).build());
+        }
+    }
+
+    /** Whether a session that negotiated {@code minor} may receive the unsolicited NOTIFICATION_GAP. */
+    static boolean gapCapable(final int minor) {
+        return minor >= NOTIFICATION_RECOVERY_MIN_MINOR;
     }
 
     private static Notification toProto(final NotificationEvent event) {

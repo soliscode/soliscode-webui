@@ -47,6 +47,8 @@ import com.soliscode.webui.protocol.v1.Metadata;
 import com.soliscode.webui.protocol.v1.MetadataGet;
 import com.soliscode.webui.protocol.v1.MetadataUpdate;
 import com.soliscode.webui.protocol.v1.MsgType;
+import com.soliscode.webui.protocol.v1.Notifications;
+import com.soliscode.webui.protocol.v1.NotificationsGet;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.Pong;
 import com.soliscode.webui.protocol.v1.Range;
@@ -196,6 +198,7 @@ public final class SwpEndpoint {
             case MSG_TYPE_ACTION_LOG -> onActionLog(frame);
             case MSG_TYPE_CLIENT_METRICS -> onClientMetrics(frame);
             case MSG_TYPE_METADATA_GET -> onMetadataGet(frame);
+            case MSG_TYPE_NOTIFICATIONS_GET -> onNotificationsGet(frame);
             // WS_* read and mutate owner-scoped state and reply on this socket; guard atomically (like
             // the subscription ops) so a stale socket that loses the session to a reconnect mid-flight
             // can't still persist/serve through the newly bound one (runIfCurrent holds the lifecycleLock).
@@ -311,6 +314,9 @@ public final class SwpEndpoint {
             if (resumed != null) {
                 this.session = resumed;
                 this.handshaken = true;
+                // Per-binding: this HELLO's minor gates version-sensitive pushes (a reconnecting client
+                // may have upgraded or downgraded since the binding that created the session, #51).
+                resumed.clientProtocolMinor(hello.getProto().getMinor());
                 resumed.resume(resume.getLastSeqMap(), resume.getControlSeq());
                 return;
             }
@@ -318,6 +324,7 @@ public final class SwpEndpoint {
         }
         this.session = sessions.create(socket, principal, backend);
         this.handshaken = true;
+        session.clientProtocolMinor(hello.getProto().getMinor());
         // Server-originated session-start audit (#84). Recorded HERE — after authentication, where the
         // subject, session id and app id are all known and server-derived — rather than relying on the
         // client to report its own login over the lowest-priority telemetry lane, which cannot survive
@@ -463,6 +470,24 @@ public final class SwpEndpoint {
             }
         }
         session.send(0, MsgType.MSG_TYPE_METADATA, frame.correlation(), reply.build());
+    }
+
+    /**
+     * NOTIFICATIONS_GET → NOTIFICATIONS (doc 08 §Notification recovery, #51): the session's
+     * entitlement-scoped recent history (subject + roles are server-derived, never client input), for
+     * panel backfill on connect/reconnect and NOTIFICATION_GAP healing. Serving the reply also ends the
+     * session's overflow episode (the heal consumed the signal). Gateway not up yet → empty reply, the
+     * correlated contract still holds.
+     */
+    private void onNotificationsGet(final SwpFrame frame) {
+        final NotificationsGet get = frame.payload() instanceof final NotificationsGet g
+                ? g : NotificationsGet.getDefaultInstance();
+        final NotificationGateway gateway = NotificationGateway.instance();
+        final Notifications reply = gateway == null
+                ? Notifications.getDefaultInstance()
+                : gateway.serveRecent(session.sessionId(), session.subject(), Set.copyOf(session.roles()),
+                        get.getLimit());
+        session.send(0, MsgType.MSG_TYPE_NOTIFICATIONS, frame.correlation(), reply);
     }
 
     // Owner-scoped resource CRUD (doc 08 §workspace; doc 09 §Tenancy). Every op is scoped to the

@@ -85,6 +85,8 @@ final class ResumableSession {
     private static final int MAX_LOCATE_PREFIX = 256;
     // Welcome capability advertising the RANGE key-range query (selection across an unloaded anchor, #53).
     private static final String CAPABILITY_RANGE = "range";
+    // Welcome capability advertising the NOTIFICATIONS_GET recent-history query (gap/heal recovery, #51).
+    private static final String CAPABILITY_NOTIFICATION_RECOVERY = "notification-recovery";
     // A RANGE spanning more rows than this, or whose keys exceed the byte budget, truncates (no keys) rather
     // than partial-selecting. The byte budget keeps one RANGED reply well under the 1 MB default max frame
     // size and a small fraction of the resume buffer, whatever the key lengths.
@@ -125,6 +127,9 @@ final class ResumableSession {
     private volatile Session socket;
     private volatile boolean bound;
     private volatile boolean closed;
+    // The minor the CURRENT binding's HELLO negotiated (per-binding: a client may upgrade between
+    // connects). Gates unsolicited pushes a pre-1.15 codec would reject (NOTIFICATION_GAP, #51).
+    private volatile int clientProtocolMinor;
     // Bumped on every bind/detach; lets a stale retention-teardown task detect it was superseded.
     private final AtomicLong bindGen = new AtomicLong();
 
@@ -454,7 +459,19 @@ final class ResumableSession {
                 .addCapabilities(CAPABILITY_LOCATE)
                 // Advertise RANGE so a client extends a Shift range across an unloaded anchor (#53 slice 2).
                 .addCapabilities(CAPABILITY_RANGE)
+                // Advertise the recent-history backfill query so a 1.15 client heals gaps (#51).
+                .addCapabilities(CAPABILITY_NOTIFICATION_RECOVERY)
                 .build());
+    }
+
+    /** Records the minor the current binding's HELLO negotiated (see {@link #clientProtocolMinor()}). */
+    void clientProtocolMinor(final int minor) {
+        this.clientProtocolMinor = minor;
+    }
+
+    /** The current binding's negotiated protocol minor — gates version-sensitive unsolicited pushes. */
+    int clientProtocolMinor() {
+        return clientProtocolMinor;
     }
 
     /** Sends a control frame on this session's seq/buffer/socket (PONG/ERROR/etc.). */

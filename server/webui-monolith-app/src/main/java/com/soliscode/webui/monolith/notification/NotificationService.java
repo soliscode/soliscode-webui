@@ -21,6 +21,12 @@ public interface NotificationService {
      */
     List<NotificationEvent> recent(String userId, Set<String> roles, String appId, int limit);
 
+    /**
+     * The endpoint served a {@code NOTIFICATIONS_GET} for this session (#51): ends its overflow episode
+     * (the heal consumed the signal), so later drops raise a fresh {@code NOTIFICATION_GAP}.
+     */
+    void healServed(String sessionId);
+
     /** Release a session's delivery mailbox when it disconnects. */
     void forget(String sessionId);
 }
