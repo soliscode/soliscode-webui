@@ -2,6 +2,7 @@ package com.soliscode.webui.monolith.notification;
 
 import java.util.Collections;
 import java.util.HashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
@@ -12,8 +13,10 @@ import java.util.concurrent.atomic.AtomicLong;
  * Default fan-out: resolves an event's audience against the {@link SessionRegistry} (app- and
  * entitlement-scoped) and enqueues delivery to each matching session's ordered {@link SessionMailbox}.
  * Per-session mailboxes give ORDERED delivery without head-of-line blocking across sessions; a mailbox
- * is created on first delivery and dropped on {@link #forget}. Default home is the monolith; the ports
- * keep it ready to move to a dedicated session module.
+ * is created on first delivery and dropped on {@link #forget}. Non-session-audience events are archived
+ * to the {@link NotificationHistory} port before fan-out (#51) — session-audience events are ephemera
+ * and never persisted. Default home is the monolith; the ports keep it ready to move to a dedicated
+ * session module.
  */
 public final class DefaultNotificationService implements NotificationService {
 
@@ -23,22 +26,32 @@ public final class DefaultNotificationService implements NotificationService {
     private final SessionRegistry registry;
     private final Executor executor;
     private final int mailboxCapacity;
+    private final NotificationHistory history;
     private final Map<String, SessionMailbox> mailboxes = new ConcurrentHashMap<>();
     private final AtomicLong dropped = new AtomicLong();
 
     public DefaultNotificationService(final SessionRegistry sessionRegistry, final Executor deliveryExecutor) {
-        this(sessionRegistry, deliveryExecutor, DEFAULT_MAILBOX_CAPACITY);
+        this(sessionRegistry, deliveryExecutor, DEFAULT_MAILBOX_CAPACITY, NotificationHistory.NOOP);
     }
 
     public DefaultNotificationService(final SessionRegistry sessionRegistry, final Executor deliveryExecutor,
             final int capacity) {
+        this(sessionRegistry, deliveryExecutor, capacity, NotificationHistory.NOOP);
+    }
+
+    public DefaultNotificationService(final SessionRegistry sessionRegistry, final Executor deliveryExecutor,
+            final int capacity, final NotificationHistory historyPort) {
         this.registry = sessionRegistry;
         this.executor = deliveryExecutor;
         this.mailboxCapacity = capacity;
+        this.history = historyPort;
     }
 
     @Override
     public void raise(final NotificationEvent event) {
+        if (!(event.audience() instanceof Audience.Session)) {
+            history.persist(event); // async + bounded behind the port; Session audiences are ephemeral
+        }
         final Set<String> live = new HashSet<>();
         for (final SessionView session : registry.sessions()) {
             live.add(session.sessionId());
@@ -49,6 +62,12 @@ public final class DefaultNotificationService implements NotificationService {
         // Self-healing backstop: drop mailboxes for sessions no longer connected, in case a terminal
         // removal skipped forget() or a forget()/enqueue race recreated one for a since-closed session.
         mailboxes.keySet().removeIf(id -> !live.contains(id));
+    }
+
+    @Override
+    public List<NotificationEvent> recent(final String userId, final Set<String> roles, final String appId,
+            final int limit) {
+        return history.recent(userId, roles, appId, limit);
     }
 
     @Override

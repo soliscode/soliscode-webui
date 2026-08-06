@@ -234,6 +234,59 @@ class NotificationServiceTest {
         assertEquals(1, service.mailboxCount(), "s1's mailbox pruned once it left the registry");
     }
 
+    /** Records persist calls; recent returns a canned list (the #51 history port seam). */
+    private static final class FakeHistory implements NotificationHistory {
+        private final List<String> persisted = new ArrayList<>();
+        private List<NotificationEvent> canned = List.of();
+
+        @Override
+        public void persist(final NotificationEvent event) {
+            persisted.add(event.id());
+        }
+
+        @Override
+        public List<NotificationEvent> recent(final String userId, final Set<String> roles,
+                final String appId, final int limit) {
+            return canned;
+        }
+    }
+
+    @Test
+    void nonSessionAudiencesArePersistedToHistory() {
+        final FakeHistory history = new FakeHistory();
+        final FakeSession session = new FakeSession("s1", "u1", Set.of("trader"), APP);
+        final var service = new DefaultNotificationService(registryOf(session), Runnable::run, 8, history);
+
+        service.raise(event("n-all", Audience.all()));
+        service.raise(event("n-roles", Audience.roles(Set.of("trader"))));
+        service.raise(event("n-users", Audience.users(Set.of("u1"))));
+
+        assertEquals(List.of("n-all", "n-roles", "n-users"), history.persisted);
+    }
+
+    @Test
+    void sessionAudienceIsEphemeralAndNeverPersisted() {
+        final FakeHistory history = new FakeHistory();
+        final FakeSession session = new FakeSession("s1", "u1", Set.of(), APP);
+        final var service = new DefaultNotificationService(registryOf(session), Runnable::run, 8, history);
+
+        service.raise(event("n-sess", Audience.session("s1")));
+
+        assertTrue(history.persisted.isEmpty(), "session-audience events never reach history");
+        assertEquals(List.of("n-sess"), session.received, "still delivered live");
+    }
+
+    @Test
+    void recentDelegatesToTheHistoryPort() {
+        final FakeHistory history = new FakeHistory();
+        history.canned = List.of(event("n-old", Audience.all()));
+        final var service = new DefaultNotificationService(registryOf(), Runnable::run, 8, history);
+
+        final List<NotificationEvent> read = service.recent("u1", Set.of("trader"), APP, 10);
+        assertEquals(1, read.size());
+        assertEquals("n-old", read.get(0).id());
+    }
+
     @Test
     void forgetDropsTheMailbox() {
         final FakeSession session = new FakeSession("s1", "u1", Set.of(), APP);

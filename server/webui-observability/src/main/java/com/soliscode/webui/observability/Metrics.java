@@ -55,6 +55,12 @@ public final class Metrics {
      */
     public static final String REASON_SHUTDOWN = "shutdown";
 
+    // ── Notification history (notification-service.md §Persistence; #51) ─────────────────────────
+    /** Notification-history rows lost rather than written, tagged by {@link #TAG_REASON} (counter). */
+    public static final String NOTIFICATION_HISTORY_DROPPED = "notification.history.dropped";
+    /** Current depth of the async notification-history buffer (gauge). */
+    public static final String NOTIFICATION_HISTORY_BUFFER_DEPTH = "notification.history.buffer.depth";
+
     /** Command-submission audit fell back from the sync (durable) path, tagged by {@link #TAG_DISPOSITION}. */
     public static final String AUDIT_COMMAND_FALLBACK = "audit.command.fallback";
     public static final String TAG_DISPOSITION = "disposition";
