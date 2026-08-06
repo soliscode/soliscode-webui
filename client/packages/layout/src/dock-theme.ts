@@ -60,10 +60,27 @@ const DOCK_THEME_CSS = `
   height: 100%;
   background-color: var(--dv-tab-divider-color);
 }
-.dockview-theme-light .dv-tabs-and-actions-container,
-.dockview-theme-dark .dv-tabs-and-actions-container {
+/* The tab-bar/content boundary is drawn PER PIECE, not on the container (#107): each tab and
+   the empty bar space carry the line, and each group's front tab sets it transparent — the
+   connected-tab treatment: active tab and panel read as ONE surface, which is also the
+   strongest "this one is open" affordance. The action containers get the line too so it never
+   gaps if group actions ever render. */
+.dockview-theme-light .dv-tab,
+.dockview-theme-dark .dv-tab,
+.dockview-theme-light .dv-void-container,
+.dockview-theme-dark .dv-void-container,
+.dockview-theme-light .dv-pre-actions-container,
+.dockview-theme-dark .dv-pre-actions-container,
+.dockview-theme-light .dv-left-actions-container,
+.dockview-theme-dark .dv-left-actions-container,
+.dockview-theme-light .dv-right-actions-container,
+.dockview-theme-dark .dv-right-actions-container {
   border-bottom: 1px solid var(--sc-color-border-strong);
   box-sizing: border-box;
+}
+.dockview-theme-light .dv-tab.dv-active-tab,
+.dockview-theme-dark .dv-tab.dv-active-tab {
+  border-bottom-color: transparent;
 }
 .dockview-theme-light .dv-tabs-container .dv-tab:last-child,
 .dockview-theme-dark .dv-tabs-container .dv-tab:last-child {

@@ -35,7 +35,13 @@ describe('dock theme bridge (#106)', () => {
     expect(css).toContain('--dv-tab-divider-color: var(--sc-color-border-strong)');
     expect(css).toContain(':not(.dv-horizontal)');
     expect(css).toContain('background-color: var(--dv-tab-divider-color)');
+    // The tab-bar/content boundary is per-piece (#107): tabs + the void + action containers
+    // carry the line, the ACTIVE tab punches through it (transparent) so it merges with its
+    // panel — never a container-wide border that would run under the active tab.
     expect(css).toContain('border-bottom: 1px solid var(--sc-color-border-strong)');
+    expect(css).toContain('.dv-void-container');
+    expect(css).toContain('border-bottom-color: transparent');
+    expect(css).not.toMatch(/\.dv-tabs-and-actions-container[^{]*\{[^}]*border-bottom/);
     expect(css).toContain('.dv-tab:last-child');
     expect(css).not.toMatch(/\.dv-tab \{[^}]*border-right/);
     expect(css).toContain('.dv-tab.dv-active-tab');

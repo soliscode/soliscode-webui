@@ -156,9 +156,18 @@ test('the dock chrome has visible, theme-following edges in both modes', async (
   expect(await first.evaluate((el) => getComputedStyle(el).borderRightWidth)).toBe('0px');
   expect(await second.evaluate((el) => getComputedStyle(el, '::before').width)).toBe('1px');
   expect(await second.evaluate((el) => getComputedStyle(el).borderRightWidth)).toBe('1px');
-  const tabbar = page.locator('.dv-tabs-and-actions-container').first();
+  // The connected-tab treatment (#107): the boundary line lives on the INACTIVE tabs and the
+  // empty bar space; the ACTIVE tab's bottom border is transparent, merging it with its panel.
+  // (The last-opened panel is the active one — here `second`.)
+  const firstBottom = await first.evaluate((el) => getComputedStyle(el).borderBottomColor);
+  expect(await first.evaluate((el) => getComputedStyle(el).borderBottomWidth)).toBe('1px');
+  expect(firstBottom).not.toBe('rgba(0, 0, 0, 0)');
+  expect(await second.evaluate((el) => getComputedStyle(el).borderBottomColor)).toBe(
+    'rgba(0, 0, 0, 0)'
+  );
+  const voidBar = page.locator('.dv-void-container').first();
   await expect
-    .poll(() => tabbar.evaluate((el) => getComputedStyle(el).borderBottomWidth))
+    .poll(() => voidBar.evaluate((el) => getComputedStyle(el).borderBottomWidth))
     .toBe('1px');
   const lightEdge = await second.evaluate((el) => getComputedStyle(el, '::before').backgroundColor);
   expect(lightEdge).not.toBe('rgba(0, 0, 0, 0)');
