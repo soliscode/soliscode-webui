@@ -1,0 +1,121 @@
+{
+  "description": "#51 notification-recovery codec vectors (doc 08 §Notification recovery; 1.15). S→C NOTIFICATION_GAP (unsolicited, version-gated push), C→S NOTIFICATIONS_GET → S→C NOTIFICATIONS (correlated recent-history backfill). bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Append-only within a minor version.",
+  "vectors": [
+    {
+      "name": "notification-gap.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 21,
+        "type": "NOTIFICATION_GAP",
+        "subId": 0,
+        "correlation": 0,
+        "payload": {
+          "dropped": "3"
+        }
+      },
+      "bytesB64": "CBUQRyoCCAM="
+    },
+    {
+      "name": "notification-gap.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 21,
+        "type": "NOTIFICATION_GAP",
+        "subId": 0,
+        "correlation": 0,
+        "payload": {
+          "dropped": "3"
+        }
+      },
+      "json": "{\"seq\":21,\"type\":\"NOTIFICATION_GAP\",\"payload\":{\"dropped\":\"3\"}}"
+    },
+    {
+      "name": "notifications-get.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 5,
+        "type": "NOTIFICATIONS_GET",
+        "subId": 0,
+        "correlation": 9,
+        "payload": {
+          "limit": 100
+        }
+      },
+      "bytesB64": "CAUQSCAJKgIIZA=="
+    },
+    {
+      "name": "notifications-get.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 5,
+        "type": "NOTIFICATIONS_GET",
+        "subId": 0,
+        "correlation": 9,
+        "payload": {
+          "limit": 100
+        }
+      },
+      "json": "{\"seq\":5,\"type\":\"NOTIFICATIONS_GET\",\"correlation\":9,\"payload\":{\"limit\":100}}"
+    },
+    {
+      "name": "notifications.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 22,
+        "type": "NOTIFICATIONS",
+        "subId": 0,
+        "correlation": 9,
+        "payload": {
+          "notifications": [
+            {
+              "id": "n-7",
+              "severity": "SEVERITY_CRITICAL",
+              "title": "Adapter failover",
+              "body": "orders source failed over to standby",
+              "eventClass": "source.failover",
+              "actions": [
+                {
+                  "type": "open-view",
+                  "label": "Status",
+                  "target": "view.status"
+                }
+              ],
+              "tsMicros": "1718000001000000"
+            }
+          ]
+        }
+      },
+      "bytesB64": "CBYQSSAJKn0KewoDbi03EAUaEEFkYXB0ZXIgZmFpbG92ZXIiJG9yZGVycyBzb3VyY2UgZmFpbGVkIG92ZXIgdG8gc3RhbmRieSoPc291cmNlLmZhaWxvdmVyMiAKCW9wZW4tdmlldxIGU3RhdHVzGgt2aWV3LnN0YXR1czjAxKLesNCGAw=="
+    },
+    {
+      "name": "notifications.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 22,
+        "type": "NOTIFICATIONS",
+        "subId": 0,
+        "correlation": 9,
+        "payload": {
+          "notifications": [
+            {
+              "id": "n-7",
+              "severity": "SEVERITY_CRITICAL",
+              "title": "Adapter failover",
+              "body": "orders source failed over to standby",
+              "eventClass": "source.failover",
+              "actions": [
+                {
+                  "type": "open-view",
+                  "label": "Status",
+                  "target": "view.status"
+                }
+              ],
+              "tsMicros": "1718000001000000"
+            }
+          ]
+        }
+      },
+      "json": "{\"seq\":22,\"type\":\"NOTIFICATIONS\",\"correlation\":9,\"payload\":{\"notifications\":[{\"id\":\"n-7\",\"severity\":\"SEVERITY_CRITICAL\",\"title\":\"Adapter failover\",\"body\":\"orders source failed over to standby\",\"eventClass\":\"source.failover\",\"actions\":[{\"type\":\"open-view\",\"label\":\"Status\",\"target\":\"view.status\"}],\"tsMicros\":\"1718000001000000\"}]}}"
+    }
+  ]
+}

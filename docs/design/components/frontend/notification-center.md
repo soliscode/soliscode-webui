@@ -40,6 +40,32 @@ dedupes by `id` so multi-window shows each once per window without double-counti
 sync via the worker bridge) and `raise()` from client code (command reject/timeout surfaces,
 error boundaries, connection banners). Ack state is client-session-local in MVP.
 
+**Backfill heal (#51).** The **worker** owns the heal loop (once per session, not once per
+window): when `WELCOME`/`RESUMED` arrives with the `"notification-recovery"` capability, and
+again on each `NOTIFICATION_GAP`, it issues a correlated `NOTIFICATIONS_GET` and fans the
+returned history to every window as notification messages flagged `backfill: true` (doc 08
+§Notification recovery — resumed sessions heal too, because fan-out skips detached sessions).
+Backfilled items take a **ts-ordered merge** path into the store: inserted by `ts` into the
+newest-first ring (never blindly unshifted at the head), deduped by `id` against live items —
+healing is idempotent and never reorders the panel. Backfill is **panel-only**: no toast, no
+sound, no unack-counter storm distinct from a live item's (a backfilled item still counts as
+unacked — it was never seen — but presents silently).
+
+Two delivery races are closed structurally, with no delivery-ready handshake:
+
+- **Boot race** — the heal fires on `WELCOME`, but a window's notification runtime subscribes in
+  a React effect after mount, and `onNotification` had no replay. The connection client keeps a
+  **bounded pre-listener buffer** (store-capacity-sized): notification messages arriving before
+  the first listener attaches are buffered and flushed to it on subscribe, then the buffer is
+  disabled (pass-through). Fixes live-before-mount as well as heal-before-mount.
+- **Late window** — a window opened mid-session attaches a fresh port after the heal already ran
+  and after live notifications flowed. The worker keeps a **bounded session notification backlog**
+  (id-deduped, ts-ordered, store-capacity-sized): live `NOTIFICATION`s append to it as they fan
+  out, and heal results merge into it — so it is the session's convergent history, not just the
+  last heal. Each newly attached port gets the backlog replayed `backfill`-flagged (panel-only,
+  no toast/sound replay); the id-dedupe makes the replay idempotent for windows that already have
+  the items.
+
 **Toast presentation.** AntD `notification` API styled by severity tokens (`--sc-sev-*`).
 Discipline (doc 05): toasts are *additional* — command failures always appear inline at the
 submission site and in the panel; never toast-only. Rate limiting: a token bucket per window
@@ -74,7 +100,9 @@ settings surface.
 
 ## Interactions
 
-- [connection](connection.md): `NOTIFICATION` frames in; focus/visibility coordination; ack sync.
+- [connection](connection.md): `NOTIFICATION` frames in; worker-owned backfill heal
+  (`NOTIFICATIONS_GET` on session establishment + `NOTIFICATION_GAP`, capability-gated, #51);
+  focus/visibility coordination; ack sync.
 - [data-layer](data-layer.md) / [forms-engine](forms-engine.md): CommandTracker reject/timeout →
   `raise()`.
 - [grid](grid.md): renders the notification panel via the local table adapter.
@@ -104,6 +132,8 @@ Supports L5 indirectly: command rejects reach the panel even when toasts are rat
 ## Testing notes
 
 Unit: ring eviction, dedupe, ack sync reducer, token bucket + overflow-group counting, per-class
-throttle with fake clock. Component: toast severity styling snapshots; notification panel via
+throttle with fake clock; backfill merge (#51): ts-ordered insert into a part-filled ring, dedupe
+against live ids, no toast/sound on backfilled items, capability-gated fetch triggers
+(fresh WELCOME, resumed, gap). Component: toast severity styling snapshots; notification panel via
 grid with the local adapter (sort/filter/ack). Playwright: multi-window single-toast/single-sound
 election, Web Notification flow with stubbed permission, autoplay-unlock behavior.

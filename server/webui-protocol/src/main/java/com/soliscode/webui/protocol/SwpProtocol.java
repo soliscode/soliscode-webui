@@ -21,8 +21,9 @@ public final class SwpProtocol {
     // Welcome.capabilities (feature-gate advertisement) (#53).
     // 1.13: subscription-layer schema-change STALE invalidation for virtual tables (#45).
     // 1.14: RANGE/RANGED (correlated key-range query on a sub_id — selection across an unloaded anchor)
-    // (#53 slice 2). All additive.
-    public static final int VERSION_MINOR = 14;
+    // (#53 slice 2). 1.15: NOTIFICATION_GAP/NOTIFICATIONS_GET/NOTIFICATIONS — notification overflow
+    // recovery: gap signal + recent-history backfill heal (#51). All additive.
+    public static final int VERSION_MINOR = 15;
     public static final String VERSION = VERSION_MAJOR + "." + VERSION_MINOR;
 
     /** WebSocket subprotocol tokens (doc 08, section "Transport and negotiation"). */

@@ -39,3 +39,24 @@ message Notification {
   // Server timestamp in epoch microseconds (matches FieldValue timestamp units).
   int64 ts_micros = 7;
 }
+
+// Notification recovery (doc 08 §Notification recovery; 1.15, #51).
+
+// S→C push: this session's notification mailbox lost >= 1 live notification (once per overflow
+// episode; the episode ends on full drain or on a served NOTIFICATIONS_GET). The client heals via
+// NOTIFICATIONS_GET; `dropped` is the session's cumulative drop count — diagnostic only.
+message NotificationGap {
+  uint64 dropped = 1;
+}
+
+// C→S correlated query: the caller's recent notification history, newest first. `limit` is a request
+// cap; the server clamps it to its own bound (notification-service.md retention: default 200).
+message NotificationsGet {
+  uint32 limit = 1;
+}
+
+// S→C correlated reply to NOTIFICATIONS_GET. Entitlement-scoped to the caller (audience ALL + the
+// session's roles + its subject), deduped by id, newest first.
+message Notifications {
+  repeated Notification notifications = 1;
+}

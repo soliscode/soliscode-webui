@@ -138,9 +138,47 @@ gated by metadata delivered from a `1.11+` server.
 | `METADATA_GET` / `METADATA` | C→S / S→C | Fetch Application Definition (by id, version optional); ETag-style caching |
 | `METADATA_UPDATE` | S→C | Push: new active version summary + diff hints |
 | `NOTIFICATION` | S→C | `{id, severity, title, body, event_class, ts, actions[]}` |
+| `NOTIFICATION_GAP` | S→C | Push: this session's notification mailbox overflowed — live delivery lost ≥1 notification; the client heals via `NOTIFICATIONS_GET` (1.15, #51) |
+| `NOTIFICATIONS_GET` / `NOTIFICATIONS` | C→S / S→C | Correlated recent-notification-history query (`{limit}` → `{notifications[]}`): panel backfill on connect/reconnect and gap healing (1.15, #51) |
 | `ACTION_LOG` | C→S | Batched user-action audit events (doc 10); lowest priority lane |
 | `CLIENT_METRICS` | C→S | Batched client telemetry |
 | `WS_GET/WS_PUT/WS_LIST/...` | C→S | Owner-scoped resource CRUD (request/response via `correlation`): workspaces, settings, and **user color themes** (ADR-0017) — a `resource` kind selects the repository. A request succeeds with a `WS_RESULT` echoing its `correlation`; it FAILS with a **correlated `ERROR`** (same `correlation`) — the resource protocol's failure channel, so a caller fails fast rather than mistaking a refusal for an empty result (#96). |
+
+**Notification recovery** (1.15, #51) — notifications are at-least-once toward connected sessions, but
+live delivery has two bounded loss windows: the per-session mailbox drops on overflow (a slow client;
+observable, counted — notification-service.md), and fan-out **skips detached sessions** (same
+skip-and-refetch discipline as `METADATA_UPDATE`, so a resume window buffers no notification frames).
+Both heal through the same path. Wire shapes (notification.proto; MsgType numbers in the 60-79
+notifications block):
+
+- **`MSG_TYPE_NOTIFICATION_GAP = 71`**, payload `NotificationGap { uint64 dropped = 1 }` — S→C push:
+  this session's mailbox lost ≥1 live notification. Sent **once per overflow episode**, out-of-band
+  (never through the droppable mailbox, and never inline on the producer's `raise()` thread — it is
+  dispatched as its own one-shot task on the delivery executor, so a wedged socket can't backpressure
+  fan-out). An episode ends when the mailbox fully drains **or** when the server answers a
+  `NOTIFICATIONS_GET` from the session, whichever comes first; drops after that start a new episode and
+  a new gap frame — so under sustained overload the signal rate is bounded at one gap per heal
+  round-trip, and visibility (not delivery) is the guarantee. Because the gap frame bypasses the
+  mailbox it may arrive **before** still-queued live notifications — harmless: the client's reaction is
+  an idempotent, id-deduped fetch. `dropped` is the session's cumulative drop count (diagnostic only).
+- **`MSG_TYPE_NOTIFICATIONS_GET = 72`**, payload `NotificationsGet { uint32 limit = 1 }` →
+  **`MSG_TYPE_NOTIFICATIONS = 73`**, payload `Notifications { repeated Notification notifications = 1 }`
+  — correlated single-reply query for the caller's recent notification history (newest first,
+  server-capped `limit`, entitlement-scoped: audience `ALL` + the session's roles + its subject —
+  notification-service.md §Persistence). The client worker issues it **once per session establishment**
+  (both fresh `WELCOME` and honoured `RESUMED` — detached-window loss makes resumed sessions heal too)
+  and again on each `NOTIFICATION_GAP`; the store merges by `id` (dedupe), so healing is idempotent.
+  Backfilled notifications are panel-only — no toast/sound replay (notification-center.md).
+- **Compatibility gating is two-way** (ADR-0015 rolling interop). Client→server: `Welcome.capabilities`
+  containing `"notification-recovery"` gates `NOTIFICATIONS_GET`, so a `1.15` client never sends it to
+  an older server (fail closed, same pattern as `"locate"`/`"range"`). Server→client: the **unsolicited**
+  `NOTIFICATION_GAP` push is sent only to sessions whose `HELLO.proto.minor >= 15` — an older client's
+  codec rejects an unknown `MsgType`, so the server must never push one at it. (`NOTIFICATIONS` needs no
+  extra gate: it is only ever a correlated reply to a client that asked.)
+- **Session-audience notifications are not healable.** History persists non-session audiences only
+  (notification-service.md); a dropped `Session`-audience notification is counted and contributes to the
+  gap signal but cannot be backfilled — session-audience is for ephemera (drain/idle warnings) whose
+  value does not outlive the moment. Anything durable must use a user/role/all audience.
 
 ## Example exchange (JSON encoding)
 

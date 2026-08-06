@@ -29,6 +29,9 @@ import com.soliscode.webui.protocol.v1.MetadataGet;
 import com.soliscode.webui.protocol.v1.MetadataUpdate;
 import com.soliscode.webui.protocol.v1.MsgType;
 import com.soliscode.webui.protocol.v1.Notification;
+import com.soliscode.webui.protocol.v1.NotificationGap;
+import com.soliscode.webui.protocol.v1.Notifications;
+import com.soliscode.webui.protocol.v1.NotificationsGet;
 import com.soliscode.webui.protocol.v1.Ping;
 import com.soliscode.webui.protocol.v1.Pong;
 import com.soliscode.webui.protocol.v1.Range;
@@ -103,6 +106,9 @@ public final class SwpCodec {
         PROTOTYPES.put(MsgType.MSG_TYPE_NOTIFICATION, Notification.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_ACTION_LOG, ActionLog.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_CLIENT_METRICS, ClientMetrics.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_NOTIFICATION_GAP, NotificationGap.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_NOTIFICATIONS_GET, NotificationsGet.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_NOTIFICATIONS, Notifications.getDefaultInstance());
     }
 
     /** JSON envelope numbers must be exact: bound to the JS safe-integer range (2^53 - 1). */
