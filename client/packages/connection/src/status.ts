@@ -437,6 +437,8 @@ export interface NotificationActionData {
 /**
  * Worker→window push: a server-originated NOTIFICATION (notification-service.md), fanned to every
  * window; the store dedupes by {@code id}. {@code ts} is epoch millis (decoded from the wire's micros).
+ * {@code backfill} marks history healed via NOTIFICATIONS_GET or replayed from the worker's session
+ * backlog (doc 08 §Notification recovery, #51): panel-only — no toast, no sound, ts-ordered merge.
  */
 export interface NotificationMessage {
   kind: 'notification';
@@ -447,6 +449,7 @@ export interface NotificationMessage {
   eventClass: string;
   actions: NotificationActionData[];
   ts: number;
+  backfill?: boolean;
 }
 
 /**

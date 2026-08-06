@@ -55,7 +55,9 @@ export function createToastPresenter(options: ToastPresenterOptions): () => void
     const current = center.list();
     const fresh: Notification[] = [];
     for (const notification of current) {
-      if (!seen.has(notification.id)) {
+      // Backfilled history (#51) is panel-only: mark it seen without ever toasting it — a reconnect
+      // heal must not replay a toast storm for notifications that already happened.
+      if (!seen.has(notification.id) && !notification.backfill) {
         fresh.push(notification);
       }
     }

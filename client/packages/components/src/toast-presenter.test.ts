@@ -36,6 +36,18 @@ function fakeNotifier(): {
 }
 
 describe('toast presenter', () => {
+  it('marks a backfilled notification seen without toasting it (#51)', () => {
+    const center = createNotificationCenter();
+    const fake = fakeNotifier();
+    createToastPresenter({ center, notifier: fake.notifier, now: () => 0 });
+
+    center.ingestBackfill({ ...server('healed'), ts: 100 });
+    expect(fake.shown).toHaveLength(0); // healed history never replays as a toast storm
+
+    center.ingest({ ...server('live'), ts: 200 });
+    expect(fake.shown.map((t) => t.key)).toEqual(['live']); // live items still toast normally
+  });
+
   it('toasts new notifications and collapses the rest into the overflow group', () => {
     const center = createNotificationCenter();
     const fake = fakeNotifier();

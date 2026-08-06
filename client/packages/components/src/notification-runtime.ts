@@ -54,7 +54,7 @@ export function createNotificationRuntime(
   });
   const isFocused = options.isFocused ?? (() => true);
   const unsubscribe = options.source.onNotification((message) => {
-    const accepted = center.ingest({
+    const notification = {
       id: message.id,
       severity: message.severity,
       title: message.title,
@@ -62,8 +62,15 @@ export function createNotificationRuntime(
       eventClass: message.eventClass,
       ts: message.ts,
       actions: message.actions,
-      origin: 'server',
-    });
+      origin: 'server' as const,
+    };
+    // Backfilled history (#51) is panel-only: ts-ordered merge, no toast (the presenter skips the
+    // flag), no sound — a reconnect heal must not machine-gun sounds for what already happened.
+    if (message.backfill) {
+      center.ingestBackfill(notification);
+      return;
+    }
+    const accepted = center.ingest(notification);
     // Sound only for a genuinely-new notification (a duplicate id was already heard) and only in the
     // focused window (one event → one sound; exact-once cross-window election is deferred).
     if (accepted && isFocused()) {

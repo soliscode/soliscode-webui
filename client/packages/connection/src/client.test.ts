@@ -682,6 +682,54 @@ describe('createConnectionClient', () => {
   });
 });
 
+describe('notification pre-listener buffer (#51 boot race)', () => {
+  const message = (id: string, backfill?: boolean) => ({
+    kind: 'notification' as const,
+    id,
+    severity: 'info' as const,
+    title: id,
+    body: '',
+    eventClass: 'evt',
+    actions: [],
+    ts: 1,
+    ...(backfill ? { backfill: true } : {}),
+  });
+
+  it('buffers notifications until the first listener attaches, then flushes in order', () => {
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit(message('n-1')); // heal/live arrivals before the runtime mounts (React effect)
+    emit(message('n-2', true));
+
+    const got: string[] = [];
+    client.onNotification((n) => got.push(`${n.id}:${String(n.backfill ?? false)}`));
+    expect(got).toEqual(['n-1:false', 'n-2:true']); // flushed on subscribe, order + flags kept
+
+    emit(message('n-3'));
+    expect(got).toEqual(['n-1:false', 'n-2:true', 'n-3:false']); // pass-through afterwards
+  });
+
+  it('drops oldest past the buffer cap and retires the buffer after the first subscriber', () => {
+    const { worker, emit } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    for (let i = 0; i < 510; i += 1) {
+      emit(message(`n-${String(i)}`));
+    }
+    const got: string[] = [];
+    const off = client.onNotification((n) => got.push(n.id));
+    expect(got).toHaveLength(500); // bounded: oldest 10 dropped
+    expect(got[0]).toBe('n-10');
+
+    // A later (second) subscriber gets no replay — the buffer is gone, not re-armed.
+    off();
+    const later: string[] = [];
+    client.onNotification((n) => later.push(n.id));
+    expect(later).toHaveLength(0);
+    emit(message('n-live'));
+    expect(later).toEqual(['n-live']);
+  });
+});
+
 describe('panel linking window routing (window-scoped origin exclusion, issue #58)', () => {
   const linkPush = (over: Partial<LinkContextMessage>, ticker: string): LinkContextMessage => ({
     kind: 'linkContext',

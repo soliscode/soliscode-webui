@@ -99,6 +99,26 @@ describe('notification runtime', () => {
     expect(player.played).toEqual(['fill.mp3']);
   });
 
+  it('a backfill message is panel-only: stored ts-ordered, no toast, no sound (#51)', () => {
+    const src = fakeSource();
+    const notifier = fakeNotifier();
+    const player = fakePlayer();
+    const runtime = createNotificationRuntime({
+      source: src.source,
+      notifier: notifier.notifier,
+      player: player.player,
+      sounds: SOUNDS,
+    });
+
+    src.emit(message({ id: 'live', ts: 300 }));
+    src.emit(message({ id: 'healed', ts: 100, backfill: true }));
+
+    expect(runtime.center.list().map((n) => n.id)).toEqual(['live', 'healed']); // ts-ordered merge
+    expect(runtime.center.list()[1]?.backfill).toBe(true);
+    expect(notifier.shown.map((t) => t.key)).toEqual(['live']); // backfill never toasts
+    expect(player.played).toHaveLength(1); // and never sounds (the live one already played)
+  });
+
   it('stores but neither toasts nor plays in an unfocused window', () => {
     const src = fakeSource();
     const notifier = fakeNotifier();

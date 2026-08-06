@@ -30,6 +30,7 @@ import {
   Locate_PrefixSchema,
   MetadataGetSchema,
   MsgType,
+  NotificationsGetSchema,
   PingSchema,
   PROTOCOL_VERSION_MAJOR,
   PROTOCOL_VERSION_MINOR,
@@ -58,6 +59,7 @@ import {
   type Metadata,
   type MetadataUpdate,
   type Notification,
+  type Notifications,
   type Ranged,
   type Resumed,
   type Row,
@@ -206,6 +208,28 @@ function decodeCommandValues(proto: Record<string, FieldValue>): Record<string, 
   return out;
 }
 
+/** Decode a wire Notification into the worker→window message shape (micros → epoch millis). */
+function toNotificationMessage(
+  notification: Notification | undefined,
+  backfill: boolean
+): NotificationMessage {
+  return {
+    kind: 'notification',
+    id: notification?.id ?? '',
+    severity: severityName(notification?.severity ?? Severity.UNSPECIFIED),
+    title: notification?.title ?? '',
+    body: notification?.body ?? '',
+    eventClass: notification?.eventClass ?? '',
+    actions: (notification?.actions ?? []).map((a) => ({
+      type: a.type,
+      label: a.label,
+      target: a.target,
+    })),
+    ts: Number((notification?.tsMicros ?? 0n) / 1000n),
+    ...(backfill ? { backfill: true } : {}),
+  };
+}
+
 /** Map the wire Severity to the client union; UNSPECIFIED/unrecognized → 'info' (notification.proto). */
 function severityName(severity: Severity): NotificationSeverity {
   switch (severity) {
@@ -348,6 +372,58 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
   let reconnectTimer: ReturnType<typeof setTimeout> | undefined;
   let heartbeatMs = DEFAULT_HEARTBEAT_MS; // negotiated in WELCOME; reused on resume
   let capabilities: string[] = []; // server feature flags from WELCOME (1.12+); reused on resume
+  // Session notification backlog (doc 08 §Notification recovery, #51): the session's convergent
+  // notification history — live NOTIFICATIONs append as they fan out, heal results merge in — bounded,
+  // id-deduped, ts-ascending. Replayed backfill-flagged to a late-attaching port so a window opened
+  // mid-session converges with the others; cleared when a reconnect yields a FRESH session.
+  const NOTIFICATION_BACKLOG_CAP = 500;
+  const notificationBacklog: NotificationMessage[] = [];
+  const backlogIds = new Set<string>();
+  let healSeq = 0; // worker-assigned correlation for its own NOTIFICATIONS_GET (one outstanding)
+  let pendingHealCorr = 0n;
+
+  const pushBacklog = (message: NotificationMessage): boolean => {
+    if (backlogIds.has(message.id)) {
+      return false; // heal results overlap live delivery by design; first-in wins
+    }
+    // Insert by ts (ascending). Live arrivals are almost always newest → append; a backfilled older
+    // item walks back to its slot so replay order stays chronological.
+    let index = notificationBacklog.length;
+    while (index > 0 && (notificationBacklog[index - 1]?.ts ?? 0) > message.ts) {
+      index -= 1;
+    }
+    notificationBacklog.splice(index, 0, message);
+    backlogIds.add(message.id);
+    while (notificationBacklog.length > NOTIFICATION_BACKLOG_CAP) {
+      const evicted = notificationBacklog.shift(); // oldest first
+      if (evicted) {
+        backlogIds.delete(evicted.id);
+      }
+    }
+    return true;
+  };
+
+  const clearBacklog = (): void => {
+    notificationBacklog.length = 0;
+    backlogIds.clear();
+  };
+
+  // Issue the heal query (doc 08 §Notification recovery): once per session establishment (fresh AND
+  // resumed — fan-out skips detached sessions, so a resume window loses notifications by design) and
+  // again on each NOTIFICATION_GAP. Capability-gated: never sent at a pre-1.15 server (fail closed).
+  const requestHeal = (): void => {
+    if (!capabilities.includes('notification-recovery')) {
+      return;
+    }
+    healSeq += 1;
+    pendingHealCorr = BigInt(healSeq);
+    sendFrameCorr(
+      MsgType.NOTIFICATIONS_GET,
+      0,
+      pendingHealCorr,
+      create(NotificationsGetSchema, { limit: NOTIFICATION_BACKLOG_CAP })
+    );
+  };
   const lastSeqBySub = new Map<number, bigint>(); // subId → highest seq seen (0 = control)
   const subscriptions = new Map<number, SubscribeSpec>(); // remembered for re-subscribe
   const confirmedSubs = new Set<number>(); // subIds that have received SUBSCRIBED (drives reject terminality)
@@ -778,12 +854,14 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           lastSeqBySub.set(frame.subId, frame.seq);
           confirmedSubs.clear(); // not confirmed in the new session until each re-SUBSCRIBED arrives
           resubscribeAll();
+          clearBacklog(); // the backlog is session-scoped; the heal below repopulates it
         }
         everWelcomed = true;
         // A fresh session invalidates any takeover fast-path: nothing is CONTINUOUS in it.
         reattachContinuous.clear();
         flushPending();
         markAllSubs('live');
+        requestHeal(); // panel backfill for the fresh session (#51)
         publishState();
         break;
       }
@@ -831,6 +909,9 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         flushPending();
         reattachContinuous.clear();
         markAllSubs('live');
+        // Resumed sessions heal too (#51): fan-out skips detached sessions, so the resume window is a
+        // loss window by design — the id-deduped merge makes this idempotent when nothing was missed.
+        requestHeal();
         publishState();
         break;
       }
@@ -949,24 +1030,38 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         break;
       }
       case MsgType.NOTIFICATION: {
-        // Server push (no correlation): fan out to every window; the store dedupes by id.
-        const notification = frame.payload as Notification | undefined;
-        const message: NotificationMessage = {
-          kind: 'notification',
-          id: notification?.id ?? '',
-          severity: severityName(notification?.severity ?? Severity.UNSPECIFIED),
-          title: notification?.title ?? '',
-          body: notification?.body ?? '',
-          eventClass: notification?.eventClass ?? '',
-          actions: (notification?.actions ?? []).map((a) => ({
-            type: a.type,
-            label: a.label,
-            target: a.target,
-          })),
-          ts: Number((notification?.tsMicros ?? 0n) / 1000n), // micros → epoch millis
-        };
+        // Server push (no correlation): fan out to every window; the store dedupes by id. Also feeds
+        // the session backlog so a late-attaching window converges (#51).
+        const message = toNotificationMessage(frame.payload as Notification | undefined, false);
+        pushBacklog(message);
         for (const port of ports) {
           port.postMessage(message);
+        }
+        break;
+      }
+      case MsgType.NOTIFICATION_GAP: {
+        // This session's server-side mailbox lost >= 1 live notification (doc 08 §Notification
+        // recovery): heal via the recent-history query. The payload's drop count is diagnostic only.
+        requestHeal();
+        break;
+      }
+      case MsgType.NOTIFICATIONS: {
+        // The heal reply (correlated to OUR pending GET — one outstanding at a time; anything else is
+        // a stale round-trip superseded by a newer heal and is dropped: the newer reply is complete).
+        if (pendingHealCorr === 0n || frame.correlation !== pendingHealCorr) {
+          break;
+        }
+        pendingHealCorr = 0n;
+        const history = frame.payload as Notifications | undefined;
+        for (const notification of history?.notifications ?? []) {
+          const message = toNotificationMessage(notification, true);
+          // Fan only what the backlog did not already hold — an item the windows saw live needs no
+          // backfill copy (their stores would just re-dedupe it).
+          if (pushBacklog(message)) {
+            for (const port of ports) {
+              port.postMessage(message);
+            }
+          }
         }
         break;
       }
@@ -1770,6 +1865,12 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
     port.start();
     port.postMessage(status);
     port.postMessage(auth);
+    // Replay the session's notification backlog to the late-attaching window, backfill-flagged
+    // (panel-only): a window opened mid-session converges with the others; the store's id-dedupe
+    // makes the replay idempotent (doc 08 §Notification recovery, #51).
+    for (const message of notificationBacklog) {
+      port.postMessage({ ...message, backfill: true });
+    }
   };
 }
 
