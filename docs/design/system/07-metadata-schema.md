@@ -18,7 +18,7 @@
 
 ```json
 {
-  "metadataVersion": "1.0",
+  "metadataVersion": "1.1",
   "app": {
     "id": "market-app",
     "version": "1.4.0",
@@ -32,6 +32,7 @@
   "actions":     [ ... ],
   "menus":       [ ... ],
   "chrome":      { ... },
+  "dialogs":     { ... },
   "themes":      [ ... ],
   "defaultThemes": { "light": "...", "dark": "...", "density": "..." },
   "settings":    [ ... ],
@@ -114,7 +115,9 @@ declarative operator.
 
 A **panel** is a dockable unit of the workspace (a Dockview tab/window). A panel lays out one or
 more **views**; the application controls that arrangement, while the user docks and resizes
-*panels* but cannot rearrange the views *within* a panel. A **view** binds one view type
+*panels* but cannot rearrange the views *within* a panel. A panel may declare optional `icon`
+(icon-registry token or safe `{asset}` ref) and `description` — shown by the panel-catalog
+dialog (ADR-0022); absent, the catalog shows the title alone. A **view** binds one view type
 (`table | chart | form | editor | custom`; `custom` names a registered component) to a
 table/command set with configuration and contributed settings. A `custom` view names a registered
 component; it may instead carry `bundle: { url, contractVersion, hosting }` (content-hashed `url`;
@@ -320,17 +323,19 @@ unknown container is ignored, forward-compatibly) — and **emits a
 `settings[]` may not declare them). Icons resolve through the built-in inline-SVG registry (no
 `@ant-design/icons` dependency) or a safe `{ "asset": "icons/x.svg" }` ref, with a fallback glyph.
 
-## Menus, themes, settings, sounds
+## Menus, dialogs, themes, settings, sounds
 
 ```json
 "menus": [
   { "id": "menu.market", "title": "Market",
     "items": [
-      { "type": "open-panel", "panel": "panel.watchlist" },
-      { "type": "open-panel", "panel": "panel.blotter" },
+      { "type": "builtin", "action": "notifications" },
       { "type": "separator" },
       { "type": "builtin", "action": "settings" } ] }
 ],
+"dialogs": {
+  "dialog.sc-panel-catalog": { "presentations": ["drawer-right", "drawer-left"], "default": "drawer-right" }
+},
 "themes": [
   { "id": "theme.dark", "kind": "color", "mode": "dark",
     "tokens": {
@@ -361,6 +366,37 @@ unknown container is ignored, forward-compatibly) — and **emits a
 ]
 ```
 
+Menu items are `builtin` (shell functions: notifications, settings, add-panel; workspace
+save/load are declared future builtins — today's mirrored sets hold only the implemented ones)
+or `separator`. **The item-type allow-list is a `metadataVersion` 1.1 rule** (ADR-0022, the
+schema's first minor; extends ADR-0015): a document declaring 1.1 that contains an
+`open-panel` item — or any unknown type — fails publish validation with an error naming the
+type. A document declaring **1.0** validates under 1.0 rules, where `open-panel` is legal and
+an unknown type passes silently (rendered as nothing) — stored 1.0 documents are immutable and
+keep serving. At runtime the client interpreter drops `open-panel` items in documents of ANY
+version — the whole item, with a console error — so legacy documents degrade to thinner menus,
+never a broken shell. Panels are opened through the panel-catalog dialog ("Add Panel" in the
+topbar) or contextual `target.openPanel` actions. (Action-reference items are future work.)
+
+Panels gain two optional presentation fields for the catalog dialog: `icon` (icon-registry
+token or `{asset}` ref) and `description` (hover text) — additive, validated in both languages.
+
+`dialogs` (optional) narrows framework dialogs per app. The framework owns a **fixed dialog
+table** (`dialog.sc-panel-catalog`, `dialog.sc-settings`, `dialog.sc-themes` — the `dialog.sc-*`
+id space is framework-reserved), mirrored in the client interpreter and the server validator
+like the `chrome` container set and pinned by `metadata/vectors/dialogs/`. Per known id the app
+may narrow the **allowed presentations** (`floating` | `drawer-right` | `drawer-left` |
+`window`) and set the **default**. Validation (both languages): `presentations` is a non-empty
+subset of the table's ceiling containing at least one non-`window` entry; `default`, when
+present, ∈ `presentations`; when absent, the default resolves to the framework default if still
+allowed, else the first allowed entry in canonical order (floating, drawer-right, drawer-left,
+window). An unknown dialog id is ignored (forward-compatible, matching the `chrome` container
+rule). The interpreter **emits a `dialog.<id>.presentation` setting** per known dialog (enum of
+the effective allowed set, `[global, app]` scopes) so the user's choice rides the settings
+cascade. `dialog.*` setting ids are **reserved** alongside `chrome.*` and `theme.*`: the client
+interpreter filters app-declared ids today, and publish validation rejects them server-side
+from metadataVersion 1.1 ([dialogs](../components/frontend/dialogs.md)).
+
 Color themes use the **two-tier-editable token model** (ADR-0020, refining ADR-0017;
 [../features/themes.md](../features/themes.md)): the editable layer is `semantic` — ~15 top-level
 `--sc-color-*` anchors (primary, bg-base/surface/elevated, border/border-subtle,
@@ -380,6 +416,11 @@ contrast lint (Q5).
 
 ## Versioning and runtime updates
 
+- `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
+  currently 1.1 (ADR-0022 extends ADR-0015): the server validates only known versions and
+  rejects an unknown one at publish; the client tolerates an unknown minor within a known major
+  (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation
+  rules may be version-conditional (e.g. the menu-item allow-list applies from 1.1).
 - `app.version` is semver. **Additive** changes (new panels/tables/commands, new optional config)
   are minor and adopted live by connected clients via `METADATA_UPDATE`. **Breaking** changes
   (removed/retyped columns, removed panels) are major; open panels on affected views show

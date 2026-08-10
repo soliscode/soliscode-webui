@@ -22,6 +22,7 @@ meets its [SLOs](../../system/03-nfr-and-slos.md).
 | [notification-center](notification-center.md) | Notification store, toasts, notification panel view, sound engine, Web Notifications |
 | [forms-engine](forms-engine.md) | Metadata-driven AntD form generation, validation, command submission lifecycle |
 | [app-shell](app-shell.md) | Boot sequence, metadata interpreter, METADATA_UPDATE adoption, error boundaries, telemetry |
+| [dialogs](dialogs.md) | Dialog framework: fixed dialog table, four presentations (floating/drawers/detached window), metadata narrowing, settings-cascade persistence, catalog dialog — **ADR-0022 (Proposed)** |
 
 ## Component → npm package map
 
@@ -37,6 +38,7 @@ Packages are defined in [12 — Monorepo Layout](../../system/12-monorepo-layout
 | forms-engine | `@soliscode/components` |
 | notification-center | `@soliscode/components` |
 | layout-manager | `@soliscode/layout` |
+| dialogs | `@soliscode/app-shell` (host + dialog table; AntD Modal/Drawer primitives) |
 | panel-linking | `@soliscode/connection` (worker bus core) + `@soliscode/data` (context model + consume) + `@soliscode/layout` (header control) + `@soliscode/app-shell` (emit/metadata) |
 | theme-engine | `@soliscode/theme` |
 | settings-framework | `@soliscode/settings` |

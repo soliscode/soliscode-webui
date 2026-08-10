@@ -50,10 +50,22 @@ interface AppShellContext {                  // provided to all components via R
    [layout-manager](layout-manager.md) restores the dock tree and prompts for secondary windows;
    panels mount without awaiting data (L7), subscriptions hydrate async (L8).
 
-**Metadata interpreter.** Menus: `menus[]` entries map to the AntD menu bar — `open-panel` items
-call `layout.openPanel(panelId)`, `builtin` actions map to shell functions (settings dialog,
-notification panel, workspace save/load), unauthorized items are hidden (server remains
-authoritative, doc 09). Panel catalog: `panels[]` keyed by id, each with its `layout` (a split
+**Metadata interpreter.** Menus: `menus[]` entries map to the menu bar — `builtin` actions map
+to shell functions (settings dialog, notification panel, add-panel, workspace save/load),
+unauthorized items are hidden (server remains authoritative, doc 09). `open-panel` items are
+**removed from the contract at metadataVersion 1.1** (ADR-0022): a 1.1 document declaring one
+fails publish validation; in any document the interpreter **drops** the item — whole item,
+console error naming the type — so stored 1.0 documents degrade to thinner menus (the hard
+error screen stays reserved for `metadataVersion` incompatibility). Panels open through the
+**panel-catalog dialog** (`dialog.sc-panel-catalog`, [dialogs](dialogs.md)) — reached from the
+topbar's **Add Panel** affordance (the `add-panel` builtin: label "Add Panel", icon token
+`plus`, description "Add a panel to the layout", a `LabeledAction` under
+`chrome.topbar.labelStyle`, fixed immediately left of Settings) — or through contextual action
+targets (`target.openPanel`, ADR-0019, unchanged). The catalog dialog lists `panels[]` (plus
+the synthetic notifications entry) with click-to-add into the active group and **net-new**
+drag-out into a dock position (Dockview external DnD, dialogs.md); the fixed catalog
+**sidebar is removed** and the dock absorbs its width. Panel catalog *model*: `panels[]` keyed
+by id, each with its `layout` (a split
 tree of typed views) resolved to table/command references. **Panel mounting**: a panel mounts its
 layout tree — split nodes become nested flex rows/columns at their declared `size`; each leaf
 **view** instantiates by its `type` from a component map

@@ -112,3 +112,4 @@ Numbered for reference from other documents (A1, A2, …).
 | UI composition | Panels as app-arranged layouts of typed views (table/chart/form/editor/custom); the user docks panels, not the views within them | ADR-0018 |
 | Actions | Scoped affordance layer over commands (global/panel/view/row); uniform `{label, icon, description}` + per-container label-style (metadata default, user-overridable) | ADR-0019 |
 | Dynamic loadability | Config-tier hot today; code-tier (plugin jars, view bundles, `TRANSFORM` operators) hot-deployable via one discover→drain→retire lifecycle; trusted operator artifacts, not sandboxed | ADR-0021 |
+| Dialogs & panel access | Four user-selectable dialog presentations (floating/drawers/window) with metadata narrowing + settings-cascade persistence; panel access consolidates on the catalog dialog ("Add Panel"); `open-panel` menu items removed at metadataVersion 1.1 | ADR-0022 |

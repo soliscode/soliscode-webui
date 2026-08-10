@@ -13,7 +13,12 @@ the app shell and view implementations.
 
 ```ts
 interface LayoutManager {
-  openPanel(panelId: string, opts?: { target?: GroupRef; floating?: boolean }): PanelId;
+  // position (ADR-0022, catalog drag-out): dock at a group edge split or a tab-strip index —
+  // the same OpenPanelPosition the actions framework references for openPanel targets.
+  openPanel(panelId: string,
+      opts?: { target?: GroupRef; floating?: boolean; position?: OpenPanelPosition }): PanelId;
+  // OpenPanelPosition = { group: GroupRef; edge: 'left'|'right'|'top'|'bottom' }
+  //                   | { group: GroupRef; tabIndex: number }
   closePanel(panelId: PanelId): void;
   movePanelToWindow(panelId: PanelId, windowId: string): Promise<void>;
   serialize(): WindowLayout;                 // this window's dock tree + panel states
@@ -331,7 +336,8 @@ does not await data (L7/L8).
 ## Interactions
 
 - [app-shell](app-shell.md): provides the panel catalog and view-`type` component map; invokes
-  restore on boot; routes menu `open-panel` items to `openPanel`.
+  restore on boot; routes catalog-dialog adds and `target.openPanel` actions to `openPanel`
+  (menu `open-panel` items are removed, ADR-0022).
 - [connection](connection.md): window registration, registry sync, cross-window messages.
 - [data-layer](data-layer.md): PanelStore creation/disposal per view.
 - [settings-framework](settings-framework.md): builds the panel-scoped `SettingsAccessor`.

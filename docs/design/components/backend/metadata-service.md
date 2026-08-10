@@ -84,7 +84,10 @@ and at `METADATA_UPDATE` push; ETag = content hash + role-set hash for client ca
 > (including a `command`-target action whose target command's `requiredRoles` the session lacks, an
 > `openPanel`/`intent` action whose target/handler panels were all pruned), and **menu items**
 > referencing a pruned panel (collapsing empty menus + normalizing separators), plus an **app gate**
-> (an unentitled app yields a minimal, interpreter-valid doc). The ETag is over the filtered content +
+> (an unentitled app yields a minimal, interpreter-valid doc). Note (ADR-0022): from
+> metadataVersion 1.1 no menu item can reference a panel (`open-panel` removed), so the
+> menu-item half of `pruneMenus` applies only to stored 1.0 documents and goes with them when
+> 1.0 support is dropped. The ETag is over the filtered content +
 > the sorted role set. On a `TOKEN_REFRESH` that CHANGES the session's roles, the server pushes a
 > same-version `METADATA_UPDATE` nudge (the client re-fetches with its own cached filtered ETag; the
 > nudge ETag is advisory). **Still deferred:** stripping the `tables[]`/`commands[]` DEFINITION sections
