@@ -477,10 +477,9 @@ const THEME_SETTING_PREFIX = 'theme.';
 const DIALOG_SETTING_PREFIX = 'dialog.';
 
 // ── Dialog framework (ADR-0022) ────────────────────────────────────────────────────────────────
-// These become exported when the dialog host consumes them (slice 2); local until then (knip).
 /** Dialog presentations in CANONICAL order — default resolution + fallbacks walk this order. */
 const DIALOG_PRESENTATIONS = ['floating', 'drawer-right', 'drawer-left', 'window'] as const;
-type DialogPresentation = (typeof DIALOG_PRESENTATIONS)[number];
+export type DialogPresentation = (typeof DIALOG_PRESENTATIONS)[number];
 /**
  * The framework-fixed dialog table: id → presentation ceiling + framework default. MUST stay in step
  * with the server validator's KNOWN_DIALOGS (MetadataValidator.java) — `metadata/vectors/dialogs/`
@@ -500,11 +499,13 @@ export const KNOWN_DIALOGS: Record<
 };
 /**
  * Host-gating (ADR-0022 §Delivery): a presentation joins the emitted enums only once its host
- * exists. Slice 1 ships only the legacy floating modals; the drawer host widens this in slice 2,
- * `window` in slice 4. The catalog's declaration is emitted with the rest — its single-valued enum
- * is inert until the dialog itself lands in slice 3.
+ * exists. The DialogHost (slice 2) hosts floating + both drawers; `window` joins in slice 4.
  */
-const HOSTED_PRESENTATIONS: readonly DialogPresentation[] = ['floating'];
+const HOSTED_PRESENTATIONS: readonly DialogPresentation[] = [
+  'floating',
+  'drawer-right',
+  'drawer-left',
+];
 
 /**
  * Framework-emitted per-dialog presentation settings (ADR-0022): one `dialog.<id>.presentation` enum
@@ -545,9 +546,7 @@ function dialogPresentationSettings(root: Json): SettingDeclaration[] {
       default: dflt,
       values: [...allowed],
       scopes: ['global', 'app'],
-      // Hidden until the dialog host lands (slice 2): a single-option enum nothing reads is
-      // dead UI; the declaration still persists + cascades like any setting.
-      ui: { group: 'Dialogs', hidden: true },
+      ui: { group: 'Dialogs' },
     };
   });
 }

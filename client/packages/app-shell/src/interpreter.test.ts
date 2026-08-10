@@ -1168,11 +1168,11 @@ describe('interpret — settings[] (M6.23 #54)', () => {
       'dialog.sc-settings.presentation',
       'dialog.sc-themes.presentation',
     ]);
-    // Host-gating (slice 1: only `floating` is hosted): a drawers-only narrowing degrades to
-    // floating rather than offering a presentation with nothing behind it; the unknown id is inert.
+    // Host-gating (slice 2: floating + both drawers hosted; `window` still gated to slice 4):
+    // the narrowing to drawer-right holds, and the unknown id is inert.
     const catalog = model2.settings.find((d) => d.id === 'dialog.sc-panel-catalog.presentation');
-    expect(catalog?.values).toEqual(['floating']);
-    expect(catalog?.default).toBe('floating');
+    expect(catalog?.values).toEqual(['drawer-right']);
+    expect(catalog?.default).toBe('drawer-right');
     expect(catalog?.ui?.group).toBe('Dialogs');
     expect(catalog?.scopes).toEqual(['global', 'app']);
   });
