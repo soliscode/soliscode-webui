@@ -1,13 +1,17 @@
 {
-  "metadataVersion": "1.0",
+  "metadataVersion": "1.1",
   "app": {
     "id": "demo",
     "version": "1.0.0",
     "title": "SolisCode Demo"
   },
   "chrome": {
-    "topbar": { "labelStyle": "icon" },
-    "menubar": { "labelStyle": "text" }
+    "topbar": {
+      "labelStyle": "icon"
+    },
+    "menubar": {
+      "labelStyle": "text"
+    }
   },
   "dataSources": [
     {
@@ -132,7 +136,13 @@
         {
           "op": "derive",
           "input": "prices",
-          "columns": [{ "id": "totalSize", "type": "int64", "expr": "bidSize + askSize" }]
+          "columns": [
+            {
+              "id": "totalSize",
+              "type": "int64",
+              "expr": "bidSize + askSize"
+            }
+          ]
         }
       ]
     }
@@ -143,7 +153,7 @@
       "title": "Submit Order",
       "source": "prices-sim",
       "timeoutMs": 5000,
-      "unknownOutcomeGuidance": "Check the blotter before resubmitting \u2014 the order may have been accepted.",
+      "unknownOutcomeGuidance": "Check the blotter before resubmitting — the order may have been accepted.",
       "params": [
         {
           "id": "symbol",
@@ -175,7 +185,9 @@
             "icon": "table",
             "primary": true,
             "description": "Open the order blotter",
-            "target": { "openPanel": "panel.blotter" }
+            "target": {
+              "openPanel": "panel.blotter"
+            }
           },
           {
             "name": "prices-detail",
@@ -183,7 +195,9 @@
             "primary": true,
             "description": "Enabled when exactly one row is selected",
             "enabledWhen": "selection.count == 1",
-            "target": { "openPanel": "panel.watchlist" }
+            "target": {
+              "openPanel": "panel.watchlist"
+            }
           },
           {
             "name": "bulk-order",
@@ -194,7 +208,10 @@
             "target": {
               "command": "cmd.order",
               "bulk": "per-row",
-              "bind": { "symbol": "row.symbol", "qty": "1" }
+              "bind": {
+                "symbol": "row.symbol",
+                "qty": "1"
+              }
             }
           }
         ],
@@ -205,14 +222,18 @@
               "label": "Open in Blotter",
               "icon": "table",
               "description": "Open the order blotter",
-              "target": { "openPanel": "panel.blotter" }
+              "target": {
+                "openPanel": "panel.blotter"
+              }
             },
             {
               "name": "row-many",
               "label": "Bulk action",
               "description": "Enabled only when 2+ rows are selected",
               "enabledWhen": "selection.count >= 2",
-              "target": { "openPanel": "panel.watchlist" }
+              "target": {
+                "openPanel": "panel.watchlist"
+              }
             },
             {
               "name": "row-order",
@@ -220,7 +241,10 @@
               "description": "Open the order form prefilled from this row",
               "target": {
                 "command": "cmd.order",
-                "bind": { "symbol": "row.symbol", "qty": "1" }
+                "bind": {
+                  "symbol": "row.symbol",
+                  "qty": "1"
+                }
               }
             }
           ],
@@ -535,13 +559,41 @@
         "table": "top-of-book",
         "config": {
           "columns": [
-            { "ref": "symbol", "pinned": "left", "width": 160, "searchable": true },
-            { "ref": "price", "flashOnChange": true, "width": 120, "align": "right" },
-            { "ref": "bidSize", "width": 110, "align": "right" },
-            { "ref": "askSize", "width": 110, "align": "right" },
-            { "ref": "totalSize", "flashOnChange": true, "width": 120, "align": "right" }
+            {
+              "ref": "symbol",
+              "pinned": "left",
+              "width": 160,
+              "searchable": true
+            },
+            {
+              "ref": "price",
+              "flashOnChange": true,
+              "width": 120,
+              "align": "right"
+            },
+            {
+              "ref": "bidSize",
+              "width": 110,
+              "align": "right"
+            },
+            {
+              "ref": "askSize",
+              "width": 110,
+              "align": "right"
+            },
+            {
+              "ref": "totalSize",
+              "flashOnChange": true,
+              "width": 120,
+              "align": "right"
+            }
           ],
-          "defaultSort": [{ "column": "symbol", "dir": "asc" }]
+          "defaultSort": [
+            {
+              "column": "symbol",
+              "dir": "asc"
+            }
+          ]
         }
       }
     }
@@ -551,38 +603,6 @@
       "id": "menu.main",
       "title": "Market",
       "items": [
-        {
-          "type": "open-panel",
-          "panel": "panel.prices"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.trade"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.watchlist"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.price-chart"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.blotter"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.tree"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.order"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.top-of-book"
-        },
         {
           "type": "builtin",
           "action": "notifications"

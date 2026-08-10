@@ -1,13 +1,17 @@
 {
-  "metadataVersion": "1.0",
+  "metadataVersion": "1.1",
   "app": {
     "id": "dev-harness",
     "version": "0.2.0",
     "title": "Dev Harness"
   },
   "chrome": {
-    "topbar": { "labelStyle": "icon" },
-    "menubar": { "labelStyle": "text" }
+    "topbar": {
+      "labelStyle": "icon"
+    },
+    "menubar": {
+      "labelStyle": "text"
+    }
   },
   "dataSources": [
     {
@@ -44,7 +48,7 @@
       "title": "Submit Order",
       "source": "prices-sim",
       "timeoutMs": 5000,
-      "unknownOutcomeGuidance": "Check the blotter before resubmitting \u2014 the order may have been accepted.",
+      "unknownOutcomeGuidance": "Check the blotter before resubmitting — the order may have been accepted.",
       "params": [
         {
           "id": "symbol",
@@ -370,7 +374,10 @@
       "minimum": 0,
       "maximum": 2000,
       "scopes": ["global", "app"],
-      "ui": { "group": "Grid", "help": "Row flash highlight duration" }
+      "ui": {
+        "group": "Grid",
+        "help": "Row flash highlight duration"
+      }
     },
     {
       "id": "notifications.sound",
@@ -386,28 +393,8 @@
       "title": "Market",
       "items": [
         {
-          "type": "open-panel",
-          "panel": "panel.prices"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.top-movers"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.order"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.price-chart"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.symbols-chart"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.candle-chart"
+          "type": "builtin",
+          "action": "notifications"
         }
       ]
     }

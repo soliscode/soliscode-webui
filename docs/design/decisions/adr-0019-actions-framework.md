@@ -1,6 +1,8 @@
 # ADR-0019 — Actions as a scoped affordance layer over commands
 
-**Status**: Accepted (amended below for uniform presentation + phased delivery)
+**Status**: Accepted (amended below for uniform presentation + phased delivery; Phase-A menu
+migration further amended by ADR-0022 — `open-panel` menu items and their `legacy-menu:*`
+lowering are removed at metadataVersion 1.1; `builtin`/`separator` lowering is unchanged)
 **Date**: 2026-06-21
 
 > **Amendment (2026-07-16) — presentation extensions + phased delivery.** Accepted with these

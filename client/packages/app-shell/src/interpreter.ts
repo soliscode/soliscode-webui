@@ -139,6 +139,10 @@ export interface SizedNode {
 export interface PanelModel {
   id: string;
   title: string;
+  /** Catalog presentation (ADR-0022): registry token / safe asset ref, shown by the catalog dialog. */
+  icon?: IconRef;
+  /** Catalog presentation (ADR-0022): hover text in the catalog dialog. */
+  description?: string;
   layout: LayoutNode;
   requiredRoles: string[];
   /**
@@ -330,7 +334,7 @@ export class ActionRegistry {
 }
 
 export interface MenuItem {
-  /** `open-panel` | `builtin` | `separator` | (unknown → not rendered). */
+  /** `builtin` | `separator` | (unknown → not rendered; `open-panel` items are dropped, ADR-0022). */
   type: string;
   /** For an actionable item, the id of its lowered action (resolve via {@link AppModel.actions}); undefined for separators / unrenderable items. */
   actionId?: string;
@@ -469,6 +473,84 @@ function interpretSettingUi(value: unknown): SettingDeclaration['ui'] {
 const CHROME_SETTING_PREFIX = 'chrome.';
 /** Reserved prefix for the framework-emitted theme/density selection settings (#89); app `settings[]` may not use it. */
 const THEME_SETTING_PREFIX = 'theme.';
+/** Reserved prefix for the framework-emitted dialog presentation settings (ADR-0022). */
+const DIALOG_SETTING_PREFIX = 'dialog.';
+
+// ── Dialog framework (ADR-0022) ────────────────────────────────────────────────────────────────
+// These become exported when the dialog host consumes them (slice 2); local until then (knip).
+/** Dialog presentations in CANONICAL order — default resolution + fallbacks walk this order. */
+const DIALOG_PRESENTATIONS = ['floating', 'drawer-right', 'drawer-left', 'window'] as const;
+type DialogPresentation = (typeof DIALOG_PRESENTATIONS)[number];
+/**
+ * The framework-fixed dialog table: id → presentation ceiling + framework default. MUST stay in step
+ * with the server validator's KNOWN_DIALOGS (MetadataValidator.java) — `metadata/vectors/dialogs/`
+ * pins both sides. `dialog.sc-*` ids are framework-reserved (doc 07).
+ */
+export const KNOWN_DIALOGS: Record<
+  string,
+  { title: string; ceiling: readonly DialogPresentation[]; default: DialogPresentation }
+> = {
+  'dialog.sc-panel-catalog': {
+    title: 'Panel catalog',
+    ceiling: ['floating', 'drawer-right', 'drawer-left'],
+    default: 'drawer-right',
+  },
+  'dialog.sc-settings': { title: 'Settings', ceiling: DIALOG_PRESENTATIONS, default: 'floating' },
+  'dialog.sc-themes': { title: 'Themes', ceiling: DIALOG_PRESENTATIONS, default: 'floating' },
+};
+/**
+ * Host-gating (ADR-0022 §Delivery): a presentation joins the emitted enums only once its host
+ * exists. Slice 1 ships only the legacy floating modals; the drawer host widens this in slice 2,
+ * `window` in slice 4. The catalog's declaration is emitted with the rest — its single-valued enum
+ * is inert until the dialog itself lands in slice 3.
+ */
+const HOSTED_PRESENTATIONS: readonly DialogPresentation[] = ['floating'];
+
+/**
+ * Framework-emitted per-dialog presentation settings (ADR-0022): one `dialog.<id>.presentation` enum
+ * per known dialog. Effective allowed set = (metadata `dialogs[<id>].presentations` ∩ ceiling, else
+ * the ceiling) ∩ hosted presentations; effective default = metadata `default` if allowed, else the
+ * framework default if allowed, else the first allowed entry in canonical order. The server validated
+ * the block (non-empty subset, ≥1 non-window, default ∈ presentations); the intersections here are
+ * defensive, and host-gating means the emitted enum never offers a presentation with nothing
+ * behind it.
+ */
+function dialogPresentationSettings(root: Json): SettingDeclaration[] {
+  const dialogs = obj(root['dialogs']);
+  return Object.entries(KNOWN_DIALOGS).map(([id, known]): SettingDeclaration => {
+    const declared = obj(dialogs[id]);
+    const narrowed = arr(declared['presentations'])
+      .map((p) => str(p))
+      .filter((p): p is DialogPresentation => (known.ceiling as readonly string[]).includes(p));
+    const allowedFull = narrowed.length > 0 ? narrowed : [...known.ceiling];
+    const hosted = DIALOG_PRESENTATIONS.filter(
+      (p) => allowedFull.includes(p) && HOSTED_PRESENTATIONS.includes(p)
+    );
+    // Host-gating can never empty the set: `floating` is always hosted, and validation guarantees
+    // at least one non-window entry; a narrowing to drawers-only degrades to floating until the
+    // drawer host lands (defensive union, removed when slice 2 widens HOSTED_PRESENTATIONS).
+    const allowed = hosted.length > 0 ? hosted : (['floating'] as DialogPresentation[]);
+    const metaDefault = str(declared['default']);
+    const dflt = allowed.includes(metaDefault as DialogPresentation)
+      ? metaDefault
+      : allowed.includes(known.default)
+        ? known.default
+        : allowed[0];
+    return {
+      // The dialog id already carries the reserved `dialog.` prefix (dialog.sc-*), so the setting id
+      // is `<dialogId>.presentation` — e.g. `dialog.sc-panel-catalog.presentation`.
+      id: `${id}.presentation`,
+      title: `${known.title} dialog presentation`,
+      type: 'enum',
+      default: dflt,
+      values: [...allowed],
+      scopes: ['global', 'app'],
+      // Hidden until the dialog host lands (slice 2): a single-option enum nothing reads is
+      // dead UI; the declaration still persists + cascades like any setting.
+      ui: { group: 'Dialogs', hidden: true },
+    };
+  });
+}
 
 /**
  * The framework-emitted, GLOBAL-scoped theme + density selection settings (#89): the durable, cross-window
@@ -550,6 +632,16 @@ function strRecord(value: unknown): Record<string, string> | undefined {
 /** Parses the Application Definition JSON into the shell's {@link AppModel}. */
 export function interpret(json: string): AppModel {
   const root = obj(JSON.parse(json));
+  // Schema-version gate (doc 07 §Versioning, ADR-0022 extending ADR-0015): tolerate an unknown
+  // MINOR within a known major (interpret with the rules we know — additive metadata is inert);
+  // hard-error only on a MAJOR mismatch (the shell shows the incompatibility screen). A missing or
+  // unparseable version is treated as 1.x (legacy documents predate the field's enforcement).
+  const versionMajor = /^(\d+)\./.exec(str(root['metadataVersion']))?.[1];
+  if (versionMajor !== undefined && versionMajor !== '1') {
+    throw new Error(
+      `unsupported metadataVersion major ${versionMajor} (this client interprets major 1)`
+    );
+  }
   const appNode = obj(root['app']);
   const app: AppInfo = {
     id: str(appNode['id']),
@@ -641,13 +733,17 @@ export function interpret(json: string): AppModel {
       .map(interpretSettingDecl)
       .filter((d): d is SettingDeclaration => d !== null)
       .filter(
-        (d) => !d.id.startsWith(CHROME_SETTING_PREFIX) && !d.id.startsWith(THEME_SETTING_PREFIX)
+        (d) =>
+          !d.id.startsWith(CHROME_SETTING_PREFIX) &&
+          !d.id.startsWith(THEME_SETTING_PREFIX) &&
+          !d.id.startsWith(DIALOG_SETTING_PREFIX)
       ),
     ...chromeLabelStyleSettings(root),
+    ...dialogPresentationSettings(root),
     ...themeAxisSettings(defaultThemes),
   ];
 
-  const menus = buildActions(root, panels, actions);
+  const menus = buildActions(root, actions);
 
   // Top-level app-declared custom context types (panel linking, ADR-0016 / doc 07).
   const contextTypes: ContextTypeDecl[] = arr(root['contextTypes'])
@@ -677,9 +773,14 @@ const LEGACY_MENU_PREFIX = 'legacy-menu:';
 // **supported** builtin set (chrome owns the matching dispatch) plus each one's default label + icon, so a
 // lowered `builtin` menu item renders sensibly. A `builtin` target naming anything else fails closed (the
 // action is dropped) rather than rendering a dead no-op button.
-const BUILTIN_ACTION_DEFAULTS: Record<string, { label: string; icon: IconRef }> = {
+const BUILTIN_ACTION_DEFAULTS: Record<
+  string,
+  { label: string; icon: IconRef; description?: string }
+> = {
   notifications: { label: 'Notifications', icon: 'bell' },
   settings: { label: 'Settings', icon: 'settings' },
+  // `add-panel` (ADR-0022) joins here IN SLICE 3, together with its dispatch arm and the catalog
+  // dialog — advertising a builtin with no dispatch behind it would render a dead button.
 };
 
 /** Parse an icon ref (doc 07): a non-empty named token, or a `{ asset }` object; else undefined. */
@@ -881,11 +982,7 @@ function interpretAction(raw: Json): ActionModel | null {
  * ids are dropped (first-wins; the server validator rejects duplicate metadata names — the client drop
  * is defensive).
  */
-function buildActions(
-  root: Json,
-  panels: Map<string, PanelModel>,
-  actions: ActionRegistry
-): MenuModel[] {
+function buildActions(root: Json, actions: ActionRegistry): MenuModel[] {
   for (const raw of arr(root['actions']).map(obj)) {
     const action = interpretAction(raw);
     if (action && !actions.register({ kind: 'global' }, action)) {
@@ -902,8 +999,18 @@ function buildActions(
       const menuId = str(m['id']);
       const items: MenuItem[] = arr(m['items'])
         .map(obj)
-        .map((item, index): MenuItem => {
+        .map((item, index): MenuItem | null => {
           const type = str(item['type']);
+          if (type === 'open-panel') {
+            // Removed at metadataVersion 1.1 (ADR-0022); dropped in documents of ANY version so a
+            // stored 1.0 document degrades to a thinner menu rather than a broken shell.
+            console.error(
+              `[menus] menu item type 'open-panel' was removed (ADR-0022) — dropping item ${String(
+                index
+              )} of "${menuId}"; panels open via the panel-catalog dialog`
+            );
+            return null;
+          }
           const target = menuItemTarget(type, item);
           if (target === null) {
             return { type }; // separator / unknown → a menu-layout entry with no action
@@ -913,30 +1020,28 @@ function buildActions(
             { kind: 'menu' },
             {
               id,
-              label: str(item['label']) || menuItemLabel(target, panels),
+              label: str(item['label']) || menuItemLabel(target),
               icon: iconRef(item['icon']) ?? menuItemDefaultIcon(target),
-              description: str(item['description']) || undefined,
+              description:
+                str(item['description']) || menuItemDefaultDescription(target) || undefined,
               target,
             }
           );
           // Only reference the action if it actually registered — a collision (e.g. two menus sharing an
           // id) leaves the later item action-less rather than pointing it at the incumbent's action.
           return registered ? { type, actionId: id } : { type };
-        });
+        })
+        .filter((item): item is MenuItem => item !== null);
       return { id: menuId, title: str(m['title'], menuId), items };
     });
 }
 
 /**
- * The action target a legacy `menus[]` item lowers to; null for a separator / unknown type, an
- * open-panel without a panel, or a builtin the framework doesn't support (dropped, like the old
- * resolveBuiltin skip) so no dead menu button renders.
+ * The action target a `menus[]` item lowers to; null for a separator / unknown type or a builtin the
+ * framework doesn't support (dropped, like the old resolveBuiltin skip) so no dead menu button
+ * renders. `open-panel` never reaches here — buildActions drops the whole item (ADR-0022).
  */
 function menuItemTarget(type: string, item: Json): ActionTarget | null {
-  if (type === 'open-panel') {
-    const panel = str(item['panel']);
-    return panel !== '' ? { kind: 'openPanel', panel } : null;
-  }
   if (type === 'builtin') {
     const action = str(item['action']);
     return action !== '' ? supportedBuiltinTarget(action) : null;
@@ -944,22 +1049,29 @@ function menuItemTarget(type: string, item: Json): ActionTarget | null {
   return null;
 }
 
-/** Default label for a lowered menu item lacking an explicit one: the panel title / the builtin's default. */
-function menuItemLabel(target: ActionTarget, panels: Map<string, PanelModel>): string {
-  if (target.kind === 'openPanel') {
-    return panels.get(target.panel)?.title ?? target.panel;
-  }
-  // A lowered menu item is only ever openPanel/builtin (menuItemTarget); the command/intent arms are
-  // unreachable here but kept exhaustive (return the target's own identifier as a defensive fallback).
+/** Default label for a lowered menu item lacking an explicit one: the builtin's default. */
+function menuItemLabel(target: ActionTarget): string {
+  // A lowered menu item is only ever builtin (menuItemTarget); the other arms are unreachable but
+  // kept exhaustive (return the target's own identifier as a defensive fallback).
   if (target.kind === 'builtin') {
     return BUILTIN_ACTION_DEFAULTS[target.action]?.label ?? target.action;
+  }
+  if (target.kind === 'openPanel') {
+    return target.panel;
   }
   return target.kind === 'command' ? target.command : target.intent;
 }
 
-/** Default icon for a lowered menu item lacking an explicit one: none for a panel, the builtin's glyph. */
+/** Default icon for a lowered menu item lacking an explicit one: the builtin's glyph. */
 function menuItemDefaultIcon(target: ActionTarget): IconRef | undefined {
   return target.kind === 'builtin' ? BUILTIN_ACTION_DEFAULTS[target.action]?.icon : undefined;
+}
+
+/** Default description (hover) for a lowered menu item lacking one: the builtin's, if any. */
+function menuItemDefaultDescription(target: ActionTarget): string | undefined {
+  return target.kind === 'builtin'
+    ? BUILTIN_ACTION_DEFAULTS[target.action]?.description
+    : undefined;
 }
 
 /** Parse `themes[]` into typed theme definitions (provenance 'app'); the server validated them. */
@@ -1068,6 +1180,8 @@ function interpretPanel(id: string, p: Json, actions: ActionRegistry): PanelMode
   return {
     id,
     title: str(p['title'], id),
+    icon: iconRef(p['icon']),
+    description: str(p['description']) || undefined,
     layout,
     requiredRoles: roles(p['requiredRoles']),
     intents: arr(p['intents']).filter((i): i is string => typeof i === 'string' && !isBlank(i)),

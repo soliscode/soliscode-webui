@@ -32,6 +32,8 @@ interface PanelCase {
     directions?: string[];
     /** Child sizes in depth-first, child order (a passed-through 0 or a coerced string → 1). */
     sizes?: number[];
+    /** Catalog presentation (ADR-0022): per panel in document order; icon/description absent = dropped. */
+    catalog?: { id: string; icon?: string | { asset: string }; description?: string }[];
   };
 }
 
@@ -78,6 +80,16 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
         }
         if (c.client.sizes !== undefined) {
           expect(out.sizes, 'sizes').toEqual(c.client.sizes);
+        }
+        if (c.client.catalog !== undefined) {
+          expect(
+            [...model.panels.values()].map((p) => ({
+              id: p.id,
+              ...(p.icon !== undefined ? { icon: p.icon } : {}),
+              ...(p.description !== undefined ? { description: p.description } : {}),
+            })),
+            'catalog'
+          ).toEqual(c.client.catalog);
         }
       });
     }

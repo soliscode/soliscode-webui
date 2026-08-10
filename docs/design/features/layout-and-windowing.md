@@ -23,9 +23,10 @@ windowing model), ADR-0008 (Dockview).
 - T1. Each top-level window hosts one Dockview dock tree supporting: tabbed panel groups,
   horizontal/vertical splits (drag a tab to an edge target), floating groups within the window,
   and drag-and-dock between groups with visual drop targets.
-- T2. Panels open from the metadata-driven menus (`open-panel` items), from other views (e.g.
-  context-menu "open chart for symbol"), or by workspace restore. Opening targets the active
-  group by default; modifier-drag of a menu item docks directly.
+- T2. Panels open from the **panel-catalog dialog** (the topbar's Add Panel affordance,
+  ADR-0022 — click-to-add targets the active group; drag-out docks at the indicated position),
+  from other views (e.g. context-menu "open chart for symbol" via `target.openPanel` actions),
+  or by workspace restore.
 - T3. Tab affordances: reorder within group, tear off to float, close button, overflow dropdown
   when tabs exceed group width. Double-click a group header maximizes/restores the group within
   the window.
@@ -72,6 +73,13 @@ windowing model), ADR-0008 (Dockview).
   in a "reopen windows" menu.
 - T13. Panels mount before data arrives (placeholder + connecting status), satisfying L7;
   hydration proceeds asynchronously to L8.
+- T14. **Dialog windows are outside all of this** (ADR-0022): a dialog presented as a top-level
+  window ([dialogs](../components/frontend/dialogs.md)) boots a dialog-only root over the same
+  secondary-window mechanics but is session-transient — never saved into the workspace, never
+  in the restore prompt or the "reopen windows" menu, and never published to the window
+  registry (so it is not a panel-move target or a drag drop-overlay host). They do not count
+  for the T11 last-window check, and they close themselves when the last non-dialog window
+  closes (and on the session boundary).
 
 ## Non-functional notes
 
@@ -82,7 +90,7 @@ windowing model), ADR-0008 (Dockview).
 
 ## Metadata/config surface
 
-Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `panels[]` supply the views and titles; `menus[]` define what can be opened; `defaultWorkspace` provides the initial
+Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `panels[]` supply the views, titles, and catalog presentation (`icon`/`description`) — the panel-catalog dialog is the open-a-panel surface (ADR-0022); `defaultWorkspace` provides the initial
 multi-window layout for first-run users. Panel-header settings content comes from each view's
 `settings` blocks with `panel` scope.
 

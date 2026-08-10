@@ -51,7 +51,9 @@ interface LabeledActionModel {          // what a surface hands LabeledAction
   the framework default) through `SettingsService.setMetadataDeclarations`, so the value tracks
   `METADATA_UPDATE` and the user override rides the settings cascade (read via a `{ appId }`-bound
   accessor + `useSetting`). `chrome.*` setting ids are **reserved** — app `settings[]` may not declare
-  them (publish-time validation).
+  them (publish-time validation). The dialog framework reuses this exact pattern for its emitted
+  `dialog.<id>.presentation` declarations, and `dialog.*` joins the reserved namespaces
+  (ADR-0022, [dialogs](dialogs.md)).
 
 ## Responsibility
 
@@ -66,7 +68,7 @@ This unifies five affordance mechanisms that exist piecemeal today:
 
 | Today | Becomes |
 |------|---------|
-| `menus[]` items (`open-panel`, `builtin`, `separator`) | **global** actions with a `menuLocation` |
+| `menus[]` items (`builtin`, `separator`; `open-panel` removed at metadataVersion 1.1, ADR-0022) | **global** actions with a `menuLocation` |
 | panel header built-ins (close/float/move, settings) | **panel** actions (+ framework built-ins) |
 | `editable[]` cell→command bindings; grid context menu (tables.md T21) | **row** actions (edit bindings stay for inline cell edit) |
 | `NotificationAction.actions[]` (`open-panel`, `command`, `ack`) | actions reusing the same `target` union |

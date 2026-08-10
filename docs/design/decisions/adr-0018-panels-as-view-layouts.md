@@ -38,7 +38,9 @@ A **panel** is a dockable unit that lays out one or more **views** via an applic
 - The `composite` panel type is **removed** — nesting splits subsume it.
 - View ids are unique within a panel (defaulted to `view0`, `view1`, … in document order);
   per-view workspace state is keyed `<panelId>/<viewId>`.
-- Menus open panels via `open-panel` / `panel`.
+- ~~Menus open panels via `open-panel` / `panel`.~~ **Amended by ADR-0022** (metadataVersion
+  1.1): the `open-panel` menu item type is removed; panels open via the panel-catalog dialog
+  ("Add Panel") or contextual `target.openPanel` actions.
 
 ## Alternatives considered
 

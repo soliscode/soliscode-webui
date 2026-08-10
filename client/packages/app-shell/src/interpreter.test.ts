@@ -1,7 +1,8 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 
 import {
   interpret,
+  KNOWN_DIALOGS,
   panelCatalog,
   panelViews,
   type AppModel,
@@ -150,22 +151,34 @@ describe('interpret', () => {
     expect(model.contextTypes).toEqual(expected);
   });
 
-  it('reads menus, lowering actionable items to registry actions and preserving separators', () => {
+  it('reads menus: open-panel items DROP (ADR-0022), separators + builtins survive the lowering', () => {
     const menu = model.menus[0];
     expect(menu?.title).toBe('Market');
-    // Item 0 (open-panel) lowers to a generated action under the reserved `legacy-menu:` namespace.
-    expect(menu?.items[0]).toEqual({ type: 'open-panel', actionId: 'legacy-menu:menu.market:0' });
-    const openPanel = model.actions.get('legacy-menu:menu.market:0');
-    expect(openPanel?.target).toEqual({ kind: 'openPanel', panel: 'panel.watchlist' });
-    expect(openPanel?.label).toBe('Watchlist'); // open-panel default label = the panel's title
-    // Item 1 is a separator — a layout entry with no action (menu order survives the lowering).
-    expect(menu?.items[1]).toEqual({ type: 'separator' });
-    // Item 2 (builtin settings) lowers with the framework builtin label + icon.
-    expect(menu?.items[2]).toEqual({ type: 'builtin', actionId: 'legacy-menu:menu.market:2' });
+    // The open-panel item (index 0 in the document) is dropped whole — removed at metadataVersion
+    // 1.1 and dropped in ANY document so stored 1.0 definitions degrade to thinner menus. Its
+    // lowered id keeps the DOCUMENT index (2), so ids stay stable against later item edits.
+    expect(model.actions.get('legacy-menu:menu.market:0')).toBeUndefined();
+    expect(menu?.items).toHaveLength(2);
+    // The separator survives as a layout entry with no action (menu order survives the lowering).
+    expect(menu?.items[0]).toEqual({ type: 'separator' });
+    // The builtin lowers with the framework builtin label + icon, keyed by its document index.
+    expect(menu?.items[1]).toEqual({ type: 'builtin', actionId: 'legacy-menu:menu.market:2' });
     const builtin = model.actions.get('legacy-menu:menu.market:2');
     expect(builtin?.target).toEqual({ kind: 'builtin', action: 'settings' });
     expect(builtin?.label).toBe('Settings');
     expect(builtin?.icon).toBe('settings');
+  });
+
+  it('drops an add-panel builtin until its dispatch lands (ADR-0022 slice 3 — fail closed)', () => {
+    const model2 = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        menus: [{ id: 'menu.m', items: [{ type: 'builtin', action: 'add-panel' }] }],
+      })
+    );
+    // Not yet in BUILTIN_ACTION_DEFAULTS: the item lowers to no action (no dead button renders).
+    expect(model2.actions.get('legacy-menu:menu.m:0')).toBeUndefined();
+    expect(model2.menus[0]?.items[0]).toEqual({ type: 'builtin' });
   });
 
   it('lists the panel catalog in document order', () => {
@@ -414,14 +427,14 @@ describe('interpret', () => {
           app: { id: 'a' },
           actions: [{ name: 'legacy-menu:menu.main:0', target: { openPanel: 'evil' } }],
           menus: [
-            { id: 'menu.main', title: 'M', items: [{ type: 'open-panel', panel: 'panel.ok' }] },
+            { id: 'menu.main', title: 'M', items: [{ type: 'builtin', action: 'notifications' }] },
           ],
         })
       );
       // The metadata squatter is dropped; the lowered menu action owns its reserved id.
       expect(model2.actions.get('legacy-menu:menu.main:0')?.target).toEqual({
-        kind: 'openPanel',
-        panel: 'panel.ok',
+        kind: 'builtin',
+        action: 'notifications',
       });
     });
 
@@ -430,17 +443,57 @@ describe('interpret', () => {
         JSON.stringify({
           app: { id: 'a' },
           menus: [
-            { id: 'dup', title: 'A', items: [{ type: 'open-panel', panel: 'panel.a' }] },
-            { id: 'dup', title: 'B', items: [{ type: 'open-panel', panel: 'panel.b' }] },
+            { id: 'dup', title: 'A', items: [{ type: 'builtin', action: 'notifications' }] },
+            { id: 'dup', title: 'B', items: [{ type: 'builtin', action: 'settings' }] },
           ],
         })
       );
       // Both generate `legacy-menu:dup:0`; the first wins the registry, the second item gets no actionId.
       expect(model2.actions.get('legacy-menu:dup:0')?.target).toEqual({
-        kind: 'openPanel',
-        panel: 'panel.a',
+        kind: 'builtin',
+        action: 'notifications',
       });
-      expect(model2.menus[1]?.items[0]).toEqual({ type: 'open-panel' });
+      expect(model2.menus[1]?.items[0]).toEqual({ type: 'builtin' });
+    });
+
+    it('drops open-panel menu items whole, in documents of any version (ADR-0022)', () => {
+      const errors = vi.spyOn(console, 'error').mockImplementation(() => undefined);
+      try {
+        const model2 = interpret(
+          JSON.stringify({
+            app: { id: 'a' },
+            metadataVersion: '1.0',
+            panels: [{ id: 'panel.a', title: 'A', view: { type: 'custom' } }],
+            menus: [
+              {
+                id: 'm',
+                title: 'M',
+                items: [
+                  { type: 'open-panel', panel: 'panel.a' },
+                  { type: 'builtin', action: 'notifications' },
+                ],
+              },
+            ],
+          })
+        );
+        // The whole item is gone (no action-less placeholder), the builtin survives with its
+        // document-index id, and the drop is a console error naming the type.
+        expect(model2.menus[0]?.items).toEqual([{ type: 'builtin', actionId: 'legacy-menu:m:1' }]);
+        expect(model2.actions.get('legacy-menu:m:0')).toBeUndefined();
+        expect(errors).toHaveBeenCalledWith(expect.stringContaining("'open-panel'"));
+      } finally {
+        errors.mockRestore();
+      }
+    });
+
+    it('hard-errors on a metadataVersion MAJOR mismatch, tolerates an unknown minor', () => {
+      expect(() => interpret(JSON.stringify({ app: { id: 'a' }, metadataVersion: '2.0' }))).toThrow(
+        /metadataVersion major 2/
+      );
+      // An unknown MINOR within major 1 interprets with the rules we know (additive tolerance).
+      expect(interpret(JSON.stringify({ app: { id: 'a' }, metadataVersion: '1.7' })).app.id).toBe(
+        'a'
+      );
     });
 
     it('drops an unsupported builtin menu item (parity with the old resolveBuiltin skip, #50)', () => {
@@ -698,7 +751,7 @@ describe('interpret — scoped actions (ADR-0019 Phase B/B2, #65)', () => {
       JSON.stringify({
         app: { id: 'a' },
         panels: [{ id: 'panel.x', title: 'X', view: { type: 'custom' } }],
-        menus: [{ id: 'm', title: 'M', items: [{ type: 'open-panel', panel: 'panel.x' }] }],
+        menus: [{ id: 'm', title: 'M', items: [{ type: 'builtin', action: 'notifications' }] }],
       })
     );
     // The lowered action resolves via get() (menu bar) but never appears in a panel surface.
@@ -1048,11 +1101,14 @@ describe('interpret — settings[] (M6.23 #54)', () => {
   );
 
   it('parses valid declarations and drops unrenderable ones', () => {
-    // Ignore the framework-emitted chrome.*/theme.* settings (asserted separately); this covers app
-    // settings[]. `ui.theme.mode` is an app setting (the `theme.` reservation is a prefix, not a substring).
+    // Ignore the framework-emitted chrome.*/theme.*/dialog.* settings (asserted separately); this covers
+    // app settings[]. `ui.theme.mode` is an app setting (the reservations are prefixes, not substrings).
     expect(
       model.settings
-        .filter((d) => !d.id.startsWith('chrome.') && !d.id.startsWith('theme.'))
+        .filter(
+          (d) =>
+            !d.id.startsWith('chrome.') && !d.id.startsWith('theme.') && !d.id.startsWith('dialog.')
+        )
         .map((d) => d.id)
     ).toEqual(['grid.flashDurationMs', 'ui.theme.mode', 'secret']);
   });
@@ -1087,12 +1143,96 @@ describe('interpret — settings[] (M6.23 #54)', () => {
       })
     );
     expect(withMixedScopes.settings[0]?.scopes).toEqual(['global', 'panel']);
-    // No app settings[] → only the framework-emitted chrome.*/theme.* settings remain.
+    // No app settings[] → only the framework-emitted chrome.*/theme.*/dialog.* settings remain.
     expect(
       interpret(JSON.stringify({ app: { id: 'a' } })).settings.filter(
-        (d) => !d.id.startsWith('chrome.') && !d.id.startsWith('theme.')
+        (d) =>
+          !d.id.startsWith('chrome.') && !d.id.startsWith('theme.') && !d.id.startsWith('dialog.')
       )
     ).toEqual([]);
+  });
+
+  it('emits dialog.<id>.presentation settings from the fixed table, host-gated (ADR-0022)', () => {
+    const model2 = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        dialogs: {
+          'dialog.sc-panel-catalog': { presentations: ['drawer-right'], default: 'drawer-right' },
+          'dialog.sc-unknown': { presentations: ['floating'] },
+        },
+      })
+    );
+    const ids = model2.settings.filter((d) => d.id.startsWith('dialog.')).map((d) => d.id);
+    expect(ids).toEqual([
+      'dialog.sc-panel-catalog.presentation',
+      'dialog.sc-settings.presentation',
+      'dialog.sc-themes.presentation',
+    ]);
+    // Host-gating (slice 1: only `floating` is hosted): a drawers-only narrowing degrades to
+    // floating rather than offering a presentation with nothing behind it; the unknown id is inert.
+    const catalog = model2.settings.find((d) => d.id === 'dialog.sc-panel-catalog.presentation');
+    expect(catalog?.values).toEqual(['floating']);
+    expect(catalog?.default).toBe('floating');
+    expect(catalog?.ui?.group).toBe('Dialogs');
+    expect(catalog?.scopes).toEqual(['global', 'app']);
+  });
+
+  it('pins the KNOWN_DIALOGS ceilings + framework defaults literally (drift pin, ADR-0022)', () => {
+    // Until host-gating widens (slices 2/4) the fixture corpus can only observe [floating] enums,
+    // so THIS is the client-side drift pin for the table the server mirrors (MetadataValidator).
+    expect(KNOWN_DIALOGS).toEqual({
+      'dialog.sc-panel-catalog': {
+        title: 'Panel catalog',
+        ceiling: ['floating', 'drawer-right', 'drawer-left'],
+        default: 'drawer-right',
+      },
+      'dialog.sc-settings': {
+        title: 'Settings',
+        ceiling: ['floating', 'drawer-right', 'drawer-left', 'window'],
+        default: 'floating',
+      },
+      'dialog.sc-themes': {
+        title: 'Themes',
+        ceiling: ['floating', 'drawer-right', 'drawer-left', 'window'],
+        default: 'floating',
+      },
+    });
+  });
+
+  it('drops app settings[] squatting the reserved dialog.* namespace', () => {
+    const model2 = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        settings: [
+          { id: 'dialog.evil', title: 'E', type: 'boolean', default: false, scopes: ['global'] },
+        ],
+      })
+    );
+    expect(model2.settings.find((d) => d.id === 'dialog.evil')).toBeUndefined();
+  });
+
+  it('parses panels[].icon and description for the catalog dialog (ADR-0022)', () => {
+    const model2 = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        panels: [
+          {
+            id: 'panel.a',
+            title: 'A',
+            icon: 'table',
+            description: 'The A panel',
+            view: { type: 'custom' },
+          },
+          { id: 'panel.b', title: 'B', view: { type: 'custom' } },
+        ],
+      })
+    );
+    expect(panelCatalog(model2)[0]).toMatchObject({
+      icon: 'table',
+      description: 'The A panel',
+    });
+    expect(panelCatalog(model2)[1]?.icon).toBeUndefined();
+    expect(panelCatalog(model2)[1]?.description).toBeUndefined();
   });
 
   it('emits hidden, global-scoped string theme.color/theme.density settings from defaultThemes (#89)', () => {
