@@ -121,5 +121,3 @@ registry.set(
   'more',
   glyph('M6 10a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4z')
 );
-// `plus` — the add affordance (ADR-0022 `add-panel` builtin: the topbar's Add Panel control).
-registry.set('plus', glyph('M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5z'));

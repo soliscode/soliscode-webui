@@ -890,7 +890,7 @@
       }
     },
     {
-      "name": "menus[] at 1.1: builtin allow-list accepts add-panel and rejects an unknown type (ADR-0022)",
+      "name": "menus[] at 1.1: the builtin allow-list accepts the supported builtins (ADR-0022)",
       "metadata": {
         "metadataVersion": "1.1",
         "app": {
@@ -904,7 +904,7 @@
             "items": [
               {
                 "type": "builtin",
-                "action": "add-panel"
+                "action": "settings"
               },
               {
                 "type": "separator"
@@ -1991,6 +1991,40 @@
       },
       "client": {
         "actionIds": ["gated"]
+      }
+    },
+    {
+      "name": "menus[] at 1.1: an unknown builtin action fails publish; the client drops the item (divergence pin)",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "menus": [
+          {
+            "id": "menu.m",
+            "title": "M",
+            "items": [
+              {
+                "type": "builtin",
+                "action": "frobnicate"
+              },
+              {
+                "type": "builtin",
+                "action": "settings"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown builtin"]
+      },
+      "client": {
+        "actionIds": [],
+        "menuActionIds": ["legacy-menu:menu.m:1"]
       }
     }
   ]

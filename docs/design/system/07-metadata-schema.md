@@ -366,9 +366,9 @@ unknown container is ignored, forward-compatibly) — and **emits a
 ]
 ```
 
-Menu items are `builtin` (shell functions: notifications, settings, add-panel; workspace
-save/load are declared future builtins — today's mirrored sets hold only the implemented ones)
-or `separator`. **The item-type allow-list is a `metadataVersion` 1.1 rule** (ADR-0022, the
+Menu items are `builtin` (shell functions: notifications, settings; add-panel joins with the
+catalog dialog in ADR-0022 slice 3, and workspace save/load are declared future builtins —
+the mirrored sets hold only the implemented ones) or `separator`. **The item-type allow-list is a `metadataVersion` 1.1 rule** (ADR-0022, the
 schema's first minor; extends ADR-0015): a document declaring 1.1 that contains an
 `open-panel` item — or any unknown type — fails publish validation with an error naming the
 type. A document declaring **1.0** validates under 1.0 rules, where `open-panel` is legal and

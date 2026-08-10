@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import {
   interpret,
+  KNOWN_DIALOGS,
   panelCatalog,
   panelViews,
   type AppModel,
@@ -168,18 +169,16 @@ describe('interpret', () => {
     expect(builtin?.icon).toBe('settings');
   });
 
-  it('supports the add-panel builtin with its framework defaults (ADR-0022)', () => {
+  it('drops an add-panel builtin until its dispatch lands (ADR-0022 slice 3 — fail closed)', () => {
     const model2 = interpret(
       JSON.stringify({
         app: { id: 'a' },
         menus: [{ id: 'menu.m', items: [{ type: 'builtin', action: 'add-panel' }] }],
       })
     );
-    const lowered = model2.actions.get('legacy-menu:menu.m:0');
-    expect(lowered?.target).toEqual({ kind: 'builtin', action: 'add-panel' });
-    expect(lowered?.label).toBe('Add Panel');
-    expect(lowered?.icon).toBe('plus');
-    expect(lowered?.description).toBe('Add a panel to the layout');
+    // Not yet in BUILTIN_ACTION_DEFAULTS: the item lowers to no action (no dead button renders).
+    expect(model2.actions.get('legacy-menu:menu.m:0')).toBeUndefined();
+    expect(model2.menus[0]?.items[0]).toEqual({ type: 'builtin' });
   });
 
   it('lists the panel catalog in document order', () => {
@@ -1176,6 +1175,28 @@ describe('interpret — settings[] (M6.23 #54)', () => {
     expect(catalog?.default).toBe('floating');
     expect(catalog?.ui?.group).toBe('Dialogs');
     expect(catalog?.scopes).toEqual(['global', 'app']);
+  });
+
+  it('pins the KNOWN_DIALOGS ceilings + framework defaults literally (drift pin, ADR-0022)', () => {
+    // Until host-gating widens (slices 2/4) the fixture corpus can only observe [floating] enums,
+    // so THIS is the client-side drift pin for the table the server mirrors (MetadataValidator).
+    expect(KNOWN_DIALOGS).toEqual({
+      'dialog.sc-panel-catalog': {
+        title: 'Panel catalog',
+        ceiling: ['floating', 'drawer-right', 'drawer-left'],
+        default: 'drawer-right',
+      },
+      'dialog.sc-settings': {
+        title: 'Settings',
+        ceiling: ['floating', 'drawer-right', 'drawer-left', 'window'],
+        default: 'floating',
+      },
+      'dialog.sc-themes': {
+        title: 'Themes',
+        ceiling: ['floating', 'drawer-right', 'drawer-left', 'window'],
+        default: 'floating',
+      },
+    });
   });
 
   it('drops app settings[] squatting the reserved dialog.* namespace', () => {

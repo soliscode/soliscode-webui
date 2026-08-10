@@ -53,8 +53,9 @@ public final class MetadataValidator {
     // Action target keys (ADR-0019, doc 07); a target declares EXACTLY ONE. `command`/`intent` are Phase B
     // (accepted here, dropped by a Phase-A client); `openPanel`/`builtin` are resolved now.
     private static final Set<String> ACTION_TARGET_KEYS = Set.of("command", "builtin", "openPanel", "intent");
-    // The framework builtins an action may target (must match the client shell's dispatch + the interpreter).
-    private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings", "add-panel");
+    // The framework builtins an action may target (must match the client shell's dispatch + the
+    // interpreter). `add-panel` (ADR-0022) joins in slice 3 with its dispatch arm — not before.
+    private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings");
     // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
     private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1");
@@ -187,7 +188,10 @@ public final class MetadataValidator {
                 err("/metadataVersion", "unknown metadataVersion: " + version
                         + " (known: " + new TreeSet<>(KNOWN_METADATA_VERSIONS) + ")");
             }
-            this.schema11 = !"1.0".equals(version);
+            // Version-conditional rules apply only under a KNOWN non-1.0 version: a missing or unknown
+            // version already errored above, and layering 1.1-specific errors onto it would misattribute
+            // the failure to a version the document never declared.
+            this.schema11 = KNOWN_METADATA_VERSIONS.contains(version) && !"1.0".equals(version);
             validateApp();
             collectIds();
             validateDataSources();
@@ -400,7 +404,7 @@ public final class MetadataValidator {
                 // Optional catalog presentation (ADR-0022): icon is a registry token or a safe
                 // {asset} ref (the action-icon shape); description is hover text.
                 final JsonNode icon = node.path("icon");
-                if (!icon.isMissingNode() && !icon.isTextual()
+                if (!icon.isMissingNode() && !icon.isNull() && !icon.isTextual()
                         && !(icon.isObject() && icon.path("asset").isTextual())) {
                     err(base + "/icon", "icon must be a string token or { \"asset\": \"...\" }");
                 }
@@ -841,6 +845,10 @@ public final class MetadataValidator {
                     continue;
                 }
                 final String base = "/dialogs/" + known.getKey();
+                if (!node.isObject()) {
+                    err(base, "a dialogs entry must be an object");
+                    continue;
+                }
                 final List<String> ceiling = known.getValue();
                 final JsonNode presentations = node.path("presentations");
                 final List<String> allowed = new ArrayList<>();

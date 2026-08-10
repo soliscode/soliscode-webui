@@ -5,9 +5,14 @@
       "name": "no dialogs block: every known dialog emits its declaration with framework defaults (host-gated)",
       "metadata": {
         "metadataVersion": "1.1",
-        "app": { "id": "a", "version": "1" }
+        "app": {
+          "id": "a",
+          "version": "1"
+        }
       },
-      "server": { "valid": true },
+      "server": {
+        "valid": true
+      },
       "client": {
         "declarations": [
           {
@@ -20,7 +25,11 @@
             "values": ["floating"],
             "default": "floating"
           },
-          { "id": "dialog.sc-themes.presentation", "values": ["floating"], "default": "floating" }
+          {
+            "id": "dialog.sc-themes.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          }
         ]
       }
     },
@@ -28,7 +37,10 @@
       "name": "valid narrowing with default: accepted; client emission reflects the narrowed set (host-gated)",
       "metadata": {
         "metadataVersion": "1.1",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "dialogs": {
           "dialog.sc-panel-catalog": {
             "presentations": ["drawer-right", "floating"],
@@ -36,7 +48,9 @@
           }
         }
       },
-      "server": { "valid": true },
+      "server": {
+        "valid": true
+      },
       "client": {
         "declarations": [
           {
@@ -51,12 +65,20 @@
       "name": "unknown dialog id: ignored (forward-compatible, the chrome-container rule)",
       "metadata": {
         "metadataVersion": "1.1",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "dialogs": {
-          "dialog.sc-mystery": { "presentations": ["floating"], "default": "floating" }
+          "dialog.sc-mystery": {
+            "presentations": ["floating"],
+            "default": "floating"
+          }
         }
       },
-      "server": { "valid": true },
+      "server": {
+        "valid": true
+      },
       "client": {
         "declarations": [
           {
@@ -71,29 +93,66 @@
       "name": "presentation outside the dialog's ceiling: rejected (window is not in the catalog's ceiling)",
       "metadata": {
         "metadataVersion": "1.1",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "dialogs": {
-          "dialog.sc-panel-catalog": { "presentations": ["window", "floating"] }
+          "dialog.sc-panel-catalog": {
+            "presentations": ["window", "floating"]
+          }
         }
       },
-      "server": { "valid": false, "errorsContain": ["ceiling"] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["ceiling"]
+      },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-panel-catalog.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          }
+        ]
+      }
     },
     {
       "name": "window-only narrowing: rejected (needs at least one non-window entry)",
       "metadata": {
         "metadataVersion": "1.1",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "dialogs": {
-          "dialog.sc-settings": { "presentations": ["window"] }
+          "dialog.sc-settings": {
+            "presentations": ["window"]
+          }
         }
       },
-      "server": { "valid": false, "errorsContain": ["non-window"] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["non-window"]
+      },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-settings.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          }
+        ]
+      }
     },
     {
       "name": "default outside the narrowed set: rejected",
       "metadata": {
         "metadataVersion": "1.1",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "dialogs": {
           "dialog.sc-settings": {
             "presentations": ["floating", "drawer-left"],
@@ -101,24 +160,56 @@
           }
         }
       },
-      "server": { "valid": false, "errorsContain": ["default"] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["default"]
+      },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-settings.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          }
+        ]
+      }
     },
     {
       "name": "empty presentations array: rejected",
       "metadata": {
         "metadataVersion": "1.1",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "dialogs": {
-          "dialog.sc-themes": { "presentations": [] }
+          "dialog.sc-themes": {
+            "presentations": []
+          }
         }
       },
-      "server": { "valid": false, "errorsContain": ["non-empty"] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["non-empty"]
+      },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-themes.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          }
+        ]
+      }
     },
     {
       "name": "app settings[] squatting dialog.*: rejected at 1.1 server-side, filtered client-side",
       "metadata": {
         "metadataVersion": "1.1",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "settings": [
           {
             "id": "dialog.evil",
@@ -129,7 +220,10 @@
           }
         ]
       },
-      "server": { "valid": false, "errorsContain": ["reserved"] },
+      "server": {
+        "valid": false,
+        "errorsContain": ["reserved"]
+      },
       "client": {
         "absentSettingIds": ["dialog.evil"]
       }
@@ -138,7 +232,10 @@
       "name": "app settings[] squatting dialog.* at 1.0: publishes (legacy), still filtered client-side",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "settings": [
           {
             "id": "dialog.evil",
@@ -149,7 +246,9 @@
           }
         ]
       },
-      "server": { "valid": true },
+      "server": {
+        "valid": true
+      },
       "client": {
         "absentSettingIds": ["dialog.evil"]
       }
@@ -158,9 +257,77 @@
       "name": "unknown metadataVersion: rejected at publish (client tolerates unknown minors separately)",
       "metadata": {
         "metadataVersion": "1.7",
-        "app": { "id": "a", "version": "1" }
+        "app": {
+          "id": "a",
+          "version": "1"
+        }
       },
-      "server": { "valid": false, "errorsContain": ["unknown metadataVersion"] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown metadataVersion"]
+      },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-settings.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          }
+        ]
+      }
+    },
+    {
+      "name": "default without presentations: validated against the ceiling; unhosted default resolves to floating client-side",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dialogs": {
+          "dialog.sc-settings": {
+            "default": "window"
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-settings.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          }
+        ]
+      }
+    },
+    {
+      "name": "a dialogs entry that is not an object: rejected",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dialogs": {
+          "dialog.sc-settings": "floating"
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be an object"]
+      },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-settings.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          }
+        ]
+      }
     }
   ]
 }

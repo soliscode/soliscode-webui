@@ -31,11 +31,11 @@ function registry(...actions: ActionModel[]): ActionRegistry {
 const menu = (items: MenuItem[]): MenuModel[] => [{ id: 'menu.main', title: 'Main', items }];
 
 describe('MenuBar', () => {
-  it('renders a lowered open-panel item from the registry and dispatches its target on click', () => {
+  it('renders an openPanel-target action item (menuLocation path, ADR-0019) and dispatches on click', () => {
     const invoke = vi.fn();
     render(
       <MenuBar
-        menus={menu([{ type: 'open-panel', actionId: openPrices.id }])}
+        menus={menu([{ type: 'action', actionId: openPrices.id }])}
         actions={registry(openPrices)}
         globalActions={[]}
         labelStyle="both"
@@ -72,7 +72,7 @@ describe('MenuBar', () => {
   it('renders a separator as a role=separator divider so menu layout survives the lowering', () => {
     render(
       <MenuBar
-        menus={menu([{ type: 'separator' }, { type: 'open-panel', actionId: openPrices.id }])}
+        menus={menu([{ type: 'separator' }, { type: 'action', actionId: openPrices.id }])}
         actions={registry(openPrices)}
         globalActions={[]}
         labelStyle="both"
@@ -86,7 +86,7 @@ describe('MenuBar', () => {
   it('renders nothing for a menu item whose action is missing from the registry (defensive)', () => {
     render(
       <MenuBar
-        menus={menu([{ type: 'open-panel', actionId: 'legacy-menu:menu.main:9' }])}
+        menus={menu([{ type: 'action', actionId: 'legacy-menu:menu.main:9' }])}
         actions={registry()}
         globalActions={[]}
         labelStyle="both"

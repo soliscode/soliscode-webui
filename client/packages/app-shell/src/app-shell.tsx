@@ -2779,9 +2779,12 @@ export function AppShell({
             orchestrateReadoption(prev, next);
           }
         })
-        .catch(() => {
+        .catch((e: unknown) => {
           // A failed re-fetch (e.g. the session dropped) leaves the current model; the next update or
-          // reconnect retries.
+          // reconnect retries. A failed INTERPRET (e.g. a pushed major-2 document, interpreter.ts's
+          // metadataVersion gate) also lands here — surface it rather than swallowing; routing it to
+          // the full incompatibility screen is ADR-0022 follow-up work.
+          console.error('[metadata] refresh failed; keeping the current model', e);
         });
     };
     const offUpdate = connection.onMetadataUpdate(refresh);

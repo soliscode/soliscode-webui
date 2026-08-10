@@ -486,7 +486,7 @@ type DialogPresentation = (typeof DIALOG_PRESENTATIONS)[number];
  * with the server validator's KNOWN_DIALOGS (MetadataValidator.java) — `metadata/vectors/dialogs/`
  * pins both sides. `dialog.sc-*` ids are framework-reserved (doc 07).
  */
-const KNOWN_DIALOGS: Record<
+export const KNOWN_DIALOGS: Record<
   string,
   { title: string; ceiling: readonly DialogPresentation[]; default: DialogPresentation }
 > = {
@@ -545,7 +545,9 @@ function dialogPresentationSettings(root: Json): SettingDeclaration[] {
       default: dflt,
       values: [...allowed],
       scopes: ['global', 'app'],
-      ui: { group: 'Dialogs' },
+      // Hidden until the dialog host lands (slice 2): a single-option enum nothing reads is
+      // dead UI; the declaration still persists + cascades like any setting.
+      ui: { group: 'Dialogs', hidden: true },
     };
   });
 }
@@ -741,7 +743,7 @@ export function interpret(json: string): AppModel {
     ...themeAxisSettings(defaultThemes),
   ];
 
-  const menus = buildActions(root, panels, actions);
+  const menus = buildActions(root, actions);
 
   // Top-level app-declared custom context types (panel linking, ADR-0016 / doc 07).
   const contextTypes: ContextTypeDecl[] = arr(root['contextTypes'])
@@ -777,8 +779,8 @@ const BUILTIN_ACTION_DEFAULTS: Record<
 > = {
   notifications: { label: 'Notifications', icon: 'bell' },
   settings: { label: 'Settings', icon: 'settings' },
-  // Opens the panel-catalog dialog (ADR-0022) — the topbar's fixed affordance is this same builtin.
-  'add-panel': { label: 'Add Panel', icon: 'plus', description: 'Add a panel to the layout' },
+  // `add-panel` (ADR-0022) joins here IN SLICE 3, together with its dispatch arm and the catalog
+  // dialog — advertising a builtin with no dispatch behind it would render a dead button.
 };
 
 /** Parse an icon ref (doc 07): a non-empty named token, or a `{ asset }` object; else undefined. */
@@ -980,11 +982,7 @@ function interpretAction(raw: Json): ActionModel | null {
  * ids are dropped (first-wins; the server validator rejects duplicate metadata names — the client drop
  * is defensive).
  */
-function buildActions(
-  root: Json,
-  panels: Map<string, PanelModel>,
-  actions: ActionRegistry
-): MenuModel[] {
+function buildActions(root: Json, actions: ActionRegistry): MenuModel[] {
   for (const raw of arr(root['actions']).map(obj)) {
     const action = interpretAction(raw);
     if (action && !actions.register({ kind: 'global' }, action)) {

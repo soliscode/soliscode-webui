@@ -53,7 +53,8 @@ function itemData(target: ActionTarget): Record<string, string> {
   if (target.kind === 'openPanel') {
     return { 'data-panel': target.panel };
   }
-  // Menu items only ever lower to openPanel/builtin (never a command target).
+  // Menu items now lower only to builtin targets (ADR-0022); the openPanel arm stays for
+  // menuLocation-placed global actions that target a panel (ADR-0019), which render here too.
   return target.kind === 'builtin' ? { 'data-builtin': target.action } : {};
 }
 
