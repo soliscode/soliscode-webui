@@ -639,7 +639,6 @@ export function AppShell({
     }
     return created;
   });
-  // Whether the theme editor modal is open.
   // Dialog framework (ADR-0022): Themes/Settings present through the DialogHost; the ref lets
   // handlers defined in THIS component (which renders the provider) reach the service.
   const dialogServiceRef = useRef<DialogService | null>(null);
@@ -658,11 +657,14 @@ export function AppShell({
   // Effective presentation options per dialog: the interpreter-emitted declarations are the single
   // source of truth (metadata narrowing + host-gating already applied).
   const dialogPresentationOptions = useMemo(() => {
-    const options: Record<string, DialogPresentation[]> = {};
+    const options: Record<string, { options: DialogPresentation[]; default: DialogPresentation }> =
+      {};
     for (const decl of model.settings) {
       if (decl.id.startsWith('dialog.') && decl.id.endsWith('.presentation')) {
-        options[decl.id.slice(0, -'.presentation'.length)] = (decl.values ??
-          []) as DialogPresentation[];
+        options[decl.id.slice(0, -'.presentation'.length)] = {
+          options: (decl.values ?? []) as DialogPresentation[],
+          default: decl.default as DialogPresentation,
+        };
       }
     }
     return options;

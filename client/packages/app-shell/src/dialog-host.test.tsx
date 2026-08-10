@@ -3,7 +3,10 @@ import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Scope, SettingsAccessor } from '@soliscode/settings';
 
+import { SettingsService } from '@soliscode/settings';
+
 import { DialogHost, type DialogService } from './dialog-host.js';
+import { interpret } from './interpreter.js';
 
 /** A fake accessor: in-memory values + watches; `set` records the scope it was written at. */
 function fakeAccessor(initial: Record<string, unknown> = {}): {
@@ -49,10 +52,11 @@ function StatefulBody({ label }: { label: string }): React.ReactElement {
   );
 }
 
+const HOSTED = ['floating', 'drawer-right', 'drawer-left'] as const;
 const OPTIONS = {
-  'dialog.sc-settings': ['floating', 'drawer-right', 'drawer-left'] as const,
-  'dialog.sc-themes': ['floating', 'drawer-right', 'drawer-left'] as const,
-  'dialog.sc-panel-catalog': ['floating', 'drawer-right', 'drawer-left'] as const,
+  'dialog.sc-settings': { options: [...HOSTED], default: 'floating' },
+  'dialog.sc-themes': { options: [...HOSTED], default: 'floating' },
+  'dialog.sc-panel-catalog': { options: [...HOSTED], default: 'drawer-right' },
 };
 
 function host(initial: Record<string, unknown> = {}) {
@@ -63,7 +67,13 @@ function host(initial: Record<string, unknown> = {}) {
     <DialogHost
       accessor={accessor}
       presentationOptions={
-        OPTIONS as unknown as Record<string, ('floating' | 'drawer-right' | 'drawer-left')[]>
+        OPTIONS as Record<
+          string,
+          {
+            options: ('floating' | 'drawer-right' | 'drawer-left' | 'window')[];
+            default: 'floating' | 'drawer-right' | 'drawer-left' | 'window';
+          }
+        >
       }
       content={{
         'dialog.sc-settings': () => <StatefulBody label="settings" />,
@@ -133,6 +143,65 @@ describe('DialogHost (ADR-0022)', () => {
     serviceRef.current?.open('dialog.sc-panel-catalog'); // no content registered → warn, no render
     // (still open: settings)
     expect(screen.getByText('settings:0')).toBeInTheDocument();
+  });
+
+  it('resolves via a REAL SettingsService: declaration default wins, app-scope write round-trips', async () => {
+    // The fake accessor returns undefined pre-write; the real one returns the emitted declaration
+    // default — this pins the production path (and that the app-scope write is legal).
+    const svc = new SettingsService({});
+    svc.setMetadataDeclarations(
+      interpret(JSON.stringify({ app: { id: 'a' }, metadataVersion: '1.1' })).settings
+    );
+    const accessor = svc.accessor({ appId: 'a' });
+    const serviceRef: { current: DialogService | null } = { current: null };
+    render(
+      <DialogHost
+        accessor={accessor}
+        presentationOptions={{
+          // The catalog's emitted declaration (hidden while unhosted, but still resolvable): its
+          // framework default is drawer-right — the declaration default must win over options[0].
+          'dialog.sc-panel-catalog': {
+            options: ['floating', 'drawer-right', 'drawer-left'],
+            default: 'drawer-right',
+          },
+        }}
+        content={{ 'dialog.sc-panel-catalog': () => <StatefulBody label="catalog" /> }}
+        serviceRef={serviceRef}
+      >
+        <div>app</div>
+      </DialogHost>
+    );
+    serviceRef.current?.open('dialog.sc-panel-catalog');
+    await screen.findByText('catalog:0');
+    expect(document.querySelector('.ant-drawer-right')).not.toBeNull(); // default, not options[0]
+
+    fireEvent.click(document.querySelector('[data-present-as="floating"]') as Element);
+    await waitFor(() => {
+      expect(document.querySelector('.ant-modal')).not.toBeNull();
+    });
+    // The write landed in the real service at app scope (no unhandled rejection).
+    expect(accessor.get('dialog.sc-panel-catalog.presentation')).toBe('floating');
+  });
+
+  it('a present-as switch that collides with an open floating closes the incumbent (slot invariant)', async () => {
+    const { serviceRef } = host({ 'dialog.sc-themes.presentation': 'drawer-left' });
+    serviceRef.current?.open('dialog.sc-settings'); // floating
+    await screen.findByText('settings:0');
+    serviceRef.current?.open('dialog.sc-themes'); // drawer-left coexists
+    await screen.findByText('themes:0');
+
+    // Switch themes → floating: the slot is occupied by settings; last-wins displaces it.
+    fireEvent.click(
+      document
+        .querySelector('[data-dialog-body="dialog.sc-themes"]')
+        ?.closest('.ant-drawer')
+        ?.querySelector('[data-present-as="floating"]') as Element
+    );
+    await waitFor(() => {
+      expect(screen.queryByText(/settings:/)).toBeNull(); // incumbent closed + unmounted
+    });
+    expect(screen.getByText('themes:0')).toBeInTheDocument();
+    expect(document.querySelectorAll('.ant-modal').length).toBe(1); // exactly one floating
   });
 
   it('warns and no-ops on an unknown dialog id', () => {

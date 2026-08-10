@@ -6,9 +6,8 @@
  * `settings[]`. The Java `DialogsVectorTest` runs the SAME cases against their `server`
  * expectation (KNOWN_DIALOGS table + narrowing rules); neither side may drift from the corpus.
  *
- * NOTE the `values` arms pin HOST-GATING: slice 1 hosts only `floating`, so every emitted enum is
- * currently single-valued — the corpus arms widen as the drawer host (slice 2) and window mode
- * (slice 4) land. A case whose document the server REJECTS still runs here: the interpreter is
+ * NOTE the `values` arms pin HOST-GATING: the DialogHost (slice 2) hosts floating + both
+ * drawers; the `window` arms widen when slice 4 lands. A case whose document the server REJECTS still runs here: the interpreter is
  * deliberately tolerant (publish-time rejection is the server's job).
  */
 import { readFileSync, readdirSync } from 'node:fs';

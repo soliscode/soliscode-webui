@@ -16,6 +16,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactElement,
   type ReactNode,
@@ -29,6 +30,8 @@ import { KNOWN_DIALOGS, type DialogPresentation } from './interpreter.js';
 interface DialogContentHost {
   presentation: DialogPresentation;
   close: () => void;
+  /** The app-scoped settings accessor (dialogs.md contract), for content that reads settings. */
+  settings: SettingsAccessor;
 }
 
 export interface DialogService {
@@ -52,8 +55,11 @@ function useDialogService(): DialogService {
 export interface DialogHostProps {
   /** The app-scoped settings accessor; presentation choices read/write `<id>.presentation`. */
   accessor: SettingsAccessor;
-  /** Effective presentation options per dialog id — the emitted declarations' `values`. */
-  presentationOptions: Record<string, DialogPresentation[]>;
+  /** Per dialog id: the emitted declaration's `values` + effective `default` (dialogs.md). */
+  presentationOptions: Record<
+    string,
+    { options: DialogPresentation[]; default: DialogPresentation }
+  >;
   /** Content per known dialog id; an id without content is not openable (dev-mode warning). */
   content: Record<string, (host: DialogContentHost) => ReactNode>;
   /** Audit hook for a present-as switch (the shell maps it to ACTION_LOG). */
@@ -94,6 +100,12 @@ export function DialogHost({
   children,
 }: DialogHostProps): ReactElement {
   const [openIds, setOpenIds] = useState<readonly string[]>([]);
+  // A repeat open() must re-focus the surface even though openIds is unchanged (dialogs.md:
+  // "mounts/focuses"); the nonce reaches the surface as a prop its focus effect keys on.
+  const [focusNonces, setFocusNonces] = useState<Record<string, number>>({});
+  // The control that opened each dialog, so close restores focus to it (dialogs.md; unmount-on-
+  // close skips rc-dialog's own restore path, which only runs on an open→closed transition).
+  const openersRef = useRef(new Map<string, HTMLElement | null>());
   // A change of a dialog's presentation setting must re-render the host (it reads imperatively via
   // presentationOf, so it subscribes to every known dialog's setting; StrictMode-safe cleanup).
   const [, bump] = useState(0);
@@ -112,9 +124,16 @@ export function DialogHost({
 
   const presentationOf = useCallback(
     (id: string): DialogPresentation => {
-      const options = presentationOptions[id] ?? ['floating'];
+      const declared = presentationOptions[id];
+      const options = declared?.options ?? ['floating'];
       const chosen = accessor.get<DialogPresentation | undefined>(`${id}.presentation`);
-      return chosen !== undefined && options.includes(chosen) ? chosen : (options[0] ?? 'floating');
+      if (chosen !== undefined && options.includes(chosen)) {
+        return chosen;
+      }
+      // Fallback = the EFFECTIVE default (dialogs.md resolution), not first-in-order: reached only
+      // before declarations register (the real accessor otherwise returns the emitted default).
+      const dflt = declared?.default;
+      return dflt !== undefined && options.includes(dflt) ? dflt : (options[0] ?? 'floating');
     },
     [accessor, presentationOptions]
   );
@@ -123,21 +142,36 @@ export function DialogHost({
     () => ({
       open(id) {
         if (!(id in content)) {
-          console.warn(`[dialogs] open("${id}"): no such dialog`); // metadata typos surface at publish
+          // Distinguish a known-but-not-yet-hosted dialog from a genuine unknown (metadata typos
+          // surface at publish validation, not here).
+          console.warn(
+            id in KNOWN_DIALOGS
+              ? `[dialogs] open("${id}"): known dialog with no host yet`
+              : `[dialogs] open("${id}"): no such dialog`
+          );
           return;
         }
         setOpenIds((current) => {
           if (current.includes(id)) {
-            return current; // already open: surfaces focus natively on re-render
+            return current; // stays open; the nonce below re-focuses it
           }
+          openersRef.current.set(
+            id,
+            document.activeElement instanceof HTMLElement ? document.activeElement : null
+          );
           // Slot exclusivity (dialogs.md): one floating at a time, one drawer per side — opening
           // into an occupied slot closes the incumbent; opposite-side drawers coexist.
           const slot = slotOf(presentationOf(id));
           return [...current.filter((other) => slotOf(presentationOf(other)) !== slot), id];
         });
+        setFocusNonces((n) => ({ ...n, [id]: (n[id] ?? 0) + 1 }));
       },
       close(id) {
         setOpenIds((current) => current.filter((other) => other !== id));
+        const opener = openersRef.current.get(id);
+        openersRef.current.delete(id);
+        // Restore focus to the invoking control (falls back silently if it left the DOM).
+        opener?.focus();
       },
       isOpen(id) {
         return openIds.includes(id);
@@ -152,16 +186,37 @@ export function DialogHost({
     }
   }, [service, serviceRef]);
 
+  // Slot exclusivity must hold at RENDER, not just at open(): a present-as SWITCH of an open dialog
+  // can land it in an occupied slot (e.g. a drawer switching to floating while another floating is
+  // up). Last-wins per slot — the switched/most recent dialog displaces the incumbent, which closes
+  // with its focus restored. Computed inline, NOT memoized: presentationOf reads live accessor
+  // state the `bump` re-render carries, which a dependency array cannot capture.
+  const bySlot = new Map<string, string>();
+  for (const id of openIds) {
+    bySlot.set(slotOf(presentationOf(id)), id);
+  }
+  const keptIds = new Set(bySlot.values());
+  const visible = openIds.filter((id) => keptIds.has(id));
+  const displaced = openIds.filter((id) => !keptIds.has(id));
+  useEffect(() => {
+    for (const id of displaced) {
+      service.close(id);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ids, not the array identity
+  }, [displaced.join('\u0000'), service]);
+
   return (
     <DialogServiceContext.Provider value={service}>
       {children}
-      {openIds.map((id) => (
+      {visible.map((id) => (
         <DialogSurface
           key={id}
           id={id}
           presentation={presentationOf(id)}
-          options={presentationOptions[id] ?? ['floating']}
+          options={presentationOptions[id]?.options ?? ['floating']}
+          focusNonce={focusNonces[id] ?? 0}
           content={content[id]}
+          settings={accessor}
           onClose={() => {
             service.close(id);
           }}
@@ -175,18 +230,30 @@ export function DialogHost({
   );
 }
 
+// Instant surface swap for reduced-motion users (dialogs.md): AntD's motion classes are css
+// animations/transitions; neutralizing them under the media query is robust across Modal + Drawer.
+const REDUCED_MOTION_CSS = `@media (prefers-reduced-motion: reduce) {
+  .ant-modal, .ant-modal-mask, .ant-drawer-content-wrapper, .ant-drawer-mask {
+    transition: none !important; animation: none !important;
+  }
+}`;
+
 function DialogSurface({
   id,
   presentation,
   options,
+  focusNonce,
   content,
+  settings,
   onClose,
   onPresentAs,
 }: {
   id: string;
   presentation: DialogPresentation;
   options: DialogPresentation[];
+  focusNonce: number;
   content: ((host: DialogContentHost) => ReactNode) | undefined;
+  settings: SettingsAccessor;
   onClose: () => void;
   onPresentAs: (next: DialogPresentation) => void;
 }): ReactElement {
@@ -196,6 +263,7 @@ function DialogSurface({
   const [hostEl] = useState(() => {
     const el = document.createElement('div');
     el.dataset['dialogContent'] = id;
+    el.tabIndex = -1; // programmatically focusable: open()'s re-focus target
     return el;
   });
   const attach = useCallback(
@@ -206,18 +274,27 @@ function DialogSurface({
     },
     [hostEl]
   );
+  // Repeat open() (dialogs.md "mounts/focuses"): the host bumps the nonce; move focus into the
+  // surface (skip the initial mount for floating — the Modal's own focus trap handles that).
+  useEffect(() => {
+    if (focusNonce > 1 || presentation !== 'floating') {
+      hostEl.focus();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the nonce alone by design
+  }, [focusNonce]);
 
   const title = KNOWN_DIALOGS[id]?.title ?? id;
   const header = (
     <span className="sc-dialog-header" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
       <span style={{ flex: 1 }}>{title}</span>
       {options.length > 1 && (
-        <span className="sc-dialog-present-as" role="group" aria-label="Present as">
+        <span className="sc-dialog-present-as">
           {options.map((option) => (
             <Tooltip key={option} title={SWITCHER_LABELS[option]}>
               <button
                 type="button"
                 data-present-as={option}
+                aria-label={SWITCHER_LABELS[option]}
                 aria-pressed={option === presentation}
                 onClick={() => {
                   if (option !== presentation) {
@@ -241,11 +318,14 @@ function DialogSurface({
     </span>
   );
 
-  const body = content ? createPortal(content({ presentation, close: onClose }), hostEl) : null;
+  const body = content
+    ? createPortal(content({ presentation, close: onClose, settings }), hostEl)
+    : null;
 
   if (presentation === 'floating') {
     return (
       <>
+        <style>{REDUCED_MOTION_CSS}</style>
         <Modal open title={header} footer={null} onCancel={onClose}>
           <div ref={attach} data-dialog-body={id} />
         </Modal>
@@ -255,14 +335,17 @@ function DialogSurface({
   }
   return (
     <>
+      <style>{REDUCED_MOTION_CSS}</style>
       <Drawer
         open
         title={header}
         placement={presentation === 'drawer-left' ? 'left' : 'right'}
         // Working surface (dialogs.md): no mask so the dock stays interactable; Esc still closes;
-        // full window height is the Drawer default for side placements.
+        // full window height is the Drawer default for side placements. Width: a touch wider than
+        // AntD's 378 default — dialog content (settings rows, theme editor) is form-shaped.
         mask={false}
         keyboard
+        styles={{ wrapper: { width: 440 } }}
         onClose={onClose}
       >
         <div ref={attach} data-dialog-body={id} />

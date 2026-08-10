@@ -506,6 +506,10 @@ const HOSTED_PRESENTATIONS: readonly DialogPresentation[] = [
   'drawer-right',
   'drawer-left',
 ];
+// Dialogs whose HOST exists (slice 2: themes + settings; the catalog dialog lands in slice 3).
+// An unhosted dialog's declaration still emits (persists + cascades) but stays hidden in the
+// settings surface — no dead rows (ADR-0022 delivery discipline).
+const HOSTED_DIALOGS: ReadonlySet<string> = new Set(['dialog.sc-settings', 'dialog.sc-themes']);
 
 /**
  * Framework-emitted per-dialog presentation settings (ADR-0022): one `dialog.<id>.presentation` enum
@@ -528,8 +532,8 @@ function dialogPresentationSettings(root: Json): SettingDeclaration[] {
       (p) => allowedFull.includes(p) && HOSTED_PRESENTATIONS.includes(p)
     );
     // Host-gating can never empty the set: `floating` is always hosted, and validation guarantees
-    // at least one non-window entry; a narrowing to drawers-only degrades to floating until the
-    // drawer host lands (defensive union, removed when slice 2 widens HOSTED_PRESENTATIONS).
+    // at least one non-window entry; the degrade-to-floating arm remains for the client-tolerated
+    // window-only narrowing of a server-rejected document (corpus-pinned).
     const allowed = hosted.length > 0 ? hosted : (['floating'] as DialogPresentation[]);
     const metaDefault = str(declared['default']);
     const dflt = allowed.includes(metaDefault as DialogPresentation)
@@ -546,7 +550,7 @@ function dialogPresentationSettings(root: Json): SettingDeclaration[] {
       default: dflt,
       values: [...allowed],
       scopes: ['global', 'app'],
-      ui: { group: 'Dialogs' },
+      ui: { group: 'Dialogs', ...(HOSTED_DIALOGS.has(id) ? {} : { hidden: true }) },
     };
   });
 }
