@@ -806,7 +806,7 @@
       }
     },
     {
-      "name": "menus[] lowering: server valid, client lowers actionable items (separators skipped)",
+      "name": "menus[] at 1.0: open-panel still publishes, but the CLIENT drops it (ADR-0022) — only the builtin lowers",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -847,7 +847,111 @@
       },
       "client": {
         "actionIds": [],
+        "menuActionIds": ["legacy-menu:menu.m:2"]
+      }
+    },
+    {
+      "name": "menus[] at 1.1: open-panel fails publish with an error naming the removed type (ADR-0022)",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.w",
+            "title": "Watch",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ],
+        "menus": [
+          {
+            "id": "menu.m",
+            "title": "M",
+            "items": [
+              {
+                "type": "open-panel",
+                "panel": "panel.w"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["open-panel", "removed at metadataVersion 1.1"]
+      },
+      "client": {
+        "actionIds": [],
+        "menuActionIds": []
+      }
+    },
+    {
+      "name": "menus[] at 1.1: builtin allow-list accepts add-panel and rejects an unknown type (ADR-0022)",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "menus": [
+          {
+            "id": "menu.m",
+            "title": "M",
+            "items": [
+              {
+                "type": "builtin",
+                "action": "add-panel"
+              },
+              {
+                "type": "separator"
+              },
+              {
+                "type": "builtin",
+                "action": "notifications"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
         "menuActionIds": ["legacy-menu:menu.m:0", "legacy-menu:menu.m:2"]
+      }
+    },
+    {
+      "name": "menus[] at 1.1: an unknown menu item type fails fast (the allow-list replaces silent acceptance)",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "menus": [
+          {
+            "id": "menu.m",
+            "title": "M",
+            "items": [
+              {
+                "type": "frobnicate"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown menu item type"]
+      },
+      "client": {
+        "actionIds": [],
+        "menuActionIds": []
       }
     },
     {

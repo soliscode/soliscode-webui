@@ -1,83 +1,156 @@
 {
-  "description": "Panel / layout / view-id validation — cross-language drift pin (#72, #73). Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`) and the TS app-shell interpreter (asserting `client`, walked from the first panel's layout). These pin the server-accept/client-break divergences the server now REJECTS: where the client silently defaults a non-string view id (colliding), coerces a bad split direction to `column`, or coerces / passes through a bad size, the server rejects at publish while the client's fail-safe stays as defense in depth. The structural bounds (layout depth / node count) are server-only — no interesting client divergence, and awkward as static JSON — so they live in MetadataValidatorTest.",
+  "description": "Panel / layout / view-id validation \u2014 cross-language drift pin (#72, #73). Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`) and the TS app-shell interpreter (asserting `client`, walked from the first panel's layout). These pin the server-accept/client-break divergences the server now REJECTS: where the client silently defaults a non-string view id (colliding), coerces a bad split direction to `column`, or coerces / passes through a bad size, the server rejects at publish while the client's fail-safe stays as defense in depth. The structural bounds (layout depth / node count) are server-only \u2014 no interesting client divergence, and awkward as static JSON \u2014 so they live in MetadataValidatorTest.",
   "cases": [
     {
       "name": "non-string view id: server rejects, client defaults it to a COLLIDING positional id (#72)",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "panels": [
           {
             "id": "p",
             "title": "T",
             "layout": {
               "children": [
-                { "view": { "id": 123, "type": "custom" } },
-                { "view": { "id": "view0", "type": "custom" } }
+                {
+                  "view": {
+                    "id": 123,
+                    "type": "custom"
+                  }
+                },
+                {
+                  "view": {
+                    "id": "view0",
+                    "type": "custom"
+                  }
+                }
               ]
             }
           }
         ]
       },
-      "server": { "valid": false, "errorsContain": ["view id must be a string"] },
-      "client": { "viewIds": ["view0", "view0"] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["view id must be a string"]
+      },
+      "client": {
+        "viewIds": ["view0", "view0"]
+      }
     },
     {
       "name": "invalid split direction: server rejects, client silently coerces to 'column' (#73)",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "panels": [
           {
             "id": "p",
             "title": "T",
             "layout": {
               "direction": "horizontal",
-              "children": [{ "view": { "id": "v", "type": "custom" } }]
+              "children": [
+                {
+                  "view": {
+                    "id": "v",
+                    "type": "custom"
+                  }
+                }
+              ]
             }
           }
         ]
       },
-      "server": { "valid": false, "errorsContain": ["direction must be 'row' or 'column'"] },
-      "client": { "directions": ["column"], "viewIds": ["v"] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["direction must be 'row' or 'column'"]
+      },
+      "client": {
+        "directions": ["column"],
+        "viewIds": ["v"]
+      }
     },
     {
       "name": "size 0: server rejects, client passes it straight into CSS flex (a collapsed pane) (#73)",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "panels": [
           {
             "id": "p",
             "title": "T",
-            "layout": { "children": [{ "size": 0, "view": { "id": "v", "type": "custom" } }] }
+            "layout": {
+              "children": [
+                {
+                  "size": 0,
+                  "view": {
+                    "id": "v",
+                    "type": "custom"
+                  }
+                }
+              ]
+            }
           }
         ]
       },
-      "server": { "valid": false, "errorsContain": ["child size must be a positive number"] },
-      "client": { "sizes": [0] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["child size must be a positive number"]
+      },
+      "client": {
+        "sizes": [0]
+      }
     },
     {
       "name": "non-numeric size: server rejects, client coerces the string to 1 (#73)",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "panels": [
           {
             "id": "p",
             "title": "T",
-            "layout": { "children": [{ "size": "3", "view": { "id": "v", "type": "custom" } }] }
+            "layout": {
+              "children": [
+                {
+                  "size": "3",
+                  "view": {
+                    "id": "v",
+                    "type": "custom"
+                  }
+                }
+              ]
+            }
           }
         ]
       },
-      "server": { "valid": false, "errorsContain": ["child size must be a positive number"] },
-      "client": { "sizes": [1] }
+      "server": {
+        "valid": false,
+        "errorsContain": ["child size must be a positive number"]
+      },
+      "client": {
+        "sizes": [1]
+      }
     },
     {
-      "name": "valid layout: both accept — explicit ids, a real direction and positive sizes",
+      "name": "valid layout: both accept \u2014 explicit ids, a real direction and positive sizes",
       "metadata": {
         "metadataVersion": "1.0",
-        "app": { "id": "a", "version": "1" },
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
         "panels": [
           {
             "id": "p",
@@ -85,15 +158,107 @@
             "layout": {
               "direction": "row",
               "children": [
-                { "size": 2, "view": { "id": "quotes", "type": "custom" } },
-                { "size": 1, "view": { "id": "detail", "type": "custom" } }
+                {
+                  "size": 2,
+                  "view": {
+                    "id": "quotes",
+                    "type": "custom"
+                  }
+                },
+                {
+                  "size": 1,
+                  "view": {
+                    "id": "detail",
+                    "type": "custom"
+                  }
+                }
               ]
             }
           }
         ]
       },
-      "server": { "valid": true },
-      "client": { "viewIds": ["quotes", "detail"], "directions": ["row"], "sizes": [2, 1] }
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["quotes", "detail"],
+        "directions": ["row"],
+        "sizes": [2, 1]
+      }
+    },
+    {
+      "name": "panels[].icon + description round-trip to the catalog model (ADR-0022, additive)",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p1",
+            "title": "One",
+            "icon": "table",
+            "description": "First panel",
+            "view": {
+              "type": "custom"
+            }
+          },
+          {
+            "id": "p2",
+            "title": "Two",
+            "view": {
+              "type": "custom"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "catalog": [
+          {
+            "id": "p1",
+            "icon": "table",
+            "description": "First panel"
+          },
+          {
+            "id": "p2"
+          }
+        ]
+      }
+    },
+    {
+      "name": "panels[].icon must be a token or {asset}; a malformed icon fails publish, client drops it",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p1",
+            "title": "One",
+            "icon": 7,
+            "view": {
+              "type": "custom"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["icon must be a string token"]
+      },
+      "client": {
+        "catalog": [
+          {
+            "id": "p1"
+          }
+        ]
+      }
     }
   ]
 }

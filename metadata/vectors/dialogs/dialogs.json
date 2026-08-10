@@ -1,0 +1,166 @@
+{
+  "description": "ADR-0022 dialog-block cross-language contract (#108). The server validates the optional `dialogs` block against the framework-fixed KNOWN_DIALOGS table (MetadataValidator.KNOWN_DIALOGS ↔ interpreter.ts KNOWN_DIALOGS — the two MUST NOT drift); the client asserts the emitted `dialog.<id>.presentation` declarations (effective allowed set ∩ HOSTED presentations, resolved default). NOTE: client `values` reflect HOST-GATING — slice 1 hosts only `floating`; these arms widen as the drawer host (slice 2) and window mode (slice 4) land.",
+  "cases": [
+    {
+      "name": "no dialogs block: every known dialog emits its declaration with framework defaults (host-gated)",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": { "id": "a", "version": "1" }
+      },
+      "server": { "valid": true },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-panel-catalog.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          },
+          {
+            "id": "dialog.sc-settings.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          },
+          { "id": "dialog.sc-themes.presentation", "values": ["floating"], "default": "floating" }
+        ]
+      }
+    },
+    {
+      "name": "valid narrowing with default: accepted; client emission reflects the narrowed set (host-gated)",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": { "id": "a", "version": "1" },
+        "dialogs": {
+          "dialog.sc-panel-catalog": {
+            "presentations": ["drawer-right", "floating"],
+            "default": "drawer-right"
+          }
+        }
+      },
+      "server": { "valid": true },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-panel-catalog.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          }
+        ]
+      }
+    },
+    {
+      "name": "unknown dialog id: ignored (forward-compatible, the chrome-container rule)",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": { "id": "a", "version": "1" },
+        "dialogs": {
+          "dialog.sc-mystery": { "presentations": ["floating"], "default": "floating" }
+        }
+      },
+      "server": { "valid": true },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-panel-catalog.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          }
+        ]
+      }
+    },
+    {
+      "name": "presentation outside the dialog's ceiling: rejected (window is not in the catalog's ceiling)",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": { "id": "a", "version": "1" },
+        "dialogs": {
+          "dialog.sc-panel-catalog": { "presentations": ["window", "floating"] }
+        }
+      },
+      "server": { "valid": false, "errorsContain": ["ceiling"] }
+    },
+    {
+      "name": "window-only narrowing: rejected (needs at least one non-window entry)",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": { "id": "a", "version": "1" },
+        "dialogs": {
+          "dialog.sc-settings": { "presentations": ["window"] }
+        }
+      },
+      "server": { "valid": false, "errorsContain": ["non-window"] }
+    },
+    {
+      "name": "default outside the narrowed set: rejected",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": { "id": "a", "version": "1" },
+        "dialogs": {
+          "dialog.sc-settings": {
+            "presentations": ["floating", "drawer-left"],
+            "default": "window"
+          }
+        }
+      },
+      "server": { "valid": false, "errorsContain": ["default"] }
+    },
+    {
+      "name": "empty presentations array: rejected",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": { "id": "a", "version": "1" },
+        "dialogs": {
+          "dialog.sc-themes": { "presentations": [] }
+        }
+      },
+      "server": { "valid": false, "errorsContain": ["non-empty"] }
+    },
+    {
+      "name": "app settings[] squatting dialog.*: rejected at 1.1 server-side, filtered client-side",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": { "id": "a", "version": "1" },
+        "settings": [
+          {
+            "id": "dialog.evil",
+            "title": "E",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global"]
+          }
+        ]
+      },
+      "server": { "valid": false, "errorsContain": ["reserved"] },
+      "client": {
+        "absentSettingIds": ["dialog.evil"]
+      }
+    },
+    {
+      "name": "app settings[] squatting dialog.* at 1.0: publishes (legacy), still filtered client-side",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": { "id": "a", "version": "1" },
+        "settings": [
+          {
+            "id": "dialog.evil",
+            "title": "E",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global"]
+          }
+        ]
+      },
+      "server": { "valid": true },
+      "client": {
+        "absentSettingIds": ["dialog.evil"]
+      }
+    },
+    {
+      "name": "unknown metadataVersion: rejected at publish (client tolerates unknown minors separately)",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": { "id": "a", "version": "1" }
+      },
+      "server": { "valid": false, "errorsContain": ["unknown metadataVersion"] }
+    }
+  ]
+}

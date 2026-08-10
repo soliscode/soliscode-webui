@@ -54,7 +54,26 @@ public final class MetadataValidator {
     // (accepted here, dropped by a Phase-A client); `openPanel`/`builtin` are resolved now.
     private static final Set<String> ACTION_TARGET_KEYS = Set.of("command", "builtin", "openPanel", "intent");
     // The framework builtins an action may target (must match the client shell's dispatch + the interpreter).
-    private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings");
+    private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings", "add-panel");
+    // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
+    // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
+    private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1");
+    // Menu item types allowed from metadataVersion 1.1 (ADR-0022): open-panel is removed, and the
+    // allow-list makes an unknown type fail fast instead of passing silently. 1.0 documents keep the
+    // 1.0 rules (open-panel legal, unknown types inert).
+    private static final Set<String> MENU_ITEM_TYPES_1_1 = Set.of("builtin", "separator");
+    // Dialog presentations in CANONICAL order (default resolution + fallbacks walk this order).
+    private static final List<String> DIALOG_PRESENTATIONS =
+            List.of("floating", "drawer-right", "drawer-left", "window");
+    // The framework-fixed dialog table (ADR-0022): id → presentation ceiling. MUST stay in step with
+    // the client interpreter's KNOWN_DIALOGS (interpreter.ts); pinned by metadata/vectors/dialogs/.
+    private static final Map<String, List<String>> KNOWN_DIALOGS = Map.of(
+            "dialog.sc-panel-catalog", List.of("floating", "drawer-right", "drawer-left"),
+            "dialog.sc-settings", DIALOG_PRESENTATIONS,
+            "dialog.sc-themes", DIALOG_PRESENTATIONS);
+    // Reserved setting-id namespaces (framework-emitted declarations); app settings[] may not declare
+    // them — rejected at publish from metadataVersion 1.1 (client-side they are filtered regardless).
+    private static final List<String> RESERVED_SETTING_PREFIXES = List.of("chrome.", "theme.", "dialog.");
     // Reserved id namespace for the actions the framework lowers from `menus[]`; a metadata `name` may not use it.
     private static final String LEGACY_MENU_PREFIX = "legacy-menu:";
     // Per-container chrome label styles (ADR-0019).
@@ -151,12 +170,24 @@ public final class MetadataValidator {
         // first pass so an `intent` action target can be checked against a handler declared in a LATER panel.
         private final Set<String> handledIntents = new HashSet<>();
 
+        // Whether 1.1+ rules apply (ADR-0022): true for every known version except 1.0, so a NEW schema
+        // minor inherits the newest rules until it adds its own conditions.
+        private boolean schema11;
+
         private Context(final JsonNode document) {
             this.root = document;
         }
 
         private List<MetadataError> validate() {
             requireString("/metadataVersion", root.path("metadataVersion"));
+            final String version = root.path("metadataVersion").asText("");
+            if (!version.isEmpty() && !KNOWN_METADATA_VERSIONS.contains(version)) {
+                // Unknown schema version: reject at publish (doc 07 §Versioning; the CLIENT tolerates an
+                // unknown minor, but the server never certifies a document it cannot fully validate).
+                err("/metadataVersion", "unknown metadataVersion: " + version
+                        + " (known: " + new TreeSet<>(KNOWN_METADATA_VERSIONS) + ")");
+            }
+            this.schema11 = !"1.0".equals(version);
             validateApp();
             collectIds();
             validateDataSources();
@@ -167,6 +198,8 @@ public final class MetadataValidator {
             validateMenus();
             validateActions();
             validateChrome();
+            validateDialogs();
+            validateSettings();
             validateThemes();
             detectVirtualTableCycles();
             return List.copyOf(errors);
@@ -364,6 +397,17 @@ public final class MetadataValidator {
             forEach("panels", (i, node, base) -> {
                 requireId(base + "/id", node.path("id"));
                 requireString(base + "/title", node.path("title"));
+                // Optional catalog presentation (ADR-0022): icon is a registry token or a safe
+                // {asset} ref (the action-icon shape); description is hover text.
+                final JsonNode icon = node.path("icon");
+                if (!icon.isMissingNode() && !icon.isTextual()
+                        && !(icon.isObject() && icon.path("asset").isTextual())) {
+                    err(base + "/icon", "icon must be a string token or { \"asset\": \"...\" }");
+                }
+                final JsonNode description = node.path("description");
+                if (!description.isMissingNode() && !description.isTextual()) {
+                    err(base + "/description", "description must be a string");
+                }
                 requireRoles(base, node);
                 // A panel declares EXACTLY ONE of `layout` (a split tree of views) or, as a shorthand
                 // for the common single-view case, a bare `view`. View ids are unique within a panel
@@ -731,6 +775,14 @@ public final class MetadataValidator {
             });
         }
 
+        /**
+         * Menu validation is version-conditional (ADR-0022; doc 07 §Menus). From metadataVersion 1.1 an
+         * ALLOW-LIST applies: {@code builtin} (whose action must be a supported builtin) and
+         * {@code separator} only — {@code open-panel} was removed, and an unknown type fails fast with an
+         * error naming it. A 1.0 document keeps the 1.0 rules: {@code open-panel} is legal (and its panel
+         * must exist), unknown types pass silently (rendered as nothing) — stored 1.0 documents are
+         * immutable and keep serving.
+         */
         private void validateMenus() {
             forEach("menus", (i, node, base) -> {
                 requireId(base + "/id", node.path("id"));
@@ -740,13 +792,103 @@ public final class MetadataValidator {
                 }
                 for (int j = 0; j < items.size(); j++) {
                     final JsonNode item = items.get(j);
-                    if ("open-panel".equals(item.path("type").asText(""))) {
+                    final String type = item.path("type").asText("");
+                    final String ibase = base + "/items/" + j;
+                    if (schema11) {
+                        if ("open-panel".equals(type)) {
+                            err(ibase + "/type",
+                                    "menu item type 'open-panel' was removed at metadataVersion 1.1 "
+                                            + "(ADR-0022): panels open via the panel-catalog dialog");
+                        } else if (!MENU_ITEM_TYPES_1_1.contains(type)) {
+                            err(ibase + "/type", "unknown menu item type: '" + type
+                                    + "' (allowed: " + new TreeSet<>(MENU_ITEM_TYPES_1_1) + ")");
+                        } else if ("builtin".equals(type)
+                                && !SUPPORTED_BUILTINS.contains(item.path("action").asText(""))) {
+                            err(ibase + "/action", "unknown builtin: '" + item.path("action").asText("")
+                                    + "' (supported: " + new TreeSet<>(SUPPORTED_BUILTINS) + ")");
+                        }
+                    } else if ("open-panel".equals(type)) {
                         final String panel = item.path("panel").asText("");
                         if (panel.isEmpty()) {
-                            err(base + "/items/" + j + "/panel", "open-panel requires a 'panel'");
+                            err(ibase + "/panel", "open-panel requires a 'panel'");
                         } else if (!panelIds.contains(panel)) {
-                            err(base + "/items/" + j + "/panel", "unknown panel: " + panel);
+                            err(ibase + "/panel", "unknown panel: " + panel);
                         }
+                    }
+                }
+            });
+        }
+
+        /**
+         * The optional {@code dialogs} block (ADR-0022; doc 07): per KNOWN dialog id the app may narrow
+         * the presentation ceiling and set the default. {@code presentations} must be a non-empty subset
+         * of the ceiling containing at least one non-{@code window} entry; {@code default}, when present,
+         * must be in {@code presentations}. An unknown dialog id is ignored (forward-compatible, the
+         * chrome-container rule). The table MUST stay in step with the interpreter's KNOWN_DIALOGS.
+         */
+        private void validateDialogs() {
+            final JsonNode dialogs = root.path("dialogs");
+            if (dialogs.isMissingNode() || dialogs.isNull()) {
+                return;
+            }
+            if (!dialogs.isObject()) {
+                err("/dialogs", "dialogs must be an object");
+                return;
+            }
+            for (final Map.Entry<String, List<String>> known : KNOWN_DIALOGS.entrySet()) {
+                final JsonNode node = dialogs.path(known.getKey());
+                if (node.isMissingNode() || node.isNull()) {
+                    continue;
+                }
+                final String base = "/dialogs/" + known.getKey();
+                final List<String> ceiling = known.getValue();
+                final JsonNode presentations = node.path("presentations");
+                final List<String> allowed = new ArrayList<>();
+                if (!presentations.isMissingNode()) {
+                    if (!presentations.isArray() || presentations.isEmpty()) {
+                        err(base + "/presentations", "presentations must be a non-empty array");
+                    } else {
+                        for (int i = 0; i < presentations.size(); i++) {
+                            final String p = presentations.get(i).asText("");
+                            if (!ceiling.contains(p)) {
+                                err(base + "/presentations/" + i, "'" + p
+                                        + "' is not in this dialog's ceiling " + ceiling);
+                            } else {
+                                allowed.add(p);
+                            }
+                        }
+                        if (!allowed.isEmpty() && allowed.stream().allMatch("window"::equals)) {
+                            err(base + "/presentations",
+                                    "presentations needs at least one non-window entry");
+                        }
+                    }
+                }
+                final JsonNode dflt = node.path("default");
+                if (!dflt.isMissingNode()) {
+                    final List<String> in = allowed.isEmpty() ? ceiling : allowed;
+                    if (!in.contains(dflt.asText(""))) {
+                        err(base + "/default", "default '" + dflt.asText("")
+                                + "' is not among the allowed presentations " + in);
+                    }
+                }
+            }
+        }
+
+        /**
+         * App {@code settings[]}: from metadataVersion 1.1 the framework-emitted namespaces
+         * ({@code chrome.*}, {@code theme.*}, {@code dialog.*}) are rejected at publish — the client has
+         * always silently filtered them; 1.1 makes the collision visible to the author (ADR-0022).
+         */
+        private void validateSettings() {
+            if (!schema11) {
+                return;
+            }
+            forEach("settings", (i, node, base) -> {
+                final String id = node.path("id").asText("");
+                for (final String prefix : RESERVED_SETTING_PREFIXES) {
+                    if (id.startsWith(prefix)) {
+                        err(base + "/id", "setting id namespace '" + prefix
+                                + "*' is reserved for framework-emitted declarations");
                     }
                 }
             });

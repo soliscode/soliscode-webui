@@ -52,7 +52,7 @@ const METADATA = JSON.stringify({
     },
   ],
   menus: [
-    { id: 'menu.main', title: 'Market', items: [{ type: 'open-panel', panel: 'panel.prices' }] },
+    { id: 'menu.main', title: 'Market', items: [{ type: 'builtin', action: 'notifications' }] },
   ],
 });
 
@@ -75,10 +75,7 @@ const METADATA_V2 = JSON.stringify({
     {
       id: 'menu.main',
       title: 'Market',
-      items: [
-        { type: 'open-panel', panel: 'panel.prices' },
-        { type: 'open-panel', panel: 'panel.top-movers' },
-      ],
+      items: [{ type: 'builtin', action: 'notifications' }],
     },
   ],
 });
@@ -149,7 +146,7 @@ function pricesDef(
       },
     ],
     menus: [
-      { id: 'menu.main', title: 'Market', items: [{ type: 'open-panel', panel: 'panel.prices' }] },
+      { id: 'menu.main', title: 'Market', items: [{ type: 'builtin', action: 'notifications' }] },
     ],
   });
 }
@@ -429,8 +426,8 @@ describe('AppShell', () => {
     expect(screen.getByRole('navigation', { name: 'Application menu' })).toBeInTheDocument();
     expect(screen.getByText('Market')).toBeInTheDocument();
     expect(screen.getByRole('complementary', { name: 'Panel catalog' })).toBeInTheDocument();
-    // Both the menu item and the catalog list reference the panel by its title.
-    expect(screen.getAllByRole('button', { name: 'Prices' }).length).toBeGreaterThanOrEqual(2);
+    // The catalog lists the panel; the menu no longer does (open-panel removed, ADR-0022).
+    expect(screen.getAllByRole('button', { name: 'Prices' }).length).toBeGreaterThanOrEqual(1);
   });
 
   it('boots the theme engine and writes the active theme tokens to :root', () => {
@@ -657,8 +654,8 @@ describe('AppShell', () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
 
-    // Initially only the prices view (menu + catalog → two "Prices" buttons, no "Top Movers").
-    expect(screen.getAllByRole('button', { name: 'Prices' }).length).toBeGreaterThanOrEqual(2);
+    // Initially only the prices view in the catalog (menus no longer list panels, ADR-0022).
+    expect(screen.getAllByRole('button', { name: 'Prices' }).length).toBeGreaterThanOrEqual(1);
     expect(screen.queryByRole('button', { name: 'Top Movers' })).toBeNull();
 
     // The server publishes a new version (adds view.top-movers) and pushes METADATA_UPDATE.
@@ -668,11 +665,11 @@ describe('AppShell', () => {
     // The shell re-fetches + re-renders the menu/catalog live — the new view appears, no reload.
     await waitFor(() => {
       expect(screen.getAllByRole('button', { name: 'Top Movers' }).length).toBeGreaterThanOrEqual(
-        2
+        1
       );
     });
     // The existing view is still present.
-    expect(screen.getAllByRole('button', { name: 'Prices' }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByRole('button', { name: 'Prices' }).length).toBeGreaterThanOrEqual(1);
   });
 
   it('re-adopts an additive change into an OPEN panel in place: an added column appears, no re-subscribe (O8)', async () => {
@@ -800,14 +797,14 @@ describe('AppShell', () => {
     conn.resolveMetadataAt(1, METADATA_V2);
     await waitFor(() => {
       expect(screen.getAllByRole('button', { name: 'Top Movers' }).length).toBeGreaterThanOrEqual(
-        2
+        1
       );
     });
 
     // The stale earlier refresh (gen1) resolves later with the baseline → must be IGNORED.
     conn.resolveMetadataAt(0, METADATA);
     await flushMicrotasks();
-    expect(screen.getAllByRole('button', { name: 'Top Movers' }).length).toBeGreaterThanOrEqual(2);
+    expect(screen.getAllByRole('button', { name: 'Top Movers' }).length).toBeGreaterThanOrEqual(1);
   });
 
   it('autosaves the layout after a view is opened, and restores it on a fresh shell', async () => {

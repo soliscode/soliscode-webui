@@ -1,13 +1,17 @@
 {
-  "metadataVersion": "1.0",
+  "metadataVersion": "1.1",
   "app": {
     "id": "dev-harness",
     "version": "0.1.0",
     "title": "Dev Harness"
   },
   "chrome": {
-    "topbar": { "labelStyle": "icon" },
-    "menubar": { "labelStyle": "text" }
+    "topbar": {
+      "labelStyle": "icon"
+    },
+    "menubar": {
+      "labelStyle": "text"
+    }
   },
   "dataSources": [
     {
@@ -207,14 +211,18 @@
           "icon": "table",
           "primary": true,
           "description": "Open the order panel",
-          "target": { "openPanel": "panel.order" }
+          "target": {
+            "openPanel": "panel.order"
+          }
         },
         {
           "name": "panel-settings",
           "label": "Settings",
           "placement": "overflow",
           "description": "Placed in the header overflow menu (#70), not inline",
-          "target": { "builtin": "settings" }
+          "target": {
+            "builtin": "settings"
+          }
         },
         {
           "name": "panel-scoped-guard",
@@ -222,7 +230,9 @@
           "primary": true,
           "description": "visibleWhen gates on the panel context (panel.id)",
           "visibleWhen": "panel.id == \"panel.prices\"",
-          "target": { "openPanel": "panel.watchlist" }
+          "target": {
+            "openPanel": "panel.watchlist"
+          }
         },
         {
           "name": "panel-needs-selection",
@@ -230,7 +240,9 @@
           "primary": true,
           "description": "Always disabled: a panel context carries no selection (fails closed)",
           "enabledWhen": "selection.count == 1",
-          "target": { "openPanel": "panel.watchlist" }
+          "target": {
+            "openPanel": "panel.watchlist"
+          }
         }
       ],
       "view": {
@@ -243,7 +255,9 @@
             "icon": "table",
             "primary": true,
             "description": "Open the watchlist panel",
-            "target": { "openPanel": "panel.watchlist" }
+            "target": {
+              "openPanel": "panel.watchlist"
+            }
           },
           {
             "name": "prices-detail",
@@ -251,7 +265,9 @@
             "primary": true,
             "description": "Enabled when exactly one row is selected",
             "enabledWhen": "selection.count == 1",
-            "target": { "openPanel": "panel.watchlist" }
+            "target": {
+              "openPanel": "panel.watchlist"
+            }
           },
           {
             "name": "bulk-order",
@@ -262,7 +278,10 @@
             "target": {
               "command": "cmd.order",
               "bulk": "per-row",
-              "bind": { "symbol": "row.symbol", "qty": "1" }
+              "bind": {
+                "symbol": "row.symbol",
+                "qty": "1"
+              }
             }
           },
           {
@@ -270,7 +289,9 @@
             "label": "Open detail (overflow)",
             "placement": "overflow",
             "description": "A view action placed in the toolbar overflow menu (#70)",
-            "target": { "openPanel": "panel.watchlist" }
+            "target": {
+              "openPanel": "panel.watchlist"
+            }
           }
         ],
         "config": {
@@ -280,14 +301,18 @@
               "label": "Open in Watchlist",
               "icon": "table",
               "description": "Open the watchlist panel",
-              "target": { "openPanel": "panel.watchlist" }
+              "target": {
+                "openPanel": "panel.watchlist"
+              }
             },
             {
               "name": "row-many",
               "label": "Bulk action",
               "description": "Enabled only when 2+ rows are selected",
               "enabledWhen": "selection.count >= 2",
-              "target": { "openPanel": "panel.watchlist" }
+              "target": {
+                "openPanel": "panel.watchlist"
+              }
             },
             {
               "name": "row-order",
@@ -295,7 +320,10 @@
               "description": "Open the order form prefilled from this row",
               "target": {
                 "command": "cmd.order",
-                "bind": { "symbol": "row.key", "qty": "1" }
+                "bind": {
+                  "symbol": "row.key",
+                  "qty": "1"
+                }
               }
             }
           ],
@@ -548,7 +576,10 @@
       "minimum": 0,
       "maximum": 2000,
       "scopes": ["global", "app"],
-      "ui": { "group": "Grid", "help": "Row flash highlight duration" }
+      "ui": {
+        "group": "Grid",
+        "help": "Row flash highlight duration"
+      }
     },
     {
       "id": "notifications.sound",
@@ -564,28 +595,8 @@
       "title": "Market",
       "items": [
         {
-          "type": "open-panel",
-          "panel": "panel.prices"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.order"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.tree"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.price-chart"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.symbols-chart"
-        },
-        {
-          "type": "open-panel",
-          "panel": "panel.candle-chart"
+          "type": "builtin",
+          "action": "notifications"
         }
       ]
     }
