@@ -334,7 +334,7 @@ export class ActionRegistry {
 }
 
 export interface MenuItem {
-  /** `open-panel` | `builtin` | `separator` | (unknown → not rendered). */
+  /** `builtin` | `separator` | (unknown → not rendered; `open-panel` items are dropped, ADR-0022). */
   type: string;
   /** For an actionable item, the id of its lowered action (resolve via {@link AppModel.actions}); undefined for separators / unrenderable items. */
   actionId?: string;

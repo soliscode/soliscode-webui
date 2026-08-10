@@ -33,7 +33,7 @@ interface PanelCase {
     /** Child sizes in depth-first, child order (a passed-through 0 or a coerced string → 1). */
     sizes?: number[];
     /** Catalog presentation (ADR-0022): per panel in document order; icon/description absent = dropped. */
-    catalog?: { id: string; icon?: string; description?: string }[];
+    catalog?: { id: string; icon?: string | { asset: string }; description?: string }[];
   };
 }
 
