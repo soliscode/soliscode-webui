@@ -1,0 +1,138 @@
+package com.soliscode.webui.monolith;
+
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.JsonNode;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.protocol.v1.ColumnSchema;
+import com.soliscode.webui.protocol.v1.ColumnType;
+
+/**
+ * The monolith's bus-fed served set, derived from the active Application Definition at startup
+ * (demo-system-app.md §serving path): every {@code type: "source"} table whose dataSource's
+ * {@code adapterGroup} is this host's gets a feed, a demand entry, and a {@code TableHandle} whose
+ * {@link ColumnSchema}s come from the metadata columns. The derivation applies the same predicate as
+ * {@code MetadataSourceReconciler} (a keyless in-group table is skipped, not fatal) so the serving
+ * and adapter sides never disagree; a <b>broken</b> definition — an unmappable column type, or a
+ * source table bound to a dataSource that doesn't exist — throws, aborting boot (fail-fast), while a
+ * legitimately empty in-group set derives to empty (the app serves no streaming tables).
+ *
+ * <p>The static {@code tree} fixture is gated on the definition actually declaring a {@code tree}
+ * source table bound to an out-of-group source (demo.json/dev-harness bind it to the group-less
+ * {@code src.simulator} placeholder): {@link #treeSchema()} is its declared schema, or null when the
+ * active app (e.g. {@code demo-system}) doesn't declare it — the fixture follows the metadata.
+ *
+ * <p>The set is <b>frozen at boot</b> (a republish that adds a source table still yields
+ * UNKNOWN_TABLE until restart) — the recorded ADR-0021/O4 residual; live adoption of the served set
+ * is the follow-up, with the issue-#45 STALE path for schema changes.
+ */
+final class ServedSourceTables {
+
+    /** The static demo tree fixture's table id (seeded by the app, not a plugin). */
+    static final String TREE_TABLE_ID = MarketDataBackend.TREE_TABLE_REF;
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    private final Map<String, List<ColumnSchema>> tables;
+    private final List<ColumnSchema> treeSchema;
+
+    private ServedSourceTables(final Map<String, List<ColumnSchema>> served,
+            final List<ColumnSchema> treeColumns) {
+        // unmodifiableMap (not Map.copyOf) — declaration order is part of the contract.
+        this.tables = Collections.unmodifiableMap(served);
+        this.treeSchema = treeColumns;
+    }
+
+    /** Derive the served set for {@code adapterGroup} from {@code definition}; throws on a broken one. */
+    static ServedSourceTables derive(final AppDefinition definition, final String adapterGroup) {
+        final JsonNode root = read(definition);
+        final Map<String, String> groupBySource = new LinkedHashMap<>();
+        for (final JsonNode dataSource : root.path("dataSources")) {
+            groupBySource.put(dataSource.path("id").asText(""), dataSource.path("adapterGroup").asText(""));
+        }
+        final Map<String, List<ColumnSchema>> served = new LinkedHashMap<>();
+        List<ColumnSchema> treeColumns = null;
+        for (final JsonNode table : root.path("tables")) {
+            if (!"source".equals(table.path("type").asText())) {
+                continue;
+            }
+            final String id = table.path("id").asText("");
+            final String source = table.path("source").asText("");
+            if (id.isEmpty() || source.isEmpty()) {
+                continue;   // publish validation forbids this; never fatal here
+            }
+            final String group = groupBySource.get(source);
+            if (group == null) {
+                throw new IllegalStateException("metadata for " + definition.appId() + " " + definition.version()
+                        + ": source table '" + id + "' is bound to undeclared dataSource '" + source + "'");
+            }
+            if (!adapterGroup.equals(group)) {
+                if (TREE_TABLE_ID.equals(id)) {
+                    treeColumns = columns(definition, table);   // the app-seeded fixture, gated on declaration
+                }
+                continue;   // another group's table (or the group-less placeholder) — not served here
+            }
+            if (table.path("key").isEmpty()) {
+                continue;   // reconciler parity: a keyless in-group table is skipped on both sides
+            }
+            served.put(id, columns(definition, table));
+        }
+        return new ServedSourceTables(served, treeColumns);
+    }
+
+    /** The bus-fed tables to serve, in declaration order: table id → announced column schema. */
+    Map<String, List<ColumnSchema>> tables() {
+        return tables;
+    }
+
+    /** The declared {@code tree} fixture schema, or null when the active app doesn't declare it. */
+    List<ColumnSchema> treeSchema() {
+        return treeSchema;
+    }
+
+    private static JsonNode read(final AppDefinition definition) {
+        try {
+            return MAPPER.readTree(definition.json());
+        } catch (final JsonProcessingException e) {
+            throw new IllegalStateException("metadata for " + definition.appId() + " " + definition.version()
+                    + " is not parseable JSON", e);
+        }
+    }
+
+    private static List<ColumnSchema> columns(final AppDefinition definition, final JsonNode table) {
+        final List<ColumnSchema> columns = new ArrayList<>();
+        for (final JsonNode column : table.path("columns")) {
+            final String id = column.path("id").asText("");
+            final String type = column.path("type").asText("");
+            columns.add(ColumnSchema.newBuilder()
+                    .setId(id)
+                    .setType(columnType(definition, table.path("id").asText(""), id, type))
+                    .build());
+        }
+        return List.copyOf(columns);
+    }
+
+    /** Doc-07 column type → protocol {@link ColumnType}; unknown is a broken definition (fail-fast). */
+    private static ColumnType columnType(final AppDefinition definition, final String table,
+            final String column, final String type) {
+        return switch (type) {
+            case "string" -> ColumnType.COLUMN_TYPE_STRING;
+            case "int64" -> ColumnType.COLUMN_TYPE_INT64;
+            case "float64" -> ColumnType.COLUMN_TYPE_FLOAT64;
+            case "decimal" -> ColumnType.COLUMN_TYPE_DECIMAL;
+            case "bool" -> ColumnType.COLUMN_TYPE_BOOL;
+            case "timestamp" -> ColumnType.COLUMN_TYPE_TIMESTAMP;
+            case "enum" -> ColumnType.COLUMN_TYPE_ENUM;
+            case "bytes" -> ColumnType.COLUMN_TYPE_BYTES;
+            default -> throw new IllegalStateException("metadata for " + definition.appId() + " "
+                    + definition.version() + ": table '" + table + "' column '" + column
+                    + "' has unmappable type '" + type + "'");
+        };
+    }
+}

@@ -1,0 +1,18 @@
+# Demo-system profile (demo-system-app.md, ADR-0024): serves the OSHI host-info Application
+# Definition. Activate ALONGSIDE dev (which enables accept-all auth), with native access for JNA:
+#   java --enable-native-access=ALL-UNNAMED -jar webui-monolith-app.jar --spring.profiles.active=dev,demo-system
+# Only the bundled metadata changes; the soliscode.system source starts because this definition
+# declares it (no OSHI executes under dev/demo — the plugin's lazy-native invariant). The dev
+# metadata republish/reset endpoints are disabled under this profile (DevMetadataController is
+# @Profile("dev & !demo & !demo-system")); DevWorkspaceController deliberately STAYS enabled so the
+# system e2e gets the per-test /dev/workspace/reset fixture.
+webui:
+  metadata:
+    bundled: /metadata/demo-system.json
+  # Subscribe-time RBAC for the host-introspection table (ResourceAuthorizer's MVP bridge — the
+  # metadata requiredRoles declaration is not yet read at subscribe time). Commented because dev
+  # accept-all principals carry NO roles: an active requirement here would fail-closed this demo.
+  # A real-IdP deployment uncomments it alongside webui.oidc.issuer:
+  # rbac:
+  #   tables:
+  #     processes: system.read

@@ -32,6 +32,7 @@
     <module>server/webui-transport-kafka</module>
     <module>server/webui-datasource-spi</module>
     <module>server/webui-datasource-simulator</module>
+    <module>server/webui-datasource-system</module>
     <module>server/webui-plugin-sql</module>
     <module>server/webui-plugin-rest</module>
     <module>server/webui-plugin-kafka</module>
@@ -91,6 +92,12 @@
     <!-- WireMock (Apache 2.0) — the shaded standalone jar (no transitive diamonds) for the REST
          plugin's tests (M4.17). -->
     <wiremock.version>3.10.0</wiremock.version>
+    <!-- OSHI (MIT; pulls JNA — native code) for the demo-system host-info source (ADR-0024).
+         Confined to webui-datasource-system by the ban-native-deps enforcer execution below;
+         a plugin-internal detail, so pinned here rather than in the published BOM. -->
+    <oshi.version>6.8.0</oshi.version>
+    <!-- Modules that legitimately carry OSHI/JNA (ADR-0024) set this true to skip the ban. -->
+    <ban-native-deps.skip>false</ban-native-deps.skip>
 
     <!-- Coverage gates (Q2, doc 03): ≥ 80% line everywhere; critical-path modules
          (view engine, conflation, protocol) override jacoco.branch.min to 0.90 in
@@ -119,6 +126,11 @@
         <groupId>net.jqwik</groupId>
         <artifactId>jqwik</artifactId>
         <version>${jqwik.version}</version>
+      </dependency>
+      <dependency>
+        <groupId>com.github.oshi</groupId>
+        <artifactId>oshi-core</artifactId>
+        <version>${oshi.version}</version>
       </dependency>
       <dependency>
         <groupId>com.nimbusds</groupId>
@@ -375,6 +387,30 @@
                 </requireMavenVersion>
                 <dependencyConvergence/>
                 <banDuplicatePomDependencyVersions/>
+              </rules>
+            </configuration>
+          </execution>
+          <!-- OSHI/JNA containment (ADR-0024): native-code deps are banned repo-wide, in their own
+               execution so the two exempt modules (webui-datasource-system, which declares OSHI, and
+               webui-monolith-app, which hits the ban only transitively through it) skip JUST this rule
+               via ban-native-deps.skip and keep the base enforce execution intact. -->
+          <execution>
+            <id>ban-native-deps</id>
+            <goals>
+              <goal>enforce</goal>
+            </goals>
+            <configuration>
+              <skip>${ban-native-deps.skip}</skip>
+              <rules>
+                <bannedDependencies>
+                  <excludes>
+                    <exclude>com.github.oshi:*</exclude>
+                    <exclude>net.java.dev.jna:*</exclude>
+                  </excludes>
+                  <message>OSHI/JNA are confined to webui-datasource-system (ADR-0024); do not add
+                    them elsewhere. A module that must carry them transitively sets
+                    ban-native-deps.skip=true with an ADR-0024 justification.</message>
+                </bannedDependencies>
               </rules>
             </configuration>
           </execution>

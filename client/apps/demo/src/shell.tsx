@@ -9,20 +9,29 @@ import 'dockview/dist/styles/dockview.css';
 
 import { readOidcConfig } from './oidc-env.js';
 
-// On a fresh session (no saved workspace), open the Market layout so the demo lands on content showing
-// the headline feature — panel linking: the watchlist (the link source), the price chart and order
-// blotter (both follow a selected symbol on a shared channel), and the order-entry form (whose accepted
-// orders stream into the blotter). Stable reference.
-const DEFAULT_PANELS = ['panel.watchlist', 'panel.price-chart', 'panel.blotter', 'panel.order'];
-
-// Seed the red link group on first run (#92): the watchlist (the link SOURCE), the price chart and the
-// order blotter (both CONSUME a selected symbol) land already linked, so a first-run user sees the
-// headline feature immediately instead of discovering the link control. The order-entry form is not a
-// linking participant (its accepted orders stream into the blotter over the data plane, not the bus).
-const DEFAULT_LINK_CHANNELS: Record<string, string> = {
-  'panel.watchlist': 'red',
-  'panel.price-chart': 'red',
-  'panel.blotter': 'red',
+// First-run defaults are per served app (demo-system-app.md): this shell renders whatever active
+// Application Definition the monolith serves, so the fresh-session layout is keyed by app id. An
+// unknown app id (e.g. the dev-harness definition) gets no defaults — empty layout, panels open via
+// the catalog.
+//
+// `demo` (the Market app): open the Market layout so the demo lands on content showing the headline
+// feature — panel linking: the watchlist (the link source), the price chart and order blotter (both
+// follow a selected symbol on a shared channel), and the order-entry form (whose accepted orders
+// stream into the blotter). The red link group is pre-seeded (#92) so a first-run user sees linking
+// immediately instead of discovering the link control; the order form is not a linking participant.
+//
+// `demo-system` (the OSHI host-info app): open the processes table; no link seeding (nothing to link
+// in slice 1).
+const DEFAULT_PANELS_BY_APP: Record<string, string[] | undefined> = {
+  demo: ['panel.watchlist', 'panel.price-chart', 'panel.blotter', 'panel.order'],
+  'demo-system': ['panel.processes'],
+};
+const DEFAULT_LINK_CHANNELS_BY_APP: Record<string, Record<string, string> | undefined> = {
+  demo: {
+    'panel.watchlist': 'red',
+    'panel.price-chart': 'red',
+    'panel.blotter': 'red',
+  },
 };
 
 const stateEl = document.querySelector('[data-testid="state"]');
@@ -119,8 +128,8 @@ async function bootShell(): Promise<void> {
       <AppShell
         model={model}
         connection={client}
-        defaultPanels={DEFAULT_PANELS}
-        defaultLinkChannels={DEFAULT_LINK_CHANNELS}
+        defaultPanels={DEFAULT_PANELS_BY_APP[model.app.id]}
+        defaultLinkChannels={DEFAULT_LINK_CHANNELS_BY_APP[model.app.id]}
       />
     );
     rootEl.dataset['ready'] = 'true';

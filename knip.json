@@ -14,7 +14,9 @@
         "src/shell.tsx",
         "src/*.worker.ts",
         "playwright.config.ts",
-        "e2e/**/*.spec.ts"
+        "playwright.system.config.ts",
+        "e2e/**/*.spec.ts",
+        "e2e-system/**/*.spec.ts"
       ],
       "project": ["src/**/*.{ts,tsx}"]
     }

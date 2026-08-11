@@ -22,7 +22,9 @@ export default defineConfig({
     {
       command: `java -jar ${MONOLITH_JAR} --spring.profiles.active=dev,demo`,
       url: 'http://localhost:8080/',
-      reuseExistingServer: !process.env.CI,
+      // Never reuse :8080 — a leftover monolith from the demo-system suite (or any other profile)
+      // must be a fast failure, not a silent run against the wrong app (demo-system-app.md).
+      reuseExistingServer: false,
       // The monolith boots a 10k-instrument simulator + full Spring context; allow generous headroom.
       timeout: 180_000,
     },

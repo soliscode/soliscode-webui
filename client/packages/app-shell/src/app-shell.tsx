@@ -692,6 +692,11 @@ function MainShell({
     new Map<string, { win: Window; poll: ReturnType<typeof setInterval> }>()
   );
   const dialogScope = `${initialModel.app.id}:${DEFAULT_WORKSPACE_ID}`;
+  // The PERSISTED workspace document id, app-scoped so two apps served from one origin (demo /
+  // demo-system) never restore each other's layout (demo-system-app.md). Only the save/load
+  // document id is scoped; DEFAULT_WORKSPACE_ID stays the cross-window scope token above/below
+  // (those strings already pair it with the app id — rescoping them would double-scope locks).
+  const workspaceDocId = `${initialModel.app.id}:${DEFAULT_WORKSPACE_ID}`;
   // The effective presentation resolver for the user-close poll, kept current post-commit (the
   // opener memo is declared before the settings accessor exists — the ref breaks the cycle).
   const dialogEffectivePresentationRef = useRef<(id: string) => DialogPresentation>(() => 'window');
@@ -1392,7 +1397,7 @@ function MainShell({
     };
     const document = serializeWorkspace(windows);
     void connection.workspaces
-      .save(DEFAULT_WORKSPACE_ID, DEFAULT_WORKSPACE_NAME, document)
+      .save(workspaceDocId, DEFAULT_WORKSPACE_NAME, document)
       .then((stored) => {
         settleSave();
         // Publish the saved revision as a data attribute — a deterministic signal that a save reached
@@ -1404,7 +1409,7 @@ function MainShell({
           // What we just wrote IS the latest document — keep the retained set current without a re-load.
           lastParsedRef.current = { windows };
           connection.recordAction('workspace.save', {
-            detail: { id: DEFAULT_WORKSPACE_ID, revision: stored.revision },
+            detail: { id: workspaceDocId, revision: stored.revision },
           });
         }
       })
@@ -1877,7 +1882,7 @@ function MainShell({
       if (disposedRef.current) {
         return;
       }
-      void connection.workspaces.load(DEFAULT_WORKSPACE_ID).then(
+      void connection.workspaces.load(workspaceDocId).then(
         (entry) => {
           if (disposedRef.current) {
             return;
@@ -2542,7 +2547,7 @@ function MainShell({
             identityReleaseRef.current = (): void => {
               claim.release();
             };
-            void connection.workspaces.load(DEFAULT_WORKSPACE_ID).then(
+            void connection.workspaces.load(workspaceDocId).then(
               (entry) => {
                 if (disposedRef.current) {
                   return;
@@ -2581,7 +2586,7 @@ function MainShell({
                 }
                 if (controller.isEmpty()) {
                   connection.recordAction('workspace.load', {
-                    detail: { id: DEFAULT_WORKSPACE_ID, window: restoreKey },
+                    detail: { id: workspaceDocId, window: restoreKey },
                   });
                   restoreFragment(controller, fragment);
                 }
@@ -2634,7 +2639,7 @@ function MainShell({
           identityReleaseRef.current = (): void => {
             claim.release();
           };
-          void connection.workspaces.load(DEFAULT_WORKSPACE_ID).then(
+          void connection.workspaces.load(workspaceDocId).then(
             (entry) => {
               // The load has settled: autosave may proceed from here (suppressed during restore below).
               settleLoad();
@@ -2693,7 +2698,7 @@ function MainShell({
               if (!mainWindow) {
                 return; // a doc with no main fragment (edge) — start fresh, fragments persist
               }
-              connection.recordAction('workspace.load', { detail: { id: DEFAULT_WORKSPACE_ID } });
+              connection.recordAction('workspace.load', { detail: { id: workspaceDocId } });
               restoreFragment(controller, mainWindow);
               // The OQ5 restore prompt: offer every OTHER saved window (none are live yet — this
               // main window just booted). Each Reopen click is its own user gesture (popup-safe).

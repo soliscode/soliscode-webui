@@ -31,6 +31,8 @@ documents in [`../system/`](../system/) — the decision table in
 | [ADR-0020](adr-0020-two-tier-editable-semantic-palette.md) | Two-tier-editable semantic color palette (refines ADR-0017) | Proposed |
 | [ADR-0021](adr-0021-dynamic-loadability-hot-deployment.md) | Dynamic loadability and hot deployment across all extension surfaces | Proposed |
 | [ADR-0022](adr-0022-dialog-presentation-framework.md) | Dialog presentation framework; panel access consolidates on the catalog dialog | Accepted |
+| [ADR-0023](adr-0023-settings-item-topbar-pinning.md) | Settings-item topbar pinning (`chrome.topbar.pins`) | Accepted |
+| [ADR-0024](adr-0024-oshi-demo-system-source.md) | OSHI for host introspection in the demo-system app (demo-only, isolated) | Accepted |
 
 ## Format
 

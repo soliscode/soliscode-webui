@@ -1,0 +1,128 @@
+{
+  "metadataVersion": "1.2",
+  "app": {
+    "id": "demo-system",
+    "version": "1.0.0",
+    "title": "SolisCode System Demo"
+  },
+  "chrome": {
+    "topbar": {
+      "labelStyle": "icon"
+    }
+  },
+  "dataSources": [
+    {
+      "id": "system-info",
+      "plugin": "soliscode.system",
+      "adapterGroup": "monolith",
+      "config": {
+        "sampleIntervalMs": "1000"
+      }
+    }
+  ],
+  "tables": [
+    {
+      "id": "processes",
+      "type": "source",
+      "source": "system-info",
+      "key": ["pid"],
+      "requiredRoles": ["system.read"],
+      "columns": [
+        {
+          "id": "pid",
+          "type": "int64"
+        },
+        {
+          "id": "name",
+          "type": "string"
+        },
+        {
+          "id": "user",
+          "type": "string"
+        },
+        {
+          "id": "state",
+          "type": "string"
+        },
+        {
+          "id": "cpuPercent",
+          "type": "float64"
+        },
+        {
+          "id": "rssBytes",
+          "type": "int64"
+        },
+        {
+          "id": "threadCount",
+          "type": "int64"
+        },
+        {
+          "id": "startTime",
+          "type": "timestamp"
+        }
+      ]
+    }
+  ],
+  "panels": [
+    {
+      "id": "panel.processes",
+      "title": "Processes",
+      "view": {
+        "type": "table",
+        "table": "processes",
+        "config": {
+          "columns": [
+            {
+              "ref": "pid",
+              "pinned": "left",
+              "width": 90,
+              "align": "right"
+            },
+            {
+              "ref": "name",
+              "width": 240,
+              "searchable": true
+            },
+            {
+              "ref": "user",
+              "width": 120,
+              "searchable": true
+            },
+            {
+              "ref": "state",
+              "width": 110
+            },
+            {
+              "ref": "cpuPercent",
+              "flashOnChange": true,
+              "width": 110,
+              "align": "right"
+            },
+            {
+              "ref": "rssBytes",
+              "width": 130,
+              "align": "right"
+            },
+            {
+              "ref": "threadCount",
+              "width": 100,
+              "align": "right"
+            },
+            {
+              "ref": "startTime",
+              "width": 180
+            }
+          ],
+          "defaultSort": [
+            {
+              "column": "cpuPercent",
+              "dir": "desc"
+            }
+          ],
+          "userFilter": true,
+          "search": true
+        }
+      }
+    }
+  ]
+}
