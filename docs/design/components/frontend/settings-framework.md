@@ -88,6 +88,31 @@ worker like the window registry) publishes `{id, scope, contextKey}` on every co
 (a `global` write doesn't disturb a panel that overrides at `panel` scope). The theme engine,
 sound engine, and grid (e.g. `flashDurationMs`) are the principal subscribers.
 
+## Topbar pinning (ADR-0023)
+
+Any pinnable settings item can be promoted to the app topbar as a quick control. The mechanism:
+
+- **One ordered framework setting, `chrome.topbar.pins`** — a hidden `string` holding a JSON
+  array of setting ids; scopes `global` + `app` (an app list SHADOWS the global list wholesale —
+  standard cascade, no merge). All structural rules live in the shell's single reader/writer
+  (`pin-policy.ts`): invalid stored values fall back to the emitted default; reads normalize
+  (first-wins dedupe, 32-entry cap); writes persist the normalized, scope-aware-pruned form
+  (an app-scope write prunes ids that don't resolve here; a global write preserves app-declared
+  ids unknown here and prunes only stale framework ids). Render never writes.
+- **Widget descriptors** — `registerSettingWidget(name, { compact, widget })`; `pinnable` =
+  the resolved descriptor declares `compact: true` (built-in `enum`/`boolean` do), the item is
+  not hidden, and its scopes include `global` — the strip reads AND writes the GLOBAL value
+  explicitly (what it shows is what it controls). `SettingType 'action'` is framework-only
+  (no value, never persisted; handler via the shell's `actions` map; metadata may not declare
+  it).
+- **Surfaces** — `TopbarPins` (app-shell) renders the effective list through the registry's
+  compact variant, skipping unknown/unpinnable ids with one console warning; the
+  `SettingsDialog` grows per-row pin toggles behind the optional `pinning` prop and action rows
+  behind `actions`. Metadata declares the app default via `chrome.topbar.pins` (validated
+  1.2+; ignored in older documents), pinned by `metadata/vectors/pins/`.
+- The theme axes (`theme.color`/`theme.density`, engine-driven custom widgets in the Appearance
+  group) and the `chrome.themes` action are the framework defaults — the pre-ADR topbar shape.
+
 ## Interactions
 
 - [layout-manager](layout-manager.md): constructs panel-bound `SettingsAccessor`s; panel-scope

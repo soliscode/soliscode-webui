@@ -1260,7 +1260,7 @@ describe('interpret — settings[] (M6.23 #54)', () => {
     expect(panelCatalog(model2)[1]?.description).toBeUndefined();
   });
 
-  it('emits hidden, global-scoped string theme.color/theme.density settings from defaultThemes (#89)', () => {
+  it('emits VISIBLE, global-scoped string theme.color/theme.density settings from defaultThemes (#89, ADR-0023)', () => {
     const model = interpret(
       JSON.stringify({
         app: { id: 'a' },
@@ -1270,17 +1270,20 @@ describe('interpret — settings[] (M6.23 #54)', () => {
     const color = model.settings.find((d) => d.id === 'theme.color');
     const density = model.settings.find((d) => d.id === 'theme.density');
     // STRING (not enum — theme ids are dynamic; an enum would discard a persisted id absent from `values`
-    // at load), GLOBAL only, hidden (the switcher is their UI), defaulting to the app's designated ids.
+    // at load), GLOBAL only, defaulting to the app's designated ids. Visible from ADR-0023: they row in
+    // the Appearance group through the shell-registered engine-driven widgets.
     expect(color).toMatchObject({
       type: 'string',
       scopes: ['global'],
       default: 'theme.brand',
-      ui: { hidden: true },
+      ui: { group: 'Appearance', widget: 'theme-color' },
     });
+    expect(color?.ui?.hidden).toBeUndefined();
     expect(density).toMatchObject({
       type: 'string',
       scopes: ['global'],
       default: 'density.compact',
+      ui: { group: 'Appearance', widget: 'theme-density' },
     });
   });
 
@@ -1322,9 +1325,11 @@ describe('interpret — chrome label-style (M6.24 #65)', () => {
         },
       })
     );
-    // Exhaustive: the emitted container set must match MetadataValidator.CHROME_CONTAINERS (Java) —
-    // a container added on one side only would otherwise pass silently here.
-    expect(model.settings.filter((d) => d.id.startsWith('chrome.')).map((d) => d.id)).toEqual([
+    // Exhaustive: the label-style container set must match MetadataValidator.CHROME_CONTAINERS
+    // (Java) — a container added on one side only would otherwise pass silently here. The other
+    // chrome.* emissions (the Themes action + the topbar pin list, ADR-0023) are excluded by the
+    // .labelStyle filter.
+    expect(model.settings.filter((d) => d.id.endsWith('.labelStyle')).map((d) => d.id)).toEqual([
       'chrome.topbar.labelStyle',
       'chrome.menubar.labelStyle',
       'chrome.panel-header.labelStyle',

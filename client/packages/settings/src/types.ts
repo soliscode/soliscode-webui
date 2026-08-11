@@ -12,7 +12,9 @@
 /** The override scopes, most specific first. `view` is per leaf-view instance (ADR-0018). */
 export type Scope = 'global' | 'app' | 'panel' | 'view';
 
-/** Declaration value types: the forms field catalog (forms.md T1) plus framework extras. */
+/** Declaration value types: the forms field catalog (forms.md T1) plus framework extras.
+ *  `action` (ADR-0023) is FRAMEWORK-ONLY — no value, never persisted, invoked via a host-supplied
+ *  handler; metadata `settings[]` may not declare it (publish-rejected + interpreter-dropped). */
 export type SettingType =
   | 'string'
   | 'integer'
@@ -22,7 +24,8 @@ export type SettingType =
   | 'enum'
   | 'color'
   | 'duration'
-  | 'soundRef';
+  | 'soundRef'
+  | 'action';
 
 export interface SettingDeclaration {
   id: string;
@@ -37,7 +40,15 @@ export interface SettingDeclaration {
   scopes: Scope[];
   /** Masked input; value redacted in ACTION_LOG audit events (features/settings.md T12). */
   sensitive?: boolean;
-  ui?: { group?: string; widget?: string; help?: string; order?: number; hidden?: boolean };
+  ui?: {
+    group?: string;
+    widget?: string;
+    help?: string;
+    order?: number;
+    hidden?: boolean;
+    /** Icon token for compact/pinned renditions (ADR-0023; resolved via the components registry). */
+    icon?: string;
+  };
 }
 
 /** The context an accessor is bound to — supplies the keys for the view/panel/app scopes. */

@@ -6,8 +6,9 @@ test('color theme switch repaints :root tokens + the dockview theme class', asyn
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
+  // Two per-axis widgets carry the hook since ADR-0023 (the pinned color + density controls).
   const switcher = page.locator('[data-theme-switcher]');
-  await expect(switcher).toBeVisible();
+  await expect(switcher.first()).toBeVisible();
 
   const bg = (): Promise<string> =>
     page.evaluate(() => document.documentElement.style.getPropertyValue('--sc-color-bg-base'));
@@ -109,7 +110,7 @@ test('theme editor: copy a built-in, save a user theme (live-switch), built-ins 
   await expect(page.locator('.dockview-theme-light')).toHaveCount(1); // default = light
 
   // Open the theme editor.
-  await page.locator('[data-action="themes"]').click();
+  await page.locator('[data-action="chrome.themes"]').click();
   const editor = page.locator('[data-theme-editor]');
   await expect(editor).toBeVisible();
 

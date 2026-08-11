@@ -15,6 +15,22 @@ export interface SettingsDialogProps {
    * {@code sensitive} declaration is redacted here, never sent (features/settings.md T12).
    */
   onAction?: (action: string, detail: Record<string, unknown>) => void;
+  /**
+   * Handlers for framework-emitted `action` items (ADR-0023): an action row renders a button
+   * invoking its handler; an id with no handler renders disabled (console warning at render).
+   */
+  actions?: Record<string, () => void>;
+  /**
+   * Topbar pinning (ADR-0023), supplied by the shell; absent, no pin toggles render (the
+   * settings package stays host-agnostic). `toggle` writes at the given scope with the
+   * copy-on-write + scope-aware-prune rules — all policy lives host-side.
+   */
+  pinning?: {
+    pinnable: (id: string) => boolean;
+    /** Membership in the list the given TAB edits (global tab → the global list, ADR-0023). */
+    isPinned: (id: string, scope: Scope) => boolean;
+    toggle: (id: string, scope: Scope) => void;
+  };
 }
 
 /**
@@ -31,7 +47,13 @@ interface ScopeTab {
   ctx: SettingsContext;
 }
 
-export function SettingsDialog({ service, appId, onAction }: SettingsDialogProps): ReactElement {
+export function SettingsDialog({
+  service,
+  appId,
+  onAction,
+  actions,
+  pinning,
+}: SettingsDialogProps): ReactElement {
   const tabs = useMemo<ScopeTab[]>(
     () => [
       { key: 'global', label: 'Global', scope: 'global', ctx: {} },
@@ -83,16 +105,27 @@ export function SettingsDialog({ service, appId, onAction }: SettingsDialogProps
                           {group}
                         </Typography.Title>
                       )}
-                      {members.map((decl) => (
-                        <SettingRow
-                          key={decl.id}
-                          service={service}
-                          decl={decl}
-                          scope={tab.scope}
-                          ctx={tab.ctx}
-                          onAction={onAction}
-                        />
-                      ))}
+                      {members.map((decl) =>
+                        decl.type === 'action' ? (
+                          <ActionRow
+                            key={decl.id}
+                            decl={decl}
+                            handler={actions?.[decl.id]}
+                            pinning={pinning}
+                            scope={tab.scope}
+                          />
+                        ) : (
+                          <SettingRow
+                            key={decl.id}
+                            service={service}
+                            decl={decl}
+                            scope={tab.scope}
+                            ctx={tab.ctx}
+                            onAction={onAction}
+                            pinning={pinning}
+                          />
+                        )
+                      )}
                     </div>
                   ))}
                 </div>
@@ -110,12 +143,14 @@ function SettingRow({
   scope,
   ctx,
   onAction,
+  pinning,
 }: {
   service: SettingsService;
   decl: SettingDeclaration;
   scope: Scope;
   ctx: SettingsContext;
   onAction?: (action: string, detail: Record<string, unknown>) => void;
+  pinning?: SettingsDialogProps['pinning'];
 }): ReactElement {
   const accessor = useMemo(() => service.accessor(ctx), [service, ctx]);
   const value = useSetting<unknown>(accessor, decl.id);
@@ -170,12 +205,92 @@ function SettingRow({
           <Button size="small" disabled={!overridden} data-reset={decl.id} onClick={resetInherited}>
             Reset
           </Button>
+          <PinToggle id={decl.id} scope={scope} pinning={pinning} />
         </Space>
       </Space>
       {error !== null ? (
         <Alert type="error" showIcon title={error} style={{ marginTop: 4 }} />
       ) : null}
     </div>
+  );
+}
+
+/**
+ * A framework `action` item's row (ADR-0023): a plain button invoking the host-supplied handler.
+ * No value, no scope/source/reset — scope on an action declaration governs tab placement only.
+ */
+function ActionRow({
+  decl,
+  handler,
+  pinning,
+  scope,
+}: {
+  decl: SettingDeclaration;
+  handler: (() => void) | undefined;
+  pinning?: SettingsDialogProps['pinning'];
+  scope: Scope;
+}): ReactElement {
+  if (handler === undefined) {
+    console.warn(`[settings] action item "${decl.id}" has no registered handler`);
+  }
+  return (
+    <div data-setting-row={decl.id} style={{ marginBottom: 12 }}>
+      <Space style={{ width: '100%', justifyContent: 'space-between' }} align="start">
+        <Space orientation="vertical" size={0}>
+          <Typography.Text>{decl.title}</Typography.Text>
+          {decl.ui?.help !== undefined ? (
+            <Typography.Text type="secondary" style={{ fontSize: 12 }}>
+              {decl.ui.help}
+            </Typography.Text>
+          ) : null}
+        </Space>
+        <Space>
+          <Button
+            size="small"
+            disabled={handler === undefined}
+            data-action={decl.id}
+            onClick={handler}
+          >
+            {decl.title}…
+          </Button>
+          <PinToggle id={decl.id} scope={scope} pinning={pinning} />
+        </Space>
+      </Space>
+    </div>
+  );
+}
+
+/**
+ * The topbar pin affordance (ADR-0023 §4): renders only when the shell supplied `pinning` and
+ * the item is pinnable; writes route through the shell's toggle (copy-on-write + prune policy).
+ */
+function PinToggle({
+  id,
+  scope,
+  pinning,
+}: {
+  id: string;
+  scope: Scope;
+  pinning?: SettingsDialogProps['pinning'];
+}): ReactElement | null {
+  if (pinning === undefined || !pinning.pinnable(id)) {
+    return null;
+  }
+  const pinned = pinning.isPinned(id, scope);
+  return (
+    <Button
+      size="small"
+      type={pinned ? 'primary' : 'default'}
+      aria-pressed={pinned}
+      aria-label={pinned ? 'Unpin from the top bar' : 'Pin to the top bar'}
+      title={pinned ? 'Unpin from the top bar' : 'Pin to the top bar'}
+      data-pin={id}
+      onClick={() => {
+        pinning.toggle(id, scope);
+      }}
+    >
+      {pinned ? 'Unpin' : 'Pin'}
+    </Button>
   );
 }
 

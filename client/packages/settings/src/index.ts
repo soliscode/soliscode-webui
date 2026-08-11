@@ -5,7 +5,9 @@ export { SettingsDialog, type SettingsDialogProps } from './settings-dialog.js';
 export {
   renderWidget,
   registerSettingWidget,
+  widgetSupportsCompact,
   type SettingWidget,
+  type SettingWidgetDescriptor,
   type SettingWidgetProps,
 } from './widgets.js';
 export { createConnectionThemeStore } from './theme-store.js';

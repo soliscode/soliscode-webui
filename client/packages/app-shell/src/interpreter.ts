@@ -407,6 +407,9 @@ function pinnedOf(value: unknown): 'left' | 'right' | undefined {
   return value === 'left' || value === 'right' ? value : undefined;
 }
 
+// `action` (ADR-0023) is deliberately ABSENT: it is framework-only — a metadata-declared action
+// would be a second action mechanism outside ADR-0019 — so app settings[] declaring it drop here
+// (and reject at publish from 1.2).
 const SETTING_TYPES: ReadonlySet<string> = new Set<SettingType>([
   'string',
   'integer',
@@ -572,6 +575,9 @@ function dialogPresentationSettings(root: Json): SettingDeclaration[] {
  * the switcher is their UI. Defaults are the app's designated light/normal ids (built-in fallback).
  */
 function themeAxisSettings(defaults: { light?: string; density?: string }): SettingDeclaration[] {
+  // Visible from ADR-0023 (they were `hidden` while the hardcoded switcher was their only UI):
+  // they row in the Appearance group through shell-registered engine-driven widgets — still
+  // STRING-typed (theme ids are runtime-dynamic; an enum would discard a not-yet-loaded id, #89).
   return [
     {
       id: 'theme.color',
@@ -579,7 +585,7 @@ function themeAxisSettings(defaults: { light?: string; density?: string }): Sett
       type: 'string',
       default: defaults.light ?? DEFAULT_COLOR_LIGHT,
       scopes: ['global'],
-      ui: { hidden: true },
+      ui: { group: 'Appearance', widget: 'theme-color' },
     },
     {
       id: 'theme.density',
@@ -587,9 +593,68 @@ function themeAxisSettings(defaults: { light?: string; density?: string }): Sett
       type: 'string',
       default: defaults.density ?? DEFAULT_DENSITY,
       scopes: ['global'],
-      ui: { hidden: true },
+      ui: { group: 'Appearance', widget: 'theme-density' },
     },
   ];
+}
+
+/** Framework-pinnable ids (ADR-0023) — the only non-app ids `chrome.topbar.pins` may reference. */
+export const FRAMEWORK_PINNABLE_IDS = ['theme.color', 'theme.density', 'chrome.themes'] as const;
+
+/**
+ * The framework-emitted Themes-editor launcher (ADR-0023): an `action` item — no value, never
+ * persisted; the shell supplies its handler (opens `dialog.sc-themes`). Scopes govern tab
+ * placement only (Global).
+ */
+function chromeThemesAction(): SettingDeclaration {
+  return {
+    id: 'chrome.themes',
+    title: 'Themes',
+    type: 'action',
+    default: undefined,
+    scopes: ['global'],
+    ui: { group: 'Appearance', icon: 'palette', help: 'Edit and switch themes' },
+  };
+}
+
+/**
+ * The topbar pin list (ADR-0023 §1): one ordered, hidden, JSON-array-in-a-string framework
+ * setting. Default = the metadata `chrome.topbar.pins` (honored only at metadataVersion 1.2+,
+ * entries validated against app settings whose scopes include `global` plus the framework ids;
+ * invalid entries dropped defensively) else the framework default — today's topbar.
+ */
+function chromeTopbarPinsSetting(
+  root: Json,
+  schema12: boolean,
+  appSettings: SettingDeclaration[]
+): SettingDeclaration {
+  let dflt: string[] = [...FRAMEWORK_PINNABLE_IDS];
+  const pinsNode = obj(obj(root['chrome'])['topbar'])['pins'];
+  // PRESENCE matters: an explicit [] means "no default pins" (a deliberately bare topbar); only
+  // an ABSENT field falls back to the framework trio. Invalid entries drop defensively.
+  if (schema12 && Array.isArray(pinsNode)) {
+    const globalAppIds = new Set(
+      appSettings.filter((d) => d.scopes.includes('global')).map((d) => d.id)
+    );
+    dflt = [
+      ...new Set(
+        pinsNode
+          .map((entry) => str(entry))
+          .filter(
+            (id) =>
+              globalAppIds.has(id) || (FRAMEWORK_PINNABLE_IDS as readonly string[]).includes(id)
+          )
+      ),
+    ];
+  }
+  return {
+    id: 'chrome.topbar.pins',
+    title: 'Top bar pins',
+    type: 'string',
+    default: JSON.stringify(dflt),
+    scopes: ['global', 'app'],
+    ui: { hidden: true }, // its UI is the per-row pin affordance, never a raw text row
+  };
 }
 
 // Chrome containers whose label-style is user-customizable (ADR-0019). Each emits a
@@ -648,12 +713,17 @@ export function interpret(json: string): AppModel {
   // MINOR within a known major (interpret with the rules we know — additive metadata is inert);
   // hard-error only on a MAJOR mismatch (the shell shows the incompatibility screen). A missing or
   // unparseable version is treated as 1.x (legacy documents predate the field's enforcement).
-  const versionMajor = /^(\d+)\./.exec(str(root['metadataVersion']))?.[1];
+  const versionParts = /^(\d+)\.(\d+)/.exec(str(root['metadataVersion']));
+  const versionMajor = versionParts?.[1];
   if (versionMajor !== undefined && versionMajor !== '1') {
     throw new Error(
       `unsupported metadataVersion major ${versionMajor} (this client interprets major 1)`
     );
   }
+  // Fields validated from a given minor are HONORED only from it (ADR-0023: `chrome.topbar.pins`
+  // is 1.2+; in an older document the field is ignored — publish tolerates unknown chrome
+  // subfields there, so honoring it would mean acting on unvalidated data).
+  const schema12 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 2;
   const appNode = obj(root['app']);
   const app: AppInfo = {
     id: str(appNode['id']),
@@ -736,23 +806,27 @@ export function interpret(json: string): AppModel {
   };
 
   // settings[] (doc 07): app-declared setting declarations; invalid ones (bad type / no valid scope /
-  // blank id) are dropped, and `chrome.*` / `theme.*` ids are framework-reserved (dropped). The framework-
-  // emitted chrome label-style + theme/density settings are appended. All register with SettingsService;
-  // the theme/density ones are `hidden` (the theme switcher is their UI), the rest surface in the dialog.
+  // blank id / the framework-only `action` type) are dropped, and `chrome.*` / `theme.*` / `dialog.*`
+  // ids are framework-reserved (dropped). The framework-emitted chrome label-style, dialog
+  // presentation, theme/density (visible Appearance rows from ADR-0023), Themes action, and topbar
+  // pin-list settings are appended. All register with SettingsService.
+  const appSettings = arr(root['settings'])
+    .map(obj)
+    .map(interpretSettingDecl)
+    .filter((d): d is SettingDeclaration => d !== null)
+    .filter(
+      (d) =>
+        !d.id.startsWith(CHROME_SETTING_PREFIX) &&
+        !d.id.startsWith(THEME_SETTING_PREFIX) &&
+        !d.id.startsWith(DIALOG_SETTING_PREFIX)
+    );
   const settings: SettingDeclaration[] = [
-    ...arr(root['settings'])
-      .map(obj)
-      .map(interpretSettingDecl)
-      .filter((d): d is SettingDeclaration => d !== null)
-      .filter(
-        (d) =>
-          !d.id.startsWith(CHROME_SETTING_PREFIX) &&
-          !d.id.startsWith(THEME_SETTING_PREFIX) &&
-          !d.id.startsWith(DIALOG_SETTING_PREFIX)
-      ),
+    ...appSettings,
     ...chromeLabelStyleSettings(root),
     ...dialogPresentationSettings(root),
     ...themeAxisSettings(defaultThemes),
+    chromeThemesAction(),
+    chromeTopbarPinsSetting(root, schema12, appSettings),
   ];
 
   const menus = buildActions(root, actions);

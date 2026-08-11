@@ -50,6 +50,10 @@ function sameDeclaration(a: SettingDeclaration, b: SettingDeclaration): boolean 
  *  mismatch (e.g. an enum value dropped, or a bound tightened, across versions) is discarded at load. */
 function valueMatchesDeclaration(decl: SettingDeclaration, value: unknown): boolean {
   switch (decl.type) {
+    case 'action':
+      // Actions have NO value (ADR-0023): any stored value is invalid and discards at load; a
+      // set() against one is rejected the same way any type-mismatched write is.
+      return false;
     case 'boolean':
       return typeof value === 'boolean';
     case 'string':
@@ -334,6 +338,17 @@ export class SettingsService {
     scope: Scope,
     ctx: SettingsContext
   ): Promise<void> {
+    // A declared setting rejects a value it could never load back (type/enum/bounds — the same
+    // rule load applies); an `action` has NO value, so every write rejects (ADR-0023). Values
+    // for not-yet-declared ids pass (declarations can register after a persisted write arrives).
+    const decl = this.decls.get(id);
+    if (decl !== undefined && !valueMatchesDeclaration(decl, value)) {
+      throw new Error(
+        decl.type === 'action'
+          ? `setting "${id}" is an action item and holds no value`
+          : `value does not match the declaration of setting "${id}"`
+      );
+    }
     const key = this.requireScopeKey(id, scope, ctx);
     const vk = valueKey(scope, key, id);
     const store = this.store;

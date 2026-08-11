@@ -545,7 +545,7 @@ describe('AppShell', () => {
 
       // Open the theme editor, copy the built-in DARK theme, and save it. saveTheme switches the engine to
       // the owned copy AND the shell reconciles theme.color to it (the editor bypasses the switcher).
-      fireEvent.click(document.querySelector('[data-action="themes"]') as HTMLElement);
+      fireEvent.click(document.querySelector('[data-action="chrome.themes"]') as HTMLElement);
       const darkRow = await screen.findByText('theme.dark');
       fireEvent.click(
         within(darkRow.closest('.ant-list-item') as HTMLElement).getByRole('button', {
@@ -1113,13 +1113,20 @@ describe('AppShell', () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
     await themeReady(); // the switcher is disabled until settings load (#89 race guard)
-    // The Segmented color control renders its options as clickable labels.
+    // The Segmented color control renders its options as clickable labels. The audit lands
+    // AFTER the (debounced, ~500 ms) persistence resolves — a rejected save must leave no
+    // "changed" event (ADR-0023 audit-on-success, the dialog-row rule).
     fireEvent.click(screen.getByText('dark'));
-    expect(conn.recordedActions).toContainEqual({
-      action: 'theme.select',
-      panelId: undefined,
-      detail: { axis: 'color', value: 'theme.dark' },
-    });
+    await waitFor(
+      () => {
+        expect(conn.recordedActions).toContainEqual({
+          action: 'theme.select',
+          panelId: undefined,
+          detail: { axis: 'color', value: 'theme.dark' },
+        });
+      },
+      { timeout: 3000 }
+    );
   });
 
   it('opens the theme editor from the Themes button', async () => {
@@ -1720,5 +1727,105 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     } finally {
       openSpy.mockRestore();
     }
+  });
+});
+
+describe('AppShell — topbar pinning (ADR-0023)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+    location.hash = '';
+  });
+
+  it("renders the default pin strip: theme axes + the Themes action (today's topbar shape)", async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    const strip = document.querySelector('[data-topbar-pins]');
+    expect(strip).not.toBeNull();
+    await waitFor(() => {
+      expect(strip?.querySelectorAll('[data-theme-switcher]')).toHaveLength(2);
+    });
+    expect(strip?.querySelector('[data-action="chrome.themes"]')).not.toBeNull();
+  });
+
+  it('the Settings dialog offers pin toggles; toggling persists chrome.topbar.pins', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    await flushMicrotasks();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+    });
+    // theme.color rows in the Appearance group with a pin toggle, currently PINNED (default).
+    const pin = document.querySelector('[data-pin="theme.color"]');
+    expect(pin).not.toBeNull();
+    expect(pin?.getAttribute('aria-pressed')).toBe('true');
+    fireEvent.click(pin as HTMLElement);
+    // Unpinning removes the axis from the strip (the write is optimistic-synchronous).
+    await waitFor(() => {
+      const strip = document.querySelector('[data-topbar-pins]');
+      expect(strip?.querySelectorAll('[data-theme-switcher]')).toHaveLength(1);
+    });
+    // Re-pin: appends at the END of the list.
+    fireEvent.click(document.querySelector('[data-pin="theme.color"]') as HTMLElement);
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-topbar-pins]')?.querySelectorAll('[data-theme-switcher]')
+      ).toHaveLength(2);
+    });
+  });
+
+  it('a Global-tab toggle edits the GLOBAL list even when an app-scope override shadows it', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    await flushMicrotasks();
+    // Another window pinned ONLY theme.color at APP scope: the strip (app cascade) shadows.
+    act(() => {
+      conn.emitResourceChange(
+        'app:dev-harness',
+        JSON.stringify({ 'chrome.topbar.pins': JSON.stringify(['theme.color']) })
+      );
+    });
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-topbar-pins]')?.querySelectorAll('[data-theme-switcher]')
+      ).toHaveLength(1);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-pin="theme.density"]')).not.toBeNull();
+    });
+    // The GLOBAL tab reflects the GLOBAL list (the framework default — density still pinned
+    // there), NOT the app-shadowed copy.
+    expect(document.querySelector('[data-pin="theme.density"]')?.getAttribute('aria-pressed')).toBe(
+      'true'
+    );
+    fireEvent.click(document.querySelector('[data-pin="theme.density"]') as HTMLElement);
+    await flushMicrotasks();
+    // Unpinning density on the Global tab left the rest of the GLOBAL list intact: chrome.themes
+    // stays pressed (a corrupting write-back of the app copy would have dropped it) …
+    expect(document.querySelector('[data-pin="chrome.themes"]')?.getAttribute('aria-pressed')).toBe(
+      'true'
+    );
+    // … and the strip still renders the APP-scoped list untouched.
+    expect(
+      document.querySelector('[data-topbar-pins]')?.querySelectorAll('[data-theme-switcher]')
+    ).toHaveLength(1);
+  });
+
+  it('the Settings dialog Themes ACTION row opens the themes dialog', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    await flushMicrotasks();
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+    });
+    fireEvent.click(
+      document.querySelector('[data-settings-dialog] [data-action="chrome.themes"]') as HTMLElement
+    );
+    // The themes dialog opens (displacing settings from the floating slot).
+    await waitFor(() => {
+      expect(screen.getByText('theme.light')).toBeInTheDocument();
+    });
   });
 });
