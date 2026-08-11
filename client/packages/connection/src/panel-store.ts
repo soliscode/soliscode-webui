@@ -28,7 +28,11 @@ export interface SeriesBinding {
   depth: number;
   /** Max rendered points after LTTB downsampling (view config `maxPoints`). */
   maxPoints?: number;
-  /** x is a wire `timestamp` (epoch MICROS) feeding a millis-based time axis: divide by 1000 (#111). */
+  /**
+   * x is a wire `timestamp` (epoch MICROS) feeding a millis-based time axis: divide by 1000
+   * (#111). NOTE for future zoom clipping: a SeriesBuffer x-range (setWindow's `range`) must
+   * then be expressed in CONVERTED (millis) units, never raw row micros.
+   */
   xMicrosToMillis?: boolean;
 }
 

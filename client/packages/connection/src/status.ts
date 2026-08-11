@@ -85,6 +85,13 @@ export interface DecodedColumn {
   type: number;
 }
 
+/**
+ * The wire column-type code for `timestamp` (protocol `ColumnType.TIMESTAMP` — epoch MICROS in
+ * FieldValues). Re-exported here so schema consumers above the connection (e.g. the chart's
+ * time-axis unit resolution, #111) need no protocol dependency.
+ */
+export const TIMESTAMP_COLUMN_TYPE = 6;
+
 /** Source health for a subscription's table. */
 export interface SubStatus {
   state: 'live' | 'stale' | 'error';

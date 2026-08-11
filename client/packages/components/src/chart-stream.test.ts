@@ -57,6 +57,25 @@ describe('createSeriesFeeds', () => {
     ]);
   });
 
+  it('converts micros x to millis on the CANDLESTICK (ohlc) binds too (#111) — a mixed-unit zip would NaN', () => {
+    const store = new PanelStore(immediateRaf);
+    const config: ChartViewConfig = {
+      chartType: 'candlestick',
+      series: [{ id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'cl' } }],
+      xAxis: { column: 'ts', type: 'time', microsToMillis: true },
+      historyDepth: 100,
+    };
+    const [feed] = createSeriesFeeds(store, config);
+    store.applyDelta(
+      delta({
+        upserts: [row(0, 'a', { ts: 3_000_000, o: 1, h: 4, l: 0.5, cl: 3 })],
+        totalRows: 1,
+      })
+    );
+    // All four buffers share the CONVERTED x, so the zip stays aligned: [x, open, close, low, high].
+    expect(feed?.renderData()).toEqual([[3_000, 1, 3, 0.5, 4]]);
+  });
+
   it('converts micros x to millis when the axis is flagged (#111) — static path', () => {
     const store = new PanelStore(immediateRaf);
     const config: ChartViewConfig = {

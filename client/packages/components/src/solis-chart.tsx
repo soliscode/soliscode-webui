@@ -64,7 +64,7 @@ export interface ChartThemeSource {
   onChange(listener: () => void): () => void;
 }
 
-/** The subset of the shell's panel host the chart uses to persist zoom / visible-series view state. */
+/** The subset of the shell's panel host the chart uses to persist zoom / hidden-series view state. */
 export interface ChartPanelHost {
   readonly initialViewState: unknown;
   setViewState(state: unknown): void;
@@ -88,7 +88,9 @@ export interface ChartViewState {
    * `visibleSeries` allowlist hid every series NOT on it, so a list captured against a transient
    * or re-pointed legend (a theme-switch rebuild at mount; a linking resubscribe swapping the
    * key set) permanently bricked the chart — every future series was "not on the list".
-   * Unknown/new series now default VISIBLE.
+   * Unknown/new series now default VISIBLE. Captures intersect the CURRENT series names, so a
+   * hidden series that is temporarily evicted loses its entry on the next capture (it returns
+   * visible) — the accepted trade against a stale entry hiding a returning series forever.
    */
   hiddenSeries?: string[];
 }
@@ -130,7 +132,7 @@ export interface SolisChartProps {
   config: ChartViewConfig;
   /** Token-derived theme + change events; omit to render with ECharts' default theme. */
   theme?: ChartThemeSource;
-  /** Persists zoom / visible-series view state across sessions (the shell's panel host). */
+  /** Persists zoom / hidden-series view state across sessions (the shell's panel host). */
   host?: ChartPanelHost;
   /** Live panel visibility; when hidden the chart pauses painting (keep-alive). Omit to always paint. */
   visibility?: ChartVisibility;
@@ -170,22 +172,37 @@ function readZoom(chart: EChartsType): { start: number; end: number } | undefine
   return { start: dz.start, end: dz.end };
 }
 
+/** The option shape {@link hiddenFromOption} inspects (a getOption() subset; exported for tests). */
+export interface LegendOptionView {
+  legend?: { selected?: Record<string, boolean> }[];
+  series?: { id?: string; name?: string }[];
+}
+
 /**
- * The series names currently toggled OFF, restricted to the legend's CURRENT names (#111 — a
- * stale off-entry for a departed series must not persist forever, and a capture against a
- * transient empty legend must yield nothing, not everything). Undefined when the selection map
- * is unset (nothing ever toggled).
+ * The series names currently toggled OFF, restricted to the CURRENT series names (#111): a stale
+ * off-entry for a departed series must not persist forever. The name source is the SERIES list,
+ * not `legend.data` — the fan-out (`seriesKey`) legend auto-derives its names and ECharts never
+ * writes them back into the option, so `legend.data` is empty exactly where the demo's charts
+ * live (review of !303). Undefined when the selection map is unset (nothing ever toggled) OR
+ * when no series currently exist — a transient legend (mid-repoint, pre-snapshot) can say
+ * nothing about the user's intent, and `undefined` is the callers' "don't overwrite" signal.
  */
-function readHidden(chart: EChartsType): string[] | undefined {
-  const option = chart.getOption() as unknown as {
-    legend?: { selected?: Record<string, boolean> }[];
-  };
+export function hiddenFromOption(option: LegendOptionView): string[] | undefined {
   const selected = option.legend?.[0]?.selected;
   if (selected === undefined) {
     return undefined;
   }
-  const names = new Set(legendNames(chart));
+  const names = new Set(
+    (option.series ?? []).map((s) => s.name ?? s.id ?? '').filter((n) => n !== '')
+  );
+  if (names.size === 0) {
+    return undefined;
+  }
   return Object.keys(selected).filter((name) => selected[name] === false && names.has(name));
+}
+
+function readHidden(chart: EChartsType): string[] | undefined {
+  return hiddenFromOption(chart.getOption() as unknown as LegendOptionView);
 }
 
 /**
@@ -256,7 +273,14 @@ export function SolisChart({
       if (chart === null) {
         return;
       }
-      viewState = { ...viewState, hiddenSeries: readHidden(chart) };
+      // A transient capture (no current series) yields undefined — never overwrite the user's
+      // saved hidden set with it (a save at such an instant is how the old allowlist bricked
+      // charts, #111).
+      const hiddenSeries = readHidden(chart);
+      if (hiddenSeries === undefined) {
+        return;
+      }
+      viewState = { ...viewState, hiddenSeries };
       persist();
     };
 
@@ -398,6 +422,7 @@ export function SolisChart({
     // Theme switch: ECharts themes are init-time, so capture state, dispose, and re-init (charts.md).
     const offTheme = theme?.onChange(() => {
       if (chart !== null) {
+        delete (el as HTMLElement & { __scChart?: EChartsType }).__scChart; // stale after dispose
         const zoom = readZoom(chart);
         const hiddenSeries = readHidden(chart);
         // Only overwrite captured fields when present, so a seeded zoom/selection survives a
