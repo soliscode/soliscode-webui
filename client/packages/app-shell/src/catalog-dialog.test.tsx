@@ -88,6 +88,19 @@ describe('CatalogDialog', () => {
     expect(dataTransfer.effectAllowed).toBe('copy');
   });
 
+  it('does NOT offer drag-out from a floating catalog (masked modal — no reachable drop target)', () => {
+    render(
+      <CatalogDialog
+        panels={PANELS}
+        onOpenPanel={() => undefined}
+        presentation="floating"
+        close={() => undefined}
+      />
+    );
+    const item = screen.getByText('Prices').closest('button') as HTMLElement;
+    expect(item).toHaveAttribute('draggable', 'false');
+  });
+
   it('surfaces a panel description as a hover tooltip', async () => {
     render(
       <CatalogDialog

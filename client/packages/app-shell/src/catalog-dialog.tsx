@@ -3,8 +3,9 @@
  * per metadata panel (plus the framework's synthetic notifications entry), click-to-add into the
  * active group and HTML5 drag-out to a dock position (the drop side lives in the layout host).
  * Presentation-aware: a drawer stays open across adds (arranging several panels is the point);
- * `floating` closes on add. The `data-panel` hook is the e2e + panel-linking contract carried over
- * from the retired sidebar.
+ * `floating` closes on add. Drag-out is a DRAWER affordance only — a floating catalog is a masked
+ * modal above the dock, so there is no reachable drop target and its entries are click-only. The
+ * `data-panel` hook is the e2e + panel-linking contract carried over from the retired sidebar.
  */
 import { Tooltip } from 'antd';
 import type { ReactElement } from 'react';
@@ -30,6 +31,7 @@ export function CatalogDialog({
   presentation,
   close,
 }: CatalogDialogProps): ReactElement {
+  const draggable = presentation !== 'floating';
   return (
     <ul
       className="sc-catalog-dialog"
@@ -43,13 +45,17 @@ export function CatalogDialog({
             type="button"
             className="sc-catalog-item"
             data-panel={panel.id}
-            draggable
-            onDragStart={(e) => {
-              // Drag-out (net-new, ADR-0022 §6): carry the panel id; the dock host's external-drop
-              // wiring opens it at the indicated position. Same-window only by design.
-              e.dataTransfer.setData(CATALOG_DRAG_TYPE, panel.id);
-              e.dataTransfer.effectAllowed = 'copy';
-            }}
+            draggable={draggable}
+            onDragStart={
+              draggable
+                ? (e) => {
+                    // Drag-out (net-new, ADR-0022 §6): carry the panel id; the dock host's
+                    // external-drop wiring opens it at the indicated position. Same-window only.
+                    e.dataTransfer.setData(CATALOG_DRAG_TYPE, panel.id);
+                    e.dataTransfer.effectAllowed = 'copy';
+                  }
+                : undefined
+            }
             onClick={() => {
               onOpenPanel(panel.id);
               if (presentation === 'floating') {
