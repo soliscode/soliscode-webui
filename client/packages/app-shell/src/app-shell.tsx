@@ -516,12 +516,15 @@ const SHELL_STYLE = {
   color: 'var(--sc-color-text)',
 } as const;
 
+// The menu bar (when present) sits left; everything else — the pin strip, Add Panel, Settings —
+// forms ONE contiguous right-justified cluster (#110): marginLeft auto on the first right-cluster
+// child pushes it (and everything after) flush against the right edge.
 const TOPBAR_STYLE = {
   display: 'flex',
   alignItems: 'center',
-  justifyContent: 'space-between',
   gap: '8px',
   borderBottom: '1px solid var(--sc-color-border)',
+  paddingRight: '8px',
 } as const;
 
 const BODY_STYLE = {
@@ -3175,6 +3178,7 @@ function MainShell({
                   invokeAction(action, buildScopeContext({ appId: model.app.id }));
                 }}
               />
+              <div style={{ marginLeft: 'auto' }} />
               <TopbarPins
                 service={settingsService}
                 appId={model.app.id}

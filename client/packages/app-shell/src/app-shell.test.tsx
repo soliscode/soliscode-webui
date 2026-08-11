@@ -459,12 +459,34 @@ describe('AppShell', () => {
     expect(root.getPropertyValue('--sc-row-height')).toBe('28px'); // normal density
   });
 
-  it('renders the color + density switcher in the top bar (built-in themes)', () => {
+  /** Drive an antd Select theme dropdown (#110): open it, click an option in the portalled list. */
+  async function pickThemeOption(axisLabel: string, option: string): Promise<void> {
+    const combo = screen.getByLabelText(axisLabel);
+    // antd Select opens on mousedown; fire it on the labeled element itself (it bubbles to the
+    // selector regardless of which inner node carries the aria-label in this antd version).
+    fireEvent.mouseDown(combo.closest('.ant-select') ?? combo);
+    const item = await waitFor(() => {
+      const el = [...document.querySelectorAll('.ant-select-item-option-content')].find(
+        (o) => o.textContent === option
+      );
+      if (!el) {
+        throw new Error(`option ${option} not rendered`);
+      }
+      return el;
+    });
+    fireEvent.click(item);
+  }
+
+  it('renders the color + density switcher DROPDOWNS in the top bar (built-in themes)', () => {
     const { client } = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={client} />);
-    expect(screen.getByText('light')).toBeInTheDocument(); // built-in color options
-    expect(screen.getByText('dark')).toBeInTheDocument();
-    expect(screen.getByText('compact')).toBeInTheDocument(); // built-in density option
+    // Dropdowns (#110): the closed selects show the ACTIVE value per axis; the option lists
+    // live in the (unopened) popups.
+    expect(screen.getByLabelText('Color theme')).toBeInTheDocument();
+    expect(screen.getByLabelText('Density')).toBeInTheDocument();
+    expect(screen.getByText('light')).toBeInTheDocument(); // active color value visible
+    expect(screen.getByText('normal')).toBeInTheDocument(); // active density value visible
+    expect(screen.queryByText('compact')).toBeNull(); // non-active options only in the popup
   });
 
   const bgBase = (): string =>
@@ -485,7 +507,7 @@ describe('AppShell', () => {
     expect(bgBase()).toBe('#f5f5f5'); // default light after boot
     // The switcher no longer mutates the engine directly (#89) — it writes theme.color and a shell
     // apply-effect applies it. A pick must still repaint :root, proving the single-authority wiring works.
-    fireEvent.click(screen.getByText('dark', { exact: true }));
+    await pickThemeOption('Color theme', 'dark');
     await waitFor(() => {
       expect(bgBase()).toBe('#141414');
     });
@@ -513,7 +535,7 @@ describe('AppShell', () => {
     document.documentElement.removeAttribute('style');
     const first = render(<AppShell model={interpret(METADATA)} connection={client} />);
     await themeReady();
-    fireEvent.click(screen.getByText('dark', { exact: true }));
+    await pickThemeOption('Color theme', 'dark');
     await waitFor(() => {
       expect(bgBase()).toBe('#141414');
     });
@@ -1113,10 +1135,9 @@ describe('AppShell', () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
     await themeReady(); // the switcher is disabled until settings load (#89 race guard)
-    // The Segmented color control renders its options as clickable labels. The audit lands
-    // AFTER the (debounced, ~500 ms) persistence resolves — a rejected save must leave no
-    // "changed" event (ADR-0023 audit-on-success, the dialog-row rule).
-    fireEvent.click(screen.getByText('dark'));
+    // The audit lands AFTER the (debounced, ~500 ms) persistence resolves — a rejected save
+    // must leave no "changed" event (ADR-0023 audit-on-success, the dialog-row rule).
+    await pickThemeOption('Color theme', 'dark');
     await waitFor(
       () => {
         expect(conn.recordedActions).toContainEqual({

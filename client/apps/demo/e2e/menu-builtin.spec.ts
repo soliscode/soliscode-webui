@@ -1,19 +1,21 @@
 import { expect, test } from '@playwright/test';
 
-// Issue #50: a metadata `type: 'builtin'` menu item (action `notifications`) renders in the menu bar and,
-// on click, opens the builtin notification panel — the intended affordance (a notifications entry) vs
-// reaching it only through the view catalog or an overflow toast.
-test('a builtin notifications menu item opens the notification panel', async ({ page }) => {
+import { openPanelByTitle } from './helpers';
+
+// #110: the demo has NO menu bar (its metadata declares no menus — the MenuBar renders nothing),
+// and Notifications is reached through the panel-catalog dialog's synthetic entry instead.
+test('the topbar has no menu; Notifications opens from the panel catalog dialog', async ({
+  page,
+}) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
   await expect(page.locator('.sc-grid').first()).toBeVisible({ timeout: 20_000 });
 
-  const notifications = page.locator('[data-builtin="notifications"]');
-  await expect(notifications).toBeVisible();
-  await expect(notifications).toHaveText('Notifications');
+  // No menu landmark and no topbar Notifications button (the old Market menu is gone).
+  await expect(page.getByRole('navigation', { name: 'Application menu' })).toHaveCount(0);
+  await expect(page.locator('[data-builtin="notifications"]')).toHaveCount(0);
 
-  await notifications.click();
-
-  // The notification panel's chrome (its severity filter) appears — the panel opened.
+  // The catalog dialog lists Notifications; opening it lands the builtin panel in the dock.
+  await openPanelByTitle(page, 'Notifications');
   await expect(page.getByText('All severities')).toBeVisible({ timeout: 10_000 });
 });

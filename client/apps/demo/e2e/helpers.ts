@@ -50,3 +50,17 @@ export async function openPanelByTitle(page: Page, title: string): Promise<void>
 
 // Re-export so specs can keep a single import site if they wish.
 export { expect };
+
+/** Pick an option in a topbar theme dropdown (#110): open the labeled select, click the option. */
+export async function pickTheme(
+  page: Page,
+  axis: 'Color theme' | 'Density',
+  option: string
+): Promise<void> {
+  await page.getByLabel(axis).locator('..').click();
+  await page
+    .locator('.ant-select-dropdown:visible .ant-select-item-option')
+    .filter({ hasText: new RegExp(`^${option}$`) })
+    .first()
+    .click();
+}

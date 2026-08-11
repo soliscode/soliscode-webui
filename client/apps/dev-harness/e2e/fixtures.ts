@@ -115,3 +115,20 @@ export async function openPanels(page: Page, ...panelIds: string[]): Promise<voi
   }
   await closeCatalog(page);
 }
+
+/**
+ * Pick an option in a topbar theme dropdown (#110 — the pinned theme/density controls are antd
+ * Selects): open the labeled select, click the option in its portalled dropdown.
+ */
+export async function pickTheme(
+  page: Page,
+  axis: 'Color theme' | 'Density',
+  option: string
+): Promise<void> {
+  await page.getByLabel(axis).locator('..').click();
+  await page
+    .locator('.ant-select-dropdown:visible .ant-select-item-option')
+    .filter({ hasText: new RegExp(`^${option}$`) })
+    .first()
+    .click();
+}

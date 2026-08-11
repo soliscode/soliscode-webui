@@ -7,7 +7,7 @@
  * reaches the widgets via context (registry registration is module-global; engines are
  * per-window), and the displayed value tracks the ENGINE's active selection.
  */
-import { Segmented } from 'antd';
+import { Select } from 'antd';
 import { createContext, useContext, useEffect, useState, type ReactElement } from 'react';
 import { registerSettingWidget, type SettingWidgetProps } from '@soliscode/settings';
 import type { ThemeEngine } from '@soliscode/theme';
@@ -51,13 +51,17 @@ function ThemeAxisWidget({
   }
   return (
     // data-theme-switcher: the e2e/test hook carried over from the retired hardcoded switcher.
+    // A DROPDOWN (not a Segmented strip, #110): the theme list grows with user themes, and the
+    // closed select keeps the topbar cluster compact.
     <span data-theme-switcher="">
-      <Segmented
+      <Select
         size="small"
         disabled={!host.settingsLoaded}
         aria-label={axis === 'color' ? 'Color theme' : 'Density'}
         value={engine.current()[axis]}
         options={engine.list(axis).map((t) => ({ value: t.id, label: label(t.id) }))}
+        popupMatchSelectWidth={false}
+        style={{ minWidth: axis === 'color' ? 90 : 110 }}
         onChange={(value) => {
           commit(value);
         }}

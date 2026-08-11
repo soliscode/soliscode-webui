@@ -121,4 +121,17 @@ describe('MenuBar', () => {
       expect.objectContaining({ target: { kind: 'openPanel', panel: 'panel.blotter' } })
     );
   });
+
+  it('renders NOTHING when there are no menus and no global actions (#110 — the demo topbar)', () => {
+    const { container } = render(
+      <MenuBar
+        menus={[]}
+        actions={new ActionRegistry()}
+        globalActions={[]}
+        labelStyle="both"
+        invoke={() => undefined}
+      />
+    );
+    expect(container.firstChild).toBeNull();
+  });
 });

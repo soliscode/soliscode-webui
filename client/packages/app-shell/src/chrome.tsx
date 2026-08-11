@@ -73,7 +73,12 @@ export function MenuBar({
   globalActions,
   labelStyle,
   invoke,
-}: MenuBarProps): ReactElement {
+}: MenuBarProps): ReactElement | null {
+  // Nothing to render (an app with no menus and no global actions, e.g. the demo after #110):
+  // omit the nav entirely rather than leaving an empty padded landmark in the topbar.
+  if (menus.length === 0 && globalActions.length === 0) {
+    return null;
+  }
   return (
     <nav className="sc-menubar" aria-label="Application menu" style={MENU_BAR_STYLE}>
       {menus.map((menu) => (
