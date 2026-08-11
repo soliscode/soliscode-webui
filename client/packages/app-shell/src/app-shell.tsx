@@ -787,8 +787,9 @@ function MainShell({
       adoptRepresentRef.current(pending.id, pending.presentation);
     }
   }, [settingsLoaded]);
-  // Dialog-window traffic (dialogs.md §window): any main shell answers liveness pings; only the
-  // LAUNCHER adopts a `represent` handoff (persist the choice, re-open in-page).
+  // Dialog-window traffic (dialogs.md §window): any main shell answers liveness pings; a
+  // `represent` handoff is broadcast — EVERY receiver persists the choice (idempotent), and
+  // windows tracking the popup re-open in-page.
   useEffect(() => {
     return connection.onWindowMessage((_fromWindowId, payload) => {
       const msg = parseDialogWindowPayload(payload);

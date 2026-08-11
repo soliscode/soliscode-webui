@@ -9,8 +9,8 @@
  * observes the authenticated → expired/unauthenticated transition) and when the last non-dialog
  * window is gone (a liveness ping goes unanswered — dialog windows survive their opener, so
  * presence is probed, not assumed). The header's present-as switcher hands the dialog back
- * in-page: it broadcasts `represent` (the launcher persists the choice and re-opens locally)
- * and closes this window.
+ * in-page: it broadcasts `represent` (every main shell persists the choice; windows tracking
+ * this popup re-open locally) and closes this window.
  */
 import { ConfigProvider, Typography } from 'antd';
 import {
