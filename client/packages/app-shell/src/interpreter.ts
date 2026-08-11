@@ -478,7 +478,7 @@ const DIALOG_SETTING_PREFIX = 'dialog.';
 
 // ── Dialog framework (ADR-0022) ────────────────────────────────────────────────────────────────
 /** Dialog presentations in CANONICAL order — default resolution + fallbacks walk this order. */
-const DIALOG_PRESENTATIONS = ['floating', 'drawer-right', 'drawer-left', 'window'] as const;
+export const DIALOG_PRESENTATIONS = ['floating', 'drawer-right', 'drawer-left', 'window'] as const;
 export type DialogPresentation = (typeof DIALOG_PRESENTATIONS)[number];
 /**
  * The framework-fixed dialog table: id → presentation ceiling + framework default. MUST stay in step
@@ -499,12 +499,14 @@ export const KNOWN_DIALOGS: Record<
 };
 /**
  * Host-gating (ADR-0022 §Delivery): a presentation joins the emitted enums only once its host
- * exists. The DialogHost (slice 2) hosts floating + both drawers; `window` joins in slice 4.
+ * exists. All four are hosted from slice 4 (the DialogHost's in-page surfaces + the detached
+ * window boot mode); the gate stays as the mechanism for any future presentation.
  */
 const HOSTED_PRESENTATIONS: readonly DialogPresentation[] = [
   'floating',
   'drawer-right',
   'drawer-left',
+  'window',
 ];
 // Dialogs whose HOST exists (slice 2: themes + settings; the catalog dialog lands in slice 3).
 // An unhosted dialog's declaration still emits (persists + cascades) but stays hidden in the
@@ -531,13 +533,16 @@ function dialogPresentationSettings(root: Json): SettingDeclaration[] {
     const narrowed = arr(declared['presentations'])
       .map((p) => str(p))
       .filter((p): p is DialogPresentation => (known.ceiling as readonly string[]).includes(p));
-    const allowedFull = narrowed.length > 0 ? narrowed : [...known.ceiling];
+    // A narrowing must keep ≥1 non-window entry (doc 07 — the popup-block fallback needs an
+    // in-page presentation to land on). A server-rejected window-only narrowing that reaches a
+    // tolerant client is treated as INVALID and ignored: fall back to the ceiling (corpus-pinned).
+    const narrowedValid = narrowed.length > 0 && narrowed.some((p) => p !== 'window');
+    const allowedFull = narrowedValid ? narrowed : [...known.ceiling];
     const hosted = DIALOG_PRESENTATIONS.filter(
       (p) => allowedFull.includes(p) && HOSTED_PRESENTATIONS.includes(p)
     );
-    // Host-gating can never empty the set: `floating` is always hosted, and validation guarantees
-    // at least one non-window entry; the degrade-to-floating arm remains for the client-tolerated
-    // window-only narrowing of a server-rejected document (corpus-pinned).
+    // Host-gating can never empty the set (`floating` is always hosted); the degrade arm is
+    // defensive only.
     const allowed = hosted.length > 0 ? hosted : (['floating'] as DialogPresentation[]);
     const metaDefault = str(declared['default']);
     const dflt = allowed.includes(metaDefault as DialogPresentation)

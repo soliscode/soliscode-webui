@@ -1,8 +1,11 @@
 /**
  * Dialog framework host (ADR-0022; dialogs.md): one mechanism for the framework's dialogs —
  * presentation resolution through the settings cascade, the "present as" switcher, and
- * state-preserving re-presentation. Slice 2 hosts `floating` (AntD Modal) and the two drawers
- * (AntD Drawer, full height, non-modal working surfaces); `window` lands in slice 4.
+ * state-preserving re-presentation. Hosts `floating` (AntD Modal), the two drawers (AntD Drawer,
+ * full height, non-modal working surfaces), and — through the shell-supplied {@link
+ * DialogWindowOpener} seam — the detached `window` presentation (a dialog-only boot mode; the
+ * host renders NO in-page surface for it, it drives the opener and falls back in-page when the
+ * popup is blocked).
  *
  * Content stays presentation-agnostic and mounts lazily on open. The body renders through a
  * PERSISTENT portal target that is physically appended into whichever surface is active, so
@@ -25,6 +28,7 @@ import { createPortal } from 'react-dom';
 import { resolveIcon } from '@soliscode/components';
 import type { SettingsAccessor } from '@soliscode/settings';
 
+import { windowFallback } from './dialog-window.js';
 import { KNOWN_DIALOGS, type DialogPresentation } from './interpreter.js';
 
 interface DialogContentHost {
@@ -38,6 +42,17 @@ export interface DialogService {
   open(id: string): void;
   close(id: string): void;
   isOpen(id: string): boolean;
+}
+
+/**
+ * The shell's detached-window wiring (dialogs.md §window): `open` targets the stable window name
+ * (creating or reusing/raising the one detached instance) and reports a popup block; `close`
+ * closes the detached instance if this window launched it. The host stays window.open-free so
+ * it unit-tests without a real popup.
+ */
+export interface DialogWindowOpener {
+  open(id: string): 'opened' | 'blocked';
+  close(id: string): void;
 }
 
 const DialogServiceContext = createContext<DialogService | null>(null);
@@ -64,6 +79,10 @@ export interface DialogHostProps {
   content: Record<string, (host: DialogContentHost) => ReactNode>;
   /** Audit hook for a present-as switch (the shell maps it to ACTION_LOG). */
   onPresentAs?: (id: string, presentation: DialogPresentation) => void;
+  /** The shell's detached-window wiring; without it `window` degrades to the in-page fallback. */
+  windowOpener?: DialogWindowOpener;
+  /** Popup-block surface (dialogs.md): the shell raises a client notification. */
+  onWindowBlocked?: (id: string, fallback: DialogPresentation) => void;
   /**
    * Receives the service on mount — for handlers defined in the component that RENDERS the host
    * (which cannot useDialogService on itself); descendants use the hook.
@@ -86,9 +105,13 @@ const SWITCHER_LABELS: Record<DialogPresentation, string> = {
   window: 'Detached window',
 };
 
-/** The surface "slot" a presentation occupies: one floating at a time; one drawer per side. */
-function slotOf(presentation: DialogPresentation): string {
-  return presentation;
+/**
+ * The surface "slot" a presentation occupies: one floating at a time; one drawer per side.
+ * Detached windows are separate OS windows — no in-page surface contention — so each dialog id
+ * gets its own slot and window-presented dialogs never displace anything.
+ */
+function slotOf(presentation: DialogPresentation, id: string): string {
+  return presentation === 'window' ? `window:${id}` : presentation;
 }
 
 export function DialogHost({
@@ -96,6 +119,8 @@ export function DialogHost({
   presentationOptions,
   content,
   onPresentAs,
+  windowOpener,
+  onWindowBlocked,
   serviceRef,
   children,
 }: DialogHostProps): ReactElement {
@@ -108,10 +133,15 @@ export function DialogHost({
   const openersRef = useRef(new Map<string, HTMLElement | null>());
   // A change of a dialog's presentation setting must re-render the host (it reads imperatively via
   // presentationOf, so it subscribes to every known dialog's setting; StrictMode-safe cleanup).
+  // The watch also owns the EXTERNAL-write window path — see driveExternalWindowRef below.
   const [, bump] = useState(0);
+  // The latest external-write handler behind a ref: the watch subscription is keyed on the
+  // accessor alone and must not re-subscribe as openIds/overrides churn.
+  const driveExternalWindowRef = useRef<(id: string) => void>(() => undefined);
   useEffect(() => {
     const offs = Object.keys(KNOWN_DIALOGS).map((id) =>
       accessor.watch(`${id}.presentation`, () => {
+        driveExternalWindowRef.current(id);
         bump((n) => n + 1);
       })
     );
@@ -122,8 +152,16 @@ export function DialogHost({
     };
   }, [accessor]);
 
+  // Popup-block fallback (dialogs.md): a blocked `window` open presents in-page TRANSIENTLY —
+  // the user's stored choice is untouched (the block is environmental, not a preference), so the
+  // next open tries the window again. Cleared on close and on an explicit present-as switch.
+  const [blockedOverrides, setBlockedOverrides] = useState<Record<string, DialogPresentation>>({});
   const presentationOf = useCallback(
     (id: string): DialogPresentation => {
+      const override = blockedOverrides[id];
+      if (override !== undefined) {
+        return override;
+      }
       const declared = presentationOptions[id];
       const options = declared?.options ?? ['floating'];
       const chosen = accessor.get<DialogPresentation | undefined>(`${id}.presentation`);
@@ -135,7 +173,7 @@ export function DialogHost({
       const dflt = declared?.default;
       return dflt !== undefined && options.includes(dflt) ? dflt : (options[0] ?? 'floating');
     },
-    [accessor, presentationOptions]
+    [accessor, presentationOptions, blockedOverrides]
   );
 
   // Focus restore happens POST-COMMIT: a synchronous opener.focus() while the Modal is still
@@ -150,14 +188,62 @@ export function DialogHost({
     el?.focus();
   }, [openIds]);
 
-  const closeInternal = useCallback((id: string, restoreFocus: boolean) => {
-    setOpenIds((current) => current.filter((other) => other !== id));
-    const opener = openersRef.current.get(id);
-    openersRef.current.delete(id);
-    if (restoreFocus && opener) {
-      pendingRestoreRef.current = opener;
+  // An EXTERNAL presentation write (a Settings row, another window's settings sync) can flip an
+  // OPEN dialog to `window` without passing through open()/the switcher — without this, the
+  // render filter would silently hide the dialog and no detached window would ever exist. Any
+  // external write first clears a stale popup-block override (the fallback must not shadow the
+  // new choice); a write RESOLVING to `window` for an open dialog drives the opener: a LOCAL
+  // settings click still carries the user's gesture (the optimistic write fires watches
+  // synchronously inside the click), while a cross-window sync arrives gestureless and takes
+  // the ordinary popup-block fallback + toast.
+  const driveExternalWindow = (id: string): void => {
+    setBlockedOverrides((current) => {
+      if (!(id in current)) {
+        return current;
+      }
+      return Object.fromEntries(Object.entries(current).filter(([key]) => key !== id));
+    });
+    if (!openIds.includes(id)) {
+      return;
     }
-  }, []);
+    const declared = presentationOptions[id];
+    const options = declared?.options ?? ['floating'];
+    const chosen = accessor.get<DialogPresentation | undefined>(`${id}.presentation`);
+    if (chosen !== 'window' || !options.includes('window')) {
+      return;
+    }
+    const result = windowOpener?.open(id) ?? 'blocked';
+    if (result === 'blocked') {
+      const fallback = windowFallback(options);
+      setBlockedOverrides((current) => ({ ...current, [id]: fallback }));
+      onWindowBlocked?.(id, fallback);
+    }
+  };
+  // Ref write happens post-commit (not during render — react-compiler rule); a synchronous watch
+  // fired from a settings click therefore runs the handler from the LAST commit, whose captured
+  // openIds are exactly the ids open at event time.
+  useEffect(() => {
+    driveExternalWindowRef.current = driveExternalWindow;
+  });
+
+  const closeInternal = useCallback(
+    (id: string, restoreFocus: boolean) => {
+      setOpenIds((current) => current.filter((other) => other !== id));
+      setBlockedOverrides((current) => {
+        if (!(id in current)) {
+          return current;
+        }
+        return Object.fromEntries(Object.entries(current).filter(([key]) => key !== id));
+      });
+      windowOpener?.close(id); // no-op unless this window launched a detached instance
+      const opener = openersRef.current.get(id);
+      openersRef.current.delete(id);
+      if (restoreFocus && opener) {
+        pendingRestoreRef.current = opener;
+      }
+    },
+    [windowOpener]
+  );
 
   const service = useMemo<DialogService>(
     () => ({
@@ -180,15 +266,31 @@ export function DialogHost({
             document.activeElement instanceof HTMLElement ? document.activeElement : null
           );
         }
+        // The `window` presentation drives the opener HERE, synchronously — open() runs inside
+        // the user's gesture (dialogs.md §window), and a window.open deferred to an effect is
+        // popup-blocked by the browser. Every open() re-drives it: named-target reuse makes the
+        // repeat call the focus path. A block presents in-page TRANSIENTLY (the stored choice is
+        // untouched — the block is environmental) under the canonical-order fallback.
+        let effective = presentationOf(id);
+        if (effective === 'window') {
+          const result = windowOpener?.open(id) ?? 'blocked';
+          if (result === 'blocked') {
+            const options = presentationOptions[id]?.options ?? ['floating'];
+            const fallback = windowFallback(options);
+            setBlockedOverrides((current) => ({ ...current, [id]: fallback }));
+            onWindowBlocked?.(id, fallback);
+            effective = fallback;
+          }
+        }
         // Slot exclusivity (dialogs.md): one floating at a time, one drawer per side — opening
         // into an occupied slot closes the incumbent; opposite-side drawers coexist. open() on an
         // ALREADY-OPEN id REACTIVATES it — reordered to most-recent so it wins its slot — which
         // also heals an externally-displaced id (a settings-surface presentation write can hide a
         // dialog behind the render filter; without reactivation, open() would silently no-op on
         // its stale entry and the dialog could not be revived until the winner closed).
-        const slot = slotOf(presentationOf(id));
+        const slot = slotOf(effective, id);
         const incumbents = openIds.filter(
-          (other) => other !== id && slotOf(presentationOf(other)) === slot
+          (other) => other !== id && slotOf(presentationOf(other), other) === slot
         );
         for (const other of incumbents) {
           openersRef.current.delete(other); // displacement is not a user close: no focus restore
@@ -206,7 +308,15 @@ export function DialogHost({
         return openIds.includes(id);
       },
     }),
-    [content, openIds, presentationOf, closeInternal]
+    [
+      content,
+      openIds,
+      presentationOf,
+      closeInternal,
+      windowOpener,
+      presentationOptions,
+      onWindowBlocked,
+    ]
   );
 
   useEffect(() => {
@@ -228,7 +338,7 @@ export function DialogHost({
   // immediately, and its stale openIds entry reconciles on the next open/close of that id.
   const bySlot = new Map<string, string>();
   for (const id of openIds) {
-    bySlot.set(slotOf(presentationOf(id)), id);
+    bySlot.set(slotOf(presentationOf(id), id), id);
   }
   const keptIds = new Set(bySlot.values());
   const visible = openIds.filter((id) => keptIds.has(id));
@@ -236,41 +346,69 @@ export function DialogHost({
   return (
     <DialogServiceContext.Provider value={service}>
       {children}
-      {visible.map((id) => (
-        <DialogSurface
-          key={id}
-          id={id}
-          presentation={presentationOf(id)}
-          options={presentationOptions[id]?.options ?? ['floating']}
-          focusNonce={focusNonces[id] ?? 0}
-          content={content[id]}
-          settings={accessor}
-          onClose={() => {
-            service.close(id);
-          }}
-          onPresentAs={(next) => {
-            // Displace the incumbent of the TARGET slot (never the dialog being re-presented) and
-            // move the switched dialog to the most-recent position — computed here in the event
-            // handler, not an effect (keyed reconciliation keeps the surface/hostEl state across
-            // the reorder). Displacement is not a user close: openers are dropped, no focus steal.
-            const incumbents = openIds.filter(
-              (other) => other !== id && slotOf(presentationOf(other)) === slotOf(next)
-            );
-            for (const other of incumbents) {
-              openersRef.current.delete(other);
-            }
-            void accessor.set(`${id}.presentation`, next, 'app');
-            setOpenIds((current) => [
-              ...current.filter((other) => other !== id && !incumbents.includes(other)),
-              id,
-            ]);
-            // The nonce bump re-anchors focus in the re-presented surface (the old surface's
-            // switcher button is about to unmount).
-            setFocusNonces((n) => ({ ...n, [id]: (n[id] ?? 0) + 1 }));
-            onPresentAs?.(id, next);
-          }}
-        />
-      ))}
+      {visible.map((id) =>
+        // A window-presented dialog has NO in-page surface: its content lives in the detached
+        // window's own root, and open()/the switcher already drove the opener synchronously.
+        presentationOf(id) === 'window' ? null : (
+          <DialogSurface
+            key={id}
+            id={id}
+            presentation={presentationOf(id)}
+            options={presentationOptions[id]?.options ?? ['floating']}
+            focusNonce={focusNonces[id] ?? 0}
+            content={content[id]}
+            settings={accessor}
+            onClose={() => {
+              service.close(id);
+            }}
+            onPresentAs={(next) => {
+              // Switching TO the window presentation drives the opener in THIS event handler (the
+              // user's gesture — an effect-deferred window.open is popup-blocked). The choice is
+              // persisted either way; a block presents the canonical fallback transiently.
+              let windowBlocked = false;
+              if (next === 'window') {
+                const result = windowOpener?.open(id) ?? 'blocked';
+                if (result === 'blocked') {
+                  windowBlocked = true;
+                  const options = presentationOptions[id]?.options ?? ['floating'];
+                  const fallback = windowFallback(options);
+                  setBlockedOverrides((current) => ({ ...current, [id]: fallback }));
+                  onWindowBlocked?.(id, fallback);
+                }
+              }
+              // Displace the incumbent of the TARGET slot (never the dialog being re-presented) and
+              // move the switched dialog to the most-recent position — computed here in the event
+              // handler, not an effect (keyed reconciliation keeps the surface/hostEl state across
+              // the reorder). Displacement is not a user close: openers are dropped, no focus steal.
+              const incumbents = openIds.filter(
+                (other) => other !== id && slotOf(presentationOf(other), other) === slotOf(next, id)
+              );
+              for (const other of incumbents) {
+                openersRef.current.delete(other);
+              }
+              if (!windowBlocked) {
+                // An explicit in-page choice — or a SUCCESSFUL window retry (the user allowed
+                // popups) — supersedes any lingering popup-block fallback.
+                setBlockedOverrides((current) => {
+                  if (!(id in current)) {
+                    return current;
+                  }
+                  return Object.fromEntries(Object.entries(current).filter(([key]) => key !== id));
+                });
+              }
+              void accessor.set(`${id}.presentation`, next, 'app');
+              setOpenIds((current) => [
+                ...current.filter((other) => other !== id && !incumbents.includes(other)),
+                id,
+              ]);
+              // The nonce bump re-anchors focus in the re-presented surface (the old surface's
+              // switcher button is about to unmount).
+              setFocusNonces((n) => ({ ...n, [id]: (n[id] ?? 0) + 1 }));
+              onPresentAs?.(id, next);
+            }}
+          />
+        )
+      )}
     </DialogServiceContext.Provider>
   );
 }
@@ -346,7 +484,18 @@ function DialogSurface({
 
   const title = KNOWN_DIALOGS[id]?.title ?? id;
   const header = (
-    <span className="sc-dialog-header" style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+    // The floating Modal's close X is absolutely positioned over the title row's right edge —
+    // pad the header clear of it so the switcher's last icon (grown to four with `window`)
+    // stays clickable. Drawers put their close affordance on the left; no clearance needed.
+    <span
+      className="sc-dialog-header"
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        gap: 8,
+        paddingRight: presentation === 'floating' ? 32 : 0,
+      }}
+    >
       <span style={{ flex: 1 }}>{title}</span>
       {options.length > 1 && (
         <span className="sc-dialog-present-as">

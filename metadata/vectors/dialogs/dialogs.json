@@ -1,5 +1,5 @@
 {
-  "description": "ADR-0022 dialog-block cross-language contract (#108). The server validates the optional `dialogs` block against the framework-fixed KNOWN_DIALOGS table (MetadataValidator.KNOWN_DIALOGS ↔ interpreter.ts KNOWN_DIALOGS — the two MUST NOT drift); the client asserts the emitted `dialog.<id>.presentation` declarations (effective allowed set ∩ HOSTED presentations, resolved default). NOTE: client `values` reflect HOST-GATING — the DialogHost (slice 2) hosts floating + both drawers; the `window` arms widen when slice 4 lands.",
+  "description": "ADR-0022 dialog-block cross-language contract (#108). The server validates the optional `dialogs` block against the framework-fixed KNOWN_DIALOGS table (MetadataValidator.KNOWN_DIALOGS ↔ interpreter.ts KNOWN_DIALOGS — the two MUST NOT drift); the client asserts the emitted `dialog.<id>.presentation` declarations (effective allowed set ∩ HOSTED presentations, resolved default). All four presentations are hosted from slice 4, so `window` appears wherever a ceiling allows it (settings/themes; never the catalog).",
   "cases": [
     {
       "name": "no dialogs block: every known dialog emits its declaration with framework defaults (host-gated)",
@@ -22,12 +22,12 @@
           },
           {
             "id": "dialog.sc-settings.presentation",
-            "values": ["floating", "drawer-right", "drawer-left"],
+            "values": ["floating", "drawer-right", "drawer-left", "window"],
             "default": "floating"
           },
           {
             "id": "dialog.sc-themes.presentation",
-            "values": ["floating", "drawer-right", "drawer-left"],
+            "values": ["floating", "drawer-right", "drawer-left", "window"],
             "default": "floating"
           }
         ]
@@ -118,7 +118,7 @@
       }
     },
     {
-      "name": "window-only narrowing: rejected (needs at least one non-window entry)",
+      "name": "window-only narrowing: rejected (needs at least one non-window entry); client ignores the invalid narrowing (ceiling applies)",
       "metadata": {
         "metadataVersion": "1.1",
         "app": {
@@ -139,7 +139,7 @@
         "declarations": [
           {
             "id": "dialog.sc-settings.presentation",
-            "values": ["floating"],
+            "values": ["floating", "drawer-right", "drawer-left", "window"],
             "default": "floating"
           }
         ]
@@ -196,7 +196,7 @@
         "declarations": [
           {
             "id": "dialog.sc-themes.presentation",
-            "values": ["floating", "drawer-right", "drawer-left"],
+            "values": ["floating", "drawer-right", "drawer-left", "window"],
             "default": "floating"
           }
         ]
@@ -270,14 +270,14 @@
         "declarations": [
           {
             "id": "dialog.sc-settings.presentation",
-            "values": ["floating", "drawer-right", "drawer-left"],
+            "values": ["floating", "drawer-right", "drawer-left", "window"],
             "default": "floating"
           }
         ]
       }
     },
     {
-      "name": "default without presentations: validated against the ceiling; unhosted default resolves to floating client-side",
+      "name": "default without presentations: validated against the ceiling; hosted from slice 4, so the window default is honored client-side",
       "metadata": {
         "metadataVersion": "1.1",
         "app": {
@@ -297,8 +297,8 @@
         "declarations": [
           {
             "id": "dialog.sc-settings.presentation",
-            "values": ["floating", "drawer-right", "drawer-left"],
-            "default": "floating"
+            "values": ["floating", "drawer-right", "drawer-left", "window"],
+            "default": "window"
           }
         ]
       }
@@ -323,7 +323,7 @@
         "declarations": [
           {
             "id": "dialog.sc-settings.presentation",
-            "values": ["floating", "drawer-right", "drawer-left"],
+            "values": ["floating", "drawer-right", "drawer-left", "window"],
             "default": "floating"
           }
         ]

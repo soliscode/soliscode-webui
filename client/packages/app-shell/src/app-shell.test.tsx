@@ -1412,3 +1412,313 @@ describe('AppShell — cross-window drag source (#102/#104)', () => {
     }
   });
 });
+
+describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
+  const SCOPE = 'dev-harness:default';
+
+  beforeEach(() => {
+    localStorage.clear();
+    location.hash = '';
+  });
+
+  it('#swpDialog boots the dialog-only root: content + switcher, NO shell chrome', async () => {
+    location.hash = '#swpDialog=dialog.sc-settings';
+    try {
+      const conn = makeConnection();
+      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      const root = document.querySelector('[data-dialog-window="dialog.sc-settings"]');
+      expect(root).not.toBeNull();
+      // The settings content renders full-page…
+      await waitFor(() => {
+        expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+      });
+      // …and none of the main shell exists: no menubar, no topbar, no dock, no workspace load.
+      expect(screen.queryByRole('navigation', { name: 'Application menu' })).toBeNull();
+      expect(document.querySelector('.sc-app-shell')).toBeNull();
+      // The switcher marks `window` active and offers the in-page presentations.
+      expect(
+        document.querySelector('[data-present-as="window"]')?.getAttribute('aria-pressed')
+      ).toBe('true');
+      expect(document.querySelector('[data-present-as="drawer-right"]')).not.toBeNull();
+    } finally {
+      location.hash = '';
+    }
+  });
+
+  it('the detached switcher hands back in-page: broadcasts represent and closes itself', async () => {
+    location.hash = '#swpDialog=dialog.sc-settings';
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+    try {
+      const conn = makeConnection();
+      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      await waitFor(() => {
+        expect(document.querySelector('[data-present-as="drawer-right"]')).not.toBeNull();
+      });
+      fireEvent.click(document.querySelector('[data-present-as="drawer-right"]') as Element);
+      const broadcasts = (conn.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls;
+      expect(broadcasts).toContainEqual([
+        {
+          swpDialog: 'represent',
+          scope: SCOPE,
+          id: 'dialog.sc-settings',
+          presentation: 'drawer-right',
+        },
+      ]);
+      expect(closeSpy).toHaveBeenCalled();
+    } finally {
+      closeSpy.mockRestore();
+      location.hash = '';
+    }
+  });
+
+  it('a main shell answers dialog liveness pings with a pong', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    await flushMicrotasks();
+    conn.emitWindowMessage('w-dialog', { swpDialog: 'ping', scope: SCOPE, id: 'dialog.sc-themes' });
+    const broadcasts = (conn.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls;
+    expect(broadcasts).toContainEqual([{ swpDialog: 'pong', scope: SCOPE }]);
+  });
+
+  it('switching an open dialog to `window` opens the named detached window; represent re-opens in-page', async () => {
+    const fakeWin = {
+      location: { href: 'about:blank' },
+      focus: vi.fn(),
+      close: vi.fn(),
+      closed: false,
+    };
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(fakeWin as unknown as Window);
+    try {
+      const conn = makeConnection();
+      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      // Open Settings (floating default), then switch it to the window presentation.
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      await waitFor(() => {
+        expect(document.querySelector('[data-present-as="window"]')).not.toBeNull();
+      });
+      fireEvent.click(document.querySelector('[data-present-as="window"]') as Element);
+      await waitFor(() => {
+        expect(openSpy).toHaveBeenCalledWith('', `sc-dialog-dialog.sc-settings:${SCOPE}`);
+      });
+      // The named window was fresh (about:blank): navigated to the #swpDialog boot URL.
+      expect(fakeWin.location.href).toContain('swpDialog=dialog.sc-settings');
+      expect(fakeWin.focus).toHaveBeenCalled();
+      // No in-page surface remains for the window-presented dialog.
+      await waitFor(() => {
+        expect(document.querySelector('[data-settings-dialog]')).toBeNull();
+      });
+
+      // The detached window's switcher chooses drawer-right: the launcher adopts it in-page.
+      conn.emitWindowMessage('w-dialog', {
+        swpDialog: 'represent',
+        scope: SCOPE,
+        id: 'dialog.sc-settings',
+        presentation: 'drawer-right',
+      });
+      await waitFor(() => {
+        expect(document.querySelector('.ant-drawer-right')).not.toBeNull();
+      });
+      expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('changing the presentation ROW inside the detached window closes it (no duplicate copies)', async () => {
+    location.hash = '#swpDialog=dialog.sc-settings';
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+    try {
+      const conn = makeConnection();
+      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      await waitFor(() => {
+        expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+      });
+      // The dialog's own Settings content lists its presentation declaration as a normal row.
+      // An external write syncing in (identical to the row's own commit, #99) that leaves
+      // `window` must close this detached copy — the launcher re-presents in-page.
+      act(() => {
+        conn.emitResourceChange(
+          'app:dev-harness',
+          JSON.stringify({ 'dialog.sc-settings.presentation': 'drawer-right' })
+        );
+      });
+      await waitFor(() => {
+        expect(closeSpy).toHaveBeenCalled();
+      });
+      // The close rides the FULL represent handoff — the row's own commit is a debounced local
+      // write a bare close would lose, so the launcher must be told to persist + re-present.
+      const broadcasts = (conn.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls;
+      expect(broadcasts).toContainEqual([
+        {
+          swpDialog: 'represent',
+          scope: SCOPE,
+          id: 'dialog.sc-settings',
+          presentation: 'drawer-right',
+        },
+      ]);
+    } finally {
+      closeSpy.mockRestore();
+      location.hash = '';
+    }
+  });
+
+  it('a popup gone because the dialog RE-PRESENTED is not a user close: the poll spares the in-page surface', async () => {
+    const fakeWin = {
+      location: { href: 'about:blank' },
+      focus: vi.fn(),
+      close: vi.fn(),
+      closed: false,
+    };
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(fakeWin as unknown as Window);
+    try {
+      const conn = makeConnection();
+      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      await waitFor(() => {
+        expect(document.querySelector('[data-present-as="window"]')).not.toBeNull();
+      });
+      fireEvent.click(document.querySelector('[data-present-as="window"]') as Element);
+      expect(openSpy).toHaveBeenCalled();
+      // Let the switcher's own app-scope write flush (500 ms debounce) — a pending local write
+      // suppresses external adoption, and in reality the child's flip comes seconds later.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      });
+      // The detached copy's Settings row leaves `window`: the write syncs in, the launcher
+      // re-presents in-page, and the child self-closes its popup.
+      act(() => {
+        conn.emitResourceChange(
+          'app:dev-harness',
+          JSON.stringify({ 'dialog.sc-settings.presentation': 'drawer-right' })
+        );
+      });
+      await waitFor(() => {
+        expect(document.querySelector('.ant-drawer-right')).not.toBeNull();
+      });
+      fakeWin.closed = true;
+      // Let the 1s user-close poll fire (real time) — it must DROP tracking, not close the
+      // re-presented drawer.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+      });
+      expect(document.querySelector('.ant-drawer-right')).not.toBeNull();
+      expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
+  it('the represent handoff is a BROADCAST (no targeted silent-drop mode)', async () => {
+    location.hash = '#swpDialog=dialog.sc-settings';
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+    try {
+      const conn = makeConnection();
+      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      await waitFor(() => {
+        expect(document.querySelector('[data-present-as="drawer-right"]')).not.toBeNull();
+      });
+      // Even with a known-alive launcher (its pong just arrived), the handoff broadcasts —
+      // a targeted send to a window that closed a moment ago would be silently dropped and
+      // the switch lost; every receiver persists idempotently instead.
+      conn.emitWindowMessage('w-A', { swpDialog: 'pong', scope: SCOPE });
+      fireEvent.click(document.querySelector('[data-present-as="drawer-right"]') as Element);
+      expect((conn.client.sendToWindow as ReturnType<typeof vi.fn>).mock.calls).toEqual([]);
+      const broadcasts = (conn.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls;
+      expect(broadcasts).toContainEqual([
+        {
+          swpDialog: 'represent',
+          scope: SCOPE,
+          id: 'dialog.sc-settings',
+          presentation: 'drawer-right',
+        },
+      ]);
+      expect(closeSpy).toHaveBeenCalled();
+    } finally {
+      closeSpy.mockRestore();
+      location.hash = '';
+    }
+  });
+
+  it('a represent arriving BEFORE the settings load settles is queued, not written pre-load', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    // Emit IMMEDIATELY — no microtask flush, so settingsService.load() has not resolved. A
+    // pre-load app-scope write would start from an unseeded scope document (partial-save risk);
+    // the shell must queue the adoption and drain it once loaded.
+    act(() => {
+      conn.emitWindowMessage('w-dialog', {
+        swpDialog: 'represent',
+        scope: SCOPE,
+        id: 'dialog.sc-settings',
+        presentation: 'drawer-left',
+      });
+    });
+    await flushMicrotasks(); // load settles → the queued adoption persists
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => {
+      expect(document.querySelector('.ant-drawer-left [data-settings-dialog]')).not.toBeNull();
+    });
+  });
+
+  it('a represent reaching a NON-tracking shell persists the choice without opening the dialog', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    await flushMicrotasks();
+    // This window never launched/reused the popup; the broadcast fallback still reaches it. It
+    // must persist the choice (the detached window's own write dies with the popup) but NOT
+    // open an in-page copy.
+    act(() => {
+      conn.emitWindowMessage('w-dialog', {
+        swpDialog: 'represent',
+        scope: SCOPE,
+        id: 'dialog.sc-settings',
+        presentation: 'drawer-right',
+      });
+    });
+    await flushMicrotasks();
+    expect(document.querySelector('[data-settings-dialog]')).toBeNull(); // not opened
+    // The persisted choice governs the NEXT open: Settings comes up as a right drawer.
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => {
+      expect(document.querySelector('.ant-drawer-right [data-settings-dialog]')).not.toBeNull();
+    });
+  });
+
+  it('a blocked popup falls back in-page and raises the client toast; the choice is not rewritten', async () => {
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
+    const toasts: ToastView[] = [];
+    const notifier: ToastNotifier = {
+      show: (view) => {
+        toasts.push(view);
+      },
+      showOverflow: () => undefined,
+      dismissOverflow: () => undefined,
+    };
+    try {
+      const conn = makeConnection();
+      render(
+        <AppShell
+          model={interpret(METADATA)}
+          connection={conn.client}
+          notificationBackends={{ notifier, player: { play: () => undefined } }}
+        />
+      );
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      await waitFor(() => {
+        expect(document.querySelector('[data-present-as="window"]')).not.toBeNull();
+      });
+      fireEvent.click(document.querySelector('[data-present-as="window"]') as Element);
+      // Fallback = floating (first non-window in canonical order): the Modal stays up.
+      await waitFor(() => {
+        expect(toasts.some((t) => t.title === 'Pop-up blocked')).toBe(true);
+      });
+      expect(document.querySelector('.ant-modal')).not.toBeNull();
+      expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+      // Two attempts: the switcher drive + the watch echo of its own setting write (both
+      // blocked). The same-key toast coalesces, and the stored choice was never rewritten.
+      expect(openSpy).toHaveBeenCalledTimes(2);
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+});
