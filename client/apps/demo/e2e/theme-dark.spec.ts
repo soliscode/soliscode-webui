@@ -1,6 +1,6 @@
 import { expect, test } from '@playwright/test';
 
-import { openPanelByTitle } from './helpers';
+import { openPanelByTitle, pickTheme } from './helpers';
 
 // Dark-mode theming guard (issue #64). A **differential DOM** check: snapshot every visible surface's
 // computed background in LIGHT mode, switch to the built-in dark theme, then re-read the SAME nodes — a
@@ -96,12 +96,12 @@ test('dark mode applies to every surface — no light islands', async ({ page })
   await openPanelByTitle(page, 'Order Entry');
   await expect(page.locator('.ant-input-number').first()).toBeVisible({ timeout: 20_000 });
 
-  // Snapshot every light-mode surface (chrome menu/catalog, grids, and the order form).
+  // Snapshot every light-mode surface (topbar chrome, grids, and the order form).
   const surfaceCount = await page.evaluate(SNAPSHOT_LIGHT);
   expect(surfaceCount, 'expected to find opaque surfaces to check').toBeGreaterThan(10);
 
   // Switch to the built-in dark theme; wait for the :root repaint.
-  await page.locator('[data-theme-switcher]').getByText('dark', { exact: true }).click();
+  await pickTheme(page, 'Color theme', 'dark');
   await expect
     .poll(() =>
       page.evaluate(() => document.documentElement.style.getPropertyValue('--sc-color-bg-base'))
@@ -109,21 +109,23 @@ test('dark mode applies to every surface — no light islands', async ({ page })
     .toBe('#141414');
 
   // The :root vars switch synchronously, but AntD in the main tree re-themes on the NEXT React render
-  // (shell onChange → setThemeTick → ConfigProvider re-derive). Wait for that to settle — poll a main-tree
-  // AntD control (the switcher's Segmented) until it is dark — else we'd catch a transient light flash.
+  // (shell onChange → setThemeTick → ConfigProvider re-derive). Wait for that to settle — poll a
+  // main-tree AntD control (the pinned theme dropdown, #110) until its TEXT is light-on-dark —
+  // else we'd catch a transient light flash. (The select's background is semi-transparent in both
+  // modes; its text color is the unambiguous flip.)
   await expect
     .poll(() =>
       page.evaluate(() => {
-        const seg = document.querySelector('.ant-segmented');
-        const m = seg ? /rgba?\(([^)]+)\)/.exec(getComputedStyle(seg).backgroundColor) : null;
+        const sel = document.querySelector('[data-theme-switcher] .ant-select');
+        const m = sel ? /rgba?\(([^)]+)\)/.exec(getComputedStyle(sel).color) : null;
         const p = m?.[1]?.split(',').map((s) => Number(s.trim())) ?? [];
-        const r = p[0] ?? 255;
-        const g = p[1] ?? 255;
-        const b = p[2] ?? 255;
+        const r = p[0] ?? 0;
+        const g = p[1] ?? 0;
+        const b = p[2] ?? 0;
         return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255;
       })
     )
-    .toBeLessThan(0.5);
+    .toBeGreaterThan(0.5);
 
   // (1) Differential: the default layout's surfaces (chrome + grids + order form) must all be dark now.
   const islands = await page.evaluate(FIND_ISLANDS_DIFFERENTIAL);
@@ -139,7 +141,12 @@ test('dark mode applies to every surface — no light islands', async ({ page })
   // Open the severity Select so its dropdown — an AntD overlay portalled to document.body — is scanned
   // too; the popup inherits the panel's ConfigProvider, so it must be dark as well.
   await page.locator('.ant-select', { hasText: 'All severities' }).click();
-  await expect(page.locator('.ant-select-dropdown').first()).toBeVisible({ timeout: 5_000 });
+  // Pinned by CONTENT (not :visible/.first()): the theme dropdown's popup container lingers in
+  // the DOM after the pickTheme above (#110), and a closing popup only gains the -hidden class
+  // after its leave animation — matching the severity list's own text is unambiguous.
+  await expect(
+    page.locator('.ant-select-dropdown').filter({ hasText: 'All severities' }).first()
+  ).toBeVisible({ timeout: 5_000 });
   const notifIslands = await page.evaluate(FIND_ISLANDS_DARK_ONLY);
   expect(
     notifIslands,

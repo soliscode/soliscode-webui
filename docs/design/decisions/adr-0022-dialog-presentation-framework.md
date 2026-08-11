@@ -165,7 +165,8 @@ ceilings in §1 are the end state; no slice ever offers a presentation with noth
   degrade gracefully at runtime (dropped items, console error). The in-repo definitions migrate
   in slice 1, which also makes "what does an empty menu bar render" concrete: `menus[]` with
   only prunable items collapses per the existing `MetadataFilter` rules, and a menubar with no
-  menus renders empty — the Add Panel affordance is framework chrome and always present.
+  menus **and no global actions is omitted entirely** (amended by #110 — originally "renders
+  empty"; an empty padded landmark served no one) — the Add Panel affordance is framework chrome and always present.
 - `MetadataFilter.pruneMenus`'s panel-reference pruning becomes dead at 1.1 (no menu item can
   reference a panel); it is retained for stored 1.0 documents and marked for removal when 1.0
   support is dropped (metadata-service.md).

@@ -1,13 +1,14 @@
 /**
- * The theme axis setting widgets (ADR-0023 §5): `theme.color` / `theme.density` render the same
- * engine-driven Segmented in BOTH the Settings dialog row and the topbar pin strip — theme ids
+ * The theme axis setting widgets (ADR-0023 §5, amended by #110): `theme.color` / `theme.density`
+ * render the same engine-driven DROPDOWN in BOTH the Settings dialog row and the topbar pin
+ * strip — theme ids
  * are runtime-dynamic (user themes load async), so the options come from the {@link ThemeEngine},
  * never the declaration. The widget is NOT the applier (#89 unchanged): `commit` reports the
  * user's pick; the shell's apply-effects drive the engine off the persisted setting. The engine
  * reaches the widgets via context (registry registration is module-global; engines are
  * per-window), and the displayed value tracks the ENGINE's active selection.
  */
-import { Segmented } from 'antd';
+import { Select } from 'antd';
 import { createContext, useContext, useEffect, useState, type ReactElement } from 'react';
 import { registerSettingWidget, type SettingWidgetProps } from '@soliscode/settings';
 import type { ThemeEngine } from '@soliscode/theme';
@@ -51,13 +52,17 @@ function ThemeAxisWidget({
   }
   return (
     // data-theme-switcher: the e2e/test hook carried over from the retired hardcoded switcher.
+    // A DROPDOWN (not a Segmented strip, #110): the theme list grows with user themes, and the
+    // closed select keeps the topbar cluster compact.
     <span data-theme-switcher="">
-      <Segmented
+      <Select
         size="small"
         disabled={!host.settingsLoaded}
         aria-label={axis === 'color' ? 'Color theme' : 'Density'}
         value={engine.current()[axis]}
         options={engine.list(axis).map((t) => ({ value: t.id, label: label(t.id) }))}
+        popupMatchSelectWidth={false}
+        style={{ minWidth: axis === 'color' ? 90 : 110 }}
         onChange={(value) => {
           commit(value);
         }}

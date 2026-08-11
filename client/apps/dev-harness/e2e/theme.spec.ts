@@ -1,4 +1,4 @@
-import { expect, test, openPanels } from './fixtures';
+import { expect, openPanels, pickTheme, test } from './fixtures';
 
 // M6.23 acceptance: the runtime theme switcher repaints the ThemeEngine's `:root` variables and the
 // dockview theme class live, with no resubscribe (theme-engine.md §Runtime switching).
@@ -18,8 +18,8 @@ test('color theme switch repaints :root tokens + the dockview theme class', asyn
   await expect.poll(bg).toBe('#f5f5f5');
   await expect(page.locator('.dockview-theme-light')).toHaveCount(1);
 
-  // Switch to the built-in dark theme via the segmented control (a visible label, no portal).
-  await switcher.getByText('dark', { exact: true }).click();
+  // Switch to the built-in dark theme via the pinned theme dropdown (#110).
+  await pickTheme(page, 'Color theme', 'dark');
 
   // :root re-painted to the dark anchor value; dockview switched to the dark class (no resubscribe).
   await expect.poll(bg).toBe('#141414');
@@ -43,12 +43,11 @@ test('density switch resizes grid rows live', async ({ page }) => {
   const normal = await rowH();
   expect(normal).toBeGreaterThan(0);
 
-  const density = page.locator('[data-theme-switcher]');
   // Compact rows are shorter than normal…
-  await density.getByText('compact', { exact: true }).click();
+  await pickTheme(page, 'Density', 'compact');
   await expect.poll(rowH).toBeLessThan(normal);
   // …and spacious rows are taller — proving the grid tracks the density token live (no resubscribe).
-  await density.getByText('spacious', { exact: true }).click();
+  await pickTheme(page, 'Density', 'spacious');
   await expect.poll(rowH).toBeGreaterThan(normal);
 });
 
@@ -67,7 +66,7 @@ test('dark theme restyles the streaming grid surface and the column menu', async
 
   const gridBg = (): Promise<string> => grid.evaluate((el) => getComputedStyle(el).backgroundColor);
   // Switch to dark: the grid surface resolves --sc-grid-bg → --sc-color-bg-surface → #1f1f1f.
-  await page.locator('[data-theme-switcher]').getByText('dark', { exact: true }).click();
+  await pickTheme(page, 'Color theme', 'dark');
   await expect.poll(gridBg).toBe('rgb(31, 31, 31)');
 
   // The column menu (right-click a header cell) is a fixed popup; it must also paint dark
@@ -96,7 +95,7 @@ test('chart re-themes (re-inits) on a theme switch', async ({ page }) => {
   const before = await paints();
 
   // Switch to dark → the wrapper disposes and rebuilds the chart with the dark-derived ECharts theme.
-  await page.locator('[data-theme-switcher]').getByText('dark', { exact: true }).click();
+  await pickTheme(page, 'Color theme', 'dark');
   await expect.poll(paints).toBeGreaterThan(before);
 });
 
@@ -172,7 +171,7 @@ test('the dock chrome has visible, theme-following edges in both modes', async (
   const lightEdge = await second.evaluate((el) => getComputedStyle(el, '::before').backgroundColor);
   expect(lightEdge).not.toBe('rgba(0, 0, 0, 0)');
 
-  await page.getByText('dark', { exact: true }).click();
+  await pickTheme(page, 'Color theme', 'dark');
   await expect(page.locator('.dockview-theme-dark')).toHaveCount(1);
   const darkEdge = await second.evaluate((el) => getComputedStyle(el, '::before').backgroundColor);
   expect(darkEdge).not.toBe('rgba(0, 0, 0, 0)');

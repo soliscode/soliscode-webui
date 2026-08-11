@@ -38,3 +38,17 @@ test('app shell opens the prices table view and live-updates it', async ({ page 
   await closeCatalog(page);
   await expect(page.locator('.sc-grid')).toHaveCount(1);
 });
+
+// Re-homed from the demo's menu-builtin spec (#110 removed the demo's menu): the dev-harness
+// still declares a `type: "builtin"` notifications menu item — #50's acceptance stays covered
+// end to end HERE: the item renders in the menu bar and, on click, opens the builtin panel.
+test('a builtin notifications menu item renders and opens the notification panel', async ({
+  page,
+}) => {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  const notifications = page.locator('[data-builtin="notifications"]');
+  await expect(notifications).toBeVisible();
+  await notifications.click();
+  await expect(page.getByLabel('Severity filter')).toBeVisible({ timeout: 10_000 });
+});

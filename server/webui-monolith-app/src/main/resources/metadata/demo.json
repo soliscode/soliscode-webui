@@ -8,9 +8,6 @@
   "chrome": {
     "topbar": {
       "labelStyle": "icon"
-    },
-    "menubar": {
-      "labelStyle": "text"
     }
   },
   "dataSources": [
@@ -596,18 +593,6 @@
           ]
         }
       }
-    }
-  ],
-  "menus": [
-    {
-      "id": "menu.main",
-      "title": "Market",
-      "items": [
-        {
-          "type": "builtin",
-          "action": "notifications"
-        }
-      ]
     }
   ]
 }

@@ -174,8 +174,9 @@ the independent density map `densityBase ⊕ densityTheme`. Axes never define th
 selection. The color + density *selection* persists as two framework-emitted, **global-scoped** settings
 (`theme.color` / `theme.density`) through the settings framework, following the user across reloads and
 windows. They are **string** settings (theme ids are dynamic — user/app themes load asynchronously — and
-an enum would discard a persisted id absent from its `values` at load) and **hidden** (the header theme
-switcher is their UI, not the settings dialog). The switcher is not an independent applier: it **writes
+an enum would discard a persisted id absent from its `values` at load) and — since ADR-0023 — **visible
+Appearance rows** rendered by engine-driven dropdown widgets, the same control the topbar pin strip
+shows (#109/#110). The switcher is not an independent applier: it **writes
 the setting**, and a shell effect applies the effective value to the engine (`setColorTheme`/`setDensity`)
 — one authority, so a local pick, a cross-window sync, and a boot restore all flow the same way. A
 per-device **localStorage fast-path** applies the last-known selection before the async settings load
