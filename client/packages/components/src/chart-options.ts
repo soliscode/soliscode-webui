@@ -254,9 +254,20 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
   const volume = dynamic ? [] : staticVolumeSeries(config, volumeTint);
   const wantsVolumePane = volumeTemplate(config) !== undefined;
   const series = [...primary, ...volume];
+  // Explicit layout (#112): without a position the legend lands wherever ECharts defaults it,
+  // colliding with the x-axis labels + zoom slider in the bottom strip. Pin it to the TOP; the
+  // grids below reserve clearance for it.
+  // `right` would be silently DISCARDED by ECharts alongside `left` (box layout permits one);
+  // the true right inset rides the padding instead (review of !304, measured on 6.1.0).
   const legend: EChartsOption['legend'] = dynamic
-    ? { type: 'scroll' }
-    : { type: 'scroll', data: series.map((s) => String(s.name ?? s.id)) };
+    ? { type: 'scroll', top: 0, left: 8, padding: [5, 8, 5, 5] }
+    : {
+        type: 'scroll',
+        top: 0,
+        left: 8,
+        padding: [5, 8, 5, 5],
+        data: series.map((s) => String(s.name ?? s.id)),
+      };
 
   if (wantsVolumePane) {
     // Dual grid: candlestick on grid 0 (default axis indices), the volume bars on grid 1. A shared
@@ -267,13 +278,20 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
       tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       grid: [
-        { left: 50, right: 16, top: 30, height: '54%' },
-        { left: 50, right: 16, top: '72%', height: '16%' },
+        // top 34 clears the pinned legend row (#112). Below ~190px total height the two grids
+        // degenerate into overlap (54% + 72% anchors) — accepted; the chart is unreadable there.
+        { left: 50, right: 16, top: 34, height: '54%' },
+        // BOTTOM-anchored (not a % height): the volume pane shrinks on short panels so its
+        // x-axis labels keep a constant clearance above the slider band (measured in the !304
+        // review — a % height overprinted the slider below ~360px). Trade: the pane grows a
+        // little past 16% on tall panels.
+        { left: 50, right: 16, top: '72%', bottom: 52 },
       ],
       dataZoom: [
         { type: 'inside', xAxisIndex: [0, 1] },
-        // Pin the slider to the very bottom so it clears the volume grid (ends ~88%) on short panels.
-        { type: 'slider', xAxisIndex: [0, 1], bottom: 8 },
+        // bottom 8: the slider's drag handles overhang the declared band by ~7px (bottom 6
+        // clipped them by 1px); height 16 keeps the same 24px total band.
+        { type: 'slider', xAxisIndex: [0, 1], bottom: 8, height: 16 },
       ],
       xAxis: [
         { type: xType, gridIndex: 0, axisLabel: { show: false }, axisTick: { show: false } },
@@ -289,10 +307,12 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
 
   return {
     animation: false,
-    grid: { left: 8, right: 8, top: 28, bottom: 28, containLabel: true },
+    // top 34 clears the pinned legend; bottom 30 (labels contained) sits above the explicit
+    // slider band at 8..24, so legend, axis labels, and slider each own their strip (#112).
+    grid: { left: 8, right: 8, top: 34, bottom: 30, containLabel: true },
     legend,
     tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
-    dataZoom: [{ type: 'inside' }, { type: 'slider' }],
+    dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 8, height: 16 }],
     xAxis: { type: xType },
     yAxis: { type: 'value', scale: true },
     series,
