@@ -38,6 +38,7 @@ import {
   DIALOG_PING_INTERVAL_MS,
   DIALOG_PONG_TIMEOUT_MS,
   parseDialogWindowPayload,
+  pickFreshOwner,
 } from './dialog-window.js';
 import {
   DIALOG_PRESENTATIONS,
@@ -215,10 +216,12 @@ export function DialogWindowShell({
 
   // Liveness: ping; any main shell pongs; a drought means the last non-dialog window is gone.
   // Also: honour the focus assist, and self-identify pings are ignored by main shells only —
-  // a fellow dialog window's ping must NOT count as a pong here. A pong whose `owns` lists this
-  // dialog identifies a launcher — the represent handoff targets the most recent one (the boot
-  // focus broadcast fires before this listener exists, so ownership rides the pong).
-  const launcherRef = useRef<string | null>(null);
+  // a fellow dialog window's ping must NOT count as a pong here. OWNERSHIP (who tracks this
+  // dialog → the represent-handoff target) is a freshness map, not a single id: a pong whose
+  // `owns` lists this dialog and a focus assist (a reuse drive from ANY main shell) both stamp
+  // their sender, and represent() targets only a FRESH owner — a stale one likely closed, and
+  // sendToWindow to a dead id is a silent drop that would swallow the handoff.
+  const ownersRef = useRef(new Map<string, number>());
   useEffect(() => {
     let lastPong = Date.now();
     const off = connection.onWindowMessage((fromWindowId, payload) => {
@@ -229,9 +232,10 @@ export function DialogWindowShell({
       if (msg.swpDialog === 'pong') {
         lastPong = Date.now();
         if (msg.owns.includes(dialogId)) {
-          launcherRef.current = fromWindowId;
+          ownersRef.current.set(fromWindowId, Date.now());
         }
       } else if (msg.swpDialog === 'focus' && msg.id === dialogId) {
+        ownersRef.current.set(fromWindowId, Date.now()); // a reuse drive: the sender tracks us
         window.focus();
       }
     });
@@ -279,8 +283,9 @@ export function DialogWindowShell({
       // tracking this dialog.
       void chromeAccessor.set(`${dialogId}.presentation`, next, 'app');
       const payload = { swpDialog: 'represent', scope, id: dialogId, presentation: next };
-      if (launcherRef.current !== null) {
-        connection.sendToWindow(launcherRef.current, payload);
+      const target = pickFreshOwner(ownersRef.current, Date.now());
+      if (target !== null) {
+        connection.sendToWindow(target, payload);
       } else {
         connection.broadcastToWindows(payload);
       }

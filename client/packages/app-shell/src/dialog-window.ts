@@ -100,6 +100,25 @@ export function parseDialogWindowPayload(payload: unknown): DialogWindowPayload 
   return null;
 }
 
+/**
+ * Pick the represent-handoff target: the most recently seen owner still within the liveness
+ * window. A stale entry (its window stopped ponging — likely closed; `sendToWindow` to a dead
+ * id is a SILENT drop) must not swallow the handoff — the caller broadcasts instead.
+ */
+export function pickFreshOwner(owners: ReadonlyMap<string, number>, now: number): string | null {
+  let best: string | null = null;
+  let bestAt = -Infinity;
+  for (const [windowId, seenAt] of owners) {
+    // >= so an equal-timestamp tie goes to the LATER-seen entry (Map iteration is insertion
+    // order, i.e. chronological for distinct windows) — two stamps can share a millisecond.
+    if (now - seenAt <= DIALOG_PONG_TIMEOUT_MS && seenAt >= bestAt) {
+      best = windowId;
+      bestAt = seenAt;
+    }
+  }
+  return best;
+}
+
 /** How often a detached dialog window announces liveness pings. */
 export const DIALOG_PING_INTERVAL_MS = 5_000;
 /** No pong for this long ⇒ the last non-dialog window is gone; the dialog self-closes. */

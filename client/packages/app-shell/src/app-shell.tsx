@@ -775,16 +775,19 @@ function MainShell({
           scope: dialogScope,
           owns: [...dialogWindowsRef.current.keys()],
         });
-      } else if (msg.swpDialog === 'represent' && dialogWindowsRef.current.has(msg.id)) {
+      } else if (msg.swpDialog === 'represent') {
+        // EVERY receiver persists the choice (identical value — idempotent across windows): the
+        // detached window's own write is debounced and dies with the popup, so persistence must
+        // not depend on the handoff finding a live tracker. Only a TRACKER re-opens in-page (the
+        // optimistic write applies synchronously, so open() already resolves the new
+        // presentation); the detached window closes itself after sending.
+        void chromeAccessor.set(`${msg.id}.presentation`, msg.presentation, 'app');
         const entry = dialogWindowsRef.current.get(msg.id);
         if (entry !== undefined) {
           clearInterval(entry.poll);
           dialogWindowsRef.current.delete(msg.id);
+          dialogServiceRef.current?.open(msg.id);
         }
-        // The optimistic write applies synchronously, so the open() below already resolves the
-        // new presentation; the detached window closes itself after broadcasting.
-        void chromeAccessor.set(`${msg.id}.presentation`, msg.presentation, 'app');
-        dialogServiceRef.current?.open(msg.id);
       }
     });
   }, [connection, dialogScope, chromeAccessor]);

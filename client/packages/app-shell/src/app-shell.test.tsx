@@ -1608,6 +1608,64 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     }
   });
 
+  it('the represent handoff targets the FRESHEST owner (a later reuse supersedes the launcher)', async () => {
+    location.hash = '#swpDialog=dialog.sc-settings';
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+    try {
+      const conn = makeConnection();
+      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      await waitFor(() => {
+        expect(document.querySelector('[data-present-as="drawer-right"]')).not.toBeNull();
+      });
+      // w-A launched (pong claims ownership); w-B then reused (its drive broadcasts focus).
+      conn.emitWindowMessage('w-A', {
+        swpDialog: 'pong',
+        scope: SCOPE,
+        owns: ['dialog.sc-settings'],
+      });
+      conn.emitWindowMessage('w-B', { swpDialog: 'focus', scope: SCOPE, id: 'dialog.sc-settings' });
+      fireEvent.click(document.querySelector('[data-present-as="drawer-right"]') as Element);
+      const sends = (conn.client.sendToWindow as ReturnType<typeof vi.fn>).mock.calls;
+      expect(sends).toContainEqual([
+        'w-B',
+        {
+          swpDialog: 'represent',
+          scope: SCOPE,
+          id: 'dialog.sc-settings',
+          presentation: 'drawer-right',
+        },
+      ]);
+      expect(closeSpy).toHaveBeenCalled();
+    } finally {
+      closeSpy.mockRestore();
+      location.hash = '';
+    }
+  });
+
+  it('a represent reaching a NON-tracking shell persists the choice without opening the dialog', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    await flushMicrotasks();
+    // This window never launched/reused the popup; the broadcast fallback still reaches it. It
+    // must persist the choice (the detached window's own write dies with the popup) but NOT
+    // open an in-page copy.
+    act(() => {
+      conn.emitWindowMessage('w-dialog', {
+        swpDialog: 'represent',
+        scope: SCOPE,
+        id: 'dialog.sc-settings',
+        presentation: 'drawer-right',
+      });
+    });
+    await flushMicrotasks();
+    expect(document.querySelector('[data-settings-dialog]')).toBeNull(); // not opened
+    // The persisted choice governs the NEXT open: Settings comes up as a right drawer.
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => {
+      expect(document.querySelector('.ant-drawer-right [data-settings-dialog]')).not.toBeNull();
+    });
+  });
+
   it('a blocked popup falls back in-page and raises the client toast; the choice is not rewritten', async () => {
     const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
     const toasts: ToastView[] = [];
