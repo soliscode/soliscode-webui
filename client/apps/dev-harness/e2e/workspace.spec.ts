@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // M3.13 acceptance: the app shell autosaves the workspace (the open panels + dock layout) and restores
 // it on reload — WS_PUT on layout change → WS_GET + LayoutController.restore on load. The restored
@@ -9,7 +9,7 @@ test('saves the workspace and restores the open view across a reload', async ({ 
 
   // Open the prices view, then wait for the debounced autosave to actually reach the server — the
   // shell publishes the saved revision as a data attribute, a deterministic signal (no fixed sleep).
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
   await expect(page.locator('.sc-app-shell')).toHaveAttribute(
     'data-workspace-saved-revision',

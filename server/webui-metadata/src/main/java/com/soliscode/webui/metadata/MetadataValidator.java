@@ -54,8 +54,8 @@ public final class MetadataValidator {
     // (accepted here, dropped by a Phase-A client); `openPanel`/`builtin` are resolved now.
     private static final Set<String> ACTION_TARGET_KEYS = Set.of("command", "builtin", "openPanel", "intent");
     // The framework builtins an action may target (must match the client shell's dispatch + the
-    // interpreter). `add-panel` (ADR-0022) joins in slice 3 with its dispatch arm — not before.
-    private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings");
+    // interpreter): notifications, settings, and add-panel (the catalog dialog, ADR-0022).
+    private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings", "add-panel");
     // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
     private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1");

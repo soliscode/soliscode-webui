@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // M6.21 editing: a server-authoritative inline cell edit. The dev-harness prices view binds the
 // (stable, key) `symbol` column's edit value to cmd.order's `qty`; an over-limit value is rejected by
@@ -8,7 +8,7 @@ test('edits a cell, submits a command, and shows the server reject', async ({ pa
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
   await expect
     .poll(() => page.locator('.sc-grid-body .sc-row').count(), { timeout: 15_000 })
@@ -31,6 +31,6 @@ test('edits a cell, submits a command, and shows the server reject', async ({ pa
   await expect(symbolCell).toHaveAttribute('title', /position limit/i);
 
   // The reject also lands in the notification panel (never toast-only): open it and find the entry.
-  await page.locator('[data-panel="panel.sc-notifications"]').first().click();
+  await openPanels(page, 'panel.sc-notifications');
   await expect(page.getByText(/Edit rejected/i).first()).toBeVisible({ timeout: 10_000 });
 });

@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // #34 slice 2 (OQ5, the decided default): multi-window workspaces persist and RESTORE. A panel
 // moved to a second window survives closing everything: the reloaded main window offers the
@@ -16,8 +16,7 @@ async function moveLinkedPricesOut(
   page: import('@playwright/test').Page,
   context: import('@playwright/test').BrowserContext
 ): Promise<import('@playwright/test').Page> {
-  await page.locator('[data-panel="panel.prices"]').first().click();
-  await page.locator('[data-panel="panel.watchlist"]').first().click();
+  await openPanels(page, 'panel.prices', 'panel.watchlist');
   await page
     .locator('.sc-panel-tab', { hasText: 'Prices' })
     .locator('.sc-link-select')

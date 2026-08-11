@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // ADR-0019 Phase B (B4a-2): the dev-harness prices view declares a `bulk: "per-row"` command action
 // (`bulk-order` → cmd.order, binding symbol ← row.symbol, qty ← 1). Invoked against a multi-row selection
@@ -9,7 +9,7 @@ test('a per-row bulk command action fans out over the selection and summarizes t
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
   await expect(page.locator('.sc-row[data-key="SIM00000"]')).toHaveCount(1, { timeout: 15_000 });
 
@@ -31,7 +31,7 @@ test('a per-row bulk command action fans out over the selection and summarizes t
 
   // The summary lands in the notification panel (never toast-only): open it and find the entry. Match the
   // shape rather than a fixed count, so the test is robust to how the simulator settles each order.
-  await page.locator('[data-panel="panel.sc-notifications"]').first().click();
+  await openPanels(page, 'panel.sc-notifications');
   await expect(page.getByText(/Order: \d+ of 2 submitted/).first()).toBeVisible({
     timeout: 15_000,
   });

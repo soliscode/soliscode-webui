@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // #43 acceptance (ADR-0016): panels joined to the same link channel follow each other's selection.
 // Selecting a symbol in one prices panel broadcasts an fdc3.instrument context; another prices panel on
@@ -12,8 +12,7 @@ test('linked panels follow selection: select a symbol in one → the other highl
   await expect(page.getByTestId('state')).toHaveText('connected');
 
   // Open both prices panels (Watchlist becomes the active tab; Prices stays mounted behind it).
-  await page.locator('[data-panel="panel.prices"]').first().click();
-  await page.locator('[data-panel="panel.watchlist"]').first().click();
+  await openPanels(page, 'panel.prices', 'panel.watchlist');
 
   // Join BOTH panels to the red channel via each tab's link picker (every tab shows in the bar, even
   // when its content is the inactive tab).
@@ -67,8 +66,8 @@ test('cross-window: join red in two windows, select in one → the other re-poin
   }
 
   // Window 1 hosts the Watchlist (emits); window 2 hosts the Prices panel (consumes → highlight).
-  await win1.locator('[data-panel="panel.watchlist"]').first().click();
-  await win2.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(win1, 'panel.watchlist');
+  await openPanels(win2, 'panel.prices');
 
   // Join both to the red channel (one per window) via their tab link pickers.
   await win1

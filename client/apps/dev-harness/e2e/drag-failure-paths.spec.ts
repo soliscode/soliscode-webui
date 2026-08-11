@@ -1,6 +1,6 @@
 import { type Page } from '@playwright/test';
 
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // #104: the drag layer's FAILURE-path guarantees (layout-manager.md §Cross-window tab DRAG),
 // none of which the happy-path specs assert: crash cleanup, lease expiry, single-consumer
@@ -11,9 +11,7 @@ import { expect, test } from './fixtures';
 async function bootShell(page: Page, panels: string[]): Promise<void> {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  for (const id of panels) {
-    await page.locator(`[data-panel="${id}"]`).first().click();
-  }
+  await openPanels(page, ...panels);
 }
 
 /** Move a panel to a NEW window via its tab picker; resolves to the popup once its dock is live. */
@@ -127,7 +125,7 @@ test('dropping onto a window already hosting the panel coalesces — the target 
     .locator('.sc-panel-tab', { hasText: 'Watchlist' })
     .locator('.sc-link-select')
     .selectOption('blue');
-  await page.locator('[data-panel="panel.watchlist"]').first().click();
+  await openPanels(page, 'panel.watchlist');
   await page
     .locator('.sc-panel-tab', { hasText: 'Watchlist' })
     .locator('.sc-link-select')

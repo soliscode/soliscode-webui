@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // ADR-0019 Phase B (B3): the dev-harness prices view declares two view-scope actions. The view toolbar
 // renders them through LabeledAction above the grid; `prices-detail` gates on `selection.count == 1`, so
@@ -8,7 +8,7 @@ test('view toolbar renders scoped actions with selection-aware enablement', asyn
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
   await expect(page.locator('.sc-row[data-key="SIM00000"]')).toHaveCount(1, { timeout: 15_000 });
 

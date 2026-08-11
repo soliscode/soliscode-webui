@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { closeCatalog, expect, openCatalog, test } from './fixtures';
 
 // M3.13 acceptance: the metadata-driven React app shell renders its chrome from the served
 // Application Definition and opens a table view — a Dockview panel hosting the vanilla SolisGrid wired
@@ -7,11 +7,13 @@ test('app shell opens the prices table view and live-updates it', async ({ page 
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  // The shell renders the catalog/menu from metadata; both reference the prices view by title.
-  const open = page.locator('[data-panel="panel.prices"]').first();
+  // The shell renders the catalog dialog from metadata (ADR-0022): the entry carries the view title.
+  const catalog = await openCatalog(page);
+  const open = catalog.locator('[data-panel="panel.prices"]').first();
   await expect(open).toBeVisible();
   await expect(open).toHaveText('Prices');
   await open.click();
+  await closeCatalog(page);
 
   // Opening the view mounts a Dockview panel hosting the grid, wired to the prices subscription.
   await expect(page.locator('.sc-grid')).toBeVisible();
@@ -30,7 +32,9 @@ test('app shell opens the prices table view and live-updates it', async ({ page 
     .poll(() => page.locator('.sc-grid-body').textContent(), { timeout: 10_000 })
     .not.toBe(before);
 
-  // Re-opening the same view focuses the existing panel rather than adding a second one.
-  await open.click();
+  // Re-opening the same view focuses the existing panel rather than adding a second one. The
+  // catalog closed above (close unmounts its content), so open it again first.
+  await (await openCatalog(page)).locator('[data-panel="panel.prices"]').first().click();
+  await closeCatalog(page);
   await expect(page.locator('.sc-grid')).toHaveCount(1);
 });

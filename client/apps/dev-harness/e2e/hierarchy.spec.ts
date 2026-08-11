@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // M6.21 (H5): hierarchical (tree) tables. The dev-harness `panel.tree` binds the static, deterministic
 // `tree` backend table (two roots; a 2-level subtree under `a`) with `hierarchy { parentKey: "parent" }`.
@@ -8,7 +8,7 @@ test('expands and collapses a server-flattened tree view', async ({ page }) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.tree"]').first().click();
+  await openPanels(page, 'panel.tree');
   await expect(page.locator('.sc-grid')).toBeVisible();
 
   const rootA = page.locator('.sc-row[data-key="a"]');

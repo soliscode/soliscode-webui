@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // #58 item 1 / #43 AC: a CROSS-WINDOW MOVE keeps the panel's link membership. The panel-header
 // move control opens a new top-level window in the user's gesture (layout-manager.md §Cross-window
@@ -12,8 +12,7 @@ test('moving a linked panel to a new window keeps its membership (broadcasts sti
   await expect(page.getByTestId('state')).toHaveText('connected');
 
   // Open Watchlist (the emitter) + Prices (the consumer) and join BOTH to red.
-  await page.locator('[data-panel="panel.prices"]').first().click();
-  await page.locator('[data-panel="panel.watchlist"]').first().click();
+  await openPanels(page, 'panel.prices', 'panel.watchlist');
   const watchlistTab = page.locator('.sc-panel-tab', { hasText: 'Watchlist' });
   const pricesTab = page.locator('.sc-panel-tab', { hasText: 'Prices' });
   await watchlistTab.locator('.sc-link-select').selectOption('red');

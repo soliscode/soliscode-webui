@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // M6.21 (T23): keyboard navigation + a single focused cell. Arrows move the active cell, aria-activedescendant
 // tracks it, and Home/End scroll the virtualizer (loading the target window). Exercised on the prices grid.
@@ -9,7 +9,7 @@ test('keyboard navigation moves the focused cell and scrolls the virtualizer to 
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
 
   // Normalize any persisted filter/search so the top rows (SIM0000x) are the loaded window.

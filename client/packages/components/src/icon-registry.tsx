@@ -121,6 +121,8 @@ registry.set(
   'more',
   glyph('M6 10a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4z')
 );
+// `plus` — the add affordance (ADR-0022 `add-panel` builtin: the topbar's Add Panel control).
+registry.set('plus', glyph('M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5z'));
 // Dialog present-as switcher glyphs (ADR-0022 dialogs.md): a centered pane (floating), a pane
 // docked to either edge (the drawers). `dialog-window` joins in slice 4 with the window host.
 registry.set('dialog-floating', glyph('M5 7h14v10H5V7zm2 2v6h10V9H7z'));

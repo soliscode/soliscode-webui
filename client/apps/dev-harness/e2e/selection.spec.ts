@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // M6.21 (T20): row selection — single click, Ctrl/Cmd-click toggle, Shift-click range, and Space (keyed
 // by rowKey). Exercised on the prices grid. Clipboard copy is covered by the grid unit tests.
@@ -7,7 +7,7 @@ test('selects rows via click, Ctrl/Cmd-click, Shift-click, and Space', async ({ 
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
 
   // Normalize any persisted filter/search so the top rows (SIM0000x) are the loaded window.

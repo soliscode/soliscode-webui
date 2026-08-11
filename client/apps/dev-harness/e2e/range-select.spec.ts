@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // M6.42 (#53 slice 2): range selection across an unloaded anchor. Click a top row (the anchor), type-ahead
 // to jump far down the 10k-row symbol-sorted grid (the LOCATE scroll unloads the anchor), then Shift-click a
@@ -12,7 +12,7 @@ test('Shift-range across an unloaded anchor selects the full server-resolved spa
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
 
   // Normalize any persisted filter/search so the top rows (SIM0000x) are the loaded window.
