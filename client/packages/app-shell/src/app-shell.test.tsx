@@ -1524,6 +1524,79 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     }
   });
 
+  it('changing the presentation ROW inside the detached window closes it (no duplicate copies)', async () => {
+    location.hash = '#swpDialog=dialog.sc-settings';
+    const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
+    try {
+      const conn = makeConnection();
+      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      await waitFor(() => {
+        expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+      });
+      // The dialog's own Settings content lists its presentation declaration as a normal row.
+      // An external write syncing in (identical to the row's own commit, #99) that leaves
+      // `window` must close this detached copy — the launcher re-presents in-page.
+      act(() => {
+        conn.emitResourceChange(
+          'app:dev-harness',
+          JSON.stringify({ 'dialog.sc-settings.presentation': 'drawer-right' })
+        );
+      });
+      await waitFor(() => {
+        expect(closeSpy).toHaveBeenCalled();
+      });
+    } finally {
+      closeSpy.mockRestore();
+      location.hash = '';
+    }
+  });
+
+  it('a popup gone because the dialog RE-PRESENTED is not a user close: the poll spares the in-page surface', async () => {
+    const fakeWin = {
+      location: { href: 'about:blank' },
+      focus: vi.fn(),
+      close: vi.fn(),
+      closed: false,
+    };
+    const openSpy = vi.spyOn(window, 'open').mockReturnValue(fakeWin as unknown as Window);
+    try {
+      const conn = makeConnection();
+      render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+      fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+      await waitFor(() => {
+        expect(document.querySelector('[data-present-as="window"]')).not.toBeNull();
+      });
+      fireEvent.click(document.querySelector('[data-present-as="window"]') as Element);
+      expect(openSpy).toHaveBeenCalled();
+      // Let the switcher's own app-scope write flush (500 ms debounce) — a pending local write
+      // suppresses external adoption, and in reality the child's flip comes seconds later.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 700));
+      });
+      // The detached copy's Settings row leaves `window`: the write syncs in, the launcher
+      // re-presents in-page, and the child self-closes its popup.
+      act(() => {
+        conn.emitResourceChange(
+          'app:dev-harness',
+          JSON.stringify({ 'dialog.sc-settings.presentation': 'drawer-right' })
+        );
+      });
+      await waitFor(() => {
+        expect(document.querySelector('.ant-drawer-right')).not.toBeNull();
+      });
+      fakeWin.closed = true;
+      // Let the 1s user-close poll fire (real time) — it must DROP tracking, not close the
+      // re-presented drawer.
+      await act(async () => {
+        await new Promise((resolve) => setTimeout(resolve, 2500));
+      });
+      expect(document.querySelector('.ant-drawer-right')).not.toBeNull();
+      expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
+    } finally {
+      openSpy.mockRestore();
+    }
+  });
+
   it('a blocked popup falls back in-page and raises the client toast; the choice is not rewritten', async () => {
     const openSpy = vi.spyOn(window, 'open').mockReturnValue(null);
     const toasts: ToastView[] = [];

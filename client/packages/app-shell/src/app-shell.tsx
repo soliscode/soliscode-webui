@@ -682,6 +682,9 @@ function MainShell({
     new Map<string, { win: Window; poll: ReturnType<typeof setInterval> }>()
   );
   const dialogScope = `${initialModel.app.id}:${DEFAULT_WORKSPACE_ID}`;
+  // The effective presentation resolver for the user-close poll, kept current post-commit (the
+  // opener memo is declared before the settings accessor exists — the ref breaks the cycle).
+  const dialogEffectivePresentationRef = useRef<(id: string) => DialogPresentation>(() => 'window');
   const dialogWindowOpener = useMemo<DialogWindowOpener>(
     () => ({
       open: (id) => {
@@ -705,12 +708,17 @@ function MainShell({
             clearInterval(existing.poll);
           }
           // A user-initiated close of the detached window must reconcile openIds here — there is
-          // no cross-window close event, so poll the proxy's `closed` flag.
+          // no cross-window close event, so poll the proxy's `closed` flag. A popup that went
+          // away because the dialog RE-PRESENTED in-page (its setting left `window` — e.g. via
+          // the dialog's own Settings row) is NOT a user close: dropping the tracking suffices,
+          // and closing would kill the just-re-presented surface.
           const poll = setInterval(() => {
             if (win.closed) {
               clearInterval(poll);
               dialogWindowsRef.current.delete(id);
-              dialogServiceRef.current?.close(id);
+              if (dialogEffectivePresentationRef.current(id) === 'window') {
+                dialogServiceRef.current?.close(id);
+              }
             }
           }, DIALOG_WINDOW_POLL_MS);
           dialogWindowsRef.current.set(id, { win, poll });
@@ -795,6 +803,18 @@ function MainShell({
     }
     return options;
   }, [model.settings]);
+  useEffect(() => {
+    dialogEffectivePresentationRef.current = (id: string): DialogPresentation => {
+      const declared = dialogPresentationOptions[id];
+      const options = declared?.options ?? (['floating'] as DialogPresentation[]);
+      const chosen = chromeAccessor.get<DialogPresentation | undefined>(`${id}.presentation`);
+      if (chosen !== undefined && options.includes(chosen)) {
+        return chosen;
+      }
+      const dflt = declared?.default;
+      return dflt !== undefined && options.includes(dflt) ? dflt : (options[0] ?? 'floating');
+    };
+  }, [dialogPresentationOptions, chromeAccessor]);
   // Stable indirection to the latest openView (kept current by an effect below), so the notification
   // runtime's openPanel (overflow toast → panel), row open-view actions, and the catalog dialog's
   // click-to-add don't churn their host (the runtime / the dialogContent memo).

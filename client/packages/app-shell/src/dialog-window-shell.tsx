@@ -186,6 +186,19 @@ export function DialogWindowShell({
 
   const scope = `${model.app.id}:${DEFAULT_WORKSPACE_ID}`;
 
+  // This dialog's OWN Settings content shows its presentation row (the emitted declaration is a
+  // normal visible setting) — a change away from `window` made THERE (or any external write that
+  // syncs in) must behave like the header switcher: the launcher's DialogHost re-presents
+  // in-page off its own watch, so this detached copy closes itself or two live copies remain.
+  useEffect(() => {
+    return chromeAccessor.watch(`${dialogId}.presentation`, () => {
+      const next = chromeAccessor.get<DialogPresentation | undefined>(`${dialogId}.presentation`);
+      if (next !== undefined && next !== 'window') {
+        window.close();
+      }
+    });
+  }, [chromeAccessor, dialogId]);
+
   // Session boundary self-close: only the authenticated → expired/unauthenticated TRANSITION
   // closes (the boot passes through unauthenticated/authenticating on its way up).
   const wasAuthenticatedRef = useRef(false);
