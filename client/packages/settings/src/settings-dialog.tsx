@@ -51,6 +51,21 @@ export function SettingsDialog({ service, appId, onAction }: SettingsDialogProps
           // Hidden declarations (e.g. the framework's theme.color/theme.density, surfaced by the theme
           // switcher instead) persist + cascade like any setting but are not shown as dialog rows.
           const decls = service.declarations(tab.scope).filter((d) => d.ui?.hidden !== true);
+          // Group rows by ui.group in first-appearance order (ADR-0022 made grouping real: the
+          // framework emits "Chrome"/"Dialogs" groups); ungrouped rows render first, unlabeled.
+          const groups = new Map<string, typeof decls>();
+          for (const decl of decls) {
+            const group = decl.ui?.group ?? '';
+            const list = groups.get(group);
+            if (list) {
+              list.push(decl);
+            } else {
+              groups.set(group, [decl]);
+            }
+          }
+          const ordered = [...groups.entries()].sort((a, b) =>
+            a[0] === '' ? -1 : b[0] === '' ? 1 : 0
+          );
           return {
             key: tab.key,
             label: tab.label,
@@ -61,15 +76,24 @@ export function SettingsDialog({ service, appId, onAction }: SettingsDialogProps
                 </Typography.Text>
               ) : (
                 <div>
-                  {decls.map((decl) => (
-                    <SettingRow
-                      key={decl.id}
-                      service={service}
-                      decl={decl}
-                      scope={tab.scope}
-                      ctx={tab.ctx}
-                      onAction={onAction}
-                    />
+                  {ordered.map(([group, members]) => (
+                    <div key={group || '(ungrouped)'} data-settings-group={group}>
+                      {group !== '' && (
+                        <Typography.Title level={5} style={{ marginTop: 12 }}>
+                          {group}
+                        </Typography.Title>
+                      )}
+                      {members.map((decl) => (
+                        <SettingRow
+                          key={decl.id}
+                          service={service}
+                          decl={decl}
+                          scope={tab.scope}
+                          ctx={tab.ctx}
+                          onAction={onAction}
+                        />
+                      ))}
+                    </div>
                   ))}
                 </div>
               ),

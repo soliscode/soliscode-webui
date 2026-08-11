@@ -121,3 +121,8 @@ registry.set(
   'more',
   glyph('M6 10a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4z')
 );
+// Dialog present-as switcher glyphs (ADR-0022 dialogs.md): a centered pane (floating), a pane
+// docked to either edge (the drawers). `dialog-window` joins in slice 4 with the window host.
+registry.set('dialog-floating', glyph('M5 7h14v10H5V7zm2 2v6h10V9H7z'));
+registry.set('dialog-drawer-right', glyph('M4 5h16v14H4V5zm2 2v10h7V7H6zm9 0v10h3V7h-3z'));
+registry.set('dialog-drawer-left', glyph('M4 5h16v14H4V5zm2 2v10h3V7H6zm5 0v10h7V7h-7z'));

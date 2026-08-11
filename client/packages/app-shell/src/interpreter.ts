@@ -477,10 +477,9 @@ const THEME_SETTING_PREFIX = 'theme.';
 const DIALOG_SETTING_PREFIX = 'dialog.';
 
 // ── Dialog framework (ADR-0022) ────────────────────────────────────────────────────────────────
-// These become exported when the dialog host consumes them (slice 2); local until then (knip).
 /** Dialog presentations in CANONICAL order — default resolution + fallbacks walk this order. */
 const DIALOG_PRESENTATIONS = ['floating', 'drawer-right', 'drawer-left', 'window'] as const;
-type DialogPresentation = (typeof DIALOG_PRESENTATIONS)[number];
+export type DialogPresentation = (typeof DIALOG_PRESENTATIONS)[number];
 /**
  * The framework-fixed dialog table: id → presentation ceiling + framework default. MUST stay in step
  * with the server validator's KNOWN_DIALOGS (MetadataValidator.java) — `metadata/vectors/dialogs/`
@@ -500,11 +499,17 @@ export const KNOWN_DIALOGS: Record<
 };
 /**
  * Host-gating (ADR-0022 §Delivery): a presentation joins the emitted enums only once its host
- * exists. Slice 1 ships only the legacy floating modals; the drawer host widens this in slice 2,
- * `window` in slice 4. The catalog's declaration is emitted with the rest — its single-valued enum
- * is inert until the dialog itself lands in slice 3.
+ * exists. The DialogHost (slice 2) hosts floating + both drawers; `window` joins in slice 4.
  */
-const HOSTED_PRESENTATIONS: readonly DialogPresentation[] = ['floating'];
+const HOSTED_PRESENTATIONS: readonly DialogPresentation[] = [
+  'floating',
+  'drawer-right',
+  'drawer-left',
+];
+// Dialogs whose HOST exists (slice 2: themes + settings; the catalog dialog lands in slice 3).
+// An unhosted dialog's declaration still emits (persists + cascades) but stays hidden in the
+// settings surface — no dead rows (ADR-0022 delivery discipline).
+const HOSTED_DIALOGS: ReadonlySet<string> = new Set(['dialog.sc-settings', 'dialog.sc-themes']);
 
 /**
  * Framework-emitted per-dialog presentation settings (ADR-0022): one `dialog.<id>.presentation` enum
@@ -527,8 +532,8 @@ function dialogPresentationSettings(root: Json): SettingDeclaration[] {
       (p) => allowedFull.includes(p) && HOSTED_PRESENTATIONS.includes(p)
     );
     // Host-gating can never empty the set: `floating` is always hosted, and validation guarantees
-    // at least one non-window entry; a narrowing to drawers-only degrades to floating until the
-    // drawer host lands (defensive union, removed when slice 2 widens HOSTED_PRESENTATIONS).
+    // at least one non-window entry; the degrade-to-floating arm remains for the client-tolerated
+    // window-only narrowing of a server-rejected document (corpus-pinned).
     const allowed = hosted.length > 0 ? hosted : (['floating'] as DialogPresentation[]);
     const metaDefault = str(declared['default']);
     const dflt = allowed.includes(metaDefault as DialogPresentation)
@@ -545,9 +550,7 @@ function dialogPresentationSettings(root: Json): SettingDeclaration[] {
       default: dflt,
       values: [...allowed],
       scopes: ['global', 'app'],
-      // Hidden until the dialog host lands (slice 2): a single-option enum nothing reads is
-      // dead UI; the declaration still persists + cascades like any setting.
-      ui: { group: 'Dialogs', hidden: true },
+      ui: { group: 'Dialogs', ...(HOSTED_DIALOGS.has(id) ? {} : { hidden: true }) },
     };
   });
 }
@@ -992,48 +995,53 @@ function buildActions(root: Json, actions: ActionRegistry): MenuModel[] {
     }
   }
 
-  return arr(root['menus'])
-    .map(obj)
-    .filter((m) => str(m['id']) !== '')
-    .map((m) => {
-      const menuId = str(m['id']);
-      const items: MenuItem[] = arr(m['items'])
-        .map(obj)
-        .map((item, index): MenuItem | null => {
-          const type = str(item['type']);
-          if (type === 'open-panel') {
-            // Removed at metadataVersion 1.1 (ADR-0022); dropped in documents of ANY version so a
-            // stored 1.0 document degrades to a thinner menu rather than a broken shell.
-            console.error(
-              `[menus] menu item type 'open-panel' was removed (ADR-0022) — dropping item ${String(
-                index
-              )} of "${menuId}"; panels open via the panel-catalog dialog`
-            );
-            return null;
-          }
-          const target = menuItemTarget(type, item);
-          if (target === null) {
-            return { type }; // separator / unknown → a menu-layout entry with no action
-          }
-          const id = `${LEGACY_MENU_PREFIX}${menuId}:${String(index)}`;
-          const registered = actions.register(
-            { kind: 'menu' },
-            {
-              id,
-              label: str(item['label']) || menuItemLabel(target),
-              icon: iconRef(item['icon']) ?? menuItemDefaultIcon(target),
-              description:
-                str(item['description']) || menuItemDefaultDescription(target) || undefined,
-              target,
+  return (
+    arr(root['menus'])
+      .map(obj)
+      .filter((m) => str(m['id']) !== '')
+      .map((m) => {
+        const menuId = str(m['id']);
+        const items: MenuItem[] = arr(m['items'])
+          .map(obj)
+          .map((item, index): MenuItem | null => {
+            const type = str(item['type']);
+            if (type === 'open-panel') {
+              // Removed at metadataVersion 1.1 (ADR-0022); dropped in documents of ANY version so a
+              // stored 1.0 document degrades to a thinner menu rather than a broken shell.
+              console.error(
+                `[menus] menu item type 'open-panel' was removed (ADR-0022) — dropping item ${String(
+                  index
+                )} of "${menuId}"; panels open via the panel-catalog dialog`
+              );
+              return null;
             }
-          );
-          // Only reference the action if it actually registered — a collision (e.g. two menus sharing an
-          // id) leaves the later item action-less rather than pointing it at the incumbent's action.
-          return registered ? { type, actionId: id } : { type };
-        })
-        .filter((item): item is MenuItem => item !== null);
-      return { id: menuId, title: str(m['title'], menuId), items };
-    });
+            const target = menuItemTarget(type, item);
+            if (target === null) {
+              return { type }; // separator / unknown → a menu-layout entry with no action
+            }
+            const id = `${LEGACY_MENU_PREFIX}${menuId}:${String(index)}`;
+            const registered = actions.register(
+              { kind: 'menu' },
+              {
+                id,
+                label: str(item['label']) || menuItemLabel(target),
+                icon: iconRef(item['icon']) ?? menuItemDefaultIcon(target),
+                description:
+                  str(item['description']) || menuItemDefaultDescription(target) || undefined,
+                target,
+              }
+            );
+            // Only reference the action if it actually registered — a collision (e.g. two menus sharing an
+            // id) leaves the later item action-less rather than pointing it at the incumbent's action.
+            return registered ? { type, actionId: id } : { type };
+          })
+          .filter((item): item is MenuItem => item !== null);
+        return { id: menuId, title: str(m['title'], menuId), items };
+      })
+      // A menu whose items all dropped (or that only holds separators) would render as an inert
+      // heading — omit it, so a legacy 1.0 panel-only menu disappears rather than lingering (#108).
+      .filter((menu) => menu.items.some((item) => item.actionId !== undefined))
+  );
 }
 
 /**

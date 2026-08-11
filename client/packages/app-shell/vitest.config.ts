@@ -10,6 +10,10 @@ export default defineConfig({
     // The shell renders antd + Dockview + React under jsdom (a very heavy import/environment); under
     // full-suite load a render-heavy test can exceed the 5s default as tail latency, not a real hang.
     testTimeout: 20_000,
+    // Worker threads over forked processes: this jsdom-heavy suite spawns ~35 workers, and process
+    // forks pay a large startup + AV-scan tax that shows up as spurious 20s timeouts on loaded
+    // machines (observed repeatedly on macOS with endpoint protection); threads are stable + faster.
+    pool: 'threads',
     coverage: {
       provider: 'v8',
       include: ['src/**'],

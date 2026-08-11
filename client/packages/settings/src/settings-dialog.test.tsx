@@ -29,6 +29,40 @@ function serviceWith(store?: SettingsStore): SettingsService {
 const flush = (): Promise<void> => new Promise((resolve) => setTimeout(resolve, 0));
 
 describe('SettingsDialog', () => {
+  it('groups rows by ui.group: ungrouped first (no heading), then named groups in insertion order', () => {
+    const svc = new SettingsService({});
+    svc.registerAll([
+      { id: 'plain-a', title: 'A', type: 'boolean', default: false, scopes: ['global'] },
+      {
+        id: 'chrome.x',
+        title: 'X',
+        type: 'boolean',
+        default: false,
+        scopes: ['global'],
+        ui: { group: 'Chrome' },
+      },
+      { id: 'plain-b', title: 'B', type: 'boolean', default: false, scopes: ['global'] },
+      {
+        id: 'dialog.y',
+        title: 'Y',
+        type: 'boolean',
+        default: false,
+        scopes: ['global'],
+        ui: { group: 'Dialogs' },
+      },
+    ]);
+    const { container } = render(<SettingsDialog service={svc} appId="app" />);
+    const groups = Array.from(container.querySelectorAll('[data-settings-group]')).map(
+      (el) => (el as HTMLElement).dataset['settingsGroup']
+    );
+    expect(groups).toEqual(['', 'Chrome', 'Dialogs']);
+    // The ungrouped block renders its rows with NO heading; named groups carry theirs.
+    const ungrouped = container.querySelector('[data-settings-group=""]');
+    expect(ungrouped?.querySelector('h5')).toBeNull();
+    expect(screen.getByRole('heading', { name: 'Chrome' })).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Dialogs' })).toBeInTheDocument();
+  });
+
   it('renders the Global tab declarations with a default source badge', () => {
     render(<SettingsDialog service={serviceWith()} appId="demo" />);
     expect(screen.getByText('Dark mode')).toBeInTheDocument();

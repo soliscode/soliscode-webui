@@ -10,7 +10,8 @@ import { describe, expect, it } from 'vitest';
 // `action.unknown`. The shared fixture is canonical: a Java test pins the server allow-list to it, and this
 // test pins the client call sites to it. When you add a framework recordAction site, add its id here AND to
 // the fixture. Call sites:
-//   app-shell.tsx           → workspace.save, workspace.load, panel.open, panel.reload, theme.select, intent.raise
+//   app-shell.tsx           → workspace.save, workspace.load, panel.open, panel.reload, theme.select,
+//                             intent.raise, dialog.present (ADR-0022 present-as switch)
 //   theme-editor.tsx        → theme.create, theme.copy, theme.save, theme.delete (via ThemeEditor onAction)
 //   settings-dialog.tsx     → setting.change, setting.reset (via SettingsDialog onAction)
 //   link-membership.ts      → panel.link, panel.unlink
@@ -29,6 +30,7 @@ const CLIENT_RECORD_ACTION_IDS = [
   'theme.delete',
   'setting.change',
   'setting.reset',
+  'dialog.present',
 ];
 
 const FIXTURE = join(

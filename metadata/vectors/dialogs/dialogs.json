@@ -1,5 +1,5 @@
 {
-  "description": "ADR-0022 dialog-block cross-language contract (#108). The server validates the optional `dialogs` block against the framework-fixed KNOWN_DIALOGS table (MetadataValidator.KNOWN_DIALOGS ↔ interpreter.ts KNOWN_DIALOGS — the two MUST NOT drift); the client asserts the emitted `dialog.<id>.presentation` declarations (effective allowed set ∩ HOSTED presentations, resolved default). NOTE: client `values` reflect HOST-GATING — slice 1 hosts only `floating`; these arms widen as the drawer host (slice 2) and window mode (slice 4) land.",
+  "description": "ADR-0022 dialog-block cross-language contract (#108). The server validates the optional `dialogs` block against the framework-fixed KNOWN_DIALOGS table (MetadataValidator.KNOWN_DIALOGS ↔ interpreter.ts KNOWN_DIALOGS — the two MUST NOT drift); the client asserts the emitted `dialog.<id>.presentation` declarations (effective allowed set ∩ HOSTED presentations, resolved default). NOTE: client `values` reflect HOST-GATING — the DialogHost (slice 2) hosts floating + both drawers; the `window` arms widen when slice 4 lands.",
   "cases": [
     {
       "name": "no dialogs block: every known dialog emits its declaration with framework defaults (host-gated)",
@@ -17,17 +17,17 @@
         "declarations": [
           {
             "id": "dialog.sc-panel-catalog.presentation",
-            "values": ["floating"],
-            "default": "floating"
+            "values": ["floating", "drawer-right", "drawer-left"],
+            "default": "drawer-right"
           },
           {
             "id": "dialog.sc-settings.presentation",
-            "values": ["floating"],
+            "values": ["floating", "drawer-right", "drawer-left"],
             "default": "floating"
           },
           {
             "id": "dialog.sc-themes.presentation",
-            "values": ["floating"],
+            "values": ["floating", "drawer-right", "drawer-left"],
             "default": "floating"
           }
         ]
@@ -55,8 +55,8 @@
         "declarations": [
           {
             "id": "dialog.sc-panel-catalog.presentation",
-            "values": ["floating"],
-            "default": "floating"
+            "values": ["floating", "drawer-right"],
+            "default": "drawer-right"
           }
         ]
       }
@@ -83,8 +83,8 @@
         "declarations": [
           {
             "id": "dialog.sc-panel-catalog.presentation",
-            "values": ["floating"],
-            "default": "floating"
+            "values": ["floating", "drawer-right", "drawer-left"],
+            "default": "drawer-right"
           }
         ]
       }
@@ -168,7 +168,7 @@
         "declarations": [
           {
             "id": "dialog.sc-settings.presentation",
-            "values": ["floating"],
+            "values": ["floating", "drawer-left"],
             "default": "floating"
           }
         ]
@@ -196,7 +196,7 @@
         "declarations": [
           {
             "id": "dialog.sc-themes.presentation",
-            "values": ["floating"],
+            "values": ["floating", "drawer-right", "drawer-left"],
             "default": "floating"
           }
         ]
@@ -270,7 +270,7 @@
         "declarations": [
           {
             "id": "dialog.sc-settings.presentation",
-            "values": ["floating"],
+            "values": ["floating", "drawer-right", "drawer-left"],
             "default": "floating"
           }
         ]
@@ -297,7 +297,7 @@
         "declarations": [
           {
             "id": "dialog.sc-settings.presentation",
-            "values": ["floating"],
+            "values": ["floating", "drawer-right", "drawer-left"],
             "default": "floating"
           }
         ]
@@ -323,7 +323,7 @@
         "declarations": [
           {
             "id": "dialog.sc-settings.presentation",
-            "values": ["floating"],
+            "values": ["floating", "drawer-right", "drawer-left"],
             "default": "floating"
           }
         ]

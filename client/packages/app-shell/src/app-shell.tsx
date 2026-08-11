@@ -59,6 +59,7 @@ import { createPortal } from 'react-dom';
 import { deriveAntdTheme } from './antd-theme.js';
 import { mountChartView } from './chart-view.js';
 import { MenuBar, PanelCatalog } from './chrome.js';
+import { DialogHost, type DialogService } from './dialog-host.js';
 import { mountFormView } from './form-view.js';
 import {
   interpret,
@@ -71,6 +72,7 @@ import {
   type LayoutNode,
   type PanelModel,
   type ViewModel,
+  type DialogPresentation,
 } from './interpreter.js';
 import { createIntentResolver, type IntentHandler } from './intent-resolver.js';
 import { IntentDisambiguationModal } from './intent-disambiguation.js';
@@ -637,16 +639,12 @@ export function AppShell({
     }
     return created;
   });
-  // Whether the theme editor modal is open.
-  const [themesOpen, setThemesOpen] = useState(false);
-  // Settings service per window (settings-framework.md): the declaration registry + cascade + optimistic
-  // writes, backed by the connection's WS_* `settings` resource. Like the theme store, the connection is
-  // bound once (per-window stable). Declarations come from app metadata (registered in an effect below);
-  // persisted global/app values load once connected. Its dialog opens from the topbar `Settings…` button.
+  // Dialog framework (ADR-0022): Themes/Settings present through the DialogHost; the ref lets
+  // handlers defined in THIS component (which renders the provider) reach the service.
+  const dialogServiceRef = useRef<DialogService | null>(null);
   const [settingsService] = useState(
     () => new SettingsService({ store: createConnectionSettingsStore(connection) })
   );
-  const [settingsOpen, setSettingsOpen] = useState(false);
   // Flipped true once settingsService.load() resolves — gates the theme apply-effects so the not-yet-loaded
   // DEFAULT can't clobber the localStorage-seeded engine before the persisted value arrives (#89).
   const [settingsLoaded, setSettingsLoaded] = useState(false);
@@ -656,6 +654,56 @@ export function AppShell({
     () => settingsService.accessor({ appId: model.app.id }),
     [settingsService, model.app.id]
   );
+  // Effective presentation options per dialog: the interpreter-emitted declarations are the single
+  // source of truth (metadata narrowing + host-gating already applied).
+  const dialogPresentationOptions = useMemo(() => {
+    const options: Record<string, { options: DialogPresentation[]; default: DialogPresentation }> =
+      {};
+    for (const decl of model.settings) {
+      if (decl.id.startsWith('dialog.') && decl.id.endsWith('.presentation')) {
+        options[decl.id.slice(0, -'.presentation'.length)] = {
+          options: (decl.values ?? []) as DialogPresentation[],
+          default: decl.default as DialogPresentation,
+        };
+      }
+    }
+    return options;
+  }, [model.settings]);
+  const dialogContent = useMemo(
+    () => ({
+      'dialog.sc-themes': () => (
+        <ThemeEditor
+          engine={engine}
+          onAction={(action, detail) => {
+            connection.recordAction(action, { detail });
+            // saveTheme/deleteTheme switch the active color THROUGH the engine directly (not the
+            // switcher), so they'd bypass the persisted selection. Reconcile theme.color with the
+            // engine's now-active color — a saved/selected user theme (or the post-delete fallback)
+            // must survive a reload like a switcher pick does (#89). Gated on settingsLoaded, like
+            // the switcher. (The dialog host unmounts this editor on close, preserving the old
+            // destroyOnHidden semantics: an open live preview reverts on unmount.)
+            if (settingsLoaded && (action === 'theme.save' || action === 'theme.delete')) {
+              void chromeAccessor.set('theme.color', engine.current().color, 'global');
+            }
+          }}
+        />
+      ),
+      'dialog.sc-settings': () => (
+        <SettingsDialog
+          service={settingsService}
+          appId={model.app.id}
+          onAction={(action, detail) => {
+            connection.recordAction(action, { detail });
+          }}
+        />
+      ),
+    }),
+    [engine, connection, settingsLoaded, chromeAccessor, settingsService, model.app.id]
+  );
+  // Settings service per window (settings-framework.md): the declaration registry + cascade + optimistic
+  // writes, backed by the connection's WS_* `settings` resource. Like the theme store, the connection is
+  // bound once (per-window stable). Declarations come from app metadata (registered in an effect below);
+  // persisted global/app values load once connected. Its dialog opens from the topbar `Settings…` button.
   const topbarLabelStyle =
     useSetting<LabelStyle | undefined>(chromeAccessor, 'chrome.topbar.labelStyle') ?? 'both';
   const menubarLabelStyle =
@@ -2564,7 +2612,7 @@ export function AppShell({
       if (target.action === 'notifications') {
         openView(NOTIFICATIONS_PANEL_ID);
       } else if (target.action === 'settings') {
-        setSettingsOpen(true);
+        dialogServiceRef.current?.open('dialog.sc-settings');
       }
     },
     [openView, raiseIntent]
@@ -2823,305 +2871,275 @@ export function AppShell({
 
   return (
     <ConfigProvider theme={antdTheme}>
-      <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
-        <div className="sc-app-topbar" style={TOPBAR_STYLE}>
-          <MenuBar
-            menus={model.menus}
-            actions={model.actions}
-            globalActions={globalActions}
-            labelStyle={menubarLabelStyle}
-            invoke={(action) => {
-              // The menu bar has only the app/global context (no selection/row) — a global command
-              // action binds from literals or fails closed.
-              invokeAction(action, buildScopeContext({ appId: model.app.id }));
-            }}
-          />
-          <ThemeSwitcher
-            engine={engine}
-            disabled={!settingsLoaded}
-            onSelect={(axis, value) => {
-              // Single authority (#89): write the global setting; the apply-effect above applies it to the
-              // engine (SettingsService.write is optimistic-synchronous, so the switch is immediate) and
-              // mirrors it to the fast-path cache. Persists across reloads + new windows.
-              void chromeAccessor.set(
-                axis === 'color' ? 'theme.color' : 'theme.density',
-                value,
-                'global'
-              );
-              connection.recordAction('theme.select', { detail: { axis, value } });
-            }}
-          />
-          <LabeledAction
-            name="themes"
-            size="small"
-            labelStyle={topbarLabelStyle}
-            action={{
-              label: 'Themes',
-              icon: 'palette',
-              description: 'Edit color + density themes',
-              onInvoke: () => {
-                setThemesOpen(true);
-              },
-            }}
-          />
-          <Modal
-            open={themesOpen}
-            title="Themes"
-            footer={null}
-            // destroyOnHidden unmounts the editor on close, so its unmount effect reverts any open
-            // live preview (a closed dialog never leaves a previewed-but-unsaved theme applied).
-            destroyOnHidden
-            onCancel={() => {
-              setThemesOpen(false);
-            }}
-          >
-            <ThemeEditor
-              engine={engine}
-              onAction={(action, detail) => {
-                connection.recordAction(action, { detail });
-                // saveTheme/deleteTheme switch the active color THROUGH the engine directly (not the
-                // switcher), so they'd bypass the persisted selection. Reconcile theme.color with the
-                // engine's now-active color — a saved/selected user theme (or the post-delete fallback)
-                // must survive a reload like a switcher pick does (#89). The apply-effect above mirrors
-                // it to the fast-path cache. Gated on settingsLoaded, like the switcher: a write before the
-                // initial load resolves would be overwritten by the loaded server value.
-                if (settingsLoaded && (action === 'theme.save' || action === 'theme.delete')) {
-                  void chromeAccessor.set('theme.color', engine.current().color, 'global');
-                }
-              }}
-            />
-          </Modal>
-          <LabeledAction
-            name="settings"
-            size="small"
-            labelStyle={topbarLabelStyle}
-            action={{
-              label: 'Settings',
-              icon: 'settings',
-              description: 'Application settings',
-              onInvoke: () => {
-                setSettingsOpen(true);
-              },
-            }}
-          />
-          <Modal
-            open={settingsOpen}
-            title="Settings"
-            footer={null}
-            destroyOnHidden
-            onCancel={() => {
-              setSettingsOpen(false);
-            }}
-          >
-            <SettingsDialog
-              service={settingsService}
-              appId={model.app.id}
-              onAction={(action, detail) => {
-                connection.recordAction(action, { detail });
-              }}
-            />
-          </Modal>
-        </div>
-        {dragOverlay !== null && (
-          <div
-            data-testid="drag-overlay"
-            role="region"
-            aria-label={`Drop to move ${dragOverlay.title} here`}
-            style={{
-              position: 'fixed',
-              inset: 0,
-              zIndex: 1000,
-              display: 'flex',
-              alignItems: 'center',
-              justifyContent: 'center',
-              background: 'var(--sc-color-overlay)',
-            }}
-            onDragOver={(e) => {
-              e.preventDefault(); // required: makes this a legal HTML5 drop target
-              e.dataTransfer.dropEffect = 'move';
-            }}
-            onDrop={(e) => {
-              e.preventDefault();
-              // The REF is authoritative at event time (Codex MR !287 round 1): a replacement,
-              // lease expiry, or windowClosed clear may not have re-rendered yet while the DOM
-              // overlay still catches the drop — never send for a superseded/expired drag.
-              const overlay = dragOverlayRef.current;
-              clearDragOverlay();
-              if (overlay === null) {
-                return;
-              }
-              // Ask the SOURCE to execute its move transaction toward us (host-stamped sender).
-              connection.sendToWindow(overlay.sourceWindowId, {
-                swpDrag: 'drop',
-                scope: registryScope,
-                dragId: overlay.dragId,
-                panelId: overlay.panelId,
-              });
-            }}
-          >
-            <div
-              style={{
-                padding: '16px 24px',
-                borderRadius: '8px',
-                border: '2px dashed var(--sc-color-primary)',
-                background: 'var(--sc-color-bg-elevated)',
-                color: 'var(--sc-color-text)',
-                fontSize: '14px',
-                pointerEvents: 'none',
-              }}
-            >
-              Drop to move “{dragOverlay.title}” here
-            </div>
-          </div>
-        )}
-        {restorables.length > 0 && (
-          <div
-            className="sc-restore-prompt"
-            data-testid="restore-prompt"
-            role="region"
-            aria-label="Reopen saved windows"
-            style={{
-              display: 'flex',
-              alignItems: 'center',
-              gap: '8px',
-              padding: '4px 8px',
-              borderBottom: '1px solid var(--sc-color-border)',
-              background: 'var(--sc-color-bg-surface)',
-              fontSize: '12px',
-            }}
-          >
-            <span>
-              This workspace has {restorables.length === 1 ? 'a saved window' : 'saved windows'}:
-            </span>
-            {restorables.map((r) => (
-              <span
-                key={r.key}
-                style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}
-              >
-                <button
-                  type="button"
-                  data-testid={`restore-window-${r.key}`}
-                  disabled={reopening.has(r.key)}
-                  onClick={() => {
-                    reopenWindow(r.key);
-                  }}
-                >
-                  Reopen window ({r.panelCount} {r.panelCount === 1 ? 'panel' : 'panels'})
-                </button>
-                <button
-                  type="button"
-                  aria-label="Dismiss saved window"
-                  data-testid={`dismiss-window-${r.key}`}
-                  onClick={() => {
-                    dismissWindow(r.key);
-                  }}
-                >
-                  ✕
-                </button>
-              </span>
-            ))}
-            {restorables.length > 1 && (
-              <button
-                type="button"
-                data-testid="restore-all-windows"
-                onClick={() => {
-                  // Best-effort from ONE gesture: browsers may block the 2nd+ popup — blocked
-                  // windows simply remain listed (no all-or-nothing; layout-manager.md v2).
-                  for (const r of restorables) {
-                    reopenWindow(r.key);
-                  }
-                }}
-              >
-                Reopen all
-              </button>
-            )}
-          </div>
-        )}
-        <div className="sc-app-body" style={BODY_STYLE}>
-          <PanelCatalog
-            panels={
-              model.panels.has(NOTIFICATIONS_PANEL_ID)
-                ? panelCatalog(model)
-                : [...panelCatalog(model), NOTIFICATIONS_PANEL]
-            }
-            onOpenPanel={openView}
-          />
-          <main className="sc-app-main" style={MAIN_STYLE}>
-            <LayoutHost
-              className={dockviewClass}
-              onReady={handleLayoutReady}
-              linkMembership={linkMembership}
-              moveTargets={moveTargets}
-            />
-          </main>
-        </div>
-      </div>
-      {/* Form/notification panels render here (issue #49): portalled into their Dockview container's host,
-          but their React fibers live under this ConfigProvider, so AntD is themed and there's one root. */}
-      {[...portalMounts].map(([key, { host, node }]) => createPortal(node, host, key))}
-      {/* The row action menu (ADR-0019 B4b): a single fixed-position overlay opened at a grid row right-click. */}
-      {rowMenu !== null && (
-        <RowActionMenu
-          actions={rowMenu.actions}
-          ctx={rowMenu.ctx}
-          appId={model.app.id}
-          x={rowMenu.x}
-          y={rowMenu.y}
-          settingsService={settingsService}
-          onInvoke={(action, ctx) => {
-            invokeAction(action, ctx);
-          }}
-          onDismiss={() => {
-            setRowMenu(null);
-          }}
-        />
-      )}
-      {/* The command-target action modal (ADR-0019 B5a): the command's form, prefilled from its bind. */}
-      <Modal
-        open={commandModal !== null}
-        title={commandModal?.command.title ?? 'Command'}
-        footer={null}
-        destroyOnHidden
-        onCancel={() => {
-          setCommandModal(null);
+      <DialogHost
+        accessor={chromeAccessor}
+        presentationOptions={dialogPresentationOptions}
+        content={dialogContent}
+        serviceRef={dialogServiceRef}
+        onPresentAs={(id, presentation) => {
+          connection.recordAction('dialog.present', { detail: { id, presentation } });
         }}
       >
-        {commandModal !== null && (
-          <CommandForm
-            command={commandModal.command}
-            tracker={commandModal.tracker}
-            initialValues={commandModal.initialValues}
-            onSuccess="close"
-            onClose={() => {
-              setCommandModal(null);
+        <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
+          <div className="sc-app-topbar" style={TOPBAR_STYLE}>
+            <MenuBar
+              menus={model.menus}
+              actions={model.actions}
+              globalActions={globalActions}
+              labelStyle={menubarLabelStyle}
+              invoke={(action) => {
+                // The menu bar has only the app/global context (no selection/row) — a global command
+                // action binds from literals or fails closed.
+                invokeAction(action, buildScopeContext({ appId: model.app.id }));
+              }}
+            />
+            <ThemeSwitcher
+              engine={engine}
+              disabled={!settingsLoaded}
+              onSelect={(axis, value) => {
+                // Single authority (#89): write the global setting; the apply-effect above applies it to the
+                // engine (SettingsService.write is optimistic-synchronous, so the switch is immediate) and
+                // mirrors it to the fast-path cache. Persists across reloads + new windows.
+                void chromeAccessor.set(
+                  axis === 'color' ? 'theme.color' : 'theme.density',
+                  value,
+                  'global'
+                );
+                connection.recordAction('theme.select', { detail: { axis, value } });
+              }}
+            />
+            <LabeledAction
+              name="themes"
+              size="small"
+              labelStyle={topbarLabelStyle}
+              action={{
+                label: 'Themes',
+                icon: 'palette',
+                description: 'Edit color + density themes',
+                onInvoke: () => {
+                  dialogServiceRef.current?.open('dialog.sc-themes');
+                },
+              }}
+            />
+            <LabeledAction
+              name="settings"
+              size="small"
+              labelStyle={topbarLabelStyle}
+              action={{
+                label: 'Settings',
+                icon: 'settings',
+                description: 'Application settings',
+                onInvoke: () => {
+                  dialogServiceRef.current?.open('dialog.sc-settings');
+                },
+              }}
+            />
+          </div>
+          {dragOverlay !== null && (
+            <div
+              data-testid="drag-overlay"
+              role="region"
+              aria-label={`Drop to move ${dragOverlay.title} here`}
+              style={{
+                position: 'fixed',
+                inset: 0,
+                zIndex: 1000,
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                background: 'var(--sc-color-overlay)',
+              }}
+              onDragOver={(e) => {
+                e.preventDefault(); // required: makes this a legal HTML5 drop target
+                e.dataTransfer.dropEffect = 'move';
+              }}
+              onDrop={(e) => {
+                e.preventDefault();
+                // The REF is authoritative at event time (Codex MR !287 round 1): a replacement,
+                // lease expiry, or windowClosed clear may not have re-rendered yet while the DOM
+                // overlay still catches the drop — never send for a superseded/expired drag.
+                const overlay = dragOverlayRef.current;
+                clearDragOverlay();
+                if (overlay === null) {
+                  return;
+                }
+                // Ask the SOURCE to execute its move transaction toward us (host-stamped sender).
+                connection.sendToWindow(overlay.sourceWindowId, {
+                  swpDrag: 'drop',
+                  scope: registryScope,
+                  dragId: overlay.dragId,
+                  panelId: overlay.panelId,
+                });
+              }}
+            >
+              <div
+                style={{
+                  padding: '16px 24px',
+                  borderRadius: '8px',
+                  border: '2px dashed var(--sc-color-primary)',
+                  background: 'var(--sc-color-bg-elevated)',
+                  color: 'var(--sc-color-text)',
+                  fontSize: '14px',
+                  pointerEvents: 'none',
+                }}
+              >
+                Drop to move “{dragOverlay.title}” here
+              </div>
+            </div>
+          )}
+          {restorables.length > 0 && (
+            <div
+              className="sc-restore-prompt"
+              data-testid="restore-prompt"
+              role="region"
+              aria-label="Reopen saved windows"
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                gap: '8px',
+                padding: '4px 8px',
+                borderBottom: '1px solid var(--sc-color-border)',
+                background: 'var(--sc-color-bg-surface)',
+                fontSize: '12px',
+              }}
+            >
+              <span>
+                This workspace has {restorables.length === 1 ? 'a saved window' : 'saved windows'}:
+              </span>
+              {restorables.map((r) => (
+                <span
+                  key={r.key}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}
+                >
+                  <button
+                    type="button"
+                    data-testid={`restore-window-${r.key}`}
+                    disabled={reopening.has(r.key)}
+                    onClick={() => {
+                      reopenWindow(r.key);
+                    }}
+                  >
+                    Reopen window ({r.panelCount} {r.panelCount === 1 ? 'panel' : 'panels'})
+                  </button>
+                  <button
+                    type="button"
+                    aria-label="Dismiss saved window"
+                    data-testid={`dismiss-window-${r.key}`}
+                    onClick={() => {
+                      dismissWindow(r.key);
+                    }}
+                  >
+                    ✕
+                  </button>
+                </span>
+              ))}
+              {restorables.length > 1 && (
+                <button
+                  type="button"
+                  data-testid="restore-all-windows"
+                  onClick={() => {
+                    // Best-effort from ONE gesture: browsers may block the 2nd+ popup — blocked
+                    // windows simply remain listed (no all-or-nothing; layout-manager.md v2).
+                    for (const r of restorables) {
+                      reopenWindow(r.key);
+                    }
+                  }}
+                >
+                  Reopen all
+                </button>
+              )}
+            </div>
+          )}
+          <div className="sc-app-body" style={BODY_STYLE}>
+            <PanelCatalog
+              panels={
+                model.panels.has(NOTIFICATIONS_PANEL_ID)
+                  ? panelCatalog(model)
+                  : [...panelCatalog(model), NOTIFICATIONS_PANEL]
+              }
+              onOpenPanel={openView}
+            />
+            <main className="sc-app-main" style={MAIN_STYLE}>
+              <LayoutHost
+                className={dockviewClass}
+                onReady={handleLayoutReady}
+                linkMembership={linkMembership}
+                moveTargets={moveTargets}
+              />
+            </main>
+          </div>
+        </div>
+        {/* Form/notification panels render here (issue #49): portalled into their Dockview container's host,
+          but their React fibers live under this ConfigProvider, so AntD is themed and there's one root. */}
+        {[...portalMounts].map(([key, { host, node }]) => createPortal(node, host, key))}
+        {/* The row action menu (ADR-0019 B4b): a single fixed-position overlay opened at a grid row right-click. */}
+        {rowMenu !== null && (
+          <RowActionMenu
+            actions={rowMenu.actions}
+            ctx={rowMenu.ctx}
+            appId={model.app.id}
+            x={rowMenu.x}
+            y={rowMenu.y}
+            settingsService={settingsService}
+            onInvoke={(action, ctx) => {
+              invokeAction(action, ctx);
+            }}
+            onDismiss={() => {
+              setRowMenu(null);
             }}
           />
         )}
-      </Modal>
-      {/* The intent disambiguation picker (#69): shown only when a raised intent has ≥2 handler panels. */}
-      <IntentDisambiguationModal
-        intent={intentModal?.intent ?? null}
-        handlers={intentModal?.handlers ?? []}
-        onPick={(panelId) => {
-          if (intentModal !== null) {
-            openView(panelId);
-            connection.recordAction('intent.raise', {
-              detail: { ...intentModal.audit, selectedPanelId: panelId, outcome: 'disambiguated' },
-            });
-          }
-          intentModalRef.current = null;
-          setIntentModal(null);
-        }}
-        onCancel={() => {
-          if (intentModal !== null) {
-            connection.recordAction('intent.raise', {
-              detail: { ...intentModal.audit, outcome: 'cancelled' },
-            });
-          }
-          intentModalRef.current = null;
-          setIntentModal(null);
-        }}
-      />
+        {/* The command-target action modal (ADR-0019 B5a): the command's form, prefilled from its bind. */}
+        <Modal
+          open={commandModal !== null}
+          title={commandModal?.command.title ?? 'Command'}
+          footer={null}
+          destroyOnHidden
+          onCancel={() => {
+            setCommandModal(null);
+          }}
+        >
+          {commandModal !== null && (
+            <CommandForm
+              command={commandModal.command}
+              tracker={commandModal.tracker}
+              initialValues={commandModal.initialValues}
+              onSuccess="close"
+              onClose={() => {
+                setCommandModal(null);
+              }}
+            />
+          )}
+        </Modal>
+        {/* The intent disambiguation picker (#69): shown only when a raised intent has ≥2 handler panels. */}
+        <IntentDisambiguationModal
+          intent={intentModal?.intent ?? null}
+          handlers={intentModal?.handlers ?? []}
+          onPick={(panelId) => {
+            if (intentModal !== null) {
+              openView(panelId);
+              connection.recordAction('intent.raise', {
+                detail: {
+                  ...intentModal.audit,
+                  selectedPanelId: panelId,
+                  outcome: 'disambiguated',
+                },
+              });
+            }
+            intentModalRef.current = null;
+            setIntentModal(null);
+          }}
+          onCancel={() => {
+            if (intentModal !== null) {
+              connection.recordAction('intent.raise', {
+                detail: { ...intentModal.audit, outcome: 'cancelled' },
+              });
+            }
+            intentModalRef.current = null;
+            setIntentModal(null);
+          }}
+        />
+      </DialogHost>
     </ConfigProvider>
   );
 }

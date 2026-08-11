@@ -514,36 +514,44 @@ describe('AppShell', () => {
     });
   });
 
-  it('persists a theme SAVED via the editor across a reload (reconciles theme.color) (#89)', async () => {
-    const { client } = makeConnection();
-    document.documentElement.removeAttribute('style');
-    const first = render(<AppShell model={interpret(METADATA)} connection={client} />);
-    await themeReady(); // ensure settingsLoaded so the editor reconcile write isn't clobbered by load
+  // Two full shell mounts + a 600ms debounce flush + theme round-trips: ~11s healthy, and machine
+  // load pushes it past the suite's 20s default as tail latency, not a hang — explicit budget.
+  it(
+    'persists a theme SAVED via the editor across a reload (reconciles theme.color) (#89)',
+    { timeout: 45_000 },
+    async () => {
+      const { client } = makeConnection();
+      document.documentElement.removeAttribute('style');
+      const first = render(<AppShell model={interpret(METADATA)} connection={client} />);
+      await themeReady(); // ensure settingsLoaded so the editor reconcile write isn't clobbered by load
 
-    // Open the theme editor, copy the built-in DARK theme, and save it. saveTheme switches the engine to
-    // the owned copy AND the shell reconciles theme.color to it (the editor bypasses the switcher).
-    fireEvent.click(document.querySelector('[data-action="themes"]') as HTMLElement);
-    const darkRow = await screen.findByText('theme.dark');
-    fireEvent.click(
-      within(darkRow.closest('.ant-list-item') as HTMLElement).getByRole('button', { name: 'Copy' })
-    );
-    fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
-    await waitFor(() => {
-      expect(bgBase()).toBe('#141414'); // live-switched to the saved (dark-derived) copy
-    });
-    // Let the debounced theme.color reconcile write flush to the shared settings store before the reload.
-    await new Promise((resolve) => setTimeout(resolve, 600));
-    first.unmount();
+      // Open the theme editor, copy the built-in DARK theme, and save it. saveTheme switches the engine to
+      // the owned copy AND the shell reconciles theme.color to it (the editor bypasses the switcher).
+      fireEvent.click(document.querySelector('[data-action="themes"]') as HTMLElement);
+      const darkRow = await screen.findByText('theme.dark');
+      fireEvent.click(
+        within(darkRow.closest('.ant-list-item') as HTMLElement).getByRole('button', {
+          name: 'Copy',
+        })
+      );
+      fireEvent.click(await screen.findByRole('button', { name: 'Save' }));
+      await waitFor(() => {
+        expect(bgBase()).toBe('#141414'); // live-switched to the saved (dark-derived) copy
+      });
+      // Let the debounced theme.color reconcile write flush to the shared settings store before the reload.
+      await new Promise((resolve) => setTimeout(resolve, 600));
+      first.unmount();
 
-    // Reload WITHOUT the cache: the saved user theme is re-fetched (loadUserThemes) and theme.color — which
-    // the editor reconcile persisted — re-selects it, so the editor pick survives the reload too.
-    localStorage.clear();
-    document.documentElement.removeAttribute('style');
-    render(<AppShell model={interpret(METADATA)} connection={client} />);
-    await waitFor(() => {
-      expect(bgBase()).toBe('#141414');
-    });
-  });
+      // Reload WITHOUT the cache: the saved user theme is re-fetched (loadUserThemes) and theme.color — which
+      // the editor reconcile persisted — re-selects it, so the editor pick survives the reload too.
+      localStorage.clear();
+      document.documentElement.removeAttribute('style');
+      render(<AppShell model={interpret(METADATA)} connection={client} />);
+      await waitFor(() => {
+        expect(bgBase()).toBe('#141414');
+      });
+    }
+  );
 
   it('opens a table view: subscribes with the view spec and builds the grid from its columns', async () => {
     const { client, subscribeSpecs, emitSubscribed } = makeConnection();

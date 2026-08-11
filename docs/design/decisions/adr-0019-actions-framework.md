@@ -28,7 +28,9 @@ lowering are removed at metadataVersion 1.1; `builtin`/`separator` lowering is u
 >   `setMetadataDeclarations` (so defaults track `METADATA_UPDATE` and the user override rides the
 >   settings cascade, read through an accessor bound to `{ appId }`). `chrome.*` setting ids are
 >   **reserved** — app `settings[]` may not declare them.
-> - **Menu migration (Phase A).** `menus[]` stays **fully working**: its actionable items are *lowered*
+> - **Menu migration (Phase A).** `menus[]` stays working (amended by ADR-0022: `open-panel` items
+>   are removed at metadataVersion 1.1 and dropped at runtime; `builtin`/`separator` remain): its
+>   actionable items are *lowered*
 >   into generated global actions (under a reserved `legacy-menu:<menuId>:<index>` id namespace that
 >   can't collide with a metadata action `name`) and rendered through one action-derived menu tree;
 >   separators/order remain menu-layout data. `menus[]` is not demoted to hint-only until the action
