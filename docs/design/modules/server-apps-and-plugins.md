@@ -56,6 +56,8 @@ here (libraries use APIs only). Actuator exposure is limited to `/health/live`,
   default. Image `webui-monolith`. Used for dev, CI, and small deployments (ADR-0002).
 - **Configuration surface**: same keys; `webui.transport=inproc`, `webui.db.url` defaults to
   embedded H2; `webui.plugins.dir` optional (simulator can be compiled-in for dev profile).
+  Also compiles in `webui-datasource-system` (OSHI, demo-system app — active only when the
+  bundled metadata declares its source; [demo-system-app](demo-system-app.md), ADR-0024).
 - **Health**: union of both readiness conditions minus the bus.
 - **Testing**: the **monolith E2E** suite target (headless `tools/loadgen` client: subscribe/
   snapshot/delta, viewport, commands, resume, gap, metadata push — doc 13) and the Playwright

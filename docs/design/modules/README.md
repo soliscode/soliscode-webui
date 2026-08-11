@@ -13,6 +13,7 @@ system docs; where they appear to differ, doc 12 governs.
 | [server-apps-and-plugins.md](server-apps-and-plugins.md) | the three Spring Boot assemblies; the four MVP plugins |
 | [client-packages.md](client-packages.md) | `@soliscode/*` packages and `client/apps/dev-harness` |
 | [examples-tools-deploy.md](examples-tools-deploy.md) | `examples/market-app`, `tools/loadgen`, `tools/license-check`, `deploy/` |
+| [demo-system-app.md](demo-system-app.md) | the `demo-system` demo application: `webui-datasource-system` (OSHI), `demo-system.json` + profile, client defaults, slices |
 
 ## Server module dependency diagram
 

@@ -26,6 +26,8 @@ soliscode-webui/
 │   ├── webui-transport-inproc/
 │   ├── webui-transport-kafka/
 │   ├── webui-datasource-spi/        # plugin SPI + plugin TCK
+│   ├── webui-datasource-simulator/  # market simulator source (compiled into monolith/adapter)
+│   ├── webui-datasource-system/     # OSHI host-system source (demo-system app; ADR-0024)
 │   ├── webui-view-engine/           # tables, virtual tables, views, windowing
 │   ├── webui-conflation/            # scheduler, lanes, backpressure
 │   ├── webui-session/               # sessions, resume, subscription mgr, notification fan-out

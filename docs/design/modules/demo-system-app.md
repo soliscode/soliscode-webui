@@ -1,0 +1,257 @@
+# Demo-System Application (OSHI)
+
+A second bundled demo application, **`demo-system`**, that exposes live information about the
+machine the Java server runs on via the [OSHI](https://github.com/oshi/oshi) library (MIT; see
+[ADR-0024](../decisions/adr-0024-oshi-demo-system-source.md)). Its purpose is to drive further
+framework development with a concrete, non-financial feature set: several table-based panels
+(processes, disks, network interfaces), streaming graphs of machine performance (CPU, memory),
+and pie charts of current-value distributions — each slice creating real demand on a framework
+surface (tables today; time-series chart bindings and the Phase-2 chart catalog later). The
+Market demo (`client/apps/demo` + the monolith's bundled `demo.json`; the
+[examples-tools-deploy](examples-tools-deploy.md) `examples/market-app` card describes a
+planned tree that does not exist yet) remains the reference app; demo-system is the
+development driver.
+
+**Slice 1 (this design's build scope): one panel — the running processes in a table.**
+
+## Dependency isolation
+
+OSHI (and its JNA native-code transitives) is a demo dependency, not a framework one:
+
+- A new Maven module **`server/webui-datasource-system`** is the **only** module that declares
+  `com.github.oshi:oshi-core`. The version is pinned in the **parent POM** properties +
+  `dependencyManagement` (like `postgresql.version`), NOT in `webui-bom` — the BOM's surface
+  is SPI-exposed third-party versions only. Per the plugin layering rule
+  ([modules/README](README.md) §Layering), the module depends on `webui-datasource-spi` +
+  `webui-common` only; its external surface is the SPI plus OSHI. The name deliberately
+  follows `webui-datasource-simulator` (compiled-in-capable source modules) rather than
+  `webui-plugin-*` (external-integration plugins).
+- **Mechanical guard**: a maven-enforcer `bannedDependencies` rule in the parent POM bans
+  `com.github.oshi:*` and `net.java.dev.jna:*` repo-wide, in **its own enforcer execution**
+  (`ban-native-deps`) — separate from the existing `enforce` execution — so the two exempt
+  modules (`webui-datasource-system`; `webui-monolith-app`, which hits the ban only
+  *transitively* via its dependency on the module) override just that execution with
+  `skip=true` and keep `dependencyConvergence` + the other base rules intact. The isolation
+  is enforced, not aspirational.
+- `webui-monolith-app` adds a compile dependency on `webui-datasource-system` and preloads
+  the plugin class in its registry beside the market simulator. **Recorded consequence**
+  (ADR-0024): the `webui-monolith` image — used for dev, CI, *and small deployments*
+  (ADR-0002) — now carries OSHI + JNA. The production two-tier assemblies
+  (`webui-server-app`, `webui-adapter-app`) remain OSHI-free; that is the hard isolation
+  boundary. A monolith deployment that objects removes the one dependency, or runs the source
+  out-of-process from the shaded `-plugin` jar (below) via `webui.plugins.dir`.
+- **No OSHI executes outside `demo-system` — as an enforced invariant, not an assumption.**
+  The preloaded registry instantiates the plugin class at startup under every profile
+  (`MarketDataBackend` calls `new …Plugin().descriptor()`), and `DiscoveredPlugin` requires a
+  public no-arg constructor and re-instantiates per source/restart. Therefore:
+  `SystemInfoPlugin`'s constructor, static initializers, and `descriptor()` must not
+  reference any OSHI type; the OSHI-backed sampler is created lazily when the host starts the
+  source (first `init()`/subscription open), which the `MetadataSourceReconciler` does only
+  when the active definition declares a `soliscode.system` dataSource. A unit test pins the
+  invariant by loading `SystemInfoPlugin` through a filtering `ClassLoader` that refuses
+  `com.github.oshi.*`/`com.sun.jna.*` and asserting construction + `descriptor()` succeed
+  (OSHI is necessarily on the module's test classpath — the real-sampler smoke test needs
+  it — so exclusion is per-load, not per-execution).
+- **Java 25 native access**: JNA triggers restricted-native-access warnings (errors in a
+  future release). The documented `demo-system` launch —
+  `java --enable-native-access=ALL-UNNAMED -jar … --spring.profiles.active=dev,demo-system` —
+  and the system e2e `webServer` command carry the flag; the `dev`/`demo` launches don't need
+  it (no OSHI executes there, per the invariant above).
+
+## Server: `webui-datasource-system`
+
+- **Purpose**: a `DataSourcePlugin` (`soliscode.system`, SUBSCRIBE capability, ADR-0009)
+  publishing host-system tables sampled from OSHI on the host scheduler.
+- **Plugin-module contract** (doc 12 §plugins — followed in full, slice 1): `META-INF/services`
+  registration, descriptor with JSON config schema, `solis.spi.version` POM property
+  cross-checked against the descriptor, the datasource-SPI **TCK** subclass, the shaded
+  `-plugin` classifier jar (shade-excluding spi/common), and the packaging IT — all mirroring
+  `webui-datasource-simulator`.
+- **Key contents**:
+  - `SystemInfoPlugin` — descriptor, config, subscription lifecycle mirroring
+    `MarketSimulatorPlugin`: on subscribe, seed full rows via `onRecord`; per sample, emit
+    `onPatch` for changed fields of live pids, `onRecord` for new pids, deletes for exited
+    pids. All emission runs via the host `Scheduler` so a misbehaving listener is contained.
+  - `ProcessSampler` seam — **no OSHI type crosses it**:
+
+    ```java
+    interface ProcessSampler { List<ProcessSample> sample(); }
+    record ProcessSample(long pid, String name, String user, String state,
+        long kernelTimeMs, long userTimeMs, long upTimeMs,   // cumulative, per process
+        long rssBytes, long threadCount, long startTimeMs) {}
+    ```
+
+    The plugin computes `cpuPercent = (ΔkernelTimeMs + ΔuserTimeMs) / ΔupTimeMs × 100`
+    between consecutive samples of the same process, emitting `0` when `ΔupTimeMs ≤ 0`
+    (same-millisecond or non-monotonic samples — never NaN/Infinity into the column); the
+    OSHI implementation just copies `OSProcess` counters into `ProcessSample`. Delta computation, CPU%, pid churn, and
+    exited-pid deletes are all plugin logic, unit-tested against deterministic fake samplers.
+    The mandatory public no-arg constructor is production; a package-private constructor
+    injects fakes.
+  - **Pid reuse**: a process's identity is `(pid, startTimeMs)`. A known pid with a changed
+    `startTimeMs` is an exited process plus a new one: emit delete + fresh full row and reset
+    the prior-sample counters. The table key stays `pid` (single-column, per `RecordKey`).
+  - Config: `sampleIntervalMs` (default `2000`), `processLimit` (default `0` = all; when set,
+    **top-N by `cpuPercent`** computed over the full sweep, with explicit deletes for rows
+    that fall out of the cap — membership churn is inherent and bounded by N). The cap
+    **engages from the second sweep**: first-sweep `cpuPercent` is uniformly `0` (no prior
+    sample), so the first sweep seeds uncapped and the second applies the cap with deletes.
+  - **Overrun guard**: each sweep is timed; a sweep exceeding `sampleIntervalMs` logs and
+    flips health to `DEGRADED` (recovering on the next in-budget sweep). The host scheduler's
+    fixed-rate contract already prevents overlapping runs.
+- **Slice-1 table** — `processes`, keyed by `pid`:
+
+  | Column | Type | Source (via `ProcessSample`) |
+  |---|---|---|
+  | `pid` | int64 | `pid` |
+  | `name` | string | `name` |
+  | `user` | string | `user` (may be empty without privileges) |
+  | `state` | string | `state` |
+  | `cpuPercent` | float64 | computed between samples (above); `0` on first sight; may exceed 100 on multi-core hosts (matches `top`) |
+  | `rssBytes` | int64 | `rssBytes` |
+  | `threadCount` | int64 | `threadCount` |
+  | `startTime` | timestamp | `startTimeMs × 1000` — the metadata `timestamp` type's carrier is int64 **microseconds** (the `FieldMap` convention; OSHI reports ms) |
+
+  `commandLine` and executable `path` are **deliberately excluded** (exposure, below).
+- **Testing**: TCK subclass + unit tests driving `SystemInfoPlugin` through the SPI against
+  fake samplers (deterministic pid churn, CPU tick sequences, cap eviction, pid reuse); one
+  opt-in smoke test exercises the real OSHI sampler (`assumeTrue` non-empty; a skipped test
+  contributes nothing to JaCoCo, so the ≥ 0.80 line gate is carried entirely by the
+  fake-sampler tests); the packaging IT. **Build gates verified as part of the slice**:
+  `mvn -P license-check verify` (expect an allowlist addition for JNA's
+  `LGPL-2.1-or-later` spelling — JNA is dual-licensed LGPL-2.1/Apache-2.0, both
+  OSI-approved) and `dependencyConvergence` (OSHI brings `slf4j-api`; pin if it diverges
+  from the Boot-managed version).
+
+## Exposure (doc 09)
+
+The `processes` table publishes host process names, owning users, and lifetimes to any
+entitled session — host introspection, not business data. Posture:
+
+- **The operative gate is configuration**: `application-demo-system.yaml` sets
+  `webui.rbac.tables.processes` — `ResourceAuthorizer` resolves subscribe-time required roles
+  from `webui.rbac.tables.<table>` config, per its documented MVP bridge; the metadata
+  `requiredRoles` field is validated but **not yet read at subscribe time**. The table still
+  declares `requiredRoles` as the forward-looking source of truth, inert until the
+  Metadata-Service RBAC bridge lands (recorded follow-up). Under the demo's accept-all `dev`
+  auth both are moot by construction.
+- The app is **demo/dev-only**: `demo-system` is documented and tested only alongside `dev`.
+  Running the source in a production assembly is a deliberate operator act (drop the plugin
+  jar into `webui.plugins.dir` on an adapter) and inherits the standard doc-09 entitlement
+  path; the design endorses no production use.
+- The column set is minimized (no command lines, no paths, no environment).
+
+## Metadata: `demo-system.json`
+
+Bundled beside `demo.json` in `webui-monolith-app`; served under a new **`demo-system`**
+Spring profile (`application-demo-system.yaml`,
+`webui.metadata.bundled: /metadata/demo-system.json`). `DevMetadataController` extends its
+guard to `@Profile("dev & !demo & !demo-system")`; **`DevWorkspaceController` deliberately
+stays `dev & !demo`** — i.e. enabled under `demo-system` — giving the system e2e the
+per-test `/dev/workspace/reset` fixture the demo suite lacks.
+
+Slice-1 definition (metadataVersion 1.2): app `{id: "demo-system", version: "1.0.0", title:
+"SolisCode System Demo"}` (`/app/id` and `/app/version` are validator-required); one
+dataSource `{id: "system-info", plugin: "soliscode.system", adapterGroup: "monolith", config:
+{sampleIntervalMs: "1000"}}` (string-valued config, per the reconciler); one source table
+`processes` (columns above, key `["pid"]`, `requiredRoles`); one panel `panel.processes` — a
+table view over `processes`, default sort `cpuPercent` desc (a supported table-view surface —
+honored by the interpreter, **not** publish-validated: a typo'd column no-ops silently),
+columns sized for name/cpu/rss; menus empty (panels open via the catalog dialog).
+
+## Monolith serving path: metadata-driven source tables
+
+`MarketDataBackend` today hardcodes its served tables (`prices`/`blotter`/`ohlc-bars` + the
+static `tree`) and their `ColumnSchema`s — with a standing note that the Metadata Service
+should replace the hardcoding. Slice 1 takes the first step: **at startup**, the backend
+derives its bus-fed served set from the active definition — every `type: "source"` table
+whose dataSource's `adapterGroup` is the monolith's gets a feed, a demand entry, and a
+`TableHandle` whose schema is built from the metadata columns (the doc-07 column types map
+1:1 onto protocol `ColumnType`). Resulting served sets, stated per profile:
+
+- `dev` (dev-harness): `prices`, `blotter`, `ohlc-bars` — **unchanged** (the dev-harness
+  declarations match the hardcoded schemas exactly; the derivation is a true no-op here).
+- `demo`: `prices`, `blotter` — **narrowed by design**: `demo.json` declares no `ohlc-bars`
+  table, so `SUBSCRIBE ohlc-bars` becomes `UNKNOWN_TABLE` instead of an empty table. No demo
+  panel binds it; the narrowing is a correctness fix, and it is a behavior change, not a
+  no-op.
+- `demo-system`: `processes`.
+
+The static `tree` fixture is **gated on the active definition declaring a `tree` source
+table** (its schema derived from that declaration, seeding unchanged) — it follows the
+metadata, so `demo-system` does not expose an undeclared table.
+
+**Failure behavior**: the derivation **fails fast at startup on a broken definition** — a
+declared column type that doesn't map, or an in-group table bound to a missing dataSource,
+aborts boot with a message naming the definition and table (consistent with
+`MetadataService.publishBundled`'s fail-fast). A **legitimately empty** in-group set (an app
+with no streaming tables) logs and serves nothing — it is not an error. The derivation
+applies the same predicate as `MetadataSourceReconciler` (a keyless in-group table is
+skipped, not fatal), so the two sides never disagree about what "served" means.
+
+**ADR-0021 relationship**: this partially fulfills O4 ("new tables appear without client
+redeploy") — the served set now follows metadata, but is **frozen at boot**: a republish that
+adds a source table still yields `UNKNOWN_TABLE` until restart (unchanged from today).
+Republish adoption of the served set — feeds/demand/handles reconciling live, with the
+issue-#45 subscription-layer STALE path for schema changes — is the recorded follow-up.
+
+## Client
+
+No new packages. Two changes:
+
+- **`client/apps/demo` becomes app-aware in its defaults only**:
+  `DEFAULT_PANELS`/`DEFAULT_LINK_CHANNELS` become maps keyed by
+  `metadata.definition.app.id` — `demo` → the Market first-run layout + red link group
+  (unchanged); `demo-system` → `['panel.processes']`, no link seeding; **unknown app id** (e.g.
+  the dev-harness definition) → no defaults, empty layout + catalog. The HELLO
+  `clientApp: 'demo'` value deliberately stays constant — it identifies the shell binary, not
+  the served app.
+- **Workspace scoping (small framework change, `@soliscode/app-shell`)**: the shell today
+  saves/loads the constant workspace id `default`, while settings and themes are already
+  app-scoped — so flipping one origin between `demo` and `demo-system` would restore the
+  Market layout into the system app (panels mount blank on unresolved ids). **Only the
+  persisted document id passed to `workspaces.save/load` becomes `${appId}:default`**; the
+  `DEFAULT_WORKSPACE_ID` constant keeps its value as the cross-window **scope token** (it
+  feeds dialog/registry/saver-role/identity scopes and the `swp:${appId}:${workspaceId}`
+  Web-Lock keys, which are already app-scoped by construction — rescoping those would orphan
+  epoch keys and double-scope the strings). Existing `default` documents are orphaned
+  (dev-only, in-memory store today — acceptable; recorded rather than migrated).
+
+**E2E**: a second Playwright config in `client/apps/demo` (`playwright.system.config.ts`,
+`pnpm e2e:system`) with its **own `testDir` (`e2e-system/`)**, booting the monolith with
+`dev,demo-system` (+ the native-access flag) and asserting: the processes grid renders with
+rows, `pid`/`name`/`cpuPercent` columns present, and rows update across a sample tick
+(1 s shipped interval). Sort assertions pin to a stable ordering (`pid`) or assert
+non-increasing `cpuPercent` within a single rendered frame — never across ticks. Both configs'
+monolith `webServer` entries set **`reuseExistingServer: false`** (a leftover server from the
+*other* profile must be a fast failure, in both directions); the suites share ports (the shell
+hardcodes `:8080`) and run sequentially.
+
+## Failure modes
+
+- **Privilege-limited fields**: on hardened OSes some fields come back empty/zero without
+  elevation (`user`, occasionally `rssBytes`). Columns render the empty value; no row is
+  dropped for it.
+- **Sampler failure**: an OSHI exception fails that sample only — logged, health `DEGRADED`
+  after 3 consecutive failures, recovering on the next good sample. The subscription is not
+  torn down.
+- **Sweep overrun**: see the overrun guard above — `DEGRADED` + log, never overlapping runs.
+
+## Performance notes
+
+Sweep cost is a **measured acceptance criterion of the slice** (log the sweep duration;
+assert it stays under the interval on the dev machine), not an assumed number — full
+process-table sweeps on commodity hardware are typically milliseconds-to-tens-of-milliseconds
+against a 1–2 s interval, and the overrun guard covers the exception. All sampling runs on
+the host scheduler pool, never on a transport thread. Downstream, conflation (ADR-0014)
+handles the per-sample patch batch like any other source traffic.
+
+## Later slices (roadmap, not designed here)
+
+2. **Machine performance graphs** — `cpu` (per-core + total) and `memory` tables sampled on
+   the same plugin; streaming line/area charts. Expected to drive time-series chart-binding
+   work in [features/charts](../features/charts.md).
+3. **Current-value pie charts** — e.g. memory by top-N processes, filesystem usage. Drives the
+   Phase-2 chart catalog (pie is not in the MVP chart set).
+4. **More tables** — filesystems, network interfaces, JVM runtime — exercising column formats
+   (rates, bytes, percentages) and derived/virtual tables over live sources.
