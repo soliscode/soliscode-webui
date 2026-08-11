@@ -1545,6 +1545,17 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
       await waitFor(() => {
         expect(closeSpy).toHaveBeenCalled();
       });
+      // The close rides the FULL represent handoff — the row's own commit is a debounced local
+      // write a bare close would lose, so the launcher must be told to persist + re-present.
+      const broadcasts = (conn.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls;
+      expect(broadcasts).toContainEqual([
+        {
+          swpDialog: 'represent',
+          scope: SCOPE,
+          id: 'dialog.sc-settings',
+          presentation: 'drawer-right',
+        },
+      ]);
     } finally {
       closeSpy.mockRestore();
       location.hash = '';

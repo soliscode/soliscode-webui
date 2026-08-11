@@ -13,7 +13,15 @@
  * and closes this window.
  */
 import { ConfigProvider, Typography } from 'antd';
-import { useEffect, useMemo, useRef, useState, type ReactElement, type ReactNode } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactElement,
+  type ReactNode,
+} from 'react';
 import {
   createConnectionSettingsStore,
   createConnectionThemeStore,
@@ -186,19 +194,6 @@ export function DialogWindowShell({
 
   const scope = `${model.app.id}:${DEFAULT_WORKSPACE_ID}`;
 
-  // This dialog's OWN Settings content shows its presentation row (the emitted declaration is a
-  // normal visible setting) — a change away from `window` made THERE (or any external write that
-  // syncs in) must behave like the header switcher: the launcher's DialogHost re-presents
-  // in-page off its own watch, so this detached copy closes itself or two live copies remain.
-  useEffect(() => {
-    return chromeAccessor.watch(`${dialogId}.presentation`, () => {
-      const next = chromeAccessor.get<DialogPresentation | undefined>(`${dialogId}.presentation`);
-      if (next !== undefined && next !== 'window') {
-        window.close();
-      }
-    });
-  }, [chromeAccessor, dialogId]);
-
   // Session boundary self-close: only the authenticated → expired/unauthenticated TRANSITION
   // closes (the boot passes through unauthenticated/authenticating on its way up).
   const wasAuthenticatedRef = useRef(false);
@@ -266,21 +261,48 @@ export function DialogWindowShell({
     return (decl?.values ?? ['floating']) as DialogPresentation[];
   }, [model.settings, dialogId]);
 
-  const represent = (next: DialogPresentation): void => {
-    // Belt AND suspenders: persist locally (optimistic write; the flush races our close) and
-    // hand off to the launcher — the authoritative adopter — to persist + re-open in-page.
-    // TARGETED when the launcher is known (a broadcast would open one in-page copy per window
-    // that ever reused this popup); broadcast only as the no-launcher fallback, where has()
-    // gating on the receivers limits the adopters to windows actually tracking this dialog.
-    void chromeAccessor.set(`${dialogId}.presentation`, next, 'app');
-    const payload = { swpDialog: 'represent', scope, id: dialogId, presentation: next };
-    if (launcherRef.current !== null) {
-      connection.sendToWindow(launcherRef.current, payload);
-    } else {
-      connection.broadcastToWindows(payload);
-    }
-    window.close();
-  };
+  // One handoff only: represent() is reached from the header switcher AND from the presentation
+  // watch below (which its own local set re-fires) — the guard stops the re-entry.
+  const handedOffRef = useRef(false);
+  const represent = useCallback(
+    (next: DialogPresentation): void => {
+      if (handedOffRef.current) {
+        return;
+      }
+      handedOffRef.current = true;
+      // The local write is best-effort ONLY: it is debounced (500 ms) and this window closes
+      // now, so the flush can be lost with the popup. The handoff to the launcher — the
+      // authoritative adopter, which persists the choice itself and re-opens in-page — is what
+      // makes the switch durable. TARGETED when the launcher is known (a broadcast would open
+      // one in-page copy per window that ever reused this popup); broadcast only as the
+      // no-launcher fallback, where has() gating limits the adopters to windows actually
+      // tracking this dialog.
+      void chromeAccessor.set(`${dialogId}.presentation`, next, 'app');
+      const payload = { swpDialog: 'represent', scope, id: dialogId, presentation: next };
+      if (launcherRef.current !== null) {
+        connection.sendToWindow(launcherRef.current, payload);
+      } else {
+        connection.broadcastToWindows(payload);
+      }
+      window.close();
+    },
+    [chromeAccessor, connection, scope, dialogId]
+  );
+
+  // This dialog's OWN Settings content shows its presentation row (the emitted declaration is a
+  // normal visible setting) — a change away from `window` made THERE must run the SAME handoff
+  // as the header switcher: the row's commit is only an optimistic local write (debounced
+  // persistence a bare window.close() would race and lose), so the launcher must be told to
+  // persist + re-present. An external already-committed write syncing in takes the same path;
+  // the duplicate represent a launcher may then see is dropped by its has() gate.
+  useEffect(() => {
+    return chromeAccessor.watch(`${dialogId}.presentation`, () => {
+      const next = chromeAccessor.get<DialogPresentation | undefined>(`${dialogId}.presentation`);
+      if (next !== undefined && next !== 'window') {
+        represent(next);
+      }
+    });
+  }, [chromeAccessor, dialogId, represent]);
 
   let body: ReactNode;
   if (dialogId === 'dialog.sc-themes') {
