@@ -207,16 +207,22 @@ export function DialogWindowShell({
 
   // Liveness: ping; any main shell pongs; a drought means the last non-dialog window is gone.
   // Also: honour the focus assist, and self-identify pings are ignored by main shells only —
-  // a fellow dialog window's ping must NOT count as a pong here.
+  // a fellow dialog window's ping must NOT count as a pong here. A pong whose `owns` lists this
+  // dialog identifies a launcher — the represent handoff targets the most recent one (the boot
+  // focus broadcast fires before this listener exists, so ownership rides the pong).
+  const launcherRef = useRef<string | null>(null);
   useEffect(() => {
     let lastPong = Date.now();
-    const off = connection.onWindowMessage((_from, payload) => {
+    const off = connection.onWindowMessage((fromWindowId, payload) => {
       const msg = parseDialogWindowPayload(payload);
       if (msg === null || msg.scope !== scope) {
         return;
       }
       if (msg.swpDialog === 'pong') {
         lastPong = Date.now();
+        if (msg.owns.includes(dialogId)) {
+          launcherRef.current = fromWindowId;
+        }
       } else if (msg.swpDialog === 'focus' && msg.id === dialogId) {
         window.focus();
       }
@@ -249,14 +255,17 @@ export function DialogWindowShell({
 
   const represent = (next: DialogPresentation): void => {
     // Belt AND suspenders: persist locally (optimistic write; the flush races our close) and
-    // broadcast so the launcher — the authoritative adopter — persists + re-opens in-page.
+    // hand off to the launcher — the authoritative adopter — to persist + re-open in-page.
+    // TARGETED when the launcher is known (a broadcast would open one in-page copy per window
+    // that ever reused this popup); broadcast only as the no-launcher fallback, where has()
+    // gating on the receivers limits the adopters to windows actually tracking this dialog.
     void chromeAccessor.set(`${dialogId}.presentation`, next, 'app');
-    connection.broadcastToWindows({
-      swpDialog: 'represent',
-      scope,
-      id: dialogId,
-      presentation: next,
-    });
+    const payload = { swpDialog: 'represent', scope, id: dialogId, presentation: next };
+    if (launcherRef.current !== null) {
+      connection.sendToWindow(launcherRef.current, payload);
+    } else {
+      connection.broadcastToWindows(payload);
+    }
     window.close();
   };
 

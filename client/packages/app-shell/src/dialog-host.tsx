@@ -133,10 +133,15 @@ export function DialogHost({
   const openersRef = useRef(new Map<string, HTMLElement | null>());
   // A change of a dialog's presentation setting must re-render the host (it reads imperatively via
   // presentationOf, so it subscribes to every known dialog's setting; StrictMode-safe cleanup).
+  // The watch also owns the EXTERNAL-write window path — see driveExternalWindowRef below.
   const [, bump] = useState(0);
+  // The latest external-write handler behind a ref: the watch subscription is keyed on the
+  // accessor alone and must not re-subscribe as openIds/overrides churn.
+  const driveExternalWindowRef = useRef<(id: string) => void>(() => undefined);
   useEffect(() => {
     const offs = Object.keys(KNOWN_DIALOGS).map((id) =>
       accessor.watch(`${id}.presentation`, () => {
+        driveExternalWindowRef.current(id);
         bump((n) => n + 1);
       })
     );
@@ -182,6 +187,44 @@ export function DialogHost({
     pendingRestoreRef.current = null;
     el?.focus();
   }, [openIds]);
+
+  // An EXTERNAL presentation write (a Settings row, another window's settings sync) can flip an
+  // OPEN dialog to `window` without passing through open()/the switcher — without this, the
+  // render filter would silently hide the dialog and no detached window would ever exist. Any
+  // external write first clears a stale popup-block override (the fallback must not shadow the
+  // new choice); a write RESOLVING to `window` for an open dialog drives the opener: a LOCAL
+  // settings click still carries the user's gesture (the optimistic write fires watches
+  // synchronously inside the click), while a cross-window sync arrives gestureless and takes
+  // the ordinary popup-block fallback + toast.
+  const driveExternalWindow = (id: string): void => {
+    setBlockedOverrides((current) => {
+      if (!(id in current)) {
+        return current;
+      }
+      return Object.fromEntries(Object.entries(current).filter(([key]) => key !== id));
+    });
+    if (!openIds.includes(id)) {
+      return;
+    }
+    const declared = presentationOptions[id];
+    const options = declared?.options ?? ['floating'];
+    const chosen = accessor.get<DialogPresentation | undefined>(`${id}.presentation`);
+    if (chosen !== 'window' || !options.includes('window')) {
+      return;
+    }
+    const result = windowOpener?.open(id) ?? 'blocked';
+    if (result === 'blocked') {
+      const fallback = windowFallback(options);
+      setBlockedOverrides((current) => ({ ...current, [id]: fallback }));
+      onWindowBlocked?.(id, fallback);
+    }
+  };
+  // Ref write happens post-commit (not during render — react-compiler rule); a synchronous watch
+  // fired from a settings click therefore runs the handler from the LAST commit, whose captured
+  // openIds are exactly the ids open at event time.
+  useEffect(() => {
+    driveExternalWindowRef.current = driveExternalWindow;
+  });
 
   const closeInternal = useCallback(
     (id: string, restoreFocus: boolean) => {
@@ -322,9 +365,11 @@ export function DialogHost({
               // Switching TO the window presentation drives the opener in THIS event handler (the
               // user's gesture — an effect-deferred window.open is popup-blocked). The choice is
               // persisted either way; a block presents the canonical fallback transiently.
+              let windowBlocked = false;
               if (next === 'window') {
                 const result = windowOpener?.open(id) ?? 'blocked';
                 if (result === 'blocked') {
+                  windowBlocked = true;
                   const options = presentationOptions[id]?.options ?? ['floating'];
                   const fallback = windowFallback(options);
                   setBlockedOverrides((current) => ({ ...current, [id]: fallback }));
@@ -341,8 +386,9 @@ export function DialogHost({
               for (const other of incumbents) {
                 openersRef.current.delete(other);
               }
-              if (next !== 'window') {
-                // An explicit in-page choice supersedes any popup-block fallback.
+              if (!windowBlocked) {
+                // An explicit in-page choice — or a SUCCESSFUL window retry (the user allowed
+                // popups) — supersedes any lingering popup-block fallback.
                 setBlockedOverrides((current) => {
                   if (!(id in current)) {
                     return current;

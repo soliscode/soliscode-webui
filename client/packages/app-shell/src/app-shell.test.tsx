@@ -1477,7 +1477,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     await flushMicrotasks();
     conn.emitWindowMessage('w-dialog', { swpDialog: 'ping', scope: SCOPE, id: 'dialog.sc-themes' });
     const broadcasts = (conn.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls;
-    expect(broadcasts).toContainEqual([{ swpDialog: 'pong', scope: SCOPE }]);
+    expect(broadcasts).toContainEqual([{ swpDialog: 'pong', scope: SCOPE, owns: [] }]);
   });
 
   it('switching an open dialog to `window` opens the named detached window; represent re-opens in-page', async () => {
@@ -1554,7 +1554,9 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
       });
       expect(document.querySelector('.ant-modal')).not.toBeNull();
       expect(document.querySelector('[data-settings-dialog]')).not.toBeNull();
-      expect(openSpy).toHaveBeenCalledTimes(1);
+      // Two attempts: the switcher drive + the watch echo of its own setting write (both
+      // blocked). The same-key toast coalesces, and the stored choice was never rewritten.
+      expect(openSpy).toHaveBeenCalledTimes(2);
     } finally {
       openSpy.mockRestore();
     }

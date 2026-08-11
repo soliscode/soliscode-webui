@@ -760,7 +760,13 @@ function MainShell({
         return;
       }
       if (msg.swpDialog === 'ping') {
-        connection.broadcastToWindows({ swpDialog: 'pong', scope: dialogScope });
+        // The pong doubles as an ownership claim: `owns` tells the detached window which main
+        // window launched/tracks it, so its represent handoff can target ONE adopter.
+        connection.broadcastToWindows({
+          swpDialog: 'pong',
+          scope: dialogScope,
+          owns: [...dialogWindowsRef.current.keys()],
+        });
       } else if (msg.swpDialog === 'represent' && dialogWindowsRef.current.has(msg.id)) {
         const entry = dialogWindowsRef.current.get(msg.id);
         if (entry !== undefined) {

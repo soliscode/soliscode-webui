@@ -475,4 +475,97 @@ describe('DialogHost window presentation (ADR-0022 slice 4)', () => {
     expect(openMock).toHaveBeenCalledTimes(2); // window retried, not the stale fallback
     expect(onWindowBlocked).toHaveBeenCalledTimes(2);
   });
+
+  it('a successful window RETRY from the fallback surface clears the override (Codex re-review)', async () => {
+    let blocked = true;
+    const { accessor } = fakeAccessor({ 'dialog.sc-settings.presentation': 'window' });
+    const serviceRef: { current: DialogService | null } = { current: null };
+    const openMock = vi.fn<(id: string) => 'opened' | 'blocked'>(() =>
+      blocked ? 'blocked' : 'opened'
+    );
+    render(
+      <DialogHost
+        accessor={accessor}
+        presentationOptions={{
+          'dialog.sc-settings': { options: [...ALL4], default: 'floating' },
+        }}
+        content={{ 'dialog.sc-settings': () => <StatefulBody label="settings" /> }}
+        serviceRef={serviceRef}
+        windowOpener={{ open: (id) => openMock(id), close: () => undefined }}
+      >
+        <div>app</div>
+      </DialogHost>
+    );
+    act(() => {
+      serviceRef.current?.open('dialog.sc-settings');
+    });
+    await screen.findByText('settings:0'); // blocked → floating fallback
+    // Popups now allowed: the user retries via the fallback surface's window switcher.
+    blocked = false;
+    fireEvent.click(document.querySelector('[data-present-as="window"]') as Element);
+    // 1: the blocked initial open; 2: the switcher retry; 3: the watch echo of the switcher's
+    // own setting write — an idempotent named-target re-drive (reuse → focus), by design.
+    expect(openMock).toHaveBeenCalledTimes(3);
+    await waitFor(() => {
+      expect(screen.queryByText(/settings:/)).toBeNull(); // fallback gone: content is DETACHED
+    });
+    expect(document.querySelector('.ant-modal')).toBeNull();
+    expect(serviceRef.current?.isOpen('dialog.sc-settings')).toBe(true);
+  });
+
+  it('an EXTERNAL settings write to `window` on an OPEN dialog drives the opener (Codex re-review)', async () => {
+    const { accessor } = fakeAccessor({});
+    const serviceRef: { current: DialogService | null } = { current: null };
+    const openMock = vi.fn<(id: string) => 'opened' | 'blocked'>(() => 'opened');
+    render(
+      <DialogHost
+        accessor={accessor}
+        presentationOptions={{
+          'dialog.sc-settings': { options: [...ALL4], default: 'floating' },
+        }}
+        content={{ 'dialog.sc-settings': () => <StatefulBody label="settings" /> }}
+        serviceRef={serviceRef}
+        windowOpener={{ open: (id) => openMock(id), close: () => undefined }}
+      >
+        <div>app</div>
+      </DialogHost>
+    );
+    act(() => {
+      serviceRef.current?.open('dialog.sc-settings'); // floating
+    });
+    await screen.findByText('settings:0');
+    // A Settings-surface row (or another window's sync) writes the presentation directly —
+    // the dialog must DETACH, not silently vanish.
+    await act(async () => {
+      await accessor.set('dialog.sc-settings.presentation', 'window', 'app');
+    });
+    expect(openMock).toHaveBeenCalledWith('dialog.sc-settings');
+    await waitFor(() => {
+      expect(screen.queryByText(/settings:/)).toBeNull();
+    });
+    expect(serviceRef.current?.isOpen('dialog.sc-settings')).toBe(true);
+  });
+
+  it('an external write to window on a CLOSED dialog does not open anything', async () => {
+    const { accessor } = fakeAccessor({});
+    const serviceRef: { current: DialogService | null } = { current: null };
+    const openMock = vi.fn<(id: string) => 'opened' | 'blocked'>(() => 'opened');
+    render(
+      <DialogHost
+        accessor={accessor}
+        presentationOptions={{
+          'dialog.sc-settings': { options: [...ALL4], default: 'floating' },
+        }}
+        content={{ 'dialog.sc-settings': () => <StatefulBody label="settings" /> }}
+        serviceRef={serviceRef}
+        windowOpener={{ open: (id) => openMock(id), close: () => undefined }}
+      >
+        <div>app</div>
+      </DialogHost>
+    );
+    await act(async () => {
+      await accessor.set('dialog.sc-settings.presentation', 'window', 'app');
+    });
+    expect(openMock).not.toHaveBeenCalled();
+  });
 });

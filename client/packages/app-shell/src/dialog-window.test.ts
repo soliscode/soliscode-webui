@@ -56,9 +56,12 @@ describe('parseDialogWindowPayload', () => {
       scope,
       id: 'd',
     });
-    expect(parseDialogWindowPayload({ swpDialog: 'pong', scope })).toEqual({
+    expect(
+      parseDialogWindowPayload({ swpDialog: 'pong', scope, owns: ['dialog.sc-settings'] })
+    ).toEqual({
       swpDialog: 'pong',
       scope,
+      owns: ['dialog.sc-settings'],
     });
     expect(
       parseDialogWindowPayload({ swpDialog: 'represent', scope, id: 'd', presentation: 'floating' })
@@ -69,7 +72,9 @@ describe('parseDialogWindowPayload', () => {
     expect(parseDialogWindowPayload(null)).toBeNull();
     expect(parseDialogWindowPayload('ping')).toBeNull();
     expect(parseDialogWindowPayload({ swpDialog: 'ping', scope })).toBeNull(); // no id
-    expect(parseDialogWindowPayload({ swpDialog: 'pong' })).toBeNull(); // no scope
+    expect(parseDialogWindowPayload({ swpDialog: 'pong', owns: [] })).toBeNull(); // no scope
+    expect(parseDialogWindowPayload({ swpDialog: 'pong', scope })).toBeNull(); // no owns
+    expect(parseDialogWindowPayload({ swpDialog: 'pong', scope, owns: [7] })).toBeNull(); // non-string owns
     expect(parseDialogWindowPayload({ swpDialog: 'represent', scope, id: 'd' })).toBeNull();
     expect(
       parseDialogWindowPayload({ swpDialog: 'represent', scope, id: 'd', presentation: 'popup' })

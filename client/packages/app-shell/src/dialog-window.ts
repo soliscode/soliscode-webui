@@ -46,14 +46,20 @@ export function windowFallback(options: readonly DialogPresentation[]): DialogPr
  *    the reliable path; this covers browsers that ignore programmatic focus on the proxy).
  *  - `ping`/`pong` — the detached window's liveness probe: it pings; any main (non-dialog) shell
  *    pongs; a ping drought means the last non-dialog window is gone and the dialog self-closes
- *    (it never counts for the T11 last-window prompt).
- *  - `represent` — the detached window's switcher chose an in-page presentation: the launcher
- *    persists the choice and re-opens the dialog locally; the detached window closes itself.
+ *    (it never counts for the T11 last-window prompt). The pong carries `owns` — the responding
+ *    window's tracked dialog ids — so the detached window learns which window launched it (the
+ *    most recent responder that owns it wins; a boot-time focus broadcast fires before the child
+ *    can listen, so ownership must ride the steady-state channel).
+ *  - `represent` — the detached window's switcher chose an in-page presentation: sent
+ *    point-to-point to the known launcher (a single adopter — a broadcast would open one in-page
+ *    copy PER window that ever reused the popup), broadcast only as a no-launcher fallback; the
+ *    adopter persists the choice and re-opens the dialog locally; the detached window closes
+ *    itself.
  */
 export type DialogWindowPayload =
   | { swpDialog: 'focus'; scope: string; id: string }
   | { swpDialog: 'ping'; scope: string; id: string }
-  | { swpDialog: 'pong'; scope: string }
+  | { swpDialog: 'pong'; scope: string; owns: string[] }
   | { swpDialog: 'represent'; scope: string; id: string; presentation: DialogPresentation };
 
 /** Parse a windowMessage payload as {@link DialogWindowPayload}; null for anything else. */
@@ -67,7 +73,11 @@ export function parseDialogWindowPayload(payload: unknown): DialogWindowPayload 
     return null;
   }
   if (record.swpDialog === 'pong') {
-    return { swpDialog: 'pong', scope: record.scope };
+    const owns: unknown = (payload as { owns?: unknown }).owns;
+    if (!Array.isArray(owns) || owns.some((entry) => typeof entry !== 'string')) {
+      return null;
+    }
+    return { swpDialog: 'pong', scope: record.scope, owns: owns as string[] };
   }
   if (typeof record.id !== 'string') {
     return null;
