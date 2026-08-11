@@ -45,7 +45,7 @@ describe('buildChartOption', () => {
     // Explicit slider geometry (#112): its band sits below the contained axis labels.
     expect(option.dataZoom).toEqual([
       { type: 'inside' },
-      { type: 'slider', bottom: 6, height: 18 },
+      { type: 'slider', bottom: 8, height: 16 },
     ]);
     expect(option.legend).toMatchObject({ data: ['s1', 'Ask'] });
 
@@ -150,7 +150,9 @@ describe('buildChartOption', () => {
     );
     expect(option.series).toEqual([]);
     // Pinned to the top with no `data` → ECharts auto-derives the names (#112 layout).
-    expect(option.legend).toEqual({ type: 'scroll', top: 0, left: 8, right: 8 });
+    // `right` alongside `left` would be dead config (ECharts box layout keeps one); the right
+    // inset rides the padding.
+    expect(option.legend).toEqual({ type: 'scroll', top: 0, left: 8, padding: [5, 8, 5, 5] });
   });
 
   it('keeps a single grid for a candlestick with no volume', () => {
@@ -229,7 +231,7 @@ describe('buildChartOption', () => {
     // Zoom + crosshair span both panes.
     expect(option.dataZoom).toEqual([
       { type: 'inside', xAxisIndex: [0, 1] },
-      { type: 'slider', xAxisIndex: [0, 1], bottom: 6, height: 18 },
+      { type: 'slider', xAxisIndex: [0, 1], bottom: 8, height: 16 },
     ]);
     expect(option.axisPointer).toEqual({ link: [{ xAxisIndex: 'all' }] });
 
