@@ -1477,7 +1477,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     await flushMicrotasks();
     conn.emitWindowMessage('w-dialog', { swpDialog: 'ping', scope: SCOPE, id: 'dialog.sc-themes' });
     const broadcasts = (conn.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls;
-    expect(broadcasts).toContainEqual([{ swpDialog: 'pong', scope: SCOPE, owns: [] }]);
+    expect(broadcasts).toContainEqual([{ swpDialog: 'pong', scope: SCOPE }]);
   });
 
   it('switching an open dialog to `window` opens the named detached window; represent re-opens in-page', async () => {
@@ -1608,7 +1608,7 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     }
   });
 
-  it('the represent handoff targets the FRESHEST owner (a later reuse supersedes the launcher)', async () => {
+  it('the represent handoff is a BROADCAST (no targeted silent-drop mode)', async () => {
     location.hash = '#swpDialog=dialog.sc-settings';
     const closeSpy = vi.spyOn(window, 'close').mockImplementation(() => undefined);
     try {
@@ -1617,17 +1617,14 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
       await waitFor(() => {
         expect(document.querySelector('[data-present-as="drawer-right"]')).not.toBeNull();
       });
-      // w-A launched (pong claims ownership); w-B then reused (its drive broadcasts focus).
-      conn.emitWindowMessage('w-A', {
-        swpDialog: 'pong',
-        scope: SCOPE,
-        owns: ['dialog.sc-settings'],
-      });
-      conn.emitWindowMessage('w-B', { swpDialog: 'focus', scope: SCOPE, id: 'dialog.sc-settings' });
+      // Even with a known-alive launcher (its pong just arrived), the handoff broadcasts —
+      // a targeted send to a window that closed a moment ago would be silently dropped and
+      // the switch lost; every receiver persists idempotently instead.
+      conn.emitWindowMessage('w-A', { swpDialog: 'pong', scope: SCOPE });
       fireEvent.click(document.querySelector('[data-present-as="drawer-right"]') as Element);
-      const sends = (conn.client.sendToWindow as ReturnType<typeof vi.fn>).mock.calls;
-      expect(sends).toContainEqual([
-        'w-B',
+      expect((conn.client.sendToWindow as ReturnType<typeof vi.fn>).mock.calls).toEqual([]);
+      const broadcasts = (conn.client.broadcastToWindows as ReturnType<typeof vi.fn>).mock.calls;
+      expect(broadcasts).toContainEqual([
         {
           swpDialog: 'represent',
           scope: SCOPE,

@@ -38,7 +38,6 @@ import {
   DIALOG_PING_INTERVAL_MS,
   DIALOG_PONG_TIMEOUT_MS,
   parseDialogWindowPayload,
-  pickFreshOwner,
 } from './dialog-window.js';
 import {
   DIALOG_PRESENTATIONS,
@@ -215,27 +214,18 @@ export function DialogWindowShell({
   }, [connection]);
 
   // Liveness: ping; any main shell pongs; a drought means the last non-dialog window is gone.
-  // Also: honour the focus assist, and self-identify pings are ignored by main shells only —
-  // a fellow dialog window's ping must NOT count as a pong here. OWNERSHIP (who tracks this
-  // dialog → the represent-handoff target) is a freshness map, not a single id: a pong whose
-  // `owns` lists this dialog and a focus assist (a reuse drive from ANY main shell) both stamp
-  // their sender, and represent() targets only a FRESH owner — a stale one likely closed, and
-  // sendToWindow to a dead id is a silent drop that would swallow the handoff.
-  const ownersRef = useRef(new Map<string, number>());
+  // Also: honour the focus assist. Self-identify pings are ignored by main shells only —
+  // a fellow dialog window's ping must NOT count as a pong here.
   useEffect(() => {
     let lastPong = Date.now();
-    const off = connection.onWindowMessage((fromWindowId, payload) => {
+    const off = connection.onWindowMessage((_fromWindowId, payload) => {
       const msg = parseDialogWindowPayload(payload);
       if (msg === null || msg.scope !== scope) {
         return;
       }
       if (msg.swpDialog === 'pong') {
         lastPong = Date.now();
-        if (msg.owns.includes(dialogId)) {
-          ownersRef.current.set(fromWindowId, Date.now());
-        }
       } else if (msg.swpDialog === 'focus' && msg.id === dialogId) {
-        ownersRef.current.set(fromWindowId, Date.now()); // a reuse drive: the sender tracks us
         window.focus();
       }
     });
@@ -275,20 +265,18 @@ export function DialogWindowShell({
       }
       handedOffRef.current = true;
       // The local write is best-effort ONLY: it is debounced (500 ms) and this window closes
-      // now, so the flush can be lost with the popup. The handoff to the launcher — the
-      // authoritative adopter, which persists the choice itself and re-opens in-page — is what
-      // makes the switch durable. TARGETED when the launcher is known (a broadcast would open
-      // one in-page copy per window that ever reused this popup); broadcast only as the
-      // no-launcher fallback, where has() gating limits the adopters to windows actually
-      // tracking this dialog.
+      // now, so the flush can be lost with the popup. Durability comes from the BROADCAST
+      // handoff: every main shell persists the choice (idempotent — same value), so no silent
+      // targeted-send drop mode exists; windows tracking this popup re-open in-page. (Targeting
+      // one adopter cannot prevent multi-window re-presents anyway — the synced setting makes
+      // every tracker's DialogHost re-present its own open dialog regardless.)
       void chromeAccessor.set(`${dialogId}.presentation`, next, 'app');
-      const payload = { swpDialog: 'represent', scope, id: dialogId, presentation: next };
-      const target = pickFreshOwner(ownersRef.current, Date.now());
-      if (target !== null) {
-        connection.sendToWindow(target, payload);
-      } else {
-        connection.broadcastToWindows(payload);
-      }
+      connection.broadcastToWindows({
+        swpDialog: 'represent',
+        scope,
+        id: dialogId,
+        presentation: next,
+      });
       window.close();
     },
     [chromeAccessor, connection, scope, dialogId]

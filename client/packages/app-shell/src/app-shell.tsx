@@ -768,13 +768,7 @@ function MainShell({
         return;
       }
       if (msg.swpDialog === 'ping') {
-        // The pong doubles as an ownership claim: `owns` tells the detached window which main
-        // window launched/tracks it, so its represent handoff can target ONE adopter.
-        connection.broadcastToWindows({
-          swpDialog: 'pong',
-          scope: dialogScope,
-          owns: [...dialogWindowsRef.current.keys()],
-        });
+        connection.broadcastToWindows({ swpDialog: 'pong', scope: dialogScope });
       } else if (msg.swpDialog === 'represent') {
         // EVERY receiver persists the choice (identical value — idempotent across windows): the
         // detached window's own write is debounced and dies with the popup, so persistence must

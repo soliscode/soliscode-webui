@@ -1,11 +1,9 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-  DIALOG_PONG_TIMEOUT_MS,
   dialogDirectiveHash,
   dialogWindowName,
   parseDialogWindowPayload,
-  pickFreshOwner,
   readDialogDirective,
   windowFallback,
 } from './dialog-window.js';
@@ -58,12 +56,9 @@ describe('parseDialogWindowPayload', () => {
       scope,
       id: 'd',
     });
-    expect(
-      parseDialogWindowPayload({ swpDialog: 'pong', scope, owns: ['dialog.sc-settings'] })
-    ).toEqual({
+    expect(parseDialogWindowPayload({ swpDialog: 'pong', scope })).toEqual({
       swpDialog: 'pong',
       scope,
-      owns: ['dialog.sc-settings'],
     });
     expect(
       parseDialogWindowPayload({ swpDialog: 'represent', scope, id: 'd', presentation: 'floating' })
@@ -74,35 +69,11 @@ describe('parseDialogWindowPayload', () => {
     expect(parseDialogWindowPayload(null)).toBeNull();
     expect(parseDialogWindowPayload('ping')).toBeNull();
     expect(parseDialogWindowPayload({ swpDialog: 'ping', scope })).toBeNull(); // no id
-    expect(parseDialogWindowPayload({ swpDialog: 'pong', owns: [] })).toBeNull(); // no scope
-    expect(parseDialogWindowPayload({ swpDialog: 'pong', scope })).toBeNull(); // no owns
-    expect(parseDialogWindowPayload({ swpDialog: 'pong', scope, owns: [7] })).toBeNull(); // non-string owns
+    expect(parseDialogWindowPayload({ swpDialog: 'pong' })).toBeNull(); // no scope
     expect(parseDialogWindowPayload({ swpDialog: 'represent', scope, id: 'd' })).toBeNull();
     expect(
       parseDialogWindowPayload({ swpDialog: 'represent', scope, id: 'd', presentation: 'popup' })
     ).toBeNull(); // not a known presentation
     expect(parseDialogWindowPayload({ swpMove: 'adoptReady', adoptId: 'x' })).toBeNull();
-  });
-});
-
-describe('pickFreshOwner (represent-handoff targeting)', () => {
-  it('picks the most recently seen owner', () => {
-    const owners = new Map([
-      ['w-A', 1_000],
-      ['w-B', 5_000],
-    ]);
-    expect(pickFreshOwner(owners, 6_000)).toBe('w-B');
-  });
-
-  it('ignores STALE owners (their window stopped ponging — a targeted send would silently drop)', () => {
-    const owners = new Map([['w-A', 0]]);
-    expect(pickFreshOwner(owners, DIALOG_PONG_TIMEOUT_MS + 1)).toBeNull();
-    // A stale A must not shadow a fresh B.
-    owners.set('w-B', DIALOG_PONG_TIMEOUT_MS);
-    expect(pickFreshOwner(owners, DIALOG_PONG_TIMEOUT_MS + 1)).toBe('w-B');
-  });
-
-  it('returns null with no owners at all', () => {
-    expect(pickFreshOwner(new Map(), 1_000)).toBeNull();
   });
 });

@@ -46,20 +46,19 @@ export function windowFallback(options: readonly DialogPresentation[]): DialogPr
  *    the reliable path; this covers browsers that ignore programmatic focus on the proxy).
  *  - `ping`/`pong` — the detached window's liveness probe: it pings; any main (non-dialog) shell
  *    pongs; a ping drought means the last non-dialog window is gone and the dialog self-closes
- *    (it never counts for the T11 last-window prompt). The pong carries `owns` — the responding
- *    window's tracked dialog ids — so the detached window learns which window launched it (the
- *    most recent responder that owns it wins; a boot-time focus broadcast fires before the child
- *    can listen, so ownership must ride the steady-state channel).
- *  - `represent` — the detached window's switcher chose an in-page presentation: sent
- *    point-to-point to the known launcher (a single adopter — a broadcast would open one in-page
- *    copy PER window that ever reused the popup), broadcast only as a no-launcher fallback; the
- *    adopter persists the choice and re-opens the dialog locally; the detached window closes
- *    itself.
+ *    (it never counts for the T11 last-window prompt).
+ *  - `represent` — the detached window chose an in-page presentation: BROADCAST, deliberately.
+ *    A targeted send has a silent-drop mode (a just-closed target swallows the handoff — there
+ *    is no delivery ack), and targeting cannot prevent multi-window re-presents anyway: the
+ *    persisted setting syncs to every window and each tracker's DialogHost re-presents its own
+ *    open dialog off its watch regardless. So EVERY receiver persists the choice (identical
+ *    value — idempotent), only windows tracking the popup re-open immediately, and the detached
+ *    window closes itself.
  */
 export type DialogWindowPayload =
   | { swpDialog: 'focus'; scope: string; id: string }
   | { swpDialog: 'ping'; scope: string; id: string }
-  | { swpDialog: 'pong'; scope: string; owns: string[] }
+  | { swpDialog: 'pong'; scope: string }
   | { swpDialog: 'represent'; scope: string; id: string; presentation: DialogPresentation };
 
 /** Parse a windowMessage payload as {@link DialogWindowPayload}; null for anything else. */
@@ -73,11 +72,7 @@ export function parseDialogWindowPayload(payload: unknown): DialogWindowPayload 
     return null;
   }
   if (record.swpDialog === 'pong') {
-    const owns: unknown = (payload as { owns?: unknown }).owns;
-    if (!Array.isArray(owns) || owns.some((entry) => typeof entry !== 'string')) {
-      return null;
-    }
-    return { swpDialog: 'pong', scope: record.scope, owns: owns as string[] };
+    return { swpDialog: 'pong', scope: record.scope };
   }
   if (typeof record.id !== 'string') {
     return null;
@@ -98,25 +93,6 @@ export function parseDialogWindowPayload(payload: unknown): DialogWindowPayload 
     };
   }
   return null;
-}
-
-/**
- * Pick the represent-handoff target: the most recently seen owner still within the liveness
- * window. A stale entry (its window stopped ponging — likely closed; `sendToWindow` to a dead
- * id is a SILENT drop) must not swallow the handoff — the caller broadcasts instead.
- */
-export function pickFreshOwner(owners: ReadonlyMap<string, number>, now: number): string | null {
-  let best: string | null = null;
-  let bestAt = -Infinity;
-  for (const [windowId, seenAt] of owners) {
-    // >= so an equal-timestamp tie goes to the LATER-seen entry (Map iteration is insertion
-    // order, i.e. chronological for distinct windows) — two stamps can share a millisecond.
-    if (now - seenAt <= DIALOG_PONG_TIMEOUT_MS && seenAt >= bestAt) {
-      best = windowId;
-      bestAt = seenAt;
-    }
-  }
-  return best;
 }
 
 /** How often a detached dialog window announces liveness pings. */
