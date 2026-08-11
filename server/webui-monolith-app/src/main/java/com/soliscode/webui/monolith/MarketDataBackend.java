@@ -63,13 +63,6 @@ public final class MarketDataBackend {
     /** The blotter's parent-reference column (a self-reference into the order-key space). */
     public static final String BLOTTER_PARENT_COLUMN = MarketSimulatorPlugin.COL_PARENT;
 
-    /**
-     * The real OHLC-bar candlestick source (M6.22 / issue #55): the simulator aggregates each symbol's
-     * ticks into a current bar per interval, so the candlestick binds to genuine open/high/low/close
-     * columns instead of aliasing {@code price}. Fed by a dedicated dense {@code ohlc-sim} dataSource.
-     */
-    public static final String OHLC_TABLE_REF = MarketSimulatorPlugin.OHLC_TABLE;
-
     private static final String SOURCE_ID = TABLE_REF + "-sim";
     private static final String UI_SERVER_ID = "monolith-ui";
     /** The adapter group whose plugin host runs the demo sources (their data-source `adapterGroup`). */

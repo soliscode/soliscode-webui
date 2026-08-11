@@ -179,8 +179,10 @@ whose dataSource's `adapterGroup` is the monolith's gets a feed, a demand entry,
 - `demo-system`: `processes`.
 
 The static `tree` fixture is **gated on the active definition declaring a `tree` source
-table** (its schema derived from that declaration, seeding unchanged) — it follows the
-metadata, so `demo-system` does not expose an undeclared table.
+table bound to an out-of-group source** (the group-less `src.simulator` placeholder; its
+schema derived from that declaration, seeding unchanged) — it follows the metadata, so
+`demo-system` does not expose an undeclared table, and a hypothetical in-group `tree` is an
+ordinary served table, not the fixture.
 
 **Failure behavior**: the derivation **fails fast at startup on a broken definition** — a
 declared column type that doesn't map, or an in-group table bound to a missing dataSource,

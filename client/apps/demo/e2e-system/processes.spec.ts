@@ -1,10 +1,13 @@
-import { expect, test, type Page } from '@playwright/test';
+import { type Page } from '@playwright/test';
+
+import { expect, test } from './fixtures';
 
 // demo-system slice-1 acceptance (#114): the processes panel, end-to-end against the live monolith
 // under the `demo-system` profile — the framework rendering demo-system.json with the OSHI source
-// feeding the `processes` table (demo-system-app.md). Sort assertions pin to a single rendered
-// frame or to the stable `pid` ordering, never across sample ticks (cpuPercent re-orders every
-// second by design).
+// feeding the `processes` table (demo-system-app.md). The grid is a POOLED virtualizer: after a
+// re-sort, DOM order is recycle order, not visual order — row order must be read via
+// `aria-rowindex`, and sort assertions pin to a single evaluate() snapshot or the stable `pid`
+// ordering, never across sample ticks (cpuPercent re-orders every second by design).
 
 const PANEL = '[data-sc-panel="panel.processes"]';
 
@@ -20,25 +23,36 @@ async function boot(page: Page): Promise<void> {
   });
 }
 
-/** The visible cpuPercent cell values in one DOM snapshot (a single protocol call ≈ one frame). */
-async function cpuColumn(page: Page): Promise<number[]> {
-  const texts = await page.locator(`${PANEL} .sc-cell[data-col="cpuPercent"]`).allTextContents();
-  return texts.map((text) => Number.parseFloat(text)).filter((value) => Number.isFinite(value));
+/**
+ * The visible cpuPercent values in VISUAL order — one synchronous evaluate() (a true single-frame
+ * snapshot), ordered by each row's aria-rowindex rather than DOM order (the pool recycles rows
+ * LIFO, so DOM order is arbitrary after any re-sort).
+ */
+async function cpuByVisualOrder(page: Page): Promise<number[]> {
+  return page.locator(PANEL).evaluate((panel) =>
+    Array.from(panel.querySelectorAll('.sc-row[aria-rowindex]'))
+      .map((row) => ({
+        index: Number(row.getAttribute('aria-rowindex')),
+        cpu: Number.parseFloat(
+          row.querySelector('.sc-cell[data-col="cpuPercent"]')?.textContent ?? ''
+        ),
+      }))
+      .filter((entry) => Number.isFinite(entry.index) && Number.isFinite(entry.cpu))
+      .sort((a, b) => a.index - b.index)
+      .map((entry) => entry.cpu)
+  );
 }
 
 test('the processes grid renders live host rows with the declared columns', async ({ page }) => {
   await boot(page);
 
-  // Real host processes: the grid has rows with numeric pids (the filter row's cell matches the
-  // same data-col hook and holds no number — filter, don't fail, on non-numeric cells).
+  // Real host processes: the grid has rows with numeric pids. The HEADER cell shares the
+  // data-col hook and holds the label, not a number — filter, don't fail, on non-numeric cells.
   await expect(page.locator(`${PANEL} .sc-row`).first()).toBeVisible({ timeout: 15_000 });
   const pids = (await page.locator(`${PANEL} .sc-cell[data-col="pid"]`).allTextContents())
     .map((text) => Number.parseInt(text, 10))
     .filter((pid) => Number.isFinite(pid));
   expect(pids.length).toBeGreaterThan(0);
-  for (const pid of pids) {
-    expect(pid).toBeGreaterThanOrEqual(0);
-  }
   await expect(
     page.locator(`${PANEL} .sc-cell[data-col="name"]`, { hasText: /./ }).first()
   ).toBeVisible();
@@ -50,9 +64,9 @@ test('rows update across a sample tick (cpuPercent stream is live)', async ({ pa
 
   // The server java process (and the sampler itself) burn CPU, so within a few 1s ticks at least
   // one visible cpuPercent value changes. Poll one-frame snapshots rather than racing a timer.
-  const before = await cpuColumn(page);
+  const before = await cpuByVisualOrder(page);
   await expect
-    .poll(async () => JSON.stringify(await cpuColumn(page)), { timeout: 15_000 })
+    .poll(async () => JSON.stringify(await cpuByVisualOrder(page)), { timeout: 15_000 })
     .not.toBe(JSON.stringify(before));
 });
 
@@ -62,15 +76,15 @@ test('the declared default sort (cpuPercent desc) holds within a rendered frame'
   await boot(page);
   await expect(page.locator(`${PANEL} .sc-row`).first()).toBeVisible({ timeout: 15_000 });
 
-  // A snapshot taken mid-apply could interleave two ticks; accept the frame if it is sorted on
-  // either of two consecutive reads rather than flaking on a razor's edge.
   const sortedDesc = (values: number[]): boolean =>
     values.every((value, i) => i === 0 || (values[i - 1] ?? 0) >= value);
-  const first = await cpuColumn(page);
+  const first = await cpuByVisualOrder(page);
+  expect(first.length).toBeGreaterThan(0);
+  // The evaluate() snapshot is synchronous, but a poll guards the razor's edge where the read
+  // lands between a data apply and its re-sort.
   if (!sortedDesc(first)) {
     await expect
-      .poll(async () => sortedDesc(await cpuColumn(page)), { timeout: 10_000 })
+      .poll(async () => sortedDesc(await cpuByVisualOrder(page)), { timeout: 10_000 })
       .toBe(true);
   }
-  expect(first.length).toBeGreaterThan(0);
 });

@@ -2586,7 +2586,7 @@ function MainShell({
                 }
                 if (controller.isEmpty()) {
                   connection.recordAction('workspace.load', {
-                    detail: { id: DEFAULT_WORKSPACE_ID, window: restoreKey },
+                    detail: { id: workspaceDocId, window: restoreKey },
                   });
                   restoreFragment(controller, fragment);
                 }
@@ -2698,7 +2698,7 @@ function MainShell({
               if (!mainWindow) {
                 return; // a doc with no main fragment (edge) — start fresh, fragments persist
               }
-              connection.recordAction('workspace.load', { detail: { id: DEFAULT_WORKSPACE_ID } });
+              connection.recordAction('workspace.load', { detail: { id: workspaceDocId } });
               restoreFragment(controller, mainWindow);
               // The OQ5 restore prompt: offer every OTHER saved window (none are live yet — this
               // main window just booted). Each Reopen click is its own user gesture (popup-safe).

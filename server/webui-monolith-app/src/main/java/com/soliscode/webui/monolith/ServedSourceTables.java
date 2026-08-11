@@ -1,6 +1,7 @@
 package com.soliscode.webui.monolith;
 
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -43,7 +44,8 @@ final class ServedSourceTables {
 
     private ServedSourceTables(final Map<String, List<ColumnSchema>> served,
             final List<ColumnSchema> treeColumns) {
-        this.tables = served;
+        // unmodifiableMap (not Map.copyOf) — declaration order is part of the contract.
+        this.tables = Collections.unmodifiableMap(served);
         this.treeSchema = treeColumns;
     }
 

@@ -5,6 +5,7 @@ import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -51,6 +52,13 @@ import com.soliscode.webui.datasource.spi.Version;
  * <p><b>Cap.</b> {@code processLimit > 0} keeps the top-N by CPU% (ties by pid, ascending) with
  * explicit deletes for rows that fall out. The cap engages from the <em>second</em> sweep — the
  * first sweep's CPU% is uniformly zero, so it seeds uncapped rather than selecting an arbitrary N.
+ * Evicted-but-live pids keep advancing their counters, so a process that heats up re-enters.
+ *
+ * <p><b>Slice-2 constraint.</b> {@code health}/{@code consecutiveFailures} are per-PLUGIN but
+ * written by every subscription's sweep — correct while this plugin serves exactly one table.
+ * When slice 2 adds {@code cpu}/{@code memory} tables (demo-system-app.md roadmap), move both
+ * into the subscription (or aggregate) — otherwise one table's healthy sweep resets another's
+ * failure streak, and the host publishes the flap to ALL the source's tables.
  */
 public final class SystemInfoPlugin implements DataSourcePlugin {
 
@@ -211,8 +219,13 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
 
         private final SubscriptionListener listener;
         private final AtomicBoolean closed = new AtomicBoolean();
-        // Per-pid prior sample + the CPU% last emitted for it. Only touched on the sweep thread.
+        // Two separate roles (a single map made cap eviction sticky — an evicted pid lost its
+        // counters, pinned its CPU% at 0, and could never re-enter the top-N):
+        // `tracked` holds the prior sample + CPU% for EVERY pid seen in the last sweep (identity +
+        // delta state, advanced even while evicted); `emitted` is what is live downstream.
+        // Only touched on the sweep thread.
         private final Map<Long, Tracked> tracked = new HashMap<>();
+        private final Set<Long> emitted = new LinkedHashSet<>();
         private final AtomicReference<ScheduledHandle> handle = new AtomicReference<>();
         private boolean firstSweepDone;
 
@@ -271,6 +284,10 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                         "process sweep overran its interval: {0}ms > {1}ms", elapsedMs, sampleIntervalMs);
             } else {
                 health.set(HealthStatus.up());
+                // The design's measured acceptance criterion (demo-system-app.md §performance):
+                // normal sweep cost is observable, not just the overrun case.
+                ctx.logger().log(System.Logger.Level.DEBUG,
+                        "process sweep took {0}ms ({1} processes)", elapsedMs, samples.size());
             }
         }
 
@@ -288,8 +305,18 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             }
             final Map<Long, ProcessSample> kept = applyCap(current, cpu);
 
-            // Deletes first: exited pids and rows evicted by the cap.
-            for (final Long pid : List.copyOf(tracked.keySet())) {
+            // Pure state first (no listener calls, cannot throw): exited pids drop all state;
+            // live-but-evicted pids ADVANCE their counters so their CPU% keeps competing for
+            // re-entry (advancing them under a cap is what makes eviction non-sticky).
+            tracked.keySet().removeIf(pid -> !current.containsKey(pid));
+            for (final ProcessSample sample : current.values()) {
+                if (!kept.containsKey(sample.pid())) {
+                    tracked.put(sample.pid(), new Tracked(sample, cpu.get(sample.pid())));
+                }
+            }
+
+            // Deletes: anything live downstream that is no longer kept (exited or cap-evicted).
+            for (final Long pid : List.copyOf(emitted)) {
                 if (kept.containsKey(pid)) {
                     continue;
                 }
@@ -297,7 +324,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                     return;
                 }
                 listener.onDelete(key(pid));
-                tracked.remove(pid);
+                emitted.remove(pid);
             }
             for (final ProcessSample sample : kept.values()) {
                 if (isClosed()) {
@@ -305,9 +332,10 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                 }
                 final double sampleCpu = cpu.get(sample.pid());
                 final Tracked prior = tracked.get(sample.pid());
-                if (prior == null) {
+                if (!emitted.contains(sample.pid())) {
                     listener.onRecord(key(sample.pid()), fullRow(sample, sampleCpu));
-                } else if (prior.sample().startTimeMs() != sample.startTimeMs()) {
+                    emitted.add(sample.pid());
+                } else if (prior == null || prior.sample().startTimeMs() != sample.startTimeMs()) {
                     // Recycled pid: a different process under the same key — replace wholesale.
                     listener.onDelete(key(sample.pid()));
                     listener.onRecord(key(sample.pid()), fullRow(sample, sampleCpu));

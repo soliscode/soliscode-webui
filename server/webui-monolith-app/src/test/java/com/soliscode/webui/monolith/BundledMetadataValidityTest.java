@@ -25,7 +25,7 @@ class BundledMetadataValidityTest {
     private final MetadataValidator validator = new MetadataValidator();
 
     @ParameterizedTest
-    @ValueSource(strings = {"demo", "dev-harness", "dev-harness-v2"})
+    @ValueSource(strings = {"demo", "demo-system", "dev-harness", "dev-harness-v2"})
     void bundledDefinitionValidatesClean(final String name) throws IOException {
         final String json = readResource("/metadata/" + name + ".json");
         final List<MetadataError> errors = validator.validate(json);

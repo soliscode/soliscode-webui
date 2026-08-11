@@ -55,8 +55,10 @@ Adopt OSHI, confined as follows:
 - The framework gains a development-driving demo app at the cost of OSHI + JNA inside the
   monolith image; deployments that object remove one dependency or run the source
   out-of-process.
-- The license allowlist gains JNA's `LGPL-2.1-or-later` spelling (dual-licensed with
-  Apache-2.0; both OSI-approved).
+- The license allowlist gains the new deps' literal declared names — JNA's
+  `LGPL-2.1-or-later` (dual-licensed with Apache-2.0) and OSHI's
+  `SPDX-License-Identifier: MIT` — both OSI-approved. (Running the license profile also
+  surfaced a pre-existing gap: H2's `EPL 1.0`/`MPL 2.0` spellings, fixed in the same slice.)
 - The enforcer ban is the contagion stop: any module newly touching OSHI/JNA fails the build
   rather than spreading the native dependency silently.
 - Future demo-system slices (CPU/memory tables, pie charts) extend the same module and

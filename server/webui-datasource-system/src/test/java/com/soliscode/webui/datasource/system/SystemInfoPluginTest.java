@@ -7,11 +7,13 @@ import java.util.Deque;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Set;
 
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.Scheduler;
@@ -21,7 +23,6 @@ import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
-import static org.junit.jupiter.api.Assertions.assertNotEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -155,6 +156,29 @@ class SystemInfoPluginTest {
     }
 
     @Test
+    void evictionIsNotStickyAHeatedUpPidReentersTheCap() {
+        final ScriptedSampler sampler = new ScriptedSampler(List.of(
+                List.of(sample(1, 0, 0, 1_000), sample(2, 0, 0, 1_000), sample(3, 0, 0, 1_000)),
+                // Sweep 2: pid1 80%, pid2 40%, pid3 0% → cap 2 keeps {1,2}, evicts 3.
+                List.of(sample(1, 400, 400, 2_000), sample(2, 200, 200, 2_000), sample(3, 0, 0, 2_000)),
+                // Sweep 3: pid3 goes to 100% while pid1/pid2 idle → {3,1} or {3,2}? cpu: pid1 0%,
+                // pid2 0%, pid3 (Δ500+Δ500)/Δ1000 = 100% → kept = {3, 1} (tie on 0% → pid asc).
+                List.of(sample(1, 400, 400, 3_000), sample(2, 200, 200, 3_000), sample(3, 500, 500, 3_000))));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of("processLimit", "2"));
+        subscribe(plugin);
+
+        scheduler.runOnce();
+        scheduler.runOnce();
+        listener.events.clear();
+        scheduler.runOnce();
+
+        // The evicted pid's counters kept advancing, so its 100% ranks it back in: pid2 falls out
+        // (delete), pid3 re-enters as a fresh full row with the CPU that earned re-entry.
+        assertEquals(List.of("delete:2", "record:3", "patch:1"), listener.events);
+        assertEquals(100.0, listener.rows.get("3").getDouble(SystemInfoPlugin.COL_CPU_PERCENT));
+    }
+
+    @Test
     void samplerFailuresDegradeHealthAfterThreeAndRecoverOnSuccess() {
         final Deque<List<ProcessSample>> sweeps = new ArrayDeque<>();
         sweeps.add(List.of(sample(1, 0, 0, 1_000)));
@@ -245,7 +269,7 @@ class SystemInfoPluginTest {
         assertEquals("soliscode.system", plugin.descriptor().pluginId());
         subscribe(plugin);
         assertEquals(Duration.ofMillis(100), scheduler.lastPeriod, "interval clamps to the 100ms floor");
-        assertNotEquals(0, plugin.descriptor().capabilities().size());
+        assertEquals(Set.of(Capability.SUBSCRIBE), plugin.descriptor().capabilities());
     }
 
     // ---- harness ----
