@@ -254,9 +254,18 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
   const volume = dynamic ? [] : staticVolumeSeries(config, volumeTint);
   const wantsVolumePane = volumeTemplate(config) !== undefined;
   const series = [...primary, ...volume];
+  // Explicit layout (#112): without a position the legend lands wherever ECharts defaults it,
+  // colliding with the x-axis labels + zoom slider in the bottom strip. Pin it to the TOP; the
+  // grids below reserve clearance for it.
   const legend: EChartsOption['legend'] = dynamic
-    ? { type: 'scroll' }
-    : { type: 'scroll', data: series.map((s) => String(s.name ?? s.id)) };
+    ? { type: 'scroll', top: 0, left: 8, right: 8 }
+    : {
+        type: 'scroll',
+        top: 0,
+        left: 8,
+        right: 8,
+        data: series.map((s) => String(s.name ?? s.id)),
+      };
 
   if (wantsVolumePane) {
     // Dual grid: candlestick on grid 0 (default axis indices), the volume bars on grid 1. A shared
@@ -267,13 +276,14 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
       tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       grid: [
-        { left: 50, right: 16, top: 30, height: '54%' },
+        // top 34 clears the pinned legend row (#112).
+        { left: 50, right: 16, top: 34, height: '54%' },
         { left: 50, right: 16, top: '72%', height: '16%' },
       ],
       dataZoom: [
         { type: 'inside', xAxisIndex: [0, 1] },
         // Pin the slider to the very bottom so it clears the volume grid (ends ~88%) on short panels.
-        { type: 'slider', xAxisIndex: [0, 1], bottom: 8 },
+        { type: 'slider', xAxisIndex: [0, 1], bottom: 6, height: 18 },
       ],
       xAxis: [
         { type: xType, gridIndex: 0, axisLabel: { show: false }, axisTick: { show: false } },
@@ -289,10 +299,12 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
 
   return {
     animation: false,
-    grid: { left: 8, right: 8, top: 28, bottom: 28, containLabel: true },
+    // top 34 clears the pinned legend; bottom 30 (labels contained) sits above the explicit
+    // slider band at 6..24, so legend, axis labels, and slider each own their strip (#112).
+    grid: { left: 8, right: 8, top: 34, bottom: 30, containLabel: true },
     legend,
     tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
-    dataZoom: [{ type: 'inside' }, { type: 'slider' }],
+    dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 6, height: 18 }],
     xAxis: { type: xType },
     yAxis: { type: 'value', scale: true },
     series,
