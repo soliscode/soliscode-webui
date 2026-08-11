@@ -29,14 +29,19 @@ async function cpuColumn(page: Page): Promise<number[]> {
 test('the processes grid renders live host rows with the declared columns', async ({ page }) => {
   await boot(page);
 
-  // Real host processes: the grid has rows, and the java server itself is among them.
+  // Real host processes: the grid has rows with numeric pids (the filter row's cell matches the
+  // same data-col hook and holds no number — filter, don't fail, on non-numeric cells).
   await expect(page.locator(`${PANEL} .sc-row`).first()).toBeVisible({ timeout: 15_000 });
-  const pids = await page.locator(`${PANEL} .sc-cell[data-col="pid"]`).allTextContents();
+  const pids = (await page.locator(`${PANEL} .sc-cell[data-col="pid"]`).allTextContents())
+    .map((text) => Number.parseInt(text, 10))
+    .filter((pid) => Number.isFinite(pid));
   expect(pids.length).toBeGreaterThan(0);
   for (const pid of pids) {
-    expect(Number.parseInt(pid, 10)).toBeGreaterThanOrEqual(0);
+    expect(pid).toBeGreaterThanOrEqual(0);
   }
-  await expect(page.locator(`${PANEL} .sc-cell[data-col="name"]`).first()).not.toBeEmpty();
+  await expect(
+    page.locator(`${PANEL} .sc-cell[data-col="name"]`, { hasText: /./ }).first()
+  ).toBeVisible();
 });
 
 test('rows update across a sample tick (cpuPercent stream is live)', async ({ page }) => {
