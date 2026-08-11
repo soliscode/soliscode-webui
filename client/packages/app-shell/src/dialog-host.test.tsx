@@ -1,11 +1,11 @@
-import { fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { act, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { useState } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 import type { Scope, SettingsAccessor } from '@soliscode/settings';
 
 import { SettingsService } from '@soliscode/settings';
 
-import { DialogHost, type DialogService } from './dialog-host.js';
+import { DialogHost, type DialogService, type DialogWindowOpener } from './dialog-host.js';
 import { interpret } from './interpreter.js';
 
 /** A fake accessor: in-memory values + watches; `set` records the scope it was written at. */
@@ -339,5 +339,140 @@ describe('DialogHost (ADR-0022)', () => {
     } finally {
       warns.mockRestore();
     }
+  });
+});
+
+describe('DialogHost window presentation (ADR-0022 slice 4)', () => {
+  const ALL4 = ['floating', 'drawer-right', 'drawer-left', 'window'] as const;
+
+  function windowHost(opts: {
+    openResult?: 'opened' | 'blocked';
+    stored?: Record<string, unknown>;
+  }) {
+    const { accessor, writes } = fakeAccessor(opts.stored ?? {});
+    const serviceRef: { current: DialogService | null } = { current: null };
+    // Standalone mocks (not object methods) so assertions never trip unbound-method.
+    const openMock = vi.fn<(id: string) => 'opened' | 'blocked'>(() => opts.openResult ?? 'opened');
+    const closeMock = vi.fn<(id: string) => void>();
+    const opener: DialogWindowOpener = {
+      open: (id) => openMock(id),
+      close: (id) => {
+        closeMock(id);
+      },
+    };
+    const onWindowBlocked = vi.fn();
+    render(
+      <DialogHost
+        accessor={accessor}
+        presentationOptions={{
+          'dialog.sc-settings': { options: [...ALL4], default: 'floating' },
+          'dialog.sc-themes': { options: [...ALL4], default: 'floating' },
+        }}
+        content={{
+          'dialog.sc-settings': () => <StatefulBody label="settings" />,
+          'dialog.sc-themes': () => <StatefulBody label="themes" />,
+        }}
+        serviceRef={serviceRef}
+        windowOpener={opener}
+        onWindowBlocked={onWindowBlocked}
+      >
+        <div>app</div>
+      </DialogHost>
+    );
+    return { serviceRef, openMock, closeMock, onWindowBlocked, writes };
+  }
+
+  it('drives the opener seam and renders NO in-page surface or content', () => {
+    const { serviceRef, openMock } = windowHost({
+      stored: { 'dialog.sc-settings.presentation': 'window' },
+    });
+    act(() => {
+      serviceRef.current?.open('dialog.sc-settings');
+    });
+    expect(openMock).toHaveBeenCalledWith('dialog.sc-settings');
+    expect(document.querySelector('.ant-modal')).toBeNull();
+    expect(document.querySelector('.ant-drawer')).toBeNull();
+    expect(screen.queryByText(/settings:/)).toBeNull(); // content lives in the DETACHED window
+    expect(serviceRef.current?.isOpen('dialog.sc-settings')).toBe(true);
+  });
+
+  it('repeat open() re-drives the opener (named-target reuse is the focus path)', () => {
+    const { serviceRef, openMock } = windowHost({
+      stored: { 'dialog.sc-settings.presentation': 'window' },
+    });
+    act(() => {
+      serviceRef.current?.open('dialog.sc-settings');
+    });
+    act(() => {
+      serviceRef.current?.open('dialog.sc-settings');
+    });
+    expect(openMock).toHaveBeenCalledTimes(2);
+  });
+
+  it('window dialogs occupy PER-ID slots: a detached dialog and a floating one coexist', async () => {
+    const { serviceRef, closeMock } = windowHost({
+      stored: { 'dialog.sc-settings.presentation': 'window' },
+    });
+    act(() => {
+      serviceRef.current?.open('dialog.sc-settings');
+    });
+    act(() => {
+      serviceRef.current?.open('dialog.sc-themes'); // floating default
+    });
+    await screen.findByText('themes:0');
+    expect(serviceRef.current?.isOpen('dialog.sc-settings')).toBe(true); // NOT displaced
+    expect(closeMock).not.toHaveBeenCalled();
+  });
+
+  it('close(id) closes the detached instance through the seam', () => {
+    const { serviceRef, closeMock } = windowHost({
+      stored: { 'dialog.sc-settings.presentation': 'window' },
+    });
+    act(() => {
+      serviceRef.current?.open('dialog.sc-settings');
+    });
+    act(() => {
+      serviceRef.current?.close('dialog.sc-settings');
+    });
+    expect(closeMock).toHaveBeenCalledWith('dialog.sc-settings');
+  });
+
+  it('popup block falls back in-page (canonical order), notifies, and does NOT write the setting', async () => {
+    const { serviceRef, openMock, onWindowBlocked, writes } = windowHost({
+      openResult: 'blocked',
+      stored: { 'dialog.sc-settings.presentation': 'window' },
+    });
+    act(() => {
+      serviceRef.current?.open('dialog.sc-settings');
+    });
+    expect(openMock).toHaveBeenCalledTimes(1);
+    // floating is first non-window in canonical order for the full set.
+    await screen.findByText('settings:0');
+    expect(document.querySelector('.ant-modal')).not.toBeNull();
+    expect(onWindowBlocked).toHaveBeenCalledWith('dialog.sc-settings', 'floating');
+    // The block is environmental: the user's stored 'window' choice is untouched.
+    expect(writes).toEqual([]);
+  });
+
+  it('the popup-block override is transient: cleared on close, the next open tries the window again', async () => {
+    const { serviceRef, openMock, onWindowBlocked } = windowHost({
+      openResult: 'blocked',
+      stored: { 'dialog.sc-settings.presentation': 'window' },
+    });
+    act(() => {
+      serviceRef.current?.open('dialog.sc-settings');
+    });
+    await screen.findByText('settings:0'); // fallback Modal
+    act(() => {
+      serviceRef.current?.close('dialog.sc-settings');
+    });
+    await waitFor(() => {
+      expect(screen.queryByText(/settings:/)).toBeNull();
+    });
+    act(() => {
+      serviceRef.current?.open('dialog.sc-settings');
+    });
+    expect(openMock).toHaveBeenCalledTimes(2); // window retried, not the stale fallback
+    expect(onWindowBlocked).toHaveBeenCalledTimes(2);
   });
 });

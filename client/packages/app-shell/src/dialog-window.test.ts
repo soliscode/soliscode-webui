@@ -1,0 +1,79 @@
+import { describe, expect, it } from 'vitest';
+
+import {
+  dialogDirectiveHash,
+  dialogWindowName,
+  parseDialogWindowPayload,
+  readDialogDirective,
+  windowFallback,
+} from './dialog-window.js';
+
+describe('dialog-window directives (ADR-0022 §8)', () => {
+  it('round-trips the #swpDialog directive', () => {
+    const hash = dialogDirectiveHash('dialog.sc-settings');
+    expect(readDialogDirective(hash)).toBe('dialog.sc-settings');
+    expect(readDialogDirective(hash.slice(1))).toBe('dialog.sc-settings'); // tolerates no '#'
+  });
+
+  it('returns null for an absent/empty directive and for the ADOPTION directives', () => {
+    expect(readDialogDirective('')).toBeNull();
+    expect(readDialogDirective('#swpDialog=')).toBeNull();
+    expect(readDialogDirective('#swpWindow=w1&swpOpener=w0&swpAdopt=a1')).toBeNull();
+  });
+
+  it('scopes the stable window name by the workspace fence', () => {
+    expect(dialogWindowName('dialog.sc-themes', 'app:default')).toBe(
+      'sc-dialog-dialog.sc-themes:app:default'
+    );
+  });
+});
+
+describe('windowFallback (popup-block fallback, canonical order)', () => {
+  it('picks the first non-window entry in CANONICAL order regardless of input order', () => {
+    expect(windowFallback(['window', 'drawer-left', 'drawer-right'])).toBe('drawer-right');
+    expect(windowFallback(['drawer-left', 'floating', 'window'])).toBe('floating');
+    expect(windowFallback(['window', 'drawer-left'])).toBe('drawer-left');
+  });
+
+  it('degrades to floating for a (server-rejected) window-only set', () => {
+    expect(windowFallback(['window'])).toBe('floating');
+  });
+});
+
+describe('parseDialogWindowPayload', () => {
+  const scope = 'app:default';
+
+  it('parses the four payload kinds', () => {
+    expect(
+      parseDialogWindowPayload({ swpDialog: 'focus', scope, id: 'dialog.sc-settings' })
+    ).toEqual({
+      swpDialog: 'focus',
+      scope,
+      id: 'dialog.sc-settings',
+    });
+    expect(parseDialogWindowPayload({ swpDialog: 'ping', scope, id: 'd' })).toEqual({
+      swpDialog: 'ping',
+      scope,
+      id: 'd',
+    });
+    expect(parseDialogWindowPayload({ swpDialog: 'pong', scope })).toEqual({
+      swpDialog: 'pong',
+      scope,
+    });
+    expect(
+      parseDialogWindowPayload({ swpDialog: 'represent', scope, id: 'd', presentation: 'floating' })
+    ).toEqual({ swpDialog: 'represent', scope, id: 'd', presentation: 'floating' });
+  });
+
+  it('rejects structurally-hostile payloads (cross-window boundary)', () => {
+    expect(parseDialogWindowPayload(null)).toBeNull();
+    expect(parseDialogWindowPayload('ping')).toBeNull();
+    expect(parseDialogWindowPayload({ swpDialog: 'ping', scope })).toBeNull(); // no id
+    expect(parseDialogWindowPayload({ swpDialog: 'pong' })).toBeNull(); // no scope
+    expect(parseDialogWindowPayload({ swpDialog: 'represent', scope, id: 'd' })).toBeNull();
+    expect(
+      parseDialogWindowPayload({ swpDialog: 'represent', scope, id: 'd', presentation: 'popup' })
+    ).toBeNull(); // not a known presentation
+    expect(parseDialogWindowPayload({ swpMove: 'adoptReady', adoptId: 'x' })).toBeNull();
+  });
+});

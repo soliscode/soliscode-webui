@@ -60,7 +60,15 @@ import { deriveAntdTheme } from './antd-theme.js';
 import { mountChartView } from './chart-view.js';
 import { MenuBar } from './chrome.js';
 import { CATALOG_DRAG_TYPE, CatalogDialog } from './catalog-dialog.js';
-import { DialogHost, type DialogService } from './dialog-host.js';
+import { DialogHost, type DialogService, type DialogWindowOpener } from './dialog-host.js';
+import {
+  DIALOG_WINDOW_POLL_MS,
+  dialogDirectiveHash,
+  dialogWindowName,
+  parseDialogWindowPayload,
+  readDialogDirective,
+} from './dialog-window.js';
+import { DialogWindowShell } from './dialog-window-shell.js';
 import { mountFormView } from './form-view.js';
 import {
   interpret,
@@ -537,7 +545,32 @@ function mintSavedKey(): string {
     : `w-${String(Math.floor(Math.random() * 1_000_000_000))}`;
 }
 
-export function AppShell({
+/** Human phrasing for the popup-block fallback toast (dialogs.md §window). */
+const PRESENTATION_PHRASES: Record<DialogPresentation, string> = {
+  floating: 'a floating dialog',
+  'drawer-right': 'a right-side drawer',
+  'drawer-left': 'a left-side drawer',
+  window: 'a detached window', // unreachable as a fallback; totality keeps the lookup non-optional
+};
+
+/**
+ * The shell's directive fork (ADR-0022 §8): a `#swpDialog=<id>` boot mounts the detached
+ * dialog-only root instead of the full shell — app entries stay thin and need no adoption. Read
+ * once at mount (like the adoption directives): a dialog window is BORN one, never becomes one.
+ */
+export function AppShell(props: AppShellProps): ReactElement {
+  const [dialogId] = useState(() =>
+    typeof location === 'undefined' ? null : readDialogDirective(location.hash)
+  );
+  if (dialogId !== null) {
+    return (
+      <DialogWindowShell model={props.model} connection={props.connection} dialogId={dialogId} />
+    );
+  }
+  return <MainShell {...props} />;
+}
+
+function MainShell({
   model: initialModel,
   connection,
   notificationBackends,
@@ -643,6 +676,69 @@ export function AppShell({
   // Dialog framework (ADR-0022): Themes/Settings present through the DialogHost; the ref lets
   // handlers defined in THIS component (which renders the provider) reach the service.
   const dialogServiceRef = useRef<DialogService | null>(null);
+  // Detached dialog windows this window LAUNCHED (dialogs.md §window) + their user-close polls.
+  // A detached instance deliberately survives its opener; only the polls are cleaned up here.
+  const dialogWindowsRef = useRef(
+    new Map<string, { win: Window; poll: ReturnType<typeof setInterval> }>()
+  );
+  const dialogScope = `${initialModel.app.id}:${DEFAULT_WORKSPACE_ID}`;
+  const dialogWindowOpener = useMemo<DialogWindowOpener>(
+    () => ({
+      open: (id) => {
+        // '' as the URL: create-or-target the stable name WITHOUT re-navigating an existing
+        // instance (named-target reuse is the reliable focus path, dialogs.md).
+        const win = window.open('', dialogWindowName(id, dialogScope));
+        if (win === null) {
+          return 'blocked';
+        }
+        if (win.location.href === 'about:blank') {
+          const url = new URL(window.location.href);
+          url.hash = dialogDirectiveHash(id);
+          win.location.href = url.toString();
+        }
+        win.focus();
+        // Best-effort raise assist for browsers that ignore programmatic focus on the proxy.
+        connection.broadcastToWindows({ swpDialog: 'focus', scope: dialogScope, id });
+        const existing = dialogWindowsRef.current.get(id);
+        if (existing?.win !== win) {
+          if (existing !== undefined) {
+            clearInterval(existing.poll);
+          }
+          // A user-initiated close of the detached window must reconcile openIds here — there is
+          // no cross-window close event, so poll the proxy's `closed` flag.
+          const poll = setInterval(() => {
+            if (win.closed) {
+              clearInterval(poll);
+              dialogWindowsRef.current.delete(id);
+              dialogServiceRef.current?.close(id);
+            }
+          }, DIALOG_WINDOW_POLL_MS);
+          dialogWindowsRef.current.set(id, { win, poll });
+        }
+        return 'opened';
+      },
+      close: (id) => {
+        const entry = dialogWindowsRef.current.get(id);
+        if (entry !== undefined) {
+          clearInterval(entry.poll);
+          dialogWindowsRef.current.delete(id);
+          entry.win.close();
+        }
+      },
+    }),
+    [connection, dialogScope]
+  );
+  useEffect(() => {
+    const windows = dialogWindowsRef.current;
+    return () => {
+      // Unmount stops the polls but leaves the detached windows alive (they self-manage their
+      // lifetime via the liveness ping — see DialogWindowShell).
+      for (const { poll } of windows.values()) {
+        clearInterval(poll);
+      }
+      windows.clear();
+    };
+  }, []);
   const [settingsService] = useState(
     () => new SettingsService({ store: createConnectionSettingsStore(connection) })
   );
@@ -655,6 +751,29 @@ export function AppShell({
     () => settingsService.accessor({ appId: model.app.id }),
     [settingsService, model.app.id]
   );
+  // Dialog-window traffic (dialogs.md §window): any main shell answers liveness pings; only the
+  // LAUNCHER adopts a `represent` handoff (persist the choice, re-open in-page).
+  useEffect(() => {
+    return connection.onWindowMessage((_fromWindowId, payload) => {
+      const msg = parseDialogWindowPayload(payload);
+      if (msg === null || msg.scope !== dialogScope) {
+        return;
+      }
+      if (msg.swpDialog === 'ping') {
+        connection.broadcastToWindows({ swpDialog: 'pong', scope: dialogScope });
+      } else if (msg.swpDialog === 'represent' && dialogWindowsRef.current.has(msg.id)) {
+        const entry = dialogWindowsRef.current.get(msg.id);
+        if (entry !== undefined) {
+          clearInterval(entry.poll);
+          dialogWindowsRef.current.delete(msg.id);
+        }
+        // The optimistic write applies synchronously, so the open() below already resolves the
+        // new presentation; the detached window closes itself after broadcasting.
+        void chromeAccessor.set(`${msg.id}.presentation`, msg.presentation, 'app');
+        dialogServiceRef.current?.open(msg.id);
+      }
+    });
+  }, [connection, dialogScope, chromeAccessor]);
   // Effective presentation options per dialog: the interpreter-emitted declarations are the single
   // source of truth (metadata narrowing + host-gating already applied).
   const dialogPresentationOptions = useMemo(() => {
@@ -864,10 +983,16 @@ export function AppShell({
   // passing a fresh `notificationBackends` literal can't churn the runtime; undefined in production.
   const injectedNotifier = notificationBackends?.notifier;
   const injectedPlayer = notificationBackends?.player;
+  // Hoisted (not inlined in the runtime effect) so the popup-block fallback (dialogs.md §window)
+  // can raise its client notification through the same toast surface.
+  const toastNotifier = useMemo(
+    () => injectedNotifier ?? createAntdToastNotifier(),
+    [injectedNotifier]
+  );
   useEffect(() => {
     const runtime = createNotificationRuntime({
       source: connection,
-      notifier: injectedNotifier ?? createAntdToastNotifier(),
+      notifier: toastNotifier,
       player: injectedPlayer ?? createAudioContextPlayer(),
       sounds: soundsRef.current,
       isFocused: () => (typeof document === 'undefined' ? true : document.hasFocus()),
@@ -882,7 +1007,7 @@ export function AppShell({
         notificationRef.current = null;
       }
     };
-  }, [connection, injectedNotifier, injectedPlayer]);
+  }, [connection, toastNotifier, injectedPlayer]);
   // Adopt metadata sound declarations live (a metadata update can change the sound map), and keep the
   // seed ref current for a future runtime recreation.
   useEffect(() => {
@@ -2897,6 +3022,18 @@ export function AppShell({
         serviceRef={dialogServiceRef}
         onPresentAs={(id, presentation) => {
           connection.recordAction('dialog.present', { detail: { id, presentation } });
+        }}
+        windowOpener={dialogWindowOpener}
+        onWindowBlocked={(id, fallback) => {
+          // Environmental failure, not a user action — a client-raised toast, no ACTION_LOG.
+          toastNotifier.show({
+            key: `sc-dialog-popup-blocked-${id}`,
+            severity: 'warning',
+            title: 'Pop-up blocked',
+            body: `The browser blocked the detached window; opened as ${PRESENTATION_PHRASES[fallback]} instead. Allow pop-ups for this site to use detached dialogs.`,
+            actions: [],
+            onClose: () => undefined,
+          });
         }}
       >
         <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
