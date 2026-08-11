@@ -27,7 +27,8 @@ export interface SettingsDialogProps {
    */
   pinning?: {
     pinnable: (id: string) => boolean;
-    isPinned: (id: string) => boolean;
+    /** Membership in the list the given TAB edits (global tab → the global list, ADR-0023). */
+    isPinned: (id: string, scope: Scope) => boolean;
     toggle: (id: string, scope: Scope) => void;
   };
 }
@@ -275,7 +276,7 @@ function PinToggle({
   if (pinning === undefined || !pinning.pinnable(id)) {
     return null;
   }
-  const pinned = pinning.isPinned(id);
+  const pinned = pinning.isPinned(id, scope);
   return (
     <Button
       size="small"

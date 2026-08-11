@@ -118,8 +118,14 @@ export function TopbarPins({
               globalAccessor.get(id),
               (next) => {
                 if (settingsLoaded && next !== null && next !== undefined) {
-                  void globalAccessor.set(id, next, 'global');
-                  onCommit?.(id, decl.sensitive === true ? '[redacted]' : next);
+                  // Audit AFTER persistence succeeds (the dialog-row rule): a rejected save
+                  // rolls back locally and must leave no "changed" audit event.
+                  globalAccessor.set(id, next, 'global').then(
+                    () => {
+                      onCommit?.(id, decl.sensitive === true ? '[redacted]' : next);
+                    },
+                    () => undefined
+                  );
                 }
               },
               'compact'

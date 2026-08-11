@@ -340,9 +340,10 @@ export function DialogWindowShell({
   }
 
   const antdTheme = deriveAntdTheme(engine.tokens(), engine.mode());
+  const themeWidgetHost = useMemo(() => ({ engine, settingsLoaded }), [engine, settingsLoaded]);
   return (
     <ConfigProvider theme={antdTheme}>
-      <ThemeEngineContext.Provider value={engine}>
+      <ThemeEngineContext.Provider value={themeWidgetHost}>
         <div
           className="sc-dialog-window"
           data-dialog-window={dialogId}

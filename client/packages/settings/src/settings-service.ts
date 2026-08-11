@@ -338,6 +338,17 @@ export class SettingsService {
     scope: Scope,
     ctx: SettingsContext
   ): Promise<void> {
+    // A declared setting rejects a value it could never load back (type/enum/bounds — the same
+    // rule load applies); an `action` has NO value, so every write rejects (ADR-0023). Values
+    // for not-yet-declared ids pass (declarations can register after a persisted write arrives).
+    const decl = this.decls.get(id);
+    if (decl !== undefined && !valueMatchesDeclaration(decl, value)) {
+      throw new Error(
+        decl.type === 'action'
+          ? `setting "${id}" is an action item and holds no value`
+          : `value does not match the declaration of setting "${id}"`
+      );
+    }
     const key = this.requireScopeKey(id, scope, ctx);
     const vk = valueKey(scope, key, id);
     const store = this.store;

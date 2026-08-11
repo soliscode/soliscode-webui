@@ -1113,13 +1113,20 @@ describe('AppShell', () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
     await themeReady(); // the switcher is disabled until settings load (#89 race guard)
-    // The Segmented color control renders its options as clickable labels.
+    // The Segmented color control renders its options as clickable labels. The audit lands
+    // AFTER the (debounced, ~500 ms) persistence resolves — a rejected save must leave no
+    // "changed" event (ADR-0023 audit-on-success, the dialog-row rule).
     fireEvent.click(screen.getByText('dark'));
-    expect(conn.recordedActions).toContainEqual({
-      action: 'theme.select',
-      panelId: undefined,
-      detail: { axis: 'color', value: 'theme.dark' },
-    });
+    await waitFor(
+      () => {
+        expect(conn.recordedActions).toContainEqual({
+          action: 'theme.select',
+          panelId: undefined,
+          detail: { axis: 'color', value: 'theme.dark' },
+        });
+      },
+      { timeout: 3000 }
+    );
   });
 
   it('opens the theme editor from the Themes button', async () => {
@@ -1765,6 +1772,44 @@ describe('AppShell — topbar pinning (ADR-0023)', () => {
         document.querySelector('[data-topbar-pins]')?.querySelectorAll('[data-theme-switcher]')
       ).toHaveLength(2);
     });
+  });
+
+  it('a Global-tab toggle edits the GLOBAL list even when an app-scope override shadows it', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    await flushMicrotasks();
+    // Another window pinned ONLY theme.color at APP scope: the strip (app cascade) shadows.
+    act(() => {
+      conn.emitResourceChange(
+        'app:dev-harness',
+        JSON.stringify({ 'chrome.topbar.pins': JSON.stringify(['theme.color']) })
+      );
+    });
+    await waitFor(() => {
+      expect(
+        document.querySelector('[data-topbar-pins]')?.querySelectorAll('[data-theme-switcher]')
+      ).toHaveLength(1);
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => {
+      expect(document.querySelector('[data-pin="theme.density"]')).not.toBeNull();
+    });
+    // The GLOBAL tab reflects the GLOBAL list (the framework default — density still pinned
+    // there), NOT the app-shadowed copy.
+    expect(document.querySelector('[data-pin="theme.density"]')?.getAttribute('aria-pressed')).toBe(
+      'true'
+    );
+    fireEvent.click(document.querySelector('[data-pin="theme.density"]') as HTMLElement);
+    await flushMicrotasks();
+    // Unpinning density on the Global tab left the rest of the GLOBAL list intact: chrome.themes
+    // stays pressed (a corrupting write-back of the app copy would have dropped it) …
+    expect(document.querySelector('[data-pin="chrome.themes"]')?.getAttribute('aria-pressed')).toBe(
+      'true'
+    );
+    // … and the strip still renders the APP-scoped list untouched.
+    expect(
+      document.querySelector('[data-topbar-pins]')?.querySelectorAll('[data-theme-switcher]')
+    ).toHaveLength(1);
   });
 
   it('the Settings dialog Themes ACTION row opens the themes dialog', async () => {

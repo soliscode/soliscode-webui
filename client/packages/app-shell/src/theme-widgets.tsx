@@ -12,7 +12,13 @@ import { createContext, useContext, useEffect, useState, type ReactElement } fro
 import { registerSettingWidget, type SettingWidgetProps } from '@soliscode/settings';
 import type { ThemeEngine } from '@soliscode/theme';
 
-export const ThemeEngineContext = createContext<ThemeEngine | null>(null);
+export interface ThemeWidgetHost {
+  engine: ThemeEngine;
+  /** #89: a pick before the persisted settings load would be overwritten by it — gate commits. */
+  settingsLoaded: boolean;
+}
+
+export const ThemeEngineContext = createContext<ThemeWidgetHost | null>(null);
 
 /** Strip the `theme.`/`density.` namespace for a compact option label. */
 function label(id: string): string {
@@ -26,7 +32,8 @@ function ThemeAxisWidget({
   axis: 'color' | 'density';
   commit: (next: unknown) => void;
 }): ReactElement | null {
-  const engine = useContext(ThemeEngineContext);
+  const host = useContext(ThemeEngineContext);
+  const engine = host?.engine ?? null;
   // Track the engine's registrations + active selection live (user themes load async; a switch
   // from ANY surface must reflect here).
   const [, bump] = useState(0);
@@ -38,7 +45,7 @@ function ThemeAxisWidget({
       bump((n) => n + 1);
     });
   }, [engine]);
-  if (engine === null) {
+  if (host === null || engine === null) {
     console.warn('[theme-widgets] no ThemeEngineContext — theme axis widget cannot render');
     return null;
   }
@@ -47,6 +54,7 @@ function ThemeAxisWidget({
     <span data-theme-switcher="">
       <Segmented
         size="small"
+        disabled={!host.settingsLoaded}
         aria-label={axis === 'color' ? 'Color theme' : 'Density'}
         value={engine.current()[axis]}
         options={engine.list(axis).map((t) => ({ value: t.id, label: label(t.id) }))}

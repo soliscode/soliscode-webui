@@ -1,5 +1,5 @@
 {
-  "description": "ADR-0023 topbar-pin cross-language contract (#109). The server validates chrome.topbar.pins (1.2+: strings; app settings with global scope or the framework-pinnable trio) and the framework-only 'action' type fence; the client asserts the emitted chrome.topbar.pins DEFAULT (version-gated, invalid entries dropped defensively), the action drop, and the framework Appearance emissions. Run by Java PinsVectorTest and TS pins-vectors.test.ts \u2014 neither side may drift.",
+  "description": "ADR-0023 topbar-pin cross-language contract (#109). The server validates chrome.topbar.pins (1.2+: strings; app settings with global scope or the framework-pinnable trio) and the framework-only 'action' type fence; the client asserts the emitted chrome.topbar.pins DEFAULT (version-gated, invalid entries dropped defensively), the action drop, and the framework Appearance emissions. Run by Java PinsVectorTest and TS pins-vectors.test.ts — neither side may drift.",
   "cases": [
     {
       "name": "no chrome block: the framework default pin list emits (today's topbar)",
@@ -49,7 +49,7 @@
       }
     },
     {
-      "name": "1.1 document with pins: publishes (unknown chrome subfield tolerated) but the field is IGNORED \u2014 framework default",
+      "name": "1.1 document with pins: publishes (unknown chrome subfield tolerated) but the field is IGNORED — framework default",
       "metadata": {
         "metadataVersion": "1.1",
         "app": {
@@ -98,7 +98,7 @@
         "errorsContain": ["no.such"]
       },
       "client": {
-        "pinsDefault": ["theme.color", "theme.density", "chrome.themes"]
+        "pinsDefault": []
       }
     },
     {
@@ -129,7 +129,7 @@
         "errorsContain": ["global scope"]
       },
       "client": {
-        "pinsDefault": ["theme.color", "theme.density", "chrome.themes"]
+        "pinsDefault": []
       }
     },
     {
@@ -256,6 +256,58 @@
             "hidden": false
           }
         ]
+      }
+    },
+    {
+      "name": "1.2 explicit EMPTY pins array: accepted; the default is a deliberately bare topbar (not the framework trio)",
+      "metadata": {
+        "metadataVersion": "1.2",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "chrome": {
+          "topbar": {
+            "pins": []
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": []
+      }
+    },
+    {
+      "name": "1.2 pin referencing a settings entry the CLIENT DROPS (unknown type): rejected — a published pin must render",
+      "metadata": {
+        "metadataVersion": "1.2",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "settings": [
+          {
+            "id": "my.broken",
+            "title": "Broken",
+            "type": "mystery",
+            "default": 1,
+            "scopes": ["global"]
+          }
+        ],
+        "chrome": {
+          "topbar": {
+            "pins": ["my.broken"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["my.broken"]
+      },
+      "client": {
+        "pinsDefault": []
       }
     }
   ]

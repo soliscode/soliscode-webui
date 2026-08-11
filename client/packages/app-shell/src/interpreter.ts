@@ -629,21 +629,23 @@ function chromeTopbarPinsSetting(
   appSettings: SettingDeclaration[]
 ): SettingDeclaration {
   let dflt: string[] = [...FRAMEWORK_PINNABLE_IDS];
-  if (schema12) {
-    const declared = arr(obj(obj(root['chrome'])['topbar'])['pins']);
-    if (declared.length > 0) {
-      const globalAppIds = new Set(
-        appSettings.filter((d) => d.scopes.includes('global')).map((d) => d.id)
-      );
-      const valid = declared
-        .map((entry) => str(entry))
-        .filter(
-          (id) => globalAppIds.has(id) || (FRAMEWORK_PINNABLE_IDS as readonly string[]).includes(id)
-        );
-      if (valid.length > 0) {
-        dflt = [...new Set(valid)];
-      }
-    }
+  const pinsNode = obj(obj(root['chrome'])['topbar'])['pins'];
+  // PRESENCE matters: an explicit [] means "no default pins" (a deliberately bare topbar); only
+  // an ABSENT field falls back to the framework trio. Invalid entries drop defensively.
+  if (schema12 && Array.isArray(pinsNode)) {
+    const globalAppIds = new Set(
+      appSettings.filter((d) => d.scopes.includes('global')).map((d) => d.id)
+    );
+    dflt = [
+      ...new Set(
+        pinsNode
+          .map((entry) => str(entry))
+          .filter(
+            (id) =>
+              globalAppIds.has(id) || (FRAMEWORK_PINNABLE_IDS as readonly string[]).includes(id)
+          )
+      ),
+    ];
   }
   return {
     id: 'chrome.topbar.pins',

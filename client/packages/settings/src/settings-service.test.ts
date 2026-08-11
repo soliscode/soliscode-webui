@@ -510,3 +510,39 @@ describe('SettingsService — applyExternal (live cross-window sync, #99)', () =
     expect(svc.accessor({}).get<string>('theme.color')).toBe('global-ocean');
   });
 });
+
+describe('action items (ADR-0023)', () => {
+  it('rejects a write against an action declaration (no value to hold)', async () => {
+    const service = new SettingsService();
+    service.register({
+      id: 'chrome.themes',
+      title: 'Themes',
+      type: 'action',
+      default: undefined,
+      scopes: ['global'],
+    });
+    const accessor = service.accessor({});
+    await expect(accessor.set('chrome.themes', true, 'global')).rejects.toThrow(/action item/);
+    expect(accessor.get('chrome.themes')).toBeUndefined();
+  });
+
+  it('discards a persisted value against an action declaration at load', async () => {
+    const service = new SettingsService({
+      store: {
+        load: () =>
+          Promise.resolve([{ scope: 'global' as const, key: '', id: 'chrome.themes', value: 'x' }]),
+        save: () => Promise.resolve(),
+        remove: () => Promise.resolve(),
+      },
+    });
+    service.register({
+      id: 'chrome.themes',
+      title: 'Themes',
+      type: 'action',
+      default: undefined,
+      scopes: ['global'],
+    });
+    await service.load();
+    expect(service.accessor({}).get('chrome.themes')).toBeUndefined();
+  });
+});

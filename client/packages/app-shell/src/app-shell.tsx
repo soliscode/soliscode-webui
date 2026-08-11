@@ -790,21 +790,27 @@ function MainShell({
     },
     [model.settings]
   );
-  const pinningApi = useMemo(
-    () => ({
+  // The pin list a TAB edits resolves through THAT tab's accessor (ADR-0023 replacement-list
+  // cascade): the Global tab reads/writes the GLOBAL list — never an app-shadowed copy (writing
+  // that back to global would silently corrupt the user's global pins).
+  const globalSettingsAccessor = useMemo(() => settingsService.accessor({}), [settingsService]);
+  const pinningApi = useMemo(() => {
+    const accessorFor = (scope: 'global' | 'app' | 'panel' | 'view') =>
+      scope === 'global' ? globalSettingsAccessor : chromeAccessor;
+    return {
       pinnable,
-      isPinned: (id: string) => readPins(chromeAccessor, defaultPins).includes(id),
+      isPinned: (id: string, scope: 'global' | 'app' | 'panel' | 'view') =>
+        readPins(accessorFor(scope), defaultPins).includes(id),
       toggle: (id: string, scope: 'global' | 'app' | 'panel' | 'view') => {
         void togglePin(id, scope, {
-          accessor: chromeAccessor,
+          accessor: accessorFor(scope),
           defaultList: defaultPins,
           resolvesHere: pinnable,
           frameworkIds: FRAMEWORK_PINNABLE_IDS,
         });
       },
-    }),
-    [pinnable, chromeAccessor, defaultPins]
-  );
+    };
+  }, [pinnable, chromeAccessor, globalSettingsAccessor, defaultPins]);
   // Framework action-item handlers (ADR-0023): shared by the Settings dialog rows and the strip.
   const settingActions = useMemo(
     () => ({
@@ -3127,13 +3133,14 @@ function MainShell({
     [connection]
   );
 
+  const themeWidgetHost = useMemo(() => ({ engine, settingsLoaded }), [engine, settingsLoaded]);
   // Cheap; recomputed each render (a theme switch bumps state → re-render → fresh resolved tokens).
   const antdTheme = deriveAntdTheme(engine.tokens(), engine.mode());
   const dockviewClass = engine.mode() === 'dark' ? 'dockview-theme-dark' : 'dockview-theme-light';
 
   return (
     <ConfigProvider theme={antdTheme}>
-      <ThemeEngineContext.Provider value={engine}>
+      <ThemeEngineContext.Provider value={themeWidgetHost}>
         <DialogHost
           accessor={chromeAccessor}
           presentationOptions={dialogPresentationOptions}

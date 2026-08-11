@@ -63,6 +63,14 @@ public final class MetadataValidator {
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
             Set.of("theme.color", "theme.density", "chrome.themes");
+
+    /** The client interpreter's setting types (interpreter.ts SETTING_TYPES — MUST NOT drift): a
+     *  settings[] entry with any other type is DROPPED client-side, so a pin to it is dead chrome. */
+    private static final Set<String> CLIENT_SETTING_TYPES = Set.of(
+            "string", "integer", "number", "decimal", "boolean", "enum", "color", "duration", "soundRef");
+
+    /** The client interpreter's scope tokens (interpreter.ts SETTING_SCOPES). */
+    private static final Set<String> CLIENT_SETTING_SCOPES = Set.of("global", "app", "panel", "view");
     // Menu item types allowed from metadataVersion 1.1 (ADR-0022): open-panel is removed, and the
     // allow-list makes an unknown type fail fast instead of passing silently. 1.0 documents keep the
     // 1.0 rules (open-panel legal, unknown types inert).
@@ -1203,18 +1211,30 @@ public final class MetadataValidator {
                 err("/chrome/topbar/pins", "pins must be an array of setting ids");
                 return;
             }
+            // Index only settings that SURVIVE client interpretation (interpretSettingDecl: a
+            // non-blank NUL-free id, a known type, ≥1 valid scope) AND include `global` — a pin
+            // to anything else is dead chrome even though the entry exists in the document.
             final Set<String> globalAppIds = new HashSet<>();
             final JsonNode settings = root.path("settings");
             if (settings.isArray()) {
                 for (final JsonNode setting : settings) {
+                    final String sid = setting.path("id").asText("");
+                    if (sid.isBlank() || sid.indexOf('\u0000') >= 0
+                            || !CLIENT_SETTING_TYPES.contains(setting.path("type").asText(""))) {
+                        continue;
+                    }
                     final JsonNode scopes = setting.path("scopes");
+                    boolean anyValid = false;
+                    boolean hasGlobal = false;
                     if (scopes.isArray()) {
                         for (final JsonNode scope : scopes) {
-                            if ("global".equals(scope.asText(""))) {
-                                globalAppIds.add(setting.path("id").asText(""));
-                                break;
-                            }
+                            final String token = scope.asText("");
+                            anyValid |= CLIENT_SETTING_SCOPES.contains(token);
+                            hasGlobal |= "global".equals(token);
                         }
+                    }
+                    if (anyValid && hasGlobal) {
+                        globalAppIds.add(sid);
                     }
                 }
             }
