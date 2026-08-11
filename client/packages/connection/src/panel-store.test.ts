@@ -176,6 +176,28 @@ describe('PanelStore.series', () => {
     ]);
   });
 
+  it('converts a timestamp-micros x to epoch millis when the binding asks (#111)', () => {
+    const { raf, run } = fakeRaf();
+    const store = new PanelStore(raf);
+    const { buffer: buf } = store.series({
+      xColumn: 'ts',
+      yColumn: 'px',
+      keyFilter: 'AAPL',
+      depth: 100,
+      xMicrosToMillis: true,
+    });
+    // The wire FieldValue for a `timestamp` column is epoch MICROSECONDS; ECharts' time axis
+    // wants millis. 1_700_000_000_123_456 µs → 1_700_000_000_123.456 ms (sub-ms kept).
+    store.applyDelta(
+      delta({
+        upserts: [row(0, 'AAPL', { ts: 1_700_000_000_123_456, px: 100 })],
+        totalRows: 1,
+      })
+    );
+    run();
+    expect(buf.renderData()).toEqual([{ x: 1_700_000_000_123.456, y: 100 }]);
+  });
+
   it('feeds one point per key in update mode (no keyFilter)', () => {
     const { raf, run } = fakeRaf();
     const store = new PanelStore(raf);

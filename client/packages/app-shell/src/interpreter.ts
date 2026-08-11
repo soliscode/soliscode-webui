@@ -829,6 +829,30 @@ export function interpret(json: string): AppModel {
     chromeTopbarPinsSetting(root, schema12, appSettings),
   ];
 
+  // Resolve chart time-axis units (issue #111): a `time` x-axis over a wire `timestamp` column
+  // carries epoch MICROSECONDS (the FieldValue contract), while ECharts' time axis expects epoch
+  // millis — flag the axis so the series pump divides by 1000. An int64 x column an app already
+  // populates with millis is untouched, as is a chart over a table with no declared column for
+  // the ref (e.g. a schema-derived virtual table — no type to resolve against).
+  for (const panel of panels.values()) {
+    const resolveChartAxes = (node: LayoutNode): void => {
+      if (node.kind === 'split') {
+        for (const child of node.children) {
+          resolveChartAxes(child.node);
+        }
+        return;
+      }
+      const cc = node.view.chartConfig;
+      if (cc !== undefined && cc.xAxis.type === 'time' && node.view.table !== undefined) {
+        const column = tables.get(node.view.table)?.columns.find((c) => c.id === cc.xAxis.column);
+        if (column?.type === 'timestamp') {
+          cc.xAxis.microsToMillis = true;
+        }
+      }
+    };
+    resolveChartAxes(panel.layout);
+  }
+
   const menus = buildActions(root, actions);
 
   // Top-level app-declared custom context types (panel linking, ADR-0016 / doc 07).

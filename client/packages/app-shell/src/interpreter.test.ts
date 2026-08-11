@@ -1386,3 +1386,55 @@ describe('interpret — chrome label-style (M6.24 #65)', () => {
     expect(model.settings.some((d) => d.id === 'app.ok')).toBe(true);
   });
 });
+
+describe('interpret — chart time-axis units (#111)', () => {
+  const doc = (tsType: string, axisType: string) =>
+    JSON.stringify({
+      app: { id: 'a' },
+      tables: [
+        {
+          id: 't1',
+          type: 'source',
+          key: ['k'],
+          columns: [
+            { id: 'k', type: 'string' },
+            { id: 'ts', type: tsType },
+            { id: 'px', type: 'decimal' },
+          ],
+        },
+      ],
+      panels: [
+        {
+          id: 'panel.c',
+          title: 'C',
+          view: {
+            type: 'chart',
+            table: 't1',
+            config: {
+              chartType: 'line',
+              xAxis: { column: 'ts', type: axisType },
+              series: [{ id: 's', column: 'px' }],
+              historyDepth: 10,
+            },
+          },
+        },
+      ],
+    });
+  const axisOf = (json: string) => {
+    const model = interpret(json);
+    const layout = model.panels.get('panel.c')?.layout;
+    return layout?.kind === 'view' ? layout.view.chartConfig?.xAxis : undefined;
+  };
+
+  it('flags a time axis over a wire timestamp column (epoch micros → millis at the pump)', () => {
+    expect(axisOf(doc('timestamp', 'time'))?.microsToMillis).toBe(true);
+  });
+
+  it('leaves an int64 time axis alone (an app may already populate millis)', () => {
+    expect(axisOf(doc('int64', 'time'))?.microsToMillis).toBeUndefined();
+  });
+
+  it('never flags a category axis', () => {
+    expect(axisOf(doc('timestamp', 'category'))?.microsToMillis).toBeUndefined();
+  });
+});

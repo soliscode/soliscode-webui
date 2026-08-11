@@ -163,6 +163,8 @@ interface FeedSpec {
   maxPoints?: number;
   /** Restrict the feed to one row by key (the `seriesKey` fan-out scopes each series to its row). */
   keyFilter?: string;
+  /** x is a wire `timestamp` (epoch micros) on a time axis — the store pump converts to millis (#111). */
+  xMicrosToMillis?: boolean;
 }
 
 /**
@@ -189,6 +191,7 @@ function makeFeed(
     const bind = (column: string): { buffer: SeriesBuffer; dispose: () => void } =>
       store.series({
         xColumn: spec.x,
+        xMicrosToMillis: spec.xMicrosToMillis,
         yColumn: column,
         mode: 'update',
         depth: spec.depth,
@@ -210,6 +213,7 @@ function makeFeed(
   }
   const xy = store.series({
     xColumn: spec.x,
+    xMicrosToMillis: spec.xMicrosToMillis,
     yColumn: template.column,
     mode,
     depth: spec.depth,
@@ -238,6 +242,7 @@ function makeVolumeFeed(
   const bind = (column: string): { buffer: SeriesBuffer; dispose: () => void } =>
     store.series({
       xColumn: spec.x,
+      xMicrosToMillis: spec.xMicrosToMillis,
       yColumn: column,
       mode: 'update',
       depth: spec.depth,
@@ -267,6 +272,7 @@ export function createSeriesFeeds(store: PanelStore, config: ChartViewConfig): S
     x: config.xAxis.column,
     depth: config.historyDepth,
     maxPoints: config.maxPoints,
+    xMicrosToMillis: config.xAxis.microsToMillis,
   };
   const volT = volumeTemplate(config); // at most one candle gets volume (issue #55)
   const feeds: SeriesFeed[] = [];
@@ -345,6 +351,7 @@ export function createSeriesKeyController(
     x: config.xAxis.column,
     depth: config.historyDepth,
     maxPoints: config.maxPoints,
+    xMicrosToMillis: config.xAxis.microsToMillis,
   };
   const multiTemplate = config.series.length > 1;
   const feeds: SeriesFeed[] = [];

@@ -57,6 +57,19 @@ describe('createSeriesFeeds', () => {
     ]);
   });
 
+  it('converts micros x to millis when the axis is flagged (#111) — static path', () => {
+    const store = new PanelStore(immediateRaf);
+    const config: ChartViewConfig = {
+      chartType: 'line',
+      series: [{ id: 's', column: 'px' }],
+      xAxis: { column: 'ts', type: 'time', microsToMillis: true },
+      historyDepth: 100,
+    };
+    const [feed] = createSeriesFeeds(store, config);
+    store.applyDelta(delta({ upserts: [row(0, 'a', { ts: 2_000_000, px: 10 })], totalRows: 1 }));
+    expect(feed?.renderData()).toEqual([[2_000, 10]]);
+  });
+
   it('skips xy series with no column binding', () => {
     const store = new PanelStore(immediateRaf);
     const feeds = createSeriesFeeds(store, {
@@ -143,6 +156,30 @@ describe('createSeriesFeeds', () => {
 });
 
 describe('createSeriesKeyController', () => {
+  it('converts micros x to millis when the axis is flagged (#111) — fan-out path', () => {
+    const store = new PanelStore(immediateRaf);
+    const config: ChartViewConfig = {
+      chartType: 'line',
+      series: [{ id: 's', column: 'px' }],
+      xAxis: { column: 'ts', type: 'time', microsToMillis: true },
+      seriesKey: 'sym',
+      seriesCap: 2,
+      historyDepth: 100,
+    };
+    const controller = createSeriesKeyController(store, config);
+    store.applyDelta(
+      delta({ upserts: [row(0, 'a', { sym: 'A', ts: 5_000_000, px: 42 })], totalRows: 1 })
+    );
+    controller.reconcile();
+    store.applyDelta(
+      delta({ patches: [row(0, 'a', { sym: 'A', ts: 6_000_000, px: 43 })], totalRows: 1 })
+    );
+    expect(controller.feeds[0]?.renderData()).toEqual([
+      [5_000, 42],
+      [6_000, 43],
+    ]);
+  });
+
   function lineConfig(overrides: Partial<ChartViewConfig> = {}): ChartViewConfig {
     return {
       chartType: 'line',

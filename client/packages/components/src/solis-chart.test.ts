@@ -12,21 +12,31 @@ describe('parseChartViewState', () => {
     expect(parseChartViewState('x')).toEqual({});
   });
 
-  it('reads a numeric zoom window and a string visibleSeries list', () => {
-    expect(
-      parseChartViewState({ zoom: { start: 10, end: 90 }, visibleSeries: ['a', 'b'] })
-    ).toEqual({ zoom: { start: 10, end: 90 }, visibleSeries: ['a', 'b'] });
+  it('reads a numeric zoom window and a string hiddenSeries list', () => {
+    expect(parseChartViewState({ zoom: { start: 10, end: 90 }, hiddenSeries: ['a', 'b'] })).toEqual(
+      { zoom: { start: 10, end: 90 }, hiddenSeries: ['a', 'b'] }
+    );
   });
 
-  it('ignores a malformed zoom and a non-string-array visibleSeries', () => {
+  it('ignores a malformed zoom and a non-string-array hiddenSeries', () => {
     expect(parseChartViewState({ zoom: { start: '10', end: 90 } })).toEqual({});
     expect(parseChartViewState({ zoom: 5 })).toEqual({});
-    expect(parseChartViewState({ visibleSeries: ['a', 3] })).toEqual({});
-    expect(parseChartViewState({ visibleSeries: 'a' })).toEqual({});
+    expect(parseChartViewState({ hiddenSeries: ['a', 3] })).toEqual({});
+    expect(parseChartViewState({ hiddenSeries: 'a' })).toEqual({});
+  });
+
+  it('DROPS a legacy visibleSeries allowlist (#111 — the poison-prone shape is not migrated)', () => {
+    // An allowlist saved against a transient/re-pointed legend hid every future series; healing
+    // beats preserving a hidden set the shape cannot express safely.
+    expect(parseChartViewState({ visibleSeries: [] })).toEqual({});
+    expect(parseChartViewState({ visibleSeries: ['a'] })).toEqual({});
+    expect(parseChartViewState({ zoom: { start: 0, end: 100 }, visibleSeries: ['a'] })).toEqual({
+      zoom: { start: 0, end: 100 },
+    });
   });
 
   it('keeps the valid axis when the other is malformed', () => {
-    expect(parseChartViewState({ zoom: { start: 0, end: 100 }, visibleSeries: 7 })).toEqual({
+    expect(parseChartViewState({ zoom: { start: 0, end: 100 }, hiddenSeries: 7 })).toEqual({
       zoom: { start: 0, end: 100 },
     });
   });

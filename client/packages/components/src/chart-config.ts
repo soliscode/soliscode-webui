@@ -57,6 +57,13 @@ export interface ChartXAxis {
   type: 'time' | 'category';
   /** Optional tick/label format id (timestamp formats for a time axis). */
   format?: string;
+  /**
+   * RESOLVED (interpreter, #111 — never metadata-declared): the x column is a wire `timestamp`,
+   * whose FieldValue carries epoch MICROSECONDS; the series pump divides by 1000 so the time
+   * axis gets the epoch millis ECharts expects. An int64 x an app populates with millis stays
+   * untouched (flag absent).
+   */
+  microsToMillis?: boolean;
 }
 
 /** The normalized `type: "chart"` view configuration (doc 07; features/charts.md §Metadata). */

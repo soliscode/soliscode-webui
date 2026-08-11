@@ -28,6 +28,8 @@ export interface SeriesBinding {
   depth: number;
   /** Max rendered points after LTTB downsampling (view config `maxPoints`). */
   maxPoints?: number;
+  /** x is a wire `timestamp` (epoch MICROS) feeding a millis-based time axis: divide by 1000 (#111). */
+  xMicrosToMillis?: boolean;
 }
 
 /** Coerce a decoded field to a finite number (decimals arrive as number or numeric string), else undefined. */
@@ -258,7 +260,8 @@ export class PanelStore {
       maxPoints: binding.maxPoints,
     });
     const pump = (row: PanelRow): void => {
-      const x = toNum(row.fields[binding.xColumn]);
+      const raw = toNum(row.fields[binding.xColumn]);
+      const x = raw !== undefined && binding.xMicrosToMillis === true ? raw / 1000 : raw;
       const y = toNum(row.fields[binding.yColumn]);
       if (x !== undefined && y !== undefined) {
         buffer.push(x, y);

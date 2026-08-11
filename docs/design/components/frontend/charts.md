@@ -24,7 +24,10 @@ interface ChartViewConfig {
   xAxis: { column: string; type: 'time'|'category' };
   historyDepth: number;      // points retained per series
 }
-// View-state schema (Workspace): { zoom?: Range; visibleSeries: string[] }
+// View-state schema (Workspace): { zoom?: Range; hiddenSeries?: string[] } — a HIDDEN-list
+// (#111): unknown/new series default visible. The pre-#111 `visibleSeries` allowlist is
+// dropped on read (a list captured against a transient/re-pointed legend hid every future
+// series — a permanently bricked chart); captures intersect the legend's current names.
 // Extension point: a per-series builder (template + resolved instance id/name/colour → one series),
 // shared by the static path and the seriesKey fan-out.
 registerChartType(name: string, builder: ChartSeriesBuilder): void;
