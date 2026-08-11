@@ -270,7 +270,11 @@ export function DialogWindowShell({
       // targeted-send drop mode exists; windows tracking this popup re-open in-page. (Targeting
       // one adopter cannot prevent multi-window re-presents anyway — the synced setting makes
       // every tracker's DialogHost re-present its own open dialog regardless.)
-      void chromeAccessor.set(`${dialogId}.presentation`, next, 'app');
+      if (settingsLoaded) {
+        // Best-effort only, and NEVER pre-load: a write into an unseeded scope document could
+        // save a partial app doc. The broadcast below is the durable path either way.
+        void chromeAccessor.set(`${dialogId}.presentation`, next, 'app');
+      }
       connection.broadcastToWindows({
         swpDialog: 'represent',
         scope,
@@ -279,7 +283,7 @@ export function DialogWindowShell({
       });
       window.close();
     },
-    [chromeAccessor, connection, scope, dialogId]
+    [chromeAccessor, connection, scope, dialogId, settingsLoaded]
   );
 
   // This dialog's OWN Settings content shows its presentation row (the emitted declaration is a

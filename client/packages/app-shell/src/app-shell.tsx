@@ -759,6 +759,34 @@ function MainShell({
     () => settingsService.accessor({ appId: model.app.id }),
     [settingsService, model.app.id]
   );
+  // The represent adopter (persist at app scope + re-open when this window tracks the popup),
+  // shared by the live path and the boot-time drain below; behind a ref so the message effect
+  // never re-subscribes on its account.
+  const adoptRepresentRef = useRef<(id: string, presentation: DialogPresentation) => void>(
+    () => undefined
+  );
+  useEffect(() => {
+    adoptRepresentRef.current = (id, presentation) => {
+      void chromeAccessor.set(`${id}.presentation`, presentation, 'app');
+      const entry = dialogWindowsRef.current.get(id);
+      if (entry !== undefined) {
+        clearInterval(entry.poll);
+        dialogWindowsRef.current.delete(id);
+        dialogServiceRef.current?.open(id);
+      }
+    };
+  }, [chromeAccessor]);
+  const pendingRepresentsRef = useRef<{ id: string; presentation: DialogPresentation }[]>([]);
+  const settingsLoadedRef = useRef(false);
+  useEffect(() => {
+    settingsLoadedRef.current = settingsLoaded;
+    if (!settingsLoaded) {
+      return;
+    }
+    for (const pending of pendingRepresentsRef.current.splice(0)) {
+      adoptRepresentRef.current(pending.id, pending.presentation);
+    }
+  }, [settingsLoaded]);
   // Dialog-window traffic (dialogs.md §window): any main shell answers liveness pings; only the
   // LAUNCHER adopts a `represent` handoff (persist the choice, re-open in-page).
   useEffect(() => {
@@ -772,19 +800,18 @@ function MainShell({
       } else if (msg.swpDialog === 'represent') {
         // EVERY receiver persists the choice (identical value — idempotent across windows): the
         // detached window's own write is debounced and dies with the popup, so persistence must
-        // not depend on the handoff finding a live tracker. Only a TRACKER re-opens in-page (the
-        // optimistic write applies synchronously, so open() already resolves the new
-        // presentation); the detached window closes itself after sending.
-        void chromeAccessor.set(`${msg.id}.presentation`, msg.presentation, 'app');
-        const entry = dialogWindowsRef.current.get(msg.id);
-        if (entry !== undefined) {
-          clearInterval(entry.poll);
-          dialogWindowsRef.current.delete(msg.id);
-          dialogServiceRef.current?.open(msg.id);
+        // not depend on the handoff finding a live tracker. Only a TRACKER re-opens in-page.
+        // NOT before the settings load settles, though — a pre-load app-scope write starts from
+        // an UNSEEDED scope document (a partial save could drop other app settings, or the load
+        // could replace the optimistic value) — queue and drain on settingsLoaded instead.
+        if (settingsLoadedRef.current) {
+          adoptRepresentRef.current(msg.id, msg.presentation);
+        } else {
+          pendingRepresentsRef.current.push({ id: msg.id, presentation: msg.presentation });
         }
       }
     });
-  }, [connection, dialogScope, chromeAccessor]);
+  }, [connection, dialogScope]);
   // Effective presentation options per dialog: the interpreter-emitted declarations are the single
   // source of truth (metadata narrowing + host-gating already applied).
   const dialogPresentationOptions = useMemo(() => {

@@ -1639,6 +1639,27 @@ describe('AppShell — detached dialog windows (ADR-0022 slice 4)', () => {
     }
   });
 
+  it('a represent arriving BEFORE the settings load settles is queued, not written pre-load', async () => {
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    // Emit IMMEDIATELY — no microtask flush, so settingsService.load() has not resolved. A
+    // pre-load app-scope write would start from an unseeded scope document (partial-save risk);
+    // the shell must queue the adoption and drain it once loaded.
+    act(() => {
+      conn.emitWindowMessage('w-dialog', {
+        swpDialog: 'represent',
+        scope: SCOPE,
+        id: 'dialog.sc-settings',
+        presentation: 'drawer-left',
+      });
+    });
+    await flushMicrotasks(); // load settles → the queued adoption persists
+    fireEvent.click(screen.getByRole('button', { name: 'Settings' }));
+    await waitFor(() => {
+      expect(document.querySelector('.ant-drawer-left [data-settings-dialog]')).not.toBeNull();
+    });
+  });
+
   it('a represent reaching a NON-tracking shell persists the choice without opening the dialog', async () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
