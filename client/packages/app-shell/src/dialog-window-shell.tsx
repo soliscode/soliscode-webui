@@ -34,6 +34,7 @@ import { resolveIcon } from '@soliscode/components';
 import type { ConnectionClient } from '@soliscode/connection';
 
 import { deriveAntdTheme } from './antd-theme.js';
+import { registerThemeWidgets, ThemeEngineContext } from './theme-widgets.js';
 import {
   DIALOG_PING_INTERVAL_MS,
   DIALOG_PONG_TIMEOUT_MS,
@@ -46,6 +47,8 @@ import {
   type DialogPresentation,
 } from './interpreter.js';
 import { readThemePreference, writeThemePreference } from './theme-preference-cache.js';
+
+registerThemeWidgets(); // idempotent — the detached root renders the same theme axis rows
 
 const DEFAULT_WORKSPACE_ID = 'default';
 
@@ -315,6 +318,9 @@ export function DialogWindowShell({
       />
     );
   } else if (dialogId === 'dialog.sc-settings') {
+    // No `actions`/`pinning` here: a detached settings window has no DialogHost for the Themes
+    // action to open and pin management stays with the main windows — the Themes row renders
+    // disabled (documented) and no pin toggles show.
     body = (
       <SettingsDialog
         service={settingsService}
@@ -336,61 +342,63 @@ export function DialogWindowShell({
   const antdTheme = deriveAntdTheme(engine.tokens(), engine.mode());
   return (
     <ConfigProvider theme={antdTheme}>
-      <div
-        className="sc-dialog-window"
-        data-dialog-window={dialogId}
-        style={{
-          display: 'flex',
-          flexDirection: 'column',
-          height: '100vh',
-          background: 'var(--sc-color-bg)',
-          color: 'var(--sc-color-text)',
-          font: '13px/1.5 system-ui, sans-serif',
-        }}
-      >
+      <ThemeEngineContext.Provider value={engine}>
         <div
-          className="sc-dialog-window-header"
+          className="sc-dialog-window"
+          data-dialog-window={dialogId}
           style={{
             display: 'flex',
-            alignItems: 'center',
-            gap: 8,
-            padding: '8px 12px',
-            borderBottom: '1px solid var(--sc-color-border)',
+            flexDirection: 'column',
+            height: '100vh',
+            background: 'var(--sc-color-bg)',
+            color: 'var(--sc-color-text)',
+            font: '13px/1.5 system-ui, sans-serif',
           }}
         >
-          <span style={{ flex: 1, fontWeight: 600 }}>{title}</span>
-          {options.length > 1 && (
-            <span className="sc-dialog-present-as">
-              {DIALOG_PRESENTATIONS.filter((option) => options.includes(option)).map((option) => (
-                <button
-                  key={option}
-                  type="button"
-                  data-present-as={option}
-                  aria-label={SWITCHER_LABELS[option]}
-                  aria-pressed={option === 'window'}
-                  title={SWITCHER_LABELS[option]}
-                  onClick={() => {
-                    if (option !== 'window') {
-                      represent(option);
-                    }
-                  }}
-                  style={{
-                    border: 'none',
-                    background: 'none',
-                    cursor: 'pointer',
-                    color: 'inherit',
-                    opacity: option === 'window' ? 1 : 0.45,
-                    padding: '0 3px',
-                  }}
-                >
-                  {resolveIcon(SWITCHER_ICONS[option])}
-                </button>
-              ))}
-            </span>
-          )}
+          <div
+            className="sc-dialog-window-header"
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              gap: 8,
+              padding: '8px 12px',
+              borderBottom: '1px solid var(--sc-color-border)',
+            }}
+          >
+            <span style={{ flex: 1, fontWeight: 600 }}>{title}</span>
+            {options.length > 1 && (
+              <span className="sc-dialog-present-as">
+                {DIALOG_PRESENTATIONS.filter((option) => options.includes(option)).map((option) => (
+                  <button
+                    key={option}
+                    type="button"
+                    data-present-as={option}
+                    aria-label={SWITCHER_LABELS[option]}
+                    aria-pressed={option === 'window'}
+                    title={SWITCHER_LABELS[option]}
+                    onClick={() => {
+                      if (option !== 'window') {
+                        represent(option);
+                      }
+                    }}
+                    style={{
+                      border: 'none',
+                      background: 'none',
+                      cursor: 'pointer',
+                      color: 'inherit',
+                      opacity: option === 'window' ? 1 : 0.45,
+                      padding: '0 3px',
+                    }}
+                  >
+                    {resolveIcon(SWITCHER_ICONS[option])}
+                  </button>
+                ))}
+              </span>
+            )}
+          </div>
+          <div style={{ flex: 1, overflow: 'auto', padding: 16 }}>{body}</div>
         </div>
-        <div style={{ flex: 1, overflow: 'auto', padding: 16 }}>{body}</div>
-      </div>
+      </ThemeEngineContext.Provider>
     </ConfigProvider>
   );
 }

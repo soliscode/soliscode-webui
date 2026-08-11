@@ -1,0 +1,262 @@
+{
+  "description": "ADR-0023 topbar-pin cross-language contract (#109). The server validates chrome.topbar.pins (1.2+: strings; app settings with global scope or the framework-pinnable trio) and the framework-only 'action' type fence; the client asserts the emitted chrome.topbar.pins DEFAULT (version-gated, invalid entries dropped defensively), the action drop, and the framework Appearance emissions. Run by Java PinsVectorTest and TS pins-vectors.test.ts \u2014 neither side may drift.",
+  "cases": [
+    {
+      "name": "no chrome block: the framework default pin list emits (today's topbar)",
+      "metadata": {
+        "metadataVersion": "1.2",
+        "app": {
+          "id": "a",
+          "version": "1"
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": ["theme.color", "theme.density", "chrome.themes"]
+      }
+    },
+    {
+      "name": "valid 1.2 pins referencing a global-scoped app setting + framework ids: accepted and honored",
+      "metadata": {
+        "metadataVersion": "1.2",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "settings": [
+          {
+            "id": "my.rate",
+            "title": "Rate",
+            "type": "enum",
+            "values": ["slow", "fast"],
+            "default": "slow",
+            "scopes": ["global"]
+          }
+        ],
+        "chrome": {
+          "topbar": {
+            "pins": ["my.rate", "theme.color", "chrome.themes"]
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": ["my.rate", "theme.color", "chrome.themes"]
+      }
+    },
+    {
+      "name": "1.1 document with pins: publishes (unknown chrome subfield tolerated) but the field is IGNORED \u2014 framework default",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "settings": [
+          {
+            "id": "my.rate",
+            "title": "Rate",
+            "type": "enum",
+            "values": ["slow", "fast"],
+            "default": "slow",
+            "scopes": ["global"]
+          }
+        ],
+        "chrome": {
+          "topbar": {
+            "pins": ["my.rate"]
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": ["theme.color", "theme.density", "chrome.themes"]
+      }
+    },
+    {
+      "name": "1.2 pin referencing an unknown id: rejected (a typo'd pin is dead chrome)",
+      "metadata": {
+        "metadataVersion": "1.2",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "chrome": {
+          "topbar": {
+            "pins": ["no.such"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["no.such"]
+      },
+      "client": {
+        "pinsDefault": ["theme.color", "theme.density", "chrome.themes"]
+      }
+    },
+    {
+      "name": "1.2 pin referencing an app-ONLY-scoped setting: rejected (the compact surface reads/writes global)",
+      "metadata": {
+        "metadataVersion": "1.2",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "settings": [
+          {
+            "id": "my.local",
+            "title": "Local",
+            "type": "boolean",
+            "default": true,
+            "scopes": ["app"]
+          }
+        ],
+        "chrome": {
+          "topbar": {
+            "pins": ["my.local"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["global scope"]
+      },
+      "client": {
+        "pinsDefault": ["theme.color", "theme.density", "chrome.themes"]
+      }
+    },
+    {
+      "name": "1.2 non-string pin entry: rejected; client drops it defensively (remaining valid entries honored)",
+      "metadata": {
+        "metadataVersion": "1.2",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "chrome": {
+          "topbar": {
+            "pins": [7, "theme.density"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["non-empty setting id string"]
+      },
+      "client": {
+        "pinsDefault": ["theme.density"]
+      }
+    },
+    {
+      "name": "1.2 pins not an array: rejected; client ignores it (framework default)",
+      "metadata": {
+        "metadataVersion": "1.2",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "chrome": {
+          "topbar": {
+            "pins": "theme.color"
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be an array"]
+      },
+      "client": {
+        "pinsDefault": ["theme.color", "theme.density", "chrome.themes"]
+      }
+    },
+    {
+      "name": "settings[] declaring type 'action' at 1.2: rejected (framework-only; ADR-0023) and client-dropped",
+      "metadata": {
+        "metadataVersion": "1.2",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "settings": [
+          {
+            "id": "my.launch",
+            "title": "Launch",
+            "type": "action",
+            "scopes": ["global"]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["framework-only"]
+      },
+      "client": {
+        "absentSettingIds": ["my.launch"]
+      }
+    },
+    {
+      "name": "settings[] declaring type 'action' at 1.1: publishes (legacy tolerance), still client-dropped",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "settings": [
+          {
+            "id": "my.launch",
+            "title": "Launch",
+            "type": "action",
+            "scopes": ["global"]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "absentSettingIds": ["my.launch"]
+      }
+    },
+    {
+      "name": "the framework Appearance items emit: visible theme axes (custom widgets) + the chrome.themes action",
+      "metadata": {
+        "metadataVersion": "1.2",
+        "app": {
+          "id": "a",
+          "version": "1"
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": ["theme.color", "theme.density", "chrome.themes"],
+        "declarations": [
+          {
+            "id": "theme.color",
+            "widget": "theme-color",
+            "hidden": false
+          },
+          {
+            "id": "theme.density",
+            "widget": "theme-density",
+            "hidden": false
+          },
+          {
+            "id": "chrome.themes",
+            "type": "action",
+            "hidden": false
+          }
+        ]
+      }
+    }
+  ]
+}

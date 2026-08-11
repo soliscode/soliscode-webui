@@ -58,7 +58,11 @@ public final class MetadataValidator {
     private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings", "add-panel");
     // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
-    private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1");
+    private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1", "1.2");
+
+    /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
+    private static final Set<String> FRAMEWORK_PINNABLE_IDS =
+            Set.of("theme.color", "theme.density", "chrome.themes");
     // Menu item types allowed from metadataVersion 1.1 (ADR-0022): open-panel is removed, and the
     // allow-list makes an unknown type fail fast instead of passing silently. 1.0 documents keep the
     // 1.0 rules (open-panel legal, unknown types inert).
@@ -175,6 +179,9 @@ public final class MetadataValidator {
         // minor inherits the newest rules until it adds its own conditions.
         private boolean schema11;
 
+        /** True for metadataVersion 1.2+ documents ({@code chrome.topbar.pins} + the action-type fence, ADR-0023). */
+        private boolean schema12;
+
         private Context(final JsonNode document) {
             this.root = document;
         }
@@ -192,6 +199,7 @@ public final class MetadataValidator {
             // version already errored above, and layering 1.1-specific errors onto it would misattribute
             // the failure to a version the document never declared.
             this.schema11 = KNOWN_METADATA_VERSIONS.contains(version) && !"1.0".equals(version);
+            this.schema12 = this.schema11 && !"1.1".equals(version);
             validateApp();
             collectIds();
             validateDataSources();
@@ -899,6 +907,14 @@ public final class MetadataValidator {
                                 + "*' is reserved for framework-emitted declarations");
                     }
                 }
+                // The `action` type is framework-only (ADR-0023): a metadata-declared action would be
+                // a second action mechanism outside the actions framework, with a handler publish
+                // validation can never see. From 1.2 the collision is visible; older documents keep
+                // the client's silent drop (unknown type).
+                if (schema12 && "action".equals(node.path("type").asText(""))) {
+                    err(base + "/type",
+                            "setting type 'action' is framework-only; declare user actions in actions[]");
+                }
             });
         }
 
@@ -1163,6 +1179,56 @@ public final class MetadataValidator {
                 if (!labelStyle.isMissingNode() && !LABEL_STYLES.contains(labelStyle.asText(""))) {
                     err("/chrome/" + container + "/labelStyle",
                             "labelStyle must be one of " + LABEL_STYLES);
+                }
+            }
+            validateTopbarPins(chrome);
+        }
+
+        /**
+         * {@code chrome.topbar.pins} (ADR-0023): the app's DEFAULT topbar pin list. Validated (and
+         * honored by the client) only from metadataVersion 1.2 — in older documents the field is
+         * IGNORED here (unknown chrome subfields stay tolerated) and by the interpreter. Entries must
+         * be strings referencing either an app-declared setting whose scopes include {@code global}
+         * (the compact surface reads/writes the global value — an app-only setting could never honor
+         * a pinned write) or a framework-pinnable id. What publish guarantees is reference existence
+         * only; compact renderability is a client capability (the runtime skip is the documented
+         * contract for a valid-but-unpinnable id).
+         */
+        private void validateTopbarPins(final JsonNode chrome) {
+            final JsonNode pins = chrome.path("topbar").path("pins");
+            if (!schema12 || pins.isMissingNode() || pins.isNull()) {
+                return;
+            }
+            if (!pins.isArray()) {
+                err("/chrome/topbar/pins", "pins must be an array of setting ids");
+                return;
+            }
+            final Set<String> globalAppIds = new HashSet<>();
+            final JsonNode settings = root.path("settings");
+            if (settings.isArray()) {
+                for (final JsonNode setting : settings) {
+                    final JsonNode scopes = setting.path("scopes");
+                    if (scopes.isArray()) {
+                        for (final JsonNode scope : scopes) {
+                            if ("global".equals(scope.asText(""))) {
+                                globalAppIds.add(setting.path("id").asText(""));
+                                break;
+                            }
+                        }
+                    }
+                }
+            }
+            for (int i = 0; i < pins.size(); i++) {
+                final JsonNode entry = pins.get(i);
+                final String pbase = "/chrome/topbar/pins/" + i;
+                if (!entry.isTextual() || entry.asText().isBlank()) {
+                    err(pbase, "pin must be a non-empty setting id string");
+                    continue;
+                }
+                final String id = entry.asText();
+                if (!globalAppIds.contains(id) && !FRAMEWORK_PINNABLE_IDS.contains(id)) {
+                    err(pbase, "pin '" + id + "' is not an app setting with global scope"
+                            + " or a framework-pinnable id " + new TreeSet<>(FRAMEWORK_PINNABLE_IDS));
                 }
             }
         }

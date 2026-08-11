@@ -42,6 +42,7 @@ import {
   SettingsService,
   ThemeEditor,
   useSetting,
+  widgetSupportsCompact,
 } from '@soliscode/settings';
 import { ThemeEngine } from '@soliscode/theme';
 import { ConfigProvider, Modal } from 'antd';
@@ -82,6 +83,7 @@ import {
   type PanelModel,
   type ViewModel,
   type DialogPresentation,
+  FRAMEWORK_PINNABLE_IDS,
 } from './interpreter.js';
 import { createIntentResolver, type IntentHandler } from './intent-resolver.js';
 import { IntentDisambiguationModal } from './intent-disambiguation.js';
@@ -129,7 +131,9 @@ import {
 } from './action-context.js';
 import { collectArrayBulkValues, invokeBulkPerRow } from './bulk-invoke.js';
 import { readThemePreference, writeThemePreference } from './theme-preference-cache.js';
-import { ThemeSwitcher } from './theme-switcher.js';
+import { readPins, togglePin } from './pin-policy.js';
+import { registerThemeWidgets, ThemeEngineContext } from './theme-widgets.js';
+import { TopbarPins } from './topbar-pins.js';
 import {
   createLinkCoordinator,
   wireViewLinking,
@@ -545,6 +549,9 @@ function mintSavedKey(): string {
     : `w-${String(Math.floor(Math.random() * 1_000_000_000))}`;
 }
 
+// The theme axis widgets register once per module load (idempotent); engines flow via context.
+registerThemeWidgets();
+
 /** Human phrasing for the popup-block fallback toast (dialogs.md §window). */
 const PRESENTATION_PHRASES: Record<DialogPresentation, string> = {
   floating: 'a floating dialog',
@@ -759,6 +766,55 @@ function MainShell({
     () => settingsService.accessor({ appId: model.app.id }),
     [settingsService, model.app.id]
   );
+  // Topbar pinning policy (ADR-0023): the pin toggles + strip share one predicate and the
+  // single reader/writer (pin-policy.ts). Pinnable = exists, not hidden, and (action | compact
+  // + global scope).
+  const defaultPins = useMemo<string[]>(() => {
+    const decl = model.settings.find((d) => d.id === 'chrome.topbar.pins');
+    try {
+      const parsed: unknown = JSON.parse(typeof decl?.default === 'string' ? decl.default : '[]');
+      return Array.isArray(parsed) ? (parsed as string[]) : [];
+    } catch {
+      return [];
+    }
+  }, [model.settings]);
+  const pinnable = useCallback(
+    (id: string): boolean => {
+      const decl = model.settings.find((d) => d.id === id);
+      if (decl === undefined || decl.ui?.hidden === true) {
+        return false;
+      }
+      return (
+        decl.type === 'action' || (widgetSupportsCompact(decl) && decl.scopes.includes('global'))
+      );
+    },
+    [model.settings]
+  );
+  const pinningApi = useMemo(
+    () => ({
+      pinnable,
+      isPinned: (id: string) => readPins(chromeAccessor, defaultPins).includes(id),
+      toggle: (id: string, scope: 'global' | 'app' | 'panel' | 'view') => {
+        void togglePin(id, scope, {
+          accessor: chromeAccessor,
+          defaultList: defaultPins,
+          resolvesHere: pinnable,
+          frameworkIds: FRAMEWORK_PINNABLE_IDS,
+        });
+      },
+    }),
+    [pinnable, chromeAccessor, defaultPins]
+  );
+  // Framework action-item handlers (ADR-0023): shared by the Settings dialog rows and the strip.
+  const settingActions = useMemo(
+    () => ({
+      'chrome.themes': () => {
+        dialogServiceRef.current?.open('dialog.sc-themes');
+      },
+    }),
+    []
+  );
+
   // The represent adopter (persist at app scope + re-open when this window tracks the popup),
   // shared by the live path and the boot-time drain below; behind a ref so the message effect
   // never re-subscribes on its account.
@@ -884,10 +940,21 @@ function MainShell({
           onAction={(action, detail) => {
             connection.recordAction(action, { detail });
           }}
+          actions={settingActions}
+          pinning={pinningApi}
         />
       ),
     }),
-    [engine, connection, settingsLoaded, chromeAccessor, settingsService, model]
+    [
+      engine,
+      connection,
+      settingsLoaded,
+      chromeAccessor,
+      settingsService,
+      model,
+      settingActions,
+      pinningApi,
+    ]
   );
   // Settings service per window (settings-framework.md): the declaration registry + cascade + optimistic
   // writes, backed by the connection's WS_* `settings` resource. Like the theme store, the connection is
@@ -3066,294 +3133,290 @@ function MainShell({
 
   return (
     <ConfigProvider theme={antdTheme}>
-      <DialogHost
-        accessor={chromeAccessor}
-        presentationOptions={dialogPresentationOptions}
-        content={dialogContent}
-        serviceRef={dialogServiceRef}
-        onPresentAs={(id, presentation) => {
-          connection.recordAction('dialog.present', { detail: { id, presentation } });
-        }}
-        windowOpener={dialogWindowOpener}
-        onWindowBlocked={(id, fallback) => {
-          // Environmental failure, not a user action — a client-raised toast, no ACTION_LOG.
-          toastNotifier.show({
-            key: `sc-dialog-popup-blocked-${id}`,
-            severity: 'warning',
-            title: 'Pop-up blocked',
-            body: `The browser blocked the detached window; opened as ${PRESENTATION_PHRASES[fallback]} instead. Allow pop-ups for this site to use detached dialogs.`,
-            actions: [],
-            onClose: () => undefined,
-          });
-        }}
-      >
-        <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
-          <div className="sc-app-topbar" style={TOPBAR_STYLE}>
-            <MenuBar
-              menus={model.menus}
-              actions={model.actions}
-              globalActions={globalActions}
-              labelStyle={menubarLabelStyle}
-              invoke={(action) => {
-                // The menu bar has only the app/global context (no selection/row) — a global command
-                // action binds from literals or fails closed.
-                invokeAction(action, buildScopeContext({ appId: model.app.id }));
-              }}
-            />
-            <ThemeSwitcher
-              engine={engine}
-              disabled={!settingsLoaded}
-              onSelect={(axis, value) => {
-                // Single authority (#89): write the global setting; the apply-effect above applies it to the
-                // engine (SettingsService.write is optimistic-synchronous, so the switch is immediate) and
-                // mirrors it to the fast-path cache. Persists across reloads + new windows.
-                void chromeAccessor.set(
-                  axis === 'color' ? 'theme.color' : 'theme.density',
-                  value,
-                  'global'
-                );
-                connection.recordAction('theme.select', { detail: { axis, value } });
-              }}
-            />
-            <LabeledAction
-              name="themes"
-              size="small"
-              labelStyle={topbarLabelStyle}
-              action={{
-                label: 'Themes',
-                icon: 'palette',
-                description: 'Edit color + density themes',
-                onInvoke: () => {
-                  dialogServiceRef.current?.open('dialog.sc-themes');
-                },
-              }}
-            />
-            <LabeledAction
-              name="add-panel"
-              size="small"
-              labelStyle={topbarLabelStyle}
-              action={{
-                label: 'Add Panel',
-                icon: 'plus',
-                description: 'Add a panel to the layout',
-                onInvoke: () => {
-                  dialogServiceRef.current?.open('dialog.sc-panel-catalog');
-                },
-              }}
-            />
-            <LabeledAction
-              name="settings"
-              size="small"
-              labelStyle={topbarLabelStyle}
-              action={{
-                label: 'Settings',
-                icon: 'settings',
-                description: 'Application settings',
-                onInvoke: () => {
-                  dialogServiceRef.current?.open('dialog.sc-settings');
-                },
-              }}
-            />
-          </div>
-          {dragOverlay !== null && (
-            <div
-              data-testid="drag-overlay"
-              role="region"
-              aria-label={`Drop to move ${dragOverlay.title} here`}
-              style={{
-                position: 'fixed',
-                inset: 0,
-                zIndex: 1000,
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                background: 'var(--sc-color-overlay)',
-              }}
-              onDragOver={(e) => {
-                e.preventDefault(); // required: makes this a legal HTML5 drop target
-                e.dataTransfer.dropEffect = 'move';
-              }}
-              onDrop={(e) => {
-                e.preventDefault();
-                // The REF is authoritative at event time (Codex MR !287 round 1): a replacement,
-                // lease expiry, or windowClosed clear may not have re-rendered yet while the DOM
-                // overlay still catches the drop — never send for a superseded/expired drag.
-                const overlay = dragOverlayRef.current;
-                clearDragOverlay();
-                if (overlay === null) {
-                  return;
-                }
-                // Ask the SOURCE to execute its move transaction toward us (host-stamped sender).
-                connection.sendToWindow(overlay.sourceWindowId, {
-                  swpDrag: 'drop',
-                  scope: registryScope,
-                  dragId: overlay.dragId,
-                  panelId: overlay.panelId,
-                });
-              }}
-            >
-              <div
-                style={{
-                  padding: '16px 24px',
-                  borderRadius: '8px',
-                  border: '2px dashed var(--sc-color-primary)',
-                  background: 'var(--sc-color-bg-elevated)',
-                  color: 'var(--sc-color-text)',
-                  fontSize: '14px',
-                  pointerEvents: 'none',
-                }}
-              >
-                Drop to move “{dragOverlay.title}” here
-              </div>
-            </div>
-          )}
-          {restorables.length > 0 && (
-            <div
-              className="sc-restore-prompt"
-              data-testid="restore-prompt"
-              role="region"
-              aria-label="Reopen saved windows"
-              style={{
-                display: 'flex',
-                alignItems: 'center',
-                gap: '8px',
-                padding: '4px 8px',
-                borderBottom: '1px solid var(--sc-color-border)',
-                background: 'var(--sc-color-bg-surface)',
-                fontSize: '12px',
-              }}
-            >
-              <span>
-                This workspace has {restorables.length === 1 ? 'a saved window' : 'saved windows'}:
-              </span>
-              {restorables.map((r) => (
-                <span
-                  key={r.key}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}
-                >
-                  <button
-                    type="button"
-                    data-testid={`restore-window-${r.key}`}
-                    disabled={reopening.has(r.key)}
-                    onClick={() => {
-                      reopenWindow(r.key);
-                    }}
-                  >
-                    Reopen window ({r.panelCount} {r.panelCount === 1 ? 'panel' : 'panels'})
-                  </button>
-                  <button
-                    type="button"
-                    aria-label="Dismiss saved window"
-                    data-testid={`dismiss-window-${r.key}`}
-                    onClick={() => {
-                      dismissWindow(r.key);
-                    }}
-                  >
-                    ✕
-                  </button>
-                </span>
-              ))}
-              {restorables.length > 1 && (
-                <button
-                  type="button"
-                  data-testid="restore-all-windows"
-                  onClick={() => {
-                    // Best-effort from ONE gesture: browsers may block the 2nd+ popup — blocked
-                    // windows simply remain listed (no all-or-nothing; layout-manager.md v2).
-                    for (const r of restorables) {
-                      reopenWindow(r.key);
-                    }
-                  }}
-                >
-                  Reopen all
-                </button>
-              )}
-            </div>
-          )}
-          <div className="sc-app-body" style={BODY_STYLE}>
-            <main className="sc-app-main" style={MAIN_STYLE}>
-              <LayoutHost
-                className={dockviewClass}
-                onReady={handleLayoutReady}
-                linkMembership={linkMembership}
-                moveTargets={moveTargets}
-                externalDragType={CATALOG_DRAG_TYPE}
-                onExternalDrop={openView}
-              />
-            </main>
-          </div>
-        </div>
-        {/* Form/notification panels render here (issue #49): portalled into their Dockview container's host,
-          but their React fibers live under this ConfigProvider, so AntD is themed and there's one root. */}
-        {[...portalMounts].map(([key, { host, node }]) => createPortal(node, host, key))}
-        {/* The row action menu (ADR-0019 B4b): a single fixed-position overlay opened at a grid row right-click. */}
-        {rowMenu !== null && (
-          <RowActionMenu
-            actions={rowMenu.actions}
-            ctx={rowMenu.ctx}
-            appId={model.app.id}
-            x={rowMenu.x}
-            y={rowMenu.y}
-            settingsService={settingsService}
-            onInvoke={(action, ctx) => {
-              invokeAction(action, ctx);
-            }}
-            onDismiss={() => {
-              setRowMenu(null);
-            }}
-          />
-        )}
-        {/* The command-target action modal (ADR-0019 B5a): the command's form, prefilled from its bind. */}
-        <Modal
-          open={commandModal !== null}
-          title={commandModal?.command.title ?? 'Command'}
-          footer={null}
-          destroyOnHidden
-          onCancel={() => {
-            setCommandModal(null);
+      <ThemeEngineContext.Provider value={engine}>
+        <DialogHost
+          accessor={chromeAccessor}
+          presentationOptions={dialogPresentationOptions}
+          content={dialogContent}
+          serviceRef={dialogServiceRef}
+          onPresentAs={(id, presentation) => {
+            connection.recordAction('dialog.present', { detail: { id, presentation } });
+          }}
+          windowOpener={dialogWindowOpener}
+          onWindowBlocked={(id, fallback) => {
+            // Environmental failure, not a user action — a client-raised toast, no ACTION_LOG.
+            toastNotifier.show({
+              key: `sc-dialog-popup-blocked-${id}`,
+              severity: 'warning',
+              title: 'Pop-up blocked',
+              body: `The browser blocked the detached window; opened as ${PRESENTATION_PHRASES[fallback]} instead. Allow pop-ups for this site to use detached dialogs.`,
+              actions: [],
+              onClose: () => undefined,
+            });
           }}
         >
-          {commandModal !== null && (
-            <CommandForm
-              command={commandModal.command}
-              tracker={commandModal.tracker}
-              initialValues={commandModal.initialValues}
-              onSuccess="close"
-              onClose={() => {
-                setCommandModal(null);
+          <div ref={rootRef} className="sc-app-shell" style={SHELL_STYLE}>
+            <div className="sc-app-topbar" style={TOPBAR_STYLE}>
+              <MenuBar
+                menus={model.menus}
+                actions={model.actions}
+                globalActions={globalActions}
+                labelStyle={menubarLabelStyle}
+                invoke={(action) => {
+                  // The menu bar has only the app/global context (no selection/row) — a global command
+                  // action binds from literals or fails closed.
+                  invokeAction(action, buildScopeContext({ appId: model.app.id }));
+                }}
+              />
+              <TopbarPins
+                service={settingsService}
+                appId={model.app.id}
+                declarations={model.settings}
+                actions={settingActions}
+                labelStyle={topbarLabelStyle}
+                settingsLoaded={settingsLoaded}
+                onCommit={(id, value) => {
+                  // Audit continuity: the theme axes keep their historical theme.select shape
+                  // (#89-era switcher); any other pinned commit audits like a dialog row.
+                  if (id === 'theme.color' || id === 'theme.density') {
+                    connection.recordAction('theme.select', {
+                      detail: { axis: id === 'theme.color' ? 'color' : 'density', value },
+                    });
+                  } else {
+                    connection.recordAction('setting.change', {
+                      detail: { id, scope: 'global', value },
+                    });
+                  }
+                }}
+              />
+              <LabeledAction
+                name="add-panel"
+                size="small"
+                labelStyle={topbarLabelStyle}
+                action={{
+                  label: 'Add Panel',
+                  icon: 'plus',
+                  description: 'Add a panel to the layout',
+                  onInvoke: () => {
+                    dialogServiceRef.current?.open('dialog.sc-panel-catalog');
+                  },
+                }}
+              />
+              <LabeledAction
+                name="settings"
+                size="small"
+                labelStyle={topbarLabelStyle}
+                action={{
+                  label: 'Settings',
+                  icon: 'settings',
+                  description: 'Application settings',
+                  onInvoke: () => {
+                    dialogServiceRef.current?.open('dialog.sc-settings');
+                  },
+                }}
+              />
+            </div>
+            {dragOverlay !== null && (
+              <div
+                data-testid="drag-overlay"
+                role="region"
+                aria-label={`Drop to move ${dragOverlay.title} here`}
+                style={{
+                  position: 'fixed',
+                  inset: 0,
+                  zIndex: 1000,
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  background: 'var(--sc-color-overlay)',
+                }}
+                onDragOver={(e) => {
+                  e.preventDefault(); // required: makes this a legal HTML5 drop target
+                  e.dataTransfer.dropEffect = 'move';
+                }}
+                onDrop={(e) => {
+                  e.preventDefault();
+                  // The REF is authoritative at event time (Codex MR !287 round 1): a replacement,
+                  // lease expiry, or windowClosed clear may not have re-rendered yet while the DOM
+                  // overlay still catches the drop — never send for a superseded/expired drag.
+                  const overlay = dragOverlayRef.current;
+                  clearDragOverlay();
+                  if (overlay === null) {
+                    return;
+                  }
+                  // Ask the SOURCE to execute its move transaction toward us (host-stamped sender).
+                  connection.sendToWindow(overlay.sourceWindowId, {
+                    swpDrag: 'drop',
+                    scope: registryScope,
+                    dragId: overlay.dragId,
+                    panelId: overlay.panelId,
+                  });
+                }}
+              >
+                <div
+                  style={{
+                    padding: '16px 24px',
+                    borderRadius: '8px',
+                    border: '2px dashed var(--sc-color-primary)',
+                    background: 'var(--sc-color-bg-elevated)',
+                    color: 'var(--sc-color-text)',
+                    fontSize: '14px',
+                    pointerEvents: 'none',
+                  }}
+                >
+                  Drop to move “{dragOverlay.title}” here
+                </div>
+              </div>
+            )}
+            {restorables.length > 0 && (
+              <div
+                className="sc-restore-prompt"
+                data-testid="restore-prompt"
+                role="region"
+                aria-label="Reopen saved windows"
+                style={{
+                  display: 'flex',
+                  alignItems: 'center',
+                  gap: '8px',
+                  padding: '4px 8px',
+                  borderBottom: '1px solid var(--sc-color-border)',
+                  background: 'var(--sc-color-bg-surface)',
+                  fontSize: '12px',
+                }}
+              >
+                <span>
+                  This workspace has {restorables.length === 1 ? 'a saved window' : 'saved windows'}
+                  :
+                </span>
+                {restorables.map((r) => (
+                  <span
+                    key={r.key}
+                    style={{ display: 'inline-flex', alignItems: 'center', gap: '2px' }}
+                  >
+                    <button
+                      type="button"
+                      data-testid={`restore-window-${r.key}`}
+                      disabled={reopening.has(r.key)}
+                      onClick={() => {
+                        reopenWindow(r.key);
+                      }}
+                    >
+                      Reopen window ({r.panelCount} {r.panelCount === 1 ? 'panel' : 'panels'})
+                    </button>
+                    <button
+                      type="button"
+                      aria-label="Dismiss saved window"
+                      data-testid={`dismiss-window-${r.key}`}
+                      onClick={() => {
+                        dismissWindow(r.key);
+                      }}
+                    >
+                      ✕
+                    </button>
+                  </span>
+                ))}
+                {restorables.length > 1 && (
+                  <button
+                    type="button"
+                    data-testid="restore-all-windows"
+                    onClick={() => {
+                      // Best-effort from ONE gesture: browsers may block the 2nd+ popup — blocked
+                      // windows simply remain listed (no all-or-nothing; layout-manager.md v2).
+                      for (const r of restorables) {
+                        reopenWindow(r.key);
+                      }
+                    }}
+                  >
+                    Reopen all
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="sc-app-body" style={BODY_STYLE}>
+              <main className="sc-app-main" style={MAIN_STYLE}>
+                <LayoutHost
+                  className={dockviewClass}
+                  onReady={handleLayoutReady}
+                  linkMembership={linkMembership}
+                  moveTargets={moveTargets}
+                  externalDragType={CATALOG_DRAG_TYPE}
+                  onExternalDrop={openView}
+                />
+              </main>
+            </div>
+          </div>
+          {/* Form/notification panels render here (issue #49): portalled into their Dockview container's host,
+          but their React fibers live under this ConfigProvider, so AntD is themed and there's one root. */}
+          {[...portalMounts].map(([key, { host, node }]) => createPortal(node, host, key))}
+          {/* The row action menu (ADR-0019 B4b): a single fixed-position overlay opened at a grid row right-click. */}
+          {rowMenu !== null && (
+            <RowActionMenu
+              actions={rowMenu.actions}
+              ctx={rowMenu.ctx}
+              appId={model.app.id}
+              x={rowMenu.x}
+              y={rowMenu.y}
+              settingsService={settingsService}
+              onInvoke={(action, ctx) => {
+                invokeAction(action, ctx);
+              }}
+              onDismiss={() => {
+                setRowMenu(null);
               }}
             />
           )}
-        </Modal>
-        {/* The intent disambiguation picker (#69): shown only when a raised intent has ≥2 handler panels. */}
-        <IntentDisambiguationModal
-          intent={intentModal?.intent ?? null}
-          handlers={intentModal?.handlers ?? []}
-          onPick={(panelId) => {
-            if (intentModal !== null) {
-              openView(panelId);
-              connection.recordAction('intent.raise', {
-                detail: {
-                  ...intentModal.audit,
-                  selectedPanelId: panelId,
-                  outcome: 'disambiguated',
-                },
-              });
-            }
-            intentModalRef.current = null;
-            setIntentModal(null);
-          }}
-          onCancel={() => {
-            if (intentModal !== null) {
-              connection.recordAction('intent.raise', {
-                detail: { ...intentModal.audit, outcome: 'cancelled' },
-              });
-            }
-            intentModalRef.current = null;
-            setIntentModal(null);
-          }}
-        />
-      </DialogHost>
+          {/* The command-target action modal (ADR-0019 B5a): the command's form, prefilled from its bind. */}
+          <Modal
+            open={commandModal !== null}
+            title={commandModal?.command.title ?? 'Command'}
+            footer={null}
+            destroyOnHidden
+            onCancel={() => {
+              setCommandModal(null);
+            }}
+          >
+            {commandModal !== null && (
+              <CommandForm
+                command={commandModal.command}
+                tracker={commandModal.tracker}
+                initialValues={commandModal.initialValues}
+                onSuccess="close"
+                onClose={() => {
+                  setCommandModal(null);
+                }}
+              />
+            )}
+          </Modal>
+          {/* The intent disambiguation picker (#69): shown only when a raised intent has ≥2 handler panels. */}
+          <IntentDisambiguationModal
+            intent={intentModal?.intent ?? null}
+            handlers={intentModal?.handlers ?? []}
+            onPick={(panelId) => {
+              if (intentModal !== null) {
+                openView(panelId);
+                connection.recordAction('intent.raise', {
+                  detail: {
+                    ...intentModal.audit,
+                    selectedPanelId: panelId,
+                    outcome: 'disambiguated',
+                  },
+                });
+              }
+              intentModalRef.current = null;
+              setIntentModal(null);
+            }}
+            onCancel={() => {
+              if (intentModal !== null) {
+                connection.recordAction('intent.raise', {
+                  detail: { ...intentModal.audit, outcome: 'cancelled' },
+                });
+              }
+              intentModalRef.current = null;
+              setIntentModal(null);
+            }}
+          />
+        </DialogHost>
+      </ThemeEngineContext.Provider>
     </ConfigProvider>
   );
 }

@@ -50,6 +50,10 @@ function sameDeclaration(a: SettingDeclaration, b: SettingDeclaration): boolean 
  *  mismatch (e.g. an enum value dropped, or a bound tightened, across versions) is discarded at load. */
 function valueMatchesDeclaration(decl: SettingDeclaration, value: unknown): boolean {
   switch (decl.type) {
+    case 'action':
+      // Actions have NO value (ADR-0023): any stored value is invalid and discards at load; a
+      // set() against one is rejected the same way any type-mismatched write is.
+      return false;
     case 'boolean':
       return typeof value === 'boolean';
     case 'string':
