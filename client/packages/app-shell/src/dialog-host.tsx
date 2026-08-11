@@ -316,6 +316,9 @@ function DialogSurface({
   // NODE (not remounting the React subtree) is what preserves content state across a switch.
   // useState's lazy init (not a ref mutated during render) keeps this render-pure.
   const [hostEl] = useState(() => {
+    // Deliberately in the lazy initializer, not an effect: an effect-injected sheet would land
+    // AFTER the first surface's enter motion has started, so reduced-motion users would still see
+    // that first animation. Idempotent + id-guarded, so the render-phase mutation is safe.
     ensureReducedMotionStyle();
     const el = document.createElement('div');
     el.dataset['dialogContent'] = id;

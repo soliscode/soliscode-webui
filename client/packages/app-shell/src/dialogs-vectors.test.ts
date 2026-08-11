@@ -7,8 +7,9 @@
  * expectation (KNOWN_DIALOGS table + narrowing rules); neither side may drift from the corpus.
  *
  * NOTE the `values` arms pin HOST-GATING: the DialogHost (slice 2) hosts floating + both
- * drawers; the `window` arms widen when slice 4 lands. A case whose document the server REJECTS still runs here: the interpreter is
- * deliberately tolerant (publish-time rejection is the server's job).
+ * drawers; the `window` arms widen when slice 4 lands. A case whose document the server REJECTS
+ * still runs here: the interpreter is deliberately tolerant (publish-time rejection is the
+ * server's job).
  */
 import { readFileSync, readdirSync } from 'node:fs';
 import { dirname, join } from 'node:path';
