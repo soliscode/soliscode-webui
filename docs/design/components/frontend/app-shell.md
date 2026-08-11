@@ -20,45 +20,59 @@ regions by these names; the DOM hooks in the table are the test/selector anchors
 │ strip). Outside the shell; not a shell region.                               │
 ╞═ SHELL ══════════════════════════════════════════════════════════════════════╡
 │ TOPBAR                                                                       │
-│ ┌─ MENU BAR ──────────────────┐        ┌─ TOPBAR CONTROLS ─────────────────┐ │
+│ ┌─ MENU BAR (omitted if empty)┐        ┌─ TOPBAR CONTROLS ─────────────────┐ │
 │ │ menus · global actions      │        │ pins │ Add Panel │ Settings       │ │
 │ └─────────────────────────────┘        └───────────────────────────────────┘ │
 ├──────────────────────────────────────────────────────────────────────────────┤
-│ RESTORE PROMPT — transient band: reopen/dismiss secondary windows            │
+│ RESTORE PROMPT — conditional band: reopen/dismiss secondary windows          │
 ├─ DOCK ───────────────────────────────────────────────────────────────────────┤
 │ ┌─ GROUP ──────────────────────┐ ║ ┌─ GROUP ───────────────────────────────┐ │
 │ │ TAB STRIP [Tab*][Tab]        │ ║ │ TAB STRIP [Tab*]                      │ │
 │ │ ┌─ PANEL ──────────────────┐ │ ║ │ ┌─ PANEL ───────────────────────────┐ │ │
-│ │ │ PANEL CHROME             │ │ ║ │ │ ┌─ VIEW ─────────┬─ VIEW ───────┐ │ │ │
-│ │ │ ┌─ VIEW ───────────────┐ │ │ ║ │ │ │ (grid)         │ (chart)      │ │ │ │
-│ │ │ │ (grid/chart/form/…)  │ │ │ ║ │ │ │                │              │ │ │ │
+│ │ │ PANEL HEADER (actions)   │ │ ║ │ │ PANEL HEADER (actions)            │ │ │
+│ │ │ ┌─ VIEW ───────────────┐ │ │ ║ │ │ ┌─ VIEW ─────────┬─ VIEW ───────┐ │ │ │
+│ │ │ │ (grid/chart/form/…)  │ │ │ ║ │ │ │ (grid)         │ (chart)      │ │ │ │
 │ │ │ └──────────────────────┘ │ │ ║ │ │ └────────────────┴──────────────┘ │ │ │
 │ │ └──────────────────────────┘ │ ║ │ └───────────────────────────────────┘ │ │
 │ └──────────────────────────────┘ ║ └───────────────────────────────────────┘ │
-│                               SPLITTER                                       │
+│   ║ = SPLITTER between sibling groups (groups may also float)                │
 └──────────────────────────────────────────────────────────────────────────────┘
-  Overlay layers (above the bands, window-scoped, bottom → top):
-  DIALOG LAYER (modal / drawer-left / drawer-right; detached `#swpDialog` windows
-  render the dialog as a full page) · CONTEXT MENUS (row action menu) ·
-  DRAG OVERLAY (cross-window tab drag) · TOAST STACK (corner notifications)
+  Overlay surfaces (window-scoped, rendered outside the bands): DIALOG LAYER
+  (`floating` / `drawer-left` / `drawer-right`; the `window` presentation escapes
+  to a detached `#swpDialog` page) · COMMAND MODAL · INTENT PICKER ·
+  CONTEXT MENUS (row action menu, action overflow menu) · DRAG OVERLAY ·
+  TOAST STACK. Pinned stacking rule ([dialogs](dialogs.md)): dialogs above
+  dock/panels, toasts above dialogs; the remaining overlays share z-index 1000
+  and paint in DOM order — no further total order is specified.
 ```
 
 | Region | What it is | DOM hook | Drawn by |
 |---|---|---|---|
-| **Shell** | Everything the framework renders in a window; three stacked bands + overlays. | `.sc-app-shell` | `app-shell.tsx` |
+| **Shell** | The banded region the framework's window UI lives in (topbar → restore prompt → dock). Overlay surfaces render *outside* it (siblings and `document.body` portals). | `.sc-app-shell` | `app-shell.tsx` |
 | **Topbar** | Top band: menu bar left, topbar controls right. | `.sc-app-topbar` | `app-shell.tsx` |
-| **Menu bar** | Metadata `menus[]` + global actions, under `chrome.menubar.labelStyle`. | `nav.sc-menubar` | `chrome.tsx` |
-| **Topbar controls** | Right cluster, fixed order: pinned settings (`chrome.topbar.pins`, ADR-0023) → **Add Panel** → **Settings**. | `TopbarPins` + `LabeledAction`s | `app-shell.tsx` |
-| **Restore prompt** | Transient band under the topbar offering secondary-window restore. | `.sc-restore-prompt` | `app-shell.tsx` |
-| **Dock** | The main region — all remaining height; one Dockview dock tree per window. | `main.sc-app-main` | `layout/layout-host.tsx` |
-| **Group** | A Dockview tab group: tab strip + the active panel. Splitters divide sibling groups; groups may float. | Dockview group | `layout` |
-| **Tab strip** | The group's tab row (one tab per docked panel). | `panel-tab.tsx` | `layout` |
-| **Panel** | The dockable/user-arrangeable unit; hosts one fixed split tree of views. | `mounted-panel.tsx` | `layout` |
-| **Panel chrome** | Host-rendered frame shared by all panel types: title, status strip, link-group control. | panel host frame | `layout` |
-| **View** | A leaf of the panel's layout tree (`table`/`chart`/`form`/`custom`); its title is the view's region label when a panel shows more than one. | view container | interpreter + component map |
-| **Dialog layer** | Modal / drawer presentations over the shell (ADR-0022); `window` presentation escapes to a detached `#swpDialog` page. | `DialogHost` | `dialog-host.tsx` |
-| **Toast stack** | Corner notification toasts (notification-center policy). | AntD notification root | notification backends |
+| **Menu bar** | Metadata `menus[]` + global actions, under `chrome.menubar.labelStyle`; omitted when both are empty. | `nav.sc-menubar` | `chrome.tsx` |
+| **Topbar controls** | Right cluster, fixed order: pinned settings (`chrome.topbar.pins`, ADR-0023) → **Add Panel** → **Settings**. | `.sc-topbar-pins` + `LabeledAction`s | `app-shell.tsx` |
+| **Restore prompt** | Conditional band under the topbar offering secondary-window restore. | `.sc-restore-prompt` | `app-shell.tsx` |
+| **Dock** | The main region — all remaining height; one Dockview dock tree per window. | `main.sc-app-main` | `app-shell.tsx` (dock tree: `layout/layout-host.tsx`) |
+| **Group** | A Dockview tab group: tab strip + the active panel. Splitters divide sibling groups; groups may float. | `.dv-groupview` | `layout` (Dockview) |
+| **Tab strip** | The group's tab row, one tab per docked panel. | `.dv-tabs-container` | `layout` (Dockview) |
+| **Tab** | A panel's tab: title, link-group control, move affordance. | `.sc-panel-tab` | `layout/panel-tab.tsx` |
+| **Panel** | The dockable/user-arrangeable unit; hosts one fixed split tree of views. | `.sc-panel-content`, `[data-sc-panel="<panelId>"]` | `layout/mounted-panel.tsx` |
+| **Panel header** | In-panel strip above the views: the panel-scope action toolbar (ADR-0019 Phase B), under `chrome.panel-header.labelStyle`. Distinct from the tab. | `.sc-panel-header` | `panel-header-bar.tsx` |
+| **Reload badge** | Hidden banner atop the panel content, shown when a breaking metadata change leaves the panel on its prior definition (O8). | `.sc-panel-reload` | `app-shell.tsx` |
+| **View** | A leaf of the panel's layout tree (`table`/`chart`/`form`/`custom`). | `.sc-panel-view[data-view="<viewId>"]` | interpreter + component map |
+| **View toolbar** | Per-view action strip above a leaf view's content (ADR-0019 B3b); absent until it has visible actions. | `.sc-view-toolbar` | `action-toolbar.tsx` |
+| **Dialog layer** | `floating` / `drawer-left` / `drawer-right` presentations over the shell (ADR-0022); `window` escapes to a detached `#swpDialog` page. | `DialogHost` slots | `dialog-host.tsx` |
+| **Command modal** | The command-target action form (ADR-0019 B5a). Deliberately **not** a dialog ([dialogs](dialogs.md) excludes it from the known-dialogs set). | AntD modal | `app-shell.tsx` |
+| **Intent picker** | The intent-disambiguation chooser (#69); also excluded from the dialogs set. | `intent-disambiguation.tsx` | `app-shell.tsx` |
+| **Context menus** | The row action menu (grid right-click, ADR-0019 B4b) and the action overflow menu. | `.sc-row-menu`, `.sc-action-overflow` | `app-shell` |
+| **Drag overlay** | Cross-window tab-drag overlay (#102). | `[data-testid="drag-overlay"]` | `app-shell.tsx` |
+| **Toast stack** | Corner notification toasts (notification-center policy). | `.sc-toast`, `.sc-toast-<severity>` | `components/antd-toast-notifier.tsx` |
 | **Host strip** | Whatever the embedding page draws outside the shell (the demo's connection/auth strip). Not a shell region. | e.g. demo `.sc-statusbar` | embedding app |
+
+Planned, name reserved, **not yet implemented** (do not cite their hooks in tests): the panel
+**status strip** (`PanelStatusApi`, [layout-manager](layout-manager.md)), the per-panel **error
+card** and per-window **recovery screen** (§ Error boundaries below).
 
 ## Public interface
 
@@ -137,10 +151,10 @@ Phase 2 (doc 02, features/editors.md) metadata referencing it fails publish vali
   re-adoption is a **client-side model diff** (`CatalogDiff.added`) — it needs no server-side
   dual-version serving; panels with no change to their definition are untouched.
 - **Breaking** (major — removed/retyped columns, removed panels): affected open panels get a
-  **"reload panel" badge** on the panel chrome and keep running against the old version (server
-  serves it through the grace period, doc 07); reload re-instantiates the panel on the new
-  definition. Unaffected panels adopt live. The app-level version banner appears when the grace
-  period nears expiry.
+  **"reload panel" badge** (the reload-badge region, § Regions) and keep running against the
+  old version (server serves it through the grace period, doc 07); reload re-instantiates the
+  panel on the new definition. Unaffected panels adopt live. The app-level version banner
+  appears when the grace period nears expiry.
 
 **Error boundaries.** Three layers: (1) per-panel boundary inside the panel host frame — a
 crashed panel renders an error card with reload, the dock tree survives; (2) per-window boundary
