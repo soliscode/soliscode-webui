@@ -40,13 +40,15 @@ Adopt OSHI, confined as follows:
    under every profile); OSHI loads only when the active metadata starts the source. The
    `demo-system` launch adds `--enable-native-access=ALL-UNNAMED` (Java 25 restricted native
    access); `dev`/`demo` launches need no flag.
-5. **Demo-only exposure posture**: host introspection tables are gated by the **operative**
-   subscribe-time control — `webui.rbac.tables.<table>` configuration, set in
-   `application-demo-system.yaml` (`ResourceAuthorizer`'s documented MVP bridge; the
-   metadata `requiredRoles` field is declared as the forward-looking source of truth but is
-   inert until the Metadata-Service RBAC bridge lands). Tables exclude command
-   lines/paths/environment and are documented and tested only under the `dev` accept-all
-   profile. No production use is endorsed by this decision.
+5. **Demo-only exposure posture**: the **operative** subscribe-time control is
+   `webui.rbac.tables.<table>` configuration (`ResourceAuthorizer`'s documented MVP bridge);
+   `application-demo-system.yaml` ships it commented with guidance — dev accept-all
+   principals carry no roles, so an active requirement would fail-closed the demo itself —
+   and a real-IdP deployment uncomments it. The metadata `requiredRoles` field is declared
+   as the forward-looking source of truth but is inert until the Metadata-Service RBAC
+   bridge lands. Tables exclude command lines/paths/environment and are documented and
+   tested only under the `dev` accept-all profile. No production use is endorsed by this
+   decision.
 
 ## Consequences
 

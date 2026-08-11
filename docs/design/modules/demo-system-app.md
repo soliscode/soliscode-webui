@@ -128,13 +128,14 @@ OSHI (and its JNA native-code transitives) is a demo dependency, not a framework
 The `processes` table publishes host process names, owning users, and lifetimes to any
 entitled session — host introspection, not business data. Posture:
 
-- **The operative gate is configuration**: `application-demo-system.yaml` sets
-  `webui.rbac.tables.processes` — `ResourceAuthorizer` resolves subscribe-time required roles
-  from `webui.rbac.tables.<table>` config, per its documented MVP bridge; the metadata
-  `requiredRoles` field is validated but **not yet read at subscribe time**. The table still
-  declares `requiredRoles` as the forward-looking source of truth, inert until the
-  Metadata-Service RBAC bridge lands (recorded follow-up). Under the demo's accept-all `dev`
-  auth both are moot by construction.
+- **The operative gate is configuration**: `ResourceAuthorizer` resolves subscribe-time
+  required roles from `webui.rbac.tables.<table>` config, per its documented MVP bridge; the
+  metadata `requiredRoles` field is validated but **not yet read at subscribe time** (the
+  table still declares it as the forward-looking source of truth, inert until the
+  Metadata-Service RBAC bridge lands — recorded follow-up). `application-demo-system.yaml`
+  ships the property **commented, with guidance** (the `webui.oidc.issuer` precedent): dev
+  accept-all principals carry an empty role set, so an active requirement would fail-closed
+  the demo itself; a real-IdP deployment uncomments it alongside its issuer config.
 - The app is **demo/dev-only**: `demo-system` is documented and tested only alongside `dev`.
   Running the source in a production assembly is a deliberate operator act (drop the plugin
   jar into `webui.plugins.dir` on an adapter) and inherits the standard doc-09 entitlement

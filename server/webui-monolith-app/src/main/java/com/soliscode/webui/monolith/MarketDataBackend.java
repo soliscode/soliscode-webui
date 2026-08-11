@@ -4,7 +4,6 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 
 import jakarta.annotation.PostConstruct;
@@ -20,12 +19,12 @@ import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.datasource.simulator.MarketSimulatorPlugin;
-import com.soliscode.webui.datasource.spi.PluginDescriptor;
+import com.soliscode.webui.datasource.system.SystemInfoPlugin;
+import com.soliscode.webui.metadata.AppDefinition;
 import com.soliscode.webui.plugin.host.DefaultPluginHost;
 import com.soliscode.webui.plugin.host.discovery.DiscoveredPlugin;
 import com.soliscode.webui.plugin.host.discovery.PluginRegistry;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
-import com.soliscode.webui.protocol.v1.ColumnType;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.DemandPublisher;
 import com.soliscode.webui.view.MaterializedTable;
@@ -75,54 +74,12 @@ public final class MarketDataBackend {
     private static final String UI_SERVER_ID = "monolith-ui";
     /** The adapter group whose plugin host runs the demo sources (their data-source `adapterGroup`). */
     private static final String ADAPTER_GROUP = "monolith";
-    /** The bus-fed source tables this server serves directly — its base demand, before virtual-table closures. */
-    private static final Set<String> SERVED_SOURCES = Set.of(TABLE_REF, BLOTTER_TABLE_REF, OHLC_TABLE_REF);
 
     private static final Logger log = LoggerFactory.getLogger(MarketDataBackend.class);
-
-    private static final List<ColumnSchema> SCHEMA = List.of(
-            column("symbol", ColumnType.COLUMN_TYPE_STRING),
-            column("price", ColumnType.COLUMN_TYPE_DECIMAL),
-            column("bidSize", ColumnType.COLUMN_TYPE_INT64),
-            column("askSize", ColumnType.COLUMN_TYPE_INT64),
-            column("lastUpdate", ColumnType.COLUMN_TYPE_TIMESTAMP));
-
-    /** The {@code tree} table's real columns ({@code parent} is the self-reference; not synthetic). */
-    private static final List<ColumnSchema> TREE_SCHEMA = List.of(
-            column("id", ColumnType.COLUMN_TYPE_STRING),
-            column(TREE_PARENT_COLUMN, ColumnType.COLUMN_TYPE_STRING),
-            column("label", ColumnType.COLUMN_TYPE_STRING));
-
-    /** The blotter's unified order+execution columns ({@code parent} self-references the order-key space). */
-    private static final List<ColumnSchema> BLOTTER_SCHEMA = List.of(
-            column(MarketSimulatorPlugin.COL_ID, ColumnType.COLUMN_TYPE_STRING),
-            column(MarketSimulatorPlugin.COL_PARENT, ColumnType.COLUMN_TYPE_STRING),
-            column(MarketSimulatorPlugin.COL_KIND, ColumnType.COLUMN_TYPE_STRING),
-            column(MarketSimulatorPlugin.COL_SYMBOL, ColumnType.COLUMN_TYPE_STRING),
-            column(MarketSimulatorPlugin.COL_SIDE, ColumnType.COLUMN_TYPE_STRING),
-            column(MarketSimulatorPlugin.COL_QTY, ColumnType.COLUMN_TYPE_INT64),
-            column(MarketSimulatorPlugin.COL_PRICE, ColumnType.COLUMN_TYPE_DECIMAL),
-            column(MarketSimulatorPlugin.COL_FILLED, ColumnType.COLUMN_TYPE_INT64),
-            column(MarketSimulatorPlugin.COL_STATUS, ColumnType.COLUMN_TYPE_STRING),
-            column(MarketSimulatorPlugin.COL_TIME, ColumnType.COLUMN_TYPE_TIMESTAMP));
-
-    /** The OHLC-bar table's columns (issue #55): one current bar per symbol, keyed by {@code symbol}. */
-    private static final List<ColumnSchema> OHLC_SCHEMA = List.of(
-            column(MarketSimulatorPlugin.COL_SYMBOL, ColumnType.COLUMN_TYPE_STRING),
-            column(MarketSimulatorPlugin.COL_OHLC_BAR_START, ColumnType.COLUMN_TYPE_TIMESTAMP),
-            column(MarketSimulatorPlugin.COL_OHLC_OPEN, ColumnType.COLUMN_TYPE_DECIMAL),
-            column(MarketSimulatorPlugin.COL_OHLC_HIGH, ColumnType.COLUMN_TYPE_DECIMAL),
-            column(MarketSimulatorPlugin.COL_OHLC_LOW, ColumnType.COLUMN_TYPE_DECIMAL),
-            column(MarketSimulatorPlugin.COL_OHLC_CLOSE, ColumnType.COLUMN_TYPE_DECIMAL),
-            column(MarketSimulatorPlugin.COL_OHLC_VOLUME, ColumnType.COLUMN_TYPE_INT64));
 
     /** Container-instantiated endpoints (not Spring beans) reach the shared backend through this. */
     private static volatile MarketDataBackend instance;
 
-    private final MaterializedTable table = new MaterializedTable(TABLE_REF);
-    private final MaterializedTable treeTable = new MaterializedTable(TREE_TABLE_REF);
-    private final MaterializedTable blotterTable = new MaterializedTable(BLOTTER_TABLE_REF);
-    private final MaterializedTable ohlcTable = new MaterializedTable(OHLC_TABLE_REF);
     // Subscribable tables by ref → the table + the schema announced in SUBSCRIBED.
     private final Map<String, TableHandle> tables = new ConcurrentHashMap<>();
     private final NotificationGateway notifications;
@@ -149,13 +106,25 @@ public final class MarketDataBackend {
     @PostConstruct
     public void start() {
         transport = new InProcTransport();
-        // UI-server side: drain each source table's bus into its materialized table, re-snapshotting on a
+        // The served set is DERIVED from the active Application Definition at startup (demo-system-app.md):
+        // every in-group source table gets a feed, a demand entry, and a TableHandle whose schema comes from
+        // the metadata columns. Frozen at boot (the ADR-0021/O4 residual); a broken definition throws here,
+        // aborting boot, while a legitimately empty in-group set just serves nothing.
+        final AppDefinition active = metadataService.active(metadataService.activeAppId())
+                .orElseThrow(() -> new IllegalStateException("no active Application Definition at startup"));
+        final ServedSourceTables served = ServedSourceTables.derive(active, ADAPTER_GROUP);
+        if (served.tables().isEmpty()) {
+            log.info("active app {} declares no in-group source tables; serving none", active.appId());
+        }
+        // UI-server side: drain each served table's bus into its materialized table, re-snapshotting on a
         // detected gap (so a virtual table tapping the table self-heals rather than diverging, #45). The
         // in-proc transport never reports a gap, so recovery is inert here — it engages on the two-tier
         // Kafka transport (see SourceTableFeed).
-        startFeed(TABLE_REF, table);
-        startFeed(BLOTTER_TABLE_REF, blotterTable);
-        startFeed(OHLC_TABLE_REF, ohlcTable);
+        served.tables().forEach((tableRef, schema) -> {
+            final MaterializedTable materialized = new MaterializedTable(tableRef);
+            startFeed(tableRef, materialized);
+            tables.put(tableRef, new TableHandle(materialized, schema));
+        });
 
         // UI-server side: declare demand BEFORE the source reconciler runs. The demand set is the
         // directly-served sources UNION every virtual table's physical-source closure (#45), recomputed by
@@ -165,14 +134,15 @@ public final class MarketDataBackend {
         // subscriptions at start, no poll wait); on a later REPUBLISH the router adopts a demand change on its
         // next poll — a bounded, self-healing window documented on VirtualTableDemand.
         demandPublisher = transport.demandPublisher(UI_SERVER_ID);
-        metadataService.subscribe(new VirtualTableDemand(demandPublisher, SERVED_SOURCES));
+        metadataService.subscribe(new VirtualTableDemand(demandPublisher, served.tables().keySet()));
 
-        // Adapter side: run the simulator under the plugin host (supervision + demand-driven ingest +
-        // snapshot serving). The simulator is bundled on the classpath, so the host runs over a preloaded
-        // registry rather than discovering jars.
-        final PluginDescriptor descriptor = new MarketSimulatorPlugin().descriptor();
-        host = DefaultPluginHost.create(transport, PluginRegistry.of(
-                List.of(new DiscoveredPlugin(descriptor, MarketSimulatorPlugin.class))));
+        // Adapter side: run the bundled sources under the plugin host (supervision + demand-driven ingest +
+        // snapshot serving) over a preloaded registry rather than discovered jars: the market simulator and
+        // the demo-system OSHI source (inert unless the active metadata declares a soliscode.system
+        // dataSource — the ADR-0024 lazy-native invariant keeps this preload native-free).
+        host = DefaultPluginHost.create(transport, PluginRegistry.of(List.of(
+                new DiscoveredPlugin(new MarketSimulatorPlugin().descriptor(), MarketSimulatorPlugin.class),
+                new DiscoveredPlugin(new SystemInfoPlugin().descriptor(), SystemInfoPlugin.class))));
         // Plugin intake: plugin-raised notifications (rate-capped by the host) fan out to entitled sessions.
         host.setNotificationSink(notifications::raiseFromSource);
         // Drive the source(s) from metadata (O7, ADR-0021): the reconciler reads the active definition's
@@ -189,12 +159,14 @@ public final class MarketDataBackend {
         // receive binding are the tracked follow-up.
         commandService = new CommandService(transport, host::activePlugin, commandCatalog(), commandAudit);
 
-        // Register the subscribable tables: the simulator-fed prices + blotter, and the static tree fixture.
-        tables.put(TABLE_REF, new TableHandle(table, SCHEMA));
-        tables.put(TREE_TABLE_REF, new TableHandle(treeTable, TREE_SCHEMA));
-        tables.put(BLOTTER_TABLE_REF, new TableHandle(blotterTable, BLOTTER_SCHEMA));
-        tables.put(OHLC_TABLE_REF, new TableHandle(ohlcTable, OHLC_SCHEMA));
-        seedTree();
+        // The static tree fixture (M6.21) is gated on the active definition declaring it (bound to an
+        // out-of-group placeholder source) — its schema follows the declaration, and an app that doesn't
+        // declare it (demo-system) doesn't expose it.
+        if (served.treeSchema() != null) {
+            final MaterializedTable treeTable = new MaterializedTable(TREE_TABLE_REF);
+            tables.put(TREE_TABLE_REF, new TableHandle(treeTable, served.treeSchema()));
+            seedTree(treeTable);
+        }
 
         // Run the active metadata's virtual tables (issue #45): each taps its inputs' materialized tables (a
         // source table's above, or an upstream virtual table's OUTPUT table) and serves its computed output as
@@ -233,7 +205,7 @@ public final class MarketDataBackend {
      *   b (Bravo)            depth 0, leaf
      * </pre>
      */
-    private void seedTree() {
+    private static void seedTree(final MaterializedTable treeTable) {
         treeTable.apply(treeNode("a", "", "Alpha"));
         treeTable.apply(treeNode("b", "", "Bravo"));
         treeTable.apply(treeNode("a-1", "a", "Alpha-1"));
@@ -296,9 +268,5 @@ public final class MarketDataBackend {
 
     /** A subscribable table and the column schema announced in its SUBSCRIBED frame. */
     public record TableHandle(MaterializedTable table, List<ColumnSchema> schema) {
-    }
-
-    private static ColumnSchema column(final String id, final ColumnType type) {
-        return ColumnSchema.newBuilder().setId(id).setType(type).build();
     }
 }

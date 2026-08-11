@@ -51,6 +51,14 @@
       <artifactId>webui-datasource-simulator</artifactId>
       <version>0.1.0-SNAPSHOT</version>
     </dependency>
+    <!-- The demo-system OSHI source (ADR-0024): compiled in like the simulator; carries OSHI/JNA
+         transitively, hence the ban-native-deps skip below. Inert outside the demo-system profile
+         (the plugin's lazy-native invariant). -->
+    <dependency>
+      <groupId>com.soliscode.webui</groupId>
+      <artifactId>webui-datasource-system</artifactId>
+      <version>0.1.0-SNAPSHOT</version>
+    </dependency>
     <dependency>
       <groupId>com.soliscode.webui</groupId>
       <artifactId>webui-plugin-host</artifactId>
@@ -170,6 +178,8 @@
     <!-- The M1 freshness spike is a manual load measurement, not a build gate; excluded by default.
          Run it with: mvn test -pl server/webui-monolith-app -Dspike.excludedGroups= -Dtest=M1SpikeFreshnessTest -->
     <spike.excludedGroups>spike</spike.excludedGroups>
+    <!-- Carries OSHI/JNA transitively via webui-datasource-system (ADR-0024) — skip only the native ban. -->
+    <ban-native-deps.skip>true</ban-native-deps.skip>
   </properties>
 
   <build>

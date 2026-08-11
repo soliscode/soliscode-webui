@@ -16,7 +16,7 @@ import com.soliscode.webui.metadata.AppDefinition;
  * profile — a real, RBAC-gated publish API is a later milestone, so this never exists in production.
  */
 @RestController
-@Profile("dev & !demo")
+@Profile("dev & !demo & !demo-system")
 public final class DevMetadataController {
 
     @PostMapping("/dev/metadata/republish")

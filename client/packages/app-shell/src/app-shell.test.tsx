@@ -1107,7 +1107,8 @@ describe('AppShell', () => {
     );
     await waitFor(() => {
       const save = conn.recordedActions.find((a) => a.action === 'workspace.save');
-      expect(save?.detail).toMatchObject({ id: 'default' });
+      // The persisted document id is app-scoped (demo-system-app.md): `${appId}:default`.
+      expect(save?.detail).toMatchObject({ id: 'dev-harness:default' });
     });
   });
 
