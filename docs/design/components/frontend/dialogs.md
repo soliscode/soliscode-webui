@@ -113,8 +113,10 @@ fields, doc 07) and title-only otherwise. Click-to-add opens in the active group
 `panel.open`, unchanged). **Drag-out is net-new** (ADR-0022 §6): items are HTML5 drag sources
 carrying the panel id; the layout host wires Dockview's external-drag surface
 (`onUnhandledDragOverEvent`/`onDidDrop`) to open the panel at the indicated position (group
-edge splits + tab-strip insertion), same-window only. The drawer stays open across adds;
-`floating` closes on add.
+edge splits + tab-strip insertion), same-window only. Drag-out is a **drawer** affordance: a
+floating catalog is a masked modal above the dock — no drop target is reachable mid-drag — so
+its entries are click-only (`draggable` off). The drawer stays open across adds; `floating`
+closes on add.
 
 ## Interactions
 

@@ -162,6 +162,20 @@ const PRICES_SCHEMA_ECHO: SubscribedInfo = {
   totalRows: 100,
 };
 
+/**
+ * Opens a panel through the catalog DIALOG (ADR-0022 slice 3): the sidebar is gone — the Add
+ * Panel topbar affordance opens the catalog (drawer-right by default, which stays open across
+ * adds), and the panel's catalog entry carries the data-panel hook.
+ */
+async function openViaCatalog(panelTitle: string): Promise<void> {
+  if (!document.querySelector('.sc-catalog-dialog')) {
+    fireEvent.click(screen.getByRole('button', { name: 'Add Panel' }));
+    await screen.findByRole('list', { name: 'Panel catalog' });
+  }
+  const dialog = document.querySelector('.sc-catalog-dialog') as HTMLElement;
+  fireEvent.click(within(dialog).getByText(panelTitle));
+}
+
 /** The current grid's header labels. */
 function gridHeaders(): string[] {
   return [...document.querySelectorAll('.sc-grid-header .sc-cell')].map((cell) =>
@@ -419,15 +433,19 @@ describe('AppShell', () => {
     localStorage.clear();
   });
 
-  it('renders the menu bar and view catalog from the model', () => {
+  it('renders the menu bar and view catalog from the model', async () => {
     const { client } = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={client} />);
 
     expect(screen.getByRole('navigation', { name: 'Application menu' })).toBeInTheDocument();
     expect(screen.getByText('Market')).toBeInTheDocument();
-    expect(screen.getByRole('complementary', { name: 'Panel catalog' })).toBeInTheDocument();
-    // Exactly the catalog lists the panel — the menu no longer does (open-panel removed, ADR-0022).
-    expect(screen.getAllByRole('button', { name: 'Prices' })).toHaveLength(1);
+    // The fixed sidebar is gone (ADR-0022 slice 3): no complementary region, no panel buttons
+    // until the catalog DIALOG opens from the topbar's Add Panel affordance.
+    expect(screen.queryByRole('complementary', { name: 'Panel catalog' })).toBeNull();
+    expect(screen.queryAllByRole('button', { name: 'Prices' })).toHaveLength(0);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Panel' }));
+    expect(await screen.findByRole('list', { name: 'Panel catalog' })).toBeInTheDocument();
+    expect(screen.getAllByText('Prices')).toHaveLength(1); // the catalog entry (dialog-only)
   });
 
   it('boots the theme engine and writes the active theme tokens to :root', () => {
@@ -557,12 +575,10 @@ describe('AppShell', () => {
     const { client, subscribeSpecs, emitSubscribed } = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={client} />);
 
-    const openButton = screen.getAllByRole('button', { name: 'Prices' })[0];
-    expect(openButton).toBeDefined();
-
-    // Click immediately — before Dockview's onReady has wired the controller. The shell queues the
-    // request and flushes it on ready, so a single eager click still opens the view (no dropped click).
-    fireEvent.click(openButton as HTMLElement);
+    // Open via the catalog dialog immediately — potentially before Dockview's onReady has wired
+    // the controller. The shell queues the request and flushes it on ready, so an eager add still
+    // opens the view (no dropped click).
+    await openViaCatalog('Prices');
     await waitFor(() => {
       expect(subscribeSpecs.length).toBeGreaterThan(0);
     });
@@ -662,20 +678,22 @@ describe('AppShell', () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
 
-    // Initially only the prices view, exactly once (the catalog; menus no longer list panels).
-    expect(screen.getAllByRole('button', { name: 'Prices' })).toHaveLength(1);
-    expect(screen.queryByRole('button', { name: 'Top Movers' })).toBeNull();
+    // The catalog dialog is the panel surface now: open it and check the initial inventory.
+    fireEvent.click(screen.getByRole('button', { name: 'Add Panel' }));
+    await screen.findByRole('list', { name: 'Panel catalog' });
+    expect(screen.getAllByText('Prices')).toHaveLength(1);
+    expect(screen.queryByText('Top Movers')).toBeNull();
 
     // The server publishes a new version (adds view.top-movers) and pushes METADATA_UPDATE.
     conn.setDefinition(METADATA_V2);
     conn.emitMetadataUpdate();
 
-    // The shell re-fetches + re-renders the menu/catalog live — the new view appears, no reload.
+    // The shell re-fetches + re-renders the catalog live — the new view appears, no reload.
     await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: 'Top Movers' })).toHaveLength(1);
+      expect(screen.getAllByText('Top Movers')).toHaveLength(1);
     });
     // The existing view is still present.
-    expect(screen.getAllByRole('button', { name: 'Prices' })).toHaveLength(1);
+    expect(screen.getAllByText('Prices')).toHaveLength(1);
   });
 
   it('re-adopts an additive change into an OPEN panel in place: an added column appears, no re-subscribe (O8)', async () => {
@@ -688,7 +706,7 @@ describe('AppShell', () => {
       />
     );
     // Open the prices panel and build its grid over the SUBSCRIBED schema.
-    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await openViaCatalog('Prices');
     await waitFor(() => {
       expect(conn.subscribeSpecs.length).toBe(1);
     });
@@ -723,7 +741,7 @@ describe('AppShell', () => {
         connection={conn.client}
       />
     );
-    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await openViaCatalog('Prices');
     await waitFor(() => {
       expect(conn.subscribeSpecs.length).toBe(1);
     });
@@ -763,7 +781,7 @@ describe('AppShell', () => {
         connection={conn.client}
       />
     );
-    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await openViaCatalog('Prices');
     await waitFor(() => {
       expect(conn.subscribeSpecs.length).toBe(1);
     });
@@ -799,16 +817,19 @@ describe('AppShell', () => {
       expect(conn.pendingMetadata()).toBe(2);
     });
 
-    // The latest refresh (gen2) resolves first with v2 (adds Top Movers) → applied.
+    // The latest refresh (gen2) resolves first with v2 (adds Top Movers) → applied. The catalog
+    // dialog is the panel surface; open it to observe the inventory.
     conn.resolveMetadataAt(1, METADATA_V2);
+    fireEvent.click(screen.getByRole('button', { name: 'Add Panel' }));
+    await screen.findByRole('list', { name: 'Panel catalog' });
     await waitFor(() => {
-      expect(screen.getAllByRole('button', { name: 'Top Movers' })).toHaveLength(1);
+      expect(screen.getAllByText('Top Movers')).toHaveLength(1);
     });
 
     // The stale earlier refresh (gen1) resolves later with the baseline → must be IGNORED.
     conn.resolveMetadataAt(0, METADATA);
     await flushMicrotasks();
-    expect(screen.getAllByRole('button', { name: 'Top Movers' })).toHaveLength(1);
+    expect(screen.getAllByText('Top Movers')).toHaveLength(1);
   });
 
   it('autosaves the layout after a view is opened, and restores it on a fresh shell', async () => {
@@ -820,8 +841,7 @@ describe('AppShell', () => {
     });
     await flushMicrotasks(); // let the load().then wire autosave before we make a change
 
-    const openButton = screen.getAllByRole('button', { name: 'Prices' })[0];
-    fireEvent.click(openButton as HTMLElement);
+    await openViaCatalog('Prices');
 
     await waitFor(
       () => {
@@ -853,7 +873,7 @@ describe('AppShell', () => {
       expect(first.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
     await flushMicrotasks();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await openViaCatalog('Prices');
     await waitFor(
       () => {
         expect(first.saves.length).toBeGreaterThan(0);
@@ -891,7 +911,7 @@ describe('AppShell', () => {
       expect(first.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
     await flushMicrotasks();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await openViaCatalog('Prices');
     await waitFor(() => {
       expect(first.saves.length).toBeGreaterThan(0);
     });
@@ -969,14 +989,12 @@ describe('AppShell', () => {
         notificationBackends={{ notifier, player: { play: () => undefined } }}
       />
     );
-    const open = await waitFor(() => {
-      const el = document.querySelector<HTMLElement>('[data-panel="panel.sc-notifications"]');
-      if (!el) {
-        throw new Error('notification catalog entry not rendered');
-      }
-      return el;
-    });
-    open.click();
+    // The synthetic notifications entry moved with the list into the catalog DIALOG (ADR-0022).
+    fireEvent.click(screen.getByRole('button', { name: 'Add Panel' }));
+    await screen.findByRole('list', { name: 'Panel catalog' });
+    const open = document.querySelector<HTMLElement>('[data-panel="panel.sc-notifications"]');
+    expect(open).not.toBeNull();
+    fireEvent.click(open as HTMLElement);
     await waitFor(() => {
       expect(screen.getByLabelText('Severity filter')).toBeInTheDocument();
     });
@@ -1023,7 +1041,7 @@ describe('AppShell', () => {
   it('records a panel.open audit action on a user-initiated open', async () => {
     const conn = makeConnection();
     render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
-    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await openViaCatalog('Prices');
     await waitFor(() => {
       expect(conn.subscribeSpecs.length).toBeGreaterThan(0);
     });
@@ -1056,7 +1074,7 @@ describe('AppShell', () => {
       expect(conn.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
     await flushMicrotasks();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await openViaCatalog('Prices');
     await waitFor(
       () => {
         expect(conn.saves.length).toBeGreaterThan(0);
@@ -1077,7 +1095,7 @@ describe('AppShell', () => {
       expect(first.loadCount()).toBe(2); // boot restore + saver-accession re-load (v2)
     });
     await flushMicrotasks();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await openViaCatalog('Prices');
     await waitFor(() => {
       expect(first.saves.length).toBeGreaterThan(0);
     });
@@ -1238,7 +1256,7 @@ describe('AppShell — multi-window restore (OQ5)', () => {
       expect(first.loadCount()).toBe(2);
     });
     await flushMicrotasks();
-    fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+    await openViaCatalog('Prices');
     await waitFor(
       () => {
         expect(first.saves.length).toBeGreaterThan(0);
@@ -1347,7 +1365,7 @@ describe('AppShell — cross-window drag source (#102/#104)', () => {
     try {
       const conn = makeConnection();
       render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
-      fireEvent.click(screen.getAllByRole('button', { name: 'Prices' })[0] as HTMLElement);
+      await openViaCatalog('Prices');
       const tab = await waitFor(() => {
         const el = document.querySelector<HTMLElement>('.dv-tab');
         expect(el).not.toBeNull();

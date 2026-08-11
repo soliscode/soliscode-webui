@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // #103 (demo-found, follow-up to #102): a WITHIN-window Dockview reposition must not strand the
 // other windows' drop overlays. The failure mode: a group move disposes the original tab node, so
@@ -17,9 +17,7 @@ test("a same-window tab reposition clears the other window's overlay promptly", 
 }) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  await page.locator('[data-panel="panel.prices"]').first().click();
-  await page.locator('[data-panel="panel.watchlist"]').first().click();
-  await page.locator('[data-panel="panel.tree"]').first().click();
+  await openPanels(page, 'panel.prices', 'panel.watchlist', 'panel.tree');
 
   // Window B: move Prices out via the picker; its overlay is what the bug strands.
   const popupPromise = context.waitForEvent('page');

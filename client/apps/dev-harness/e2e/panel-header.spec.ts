@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // ADR-0019 Phase B (B3c): the dev-harness prices PANEL declares four panel-scope actions. The panel-header
 // surface renders them through LabeledAction as a strip above the panel's view layout (a panel-level
@@ -13,7 +13,7 @@ test('panel header renders panel-scope actions over a selection-less panel conte
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
   await expect(page.locator('.sc-row[data-key="SIM00000"]')).toHaveCount(1, { timeout: 15_000 });
 

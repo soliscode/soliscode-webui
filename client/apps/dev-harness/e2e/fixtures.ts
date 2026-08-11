@@ -1,4 +1,10 @@
-import { type APIRequestContext, test as base, expect } from '@playwright/test';
+import {
+  type APIRequestContext,
+  type Locator,
+  type Page,
+  test as base,
+  expect,
+} from '@playwright/test';
 
 // The suite runs one worker sharing a single monolith server AND one synthetic principal (see
 // playwright.config header), so ANY user state a spec persists — the autosaved workspace layout, a saved
@@ -32,3 +38,80 @@ export const test = base.extend<{
 });
 
 export { expect };
+
+/**
+ * Open the panel-catalog dialog via the topbar "Add Panel" control (ADR-0022 slice 3 — the fixed
+ * sidebar is gone; the catalog is a dialog, drawer-right by default). Returns the catalog list
+ * locator so specs can assert on the panel inventory. No-op if the dialog is already open.
+ */
+export async function openCatalog(page: Page): Promise<Locator> {
+  const dialog = page.locator('.sc-catalog-dialog');
+  if (!(await dialog.isVisible())) {
+    const addPanel = page.getByRole('button', { name: 'Add Panel' });
+    try {
+      await addPanel.click({ timeout: 5_000 });
+    } catch {
+      await dismissToasts(page); // the topbar control sits under the toast anchor too
+      await addPanel.click();
+    }
+    await dialog.waitFor();
+  }
+  return dialog;
+}
+
+/**
+ * Close the catalog dialog if open. The drawer has no mask but overlays the dock's right edge, so
+ * specs close it before interacting with panel content. Prefers the drawer's close affordance;
+ * falls back to Escape (a floating catalog).
+ */
+export async function closeCatalog(page: Page): Promise<void> {
+  const dialog = page.locator('.sc-catalog-dialog');
+  if (!(await dialog.isVisible())) {
+    return;
+  }
+  const closeButton = page.locator(
+    '.ant-drawer-open .ant-drawer-close, .ant-modal .ant-modal-close'
+  );
+  if ((await closeButton.count()) > 0) {
+    await closeButton.first().click();
+  } else {
+    await page.keyboard.press('Escape');
+  }
+  await dialog.waitFor({ state: 'hidden' });
+}
+
+/**
+ * Dismiss any toast notifications. The toast stack anchors top-right — exactly over the catalog
+ * drawer — and while the (parked) mouse hovers it, auto-dismiss is paused, so a toast can block
+ * drawer clicks indefinitely. Move the mouse off first so close clicks land and timers resume.
+ */
+export async function dismissToasts(page: Page): Promise<void> {
+  await page.mouse.move(0, 0);
+  const closes = page.locator('.ant-notification-notice-close');
+  for (let i = (await closes.count()) - 1; i >= 0; i -= 1) {
+    await closes
+      .nth(i)
+      .click({ timeout: 2_000 })
+      .catch(() => undefined);
+  }
+  await page
+    .locator('.ant-notification-notice')
+    .first()
+    .waitFor({ state: 'hidden', timeout: 5_000 })
+    .catch(() => undefined);
+}
+
+/** Add the given panels via the catalog dialog (the retired sidebar's click-to-open path), then close it. */
+export async function openPanels(page: Page, ...panelIds: string[]): Promise<void> {
+  const dialog = await openCatalog(page);
+  for (const id of panelIds) {
+    const item = dialog.locator(`[data-panel="${id}"]`);
+    try {
+      await item.click({ timeout: 5_000 });
+    } catch {
+      await dismissToasts(page); // a toast stack was overlaying the drawer — clear it and retry
+      await item.click();
+    }
+  }
+  await closeCatalog(page);
+}

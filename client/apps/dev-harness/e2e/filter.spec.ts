@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // M6.21 (F5): user filters (tables.md T8). The dev-harness `panel.prices` enables `userFilter`, so the
 // grid renders a per-column filter row. Typing into a column's input builds a structured filter that the
@@ -10,7 +10,7 @@ test('filters the grid server-side via a per-column filter input', async ({ page
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
   await expect(page.locator('.sc-filter-row')).toBeVisible();
 

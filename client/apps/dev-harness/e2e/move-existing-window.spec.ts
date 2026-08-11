@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // #34 slice 3: moving a panel into an EXISTING window. The panel-tab move picker lists live
 // registry windows; choosing one sends the adoption DIRECTLY over the point-to-point seam (no
@@ -10,8 +10,7 @@ test('the move picker lists a live window; moving into it adopts the panel there
 }) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  await page.locator('[data-panel="panel.prices"]').first().click();
-  await page.locator('[data-panel="panel.watchlist"]').first().click();
+  await openPanels(page, 'panel.prices', 'panel.watchlist');
   await page
     .locator('.sc-panel-tab', { hasText: 'Watchlist' })
     .locator('.sc-link-select')

@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, openPanels, test } from './fixtures';
 
 // M5.19 acceptance (#19): the metadata-driven form view submits an order through the full command
 // lifecycle against the live monolith — a server-authoritative reject with a field error, then a
@@ -7,10 +7,8 @@ test('order entry: submit → server reject (field error) → fix → result', a
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  // Open the order-entry form view from the metadata-driven catalog.
-  const open = page.locator('[data-panel="panel.order"]').first();
-  await expect(open).toBeVisible();
-  await open.click();
+  // Open the order-entry form view from the catalog dialog.
+  await openPanels(page, 'panel.order');
 
   // The form is generated from the command's params (forms-engine.md).
   const symbol = page.getByLabel('Symbol');

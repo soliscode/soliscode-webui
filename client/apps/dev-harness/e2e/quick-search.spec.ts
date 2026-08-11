@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // M6.21 (T9): quick search — a client-only "find in loaded rows" that highlights + jumps between matches
 // within the currently-loaded viewport rows with zero server round-trip (distinct from the server-side
@@ -10,7 +10,7 @@ test('quick-search highlights and jumps within loaded rows (no server round-trip
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
 
   // Normalize any persisted server filter/search so the top rows (SIM0000x) are the loaded window.

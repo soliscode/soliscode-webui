@@ -169,17 +169,18 @@ describe('interpret', () => {
     expect(builtin?.icon).toBe('settings');
   });
 
-  it('drops an add-panel builtin until its dispatch lands (ADR-0022 slice 3 — fail closed)', () => {
+  it('supports the add-panel builtin with its framework defaults (ADR-0022 slice 3)', () => {
     const model2 = interpret(
       JSON.stringify({
         app: { id: 'a' },
         menus: [{ id: 'menu.m', items: [{ type: 'builtin', action: 'add-panel' }] }],
       })
     );
-    // Not yet in BUILTIN_ACTION_DEFAULTS: the item lowers to no action, which leaves the menu
-    // without any actionable item — so the whole menu is omitted (no dead button OR inert heading).
-    expect(model2.actions.get('legacy-menu:menu.m:0')).toBeUndefined();
-    expect(model2.menus).toHaveLength(0);
+    const lowered = model2.actions.get('legacy-menu:menu.m:0');
+    expect(lowered?.target).toEqual({ kind: 'builtin', action: 'add-panel' });
+    expect(lowered?.label).toBe('Add Panel');
+    expect(lowered?.icon).toBe('plus');
+    expect(lowered?.description).toBe('Add a panel to the layout');
   });
 
   it('lists the panel catalog in document order', () => {
@@ -1194,9 +1195,9 @@ describe('interpret — settings[] (M6.23 #54)', () => {
     expect(catalog?.default).toBe('drawer-right');
     expect(catalog?.ui?.group).toBe('Dialogs');
     expect(catalog?.scopes).toEqual(['global', 'app']);
-    // The HOSTED_DIALOGS gate: the catalog's dialog does not exist until slice 3, so its
-    // declaration emits HIDDEN (no dead settings row) while hosted dialogs' rows are visible.
-    expect(catalog?.ui?.hidden).toBe(true);
+    // The HOSTED_DIALOGS gate: every known dialog is hosted from slice 3, so no declaration
+    // emits hidden any more (the gate mechanism remains for future unhosted dialogs).
+    expect(catalog?.ui?.hidden).toBeUndefined();
     const settingsDecl = model2.settings.find((d) => d.id === 'dialog.sc-settings.presentation');
     expect(settingsDecl?.ui?.hidden).toBeUndefined();
   });

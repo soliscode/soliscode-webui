@@ -1,18 +1,15 @@
 /**
- * The shell chrome: the menu bar built from the metadata menus + global actions, and the panel catalog
- * listing every panel. Both are pure React (low rate) — they render structure and dispatch an action;
- * the panel that opens hosts the data plane outside React (doc 05). Every affordance renders through the
- * {@link LabeledAction} primitive per the menu bar's label-style, and menu items keep their `data-panel` /
- * `data-builtin` hooks so the host's wiring stays addressable in tests and by panel-linking.
+ * The shell chrome: the menu bar built from the metadata menus + global actions. Pure React (low
+ * rate) — it renders structure and dispatches an action; the panel that opens hosts the data plane
+ * outside React (doc 05). Every affordance renders through the {@link LabeledAction} primitive per
+ * the menu bar's label-style, and menu items keep their `data-panel` / `data-builtin` hooks so the
+ * host's wiring stays addressable in tests and by panel-linking. The panel catalog moved into the
+ * catalog dialog (ADR-0022 slice 3; catalog-dialog.tsx).
  */
 import { LabeledAction, type LabelStyle } from '@soliscode/components';
 import type { ReactElement } from 'react';
 
 import type { ActionModel, ActionRegistry, ActionTarget, MenuModel } from './interpreter.js';
-
-interface ChromeProps {
-  onOpenPanel: (panelId: string) => void;
-}
 
 export interface MenuBarProps {
   menus: MenuModel[];
@@ -33,19 +30,6 @@ const MENU_BAR_STYLE = {
   padding: '4px 12px',
   borderBottom: '1px solid var(--sc-color-border)',
   font: '13px/1.5 system-ui, sans-serif',
-} as const;
-
-// The catalog buttons are plain <button>s; without explicit colours they take the browser's default
-// light `buttonface`, which ignores the theme (a dark-mode "light island"). Paint them from `--sc-*`
-// tokens so they follow the active theme in both modes (issue #64).
-const CHROME_BUTTON_STYLE = {
-  background: 'var(--sc-color-bg-elevated)',
-  color: 'var(--sc-color-text)',
-  border: '1px solid var(--sc-color-border)',
-  borderRadius: '4px',
-  padding: '2px 8px',
-  font: 'inherit',
-  cursor: 'pointer',
 } as const;
 
 /** The test/panel-linking hook a lowered menu item carries, mirroring its target (`data-panel`/`data-builtin`). */
@@ -130,51 +114,5 @@ export function MenuBar({
         </div>
       )}
     </nav>
-  );
-}
-
-export interface PanelCatalogProps extends ChromeProps {
-  panels: { id: string; title: string }[];
-}
-
-const CATALOG_STYLE = {
-  flex: '0 0 200px',
-  borderRight: '1px solid var(--sc-color-border)',
-  overflow: 'auto',
-  padding: '8px',
-  font: '13px/1.6 system-ui, sans-serif',
-} as const;
-
-export function PanelCatalog({ panels, onOpenPanel }: PanelCatalogProps): ReactElement {
-  return (
-    <aside className="sc-catalog" aria-label="Panel catalog" style={CATALOG_STYLE}>
-      <h2
-        style={{
-          fontSize: '12px',
-          textTransform: 'uppercase',
-          color: 'var(--sc-color-text-secondary)',
-          margin: '0 0 8px',
-        }}
-      >
-        Panels
-      </h2>
-      <ul style={{ listStyle: 'none', margin: 0, padding: 0 }}>
-        {panels.map((panel) => (
-          <li key={panel.id} style={{ marginBottom: '4px' }}>
-            <button
-              type="button"
-              className="sc-catalog-item"
-              data-panel={panel.id}
-              onClick={() => {
-                onOpenPanel(panel.id);
-              }}
-              style={{ ...CHROME_BUTTON_STYLE, width: '100%', textAlign: 'left' }}
-            >
-              {panel.title}
-            </button>
-          </li>
-        ))}
-      </ul>
-    </aside>
   );
 }

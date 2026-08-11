@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // M6.23 acceptance: the runtime theme switcher repaints the ThemeEngine's `:root` variables and the
 // dockview theme class live, with no resubscribe (theme-engine.md §Runtime switching).
@@ -31,7 +31,7 @@ test('color theme switch repaints :root tokens + the dockview theme class', asyn
 test('density switch resizes grid rows live', async ({ page }) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
   await expect
     .poll(() => page.locator('.sc-grid-body .sc-row').count(), { timeout: 15_000 })
@@ -57,7 +57,7 @@ test('density switch resizes grid rows live', async ({ page }) => {
 test('dark theme restyles the streaming grid surface and the column menu', async ({ page }) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   const grid = page.locator('.sc-grid').first();
   await expect(grid).toBeVisible();
   await expect
@@ -85,7 +85,7 @@ test('dark theme restyles the streaming grid surface and the column menu', async
 test('chart re-themes (re-inits) on a theme switch', async ({ page }) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  await page.locator('[data-panel="panel.price-chart"]').first().click();
+  await openPanels(page, 'panel.price-chart');
   const chart = page.locator('.sc-chart').first();
   await expect(chart).toBeVisible();
 
@@ -144,8 +144,7 @@ test('theme editor: copy a built-in, save a user theme (live-switch), built-ins 
 test('the dock chrome has visible, theme-following edges in both modes', async ({ page }) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  await page.locator('[data-panel="panel.prices"]').first().click();
-  await page.locator('[data-panel="panel.watchlist"]').first().click();
+  await openPanels(page, 'panel.prices', 'panel.watchlist');
 
   // Adjacent-tab separation is EXACTLY 1px (Codex !291: a blanket tab border would double
   // dockview's own ::before divider to 2px): the internal edge is the second tab's divider

@@ -41,7 +41,10 @@ export interface OpenPanelSpec {
    * that shows several views at once). Omit ⇒ a new tab in the active group. The referenced panel must
    * already be open.
    */
-  position?: { referencePanelId: string; direction: 'left' | 'right' | 'above' | 'below' };
+  position?: {
+    referencePanelId: string;
+    direction: 'left' | 'right' | 'above' | 'below' | 'within';
+  };
   /**
    * Keep the panel's content mounted when its tab/group is hidden (Dockview `renderer: 'always'`),
    * rather than the default unmount-on-hide. Used for keep-alive content (a streaming chart that pauses

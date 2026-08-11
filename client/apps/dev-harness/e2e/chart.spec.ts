@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // Chart panels open keep-alive (they stay mounted when hidden — charts.md visibility gating), so across
 // this shared-workspace suite several `.sc-chart` panels can be mounted at once. Target the *visible*
@@ -39,7 +39,7 @@ test('opens a streaming line chart from the menu', async ({ page }) => {
   await expect(page.getByTestId('state')).toHaveText('connected');
 
   // The chart panel is published in the baseline metadata; open it from the menu/catalog.
-  await page.locator('[data-panel="panel.price-chart"]').first().click();
+  await openPanels(page, 'panel.price-chart');
 
   // SolisChart mounts: its container + an ECharts canvas appear, with no error placeholder.
   const chart = page.locator(visibleChart);
@@ -67,7 +67,7 @@ test('opens a seriesKey fan-out chart that streams multiple series', async ({ pa
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.symbols-chart"]').first().click();
+  await openPanels(page, 'panel.symbols-chart');
 
   const chart = page.locator(visibleChart);
   await expect(chart).toBeVisible({ timeout: 15_000 });
@@ -89,7 +89,7 @@ test('opens a candlestick chart with a volume sub-pane that streams', async ({ p
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.candle-chart"]').first().click();
+  await openPanels(page, 'panel.candle-chart');
 
   const chart = page.locator(visibleChart);
   await expect(chart).toBeVisible({ timeout: 15_000 });
@@ -110,7 +110,7 @@ test('pauses painting while its panel is hidden and catches up on re-show', asyn
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.price-chart"]').first().click();
+  await openPanels(page, 'panel.price-chart');
   await expect(page.locator(visibleChart)).toBeVisible({ timeout: 15_000 });
   // A stable handle to THIS chart element — keep-alive keeps it mounted across hide/show, so the handle
   // stays valid (and readable) even while the panel is hidden.
@@ -123,7 +123,7 @@ test('pauses painting while its panel is hidden and catches up on re-show', asyn
   await expect.poll(paints, { timeout: 20_000 }).toBeGreaterThan(1);
 
   // Open the prices grid as a second tab in the same group → the chart's panel hides (stays mounted).
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   const gridBody = page.locator('.sc-grid-body').first();
   await expect(gridBody).toBeVisible({ timeout: 10_000 });
   await expect.poll(() => chart.isVisible()).toBe(false);
@@ -137,7 +137,7 @@ test('pauses painting while its panel is hidden and catches up on re-show', asyn
   await expect.poll(() => gridBody.textContent()).not.toBe(gridBefore);
 
   // Re-activate the chart panel → it catches up and resumes painting (no remount: same element).
-  await page.locator('[data-panel="panel.price-chart"]').first().click();
+  await openPanels(page, 'panel.price-chart');
   await expect.poll(() => chart.isVisible()).toBe(true);
   await expect.poll(paints, { timeout: 20_000 }).toBeGreaterThan(whileHidden);
 });

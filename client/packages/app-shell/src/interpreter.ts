@@ -509,7 +509,11 @@ const HOSTED_PRESENTATIONS: readonly DialogPresentation[] = [
 // Dialogs whose HOST exists (slice 2: themes + settings; the catalog dialog lands in slice 3).
 // An unhosted dialog's declaration still emits (persists + cascades) but stays hidden in the
 // settings surface — no dead rows (ADR-0022 delivery discipline).
-const HOSTED_DIALOGS: ReadonlySet<string> = new Set(['dialog.sc-settings', 'dialog.sc-themes']);
+const HOSTED_DIALOGS: ReadonlySet<string> = new Set([
+  'dialog.sc-settings',
+  'dialog.sc-themes',
+  'dialog.sc-panel-catalog',
+]);
 
 /**
  * Framework-emitted per-dialog presentation settings (ADR-0022): one `dialog.<id>.presentation` enum
@@ -782,8 +786,9 @@ const BUILTIN_ACTION_DEFAULTS: Record<
 > = {
   notifications: { label: 'Notifications', icon: 'bell' },
   settings: { label: 'Settings', icon: 'settings' },
-  // `add-panel` (ADR-0022) joins here IN SLICE 3, together with its dispatch arm and the catalog
-  // dialog — advertising a builtin with no dispatch behind it would render a dead button.
+  // Opens the panel-catalog dialog (ADR-0022 slice 3) — the topbar's fixed affordance is this
+  // same builtin, and dispatchAction routes it to dialog.sc-panel-catalog.
+  'add-panel': { label: 'Add Panel', icon: 'plus', description: 'Add a panel to the layout' },
 };
 
 /** Parse an icon ref (doc 07): a non-empty named token, or a `{ asset }` object; else undefined. */

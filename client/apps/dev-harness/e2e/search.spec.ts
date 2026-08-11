@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // M6.21 (S2): full-text search (tables.md T9). The dev-harness `panel.prices` sets `search: true` with
 // `symbol` searchable, so the grid renders a search box that ORs `contains` across searchable columns
@@ -10,7 +10,7 @@ test('searches the grid server-side via the search box', async ({ page }) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
 
   // Normalize: search + per-column filter autosave to the workspace — clear both, confirm the full grid.

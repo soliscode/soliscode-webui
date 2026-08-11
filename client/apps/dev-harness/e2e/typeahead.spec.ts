@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // M6.42 (#53): full-table type-ahead. A keyboard prefix that matches no LOADED row falls back to a server
 // LOCATE query (gated on the WELCOME "locate" capability), which returns the first match's absolute index
@@ -11,7 +11,7 @@ test('type-ahead falls back to a server LOCATE to jump to an off-window match', 
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
 
   // Normalize any persisted filter/search so the top rows (SIM0000x) are the loaded window.

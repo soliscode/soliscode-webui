@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // #102 AC: dragging a panel tab between top-level windows (layout-manager.md §Cross-window tab
 // DRAG). A native tab drag in window A broadcasts intent, window B raises its drop overlay, and a
@@ -13,8 +13,7 @@ test('dragging a linked tab onto another window moves the panel there; a cancell
 }) => {
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  await page.locator('[data-panel="panel.prices"]').first().click();
-  await page.locator('[data-panel="panel.watchlist"]').first().click();
+  await openPanels(page, 'panel.prices', 'panel.watchlist');
   await page
     .locator('.sc-panel-tab', { hasText: 'Watchlist' })
     .locator('.sc-link-select')

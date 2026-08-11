@@ -890,7 +890,7 @@
       }
     },
     {
-      "name": "menus[] at 1.1: the builtin allow-list accepts the supported builtins (ADR-0022)",
+      "name": "menus[] at 1.1: the builtin allow-list accepts the supported builtins incl. add-panel (ADR-0022)",
       "metadata": {
         "metadataVersion": "1.1",
         "app": {
@@ -904,7 +904,7 @@
             "items": [
               {
                 "type": "builtin",
-                "action": "settings"
+                "action": "add-panel"
               },
               {
                 "type": "separator"

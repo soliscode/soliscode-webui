@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // M6.21 (T11/T12): pin/unpin toggle UI. The header column chooser (right-click) offers per-column
 // left/right pin toggles; pinning re-derives the sticky render order and persists in view state.
@@ -7,7 +7,7 @@ test('pins and unpins columns via the header column chooser', async ({ page }) =
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
 
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
   await page.locator('.sc-search-input').fill('');
   await page.locator('.sc-filter-row [data-col="symbol"]').fill('');

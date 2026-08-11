@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, openCatalog, openPanels, test } from './fixtures';
 
 // Always reset the server's active metadata to the baseline AFTER this test (success OR failure), so a
 // shared-server suite never inherits v2 (which omits the baseline's pinned `symbol` that the pin/column
@@ -17,13 +17,18 @@ test('adopts a published metadata change live — a new view appears without rel
   await expect(page.getByTestId('state')).toHaveText('connected');
 
   // Wait for the shell to mount (and subscribe to METADATA_UPDATE) before triggering changes — a push
-  // sent before the shell is subscribed would be missed (best-effort live push, doc 08).
-  await expect(page.locator('[data-panel="panel.prices"]').first()).toBeVisible();
+  // sent before the shell is subscribed would be missed (best-effort live push, doc 08). The panel
+  // inventory lives in the catalog dialog now (ADR-0022); keep it open across the adoption so the
+  // entries can be observed re-rendering live.
+  const catalog = await openCatalog(page);
+  await expect(catalog.locator('[data-panel="panel.prices"]').first()).toBeVisible();
 
   // Reset to the baseline definition first so the test is self-isolated against a reused server (a
   // prior run may have left v2 active). The shell adopts the reset live, so "Top Movers" is gone.
   expect((await request.post('http://localhost:8080/dev/metadata/reset')).ok()).toBeTruthy();
-  await expect(page.locator('[data-panel="panel.top-movers"]')).toHaveCount(0, { timeout: 10_000 });
+  await expect(catalog.locator('[data-panel="panel.top-movers"]')).toHaveCount(0, {
+    timeout: 10_000,
+  });
 
   // Plant a sentinel on the live page; a reload would wipe it, so its survival proves the new view
   // appeared via live re-render, not a page reload.
@@ -35,18 +40,18 @@ test('adopts a published metadata change live — a new view appears without rel
   const res = await request.post('http://localhost:8080/dev/metadata/republish');
   expect(res.ok()).toBeTruthy();
 
-  // The running client adopts it live: the new view shows up in the menu + catalog, no reload.
-  await expect(page.locator('[data-panel="panel.top-movers"]').first()).toBeVisible({
+  // The running client adopts it live: the new view shows up in the open catalog, no reload.
+  await expect(catalog.locator('[data-panel="panel.top-movers"]').first()).toBeVisible({
     timeout: 10_000,
   });
   // The sentinel survived ⇒ the page never reloaded.
   expect(
     await page.evaluate(() => (globalThis as { __noReloadSentinel?: boolean }).__noReloadSentinel)
   ).toBe(true);
-  await expect(page.locator('[data-panel="panel.top-movers"]').first()).toHaveText('Top Movers');
+  await expect(catalog.locator('[data-panel="panel.top-movers"]').first()).toHaveText('Top Movers');
 
   // And it works: opening the newly-adopted view renders a live grid.
-  await page.locator('[data-panel="panel.top-movers"]').first().click();
+  await openPanels(page, 'panel.top-movers');
   await expect(page.locator('.sc-grid')).toBeVisible({ timeout: 10_000 });
   // The baseline reset for later specs happens in afterEach (so it runs even if this test fails above).
 });

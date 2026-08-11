@@ -96,7 +96,8 @@ carries `open-panel` item lists that duplicate the catalog's content. Three cons
 
 6. **Catalog drag-out is NET-NEW capability, not preserved behavior** — the current sidebar is
    click-only (`chrome.tsx` renders plain buttons; no drag source exists). This phase adds: each
-   catalog item is an HTML5 drag source carrying its panel id; the dock host wires Dockview's
+   catalog item is an HTML5 drag source carrying its panel id (drawer presentations only — a
+   floating catalog is a masked modal above the dock, so its entries are click-only); the dock host wires Dockview's
    external-drag surface (`onUnhandledDragOverEvent` / `onDidDrop`) to accept it and open the
    panel at the indicated position (the same positions Dockview offers native tab drags: group
    edge splits + tab-strip insertion). Same-window only. Click-to-add opens in the active group,

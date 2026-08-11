@@ -58,7 +58,8 @@ import { createPortal } from 'react-dom';
 
 import { deriveAntdTheme } from './antd-theme.js';
 import { mountChartView } from './chart-view.js';
-import { MenuBar, PanelCatalog } from './chrome.js';
+import { MenuBar } from './chrome.js';
+import { CATALOG_DRAG_TYPE, CatalogDialog } from './catalog-dialog.js';
 import { DialogHost, type DialogService } from './dialog-host.js';
 import { mountFormView } from './form-view.js';
 import {
@@ -669,6 +670,10 @@ export function AppShell({
     }
     return options;
   }, [model.settings]);
+  // Stable indirection to the latest openView (kept current by an effect below), so the notification
+  // runtime's openPanel (overflow toast → panel), row open-view actions, and the catalog dialog's
+  // click-to-add don't churn their host (the runtime / the dialogContent memo).
+  const openViewRef = useRef<(viewId: string) => void>(() => undefined);
   const dialogContent = useMemo(
     () => ({
       'dialog.sc-themes': () => (
@@ -688,6 +693,20 @@ export function AppShell({
           }}
         />
       ),
+      'dialog.sc-panel-catalog': (host: { presentation: string; close: () => void }) => (
+        <CatalogDialog
+          panels={
+            model.panels.has(NOTIFICATIONS_PANEL_ID)
+              ? panelCatalog(model)
+              : [...panelCatalog(model), NOTIFICATIONS_PANEL]
+          }
+          onOpenPanel={(panelId) => {
+            openViewRef.current(panelId);
+          }}
+          presentation={host.presentation}
+          close={host.close}
+        />
+      ),
       'dialog.sc-settings': () => (
         <SettingsDialog
           service={settingsService}
@@ -698,7 +717,7 @@ export function AppShell({
         />
       ),
     }),
-    [engine, connection, settingsLoaded, chromeAccessor, settingsService, model.app.id]
+    [engine, connection, settingsLoaded, chromeAccessor, settingsService, model]
   );
   // Settings service per window (settings-framework.md): the declaration registry + cascade + optimistic
   // writes, backed by the connection's WS_* `settings` resource. Like the theme store, the connection is
@@ -838,9 +857,6 @@ export function AppShell({
   // the store, the toast presenter, and the sound engine. Toasts show only in the focused window
   // (best-effort document.hasFocus() — exact-once cross-window election is deferred).
   const notificationRef = useRef<NotificationRuntime | null>(null);
-  // Stable indirection to the latest openView (kept current by an effect below), so the notification
-  // runtime's openPanel (overflow toast → panel) and row open-view actions don't churn the runtime.
-  const openViewRef = useRef<(viewId: string) => void>(() => undefined);
   // The latest sound declarations, so a runtime recreated on a connection change is seeded with them
   // (not reset to none until the next metadata update). Maintained by the model effect below.
   const soundsRef = useRef(model.sounds);
@@ -2518,14 +2534,15 @@ export function AppShell({
   );
 
   const openView = useCallback(
-    (viewId: string): void => {
-      // User-initiated panel open (menu/catalog click, a notification or row open-view action) — the
+    (viewId: string, position?: OpenPanelSpec['position']): void => {
+      // User-initiated panel open (catalog click/drag, a notification or row open-view action) — the
       // audit action. The first-run default layout + workspace restore open through openWith directly,
-      // so those non-interactive opens are not recorded here.
+      // so those non-interactive opens are not recorded here. `position` is the catalog drag-out's
+      // drop target (ADR-0022 §6); a plain click opens into the active group.
       connection.recordAction('panel.open', { panelId: viewId });
       const controller = controllerRef.current;
       if (controller) {
-        openWith(controller, viewId);
+        openWith(controller, viewId, position);
       } else {
         pendingViewsRef.current.push(viewId);
       }
@@ -2613,6 +2630,8 @@ export function AppShell({
         openView(NOTIFICATIONS_PANEL_ID);
       } else if (target.action === 'settings') {
         dialogServiceRef.current?.open('dialog.sc-settings');
+      } else if (target.action === 'add-panel') {
+        dialogServiceRef.current?.open('dialog.sc-panel-catalog');
       }
     },
     [openView, raiseIntent]
@@ -2922,6 +2941,19 @@ export function AppShell({
               }}
             />
             <LabeledAction
+              name="add-panel"
+              size="small"
+              labelStyle={topbarLabelStyle}
+              action={{
+                label: 'Add Panel',
+                icon: 'plus',
+                description: 'Add a panel to the layout',
+                onInvoke: () => {
+                  dialogServiceRef.current?.open('dialog.sc-panel-catalog');
+                },
+              }}
+            />
+            <LabeledAction
               name="settings"
               size="small"
               labelStyle={topbarLabelStyle}
@@ -3051,20 +3083,14 @@ export function AppShell({
             </div>
           )}
           <div className="sc-app-body" style={BODY_STYLE}>
-            <PanelCatalog
-              panels={
-                model.panels.has(NOTIFICATIONS_PANEL_ID)
-                  ? panelCatalog(model)
-                  : [...panelCatalog(model), NOTIFICATIONS_PANEL]
-              }
-              onOpenPanel={openView}
-            />
             <main className="sc-app-main" style={MAIN_STYLE}>
               <LayoutHost
                 className={dockviewClass}
                 onReady={handleLayoutReady}
                 linkMembership={linkMembership}
                 moveTargets={moveTargets}
+                externalDragType={CATALOG_DRAG_TYPE}
+                onExternalDrop={openView}
               />
             </main>
           </div>

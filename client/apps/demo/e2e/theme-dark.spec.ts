@@ -1,5 +1,7 @@
 import { expect, test } from '@playwright/test';
 
+import { openPanelByTitle } from './helpers';
+
 // Dark-mode theming guard (issue #64). A **differential DOM** check: snapshot every visible surface's
 // computed background in LIGHT mode, switch to the built-in dark theme, then re-read the SAME nodes — a
 // theme switch is a `:root` var repaint (no remount), so the element refs persist. A "light island" is a
@@ -91,7 +93,7 @@ test('dark mode applies to every surface — no light islands', async ({ page })
   await expect(page.locator('.sc-grid').first()).toBeVisible({ timeout: 20_000 });
   // Bring the Order Entry form to front (robust against a restored workspace / tab state) so its AntD
   // inputs — the reported bug — are in the snapshot.
-  await page.locator('.sc-catalog-item', { hasText: 'Order Entry' }).click();
+  await openPanelByTitle(page, 'Order Entry');
   await expect(page.locator('.ant-input-number').first()).toBeVisible({ timeout: 20_000 });
 
   // Snapshot every light-mode surface (chrome menu/catalog, grids, and the order form).
@@ -132,7 +134,7 @@ test('dark mode applies to every surface — no light islands', async ({ page })
 
   // (2) Also exercise the builtin Notifications panel — another separately-mounted AntD root. Open it (it
   // tabs over the order form) and dark-scan: its severity Select / buttons must be dark too.
-  await page.locator('.sc-catalog-item', { hasText: 'Notifications' }).click();
+  await openPanelByTitle(page, 'Notifications');
   await expect(page.getByText('All severities')).toBeVisible({ timeout: 10_000 });
   // Open the severity Select so its dropdown — an AntD overlay portalled to document.body — is scanned
   // too; the popup inherits the panel's ConfigProvider, so it must be dark as well.

@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels, openCatalog } from './fixtures';
 
 // Always reset the server's active metadata to the baseline AFTER this test (success OR failure), so a
 // shared-server suite never inherits v2 (which the pin/column specs would otherwise see).
@@ -19,10 +19,13 @@ test('an open panel re-adopts an added column live, without a reload', async ({
   // Reset to the baseline definition first so the prices view starts WITHOUT the added column (and so a
   // prior run that left v2 active can't make this pass spuriously). The shell adopts the reset live.
   expect((await request.post('http://localhost:8080/dev/metadata/reset')).ok()).toBeTruthy();
-  await expect(page.locator('[data-panel="panel.top-movers"]')).toHaveCount(0, { timeout: 10_000 });
+  const catalog = await openCatalog(page);
+  await expect(catalog.locator('[data-panel="panel.top-movers"]')).toHaveCount(0, {
+    timeout: 10_000,
+  });
 
   // Open the prices panel and wait for its grid; the Last Update column is not configured yet.
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible({ timeout: 10_000 });
   await expect(page.locator('.sc-grid-header .sc-cell', { hasText: 'Ask Size' })).toBeVisible();
   await expect(page.locator('.sc-grid-header .sc-cell', { hasText: 'Last Update' })).toHaveCount(0);

@@ -1,5 +1,7 @@
 import { expect, test, type Locator, type Page } from '@playwright/test';
 
+import { openPanel } from './helpers';
+
 // M7.25 acceptance (#25): the functional suite for the Market example app (demo profile → demo.json),
 // end-to-end against the live monolith. Covers the example-app features from doc 02: the watchlist, the
 // hierarchical order blotter, the order-entry command lifecycle, fill notifications, and panel linking
@@ -163,7 +165,7 @@ test('cross-window linking: a selection in one window re-points the blotter in a
   await expect(win2.locator('[data-testid="shell-root"]')).toHaveAttribute('data-ready', 'true', {
     timeout: 20_000,
   });
-  await win2.locator('[data-panel="panel.blotter"]').first().click();
+  await openPanel(win2, 'panel.blotter');
   await expect(win2.locator('.sc-panel-tab', { hasText: 'Blotter' })).toBeVisible({
     timeout: 15_000,
   });

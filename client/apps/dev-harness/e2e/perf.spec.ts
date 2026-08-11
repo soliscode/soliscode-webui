@@ -1,4 +1,4 @@
-import { expect, test } from './fixtures';
+import { expect, test, openPanels } from './fixtures';
 
 // Long-frame perf smoke (grid.md Performance notes / doc 14 L1-L3). Drives a scroll storm over the live,
 // streaming prices grid and samples frame durations, asserting the main thread stays responsive (few
@@ -12,7 +12,7 @@ test('grid stays responsive (few long frames) under a scroll storm while streami
 
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected');
-  await page.locator('[data-panel="panel.prices"]').first().click();
+  await openPanels(page, 'panel.prices');
   await expect(page.locator('.sc-grid')).toBeVisible();
   await page.locator('.sc-search-input').fill('');
   await page.locator('.sc-filter-row [data-col="symbol"]').fill('');
