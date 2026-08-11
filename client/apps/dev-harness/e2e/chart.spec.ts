@@ -141,3 +141,71 @@ test('pauses painting while its panel is hidden and catches up on re-show', asyn
   await expect.poll(() => chart.isVisible()).toBe(true);
   await expect.poll(paints, { timeout: 20_000 }).toBeGreaterThan(whileHidden);
 });
+
+// #111 guards, driven through the __SC_CHART_DEBUG seam (the canvas renderer is a black box —
+// the prior specs only asserted "canvas repaints", which a 1000×-off, all-hidden chart passes).
+test('chart x values are sane epoch millis and a legend toggle survives a reload (#111)', async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    (globalThis as { __SC_CHART_DEBUG?: boolean }).__SC_CHART_DEBUG = true;
+  });
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await openPanels(page, 'panel.symbols-chart');
+  await expect(page.locator('.sc-chart').first()).toBeVisible({ timeout: 15_000 });
+
+  const readOption = () =>
+    page.evaluate(() => {
+      const el = [...document.querySelectorAll('.sc-chart, .sc-chart *')].find(
+        (d) => (d as { __scChart?: unknown }).__scChart !== undefined
+      ) as { __scChart?: { getOption(): unknown } } | undefined;
+      const o = el?.__scChart?.getOption() as
+        | {
+            series?: { name?: string; data?: [number, number][] }[];
+            legend?: { selected?: Record<string, boolean> }[];
+          }
+        | undefined;
+      return o === undefined
+        ? undefined
+        : {
+            series: (o.series ?? []).map((s) => ({
+              name: s.name,
+              points: s.data?.length ?? 0,
+              lastX: s.data?.[s.data.length - 1]?.[0],
+            })),
+            selected: o.legend?.[0]?.selected,
+          };
+    });
+
+  // Points accrue with x in SANE epoch millis — within an hour of now (the micros bug put them
+  // ~55,000 years out; clock skew and conflation lag stay well inside an hour).
+  await expect
+    .poll(async () => (await readOption())?.series.some((s) => s.points > 0) ?? false, {
+      timeout: 20_000,
+    })
+    .toBe(true);
+  const before = await readOption();
+  const lastX = before?.series.find((s) => s.points > 0)?.lastX ?? 0;
+  expect(Math.abs(Date.now() - lastX)).toBeLessThan(60 * 60 * 1000);
+
+  // Toggle the first series off via the public action API (the canvas legend has no DOM), then
+  // reload: the hidden state must survive through the persisted workspace (hidden-list, #111).
+  const name = before?.series[0]?.name ?? '';
+  expect(name).not.toBe('');
+  await page.evaluate((seriesName) => {
+    const el = [...document.querySelectorAll('.sc-chart, .sc-chart *')].find(
+      (d) => (d as { __scChart?: unknown }).__scChart !== undefined
+    ) as { __scChart?: { dispatchAction(a: { type: string; name: string }): void } } | undefined;
+    el?.__scChart?.dispatchAction({ type: 'legendToggleSelect', name: seriesName });
+  }, name);
+  // Let the debounced view-state save flush before reloading.
+  await page.waitForTimeout(1200);
+
+  await page.reload();
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await expect(page.locator('.sc-chart').first()).toBeVisible({ timeout: 15_000 });
+  await expect
+    .poll(async () => (await readOption())?.selected?.[name], { timeout: 20_000 })
+    .toBe(false);
+});

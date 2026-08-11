@@ -16,9 +16,11 @@ import {
 } from '@soliscode/components';
 import {
   PanelStore,
+  TIMESTAMP_COLUMN_TYPE,
   type ConnectionClient,
   type FrameScheduler,
   type SubscribeSpec,
+  type SubscribedInfo,
 } from '@soliscode/connection';
 import { createRoot } from 'react-dom/client';
 
@@ -86,8 +88,9 @@ export function mountChartView(
   const offResnapshot = channel.onResnapshot(() => {
     store.beginResnapshot();
   });
-  const offSubscribed = channel.onSubscribed(() => {
+  const offSubscribed = channel.onSubscribed((info) => {
     store.commitResnapshot();
+    resolveAxisUnitsFromSchema(info);
   });
   // Panel linking `resubscribe` (ADR-0016): a link filter overlay re-scopes the chart's subscription to
   // the linked instrument (e.g. symbol = AAPL); an empty/null overlay (unlink) restores the unscoped
@@ -104,6 +107,25 @@ export function mountChartView(
     channel.updateFilter(serializeFilter(clauses && clauses.length > 0 ? { clauses } : undefined));
   });
   const root = createRoot(container);
+  // Time-axis unit resolution, runtime fallback (#111): the interpreter resolves
+  // `xAxis.microsToMillis` from DECLARED column types, but a virtual table's schema is
+  // pipeline-derived (no declared columns), leaving the flag unresolved — and a wire `timestamp`
+  // x would render 1000× off. The SUBSCRIBED schema is authoritative for what actually streams:
+  // when the flag is unresolved and the runtime column is a timestamp, amend the config and
+  // re-render — SolisChart re-inits on the new config object with fresh feeds (points buffered
+  // in the first moments are rebuilt; rows are retained by the store). Never overrides an
+  // interpreter-resolved value, and flips at most once.
+  let liveConfig = config;
+  const resolveAxisUnitsFromSchema = (info: SubscribedInfo): void => {
+    if (liveConfig.xAxis.type !== 'time' || liveConfig.xAxis.microsToMillis !== undefined) {
+      return;
+    }
+    const column = info.schema.find((c) => c.id === liveConfig.xAxis.column);
+    if (column?.type === TIMESTAMP_COLUMN_TYPE) {
+      liveConfig = { ...liveConfig, xAxis: { ...liveConfig.xAxis, microsToMillis: true } };
+      renderChart();
+    }
+  };
   const offReject = channel.onReject((rejection) => {
     // A chart has no SUBSCRIBE_UPDATE inputs (no user filter/sort), so any reject is terminal here.
     // Re-render through the same React root rather than overwriting React-owned DOM with textContent.
@@ -125,16 +147,19 @@ export function mountChartView(
       );
     }
   });
-  root.render(
-    <SolisChart
-      store={store}
-      config={config}
-      theme={theme}
-      host={host}
-      visibility={visibility}
-      raf={paintFrame.raf}
-    />
-  );
+  const renderChart = (): void => {
+    root.render(
+      <SolisChart
+        store={store}
+        config={liveConfig}
+        theme={theme}
+        host={host}
+        visibility={visibility}
+        raf={paintFrame.raf}
+      />
+    );
+  };
+  renderChart();
   return {
     dispose: () => {
       offDelta();

@@ -1386,3 +1386,135 @@ describe('interpret — chrome label-style (M6.24 #65)', () => {
     expect(model.settings.some((d) => d.id === 'app.ok')).toBe(true);
   });
 });
+
+describe('interpret — chart time-axis units (#111)', () => {
+  const doc = (tsType: string, axisType: string) =>
+    JSON.stringify({
+      app: { id: 'a' },
+      tables: [
+        {
+          id: 't1',
+          type: 'source',
+          key: ['k'],
+          columns: [
+            { id: 'k', type: 'string' },
+            { id: 'ts', type: tsType },
+            { id: 'px', type: 'decimal' },
+          ],
+        },
+      ],
+      panels: [
+        {
+          id: 'panel.c',
+          title: 'C',
+          view: {
+            type: 'chart',
+            table: 't1',
+            config: {
+              chartType: 'line',
+              xAxis: { column: 'ts', type: axisType },
+              series: [{ id: 's', column: 'px' }],
+              historyDepth: 10,
+            },
+          },
+        },
+      ],
+    });
+  const axisOf = (json: string) => {
+    const model = interpret(json);
+    const layout = model.panels.get('panel.c')?.layout;
+    return layout?.kind === 'view' ? layout.view.chartConfig?.xAxis : undefined;
+  };
+
+  it('flags a time axis over a wire timestamp column (epoch micros → millis at the pump)', () => {
+    expect(axisOf(doc('timestamp', 'time'))?.microsToMillis).toBe(true);
+  });
+
+  it('leaves an int64 time axis alone (an app may already populate millis)', () => {
+    expect(axisOf(doc('int64', 'time'))?.microsToMillis).toBeUndefined();
+  });
+
+  it('never flags a category axis', () => {
+    expect(axisOf(doc('timestamp', 'category'))?.microsToMillis).toBeUndefined();
+  });
+
+  it('resolves a chart NESTED in a split layout (the demo ships split panels)', () => {
+    const model = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        tables: [
+          {
+            id: 't1',
+            type: 'source',
+            key: ['k'],
+            columns: [
+              { id: 'k', type: 'string' },
+              { id: 'ts', type: 'timestamp' },
+              { id: 'px', type: 'decimal' },
+            ],
+          },
+        ],
+        panels: [
+          {
+            id: 'panel.s',
+            title: 'S',
+            layout: {
+              direction: 'column',
+              children: [
+                { size: 1, view: { type: 'table', table: 't1', config: {} } },
+                {
+                  size: 1,
+                  view: {
+                    type: 'chart',
+                    table: 't1',
+                    config: {
+                      chartType: 'line',
+                      xAxis: { column: 'ts', type: 'time' },
+                      series: [{ id: 's', column: 'px' }],
+                      historyDepth: 10,
+                    },
+                  },
+                },
+              ],
+            },
+          },
+        ],
+      })
+    );
+    const layout = model.panels.get('panel.s')?.layout;
+    expect(layout?.kind).toBe('split');
+    const chartNode = layout?.kind === 'split' ? layout.children[1]?.node : undefined;
+    expect(
+      chartNode?.kind === 'view' ? chartNode.view.chartConfig?.xAxis.microsToMillis : undefined
+    ).toBe(true);
+  });
+
+  it('leaves a table with NO declared columns unresolved (virtual tables — the runtime schema decides)', () => {
+    const model = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        tables: [{ id: 'vt', type: 'virtual', key: ['k'], pipeline: [] }],
+        panels: [
+          {
+            id: 'panel.c',
+            title: 'C',
+            view: {
+              type: 'chart',
+              table: 'vt',
+              config: {
+                chartType: 'line',
+                xAxis: { column: 'ts', type: 'time' },
+                series: [{ id: 's', column: 'px' }],
+                historyDepth: 10,
+              },
+            },
+          },
+        ],
+      })
+    );
+    const layout = model.panels.get('panel.c')?.layout;
+    const axis = layout?.kind === 'view' ? layout.view.chartConfig?.xAxis : undefined;
+    // Unresolved here — chart-view's SUBSCRIBED-schema fallback resolves it at runtime (#111).
+    expect(axis?.microsToMillis).toBeUndefined();
+  });
+});

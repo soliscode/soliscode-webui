@@ -24,7 +24,10 @@ interface ChartViewConfig {
   xAxis: { column: string; type: 'time'|'category' };
   historyDepth: number;      // points retained per series
 }
-// View-state schema (Workspace): { zoom?: Range; visibleSeries: string[] }
+// View-state schema (Workspace): { zoom?: Range; hiddenSeries?: string[] } — a HIDDEN-list
+// (#111): unknown/new series default visible. The pre-#111 `visibleSeries` allowlist is
+// dropped on read (a list captured against a transient/re-pointed legend hid every future
+// series — a permanently bricked chart); captures intersect the legend's current names.
 // Extension point: a per-series builder (template + resolved instance id/name/colour → one series),
 // shared by the static path and the seriesKey fan-out.
 registerChartType(name: string, builder: ChartSeriesBuilder): void;
@@ -37,6 +40,15 @@ registerChartType(name: string, builder: ChartSeriesBuilder): void;
 held in a ref; React renders only the container div and chart chrome (legend toggles, status
 strip). Tree-shaken ECharts imports (`echarts/core` + used charts/components only) keep bundle
 size bounded.
+
+**Time-axis units (#111).** Wire `timestamp` FieldValues are epoch MICROSECONDS; ECharts' time
+axis expects epoch millis. The interpreter resolves `xAxis.microsToMillis` (never
+metadata-declared) when a `time` x-axis binds a DECLARED `timestamp`-typed column, and the
+series pump divides x by 1000. A virtual table has no declared columns, so `chart-view` falls
+back to the SUBSCRIBED schema: an unresolved time axis whose runtime x column is a timestamp
+amends the config and re-inits the chart. An `int64` x column an app populates with millis is
+never converted. Any future zoom-clipping range handed to a SeriesBuffer must be in CONVERTED
+(millis) units.
 
 **Series binding.** On mount the wrapper reads `config.series`, requests a buffer + per-feed `dispose`
 per series from the PanelStore (`store.series({column, keyFilter, depth: historyDepth})`), and builds
