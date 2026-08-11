@@ -524,7 +524,7 @@ const TOPBAR_STYLE = {
   alignItems: 'center',
   gap: '8px',
   borderBottom: '1px solid var(--sc-color-border)',
-  paddingRight: '8px',
+  paddingRight: '12px', // symmetric with the menubar's own 12px left padding
 } as const;
 
 const BODY_STYLE = {

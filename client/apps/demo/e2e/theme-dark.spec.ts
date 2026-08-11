@@ -96,7 +96,7 @@ test('dark mode applies to every surface — no light islands', async ({ page })
   await openPanelByTitle(page, 'Order Entry');
   await expect(page.locator('.ant-input-number').first()).toBeVisible({ timeout: 20_000 });
 
-  // Snapshot every light-mode surface (chrome menu/catalog, grids, and the order form).
+  // Snapshot every light-mode surface (topbar chrome, grids, and the order form).
   const surfaceCount = await page.evaluate(SNAPSHOT_LIGHT);
   expect(surfaceCount, 'expected to find opaque surfaces to check').toBeGreaterThan(10);
 
@@ -141,10 +141,11 @@ test('dark mode applies to every surface — no light islands', async ({ page })
   // Open the severity Select so its dropdown — an AntD overlay portalled to document.body — is scanned
   // too; the popup inherits the panel's ConfigProvider, so it must be dark as well.
   await page.locator('.ant-select', { hasText: 'All severities' }).click();
-  // :not(-hidden): the pinned theme dropdown's popup container lingers hidden in the DOM after
-  // the pickTheme above (#110) — assert on the popup that actually opened.
+  // Pinned by CONTENT (not :visible/.first()): the theme dropdown's popup container lingers in
+  // the DOM after the pickTheme above (#110), and a closing popup only gains the -hidden class
+  // after its leave animation — matching the severity list's own text is unambiguous.
   await expect(
-    page.locator('.ant-select-dropdown:not(.ant-select-dropdown-hidden)').first()
+    page.locator('.ant-select-dropdown').filter({ hasText: 'All severities' }).first()
   ).toBeVisible({ timeout: 5_000 });
   const notifIslands = await page.evaluate(FIND_ISLANDS_DARK_ONLY);
   expect(

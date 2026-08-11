@@ -23,13 +23,17 @@ export interface MenuBarProps {
   invoke: (action: ActionModel) => void;
 }
 
+// No borderBottom of its own (the topbar draws the strip's rule — a nav-local border rendered a
+// second, shorter line inside it); minWidth 0 + hidden overflow let the right cluster win the
+// space fight instead of pushing Settings off the edge (#110).
 const MENU_BAR_STYLE = {
   display: 'flex',
   gap: '16px',
   alignItems: 'center',
   padding: '4px 12px',
-  borderBottom: '1px solid var(--sc-color-border)',
   font: '13px/1.5 system-ui, sans-serif',
+  minWidth: 0,
+  overflow: 'hidden',
 } as const;
 
 /** The test/panel-linking hook a lowered menu item carries, mirroring its target (`data-panel`/`data-builtin`). */

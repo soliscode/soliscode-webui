@@ -143,11 +143,14 @@ host-agnostic).
 ### 5. The theme controls become settings items
 
 - `theme.color` / `theme.density` lose `ui.hidden` and gain `ui.widget: "theme-color"` /
-  `"theme-density"`. The shell registers those widgets ONCE, rendering the existing engine-driven
-  `Segmented` per axis (row and compact variants are the same control; theme ids are runtime-
-  dynamic — user themes load async — which is exactly why these stay custom widgets and the
-  declarations stay `string`-typed, #89 unchanged: the setting remains the single authority, the
-  widget reports picks, apply-effects drive the engine).
+  `"theme-density"`. The shell registers those widgets ONCE, rendering an engine-driven
+  **dropdown (Select)** per axis (row and compact variants are the same control; *amended by
+  #110* — originally a Segmented strip, changed because the option list is unbounded and
+  runtime-dynamic: user themes load async and grow it, and a closed dropdown keeps the topbar
+  cluster compact. The generic pinned `enum` built-in keeps its Segmented — its option set is
+  small and declaration-fixed). Theme ids are runtime-dynamic, which is exactly why these stay
+  custom widgets and the declarations stay `string`-typed; #89 unchanged: the setting remains
+  the single authority, the widget reports picks, apply-effects drive the engine.
 - A new framework-emitted `chrome.themes` **action** item (title "Themes", `ui.icon: "palette"`,
   group "Appearance"; `theme.color`/`theme.density` join that group) whose shell-supplied handler
   opens `dialog.sc-themes`. The hardcoded `ThemeSwitcher` + Themes `LabeledAction` leave the

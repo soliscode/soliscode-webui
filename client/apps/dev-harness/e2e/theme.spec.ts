@@ -18,7 +18,7 @@ test('color theme switch repaints :root tokens + the dockview theme class', asyn
   await expect.poll(bg).toBe('#f5f5f5');
   await expect(page.locator('.dockview-theme-light')).toHaveCount(1);
 
-  // Switch to the built-in dark theme via the segmented control (a visible label, no portal).
+  // Switch to the built-in dark theme via the pinned theme dropdown (#110).
   await pickTheme(page, 'Color theme', 'dark');
 
   // :root re-painted to the dark anchor value; dockview switched to the dark class (no resubscribe).

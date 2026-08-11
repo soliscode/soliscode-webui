@@ -57,10 +57,15 @@ export async function pickTheme(
   axis: 'Color theme' | 'Density',
   option: string
 ): Promise<void> {
-  await page.getByLabel(axis).locator('..').click();
+  // Scoped to the pin strip (the Settings dialog renders the SAME labeled widget) and to THIS
+  // widget's own popup via aria-controls — a global :visible dropdown match would grab whichever
+  // select happens to be open. Option matched literally (regex metachars escaped).
+  const combo = page.locator('[data-topbar-pins]').getByLabel(axis, { exact: true });
+  await combo.click();
+  const listId = await combo.getAttribute('aria-controls');
   await page
-    .locator('.ant-select-dropdown:visible .ant-select-item-option')
-    .filter({ hasText: new RegExp(`^${option}$`) })
+    .locator(`.ant-select-dropdown:has([id="${listId ?? ''}"]) .ant-select-item-option`)
+    .filter({ hasText: new RegExp(`^${option.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}$`) })
     .first()
     .click();
 }

@@ -1,6 +1,7 @@
 /**
- * The theme axis setting widgets (ADR-0023 §5): `theme.color` / `theme.density` render the same
- * engine-driven Segmented in BOTH the Settings dialog row and the topbar pin strip — theme ids
+ * The theme axis setting widgets (ADR-0023 §5, amended by #110): `theme.color` / `theme.density`
+ * render the same engine-driven DROPDOWN in BOTH the Settings dialog row and the topbar pin
+ * strip — theme ids
  * are runtime-dynamic (user themes load async), so the options come from the {@link ThemeEngine},
  * never the declaration. The widget is NOT the applier (#89 unchanged): `commit` reports the
  * user's pick; the shell's apply-effects drive the engine off the persisted setting. The engine

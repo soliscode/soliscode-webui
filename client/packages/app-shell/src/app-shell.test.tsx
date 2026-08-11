@@ -494,9 +494,11 @@ describe('AppShell', () => {
 
   // The switcher is disabled until settings load (#89 pre-load race guard). Wait for it to enable — by
   // then the initial load has resolved (settingsLoaded), so the switcher writes won't be clobbered.
+  // Asserted on the CONTROL (not a widget-specific class): a selector for a widget that no longer
+  // exists would make this guard vacuously green (review of #110 caught exactly that).
   const themeReady = (): Promise<void> =>
     waitFor(() => {
-      expect(document.querySelectorAll('.ant-segmented-disabled')).toHaveLength(0);
+      expect(screen.getByLabelText('Color theme')).toBeEnabled();
     });
 
   it('switches the theme through the persisted setting: a switcher pick applies to :root (#89)', async () => {

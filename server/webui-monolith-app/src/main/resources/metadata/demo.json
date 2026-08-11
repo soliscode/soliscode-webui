@@ -8,9 +8,6 @@
   "chrome": {
     "topbar": {
       "labelStyle": "icon"
-    },
-    "menubar": {
-      "labelStyle": "text"
     }
   },
   "dataSources": [
