@@ -180,15 +180,23 @@ export function DialogHost({
             document.activeElement instanceof HTMLElement ? document.activeElement : null
           );
         }
-        setOpenIds((current) => {
-          if (current.includes(id)) {
-            return current; // stays open; the nonce below re-focuses it
-          }
-          // Slot exclusivity (dialogs.md): one floating at a time, one drawer per side — opening
-          // into an occupied slot closes the incumbent; opposite-side drawers coexist.
-          const slot = slotOf(presentationOf(id));
-          return [...current.filter((other) => slotOf(presentationOf(other)) !== slot), id];
-        });
+        // Slot exclusivity (dialogs.md): one floating at a time, one drawer per side — opening
+        // into an occupied slot closes the incumbent; opposite-side drawers coexist. open() on an
+        // ALREADY-OPEN id REACTIVATES it — reordered to most-recent so it wins its slot — which
+        // also heals an externally-displaced id (a settings-surface presentation write can hide a
+        // dialog behind the render filter; without reactivation, open() would silently no-op on
+        // its stale entry and the dialog could not be revived until the winner closed).
+        const slot = slotOf(presentationOf(id));
+        const incumbents = openIds.filter(
+          (other) => other !== id && slotOf(presentationOf(other)) === slot
+        );
+        for (const other of incumbents) {
+          openersRef.current.delete(other); // displacement is not a user close: no focus restore
+        }
+        setOpenIds((current) => [
+          ...current.filter((other) => other !== id && !incumbents.includes(other)),
+          id,
+        ]);
         setFocusNonces((n) => ({ ...n, [id]: (n[id] ?? 0) + 1 }));
       },
       close(id) {

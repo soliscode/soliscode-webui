@@ -59,6 +59,33 @@ const OPTIONS = {
   'dialog.sc-panel-catalog': { options: [...HOSTED], default: 'drawer-right' },
 };
 
+function hostWithAccessor() {
+  const { accessor } = fakeAccessor({ 'dialog.sc-themes.presentation': 'drawer-left' });
+  const serviceRef: { current: DialogService | null } = { current: null };
+  render(
+    <DialogHost
+      accessor={accessor}
+      presentationOptions={
+        OPTIONS as Record<
+          string,
+          {
+            options: ('floating' | 'drawer-right' | 'drawer-left' | 'window')[];
+            default: 'floating' | 'drawer-right' | 'drawer-left' | 'window';
+          }
+        >
+      }
+      content={{
+        'dialog.sc-settings': () => <StatefulBody label="settings" />,
+        'dialog.sc-themes': () => <StatefulBody label="themes" />,
+      }}
+      serviceRef={serviceRef}
+    >
+      <div>app</div>
+    </DialogHost>
+  );
+  return { serviceRef, accessor };
+}
+
 function host(initial: Record<string, unknown> = {}) {
   const { accessor, writes } = fakeAccessor(initial);
   const serviceRef: { current: DialogService | null } = { current: null };
@@ -276,6 +303,30 @@ describe('DialogHost (ADR-0022)', () => {
     } finally {
       settingsOpener.remove();
     }
+  });
+
+  it('an EXTERNAL presentation write (settings surface) displaces without stranding: open() revives', async () => {
+    const { serviceRef, accessor } = hostWithAccessor();
+    serviceRef.current?.open('dialog.sc-settings'); // floating
+    await screen.findByText('settings:0');
+    serviceRef.current?.open('dialog.sc-themes'); // floating too? no — force via external write below
+    await screen.findByText('themes:0');
+
+    // External write (not the switcher): themes → floating collides with the open settings dialog.
+    // Last-wins by openIds order hides SETTINGS behind the render filter (stale entry remains).
+    await accessor.set('dialog.sc-themes.presentation', 'floating', 'app');
+    await waitFor(() => {
+      expect(screen.queryByText(/settings:/)).toBeNull();
+    });
+    expect(serviceRef.current?.isOpen('dialog.sc-settings')).toBe(true); // stale, by design
+
+    // open() must REACTIVATE the stale id — reorder it to most-recent, displace themes — not no-op.
+    serviceRef.current?.open('dialog.sc-settings');
+    await screen.findByText('settings:0');
+    await waitFor(() => {
+      expect(screen.queryByText(/themes:/)).toBeNull();
+    });
+    expect(document.querySelectorAll('.ant-modal').length).toBe(1);
   });
 
   it('warns and no-ops on an unknown dialog id', () => {
