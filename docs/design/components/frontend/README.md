@@ -22,7 +22,7 @@ meets its [SLOs](../../system/03-nfr-and-slos.md).
 | [notification-center](notification-center.md) | Notification store, toasts, notification panel view, sound engine, Web Notifications |
 | [forms-engine](forms-engine.md) | Metadata-driven AntD form generation, validation, command submission lifecycle |
 | [app-shell](app-shell.md) | Boot sequence, metadata interpreter, METADATA_UPDATE adoption, error boundaries, telemetry |
-| [dialogs](dialogs.md) | Dialog framework: fixed dialog table, four presentations (floating/drawers/detached window), metadata narrowing, settings-cascade persistence, catalog dialog — **ADR-0022 (Proposed)** |
+| [dialogs](dialogs.md) | Dialog framework: fixed dialog table, four presentations (floating/drawers/detached window), metadata narrowing, settings-cascade persistence, catalog dialog — **ADR-0022 (Accepted)** |
 
 ## Component → npm package map
 

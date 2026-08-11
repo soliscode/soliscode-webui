@@ -138,6 +138,27 @@ export function DialogHost({
     [accessor, presentationOptions]
   );
 
+  // Focus restore happens POST-COMMIT: a synchronous opener.focus() while the Modal is still
+  // mounted is bounced straight back by rc-dialog's focus lock (its global focusin listener
+  // re-focuses the panel), after which unmount drops focus to <body>. The effect below runs after
+  // the surface (and its lock) are gone. Displacement does NOT queue a restore — it is not a
+  // user-initiated close, and stealing focus from the surviving dialog would be worse.
+  const pendingRestoreRef = useRef<HTMLElement | null>(null);
+  useEffect(() => {
+    const el = pendingRestoreRef.current;
+    pendingRestoreRef.current = null;
+    el?.focus();
+  }, [openIds]);
+
+  const closeInternal = useCallback((id: string, restoreFocus: boolean) => {
+    setOpenIds((current) => current.filter((other) => other !== id));
+    const opener = openersRef.current.get(id);
+    openersRef.current.delete(id);
+    if (restoreFocus && opener) {
+      pendingRestoreRef.current = opener;
+    }
+  }, []);
+
   const service = useMemo<DialogService>(
     () => ({
       open(id) {
@@ -151,14 +172,18 @@ export function DialogHost({
           );
           return;
         }
-        setOpenIds((current) => {
-          if (current.includes(id)) {
-            return current; // stays open; the nonce below re-focuses it
-          }
+        // Capture the opener OUTSIDE the updater (updaters must stay pure; StrictMode runs them
+        // twice) and only for a genuinely-new open.
+        if (!openIds.includes(id)) {
           openersRef.current.set(
             id,
             document.activeElement instanceof HTMLElement ? document.activeElement : null
           );
+        }
+        setOpenIds((current) => {
+          if (current.includes(id)) {
+            return current; // stays open; the nonce below re-focuses it
+          }
           // Slot exclusivity (dialogs.md): one floating at a time, one drawer per side — opening
           // into an occupied slot closes the incumbent; opposite-side drawers coexist.
           const slot = slotOf(presentationOf(id));
@@ -167,17 +192,13 @@ export function DialogHost({
         setFocusNonces((n) => ({ ...n, [id]: (n[id] ?? 0) + 1 }));
       },
       close(id) {
-        setOpenIds((current) => current.filter((other) => other !== id));
-        const opener = openersRef.current.get(id);
-        openersRef.current.delete(id);
-        // Restore focus to the invoking control (falls back silently if it left the DOM).
-        opener?.focus();
+        closeInternal(id, true);
       },
       isOpen(id) {
         return openIds.includes(id);
       },
     }),
-    [content, openIds, presentationOf]
+    [content, openIds, presentationOf, closeInternal]
   );
 
   useEffect(() => {
@@ -188,22 +209,21 @@ export function DialogHost({
 
   // Slot exclusivity must hold at RENDER, not just at open(): a present-as SWITCH of an open dialog
   // can land it in an occupied slot (e.g. a drawer switching to floating while another floating is
-  // up). Last-wins per slot — the switched/most recent dialog displaces the incumbent, which closes
-  // with its focus restored. Computed inline, NOT memoized: presentationOf reads live accessor
-  // state the `bump` re-render carries, which a dependency array cannot capture.
+  // up). Last-wins per slot BY ACTIVATION ORDER — onPresentAs moves the switched dialog to the end
+  // of openIds, so the dialog the user just re-presented always wins and the incumbent is displaced
+  // (closed WITHOUT a focus restore — see closeInternal). Computed inline, NOT memoized:
+  // presentationOf reads live accessor state the `bump` re-render carries, which a dependency
+  // array cannot capture.
+  // The user-driven displacement path (the switcher) prunes eagerly in onPresentAs below; this
+  // render-time filter is defense-in-depth for EXTERNAL presentation changes (a settings-surface
+  // write or METADATA_UPDATE narrowing landing via the bump) — the losing surface unmounts
+  // immediately, and its stale openIds entry reconciles on the next open/close of that id.
   const bySlot = new Map<string, string>();
   for (const id of openIds) {
     bySlot.set(slotOf(presentationOf(id)), id);
   }
   const keptIds = new Set(bySlot.values());
   const visible = openIds.filter((id) => keptIds.has(id));
-  const displaced = openIds.filter((id) => !keptIds.has(id));
-  useEffect(() => {
-    for (const id of displaced) {
-      service.close(id);
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the ids, not the array identity
-  }, [displaced.join('\u0000'), service]);
 
   return (
     <DialogServiceContext.Provider value={service}>
@@ -221,7 +241,24 @@ export function DialogHost({
             service.close(id);
           }}
           onPresentAs={(next) => {
+            // Displace the incumbent of the TARGET slot (never the dialog being re-presented) and
+            // move the switched dialog to the most-recent position — computed here in the event
+            // handler, not an effect (keyed reconciliation keeps the surface/hostEl state across
+            // the reorder). Displacement is not a user close: openers are dropped, no focus steal.
+            const incumbents = openIds.filter(
+              (other) => other !== id && slotOf(presentationOf(other)) === slotOf(next)
+            );
+            for (const other of incumbents) {
+              openersRef.current.delete(other);
+            }
             void accessor.set(`${id}.presentation`, next, 'app');
+            setOpenIds((current) => [
+              ...current.filter((other) => other !== id && !incumbents.includes(other)),
+              id,
+            ]);
+            // The nonce bump re-anchors focus in the re-presented surface (the old surface's
+            // switcher button is about to unmount).
+            setFocusNonces((n) => ({ ...n, [id]: (n[id] ?? 0) + 1 }));
             onPresentAs?.(id, next);
           }}
         />
@@ -232,11 +269,21 @@ export function DialogHost({
 
 // Instant surface swap for reduced-motion users (dialogs.md): AntD's motion classes are css
 // animations/transitions; neutralizing them under the media query is robust across Modal + Drawer.
-const REDUCED_MOTION_CSS = `@media (prefers-reduced-motion: reduce) {
+// Injected ONCE into document.head behind an id guard (the dock-theme idiom), not per surface.
+const REDUCED_MOTION_STYLE_ID = 'sc-dialog-reduced-motion';
+function ensureReducedMotionStyle(): void {
+  if (document.getElementById(REDUCED_MOTION_STYLE_ID)) {
+    return;
+  }
+  const style = document.createElement('style');
+  style.id = REDUCED_MOTION_STYLE_ID;
+  style.textContent = `@media (prefers-reduced-motion: reduce) {
   .ant-modal, .ant-modal-mask, .ant-drawer-content-wrapper, .ant-drawer-mask {
     transition: none !important; animation: none !important;
   }
 }`;
+  document.head.appendChild(style);
+}
 
 function DialogSurface({
   id,
@@ -261,6 +308,7 @@ function DialogSurface({
   // NODE (not remounting the React subtree) is what preserves content state across a switch.
   // useState's lazy init (not a ref mutated during render) keeps this render-pure.
   const [hostEl] = useState(() => {
+    ensureReducedMotionStyle();
     const el = document.createElement('div');
     el.dataset['dialogContent'] = id;
     el.tabIndex = -1; // programmatically focusable: open()'s re-focus target
@@ -274,14 +322,16 @@ function DialogSurface({
     },
     [hostEl]
   );
-  // Repeat open() (dialogs.md "mounts/focuses"): the host bumps the nonce; move focus into the
-  // surface (skip the initial mount for floating — the Modal's own focus trap handles that).
+  // Repeat open() AND re-presentation (dialogs.md "mounts/focuses"): the host bumps the nonce for
+  // both; the effect also keys on the presentation so a surface swap re-anchors focus inside the
+  // NEW surface (the old one's switcher button — the previous activeElement — is unmounting).
+  // Skip only the initial floating mount: the Modal's own focus trap handles that.
   useEffect(() => {
     if (focusNonce > 1 || presentation !== 'floating') {
       hostEl.focus();
     }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on the nonce alone by design
-  }, [focusNonce]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- keyed on nonce + presentation by design
+  }, [focusNonce, presentation]);
 
   const title = KNOWN_DIALOGS[id]?.title ?? id;
   const header = (
@@ -325,7 +375,6 @@ function DialogSurface({
   if (presentation === 'floating') {
     return (
       <>
-        <style>{REDUCED_MOTION_CSS}</style>
         <Modal open title={header} footer={null} onCancel={onClose}>
           <div ref={attach} data-dialog-body={id} />
         </Modal>
@@ -335,7 +384,6 @@ function DialogSurface({
   }
   return (
     <>
-      <style>{REDUCED_MOTION_CSS}</style>
       <Drawer
         open
         title={header}

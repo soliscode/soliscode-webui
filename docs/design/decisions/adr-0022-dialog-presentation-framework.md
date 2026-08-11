@@ -1,6 +1,6 @@
 # ADR-0022 — Dialog presentation framework; panel access consolidates on the catalog dialog
 
-**Status**: Proposed
+**Status**: Accepted (gated by the design-reviewer stand-in 2026-08-10; retroactive Codex review discharged 2026-08-10)
 **Date**: 2026-08-10
 **Amends**: ADR-0018 (the "Menus open panels via `open-panel`" decision bullet), ADR-0019 (the
 Phase-A menu-migration lowering of `open-panel` items). **Extends** ADR-0015 (first

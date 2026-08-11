@@ -176,9 +176,10 @@ describe('interpret', () => {
         menus: [{ id: 'menu.m', items: [{ type: 'builtin', action: 'add-panel' }] }],
       })
     );
-    // Not yet in BUILTIN_ACTION_DEFAULTS: the item lowers to no action (no dead button renders).
+    // Not yet in BUILTIN_ACTION_DEFAULTS: the item lowers to no action, which leaves the menu
+    // without any actionable item — so the whole menu is omitted (no dead button OR inert heading).
     expect(model2.actions.get('legacy-menu:menu.m:0')).toBeUndefined();
-    expect(model2.menus[0]?.items[0]).toEqual({ type: 'builtin' });
+    expect(model2.menus).toHaveLength(0);
   });
 
   it('lists the panel catalog in document order', () => {
@@ -448,12 +449,30 @@ describe('interpret', () => {
           ],
         })
       );
-      // Both generate `legacy-menu:dup:0`; the first wins the registry, the second item gets no actionId.
+      // Both generate `legacy-menu:dup:0`; the first wins the registry, the second item gets no
+      // actionId — leaving menu 2 with no actionable item, so the whole menu is omitted (#108).
       expect(model2.actions.get('legacy-menu:dup:0')?.target).toEqual({
         kind: 'builtin',
         action: 'notifications',
       });
-      expect(model2.menus[1]?.items[0]).toEqual({ type: 'builtin' });
+      expect(model2.menus).toHaveLength(1);
+    });
+
+    it('omits a menu left without any actionable item (inert-heading guard, #108)', () => {
+      const model2 = interpret(
+        JSON.stringify({
+          app: { id: 'a' },
+          metadataVersion: '1.0',
+          panels: [{ id: 'panel.a', title: 'A', view: { type: 'custom' } }],
+          menus: [
+            { id: 'm1', title: 'Panels', items: [{ type: 'open-panel', panel: 'panel.a' }] },
+            { id: 'm2', title: 'Sep', items: [{ type: 'separator' }] },
+            { id: 'm3', title: 'Live', items: [{ type: 'builtin', action: 'settings' }] },
+          ],
+        })
+      );
+      // m1's only item dropped (open-panel), m2 holds only a separator → both omitted; m3 renders.
+      expect(model2.menus.map((m) => m.id)).toEqual(['m3']);
     });
 
     it('drops open-panel menu items whole, in documents of any version (ADR-0022)', () => {
@@ -1175,6 +1194,11 @@ describe('interpret — settings[] (M6.23 #54)', () => {
     expect(catalog?.default).toBe('drawer-right');
     expect(catalog?.ui?.group).toBe('Dialogs');
     expect(catalog?.scopes).toEqual(['global', 'app']);
+    // The HOSTED_DIALOGS gate: the catalog's dialog does not exist until slice 3, so its
+    // declaration emits HIDDEN (no dead settings row) while hosted dialogs' rows are visible.
+    expect(catalog?.ui?.hidden).toBe(true);
+    const settingsDecl = model2.settings.find((d) => d.id === 'dialog.sc-settings.presentation');
+    expect(settingsDecl?.ui?.hidden).toBeUndefined();
   });
 
   it('pins the KNOWN_DIALOGS ceilings + framework defaults literally (drift pin, ADR-0022)', () => {

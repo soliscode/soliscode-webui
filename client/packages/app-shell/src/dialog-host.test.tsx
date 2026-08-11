@@ -204,6 +204,80 @@ describe('DialogHost (ADR-0022)', () => {
     expect(document.querySelectorAll('.ant-modal').length).toBe(1); // exactly one floating
   });
 
+  it('mirror order: switching the EARLIER-opened dialog into a collision displaces the later one', async () => {
+    const { serviceRef } = host({ 'dialog.sc-themes.presentation': 'drawer-left' });
+    serviceRef.current?.open('dialog.sc-themes'); // opened FIRST
+    await screen.findByText('themes:0');
+    serviceRef.current?.open('dialog.sc-settings'); // floating, opened second
+    await screen.findByText('settings:0');
+
+    // Switch THEMES → floating: the switched dialog must win even though it was opened earlier —
+    // last-wins is by ACTIVATION (the switch), not open order.
+    fireEvent.click(
+      document
+        .querySelector('[data-dialog-body="dialog.sc-themes"]')
+        ?.closest('.ant-drawer')
+        ?.querySelector('[data-present-as="floating"]') as Element
+    );
+    await waitFor(() => {
+      expect(screen.queryByText(/settings:/)).toBeNull(); // the INCUMBENT closed
+    });
+    expect(screen.getByText('themes:0')).toBeInTheDocument(); // the switched dialog survived
+    expect(document.querySelectorAll('.ant-modal').length).toBe(1);
+  });
+
+  it('close restores focus to the invoking control, post-commit, for BOTH presentations', async () => {
+    const { serviceRef } = host({ 'dialog.sc-themes.presentation': 'drawer-right' });
+    const opener = document.createElement('button');
+    opener.textContent = 'opener';
+    document.body.appendChild(opener);
+    try {
+      for (const id of ['dialog.sc-settings', 'dialog.sc-themes']) {
+        opener.focus();
+        serviceRef.current?.open(id);
+        await screen.findByText(/(settings|themes):0/);
+        serviceRef.current?.close(id);
+        // Post-commit restore: the surface (and any focus lock) is gone before the focus lands, so
+        // rc-dialog's focusin bounce cannot steal it back.
+        await waitFor(() => {
+          expect(document.activeElement).toBe(opener);
+        });
+      }
+    } finally {
+      opener.remove();
+    }
+  });
+
+  it('displacement does NOT steal focus to the displaced dialog opener', async () => {
+    const { serviceRef } = host({ 'dialog.sc-themes.presentation': 'drawer-left' });
+    const settingsOpener = document.createElement('button');
+    document.body.appendChild(settingsOpener);
+    try {
+      settingsOpener.focus();
+      serviceRef.current?.open('dialog.sc-settings'); // floating, opener = settingsOpener
+      await screen.findByText('settings:0');
+      serviceRef.current?.open('dialog.sc-themes');
+      await screen.findByText('themes:0');
+
+      // Put focus where a real user's would be: on the switcher button being clicked (jsdom's
+      // fireEvent.click does not move focus by itself, and rc-dialog's autofocus is inert here).
+      const switcher = document
+        .querySelector('[data-dialog-body="dialog.sc-themes"]')
+        ?.closest('.ant-drawer')
+        ?.querySelector('[data-present-as="floating"]') as HTMLElement;
+      switcher.focus();
+      fireEvent.click(switcher);
+      await waitFor(() => {
+        expect(screen.queryByText(/settings:/)).toBeNull();
+      });
+      // The displaced dialog's opener must NOT grab focus away from the surviving themes dialog —
+      // displacement takes the no-restore close path.
+      expect(document.activeElement).not.toBe(settingsOpener);
+    } finally {
+      settingsOpener.remove();
+    }
+  });
+
   it('warns and no-ops on an unknown dialog id', () => {
     const warns = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     try {

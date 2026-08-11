@@ -315,9 +315,11 @@ and navigation actions are client-only. Action invocations are `ACTION_LOG` capt
 ## Migration
 
 - **`menus[]`** → global `actions[]` with `menuLocation`. The interpreter accepts both; **Phase A lowers**
-  each `menus[]` item into a generated global action and renders one action-derived tree (`menus[]` stays
-  fully functional). Only the later target — once the action schema carries explicit ordering/grouping —
-  demotes `menus[]` to hints.
+  each `menus[]` item into a generated global action and renders one action-derived tree. Amended by
+  ADR-0022: `open-panel` items are removed at metadataVersion 1.1 and dropped at runtime in any
+  document (a menu left without an actionable item is omitted); `builtin`/`separator` items remain
+  fully functional. Only the later target — once the action schema carries explicit
+  ordering/grouping — demotes `menus[]` to hints.
 - **`editable[]`** → unchanged for inline cell editing; row *operations* move to `rowActions[]`.
 - **`NotificationAction`** → its `NOTIFICATION` wire shape (doc 08) is unchanged; only the *client*
   rendering routes it through the shared action dispatcher (no protocol change).

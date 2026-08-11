@@ -995,48 +995,53 @@ function buildActions(root: Json, actions: ActionRegistry): MenuModel[] {
     }
   }
 
-  return arr(root['menus'])
-    .map(obj)
-    .filter((m) => str(m['id']) !== '')
-    .map((m) => {
-      const menuId = str(m['id']);
-      const items: MenuItem[] = arr(m['items'])
-        .map(obj)
-        .map((item, index): MenuItem | null => {
-          const type = str(item['type']);
-          if (type === 'open-panel') {
-            // Removed at metadataVersion 1.1 (ADR-0022); dropped in documents of ANY version so a
-            // stored 1.0 document degrades to a thinner menu rather than a broken shell.
-            console.error(
-              `[menus] menu item type 'open-panel' was removed (ADR-0022) — dropping item ${String(
-                index
-              )} of "${menuId}"; panels open via the panel-catalog dialog`
-            );
-            return null;
-          }
-          const target = menuItemTarget(type, item);
-          if (target === null) {
-            return { type }; // separator / unknown → a menu-layout entry with no action
-          }
-          const id = `${LEGACY_MENU_PREFIX}${menuId}:${String(index)}`;
-          const registered = actions.register(
-            { kind: 'menu' },
-            {
-              id,
-              label: str(item['label']) || menuItemLabel(target),
-              icon: iconRef(item['icon']) ?? menuItemDefaultIcon(target),
-              description:
-                str(item['description']) || menuItemDefaultDescription(target) || undefined,
-              target,
+  return (
+    arr(root['menus'])
+      .map(obj)
+      .filter((m) => str(m['id']) !== '')
+      .map((m) => {
+        const menuId = str(m['id']);
+        const items: MenuItem[] = arr(m['items'])
+          .map(obj)
+          .map((item, index): MenuItem | null => {
+            const type = str(item['type']);
+            if (type === 'open-panel') {
+              // Removed at metadataVersion 1.1 (ADR-0022); dropped in documents of ANY version so a
+              // stored 1.0 document degrades to a thinner menu rather than a broken shell.
+              console.error(
+                `[menus] menu item type 'open-panel' was removed (ADR-0022) — dropping item ${String(
+                  index
+                )} of "${menuId}"; panels open via the panel-catalog dialog`
+              );
+              return null;
             }
-          );
-          // Only reference the action if it actually registered — a collision (e.g. two menus sharing an
-          // id) leaves the later item action-less rather than pointing it at the incumbent's action.
-          return registered ? { type, actionId: id } : { type };
-        })
-        .filter((item): item is MenuItem => item !== null);
-      return { id: menuId, title: str(m['title'], menuId), items };
-    });
+            const target = menuItemTarget(type, item);
+            if (target === null) {
+              return { type }; // separator / unknown → a menu-layout entry with no action
+            }
+            const id = `${LEGACY_MENU_PREFIX}${menuId}:${String(index)}`;
+            const registered = actions.register(
+              { kind: 'menu' },
+              {
+                id,
+                label: str(item['label']) || menuItemLabel(target),
+                icon: iconRef(item['icon']) ?? menuItemDefaultIcon(target),
+                description:
+                  str(item['description']) || menuItemDefaultDescription(target) || undefined,
+                target,
+              }
+            );
+            // Only reference the action if it actually registered — a collision (e.g. two menus sharing an
+            // id) leaves the later item action-less rather than pointing it at the incumbent's action.
+            return registered ? { type, actionId: id } : { type };
+          })
+          .filter((item): item is MenuItem => item !== null);
+        return { id: menuId, title: str(m['title'], menuId), items };
+      })
+      // A menu whose items all dropped (or that only holds separators) would render as an inert
+      // heading — omit it, so a legacy 1.0 panel-only menu disappears rather than lingering (#108).
+      .filter((menu) => menu.items.some((item) => item.actionId !== undefined))
+  );
 }
 
 /**
