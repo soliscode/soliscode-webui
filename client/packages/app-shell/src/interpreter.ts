@@ -1386,10 +1386,11 @@ function interpretView(
     .map((s) => ({ column: str(s['column']), dir: s['dir'] === 'desc' ? 'desc' : 'asc' }));
 
   const type = str(v['type']);
-  const declaredTitle = str(v['title']);
+  // Trimmed: a declared title is rendered in a nowrap band, where leading space is just a dent.
+  const declaredTitle = str(v['title']).trim();
   return {
     id,
-    title: isBlank(declaredTitle) ? undefined : declaredTitle,
+    title: declaredTitle === '' ? undefined : declaredTitle,
     type,
     table,
     command: str(config['command']) || str(v['command']) || undefined,

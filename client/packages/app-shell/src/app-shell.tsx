@@ -287,7 +287,13 @@ function createReloadBadge(
  * leaf and overwrites by key, so registering here would replace the view's own readopt.
  */
 interface CaptionSeam {
-  titleOf: (panelId: string, viewId: string) => string | undefined;
+  /**
+   * The leaf's CURRENT declared title, `undefined` when it declares none — and `null` when the
+   * panel/view is absent from the live model (a breaking update the panel has not reloaded for),
+   * where the caption HOLDS its last painted name: stripping the label off a still-running region
+   * would leave it anonymous exactly when the user most needs it named.
+   */
+  titleOf: (panelId: string, viewId: string) => string | undefined | null;
   onModelChange: (repaint: () => void) => () => void;
 }
 
@@ -303,10 +309,12 @@ function countLeaves(node: LayoutNode): number {
   return total;
 }
 
+// Token-driven with literal fallbacks, like the reload badge beside it: an unset --sc-pad would
+// make the whole `padding` shorthand invalid-at-computed-value-time, not just one side.
 const CAPTION_STYLE =
-  'flex:none;padding:calc(var(--sc-pad) / 2) var(--sc-pad);' +
-  'font-size:var(--sc-font-size);color:var(--sc-color-text-secondary);' +
-  'border-bottom:1px solid var(--sc-color-border);' +
+  'flex:none;padding:calc(var(--sc-pad, 8px) / 2) var(--sc-pad, 8px);' +
+  'font-size:var(--sc-font-size, 13px);color:var(--sc-color-text-secondary, #595959);' +
+  'border-bottom:1px solid var(--sc-color-border, #d9d9d9);' +
   'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
 
 /**
@@ -325,13 +333,19 @@ function mountViewCaption(
 ): () => void {
   const captionId = `sc-view-caption:${panelId}/${viewId}`;
   let band: HTMLElement | undefined;
+  const unlabel = (): void => {
+    viewEl.removeAttribute('role');
+    viewEl.removeAttribute('aria-labelledby');
+  };
   const apply = (): void => {
     const title = seam.titleOf(panelId, viewId);
+    if (title === null) {
+      return; // leaf gone from the live model — hold the last caption rather than going anonymous
+    }
     if (title === undefined) {
       band?.remove();
       band = undefined;
-      viewEl.removeAttribute('role');
-      viewEl.removeAttribute('aria-labelledby');
+      unlabel();
       return;
     }
     if (!band) {
@@ -354,6 +368,8 @@ function mountViewCaption(
   return () => {
     off();
     band?.remove();
+    // Leave no aria-labelledby pointing at an id that no longer exists, for anyone reusing the element.
+    unlabel();
   };
 }
 
@@ -1682,7 +1698,10 @@ function MainShell({
     () => ({
       titleOf: (panelId, viewId) => {
         const panel = modelRef.current.panels.get(panelId);
-        return panel ? panelViews(panel).find((view) => view.id === viewId)?.title : undefined;
+        const leaf = panel ? panelViews(panel).find((view) => view.id === viewId) : undefined;
+        // null (not undefined) when the leaf itself is gone from the live model: a panel running
+        // on a prior definition keeps its captions instead of silently going anonymous.
+        return leaf ? leaf.title : null;
       },
       onModelChange: (repaint) => {
         const rerenders = toolbarRerendersRef.current;

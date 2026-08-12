@@ -1913,10 +1913,10 @@ describe('AppShell — view captions (#131)', () => {
     conn.setDefinition(definition);
     render(<AppShell model={interpret(definition)} connection={conn.client} />);
     await openViaCatalog('Split');
+    const layout = interpret(definition).panels.get('panel.split')?.layout;
+    const leaves = layout?.kind === 'split' ? layout.children.length : 1;
     await waitFor(() => {
-      expect(document.querySelectorAll('.sc-panel-view')).toHaveLength(
-        interpret(definition).panels.get('panel.split')?.layout.kind === 'view' ? 1 : 2
-      );
+      expect(document.querySelectorAll('.sc-panel-view')).toHaveLength(leaves);
     });
     return conn;
   }
@@ -1938,10 +1938,10 @@ describe('AppShell — view captions (#131)', () => {
   });
 
   it('renders NO band for an undeclared, blank, or non-string title — never an empty caption', async () => {
-    await openSplit(splitMetadata([undefined, '   ']));
+    await openSplit(splitMetadata([undefined, '   ', 123]));
 
     expect(captions()).toEqual([]);
-    for (const viewId of ['v0', 'v1']) {
+    for (const viewId of ['v0', 'v1', 'v2']) {
       const leaf = document.querySelector(`.sc-panel-view[data-view="${viewId}"]`);
       // An uncaptioned leaf keeps bare-div semantics rather than becoming an unlabelled group.
       expect(leaf?.getAttribute('role')).toBeNull();
@@ -1976,6 +1976,41 @@ describe('AppShell — view captions (#131)', () => {
     // (which a table view would refuse), so the panel keeps running unbadged — the badge banner
     // stays display:none, as it is always present in the DOM.
     expect(document.querySelector<HTMLElement>('.sc-panel-reload')?.style.display).toBe('none');
+  });
+
+  it('HOLDS its caption when the panel leaves the live model — a running region never goes anonymous', async () => {
+    const conn = await openSplit(splitMetadata(['Quotes', 'Order']));
+
+    // A breaking update drops the panel entirely; the open panel keeps running on its prior
+    // definition. Stripping the names (and their ARIA labels) off those still-rendered regions is
+    // the exact anonymous state #131 exists to prevent — worst at the moment the user needs them.
+    conn.setDefinition(
+      JSON.stringify({
+        metadataVersion: '1.0',
+        app: { id: 'dev-harness', version: '0.2.0', title: 'Dev Harness' },
+        tables: [
+          {
+            id: 'prices',
+            type: 'source',
+            key: ['symbol'],
+            columns: [{ id: 'symbol', type: 'string' }],
+          },
+        ],
+        panels: [{ id: 'panel.other', title: 'Other', view: { type: 'table', table: 'prices' } }],
+        menus: [{ id: 'menu.main', title: 'Market', items: [] }],
+      })
+    );
+    act(() => {
+      conn.emitMetadataUpdate();
+    });
+
+    await waitFor(() => {
+      expect(screen.getByRole('button', { name: 'Add Panel' })).toBeInTheDocument();
+    });
+    expect(captions()).toEqual(['Quotes', 'Order']);
+    expect(
+      document.querySelector('.sc-panel-view[data-view="v0"]')?.getAttribute('aria-labelledby')
+    ).toBe('sc-view-caption:panel.split/v0');
   });
 
   it('a live update that ADDS or REMOVES a title adds or removes the band with its ARIA wiring', async () => {

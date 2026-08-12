@@ -104,13 +104,17 @@ windowing model), ADR-0008 (Dockview).
 - T18. The caption **names the region for assistive tech** (Q5): a captioned leaf is a labelled
   region, so a screen reader announces "CPU" / "Memory" instead of meeting two unlabelled charts.
   This is the accessibility half of the same gap and ships with it, not after.
-- T19. A live `METADATA_UPDATE` that renames a view title is an **additive** change: the caption
-  re-renders in place — text, tooltip, and its presence when a title is added or removed — and
-  never forces a reload badge on its own (O8, [dynamic-loading.md](dynamic-loading.md)). Panel
+- T19. A live `METADATA_UPDATE` that renames a view title is **not a content change at all** — a
+  title is chrome, so the view-content comparison ignores it and the leaf is never re-adopted or
+  badged for reload (O8, [dynamic-loading.md](dynamic-loading.md)). The caption itself re-renders
+  in place: text, tooltip, and its presence when a title is added or removed. Panel
   chrome tracks the **live** definition unconditionally, as the view toolbar in the same leaf
   already does, including while the panel is badged for reload and its *content* still runs on the
   older definition; the badge is the existing signal for that lag, and splitting the two strips in
-  one leaf across two definitions would buy nothing.
+  one leaf across two definitions would buy nothing. One exception: when a breaking update drops
+  the panel or leaf from the model entirely, a still-rendered region **holds its last caption**
+  rather than going anonymous — stripping the name (and its ARIA label) off a running region is
+  the very state T15 exists to prevent, and it would hit exactly when the user most needs it.
 
 ## Non-functional notes
 

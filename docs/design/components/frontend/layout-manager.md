@@ -97,11 +97,16 @@ panels by id and re-activates rather than duplicating, and per-view state alread
 same pair. Uncaptioned leaves keep their bare-`div` semantics rather than gaining an unlabelled
 group.
 
-**Live updates (O8).** A `METADATA_UPDATE` that only renames a view title classifies as
-*additive* (`classifyPanelChange` compares whole views; `viewBroke` never inspects `title`), so
-the shell re-adopts that leaf's view implementation — which owns none of the panel chrome, leaving
-the caption stale behind a running panel. The caption therefore follows the **view toolbar's**
-precedent, not the readopt path: `mountPanel` adds a repaint callback to the toolbar-style
+**Live updates (O8).** A view title is CHROME, so `model-diff` excludes it from the view
+comparison (`viewContentJson`): a `METADATA_UPDATE` that only renames one classifies as
+**`unchanged`**, the leaf never enters `changedViewIds`, and no `readopt` runs. That exclusion is
+load-bearing, not tidiness — with `title` in the compare the rename read as a content change, ran
+the leaf through `readopt`, and a view that cannot adopt it (the table view re-adopts only
+specific config deltas) badged the WHOLE PANEL for reload over a word in its caption. Re-adding
+`title` to that comparison reintroduces exactly that.
+
+The caption therefore cannot ride the readopt path at all — it follows the **view toolbar's**
+precedent: `mountPanel` adds a repaint callback to the toolbar-style
 re-render set that the shell fires on every `[model]` change, and the callback re-reads its leaf's
 declared title from the CURRENT model (by `panelId`/`viewId`) and applies text, tooltip, and
 *presence* — a title added or removed adds or removes the band and re-points `aria-labelledby`

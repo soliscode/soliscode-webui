@@ -49,6 +49,40 @@ describe('classifyPanelChange', () => {
     expect(classifyPanelChange(panel(a), panel(b), a, b)).toBe('unchanged');
   });
 
+  // #131: a view TITLE is panel chrome (the region caption), repainted from the live model on its
+  // own path — so a rename is not a content change at all. With `title` in the comparison the
+  // rename ran the leaf through readopt, which the table view refuses, badging the whole panel for
+  // reload over a word in its caption.
+  const titled = (title: string): unknown => ({
+    id: 'v',
+    type: 'table',
+    table: 't',
+    title,
+    config: { columns: [{ ref: 'symbol' }] },
+  });
+
+  it('unchanged when only a view TITLE differs — the caption is chrome, not content (#131)', () => {
+    const a = def({ view: titled('Quotes') });
+    const b = def({ view: titled('Bids') });
+    expect(classifyPanelChange(panel(a), panel(b), a, b)).toBe('unchanged');
+    expect([...changedViewIds(mustPanel(a), mustPanel(b), a, b)]).toEqual([]);
+  });
+
+  it('a title change ALONGSIDE a real content change still reports the view changed (#131)', () => {
+    const a = def({ view: titled('Quotes') });
+    const b = def({
+      view: {
+        id: 'v',
+        type: 'table',
+        table: 't',
+        title: 'Bids',
+        config: { columns: [{ ref: 'symbol' }, { ref: 'price' }] },
+      },
+    });
+    expect(classifyPanelChange(panel(a), panel(b), a, b)).toBe('additive');
+    expect([...changedViewIds(mustPanel(a), mustPanel(b), a, b)]).toEqual(['v']);
+  });
+
   it('additive when a view surfaces a new column', () => {
     const a = def({});
     const b = def({

@@ -490,6 +490,127 @@
         "viewIds": ["a", "b"],
         "viewTitles": [null, "Order"]
       }
+    },
+    {
+      "name": "padded leaf title: accepted by both; the client TRIMS it for the caption band (#131)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "a",
+                    "type": "custom",
+                    "title": "  Quotes  "
+                  }
+                },
+                {
+                  "view": {
+                    "id": "b",
+                    "type": "custom"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["a", "b"],
+        "viewTitles": ["Quotes", null]
+      }
+    },
+    {
+      "name": "single-view shorthand: a blank title is rejected there too (#131) — the client never captions it anyway",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "id": "only",
+              "type": "custom",
+              "title": ""
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a non-empty string"]
+      },
+      "client": {
+        "viewIds": ["only"],
+        "viewTitles": [null]
+      }
+    },
+    {
+      "name": "nested split: leaf titles walk depth-first, in document order (#131)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "direction": "row",
+              "children": [
+                {
+                  "view": {
+                    "id": "a",
+                    "type": "custom",
+                    "title": "A"
+                  }
+                },
+                {
+                  "children": [
+                    {
+                      "view": {
+                        "id": "b",
+                        "type": "custom",
+                        "title": "B"
+                      }
+                    },
+                    {
+                      "view": {
+                        "id": "c",
+                        "type": "custom"
+                      }
+                    }
+                  ]
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["a", "b", "c"],
+        "viewTitles": ["A", "B", null]
+      }
     }
   ]
 }
