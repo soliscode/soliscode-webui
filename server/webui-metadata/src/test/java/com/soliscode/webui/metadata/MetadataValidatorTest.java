@@ -360,6 +360,19 @@ class MetadataValidatorTest {
     }
 
     @Test
+    void aBadLegendPositionIsRejectedAndTheEnumAccepted() {
+        // A typo must fail publish rather than silently becoming the client default (T13, #117).
+        assertRejected(chartDef("\"chartType\": \"line\", \"legendPosition\": \"left\", "
+                + "\"xAxis\": { \"column\": \"ts\", \"type\": \"time\" }, "
+                + "\"series\": [ { \"id\": \"s\", \"column\": \"px\" } ]"),
+                "legendPosition must be 'top' or 'bottom': left");
+        final String json = chartDef("\"chartType\": \"line\", \"legendPosition\": \"top\", "
+                + "\"xAxis\": { \"column\": \"ts\", \"type\": \"time\" }, "
+                + "\"series\": [ { \"id\": \"s\", \"column\": \"px\" } ]");
+        assertTrue(validator.validate(json).isEmpty(), () -> "expected no errors but got " + validator.validate(json));
+    }
+
+    @Test
     void aChartWithoutAnXAxisColumnIsRejected() {
         assertRejected(chartDef("\"chartType\": \"line\", "
                 + "\"series\": [ { \"id\": \"s\", \"column\": \"px\" } ]"), "a chart requires an 'xAxis.column'");

@@ -1423,6 +1423,8 @@ function interpretChartConfig(config: Json): ChartViewConfig {
     xAxis,
     seriesKey: str(config['seriesKey']) || undefined,
     seriesCap: num(config['seriesCap']),
+    // Anything but an explicit 'top' is the default bottom band (T13, #117).
+    legendPosition: config['legendPosition'] === 'top' ? 'top' : 'bottom',
     historyDepth: num(config['historyDepth']) ?? 1000,
     maxPoints: num(config['maxPoints']),
     updateCadenceMs: num(config['updateCadenceMs']),

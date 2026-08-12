@@ -255,19 +255,27 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
   const wantsVolumePane = volumeTemplate(config) !== undefined;
   const series = [...primary, ...volume];
   // Explicit layout (#112): without a position the legend lands wherever ECharts defaults it,
-  // colliding with the x-axis labels + zoom slider in the bottom strip. Pin it to the TOP; the
-  // grids below reserve clearance for it.
+  // colliding with the x-axis labels + zoom slider in the bottom strip. It gets its OWN band —
+  // top, or (the default, #117) bottom — and the other strips re-derive their insets below.
   // `right` would be silently DISCARDED by ECharts alongside `left` (box layout permits one);
   // the true right inset rides the padding instead (review of !304, measured on 6.1.0).
+  const legendAtTop = config.legendPosition === 'top';
+  // ECharts box layout: give the legend exactly ONE vertical anchor (top xor bottom).
+  const legendAnchor = legendAtTop ? { top: 0 } : { bottom: 0 };
   const legend: EChartsOption['legend'] = dynamic
-    ? { type: 'scroll', top: 0, left: 8, padding: [5, 8, 5, 5] }
+    ? { type: 'scroll', ...legendAnchor, left: 8, padding: [5, 8, 5, 5] }
     : {
         type: 'scroll',
-        top: 0,
+        ...legendAnchor,
         left: 8,
         padding: [5, 8, 5, 5],
         data: series.map((s) => String(s.name ?? s.id)),
       };
+  // The band stack per position (#112 measurements carried over; LEGEND_BAND = 26px):
+  // top:    legend 0..26 → grid top 34; labels + slider keep the #112 bottom strip (slider 8..24).
+  // bottom: grid top 12; slider shifts up by the band (bottom 34); the legend owns 0..26.
+  const gridTop = legendAtTop ? 34 : 12;
+  const sliderBottom = legendAtTop ? 8 : 34;
 
   if (wantsVolumePane) {
     // Dual grid: candlestick on grid 0 (default axis indices), the volume bars on grid 1. A shared
@@ -278,20 +286,28 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
       tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
       axisPointer: { link: [{ xAxisIndex: 'all' }] },
       grid: [
-        // top 34 clears the pinned legend row (#112). Below ~190px total height the two grids
-        // degenerate into overlap (54% + 72% anchors) — accepted; the chart is unreadable there.
-        { left: 50, right: 16, top: 34, height: '54%' },
+        // Top clearance holds the legend band only when the legend is up there (#112/#117); the
+        // degenerate-overlap threshold is per-branch below (both accepted — the chart is
+        // unreadable at those heights either way).
+        { left: 50, right: 16, top: gridTop, height: '54%' },
         // BOTTOM-anchored (not a % height): the volume pane shrinks on short panels so its
         // x-axis labels keep a constant clearance above the slider band (measured in the !304
         // review — a % height overprinted the slider below ~360px). Trade: the pane grows a
         // little past 16% on tall panels.
-        { left: 50, right: 16, top: '72%', bottom: 52 },
+        // top branch: the #112 baseline exactly (height 0.28H−52; degenerates below ~186px).
+        // bottom branch: the legend's 26px band sits underneath, so the pane's TOP anchor rises
+        // to 66% to track the #112 height curve (0.34H−78 ≈ 0.28H−52 around typical panel
+        // heights; degenerates below ~229px — #117 design review, accepted).
+        legendAtTop
+          ? { left: 50, right: 16, top: '72%', bottom: 52 }
+          : { left: 50, right: 16, top: '66%', bottom: 78 },
       ],
       dataZoom: [
         { type: 'inside', xAxisIndex: [0, 1] },
-        // bottom 8: the slider's drag handles overhang the declared band by ~7px (bottom 6
-        // clipped them by 1px); height 16 keeps the same 24px total band.
-        { type: 'slider', xAxisIndex: [0, 1], bottom: 8, height: 16 },
+        // The slider's drag handles overhang the declared band by ~7px (bottom 6 clipped them by
+        // 1px at the #112 baseline); height 16 keeps the same 24px total band, shifted up by the
+        // legend band when the legend sits at the bottom.
+        { type: 'slider', xAxisIndex: [0, 1], bottom: sliderBottom, height: 16 },
       ],
       xAxis: [
         { type: xType, gridIndex: 0, axisLabel: { show: false }, axisTick: { show: false } },
@@ -307,12 +323,13 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
 
   return {
     animation: false,
-    // top 34 clears the pinned legend; bottom 30 (labels contained) sits above the explicit
-    // slider band at 8..24, so legend, axis labels, and slider each own their strip (#112).
-    grid: { left: 8, right: 8, top: 34, bottom: 30, containLabel: true },
+    // Legend, axis labels, and slider each own their strip (#112) wherever the legend band goes
+    // (#117): top → grid {top:34, bottom:30}, slider 8..24; bottom → grid {top:12, bottom:56},
+    // slider 34..50, legend 0..26.
+    grid: { left: 8, right: 8, top: gridTop, bottom: legendAtTop ? 30 : 56, containLabel: true },
     legend,
     tooltip: { trigger: 'axis', axisPointer: { type: 'cross' } },
-    dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: 8, height: 16 }],
+    dataZoom: [{ type: 'inside' }, { type: 'slider', bottom: sliderBottom, height: 16 }],
     xAxis: { type: xType },
     yAxis: { type: 'value', scale: true },
     series,
