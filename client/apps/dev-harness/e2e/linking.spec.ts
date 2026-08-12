@@ -18,6 +18,18 @@ test('linked panels follow selection: select a symbol in one → the other highl
   // when its content is the inactive tab).
   const watchlistTab = page.locator('.sc-panel-tab', { hasText: 'Watchlist' });
   const pricesTab = page.locator('.sc-panel-tab', { hasText: 'Prices' });
+
+  // #120 hit-target pin: the dot face must route clicks to the select beneath it. selectOption
+  // never clicks (it sets the value programmatically), so this is the one REAL guard that
+  // clicking the visible dot opens the channel dropdown: the point at the dot's centre must
+  // resolve to the select element.
+  const dotHitsSelect = await watchlistTab.locator('.sc-link-dot').evaluate((dot) => {
+    const rect = dot.getBoundingClientRect();
+    const hit = document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2);
+    return hit?.classList.contains('sc-link-select') ?? false;
+  });
+  expect(dotHitsSelect).toBe(true);
+
   await watchlistTab.locator('.sc-link-select').selectOption('red');
   await pricesTab.locator('.sc-link-select').selectOption('red');
 

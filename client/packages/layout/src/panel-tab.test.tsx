@@ -64,13 +64,16 @@ function fakeMembership(initial: Record<string, string> = {}): FakeMembership {
   };
 }
 
-function renderTab(membership: LinkMembership | undefined, props: IDockviewPanelHeaderProps): void {
+function renderTab(
+  membership: LinkMembership | undefined,
+  props: IDockviewPanelHeaderProps
+): ReturnType<typeof render> {
   const tree: ReactElement = (
     <LinkControlContext.Provider value={membership}>
       <PanelTab {...props} />
     </LinkControlContext.Provider>
   );
-  render(tree);
+  return render(tree);
 }
 
 describe('PanelTab', () => {
@@ -102,6 +105,60 @@ describe('PanelTab', () => {
       membership.set('panel.prices', 'green');
     });
     expect(screen.getByRole<HTMLSelectElement>('combobox').value).toBe('green');
+  });
+
+  it('the dot face carries the non-color cue and never swallows the click (#120)', () => {
+    const { container } = renderTab(
+      fakeMembership({ 'panel.prices': 'red' }),
+      fakeProps('panel.prices', 'Prices')
+    );
+    const dot = container.querySelector('.sc-link-dot') as HTMLElement;
+    // pointer-events none is LOAD-BEARING: the select beneath must receive the dot's clicks.
+    expect(dot.style.pointerEvents).toBe('none');
+    // Linked: the channel's initial glyph is the non-color cue (Q5).
+    expect(dot.textContent).toBe('R');
+    // The select face is invisible but the OPTIONS carry explicit colors (the popup must not
+    // inherit the transparent face).
+    const option = container.querySelector('option') as HTMLOptionElement;
+    // Exact, not presence-only: a regression to the inherited face styling must fail here.
+    expect(option.style.color).toBe('var(--sc-color-text, rgba(0, 0, 0, 0.88))');
+    // Static accessible name; AT announce the value separately.
+    expect(screen.getByRole('combobox')).toHaveAccessibleName('Link channel');
+  });
+
+  it('every default channel glyph meets 4.5:1 on its fill (the #120 luminance contract)', () => {
+    // Recompute the WCAG ratio independently per channel — pins the CONTRACT (any palette),
+    // not a hardcoded color map (which is exactly what failed review at 3.2–3.9:1).
+    const lum = (hex: string): number => {
+      const chan = (i: number): number => {
+        const c = parseInt(hex.slice(i, i + 2), 16) / 255;
+        return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * chan(1) + 0.7152 * chan(3) + 0.0722 * chan(5);
+    };
+    const ratio = (a: number, b: number): number =>
+      (Math.max(a, b) + 0.05) / (Math.min(a, b) + 0.05);
+    for (const channelOption of DEFAULT_CHANNELS.filter((c) => c.id !== CHANNEL_NONE)) {
+      const { container, unmount } = renderTab(
+        fakeMembership({ 'panel.prices': channelOption.id }),
+        fakeProps('panel.prices', 'Prices')
+      );
+      const dot = container.querySelector('.sc-link-dot') as HTMLElement;
+      const glyphLum = dot.style.color === 'rgb(0, 0, 0)' || dot.style.color === '#000' ? 0 : 1;
+      expect(
+        ratio(glyphLum, lum(channelOption.color)),
+        `${channelOption.id}: glyph ${dot.style.color} on ${channelOption.color}`
+      ).toBeGreaterThanOrEqual(4.5);
+      unmount();
+    }
+  });
+
+  it('the unlinked dot is a hollow strong-ring — a distinct non-color state (#120)', () => {
+    const { container } = renderTab(fakeMembership(), fakeProps('panel.prices', 'Prices'));
+    const dot = container.querySelector('.sc-link-dot') as HTMLElement;
+    expect(dot.textContent).toBe('');
+    expect(dot.style.background).toBe('transparent');
+    expect(dot.style.border).toContain('2px');
   });
 
   it('renders the plain tab (no link control) when no membership is provided', () => {

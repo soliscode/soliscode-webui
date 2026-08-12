@@ -33,6 +33,13 @@ describe('dock theme bridge (#106)', () => {
     // and edges can never double to 2px (Codex !291). The physical border applies ONLY to the
     // last tab.
     expect(css).toContain('--dv-tab-divider-color: var(--sc-color-border-strong)');
+    // Keyboard focus is an explicit contract (#120 review), not a UA accident: the tab chrome's
+    // three controls get a themed :focus-visible ring from this sheet (inline styles can't).
+    expect(css).toContain('.sc-link-control:has(.sc-link-select:focus-visible)');
+    expect(css).toContain('.sc-popout-button:focus-visible');
+    expect(css).toContain('.sc-tab-close:focus-visible');
+    // The literal fallback is load-bearing: an unset token computes outline-style:none (ring DELETED).
+    expect(css).toContain('outline: 2px solid var(--sc-dock-active-outline, #1677ff)');
     expect(css).toContain(':not(.dv-horizontal)');
     expect(css).toContain('background-color: var(--dv-tab-divider-color)');
     // The tab-bar/content boundary is per-piece (#107): tabs + the void + action containers
