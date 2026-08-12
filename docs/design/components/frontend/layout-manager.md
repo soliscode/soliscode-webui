@@ -62,7 +62,26 @@ app shell's component map) and supplies `PanelHostProps` (a single-view panel is
 case). The user docks and resizes *panels*; the views *within* a panel are fixed by the layout.
 The host also renders the panel chrome shared by all types: title, status strip, **link-group control**
 (colored channel join/leave — panel-linking.md), the icon-only **pop-out button** (immediately
-left of close, #118), and the close button. A panel's channel is **framework-owned panel state**
+left of close, #118), and the close button.
+
+**Link control mechanism + visual contract (#120).** A 20×20 dot trigger (matching the #118
+button hit targets): the native `<select class="sc-link-select">` stays the interactive element
+with an invisible closed face (`appearance: none`, transparent text, no border) exactly under
+the `.sc-link-dot` overlay (`pointer-events: none`) — clicking the dot opens the native channel
+dropdown, and every `.sc-link-select` test hook keeps working. Contract items, each guarded:
+`<option>`s carry **explicit** color/background/font-size (transparency must not inherit into
+the popup — the opened list is a primary cue); the dot ring uses `--sc-color-border-strong`
+(the #106 anchor — the generic border token reads ~invisible on the neutral surfaces); a
+linked dot bears the channel's **initial glyph** (fixed per-channel black/white glyph color,
+≥4.5:1 on the fixed channel hues) and the unlinked dot is a hollow strong-ring — the
+non-color cue in every state (Q5); the select's accessible name is the static "Link channel"
+(AT announce the value separately); `:focus-visible` outlines for `.sc-link-select`,
+`.sc-popout-button`, and `.sc-tab-close` ride the injected dock stylesheet (dock-theme.ts, the
+package's CSS vehicle) and are asserted in dock-theme.test. E2E pins the hit target itself
+(`elementFromPoint` at the dot's centre resolves to the select) since Playwright's
+`selectOption` never clicks. The native popup rendering full labels at a narrow anchor is
+browser-dependent — verified manually in Chromium/Firefox/Safari (the popup cannot be observed
+by automation). A panel's channel is **framework-owned panel state**
 (`panels[panelId].framework.linkChannel` in the Workspace, workspaces.md) — *not* the view's
 `viewState` — so it persists and survives cross-window moves; the host calls the link bus
 `join`/`leave` on mount, restore, move, and control changes.

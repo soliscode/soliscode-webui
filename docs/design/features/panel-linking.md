@@ -31,9 +31,13 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
 - T1. A fixed palette of named, colored channels (framework default: 6 — e.g. red, orange, yellow,
   green, blue, purple) plus **None** (unlinked, the default). The set and labels are framework
   settings, overridable at app scope.
-- T2. A panel joins **one** channel at a time via a **link control in its panel header**
-  ([layout-and-windowing.md](layout-and-windowing.md) T5): a colored dot/menu showing the current
-  channel; choosing a color joins, choosing None unlinks.
+- T2. A panel joins **one** channel at a time via the **link control in its panel header**
+  ([layout-and-windowing.md](layout-and-windowing.md) T5) — a compact dot trigger (#120):
+  clicking the dot drops down the channel list; choosing a color joins, choosing None unlinks.
+  The dot carries a non-color cue in every state (the channel's initial glyph when linked; a
+  hollow strong-ring when unlinked), and the current channel's name is in the tooltip and the
+  control's announced value. Mechanism + visual contract:
+  [components/layout-manager](../components/frontend/layout-manager.md) §panel chrome.
 - T3. **Context retention (per type)**: a channel holds the latest context of **each type**
   independently (FDC3 current-context is type-aware — an instrument and a time-range coexist).
   Joining a channel immediately delivers each retained type to the joining panel (so it syncs at
@@ -98,7 +102,9 @@ component: [../components/frontend/panel-linking.md](../components/frontend/pane
   the normal subscribe path; no added wire hop for the linking signal itself), R2 (bus traffic is
   low-rate chrome coordination, off the data plane). Q4 (link/unlink and context-driven
   re-subscribes are audited user actions, doc 10). Q5 (the header link control is keyboard- and
-  screen-reader-accessible; channel color is never the only cue — a label/icon accompanies).
+  screen-reader-accessible; channel color is never the only cue — the dot bears the channel's
+  initial glyph when linked and a distinct hollow shape when unlinked (#120), and the announced
+  value names the channel).
 
 ## Metadata/config surface
 

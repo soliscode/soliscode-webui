@@ -64,13 +64,16 @@ function fakeMembership(initial: Record<string, string> = {}): FakeMembership {
   };
 }
 
-function renderTab(membership: LinkMembership | undefined, props: IDockviewPanelHeaderProps): void {
+function renderTab(
+  membership: LinkMembership | undefined,
+  props: IDockviewPanelHeaderProps
+): ReturnType<typeof render> {
   const tree: ReactElement = (
     <LinkControlContext.Provider value={membership}>
       <PanelTab {...props} />
     </LinkControlContext.Provider>
   );
-  render(tree);
+  return render(tree);
 }
 
 describe('PanelTab', () => {
@@ -102,6 +105,32 @@ describe('PanelTab', () => {
       membership.set('panel.prices', 'green');
     });
     expect(screen.getByRole<HTMLSelectElement>('combobox').value).toBe('green');
+  });
+
+  it('the dot face carries the non-color cue and never swallows the click (#120)', () => {
+    const { container } = renderTab(
+      fakeMembership({ 'panel.prices': 'red' }),
+      fakeProps('panel.prices', 'Prices')
+    );
+    const dot = container.querySelector('.sc-link-dot') as HTMLElement;
+    // pointer-events none is LOAD-BEARING: the select beneath must receive the dot's clicks.
+    expect(dot.style.pointerEvents).toBe('none');
+    // Linked: the channel's initial glyph is the non-color cue (Q5).
+    expect(dot.textContent).toBe('R');
+    // The select face is invisible but the OPTIONS carry explicit colors (the popup must not
+    // inherit the transparent face).
+    const option = container.querySelector('option') as HTMLOptionElement;
+    expect(option.style.color).not.toBe('');
+    // Static accessible name; AT announce the value separately.
+    expect(screen.getByRole('combobox')).toHaveAccessibleName('Link channel');
+  });
+
+  it('the unlinked dot is a hollow strong-ring — a distinct non-color state (#120)', () => {
+    const { container } = renderTab(fakeMembership(), fakeProps('panel.prices', 'Prices'));
+    const dot = container.querySelector('.sc-link-dot') as HTMLElement;
+    expect(dot.textContent).toBe('');
+    expect(dot.style.background).toBe('transparent');
+    expect(dot.style.border).toContain('2px');
   });
 
   it('renders the plain tab (no link control) when no membership is provided', () => {

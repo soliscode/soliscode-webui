@@ -95,6 +95,16 @@ const DOCK_THEME_CSS = `
 .dockview-theme-dark .dv-tab.dv-active-tab {
   box-shadow: inset 0 2px 0 0 var(--sc-dock-active-outline);
 }
+
+/* Keyboard focus (#120 review): the tab chrome is inline-styled, so :focus-visible cannot live in
+   the components — this injected sheet is the package's CSS vehicle. The UA ring survives today,
+   but the contract must be explicit: chrome controls show a visible themed ring when focused. */
+.sc-link-select:focus-visible,
+.sc-popout-button:focus-visible,
+.sc-tab-close:focus-visible {
+  outline: 2px solid var(--sc-dock-active-outline);
+  outline-offset: 1px;
+}
 `;
 
 /** Injects the dock theme bridge stylesheet once per document (idempotent; no-op without a DOM). */

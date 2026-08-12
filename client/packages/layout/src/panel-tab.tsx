@@ -7,8 +7,9 @@
  * (framework-owned panel state, persisted in the Workspace) and reached through
  * {@link LinkControlContext} so this package stays free of the connection/bus (doc 12).
  *
- * a11y (Q5): the link control is a native `<select>` (keyboard + screen-reader native); colour is
- * never the only cue — a text label accompanies the swatch, and every icon-only button carries a
+ * a11y (Q5): the link control is a native `<select>` (keyboard + screen-reader native) under a
+ * dot face; colour is never the only cue — the dot bears the channel's initial glyph when linked
+ * and a hollow strong-ring when unlinked (#120), and every icon-only button carries a
  * title-qualified `aria-label` (a 6-tab strip must not read as six identical "Close" buttons; the
  * name captures the mount-time title — acceptable, titles are static today). Middle-click close is
  * reimplemented on the tab wrapper (dockview's own path is disabled by `hideClose`).
@@ -81,7 +82,21 @@ export interface MoveTargets {
 
 export const MoveControlContext = createContext<MoveTargets | undefined>(undefined);
 
-/** The colored-channel picker shown in a panel tab. */
+/**
+ * The channel initial's glyph color, fixed per channel hue for ≥4.5:1 on the dot fill (#120 —
+ * the hues are fixed channel identities, so this is a static contract, not a theme lookup).
+ */
+const DARK_GLYPH_CHANNELS = new Set(['yellow', 'orange']);
+
+/**
+ * The colored-dot channel trigger (#120): the native select stays the interactive element with an
+ * invisible closed face exactly under the dot overlay — clicking the dot opens the native channel
+ * dropdown, keyboard/screen-reader semantics stay native, and every `.sc-link-select` hook keeps
+ * working. The dot carries a non-color cue in every state (Q5): the channel's initial glyph when
+ * linked, a hollow strong-ring when unlinked. Options carry explicit colors — the closed-face
+ * transparency must not inherit into the popup (the opened list is a primary cue). Popup rendering
+ * at the narrow anchor is verified manually in Chromium/Firefox/Safari (not automatable).
+ */
 function LinkControl({
   channels,
   channel,
@@ -92,29 +107,30 @@ function LinkControl({
   onChange: (channel: string) => void;
 }): ReactElement {
   const current = channels.find((c) => c.id === channel) ?? channels[0];
+  const linked = current !== undefined && current.id !== CHANNEL_NONE;
   const stop = (e: { stopPropagation: () => void }): void => {
     e.stopPropagation(); // interactive chrome inside a draggable tab: don't start a tab drag
   };
   return (
     <span
       className="sc-link-control"
-      style={{ display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+      // 20×20 matches the pop-out/close hit targets (#118); relative so the dot overlays the select.
+      style={{
+        position: 'relative',
+        display: 'inline-flex',
+        alignItems: 'center',
+        justifyContent: 'center',
+        width: '20px',
+        height: '20px',
+        flex: 'none',
+      }}
     >
-      <span
-        aria-hidden="true"
-        className="sc-link-dot"
-        style={{
-          width: '8px',
-          height: '8px',
-          borderRadius: '50%',
-          background: current?.color ?? 'transparent',
-          border: '1px solid var(--sc-color-border, #d9d9d9)',
-          flex: 'none',
-        }}
-      />
       <select
         className="sc-link-select"
-        aria-label={`Link channel: ${current?.label ?? 'Unlinked'}`}
+        // Static accessible name: AT announce the selected option's label separately, so a
+        // value-embedded name would read "Link channel: Red, combo box, Red".
+        aria-label="Link channel"
+        title={`Link channel: ${current?.label ?? 'Unlinked'}`}
         value={channel}
         onChange={(e) => {
           onChange(e.target.value);
@@ -123,21 +139,61 @@ function LinkControl({
         // tab drag (the dropdown still opens — only propagation is stopped, not the default action).
         onPointerDown={stop}
         onMouseDown={stop}
+        // The INVISIBLE closed face: the dot overlay is the visible control; the select fills the
+        // hit target underneath so clicking the dot opens the native dropdown.
         style={{
+          position: 'absolute',
+          inset: 0,
+          width: '100%',
+          height: '100%',
+          appearance: 'none',
           font: 'inherit',
-          fontSize: '11px',
           background: 'transparent',
           border: 'none',
-          color: 'var(--sc-color-text-secondary, #555)',
+          color: 'transparent',
           cursor: 'pointer',
+          padding: 0,
         }}
       >
         {channels.map((c) => (
-          <option key={c.id} value={c.id}>
+          <option
+            key={c.id}
+            value={c.id}
+            // Explicit popup styling: the closed face's transparent color must NOT inherit into
+            // the browser-rendered option list (#120 contract).
+            style={{
+              color: 'var(--sc-color-text, rgba(0, 0, 0, 0.88))',
+              background: 'var(--sc-color-bg-surface, #fff)',
+              fontSize: '12px',
+            }}
+          >
             {c.label}
           </option>
         ))}
       </select>
+      <span
+        aria-hidden="true"
+        className="sc-link-dot"
+        // pointer-events none is LOAD-BEARING: the dot must never swallow the click meant for the
+        // select beneath it (pinned by unit + e2e hit-target assertions).
+        style={{
+          pointerEvents: 'none',
+          width: '12px',
+          height: '12px',
+          borderRadius: '50%',
+          display: 'inline-flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          background: linked ? current.color : 'transparent',
+          // border-strong (#106 anchor): the generic border token reads ~invisible on the
+          // neutral surfaces, and unlinked renders as a hollow strong-ring (the non-color cue).
+          border: `${linked ? '1px' : '2px'} solid var(--sc-color-border-strong, #8c8c8c)`,
+          font: '700 8px/1 system-ui, sans-serif',
+          color: DARK_GLYPH_CHANNELS.has(current?.id ?? '') ? '#000' : '#fff',
+        }}
+      >
+        {linked ? current.label.charAt(0) : ''}
+      </span>
     </span>
   );
 }
