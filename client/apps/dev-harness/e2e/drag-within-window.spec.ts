@@ -21,7 +21,7 @@ test("a same-window tab reposition clears the other window's overlay promptly", 
 
   // Window B: move Prices out via the picker; its overlay is what the bug strands.
   const popupPromise = context.waitForEvent('page');
-  await page.locator('[data-testid="move-window-panel.prices"]').selectOption('new');
+  await page.locator('[data-testid="popout-panel.prices"]').click();
   const target = await popupPromise;
   await target.waitForLoadState();
   await expect(target.locator('.sc-panel-tab', { hasText: 'Prices' })).toBeVisible({

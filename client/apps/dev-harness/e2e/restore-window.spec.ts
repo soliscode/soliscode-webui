@@ -27,7 +27,7 @@ async function moveLinkedPricesOut(
   const before = await page.locator('.sc-app-shell').getAttribute('data-workspace-saved-revision');
 
   const popupPromise = context.waitForEvent('page');
-  await page.locator('[data-testid="move-window-panel.prices"]').selectOption('new');
+  await page.locator('[data-testid="popout-panel.prices"]').click();
   const moved = await popupPromise;
   await moved.waitForLoadState();
   await expect(moved.locator('.sc-panel-tab', { hasText: 'Prices' })).toBeVisible({

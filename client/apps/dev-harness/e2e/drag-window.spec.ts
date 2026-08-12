@@ -22,7 +22,7 @@ test('dragging a linked tab onto another window moves the panel there; a cancell
   // Window B: move Prices out via the existing picker (a real user gesture — popup-safe), which
   // leaves a live second window publishing registry fragments.
   const popupPromise = context.waitForEvent('page');
-  await page.locator('[data-testid="move-window-panel.prices"]').selectOption('new');
+  await page.locator('[data-testid="popout-panel.prices"]').click();
   const target = await popupPromise;
   await target.waitForLoadState();
   await expect(target.locator('.sc-panel-tab', { hasText: 'Prices' })).toBeVisible({

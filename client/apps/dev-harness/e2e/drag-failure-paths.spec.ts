@@ -17,7 +17,7 @@ async function bootShell(page: Page, panels: string[]): Promise<void> {
 /** Move a panel to a NEW window via its tab picker; resolves to the popup once its dock is live. */
 async function moveToNewWindow(page: Page, panelId: string, tabText: string): Promise<Page> {
   const popupPromise = page.context().waitForEvent('page');
-  await page.locator(`[data-testid="move-window-${panelId}"]`).selectOption('new');
+  await page.locator(`[data-testid="popout-${panelId}"]`).click();
   const popup = await popupPromise;
   await popup.waitForLoadState();
   await expect(popup.locator('.sc-panel-tab', { hasText: tabText })).toBeVisible({
@@ -163,7 +163,7 @@ test('closing the dragged panel mid-drag cancels the drag — overlays clear wit
 
   // The dragged panel closes mid-drag (Dockview's tab close control): the event-driven cancel
   // must broadcast end — the overlay clears without any dragend ever firing.
-  await page.locator('.dv-tab', { hasText: 'Watchlist' }).locator('.dv-default-tab-action').click();
+  await page.locator('.dv-tab', { hasText: 'Watchlist' }).locator('.sc-tab-close').click();
   await expect(overlay).toBeHidden({ timeout: 4_000 });
   await expect(page.locator('[data-sc-panel="panel.watchlist"]')).toHaveCount(0);
   await expect(target.locator('[data-sc-panel="panel.watchlist"]')).toHaveCount(0);

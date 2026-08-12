@@ -2009,6 +2009,16 @@ function MainShell({
     [movePanelToNewWindow, movePanelToWindow]
   );
 
+  // Test seam (#118, the __SC_CHART_DEBUG pattern): with the flag set pre-boot, publish the move
+  // surface — Playwright cannot synthesize this dock's cross-window drag, so the direct-adoption
+  // e2e (move-existing-window.spec) drives moveToWindow/targets through this global instead of the
+  // retired tab menu.
+  useEffect(() => {
+    if ((globalThis as { __SC_MOVE_DEBUG?: boolean }).__SC_MOVE_DEBUG) {
+      (globalThis as { __scMoveTargets?: typeof moveTargets }).__scMoveTargets = moveTargets;
+    }
+  }, [moveTargets]);
+
   // Keep the drop executor pointed at the CURRENT move transaction (defined just above).
   useEffect(() => {
     executeDropRef.current = (panelId, targetWindowId) => {

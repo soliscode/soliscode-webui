@@ -1421,7 +1421,7 @@ describe('AppShell — cross-window drag source (#102/#104)', () => {
       });
       // …and the panel closes in the SAME synchronous turn (Dockview's tab close control):
       // the close-cancel must clear the recorded drop and broadcast the end.
-      fireEvent.click(tab.querySelector('.dv-default-tab-action') as HTMLElement);
+      fireEvent.click(tab.querySelector('.sc-tab-close') as HTMLElement);
       await waitFor(() => {
         const ended = broadcastCalls()
           .map((c) => c[0] as { swpDrag?: string; dragId?: string })

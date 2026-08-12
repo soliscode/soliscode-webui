@@ -56,7 +56,7 @@ regions by these names; the DOM hooks in the table are the test/selector anchors
 | **Dock** | The main region — all remaining height; one Dockview dock tree per window. | `main.sc-app-main` | `app-shell.tsx` (dock tree: `layout/layout-host.tsx`) |
 | **Group** | A Dockview tab group: tab strip + the active panel. Splitters divide sibling groups; groups may float. | `.dv-groupview` | `layout` (Dockview) |
 | **Tab strip** | The group's tab row, one tab per docked panel. | `.dv-tabs-container` | `layout` (Dockview) |
-| **Tab** | A panel's tab: title, link-group control, move affordance. | `.sc-panel-tab` | `layout/panel-tab.tsx` |
+| **Tab** | A panel's tab: link-group control, title, icon-only pop-out button, close (pop-out sits immediately left of close, #118). | `.sc-panel-tab` | `layout/panel-tab.tsx` |
 | **Panel** | The dockable/user-arrangeable unit; hosts one fixed split tree of views. | `.sc-panel-content`, `[data-sc-panel="<panelId>"]` | `layout/mounted-panel.tsx` |
 | **Panel header** | In-panel strip above the views: the panel-scope action toolbar (ADR-0019 Phase B), under `chrome.panel-header.labelStyle`. Distinct from the tab. | `.sc-panel-header` | `panel-header-bar.tsx` |
 | **Reload badge** | Hidden banner atop the panel content, shown when a breaking metadata change leaves the panel on its prior definition (O8). | `.sc-panel-reload` | `app-shell.tsx` |
