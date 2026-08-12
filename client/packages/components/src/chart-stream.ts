@@ -14,7 +14,10 @@ import { volumeSeriesId, volumeTemplate } from './chart-options.js';
 const DEFAULT_SERIES_CAP = 64;
 
 /** One ECharts data item: `[x, y]` (line/area/bar) or `[x, open, close, low, high]` (candlestick). */
-export type ChartDatum = number[] | number;
+export type ChartDatum =
+  | number[]
+  | number
+  | { name: string; value: number; itemStyle?: { color: string } };
 
 /** A chart series' data source: dirty tracking, the render array, width-driven re-windowing, teardown. */
 export interface SeriesFeed {
@@ -591,6 +594,87 @@ export function createGaugeFeed(
     setWindow(): void {
       // A dial has no point budget, but a re-init (theme switch) re-seeds the series with the
       // NaN awaiting datum — stay re-suppliable or a LIVE dial blanks to the em-dash (review).
+      dirtyFlag = true;
+    },
+    dispose(): void {
+      off();
+    },
+  };
+}
+
+/**
+ * The pie's rows-as-slices feed (#124): reads the server-sorted top-N window in index order and
+ * renders keyed `{name, value, itemStyle}` slices. **Slice identity is the ROW KEY** (T18): the
+ * category value is only the label — duplicate labels stay distinct — and each key gets an
+ * explicit color in FIRST-SEEN order over the theme ramp (ECharts' own palette memoizes by name
+ * and reshuffles on data order; first-seen keeps concurrent slices distinct below the ramp size;
+ * re-entry/re-init drift is the accepted trade). An empty window — or one whose every value is
+ * zero/non-finite — emits NO slices, so the option's `stillShowZeroSum: false` + empty-circle
+ * renders the explicit no-data state instead of a confident equal-slice pie. Implements
+ * {@link SeriesFeed}: same FlushScheduler ≤1-setOption-per-frame + visibility gating.
+ */
+export function createPieFeed(
+  store: PanelStore,
+  binding: { category: string; value: string },
+  seriesId: string,
+  palette: readonly string[],
+  onDirty: () => void
+): SeriesFeed {
+  const colorByKey = new Map<string, string>();
+  let slices: ChartDatum[] = [];
+  let dirtyFlag = true;
+
+  const sliceColor = (key: string): string => {
+    let color = colorByKey.get(key);
+    if (color === undefined) {
+      color = palette[colorByKey.size % Math.max(1, palette.length)] ?? '#888';
+      colorByKey.set(key, color);
+    }
+    return color;
+  };
+
+  const read = (): void => {
+    const next: ChartDatum[] = [];
+    let anyPositive = false;
+    for (const row of store.rows()) {
+      const rawCategory = row.fields[binding.category];
+      const rawValue = row.fields[binding.value];
+      const parsed = typeof rawValue === 'number' ? rawValue : Number(rawValue);
+      const value = Number.isFinite(parsed) ? parsed : 0;
+      if (value > 0) {
+        anyPositive = true;
+      }
+      next.push({
+        name:
+          rawCategory === undefined || String(rawCategory) === '' ? '(blank)' : String(rawCategory),
+        value,
+        itemStyle: { color: sliceColor(row.key) },
+      });
+    }
+    // The degenerate emission (T18): no rows, or nothing positive → NO slices → the option's
+    // empty-circle no-data state (never N equal slices from all-zero data).
+    const rendered = anyPositive ? next : [];
+    if (JSON.stringify(rendered) !== JSON.stringify(slices)) {
+      slices = rendered;
+      dirtyFlag = true;
+      onDirty();
+    }
+  };
+  const off = store.onChange(read);
+  read();
+
+  return {
+    id: seriesId,
+    get dirty(): boolean {
+      return dirtyFlag;
+    },
+    renderData(): ChartDatum[] {
+      dirtyFlag = false;
+      return slices;
+    },
+    setWindow(): void {
+      // No point budget, but a re-init (theme switch) re-seeds empty data — stay re-suppliable
+      // (the gauge's #123-review lesson).
       dirtyFlag = true;
     },
     dispose(): void {

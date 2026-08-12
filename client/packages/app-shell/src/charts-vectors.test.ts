@@ -37,6 +37,10 @@ interface ChartCase {
     gaugeMax?: number;
     gaugeBindingAbsent?: boolean;
     unsupportedChartTypeAbsent?: boolean;
+    pieCategory?: string;
+    pieValue?: string;
+    pieLimit?: number;
+    pieBindingAbsent?: boolean;
   };
 }
 
@@ -102,6 +106,18 @@ describe('charts vectors (cross-language contract, #122/#123)', () => {
         }
         if (want.unsupportedChartTypeAbsent === true) {
           expect(config.unsupportedChartType).toBeUndefined();
+        }
+        if (want.pieCategory !== undefined) {
+          expect(config.pie?.category).toBe(want.pieCategory);
+        }
+        if (want.pieValue !== undefined) {
+          expect(config.pie?.value).toBe(want.pieValue);
+        }
+        if (want.pieLimit !== undefined) {
+          expect(config.pie?.limit).toBe(want.pieLimit);
+        }
+        if (want.pieBindingAbsent === true) {
+          expect(config.pie).toBeUndefined();
         }
       });
     }

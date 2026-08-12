@@ -724,8 +724,10 @@ export function interpret(json: string): AppModel {
   // is 1.2+; in an older document the field is ignored — publish tolerates unknown chrome
   // subfields there, so honoring it would mean acting on unvalidated data).
   const schema12 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 2;
-  // The gauge binding is 1.3+ (#123): same rule — an older KNOWN minor never honors it.
+  // The gauge binding is 1.3+ (#123) and the pie binding 1.4+ (#124): same rule — an older
+  // KNOWN minor never honors them.
   const schema13 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 3;
+  const schema14 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 4;
   const appNode = obj(root['app']);
   const app: AppInfo = {
     id: str(appNode['id']),
@@ -763,7 +765,7 @@ export function interpret(json: string): AppModel {
     if (!id) {
       continue;
     }
-    panels.set(id, interpretPanel(id, p, actions, tables, schema13));
+    panels.set(id, interpretPanel(id, p, actions, tables, schema13, schema14));
   }
 
   const commands = new Map<string, CommandDefinition>();
@@ -1268,7 +1270,8 @@ function interpretPanel(
   p: Json,
   actions: ActionRegistry,
   tables: Map<string, TableModel>,
-  schema13: boolean
+  schema13: boolean,
+  schema14: boolean
 ): PanelModel {
   registerActions(actions, { kind: 'panel', panelId: id }, arr(p['actions']));
   // One monotonic counter across the whole panel: defaulted view ids are unique and follow
@@ -1284,7 +1287,7 @@ function interpretPanel(
       { kind: 'row', panelId: id, viewId },
       arr(obj(v['config'])['rowActions'])
     );
-    return { kind: 'view', view: interpretView(viewId, v, tables, schema13) };
+    return { kind: 'view', view: interpretView(viewId, v, tables, schema13, schema14) };
   };
   // Recursively parse a layout node: a split (has a `children` array) or a leaf view.
   const walk = (node: Json): LayoutNode => {
@@ -1353,7 +1356,8 @@ function interpretView(
   id: string,
   v: Json,
   tables: Map<string, TableModel>,
-  schema13: boolean
+  schema13: boolean,
+  schema14: boolean
 ): ViewModel {
   const config = obj(v['config']);
   const table = str(v['table']) || undefined;
@@ -1386,7 +1390,9 @@ function interpretView(
     defaultSort,
     tableConfig: type === 'table' ? interpretTableConfig(config) : undefined,
     chartConfig:
-      type === 'chart' ? interpretChartConfig(config, table ?? '', tables, schema13) : undefined,
+      type === 'chart'
+        ? interpretChartConfig(config, table ?? '', tables, schema13, schema14)
+        : undefined,
     linking: interpretLinking(v['linking']),
   };
 }
@@ -1397,14 +1403,15 @@ function interpretView(
  * placeholder naming it (#123) — the old silent default-to-line is retired for declared types;
  * an EMPTY declaration still defaults to `line` (the bare-config case).
  */
-const CHART_TYPES = new Set(['line', 'area', 'bar', 'candlestick', 'gauge']);
+const CHART_TYPES = new Set(['line', 'area', 'bar', 'candlestick', 'gauge', 'pie']);
 
 /** Parse a chart view's `config` block into the normalized {@link ChartViewConfig} (doc 07). */
 function interpretChartConfig(
   config: Json,
   tableRef: string,
   tables: Map<string, TableModel>,
-  schema13: boolean
+  schema13: boolean,
+  schema14: boolean
 ): ChartViewConfig {
   const ct = str(config['chartType']);
   const known = ct === '' || CHART_TYPES.has(ct);
@@ -1465,6 +1472,23 @@ function interpretChartConfig(
     format: str(ax['format']) || undefined,
   };
 
+  // The T18 pie binding (#124), honored only from 1.4 (the pins precedent). The client is
+  // lenient where the server is strict: a non-integer/out-of-range limit clamps into 1..50
+  // (pinned divergence in the charts vectors); default 10.
+  let pie: ChartViewConfig['pie'];
+  if (chartType === 'pie' && schema14) {
+    const pieNode = obj(config['pie']);
+    const category = str(pieNode['category']);
+    const value = str(pieNode['value']);
+    if (category !== '' && value !== '') {
+      const rawLimit = num(pieNode['limit']) ?? 10;
+      pie = {
+        category,
+        value,
+        limit: Math.min(50, Math.max(1, Math.trunc(rawLimit))),
+      };
+    }
+  }
   return {
     chartType,
     series,
@@ -1474,6 +1498,7 @@ function interpretChartConfig(
     // Anything but an explicit 'top' is the default bottom band (T13, #117).
     legendPosition: config['legendPosition'] === 'top' ? 'top' : 'bottom',
     gauge,
+    pie,
     unsupportedChartType: known ? undefined : ct,
     historyDepth: num(config['historyDepth']) ?? 1000,
     maxPoints: num(config['maxPoints']),

@@ -525,7 +525,7 @@ describe('gauge views (#123)', () => {
     const container = document.createElement('div');
     mountChartView(
       container,
-      chartView({ chartConfig: chartConfig({ unsupportedChartType: 'pie' }) }),
+      chartView({ chartConfig: chartConfig({ unsupportedChartType: 'not-a-chart' }) }),
       h.connection,
       theme,
       createFrameScheduler(),
@@ -534,6 +534,73 @@ describe('gauge views (#123)', () => {
     );
     expect(h.subscribeSpecs).toHaveLength(0);
     const placeholder = container.querySelector('.sc-chart-unsupported');
-    expect(placeholder?.textContent).toContain('pie');
+    expect(placeholder?.textContent).toContain('not-a-chart');
+  });
+});
+
+describe('pie views (#124)', () => {
+  const PIE = { category: 'name', value: 'rssTotal', limit: 10 };
+
+  function pieView(binding = PIE): ReturnType<typeof chartView> {
+    return chartView({
+      chartConfig: chartConfig({
+        chartType: 'pie',
+        series: [],
+        pie: binding,
+      }),
+    });
+  }
+
+  it('subscribes a server-SORTED top-N window — membership IS the ranking (T18)', () => {
+    const h = makeHarness();
+    mountChartView(
+      document.createElement('div'),
+      pieView(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host,
+      visibility
+    );
+    const spec = h.subscribeSpecs[0];
+    expect(spec?.first).toBe(0);
+    expect(spec?.last).toBe(9);
+    expect(spec?.sort).toEqual([{ column: 'rssTotal', dir: 'desc' }]);
+    expect(spec?.filter).toBeUndefined();
+  });
+
+  it('a re-pointed value column or limit changes the sort/window → needs-reload', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      document.createElement('div'),
+      pieView(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host,
+      visibility
+    );
+    // Sort identity compares BY VALUE: a fresh-but-equal spec must adopt, not reload.
+    expect(mounted.readopt?.(pieView())).toBe('adopted');
+    expect(mounted.readopt?.(pieView({ ...PIE, value: 'cpuTotal' }))).toBe('needs-reload');
+    expect(mounted.readopt?.(pieView({ ...PIE, limit: 5 }))).toBe('needs-reload');
+  });
+
+  it('registers the link filter overlay (unlike gauge — a pie link filter scopes the population)', () => {
+    const h = makeHarness();
+    const isolatedHost = panelHost();
+    mountChartView(
+      document.createElement('div'),
+      pieView(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      isolatedHost,
+      visibility
+    );
+    isolatedHost.link.applyFilter([{ column: 'name', op: 'eq', values: ['chrome'] }]);
+    expect(h.updateFilter).toHaveBeenCalledWith(
+      serializeFilter({ clauses: [{ column: 'name', op: 'eq', values: ['chrome'] }] })
+    );
   });
 });

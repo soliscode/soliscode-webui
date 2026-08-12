@@ -10,7 +10,7 @@
  */
 import { chartUpDownColors, deriveEChartsTheme, type TokenMap } from '@soliscode/theme';
 import type { PanelStore } from '@soliscode/connection';
-import { BarChart, CandlestickChart, GaugeChart, LineChart } from 'echarts/charts';
+import { BarChart, CandlestickChart, GaugeChart, LineChart, PieChart } from 'echarts/charts';
 import {
   DataZoomComponent,
   GridComponent,
@@ -29,12 +29,14 @@ import {
   buildSeries,
   buildVolumeSeries,
   GAUGE_SERIES_ID,
+  PIE_SERIES_ID,
   volumeTemplate,
   type ChartSeriesOption,
 } from './chart-options.js';
 import {
   createFlushScheduler,
   createGaugeFeed,
+  createPieFeed,
   createSeriesFeeds,
   createSeriesKeyController,
   type FlushScheduler,
@@ -47,8 +49,9 @@ echarts.use([
   LineChart,
   BarChart,
   CandlestickChart,
-  // The gauge (#123): a bundle-size line item every app pays, recorded in components/charts.md.
+  // The gauge (#123) + pie (#124): bundle-size line items every app pays (components/charts.md).
   GaugeChart,
+  PieChart,
   GridComponent,
   TooltipComponent,
   DataZoomComponent,
@@ -247,19 +250,36 @@ export function SolisChart({
     // NO feeds (an awaiting dial) — it must never fall into the cartesian machinery, whose
     // per-series builder throws on an unknown type.
     const isGauge = config.chartType === 'gauge';
+    const isPie = config.chartType === 'pie';
+    const isNonCartesian = isGauge || isPie;
     const gaugeBinding = isGauge ? config.gauge : undefined;
+    const pieBinding = isPie ? config.pie : undefined;
     const controller: SeriesKeyController | null =
-      !isGauge && config.seriesKey !== undefined && config.seriesKey !== ''
+      !isNonCartesian && config.seriesKey !== undefined && config.seriesKey !== ''
         ? createSeriesKeyController(store, config)
         : null;
-    const feeds = isGauge
+    const feeds = isNonCartesian
       ? gaugeBinding !== undefined
         ? [
             createGaugeFeed(store, gaugeBinding, GAUGE_SERIES_ID, () => {
               requestPaintRef();
             }),
           ]
-        : []
+        : pieBinding !== undefined
+          ? [
+              createPieFeed(
+                store,
+                pieBinding,
+                PIE_SERIES_ID,
+                // First-seen slice colors ride the CURRENT theme's categorical ramp (T18); a
+                // theme switch re-inits the chart and rebuilds the feed with the fresh ramp.
+                theme !== undefined ? deriveEChartsTheme(theme.tokens()).color : [],
+                () => {
+                  requestPaintRef();
+                }
+              ),
+            ]
+          : []
       : controller !== null
         ? controller.feeds
         : createSeriesFeeds(store, config);
@@ -422,7 +442,7 @@ export function SolisChart({
       // only for the static path (its series exist now after setOption(baseOption)).
       // Skipped for the gauge like the zoom dispatch below (#123 review): a dropped-binding
       // gauge still has gaugeBinding === undefined, and its option has no legend to select in.
-      if (!isGauge && controller === null && viewState.hiddenSeries !== undefined) {
+      if (!isNonCartesian && controller === null && viewState.hiddenSeries !== undefined) {
         const hidden = viewState.hiddenSeries;
         const selected: Record<string, boolean> = {};
         for (const name of legendNames(c)) {
@@ -431,7 +451,7 @@ export function SolisChart({
         c.setOption({ legend: [{ selected }] });
       }
       // A reused view id's stale zoom must not dispatch against an option with no dataZoom (#123).
-      if (!isGauge && viewState.zoom !== undefined) {
+      if (!isNonCartesian && viewState.zoom !== undefined) {
         c.dispatchAction({
           type: 'dataZoom',
           start: viewState.zoom.start,
