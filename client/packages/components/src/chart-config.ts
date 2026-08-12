@@ -82,6 +82,8 @@ export interface ChartViewConfig {
   seriesKey?: string;
   /** Max distinct series instantiated when `seriesKey` is set (the series cap, T10). */
   seriesCap?: number;
+  /** Legend band placement (features/charts.md T13, #117). Default: `bottom`. */
+  legendPosition?: 'top' | 'bottom';
   /** Raw points retained per series — the data-layer ring-buffer bound (features/charts.md T6). */
   historyDepth: number;
   /**

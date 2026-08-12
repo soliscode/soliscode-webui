@@ -42,10 +42,11 @@ describe('buildChartOption', () => {
     expect(option.xAxis).toEqual({ type: 'time' });
     expect(option.yAxis).toEqual({ type: 'value', scale: true });
     expect(option.tooltip).toMatchObject({ trigger: 'axis', axisPointer: { type: 'cross' } });
-    // Explicit slider geometry (#112): its band sits below the contained axis labels.
+    // Explicit slider geometry (#112/#117): the default-bottom legend owns 0..26, so the
+    // slider band sits above it at 34..50, below the contained axis labels.
     expect(option.dataZoom).toEqual([
       { type: 'inside' },
-      { type: 'slider', bottom: 8, height: 16 },
+      { type: 'slider', bottom: 34, height: 16 },
     ]);
     expect(option.legend).toMatchObject({ data: ['s1', 'Ask'] });
 
@@ -149,10 +150,44 @@ describe('buildChartOption', () => {
       })
     );
     expect(option.series).toEqual([]);
-    // Pinned to the top with no `data` → ECharts auto-derives the names (#112 layout).
+    // Pinned to its band (the #117 bottom default) with no `data` → ECharts auto-derives the names.
     // `right` alongside `left` would be dead config (ECharts box layout keeps one); the right
     // inset rides the padding.
-    expect(option.legend).toEqual({ type: 'scroll', top: 0, left: 8, padding: [5, 8, 5, 5] });
+    // The default-bottom legend band (#117) anchors bottom: 0 (exactly one vertical anchor).
+    expect(option.legend).toEqual({ type: 'scroll', bottom: 0, left: 8, padding: [5, 8, 5, 5] });
+  });
+
+  it('legendPosition top restores the #112 geometry; the default bottom shifts the bands (#117)', () => {
+    const base = { chartType: 'line' as const, series: [{ id: 's1', column: 'price' }] };
+    const top = buildChartOption(config({ ...base, legendPosition: 'top' }));
+    expect(top.legend).toMatchObject({ top: 0 });
+    expect(top.grid).toMatchObject({ top: 34, bottom: 30 });
+    expect(top.dataZoom).toEqual([{ type: 'inside' }, { type: 'slider', bottom: 8, height: 16 }]);
+
+    const bottom = buildChartOption(config(base));
+    expect(bottom.legend).toMatchObject({ bottom: 0 });
+    expect((bottom.legend as { top?: number }).top).toBeUndefined();
+    expect(bottom.grid).toMatchObject({ top: 12, bottom: 56 });
+    expect(bottom.dataZoom).toEqual([
+      { type: 'inside' },
+      { type: 'slider', bottom: 34, height: 16 },
+    ]);
+
+    // Top-mode dual-pane keeps the exact #112 geometry (the bottom-mode pins live in the
+    // dual-grid test below).
+    const candle = {
+      chartType: 'candlestick' as const,
+      series: [{ id: 'c', ohlc: { open: 'o', high: 'h', low: 'l', close: 'c' }, volume: 'v' }],
+    };
+    const topDual = buildChartOption(config({ ...candle, legendPosition: 'top' }));
+    expect(topDual.grid).toEqual([
+      { left: 50, right: 16, top: 34, height: '54%' },
+      { left: 50, right: 16, top: '72%', bottom: 52 },
+    ]);
+    expect(topDual.dataZoom).toEqual([
+      { type: 'inside', xAxisIndex: [0, 1] },
+      { type: 'slider', xAxisIndex: [0, 1], bottom: 8, height: 16 },
+    ]);
   });
 
   it('keeps a single grid for a candlestick with no volume', () => {
@@ -231,7 +266,13 @@ describe('buildChartOption', () => {
     // Zoom + crosshair span both panes.
     expect(option.dataZoom).toEqual([
       { type: 'inside', xAxisIndex: [0, 1] },
-      { type: 'slider', xAxisIndex: [0, 1], bottom: 8, height: 16 },
+      { type: 'slider', xAxisIndex: [0, 1], bottom: 34, height: 16 },
+    ]);
+    // The dual-pane band stack in the default bottom mode: the volume pane's re-derived anchor
+    // (66%) is the riskiest #117 geometry — pin it exactly.
+    expect(option.grid).toEqual([
+      { left: 50, right: 16, top: 12, height: '54%' },
+      { left: 50, right: 16, top: '66%', bottom: 78 },
     ]);
     expect(option.axisPointer).toEqual({ link: [{ xAxisIndex: 'all' }] });
 

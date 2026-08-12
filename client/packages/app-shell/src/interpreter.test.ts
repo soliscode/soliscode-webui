@@ -950,6 +950,20 @@ describe('interpret — chart view config (M6.22)', () => {
           },
         },
         { id: 'panel.bare', title: 'Bare', view: { type: 'chart', table: 't', config: {} } },
+        {
+          id: 'panel.legend-top',
+          title: 'LegendTop',
+          view: { type: 'chart', table: 't', config: { chartType: 'line', legendPosition: 'top' } },
+        },
+        {
+          id: 'panel.legend-bad',
+          title: 'LegendBad',
+          view: {
+            type: 'chart',
+            table: 't',
+            config: { chartType: 'line', legendPosition: 'left' },
+          },
+        },
         { id: 'panel.grid', title: 'Grid', view: { type: 'table', table: 't' } },
       ],
     })
@@ -1008,10 +1022,18 @@ describe('interpret — chart view config (M6.22)', () => {
       xAxis: { column: '', type: 'time', format: undefined },
       seriesKey: undefined,
       seriesCap: undefined,
+      legendPosition: 'bottom',
       historyDepth: 1000,
       maxPoints: undefined,
       updateCadenceMs: undefined,
     });
+  });
+
+  it("parses legendPosition 'top'; anything else normalizes to the bottom default (#117)", () => {
+    expect(firstView(model, 'panel.legend-top')?.chartConfig?.legendPosition).toBe('top');
+    // A non-enum value never survives the interpreter (the validator also rejects it at publish).
+    expect(firstView(model, 'panel.legend-bad')?.chartConfig?.legendPosition).toBe('bottom');
+    expect(firstView(model, 'panel.bare')?.chartConfig?.legendPosition).toBe('bottom');
   });
 
   it('omits chartConfig for non-chart views', () => {

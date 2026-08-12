@@ -60,7 +60,10 @@ Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-arch
 - T12. Crosshair/tooltip: axis-pointer crosshair with per-series value readout using the column's
   declared format (price, compactInt, timestamp).
 - T13. Legend: per-series toggle (click to hide/show, dbl-click to solo); legend state, zoom
-  range, and follow mode persist in panel view state.
+  range, and follow mode persist in panel view state. The legend renders in its own band at the
+  **bottom** of the chart by default, or at the top via `legendPosition: "top"` (#117); whichever
+  strip hosts it, the axis labels and zoom slider keep their own bands (#112) — the remaining
+  strips re-derive their insets from the chosen position.
 - T14. Keyboard: +/- zoom, arrow pan, `L` returns to live edge (Q5).
 
 ### Theming
@@ -81,6 +84,7 @@ Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-arch
 `type: "chart"` view config per
 [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `chartType`, `series[]`
 (column bindings, names, styles), `seriesKey`, `historyDepth`, `maxPoints`, `updateCadenceMs`,
+`legendPosition` (`"top" | "bottom"`, default `"bottom"` — T13/#117),
 axis formats, and Phase 2 `echartsOptions` pass-through. Contributed `settings` may expose e.g.
 follow-mode default. Themes supply token sets consumed per T15.
 

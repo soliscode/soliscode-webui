@@ -735,6 +735,15 @@ public final class MetadataValidator {
             if (config.path("xAxis").path("column").asText("").isEmpty()) {
                 err(base + "/config/xAxis", "a chart requires an 'xAxis.column'");
             }
+            // legendPosition (charts.md T13, #117): optional; when present it must be the enum —
+            // a typo would otherwise silently become the client default (bottom).
+            final JsonNode legendPosition = config.path("legendPosition");
+            if (!legendPosition.isMissingNode() && !legendPosition.isNull()
+                    && !"top".equals(legendPosition.asText())
+                    && !"bottom".equals(legendPosition.asText())) {
+                err(base + "/config/legendPosition",
+                        "legendPosition must be 'top' or 'bottom': " + legendPosition.asText());
+            }
             final JsonNode series = config.path("series");
             if (!series.isArray() || series.isEmpty()) {
                 err(base + "/config/series", "a chart requires at least one series");
