@@ -815,13 +815,6 @@ public final class MetadataValidator {
         }
 
         /**
-         * A chart view (features/charts.md): a bound table, a known chart type, and — per type —
-         * either the cartesian requirements (x-axis column + at least one series binding a `column`
-         * or complete `ohlc`) or the gauge binding ({@link #validateGauge}, T16). Cartesian
-         * column-ref-to-schema checks (T9) remain deferred (grid columns are unchecked too); the
-         * chartType↔binding coupling for cartesian types is likewise not enforced here.
-         */
-        /**
          * The pie binding (features/charts/pie.md T18, #124): rows-as-slices — {@code category}
          * labels, numeric {@code value} sizes, top-N membership via the server-sorted window
          * ({@code limit} 1..50, default 10). For source tables both columns must be declared and
@@ -863,6 +856,13 @@ public final class MetadataValidator {
             }
         }
 
+        /**
+         * A chart view (features/charts.md): a bound table, a known chart type, and — per type —
+         * either the cartesian requirements (x-axis column + at least one series binding a `column`
+         * or complete `ohlc`) or the gauge binding ({@link #validateGauge}, T16). Cartesian
+         * column-ref-to-schema checks (T9) remain deferred (grid columns are unchecked too); the
+         * chartType↔binding coupling for cartesian types is likewise not enforced here.
+         */
         private void validateChart(final JsonNode view, final String base) {
             final String table = view.path("table").asText("");
             if (table.isEmpty()) {

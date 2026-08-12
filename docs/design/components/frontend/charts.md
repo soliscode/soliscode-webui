@@ -66,8 +66,10 @@ window instead of a filter — membership IS the ranking, so the link filter ove
 widens again) on the same FlushScheduler/visibility path; `PieChart` joins the tree-shaken
 `echarts.use` set (bundle line item). **Slice identity is the ROW KEY** (the category is only
 the label — T18: duplicate labels render as distinct slices with explicit FEED-assigned
-colors in first-seen order over the theme ramp — concurrent slices stay distinct below the
-ramp size; ECharts' own palette memoizes by NAME and reshuffles on data order). The option sets `stillShowZeroSum: false` with an
+colors: each key holds a first-seen ramp position, departed keys free theirs for entrants
+(prune-then-assign, bounded by the window), so concurrent slices stay distinct whenever the
+window fits the ramp, and a theme re-init re-colors held positions from the fresh ramp;
+ECharts' own palette memoizes by NAME and reshuffles on data order). The option sets `stillShowZeroSum: false` with an
 explicit centered no-data state (the default draws an equal-slice pie from all-zero data).
 The sort joins the readopt identity **by value** (a serialized sort key beside the serialized
 filter — a reference compare of fresh arrays would needs-reload every readopt).

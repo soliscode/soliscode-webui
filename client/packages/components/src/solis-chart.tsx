@@ -271,9 +271,10 @@ export function SolisChart({
                 store,
                 pieBinding,
                 PIE_SERIES_ID,
-                // First-seen slice colors ride the CURRENT theme's categorical ramp (T18); a
-                // theme switch re-inits the chart and rebuilds the feed with the fresh ramp.
-                theme !== undefined ? deriveEChartsTheme(theme.tokens()).color : [],
+                // A THUNK, not a snapshot: the feed re-reads the ramp on setWindow, and build()
+                // (which a theme switch re-runs) calls setWindow — so held slice positions
+                // re-color to the fresh theme's ramp instead of going stale (review).
+                () => (theme !== undefined ? deriveEChartsTheme(theme.tokens()).color : []),
                 () => {
                   requestPaintRef();
                 }

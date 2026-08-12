@@ -605,38 +605,62 @@ export function createGaugeFeed(
 /**
  * The pie's rows-as-slices feed (#124): reads the server-sorted top-N window in index order and
  * renders keyed `{name, value, itemStyle}` slices. **Slice identity is the ROW KEY** (T18): the
- * category value is only the label — duplicate labels stay distinct — and each key gets an
- * explicit color in FIRST-SEEN order over the theme ramp (ECharts' own palette memoizes by name
- * and reshuffles on data order; first-seen keeps concurrent slices distinct below the ramp size;
- * re-entry/re-init drift is the accepted trade). An empty window — or one whose every value is
- * zero/non-finite — emits NO slices, so the option's `stillShowZeroSum: false` + empty-circle
- * renders the explicit no-data state instead of a confident equal-slice pie. Implements
- * {@link SeriesFeed}: same FlushScheduler ≤1-setOption-per-frame + visibility gating.
+ * category value is only the label — duplicate labels stay distinct — and each key holds a ramp
+ * POSITION assigned first-seen (ECharts' own palette memoizes by name and reshuffles on data
+ * order). Departed keys free their position and a new key takes the lowest position no live key
+ * holds, so concurrent slices stay distinct whenever the window fits the ramp — under boundary
+ * churn the map stays bounded by the window, and a slice that leaves and re-enters may return in
+ * a new color (the accepted trade). The ramp is re-read from `getPalette` on `setWindow` (a chart
+ * re-init, e.g. a theme switch, re-seeds through it), so held positions re-color to the fresh
+ * ramp in place. An empty window — or one whose every value is zero/non-finite — emits NO
+ * slices, so the option's `stillShowZeroSum: false` + empty-circle renders the explicit no-data
+ * state instead of a confident equal-slice pie. Implements {@link SeriesFeed}: same
+ * FlushScheduler ≤1-setOption-per-frame + visibility gating.
  */
 export function createPieFeed(
   store: PanelStore,
   binding: { category: string; value: string },
   seriesId: string,
-  palette: readonly string[],
+  getPalette: () => readonly string[],
   onDirty: () => void
 ): SeriesFeed {
-  const colorByKey = new Map<string, string>();
+  const rampIndexByKey = new Map<string, number>();
   let slices: ChartDatum[] = [];
   let dirtyFlag = true;
 
-  const sliceColor = (key: string): string => {
-    let color = colorByKey.get(key);
-    if (color === undefined) {
-      color = palette[colorByKey.size % Math.max(1, palette.length)] ?? '#888';
-      colorByKey.set(key, color);
-    }
-    return color;
-  };
-
   const read = (): void => {
+    const rows = [...store.rows()];
+    // Prune-then-assign: departed keys free their ramp position for entrants, which bounds the
+    // map to the live window and keeps concurrent slices distinct up to the ramp size — the
+    // ever-seen counter this replaces collided a fresh entrant with the still-visible rank-1
+    // slice the moment the ramp was exhausted (review).
+    const liveKeys = new Set(rows.map((row) => row.key));
+    for (const key of rampIndexByKey.keys()) {
+      if (!liveKeys.has(key)) {
+        rampIndexByKey.delete(key);
+      }
+    }
+    const palette = getPalette();
+    const rampSize = Math.max(1, palette.length);
+    const rampIndex = (key: string): number => {
+      let index = rampIndexByKey.get(key);
+      if (index === undefined) {
+        const held = new Set(rampIndexByKey.values());
+        index = 0;
+        while (index < rampSize && held.has(index)) {
+          index += 1;
+        }
+        if (index >= rampSize) {
+          // More live slices than ramp colors — duplicates are unavoidable; wrap deterministically.
+          index = rampIndexByKey.size % rampSize;
+        }
+        rampIndexByKey.set(key, index);
+      }
+      return index;
+    };
     const next: ChartDatum[] = [];
     let anyPositive = false;
-    for (const row of store.rows()) {
+    for (const row of rows) {
       const rawCategory = row.fields[binding.category];
       const rawValue = row.fields[binding.value];
       const parsed = typeof rawValue === 'number' ? rawValue : Number(rawValue);
@@ -648,7 +672,7 @@ export function createPieFeed(
         name:
           rawCategory === undefined || String(rawCategory) === '' ? '(blank)' : String(rawCategory),
         value,
-        itemStyle: { color: sliceColor(row.key) },
+        itemStyle: { color: palette[rampIndex(row.key)] ?? '#888' },
       });
     }
     // The degenerate emission (T18): no rows, or nothing positive → NO slices → the option's
@@ -673,8 +697,10 @@ export function createPieFeed(
       return slices;
     },
     setWindow(): void {
-      // No point budget, but a re-init (theme switch) re-seeds empty data — stay re-suppliable
-      // (the gauge's #123-review lesson).
+      // No point budget, but a re-init (theme switch) re-seeds empty data AND may carry a fresh
+      // ramp — recompute through getPalette so held positions re-color, then stay re-suppliable
+      // even when nothing changed (the gauge's #123-review lesson).
+      read();
       dirtyFlag = true;
     },
     dispose(): void {

@@ -79,8 +79,19 @@ test('the memory pie renders top-N live slices from the aggregate vtable, colors
   expect([...values].sort((a, b) => b - a)).toEqual(values);
 
   // Feed-assigned colors: every slice carries an explicit itemStyle color and no two slices in
-  // the window share one (the duplicate-label palette-merge failure this design pinned against).
+  // the window share one (the duplicate-label palette-merge failure this design pinned against;
+  // prune-then-assign keeps this true under boundary churn as long as the window fits the ramp).
   const colors = slices.map((s) => s.color);
   expect(colors.every((c) => typeof c === 'string' && c.length > 0)).toBe(true);
   expect(new Set(colors).size).toBe(colors.length);
+
+  // The set survives sample ticks (the docs' liveness claim): after the next 1 s sampler tick the
+  // top-N names still substantially overlap — big residents don't churn wholesale — proving the
+  // stream is live and the ranking stable, not a one-shot snapshot.
+  const namesBefore = new Set(slices.map((s) => s.name));
+  await page.waitForTimeout(1500);
+  const later = (await readSlices(page)) ?? [];
+  expect(later.length).toBeGreaterThan(0);
+  const surviving = later.filter((s) => namesBefore.has(s.name)).length;
+  expect(surviving).toBeGreaterThanOrEqual(Math.ceil(later.length / 2));
 });

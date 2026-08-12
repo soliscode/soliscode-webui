@@ -18,6 +18,15 @@ export type ChartType = 'line' | 'area' | 'bar' | 'candlestick' | 'gauge' | 'pie
  * whose single declared key column (`keyColumn`, interpreter-derived from the table's `key[]`)
  * equals `keyValue` — the key COLUMN's value, not a RecordKey. Current-value semantics.
  */
+export interface GaugeBinding {
+  keyColumn: string;
+  keyValue: string;
+  column: string;
+  min: number;
+  max: number;
+  unit?: string;
+}
+
 /**
  * The pie rows-as-slices binding (features/charts/pie.md T18, #124): `category` labels each
  * slice (any type, stringified), the numeric `value` column sizes it, and `limit` is the
@@ -27,15 +36,6 @@ export interface PieBinding {
   category: string;
   value: string;
   limit: number;
-}
-
-export interface GaugeBinding {
-  keyColumn: string;
-  keyValue: string;
-  column: string;
-  min: number;
-  max: number;
-  unit?: string;
 }
 
 /** OHLC column bindings for a candlestick series (features/charts/candlestick.md T17). */

@@ -14,11 +14,14 @@ T-numbers are globally scoped to the charts area.
   type, stringified; an empty/absent category labels as `(blank)`). Duplicate labels are legal
   and render as distinct slices — each slice carries an explicit FEED-assigned color
   (ECharts' name-memoized palette would give same-named slices one color and reshuffle on
-  every re-rank): **first-seen order** over the theme's categorical ramp — slices visible
-  together are guaranteed distinct colors below the ramp size (no hash-collision adjacent
-  twins); accepted consequences: a slice leaving and re-entering may return in a new color,
-  colors reset on a chart re-init (theme switch — the whole chart repaints anyway), and with
-  `limit > 10` colors cycle.
+  every re-rank): each row key holds a ramp POSITION, assigned first-seen as the lowest
+  position no live key holds; a departed key frees its position for entrants
+  (prune-then-assign — the map stays bounded by the window), so slices visible together are
+  guaranteed distinct colors whenever the window fits the ramp. Accepted consequences: a
+  slice leaving and re-entering may return in a new color, and with `limit` above the ramp
+  size duplicates wrap deterministically. A chart re-init (theme switch) re-colors held
+  positions in place from the fresh theme's ramp — a slice keeps its ramp position across
+  themes.
   An app that wants one slice per label aggregates first (a `groupBy` virtual table — the
   demo consumer below does exactly this).
 - **Top-N membership is the subscription itself**: the view subscribes server-sorted by
@@ -32,8 +35,9 @@ T-numbers are globally scoped to the charts area.
   implemented in the client today (declared `format` fields are carried but unconsumed
   everywhere), so this slice specs only what renders; human units (bytes etc.) are the
   format-catalog follow-up recorded on demo-system slice 4.
-- **Degenerate states**: `stillShowZeroSum: false` — an empty window, or one whose every value
-  is zero/non-finite, renders an explicit centered **no-data** state ("awaiting data"), never
+- **Degenerate states**: `stillShowZeroSum: false` — an empty window, or one with no POSITIVE
+  value (all zero, non-finite, or negative — a negative slice angle is meaningless), renders an
+  explicit centered **no-data** state ("awaiting data"), never
   ECharts' default equal-slice pie (a confident chart asserting ten identical values from no
   data). An individual zero slice is kept at zero angle (its label line stays legible); a
   non-finite value renders that slice at 0. **The value column must never carry non-finite

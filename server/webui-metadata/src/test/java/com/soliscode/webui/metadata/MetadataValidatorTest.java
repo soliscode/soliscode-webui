@@ -355,8 +355,10 @@ class MetadataValidatorTest {
 
     @Test
     void anUnknownChartTypeIsRejected() {
-        assertRejected(chartDef("\"chartType\": \"pie\", \"xAxis\": { \"column\": \"ts\" }, "
-                + "\"series\": [ { \"id\": \"s\", \"column\": \"px\" } ]"), "unknown chart type: pie");
+        // A SYNTHETIC type, never a roadmap one — a later slice implementing it would invert this
+        // assertion silently (the #124 fixture trap: 'pie' sat here until pie became a real type).
+        assertRejected(chartDef("\"chartType\": \"not-a-chart\", \"xAxis\": { \"column\": \"ts\" }, "
+                + "\"series\": [ { \"id\": \"s\", \"column\": \"px\" } ]"), "unknown chart type: not-a-chart");
     }
 
     @Test
