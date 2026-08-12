@@ -20,11 +20,11 @@ import { readOidcConfig } from './oidc-env.js';
 // stream into the blotter). The red link group is pre-seeded (#92) so a first-run user sees linking
 // immediately instead of discovering the link control; the order form is not a linking participant.
 //
-// `demo-system` (the OSHI host-info app): open the processes table; no link seeding (nothing to link
-// in slice 1).
+// `demo-system` (the OSHI host-info app): open the processes table plus the two performance charts
+// (slice 2); no link seeding (nothing to link yet).
 const DEFAULT_PANELS_BY_APP: Record<string, string[] | undefined> = {
   demo: ['panel.watchlist', 'panel.price-chart', 'panel.blotter', 'panel.order'],
-  'demo-system': ['panel.processes'],
+  'demo-system': ['panel.processes', 'panel.cpu', 'panel.memory'],
 };
 const DEFAULT_LINK_CHANNELS_BY_APP: Record<string, Record<string, string> | undefined> = {
   demo: {

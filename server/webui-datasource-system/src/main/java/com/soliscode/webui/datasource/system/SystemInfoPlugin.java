@@ -11,7 +11,6 @@ import java.util.Map;
 import java.util.Set;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.LongSupplier;
 import java.util.function.Supplier;
@@ -31,34 +30,41 @@ import com.soliscode.webui.datasource.spi.Version;
 
 /**
  * Host-system data-source plugin ({@code soliscode.system}, SUBSCRIBE capability) for the
- * demo-system application (demo-system-app.md, ADR-0024). Slice 1 serves one table —
- * {@code processes}, keyed by {@code pid} — sampled from the machine the server runs on via the
- * {@link ProcessSampler} seam: on subscribe it seeds a full row per live process, then per sweep
- * emits patches for changed fields, full rows for new pids, and deletes for exited pids, all on the
- * host scheduler so a misbehaving listener is contained.
+ * demo-system application (demo-system-app.md, ADR-0024). Serves three tables sampled from the
+ * machine the server runs on via the {@link SystemSampler} seam, all on the host scheduler so a
+ * misbehaving listener is contained:
+ *
+ * <ul>
+ * <li>{@code processes} (slice 1, keyed by {@code pid}) — seed full rows, then per sweep patches
+ * for changed fields, full rows for new pids, deletes for exited pids;</li>
+ * <li>{@code cpu} (slice 2, keyed by {@code core}) — one row per logical core plus {@code total},
+ * patched with {@code percent} + {@code sampleTime} every sweep (the time-series x advance);</li>
+ * <li>{@code memory} (slice 2, keyed by {@code id}) — the {@code physical}/{@code swap} pools,
+ * patched with usage + {@code sampleTime} every sweep.</li>
+ * </ul>
  *
  * <p><b>Lazy-native invariant (ADR-0024).</b> This class is instantiated under every monolith
  * profile (the preloaded registry reads {@link #descriptor()}), so the constructor, static state,
- * and {@code descriptor()} reference no OSHI type; {@link OshiProcessSampler} is constructed only
+ * and {@code descriptor()} reference no OSHI type; {@link OshiSystemSampler} is constructed only
  * in {@link #start()}, which the host calls only when the active metadata declares a
  * {@code soliscode.system} dataSource. {@code NoOshiAtBootTest} pins this with a filtering
  * classloader.
  *
- * <p><b>CPU%.</b> {@code (ΔkernelTimeMs + ΔuserTimeMs) / ΔupTimeMs × 100} between consecutive
- * samples of the same {@code (pid, startTimeMs)} identity — {@code 0} on first sight and whenever
- * {@code ΔupTimeMs ≤ 0} (never NaN/Infinity). A known pid with a changed {@code startTimeMs} is a
- * recycled pid: delete + fresh full row, prior counters reset.
+ * <p><b>CPU%.</b> Processes: {@code (ΔkernelTimeMs + ΔuserTimeMs) / ΔupTimeMs × 100} between
+ * consecutive samples of the same {@code (pid, startTimeMs)} identity. Cores:
+ * {@code Δbusy/Δtotal × 100} between consecutive cumulative tick sums. Both emit {@code 0} on
+ * first sight and whenever the denominator's delta is not positive (never NaN/Infinity); a known
+ * pid with a changed {@code startTimeMs} is a recycled pid — delete + fresh full row.
  *
  * <p><b>Cap.</b> {@code processLimit > 0} keeps the top-N by CPU% (ties by pid, ascending) with
  * explicit deletes for rows that fall out. The cap engages from the <em>second</em> sweep — the
  * first sweep's CPU% is uniformly zero, so it seeds uncapped rather than selecting an arbitrary N.
  * Evicted-but-live pids keep advancing their counters, so a process that heats up re-enters.
  *
- * <p><b>Slice-2 constraint.</b> {@code health}/{@code consecutiveFailures} are per-PLUGIN but
- * written by every subscription's sweep — correct while this plugin serves exactly one table.
- * When slice 2 adds {@code cpu}/{@code memory} tables (demo-system-app.md roadmap), move both
- * into the subscription (or aggregate) — otherwise one table's healthy sweep resets another's
- * failure streak, and the host publishes the flap to ALL the source's tables.
+ * <p><b>Health is per-subscription</b> (the slice-1 constraint, discharged in slice 2): each
+ * subscription owns its failure streak (3 consecutive sampler failures → DEGRADED) and its
+ * sweep-overrun state; {@link #health()} reports the worst state across active subscriptions, so
+ * one table's healthy sweep never resets another's streak.
  */
 public final class SystemInfoPlugin implements DataSourcePlugin {
 
@@ -73,38 +79,53 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     public static final String COL_THREAD_COUNT = "threadCount";
     public static final String COL_START_TIME = "startTime";
 
+    /** The slice-2 per-core cpu table ({@code total} + {@code cpu0}…{@code cpuN}). */
+    public static final String CPU_TABLE = "cpu";
+    public static final String COL_CORE = "core";
+    public static final String COL_PERCENT = "percent";
+    /** Shared by the cpu and memory tables: wall-clock micros at the sweep — the time x-axis. */
+    public static final String COL_SAMPLE_TIME = "sampleTime";
+
+    /** The slice-2 memory table ({@code physical} and {@code swap} pools). */
+    public static final String MEMORY_TABLE = "memory";
+    public static final String COL_ID = "id";
+    public static final String COL_TOTAL_BYTES = "totalBytes";
+    public static final String COL_USED_BYTES = "usedBytes";
+    public static final String COL_AVAILABLE_BYTES = "availableBytes";
+
     private static final String PLUGIN_ID = "soliscode.system";
     private static final int DEFAULT_SAMPLE_INTERVAL_MS = 2000;
     private static final int MIN_SAMPLE_INTERVAL_MS = 100;
     /** Consecutive sampler failures before health degrades (demo-system-app.md §failure modes). */
     private static final int DEGRADE_AFTER_FAILURES = 3;
 
-    private final Supplier<ProcessSampler> samplerFactory;
+    private final Supplier<SystemSampler> samplerFactory;
     private final LongSupplier nanoClock;
+    private final LongSupplier microsClock;
     private final Set<SweepSubscription> active = ConcurrentHashMap.newKeySet();
-    private final AtomicReference<HealthStatus> health =
-            new AtomicReference<>(HealthStatus.down("not started"));
-    private final AtomicInteger consecutiveFailures = new AtomicInteger();
 
     private PluginContext ctx;
-    private ProcessSampler sampler;
+    private SystemSampler sampler;
+    private volatile HealthStatus lifecycle = HealthStatus.down("not started");
     private volatile int sampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS;
     private volatile int processLimit;
 
-    /** Production: the OSHI sampler (created lazily in {@link #start()}) and the system nano clock. */
+    /** Production: the OSHI sampler (created lazily in {@link #start()}) and the system clocks. */
     public SystemInfoPlugin() {
-        this(SystemInfoPlugin::createOshiSampler, System::nanoTime);
+        this(SystemInfoPlugin::createOshiSampler, System::nanoTime, SystemInfoPlugin::nowMicros);
     }
 
-    /** Test seam: inject a deterministic sampler factory and clock. */
-    SystemInfoPlugin(final Supplier<ProcessSampler> factory, final LongSupplier clock) {
+    /** Test seam: inject a deterministic sampler factory and clocks. */
+    SystemInfoPlugin(final Supplier<SystemSampler> factory, final LongSupplier clock,
+            final LongSupplier microsSupplier) {
         this.samplerFactory = factory;
         this.nanoClock = clock;
+        this.microsClock = microsSupplier;
     }
 
     @Override
     public PluginDescriptor descriptor() {
-        return new PluginDescriptor(PLUGIN_ID, Version.of(0, 1, 0), Version.of(0, 2, 0),
+        return new PluginDescriptor(PLUGIN_ID, Version.of(0, 2, 0), Version.of(0, 2, 0),
                 Set.of(Capability.SUBSCRIBE), Set.of());
     }
 
@@ -121,8 +142,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         // The one place native code loads (ADR-0024): the OSHI sampler is created only when the host
         // actually starts this source — never at class load, construction, or descriptor().
         sampler = samplerFactory.get();
-        consecutiveFailures.set(0);
-        health.set(HealthStatus.up());
+        lifecycle = HealthStatus.up();
     }
 
     @Override
@@ -131,33 +151,52 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             subscription.close();
         }
         active.clear();
-        health.set(HealthStatus.down("stopped"));
+        lifecycle = HealthStatus.down("stopped");
     }
 
+    /** The worst state across active subscriptions (each owns its streak/overrun), gated on lifecycle. */
     @Override
     public HealthStatus health() {
-        return health.get();
+        final HealthStatus base = lifecycle;
+        if (base.state() == HealthStatus.State.DOWN) {
+            return base;
+        }
+        HealthStatus worst = base;
+        for (final SweepSubscription subscription : active) {
+            final HealthStatus local = subscription.local();
+            if (local.state().ordinal() > worst.state().ordinal()) {
+                worst = local;
+            }
+        }
+        return worst;
     }
 
     @Override
     public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
-        if (!PROCESSES_TABLE.equals(table.tableId())) {
-            throw new IllegalArgumentException(
-                    "plugin " + PLUGIN_ID + " serves only '" + PROCESSES_TABLE + "', not '" + table.tableId() + "'");
-        }
-        final SweepSubscription subscription = new SweepSubscription(listener);
+        final SweepSubscription subscription = switch (table.tableId()) {
+            case PROCESSES_TABLE -> new ProcessesSubscription(listener);
+            case CPU_TABLE -> new CpuSubscription(listener);
+            case MEMORY_TABLE -> new MemorySubscription(listener);
+            default -> throw new IllegalArgumentException("plugin " + PLUGIN_ID + " serves only '"
+                    + PROCESSES_TABLE + "'/'" + CPU_TABLE + "'/'" + MEMORY_TABLE + "', not '"
+                    + table.tableId() + "'");
+        };
         final Duration period = Duration.ofMillis(sampleIntervalMs);
         subscription.bind(ctx.scheduler().scheduleAtFixedRate(subscription::sweep, Duration.ZERO, period));
         active.add(subscription);
         return subscription;
     }
 
-    private static ProcessSampler createOshiSampler() {
-        return new OshiProcessSampler();
+    private static SystemSampler createOshiSampler() {
+        return new OshiSystemSampler();
+    }
+
+    private static long nowMicros() {
+        return System.currentTimeMillis() * 1_000L;
     }
 
     /** CPU% between two samples of the same process; {@code 0} when the denominator is not positive. */
-    private static double cpuPercent(final ProcessSample prior, final ProcessSample current) {
+    private static double processCpuPercent(final ProcessSample prior, final ProcessSample current) {
         final long upDelta = current.upTimeMs() - prior.upTimeMs();
         if (upDelta <= 0) {
             return 0.0;
@@ -167,7 +206,17 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         return Math.max(0.0, busyDelta * 100.0 / upDelta);
     }
 
-    private static FieldMap fullRow(final ProcessSample sample, final double cpu) {
+    /** Core CPU% between two cumulative tick sums, clamped to [0, 100]; {@code 0} on Δtotal ≤ 0. */
+    private static double coreCpuPercent(final CpuSample prior, final CpuSample current) {
+        final long totalDelta = current.totalTicks() - prior.totalTicks();
+        if (totalDelta <= 0) {
+            return 0.0;
+        }
+        final long busyDelta = current.busyTicks() - prior.busyTicks();
+        return Math.min(100.0, Math.max(0.0, busyDelta * 100.0 / totalDelta));
+    }
+
+    private static FieldMap processRow(final ProcessSample sample, final double cpu) {
         return FieldMap.builder()
                 .int64(COL_PID, sample.pid())
                 .string(COL_NAME, sample.name())
@@ -183,7 +232,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     }
 
     /** The changed columns between two same-identity samples, or an empty map when nothing changed. */
-    private static FieldMap changedFields(final ProcessSample prior, final double priorCpu,
+    private static FieldMap changedProcessFields(final ProcessSample prior, final double priorCpu,
             final ProcessSample current, final double cpu) {
         final FieldMap.Builder patch = FieldMap.builder();
         boolean changed = false;
@@ -214,31 +263,78 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         return changed ? patch.build() : FieldMap.empty();
     }
 
-    /** One subscription's sweep loop and per-pid state; all sweeps for a handle run serialized. */
-    private final class SweepSubscription implements Subscription {
+    /**
+     * One subscription's sweep loop, per-subscription health, and close/bind plumbing. Sweeps for a
+     * handle run serialized (scheduler contract); a sampler failure fails that sweep only, while a
+     * listener exception escapes to the (containing) scheduler and the next sweep re-diffs.
+     */
+    private abstract class SweepSubscription implements Subscription {
 
-        private final SubscriptionListener listener;
+        final SubscriptionListener listener;
         private final AtomicBoolean closed = new AtomicBoolean();
-        // Two separate roles (a single map made cap eviction sticky — an evicted pid lost its
-        // counters, pinned its CPU% at 0, and could never re-enter the top-N):
-        // `tracked` holds the prior sample + CPU% for EVERY pid seen in the last sweep (identity +
-        // delta state, advanced even while evicted); `emitted` is what is live downstream.
-        // Only touched on the sweep thread.
-        private final Map<Long, Tracked> tracked = new HashMap<>();
-        private final Set<Long> emitted = new LinkedHashSet<>();
         private final AtomicReference<ScheduledHandle> handle = new AtomicReference<>();
-        private boolean firstSweepDone;
+        private volatile HealthStatus local = HealthStatus.up();
+        private int failures;
 
         SweepSubscription(final SubscriptionListener subscriptionListener) {
             this.listener = subscriptionListener;
         }
 
-        void bind(final ScheduledHandle scheduledHandle) {
+        /** The sweep body: sample (via {@link #guarded}) and emit. */
+        abstract void doSweep(long startNanos);
+
+        final void sweep() {
+            if (isClosed()) {
+                return;
+            }
+            doSweep(nanoClock.getAsLong());
+        }
+
+        /** Runs one sampler call; a RuntimeException counts toward this subscription's streak. */
+        final <T> T guarded(final Supplier<T> samplerCall, final String what) {
+            try {
+                final T result = samplerCall.get();
+                failures = 0;
+                return result;
+            } catch (final RuntimeException e) {
+                failures++;
+                if (failures >= DEGRADE_AFTER_FAILURES) {
+                    local = HealthStatus.degraded(what + " sampling failing: " + e.getMessage());
+                }
+                ctx.logger().log(System.Logger.Level.WARNING, what + " sweep failed", e);
+                return null;
+            }
+        }
+
+        /** Post-emit bookkeeping: the overrun guard + the measured sweep-cost DEBUG log. */
+        final void sweepFinished(final long startNanos, final int items, final String what) {
+            final long elapsedMs = (nanoClock.getAsLong() - startNanos) / 1_000_000;
+            if (elapsedMs > sampleIntervalMs) {
+                local = HealthStatus.degraded(
+                        what + " sweep took " + elapsedMs + "ms > " + sampleIntervalMs + "ms");
+                ctx.logger().log(System.Logger.Level.WARNING,
+                        "{0} sweep overran its interval: {1}ms > {2}ms", what, elapsedMs, sampleIntervalMs);
+            } else {
+                local = HealthStatus.up();
+                ctx.logger().log(System.Logger.Level.DEBUG,
+                        "{0} sweep took {1}ms ({2} items)", what, elapsedMs, items);
+            }
+        }
+
+        final HealthStatus local() {
+            return local;
+        }
+
+        final void bind(final ScheduledHandle scheduledHandle) {
             handle.set(scheduledHandle);
         }
 
+        final boolean isClosed() {
+            return closed.get();
+        }
+
         @Override
-        public void close() {
+        public final void close() {
             if (closed.compareAndSet(false, true)) {
                 final ScheduledHandle scheduledHandle = handle.get();
                 if (scheduledHandle != null) {
@@ -247,48 +343,32 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                 active.remove(this);
             }
         }
+    }
 
-        boolean isClosed() {
-            return closed.get();
+    /** The slice-1 processes stream: diff-based patches, pid recycling, top-N cap. */
+    private final class ProcessesSubscription extends SweepSubscription {
+
+        // Two separate roles (a single map made cap eviction sticky — an evicted pid lost its
+        // counters, pinned its CPU% at 0, and could never re-enter the top-N):
+        // `tracked` holds the prior sample + CPU% for EVERY pid seen in the last sweep (identity +
+        // delta state, advanced even while evicted); `emitted` is what is live downstream.
+        // Only touched on the sweep thread.
+        private final Map<Long, Tracked> tracked = new HashMap<>();
+        private final Set<Long> emitted = new LinkedHashSet<>();
+        private boolean firstSweepDone;
+
+        ProcessesSubscription(final SubscriptionListener subscriptionListener) {
+            super(subscriptionListener);
         }
 
-        /**
-         * One sweep: sample, compute CPU%, apply the cap, then emit deletes/records/patches. A sampler
-         * failure fails this sweep only (health degrades after {@link #DEGRADE_AFTER_FAILURES} in a
-         * row); a listener exception escapes to the scheduler (contained) and the next sweep re-diffs
-         * against the last successfully-tracked state, so delivery self-heals per key.
-         */
-        void sweep() {
-            if (isClosed()) {
+        @Override
+        void doSweep(final long startNanos) {
+            final List<ProcessSample> samples = guarded(sampler::processes, "process");
+            if (samples == null) {
                 return;
             }
-            final long startNanos = nanoClock.getAsLong();
-            final List<ProcessSample> samples;
-            try {
-                samples = sampler.sample();
-            } catch (final RuntimeException e) {
-                if (consecutiveFailures.incrementAndGet() >= DEGRADE_AFTER_FAILURES) {
-                    health.set(HealthStatus.degraded("process sampling failing: " + e.getMessage()));
-                }
-                ctx.logger().log(System.Logger.Level.WARNING, "process sweep failed", e);
-                return;
-            }
-            consecutiveFailures.set(0);
             apply(samples);
-            final long elapsedMs = (nanoClock.getAsLong() - startNanos) / 1_000_000;
-            if (elapsedMs > sampleIntervalMs) {
-                // Overrun guard (demo-system-app.md): never overlapping (scheduler contract), but a sweep
-                // slower than the interval means back-to-back sweeps — surface it instead of pegging quietly.
-                health.set(HealthStatus.degraded("sweep took " + elapsedMs + "ms > " + sampleIntervalMs + "ms"));
-                ctx.logger().log(System.Logger.Level.WARNING,
-                        "process sweep overran its interval: {0}ms > {1}ms", elapsedMs, sampleIntervalMs);
-            } else {
-                health.set(HealthStatus.up());
-                // The design's measured acceptance criterion (demo-system-app.md §performance):
-                // normal sweep cost is observable, not just the overrun case.
-                ctx.logger().log(System.Logger.Level.DEBUG,
-                        "process sweep took {0}ms ({1} processes)", elapsedMs, samples.size());
-            }
+            sweepFinished(startNanos, samples.size(), "process");
         }
 
         private void apply(final List<ProcessSample> samples) {
@@ -301,7 +381,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                 final Tracked prior = tracked.get(sample.pid());
                 final boolean sameIdentity = prior != null
                         && prior.sample().startTimeMs() == sample.startTimeMs();
-                cpu.put(sample.pid(), sameIdentity ? cpuPercent(prior.sample(), sample) : 0.0);
+                cpu.put(sample.pid(), sameIdentity ? processCpuPercent(prior.sample(), sample) : 0.0);
             }
             final Map<Long, ProcessSample> kept = applyCap(current, cpu);
 
@@ -323,7 +403,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                 if (isClosed()) {
                     return;
                 }
-                listener.onDelete(key(pid));
+                listener.onDelete(pidKey(pid));
                 emitted.remove(pid);
             }
             for (final ProcessSample sample : kept.values()) {
@@ -333,16 +413,17 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                 final double sampleCpu = cpu.get(sample.pid());
                 final Tracked prior = tracked.get(sample.pid());
                 if (!emitted.contains(sample.pid())) {
-                    listener.onRecord(key(sample.pid()), fullRow(sample, sampleCpu));
+                    listener.onRecord(pidKey(sample.pid()), processRow(sample, sampleCpu));
                     emitted.add(sample.pid());
                 } else if (prior == null || prior.sample().startTimeMs() != sample.startTimeMs()) {
                     // Recycled pid: a different process under the same key — replace wholesale.
-                    listener.onDelete(key(sample.pid()));
-                    listener.onRecord(key(sample.pid()), fullRow(sample, sampleCpu));
+                    listener.onDelete(pidKey(sample.pid()));
+                    listener.onRecord(pidKey(sample.pid()), processRow(sample, sampleCpu));
                 } else {
-                    final FieldMap changed = changedFields(prior.sample(), prior.cpuPercent(), sample, sampleCpu);
+                    final FieldMap changed =
+                            changedProcessFields(prior.sample(), prior.cpuPercent(), sample, sampleCpu);
                     if (changed.size() > 0) {
-                        listener.onPatch(key(sample.pid()), changed);
+                        listener.onPatch(pidKey(sample.pid()), changed);
                     }
                 }
                 // Advance only after successful delivery so a contained listener failure re-diffs here.
@@ -368,8 +449,110 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
             return kept;
         }
 
-        private RecordKey key(final long pid) {
+        private RecordKey pidKey(final long pid) {
             return RecordKey.of(Long.toString(pid));
+        }
+    }
+
+    /**
+     * The slice-2 per-core cpu stream: seed a row per core, then patch {@code percent} +
+     * {@code sampleTime} EVERY sweep — the x advance is what accrues chart points.
+     */
+    private final class CpuSubscription extends SweepSubscription {
+
+        private final Map<String, CpuSample> prior = new HashMap<>();
+
+        CpuSubscription(final SubscriptionListener subscriptionListener) {
+            super(subscriptionListener);
+        }
+
+        @Override
+        void doSweep(final long startNanos) {
+            final List<CpuSample> samples = guarded(sampler::cpu, "cpu");
+            if (samples == null) {
+                return;
+            }
+            final long sampleTime = microsClock.getAsLong();
+            final Set<String> seen = new LinkedHashSet<>();
+            for (final CpuSample sample : samples) {
+                if (isClosed()) {
+                    return;
+                }
+                seen.add(sample.core());
+                final CpuSample previous = prior.get(sample.core());
+                final double percent = previous == null ? 0.0 : coreCpuPercent(previous, sample);
+                if (previous == null) {
+                    listener.onRecord(RecordKey.of(sample.core()), FieldMap.builder()
+                            .string(COL_CORE, sample.core())
+                            .float64(COL_PERCENT, percent)
+                            .int64(COL_SAMPLE_TIME, sampleTime)
+                            .build());
+                } else {
+                    listener.onPatch(RecordKey.of(sample.core()), FieldMap.builder()
+                            .float64(COL_PERCENT, percent)
+                            .int64(COL_SAMPLE_TIME, sampleTime)
+                            .build());
+                }
+                prior.put(sample.core(), sample);
+            }
+            for (final String core : List.copyOf(prior.keySet())) {
+                if (!seen.contains(core)) {
+                    if (isClosed()) {
+                        return;
+                    }
+                    listener.onDelete(RecordKey.of(core));   // a core vanished (virtualized hosts)
+                    prior.remove(core);
+                }
+            }
+            sweepFinished(startNanos, samples.size(), "cpu");
+        }
+    }
+
+    /** The slice-2 memory stream: {@code physical}/{@code swap} rows, usage patched every sweep. */
+    private final class MemorySubscription extends SweepSubscription {
+
+        private final Set<String> emitted = new LinkedHashSet<>();
+        private final Map<String, Long> lastTotal = new HashMap<>();
+
+        MemorySubscription(final SubscriptionListener subscriptionListener) {
+            super(subscriptionListener);
+        }
+
+        @Override
+        void doSweep(final long startNanos) {
+            final List<MemorySample> samples = guarded(sampler::memory, "memory");
+            if (samples == null) {
+                return;
+            }
+            final long sampleTime = microsClock.getAsLong();
+            for (final MemorySample sample : samples) {
+                if (isClosed()) {
+                    return;
+                }
+                final long used = sample.totalBytes() - sample.availableBytes();
+                if (!emitted.contains(sample.id())) {
+                    listener.onRecord(RecordKey.of(sample.id()), FieldMap.builder()
+                            .string(COL_ID, sample.id())
+                            .int64(COL_TOTAL_BYTES, sample.totalBytes())
+                            .int64(COL_USED_BYTES, used)
+                            .int64(COL_AVAILABLE_BYTES, sample.availableBytes())
+                            .int64(COL_SAMPLE_TIME, sampleTime)
+                            .build());
+                    emitted.add(sample.id());
+                } else {
+                    final FieldMap.Builder patch = FieldMap.builder()
+                            .int64(COL_USED_BYTES, used)
+                            .int64(COL_AVAILABLE_BYTES, sample.availableBytes())
+                            .int64(COL_SAMPLE_TIME, sampleTime);
+                    final Long priorTotal = lastTotal.get(sample.id());
+                    if (priorTotal == null || priorTotal != sample.totalBytes()) {
+                        patch.int64(COL_TOTAL_BYTES, sample.totalBytes());
+                    }
+                    listener.onPatch(RecordKey.of(sample.id()), patch.build());
+                }
+                lastTotal.put(sample.id(), sample.totalBytes());
+            }
+            sweepFinished(startNanos, samples.size(), "memory");
         }
     }
 
