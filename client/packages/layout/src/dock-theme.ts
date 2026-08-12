@@ -97,12 +97,14 @@ const DOCK_THEME_CSS = `
 }
 
 /* Keyboard focus (#120 review): the tab chrome is inline-styled, so :focus-visible cannot live in
-   the components — this injected sheet is the package's CSS vehicle. The UA ring survives today,
-   but the contract must be explicit: chrome controls show a visible themed ring when focused. */
-.sc-link-select:focus-visible,
+   the components — this injected sheet is the package's CSS vehicle, and the token carries a
+   literal fallback (an unset token would otherwise compute outline-style:none and DELETE the UA
+   ring — the opposite of this rule's purpose in a host without the ThemeEngine). The link control's
+   ring rides the WRAPPER via :has(): the select face is opacity-0, so its own outline is invisible. */
+.sc-link-control:has(.sc-link-select:focus-visible),
 .sc-popout-button:focus-visible,
 .sc-tab-close:focus-visible {
-  outline: 2px solid var(--sc-dock-active-outline);
+  outline: 2px solid var(--sc-dock-active-outline, #1677ff);
   outline-offset: 1px;
 }
 `;

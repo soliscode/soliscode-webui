@@ -24,7 +24,7 @@ import { createContext, useContext, useEffect, useState, type ReactElement } fro
 /** The unlinked sentinel channel (matches the bus's CHANNEL_NONE); the default for every panel. */
 export const CHANNEL_NONE = 'none';
 
-/** A selectable link channel: a stable id, a human label (a11y), and an identity colour (swatch). */
+/** A selectable link channel: a stable id, a human label (a11y), and an identity colour (the dot fill). */
 export interface ChannelOption {
   id: string;
   label: string;
@@ -83,10 +83,25 @@ export interface MoveTargets {
 export const MoveControlContext = createContext<MoveTargets | undefined>(undefined);
 
 /**
- * The channel initial's glyph color, fixed per channel hue for ≥4.5:1 on the dot fill (#120 —
- * the hues are fixed channel identities, so this is a static contract, not a theme lookup).
+ * The channel initial's glyph color, derived from the fill's relative luminance so the pair meets
+ * ≥4.5:1 on ANY palette — the framework hues and app-overridden ones alike (#120 review; keying
+ * off channel ids failed red/green/blue at 3.2–3.9:1). Non-hex fills fall back to white-on-dark.
  */
-const DARK_GLYPH_CHANNELS = new Set(['yellow', 'orange']);
+function glyphColor(fill: string): string {
+  const hex = /^#([0-9a-f]{6})$/i.exec(fill)?.[1];
+  if (hex === undefined) {
+    return '#fff';
+  }
+  const channelLum = (byte: number): number => {
+    const c = byte / 255;
+    return c <= 0.03928 ? c / 12.92 : Math.pow((c + 0.055) / 1.055, 2.4);
+  };
+  const luminance =
+    0.2126 * channelLum(parseInt(hex.slice(0, 2), 16)) +
+    0.7152 * channelLum(parseInt(hex.slice(2, 4), 16)) +
+    0.0722 * channelLum(parseInt(hex.slice(4, 6), 16));
+  return luminance > 0.179 ? '#000' : '#fff';
+}
 
 /**
  * The colored-dot channel trigger (#120): the native select stays the interactive element with an
@@ -108,6 +123,10 @@ function LinkControl({
 }): ReactElement {
   const current = channels.find((c) => c.id === channel) ?? channels[0];
   const linked = current !== undefined && current.id !== CHANNEL_NONE;
+  // codePointAt (not charAt/spread): surrogate-safe for app-supplied labels, and lint-clean.
+  const initialCodePoint = linked ? current.label.codePointAt(0) : undefined;
+  const initial =
+    initialCodePoint === undefined ? '' : String.fromCodePoint(initialCodePoint).toUpperCase();
   const stop = (e: { stopPropagation: () => void }): void => {
     e.stopPropagation(); // interactive chrome inside a draggable tab: don't start a tab drag
   };
@@ -130,7 +149,9 @@ function LinkControl({
         // Static accessible name: AT announce the selected option's label separately, so a
         // value-embedded name would read "Link channel: Red, combo box, Red".
         aria-label="Link channel"
-        title={`Link channel: ${current?.label ?? 'Unlinked'}`}
+        // The bare label (not 'Link channel: …'): with aria-label winning the accname, title is
+        // the accessible DESCRIPTION — a prefixed form would read as an echo.
+        title={current?.label ?? 'Unlinked'}
         value={channel}
         onChange={(e) => {
           onChange(e.target.value);
@@ -139,18 +160,19 @@ function LinkControl({
         // tab drag (the dropdown still opens — only propagation is stopped, not the default action).
         onPointerDown={stop}
         onMouseDown={stop}
-        // The INVISIBLE closed face: the dot overlay is the visible control; the select fills the
-        // hit target underneath so clicking the dot opens the native dropdown.
+        // The INVISIBLE closed face: opacity 0 (not transparent text — Firefox propagates the
+        // SELECTED option's colors onto the closed face, which would paint an opaque rectangle
+        // over the dot; opacity kills every face-rendering quirk incl. forced-colors). The
+        // select still fills the hit target so clicking the dot opens the native dropdown; the
+        // focus ring rides the WRAPPER via :has() in the dock stylesheet (an opacity-0 outline
+        // is invisible too).
         style={{
           position: 'absolute',
           inset: 0,
           width: '100%',
           height: '100%',
-          appearance: 'none',
+          opacity: 0,
           font: 'inherit',
-          background: 'transparent',
-          border: 'none',
-          color: 'transparent',
           cursor: 'pointer',
           padding: 0,
         }}
@@ -178,8 +200,11 @@ function LinkControl({
         // select beneath it (pinned by unit + e2e hit-target assertions).
         style={{
           pointerEvents: 'none',
-          width: '12px',
-          height: '12px',
+          // border-box: the state border must not resize the dot (content-box grew it 14→16px
+          // between states; no global border-box reset exists in this client).
+          boxSizing: 'border-box',
+          width: '14px',
+          height: '14px',
           borderRadius: '50%',
           display: 'inline-flex',
           alignItems: 'center',
@@ -189,10 +214,10 @@ function LinkControl({
           // neutral surfaces, and unlinked renders as a hollow strong-ring (the non-color cue).
           border: `${linked ? '1px' : '2px'} solid var(--sc-color-border-strong, #8c8c8c)`,
           font: '700 8px/1 system-ui, sans-serif',
-          color: DARK_GLYPH_CHANNELS.has(current?.id ?? '') ? '#000' : '#fff',
+          color: linked ? glyphColor(current.color) : '#fff',
         }}
       >
-        {linked ? current.label.charAt(0) : ''}
+        {initial}
       </span>
     </span>
   );
