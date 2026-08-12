@@ -314,6 +314,12 @@ public final class MetadataValidator {
                 requireId(base + "/id", node.path("id"));
                 final String type = node.path("type").asText("");
                 requireRoles(base, node);
+                // key[] is DECLARED metadata on both table kinds (a virtual table declares its
+                // output key), so the gauge single-key rule is checkable for every table — only
+                // the column existence/type checks depend on a static schema (review of #123).
+                final List<String> keyColumns = new ArrayList<>();
+                node.path("key").forEach(k -> keyColumns.add(k.asText("")));
+                tableKeys.put(node.path("id").asText(""), keyColumns);
                 if ("source".equals(type)) {
                     validateSourceTable(node, base);
                 } else if ("virtual".equals(type)) {
@@ -353,9 +359,6 @@ public final class MetadataValidator {
             }
             // Index the columns so panel-linking field maps + the gauge binding validate against the table.
             tableColumns.put(node.path("id").asText(""), colTypes);
-            final List<String> keyColumns = new ArrayList<>();
-            node.path("key").forEach(k -> keyColumns.add(k.asText("")));
-            tableKeys.put(node.path("id").asText(""), keyColumns);
         }
 
         /** Collect the app-declared custom context types (panel linking); each requires a `type`. */
@@ -724,15 +727,6 @@ public final class MetadataValidator {
             return true;
         }
 
-        /**
-         * A chart view (features/charts.md): a bound table, a known chart type, an x-axis column, and
-         * at least one series binding exactly one of a `column` (line/area/bar) or a complete `ohlc`
-         * (candlestick). Column-ref-to-schema checks (T9) are deferred — the validator does not yet
-         * index table columns for any view (grid columns are unchecked too), so that is a separate,
-         * consistent hardening. The chartType↔binding coupling (candlestick ⇒ ohlc, line/area/bar ⇒
-         * column) is likewise not enforced here — a mismatch renders oddly rather than rejecting;
-         * tighten when the chart component lands (slice 4).
-         */
         /** legendPosition (charts.md T13, #117): optional; when present it must be the enum. */
         private void validateLegendPosition(final JsonNode config, final String base) {
             final JsonNode legendPosition = config.path("legendPosition");
@@ -761,33 +755,41 @@ public final class MetadataValidator {
                 err(base + "/config/gauge", "a gauge chart requires a 'gauge' binding");
                 return;
             }
-            if (gauge.path("keyValue").asText("").isEmpty()) {
-                err(base + "/config/gauge/keyValue", "gauge requires a non-empty 'keyValue'");
+            final JsonNode keyValue = gauge.path("keyValue");
+            if (!keyValue.isTextual() || keyValue.asText().isEmpty()) {
+                // Jackson coerces a JSON number to text, but the client's strict parse drops the
+                // binding — accepting it here would let a server-valid doc be silently altered at
+                // runtime (the validateLinkRules precedent).
+                err(base + "/config/gauge/keyValue", "gauge requires a non-empty string 'keyValue'");
             }
-            final String column = gauge.path("column").asText("");
+            final JsonNode columnNode = gauge.path("column");
+            final String column = columnNode.isTextual() ? columnNode.asText() : "";
             if (column.isEmpty()) {
-                err(base + "/config/gauge/column", "gauge requires a 'column'");
+                err(base + "/config/gauge/column", "gauge requires a string 'column'");
+            }
+            if ((!gauge.path("min").isMissingNode() && !gauge.path("min").isNumber())
+                    || (!gauge.path("max").isMissingNode() && !gauge.path("max").isNumber())) {
+                err(base + "/config/gauge", "gauge min/max must be numbers");
             }
             final List<String> keys = tableKeys.get(table);
-            if (keys != null) {
-                // A SOURCE table: the key→column derivation + the numeric bound column are checkable.
-                if (keys.size() != 1) {
-                    err(base + "/config/gauge", "gauge requires a table with exactly one declared key "
-                            + "column (found " + keys.size() + " on '" + table + "')");
+            if (keys != null && keys.size() != 1) {
+                // key[] is declared on BOTH table kinds — this rule never skips (a virtual table
+                // slipping through yielded an unfiltered subscribe behind a forever-awaiting dial).
+                err(base + "/config/gauge", "gauge requires a table with exactly one declared key "
+                        + "column (found " + keys.size() + " on '" + table + "')");
+            }
+            final Map<String, String> columns = tableColumns.get(table);
+            if (columns != null && keys != null) {
+                if (keys.size() == 1 && !columns.containsKey(keys.get(0))) {
+                    err(base + "/config/gauge", "table '" + table + "' key column '" + keys.get(0)
+                            + "' is not a declared column");
                 }
-                final Map<String, String> columns = tableColumns.get(table);
-                if (columns != null) {
-                    if (keys.size() == 1 && !columns.containsKey(keys.get(0))) {
-                        err(base + "/config/gauge", "table '" + table + "' key column '" + keys.get(0)
-                                + "' is not a declared column");
-                    }
-                    if (!column.isEmpty() && !columns.containsKey(column)) {
-                        err(base + "/config/gauge/column", "unknown column: " + column);
-                    } else if (!column.isEmpty()
-                            && !NUMERIC_COLUMN_TYPES.contains(columns.get(column))) {
-                        err(base + "/config/gauge/column", "gauge column '" + column
-                                + "' must be numeric (int64/float64/decimal), is: " + columns.get(column));
-                    }
+                if (!column.isEmpty() && !columns.containsKey(column)) {
+                    err(base + "/config/gauge/column", "unknown column: " + column);
+                } else if (!column.isEmpty()
+                        && !NUMERIC_COLUMN_TYPES.contains(columns.get(column))) {
+                    err(base + "/config/gauge/column", "gauge column '" + column
+                            + "' must be numeric (int64/float64/decimal), is: " + columns.get(column));
                 }
             }
             final double min = gauge.path("min").asDouble(0);
@@ -796,13 +798,24 @@ public final class MetadataValidator {
                 err(base + "/config/gauge", "gauge requires min < max (min=" + min + ", max=" + max + ")");
             }
             for (final JsonNode consume : view.path("linking").path("consumes")) {
-                if ("resubscribe".equals(consume.path("reaction").asText(""))) {
-                    err(base + "/linking", "a gauge view cannot declare a 'resubscribe' consume "
-                            + "(the subscription filter IS the row binding)");
+                final String reaction = consume.path("reaction").asText("");
+                // BOTH overlay reactions replace the subscription filter wholesale (the link
+                // coordinator treats filter and resubscribe as one overlay path) — either would
+                // clobber the row binding.
+                if ("resubscribe".equals(reaction) || "filter".equals(reaction)) {
+                    err(base + "/linking", "a gauge view cannot declare a '" + reaction
+                            + "' consume (the subscription filter IS the row binding)");
                 }
             }
         }
 
+        /**
+         * A chart view (features/charts.md): a bound table, a known chart type, and — per type —
+         * either the cartesian requirements (x-axis column + at least one series binding a `column`
+         * or complete `ohlc`) or the gauge binding ({@link #validateGauge}, T16). Cartesian
+         * column-ref-to-schema checks (T9) remain deferred (grid columns are unchecked too); the
+         * chartType↔binding coupling for cartesian types is likewise not enforced here.
+         */
         private void validateChart(final JsonNode view, final String base) {
             final String table = view.path("table").asText("");
             if (table.isEmpty()) {

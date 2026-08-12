@@ -36,6 +36,7 @@ interface ChartCase {
     gaugeMin?: number;
     gaugeMax?: number;
     gaugeBindingAbsent?: boolean;
+    unsupportedChartTypeAbsent?: boolean;
   };
 }
 
@@ -98,6 +99,9 @@ describe('charts vectors (cross-language contract, #122/#123)', () => {
         }
         if (want.gaugeBindingAbsent === true) {
           expect(config.gauge).toBeUndefined();
+        }
+        if (want.unsupportedChartTypeAbsent === true) {
+          expect(config.unsupportedChartType).toBeUndefined();
         }
       });
     }

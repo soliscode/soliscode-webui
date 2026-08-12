@@ -18,7 +18,9 @@ interface GaugeState {
 /** Read one gauge view's series state through the debug seam. */
 async function readGauge(page: Page, viewId: string): Promise<GaugeState | undefined> {
   return page.evaluate((view) => {
-    const root = document.querySelector(`.sc-panel-view[data-view="${view}"]`);
+    const root = document.querySelector(
+      `[data-sc-panel="panel.gauges"] .sc-panel-view[data-view="${view}"]`
+    );
     if (!root) {
       return undefined;
     }
@@ -52,6 +54,9 @@ async function boot(page: Page): Promise<void> {
   });
   await page.goto('/shell.html');
   await expect(page.getByTestId('state')).toHaveText('connected', { timeout: 20_000 });
+  await expect(page.locator('[data-testid="shell-root"]')).toHaveAttribute('data-ready', 'true', {
+    timeout: 20_000,
+  });
   await expect(page.locator('.sc-panel-tab', { hasText: 'System Gauges' })).toBeVisible({
     timeout: 15_000,
   });
@@ -64,7 +69,11 @@ test('both gauge dials render and receive live values via the filtered one-row s
 
   for (const viewId of ['gauge-cpu', 'gauge-memory']) {
     await expect(
-      page.locator(`.sc-panel-view[data-view="${viewId}"] .sc-chart canvas`).first()
+      page
+        .locator(
+          `[data-sc-panel="panel.gauges"] .sc-panel-view[data-view="${viewId}"] .sc-chart canvas`
+        )
+        .first()
     ).toBeVisible({ timeout: 15_000 });
   }
   await expect(page.locator('.sc-chart-error')).toHaveCount(0);

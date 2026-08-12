@@ -68,6 +68,9 @@ export function registerChartOptionBuilder(name: string, builder: ChartOptionBui
  * formatter renders the awaiting-value state (a non-finite datum) as an em-dash — never a fake 0.
  * The feed swaps the single datum in place (current-value semantics).
  */
+/** The gauge's single series id — the flush (merge-by-id) must land on the builder's series. */
+export const GAUGE_SERIES_ID = 'gauge-value';
+
 function buildGaugeOption(config: ChartViewConfig): EChartsOption {
   const binding = config.gauge;
   const unit = binding?.unit ?? '';
@@ -75,7 +78,7 @@ function buildGaugeOption(config: ChartViewConfig): EChartsOption {
     animation: false,
     series: [
       {
-        id: 'gauge-value',
+        id: GAUGE_SERIES_ID,
         type: 'gauge',
         min: binding?.min ?? 0,
         max: binding?.max ?? 100,

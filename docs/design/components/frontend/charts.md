@@ -24,7 +24,8 @@ interface ChartViewConfig {
   xAxis: { column: string; type: 'time'|'category' };
     // Degenerate {column:'', type:'time'} for gauge (kept required so #111 axis resolution
     // stays total; it no-ops on the empty column — a stated guard).
-  gauge?: { rowKey: string; column: string; min: number; max: number; unit?: string };
+  gauge?: { keyColumn: string; keyValue: string; column: string; min: number; max: number; unit?: string };
+    // keyColumn is interpreter-derived from the table's single declared key (not metadata-authored).
     // The T16 single-value binding; present iff chartType === 'gauge' (metadata 1.3).
   historyDepth: number;      // points retained per series (N/A for gauge)
 }

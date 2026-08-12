@@ -450,3 +450,90 @@ describe('mountChartView', () => {
     expect(h.root.unmount).toHaveBeenCalledTimes(1);
   });
 });
+
+describe('gauge views (#123)', () => {
+  const GAUGE = {
+    keyColumn: 'core',
+    keyValue: 'total',
+    column: 'percent',
+    min: 0,
+    max: 100,
+  };
+
+  function gaugeView(binding = GAUGE): ReturnType<typeof chartView> {
+    return chartView({
+      chartConfig: chartConfig({
+        chartType: 'gauge',
+        series: [],
+        gauge: binding,
+      }),
+    });
+  }
+
+  it('subscribes a SERVER-FILTERED one-row window (the design-review blocker pin)', () => {
+    const h = makeHarness();
+    mountChartView(
+      document.createElement('div'),
+      gaugeView(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host,
+      visibility
+    );
+    const spec = h.subscribeSpecs[0];
+    expect(spec?.first).toBe(0);
+    expect(spec?.last).toBe(0);
+    // The eq clause on the SINGLE declared key column — an unfiltered [0,0] window would be the
+    // first row in record-key order (cpu0, never total).
+    expect(spec?.filter).toBe('{"v":1,"all":[{"col":"core","op":"eq","values":["total"]}]}');
+  });
+
+  it('a re-pointed binding changes the filter → needs-reload (filter is subscription identity)', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      document.createElement('div'),
+      gaugeView(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host,
+      visibility
+    );
+    expect(mounted.readopt?.(gaugeView({ ...GAUGE, keyValue: 'cpu0' }))).toBe('needs-reload');
+    expect(mounted.readopt?.(gaugeView())).toBe('adopted');
+  });
+
+  it('never registers the link filter overlay (both overlay reactions would clobber the binding)', () => {
+    const h = makeHarness();
+    const isolatedHost = panelHost();
+    mountChartView(
+      document.createElement('div'),
+      gaugeView(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      isolatedHost,
+      visibility
+    );
+    isolatedHost.link.applyFilter([{ column: 'core', op: 'eq', values: ['cpu3'] }]);
+    expect(h.updateFilter).not.toHaveBeenCalled();
+  });
+
+  it('an unsupported chartType renders the naming placeholder and never subscribes', () => {
+    const h = makeHarness();
+    const container = document.createElement('div');
+    mountChartView(
+      container,
+      chartView({ chartConfig: chartConfig({ unsupportedChartType: 'pie' }) }),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      host,
+      visibility
+    );
+    expect(h.subscribeSpecs).toHaveLength(0);
+    const placeholder = container.querySelector('.sc-chart-unsupported');
+    expect(placeholder?.textContent).toContain('pie');
+  });
+});

@@ -724,6 +724,8 @@ export function interpret(json: string): AppModel {
   // is 1.2+; in an older document the field is ignored — publish tolerates unknown chrome
   // subfields there, so honoring it would mean acting on unvalidated data).
   const schema12 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 2;
+  // The gauge binding is 1.3+ (#123): same rule — an older KNOWN minor never honors it.
+  const schema13 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 3;
   const appNode = obj(root['app']);
   const app: AppInfo = {
     id: str(appNode['id']),
@@ -761,7 +763,7 @@ export function interpret(json: string): AppModel {
     if (!id) {
       continue;
     }
-    panels.set(id, interpretPanel(id, p, actions, tables));
+    panels.set(id, interpretPanel(id, p, actions, tables, schema13));
   }
 
   const commands = new Map<string, CommandDefinition>();
@@ -1265,7 +1267,8 @@ function interpretPanel(
   id: string,
   p: Json,
   actions: ActionRegistry,
-  tables: Map<string, TableModel>
+  tables: Map<string, TableModel>,
+  schema13: boolean
 ): PanelModel {
   registerActions(actions, { kind: 'panel', panelId: id }, arr(p['actions']));
   // One monotonic counter across the whole panel: defaulted view ids are unique and follow
@@ -1281,7 +1284,7 @@ function interpretPanel(
       { kind: 'row', panelId: id, viewId },
       arr(obj(v['config'])['rowActions'])
     );
-    return { kind: 'view', view: interpretView(viewId, v, tables) };
+    return { kind: 'view', view: interpretView(viewId, v, tables, schema13) };
   };
   // Recursively parse a layout node: a split (has a `children` array) or a leaf view.
   const walk = (node: Json): LayoutNode => {
@@ -1346,7 +1349,12 @@ function interpretLinking(value: unknown): LinkBinding | undefined {
   return emits.length > 0 || consumes.length > 0 ? { emits, consumes } : undefined;
 }
 
-function interpretView(id: string, v: Json, tables: Map<string, TableModel>): ViewModel {
+function interpretView(
+  id: string,
+  v: Json,
+  tables: Map<string, TableModel>,
+  schema13: boolean
+): ViewModel {
   const config = obj(v['config']);
   const table = str(v['table']) || undefined;
   // Columns are a presentation overlay from the view config. An empty list means "render every
@@ -1377,7 +1385,8 @@ function interpretView(id: string, v: Json, tables: Map<string, TableModel>): Vi
     columns,
     defaultSort,
     tableConfig: type === 'table' ? interpretTableConfig(config) : undefined,
-    chartConfig: type === 'chart' ? interpretChartConfig(config, table ?? '', tables) : undefined,
+    chartConfig:
+      type === 'chart' ? interpretChartConfig(config, table ?? '', tables, schema13) : undefined,
     linking: interpretLinking(v['linking']),
   };
 }
@@ -1394,7 +1403,8 @@ const CHART_TYPES = new Set(['line', 'area', 'bar', 'candlestick', 'gauge']);
 function interpretChartConfig(
   config: Json,
   tableRef: string,
-  tables: Map<string, TableModel>
+  tables: Map<string, TableModel>,
+  schema13: boolean
 ): ChartViewConfig {
   const ct = str(config['chartType']);
   const known = ct === '' || CHART_TYPES.has(ct);
@@ -1403,7 +1413,10 @@ function interpretChartConfig(
   // (the validator guarantees exactly one at publish; the client leniently takes key[0] — a
   // pinned divergence in the charts vectors).
   let gauge: ChartViewConfig['gauge'];
-  if (chartType === 'gauge') {
+  // Honored only from 1.3 (the schema12 pins precedent): in an older KNOWN minor the binding is
+  // unvalidated data — the type still parses (the dial renders awaiting-value; the server rejects
+  // such documents at publish anyway, pinned in the charts vectors).
+  if (chartType === 'gauge' && schema13) {
     const g = obj(config['gauge']);
     const keyValue = str(g['keyValue']);
     const column = str(g['column']);

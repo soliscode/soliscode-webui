@@ -66,7 +66,8 @@
         "valid": true
       },
       "client": {
-        "chartType": "line"
+        "chartType": "line",
+        "unsupportedChartTypeAbsent": true
       }
     },
     {
@@ -415,7 +416,7 @@
       }
     },
     {
-      "name": "gauge under metadataVersion 1.2: server rejects (1.3 fence); client parses leniently (ADR-0015 minor tolerance) \u2014 pinned divergence",
+      "name": "gauge under metadataVersion 1.2: server rejects (1.3 fence); client parses the type but does NOT honor the unvalidated binding (the ADR-0023 pins precedent)",
       "metadata": {
         "metadataVersion": "1.2",
         "app": {
@@ -475,7 +476,7 @@
       },
       "client": {
         "chartType": "gauge",
-        "gaugeKeyValue": "total"
+        "gaugeBindingAbsent": true
       }
     },
     {
@@ -800,6 +801,278 @@
       "server": {
         "valid": false,
         "errorsContain": ["cannot declare a 'resubscribe' consume"]
+      },
+      "client": {
+        "chartType": "gauge"
+      }
+    },
+    {
+      "name": "gauge over a keyless VIRTUAL table: server rejects (key[] is declared metadata on both kinds \u2014 the skipped-rule regression)",
+      "metadata": {
+        "metadataVersion": "1.3",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          },
+          {
+            "id": "vt",
+            "type": "virtual",
+            "source": "cpu",
+            "pipeline": [
+              {
+                "op": "filter",
+                "expr": "true"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "vt",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["exactly one declared key"]
+      },
+      "client": {
+        "chartType": "gauge",
+        "gaugeBindingAbsent": true
+      }
+    },
+    {
+      "name": "gauge keyValue must be a string: a JSON number is rejected (Jackson would coerce; the client's strict parse drops the binding)",
+      "metadata": {
+        "metadataVersion": "1.3",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": 42,
+                  "column": "percent"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["non-empty string 'keyValue'"]
+      },
+      "client": {
+        "chartType": "gauge",
+        "gaugeBindingAbsent": true
+      }
+    },
+    {
+      "name": "gauge over a table whose key entry is not a declared column: server rejects",
+      "metadata": {
+        "metadataVersion": "1.3",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "bad",
+            "type": "source",
+            "source": "s1",
+            "key": ["ghost"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "bad",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "x",
+                  "column": "percent"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is not a declared column"]
+      },
+      "client": {
+        "chartType": "gauge"
+      }
+    },
+    {
+      "name": "a 'filter' consume on a gauge view: server rejects (both overlay reactions replace the row-binding filter)",
+      "metadata": {
+        "metadataVersion": "1.3",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                }
+              },
+              "linking": {
+                "consumes": [
+                  {
+                    "type": "fdc3.instrument",
+                    "reaction": "filter",
+                    "fields": {
+                      "core": "id.ticker"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["cannot declare a 'filter' consume"]
       },
       "client": {
         "chartType": "gauge"

@@ -589,7 +589,9 @@ export function createGaugeFeed(
       return [value];
     },
     setWindow(): void {
-      // A dial has no point budget — width is irrelevant.
+      // A dial has no point budget, but a re-init (theme switch) re-seeds the series with the
+      // NaN awaiting datum — stay re-suppliable or a LIVE dial blanks to the em-dash (review).
+      dirtyFlag = true;
     },
     dispose(): void {
       off();

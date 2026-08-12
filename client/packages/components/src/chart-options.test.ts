@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest';
 import type { ChartViewConfig } from './chart-config.js';
 import {
   buildChartOption,
+  GAUGE_SERIES_ID,
   buildSeries,
   buildVolumeSeries,
   registerChartType,
@@ -188,6 +189,42 @@ describe('buildChartOption', () => {
       { type: 'inside', xAxisIndex: [0, 1] },
       { type: 'slider', xAxisIndex: [0, 1], bottom: 8, height: 16 },
     ]);
+  });
+
+  it('gauge: a self-contained option — dial bounds, merge id, awaiting em-dash, no cartesian chrome (#123)', () => {
+    const option = buildChartOption(
+      config({
+        chartType: 'gauge',
+        gauge: {
+          keyColumn: 'core',
+          keyValue: 'total',
+          column: 'percent',
+          min: 0,
+          max: 100,
+          unit: '%',
+        },
+      })
+    );
+    expect(option.grid).toBeUndefined();
+    expect(option.legend).toBeUndefined();
+    expect(option.dataZoom).toBeUndefined();
+    expect(option.xAxis).toBeUndefined();
+    const s = series(option)[0] as {
+      id?: string;
+      type?: string;
+      min?: number;
+      max?: number;
+      data?: unknown[];
+      detail?: { formatter?: (v: number) => string };
+    };
+    expect(s.id).toBe(GAUGE_SERIES_ID);
+    expect(s.type).toBe('gauge');
+    expect(s.min).toBe(0);
+    expect(s.max).toBe(100);
+    // The NaN seed datum + formatter ARE the awaiting-value state (T16): em-dash until a value.
+    expect(Number.isNaN(s.data?.[0])).toBe(true);
+    expect(s.detail?.formatter?.(Number.NaN)).toBe('—');
+    expect(s.detail?.formatter?.(42.35)).toBe('42.4%');
   });
 
   it('keeps a single grid for a candlestick with no volume', () => {
