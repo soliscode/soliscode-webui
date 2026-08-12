@@ -14,7 +14,7 @@ import { volumeSeriesId, volumeTemplate } from './chart-options.js';
 const DEFAULT_SERIES_CAP = 64;
 
 /** One ECharts data item: `[x, y]` (line/area/bar) or `[x, open, close, low, high]` (candlestick). */
-export type ChartDatum = number[];
+export type ChartDatum = number[] | number;
 
 /** A chart series' data source: dirty tracking, the render array, width-driven re-windowing, teardown. */
 export interface SeriesFeed {
@@ -542,6 +542,63 @@ export interface FlushScheduler {
  * the dirty feeds, build `{series:[{id,data}]}`, and apply it with `lazyUpdate` so ECharts merges by
  * id without re-supplying untouched series.
  */
+/**
+ * The gauge's single-value feed (#123): reads the ONE-row filtered store via `rows()` + `onChange`
+ * and renders `[value]` (a single numeric datum — the ECharts gauge shape). It MATCHES the bound
+ * row (the key column's value equals the binding's `keyValue`) rather than trusting position, so
+ * any filter divergence degrades to the awaiting-value state (`[NaN]` → the dial's em-dash detail),
+ * never to a plausible-looking wrong number. Implements {@link SeriesFeed}, so it rides the same
+ * FlushScheduler ≤1-setOption-per-frame path and paint-pause-while-hidden gating as series feeds.
+ */
+export function createGaugeFeed(
+  store: PanelStore,
+  binding: { keyColumn: string; keyValue: string; column: string },
+  seriesId: string,
+  onDirty: () => void
+): SeriesFeed {
+  let value = Number.NaN;
+  let dirtyFlag = true; // render the awaiting state on the first flush
+
+  const read = (): void => {
+    let next = Number.NaN;
+    for (const row of store.rows()) {
+      const key = row.fields[binding.keyColumn];
+      if (key !== undefined && String(key) === binding.keyValue) {
+        const raw = row.fields[binding.column];
+        const parsed = typeof raw === 'number' ? raw : Number(raw);
+        next = Number.isFinite(parsed) ? parsed : Number.NaN;
+        break;
+      }
+    }
+    if (!Object.is(next, value)) {
+      value = next;
+      dirtyFlag = true;
+      onDirty();
+    }
+  };
+  const off = store.onChange(read);
+  read();
+
+  return {
+    id: seriesId,
+    get dirty(): boolean {
+      return dirtyFlag;
+    },
+    renderData(): ChartDatum[] {
+      dirtyFlag = false;
+      return [value];
+    },
+    setWindow(): void {
+      // A dial has no point budget, but a re-init (theme switch) re-seeds the series with the
+      // NaN awaiting datum — stay re-suppliable or a LIVE dial blanks to the em-dash (review).
+      dirtyFlag = true;
+    },
+    dispose(): void {
+      off();
+    },
+  };
+}
+
 export function createFlushScheduler(
   target: ChartTarget,
   feeds: readonly SeriesFeed[],

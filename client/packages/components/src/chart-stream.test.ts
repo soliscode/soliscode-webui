@@ -6,6 +6,7 @@ import type { ChartViewConfig } from './chart-config.js';
 import { buildChartOption, volumeSeriesId } from './chart-options.js';
 import {
   createFlushScheduler,
+  createGaugeFeed,
   createSeriesFeeds,
   createSeriesKeyController,
   type ChartDatum,
@@ -255,7 +256,8 @@ describe('createSeriesKeyController', () => {
       );
     }
     const [feed] = controller.feeds;
-    const data = feed?.renderData() ?? [];
+    // ChartDatum widened for the gauge's scalar datum (#123): narrow back to the point tuples here.
+    const data = (feed?.renderData() ?? []).filter((d): d is number[] => Array.isArray(d));
     expect(data).toHaveLength(3); // 5 raw points → LTTB to the 3-point budget
     expect(data[0]?.[0]).toBe(1); // first kept
     expect(data[data.length - 1]?.[0]).toBe(5); // last kept
@@ -694,5 +696,72 @@ describe('createFlushScheduler', () => {
     expect(calls).toHaveLength(0);
     scheduler.request(); // disposed → never schedules again
     expect(queue).toHaveLength(0);
+  });
+});
+
+describe('createGaugeFeed (#123)', () => {
+  const BINDING = { keyColumn: 'core', keyValue: 'total', column: 'percent' };
+
+  function seed(store: PanelStore, rows: [number, string, number][]): void {
+    store.applyDelta(
+      delta({
+        upserts: rows.map(([index, core, percent]) => row(index, core, { core, percent })),
+        totalRows: rows.length,
+      })
+    );
+  }
+
+  it('matches the BOUND row by key-column value — never position — and degrades to NaN', () => {
+    const store = new PanelStore(immediateRaf);
+    const feed = createGaugeFeed(store, BINDING, 'gauge-value', () => undefined);
+    // cpu0 sits at index 0: a positional read would deliver 7 — the #123 blocker's regression pin.
+    seed(store, [
+      [0, 'cpu0', 7],
+      [1, 'total', 42],
+    ]);
+    expect(feed.renderData()).toEqual([42]);
+
+    // The bound row disappearing degrades to the awaiting NaN, not another row's value.
+    store.applyDelta(delta({ deletes: [{ index: 1, key: 'total' }], totalRows: 1 }));
+    const data = feed.renderData();
+    expect(Number.isNaN(data[0])).toBe(true);
+    feed.dispose();
+  });
+
+  it('dirty tracks value CHANGES (no re-dirty on identical values)', () => {
+    const store = new PanelStore(immediateRaf);
+    const feed = createGaugeFeed(store, BINDING, 'gauge-value', () => undefined);
+    seed(store, [[0, 'total', 10]]);
+    expect(feed.dirty).toBe(true);
+    feed.renderData();
+    expect(feed.dirty).toBe(false);
+
+    seed(store, [[0, 'total', 10]]); // identical value → no dirty
+    expect(feed.dirty).toBe(false);
+    seed(store, [[0, 'total', 11]]);
+    expect(feed.dirty).toBe(true);
+    feed.dispose();
+  });
+
+  it('setWindow marks dirty so a chart re-init (theme switch) re-supplies a LIVE dial (review)', () => {
+    const store = new PanelStore(immediateRaf);
+    const feed = createGaugeFeed(store, BINDING, 'gauge-value', () => undefined);
+    seed(store, [[0, 'total', 55]]);
+    feed.renderData();
+    expect(feed.dirty).toBe(false);
+    feed.setWindow(400);
+    expect(feed.dirty).toBe(true);
+    expect(feed.renderData()).toEqual([55]);
+    feed.dispose();
+  });
+
+  it('dispose stops the store subscription', () => {
+    const store = new PanelStore(immediateRaf);
+    const feed = createGaugeFeed(store, BINDING, 'gauge-value', () => undefined);
+    seed(store, [[0, 'total', 1]]);
+    feed.renderData();
+    feed.dispose();
+    seed(store, [[0, 'total', 99]]);
+    expect(feed.dirty).toBe(false);
   });
 });

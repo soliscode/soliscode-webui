@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.2",
+  "metadataVersion": "1.3",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -105,6 +105,10 @@
         {
           "id": "availableBytes",
           "type": "int64"
+        },
+        {
+          "id": "usedPercent",
+          "type": "float64"
         },
         {
           "id": "sampleTime",
@@ -222,6 +226,51 @@
           "historyDepth": 600,
           "maxPoints": 600
         }
+      }
+    },
+    {
+      "id": "panel.gauges",
+      "title": "System Gauges",
+      "layout": {
+        "direction": "row",
+        "children": [
+          {
+            "view": {
+              "id": "gauge-cpu",
+              "type": "chart",
+              "table": "cpu",
+              "title": "CPU",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent",
+                  "min": 0,
+                  "max": 100,
+                  "unit": "%"
+                }
+              }
+            }
+          },
+          {
+            "view": {
+              "id": "gauge-memory",
+              "type": "chart",
+              "table": "memory",
+              "title": "Memory",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "physical",
+                  "column": "usedPercent",
+                  "min": 0,
+                  "max": 100,
+                  "unit": "%"
+                }
+              }
+            }
+          }
+        ]
       }
     }
   ]

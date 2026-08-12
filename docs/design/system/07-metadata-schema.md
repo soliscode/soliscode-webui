@@ -195,8 +195,13 @@ disambiguates when several handle it); the server rejects an `intent` target no 
 
 Hierarchical example (order blotter): `"hierarchy": { "parentKey": "parentOrderId" }` in a table
 view's config enables tree display over a self-referencing key. Chart view config names the chart
-type, series→column bindings, and history depth; a form view's config (or a top-level `command`)
-references a command and lays out its parameters.
+type, series→column bindings, and history depth; the known chart types are pinned cross-language
+by `metadata/vectors/charts` (features/charts.md T2). A `gauge` chart (metadataVersion 1.3+,
+features/charts.md T16) binds `gauge: { keyValue, column, min?, max?, unit? }` INSTEAD of
+`xAxis`/`series` — the value of `column` on the row whose single declared key column equals
+`keyValue` (the key column's value, not a RecordKey; tables without exactly one declared key
+entry are rejected for gauge; `min < max`, defaulting 0/100). A form view's
+config (or a top-level `command`) references a command and lays out its parameters.
 
 ### Panel linking (per view)
 
@@ -418,10 +423,12 @@ contrast lint (Q5).
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently 1.1 (ADR-0022 extends ADR-0015): the server validates only known versions and
+  currently 1.3 (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding, #123 — each extends
+  ADR-0015): the server validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation
-  rules may be version-conditional (e.g. the menu-item allow-list applies from 1.1).
+  rules may be version-conditional (e.g. the menu-item allow-list applies from 1.1; the gauge
+  binding — and its relaxation of the xAxis/series requirement for that type — from 1.3).
 - `app.version` is semver. **Additive** changes (new panels/tables/commands, new optional config)
   are minor and adopted live by connected clients via `METADATA_UPDATE`. **Breaking** changes
   (removed/retyped columns, removed panels) are major; open panels on affected views show

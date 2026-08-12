@@ -63,7 +63,7 @@ in-flight commands surface as UNKNOWN outcome (R12) — per ADR-0002 and the doc
 
 ## Phase 2 — Hardening and breadth
 
-- Additional chart types (heatmap, scatter, gauge, treemap; full ECharts catalog exposure).
+- Additional chart types, one tracked feature per type (gauge/pie/scatter/heatmap first — features/charts.md T2, #122).
 - Text/code editor component (Monaco) and editor-backed views.
 - Additional data-source plugins: document DB (MongoDB), time-series (e.g. TimescaleDB/InfluxDB),
   RabbitMQ.

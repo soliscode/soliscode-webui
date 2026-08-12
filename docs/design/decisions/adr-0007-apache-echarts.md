@@ -52,6 +52,12 @@ chart types); its full option model is far wider than the wrapper exposes, so th
 deliberately constrain usage to streaming-safe patterns; per-instance memory across many panels
 needs watching (R10).
 
+**Catalog governance (2026-08-12, #122/#123)**: the "full option model" exposure is governed
+per-type — each new chart type is a tracked feature with a typed binding (features/charts.md
+T2 catalog); cartesian types extend the per-series `registerChartType` seam, non-cartesian
+types the whole-option `registerChartOptionBuilder` seam; the raw `echartsOptions`
+pass-through stays subordinate to typed bindings (a later Phase-2 idea, not the default path).
+
 **Follow-up obligations**: wrapper component design at `components/frontend/charts.md`; chart
 panel memory measured in the Playwright/CDP budget suite (R1 budget, R10); benchmark the
 streaming path at L6 max cadence in the M-milestone perf runs; keep uPlot noted as a contingency

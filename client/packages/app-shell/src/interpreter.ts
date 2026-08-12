@@ -724,6 +724,8 @@ export function interpret(json: string): AppModel {
   // is 1.2+; in an older document the field is ignored — publish tolerates unknown chrome
   // subfields there, so honoring it would mean acting on unvalidated data).
   const schema12 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 2;
+  // The gauge binding is 1.3+ (#123): same rule — an older KNOWN minor never honors it.
+  const schema13 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 3;
   const appNode = obj(root['app']);
   const app: AppInfo = {
     id: str(appNode['id']),
@@ -761,7 +763,7 @@ export function interpret(json: string): AppModel {
     if (!id) {
       continue;
     }
-    panels.set(id, interpretPanel(id, p, actions));
+    panels.set(id, interpretPanel(id, p, actions, tables, schema13));
   }
 
   const commands = new Map<string, CommandDefinition>();
@@ -1261,7 +1263,13 @@ function registerActions(actions: ActionRegistry, scope: ActionScope, raw: unkno
   }
 }
 
-function interpretPanel(id: string, p: Json, actions: ActionRegistry): PanelModel {
+function interpretPanel(
+  id: string,
+  p: Json,
+  actions: ActionRegistry,
+  tables: Map<string, TableModel>,
+  schema13: boolean
+): PanelModel {
   registerActions(actions, { kind: 'panel', panelId: id }, arr(p['actions']));
   // One monotonic counter across the whole panel: defaulted view ids are unique and follow
   // document order (depth-first), so per-view workspace state keyed `${panelId}/${viewId}` never
@@ -1276,7 +1284,7 @@ function interpretPanel(id: string, p: Json, actions: ActionRegistry): PanelMode
       { kind: 'row', panelId: id, viewId },
       arr(obj(v['config'])['rowActions'])
     );
-    return { kind: 'view', view: interpretView(viewId, v) };
+    return { kind: 'view', view: interpretView(viewId, v, tables, schema13) };
   };
   // Recursively parse a layout node: a split (has a `children` array) or a leaf view.
   const walk = (node: Json): LayoutNode => {
@@ -1341,7 +1349,12 @@ function interpretLinking(value: unknown): LinkBinding | undefined {
   return emits.length > 0 || consumes.length > 0 ? { emits, consumes } : undefined;
 }
 
-function interpretView(id: string, v: Json): ViewModel {
+function interpretView(
+  id: string,
+  v: Json,
+  tables: Map<string, TableModel>,
+  schema13: boolean
+): ViewModel {
   const config = obj(v['config']);
   const table = str(v['table']) || undefined;
   // Columns are a presentation overlay from the view config. An empty list means "render every
@@ -1372,18 +1385,53 @@ function interpretView(id: string, v: Json): ViewModel {
     columns,
     defaultSort,
     tableConfig: type === 'table' ? interpretTableConfig(config) : undefined,
-    chartConfig: type === 'chart' ? interpretChartConfig(config) : undefined,
+    chartConfig:
+      type === 'chart' ? interpretChartConfig(config, table ?? '', tables, schema13) : undefined,
     linking: interpretLinking(v['linking']),
   };
 }
 
-/** The MVP chart types; anything else falls back to `line` (the server validates the real set). */
-const CHART_TYPES = new Set(['line', 'area', 'bar', 'candlestick']);
+/**
+ * The chart types this bundle knows, pinned cross-language by `metadata/vectors/charts` (#122).
+ * An UNKNOWN declared type is carried on `unsupportedChartType` so the view renders an explicit
+ * placeholder naming it (#123) — the old silent default-to-line is retired for declared types;
+ * an EMPTY declaration still defaults to `line` (the bare-config case).
+ */
+const CHART_TYPES = new Set(['line', 'area', 'bar', 'candlestick', 'gauge']);
 
 /** Parse a chart view's `config` block into the normalized {@link ChartViewConfig} (doc 07). */
-function interpretChartConfig(config: Json): ChartViewConfig {
+function interpretChartConfig(
+  config: Json,
+  tableRef: string,
+  tables: Map<string, TableModel>,
+  schema13: boolean
+): ChartViewConfig {
   const ct = str(config['chartType']);
+  const known = ct === '' || CHART_TYPES.has(ct);
   const chartType = (CHART_TYPES.has(ct) ? ct : 'line') as ChartType;
+  // The T16 single-value binding (#123): keyColumn derives from the table's single declared key
+  // (the validator guarantees exactly one at publish; the client leniently takes key[0] — a
+  // pinned divergence in the charts vectors).
+  let gauge: ChartViewConfig['gauge'];
+  // Honored only from 1.3 (the schema12 pins precedent): in an older KNOWN minor the binding is
+  // unvalidated data — the type still parses (the dial renders awaiting-value; the server rejects
+  // such documents at publish anyway, pinned in the charts vectors).
+  if (chartType === 'gauge' && schema13) {
+    const g = obj(config['gauge']);
+    const keyValue = str(g['keyValue']);
+    const column = str(g['column']);
+    const keyColumn = tables.get(tableRef)?.key[0] ?? '';
+    if (keyValue !== '' && column !== '' && keyColumn !== '') {
+      gauge = {
+        keyColumn,
+        keyValue,
+        column,
+        min: num(g['min']) ?? 0,
+        max: num(g['max']) ?? 100,
+        unit: str(g['unit']) || undefined,
+      };
+    }
+  }
 
   const series: ChartSeries[] = arr(config['series'])
     .map(obj)
@@ -1425,6 +1473,8 @@ function interpretChartConfig(config: Json): ChartViewConfig {
     seriesCap: num(config['seriesCap']),
     // Anything but an explicit 'top' is the default bottom band (T13, #117).
     legendPosition: config['legendPosition'] === 'top' ? 'top' : 'bottom',
+    gauge,
+    unsupportedChartType: known ? undefined : ct,
     historyDepth: num(config['historyDepth']) ?? 1000,
     maxPoints: num(config['maxPoints']),
     updateCadenceMs: num(config['updateCadenceMs']),

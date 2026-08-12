@@ -92,6 +92,8 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     public static final String COL_TOTAL_BYTES = "totalBytes";
     public static final String COL_USED_BYTES = "usedBytes";
     public static final String COL_AVAILABLE_BYTES = "availableBytes";
+    /** used/total × 100 (float64), {@code 0} when {@code totalBytes ≤ 0} — the gauge feed (#123). */
+    public static final String COL_USED_PERCENT = "usedPercent";
 
     private static final String PLUGIN_ID = "soliscode.system";
     private static final int DEFAULT_SAMPLE_INTERVAL_MS = 2000;
@@ -532,12 +534,17 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                     return;
                 }
                 final long used = sample.totalBytes() - sample.availableBytes();
+                // The degenerate case matches the cpu rule (demo-system-app.md §Slice 2b): a
+                // zero-capacity pool (swap on swapless hosts) reads 0%, never NaN.
+                final double usedPercent =
+                        sample.totalBytes() <= 0 ? 0.0 : used * 100.0 / sample.totalBytes();
                 if (!emitted.contains(sample.id())) {
                     listener.onRecord(RecordKey.of(sample.id()), FieldMap.builder()
                             .string(COL_ID, sample.id())
                             .int64(COL_TOTAL_BYTES, sample.totalBytes())
                             .int64(COL_USED_BYTES, used)
                             .int64(COL_AVAILABLE_BYTES, sample.availableBytes())
+                            .float64(COL_USED_PERCENT, usedPercent)
                             .int64(COL_SAMPLE_TIME, sampleTime)
                             .build());
                     emitted.add(sample.id());
@@ -545,6 +552,7 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                     final FieldMap.Builder patch = FieldMap.builder()
                             .int64(COL_USED_BYTES, used)
                             .int64(COL_AVAILABLE_BYTES, sample.availableBytes())
+                            .float64(COL_USED_PERCENT, usedPercent)
                             .int64(COL_SAMPLE_TIME, sampleTime);
                     final Long priorTotal = lastTotal.get(sample.id());
                     if (priorTotal == null || priorTotal != sample.totalBytes()) {

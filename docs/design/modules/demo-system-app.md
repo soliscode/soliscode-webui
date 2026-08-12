@@ -293,6 +293,25 @@ findings today, and this slice adds none.
   legend contains `total` plus at least one per-core series, the memory legend contains
   `physical`/`swap`, and the view survives two sample ticks without error.
 
+## Slice 2b: the Gauges panel (#123 consumer)
+
+The gauge chart type's demo consumer, landing with #123: **`panel.gauges`** ("System Gauges"),
+the demo's first **multi-view panel** — a row-split layout tree of two `gauge` views:
+
+- **CPU** — `{table: cpu, gauge: {keyValue: "total", column: "percent"}}` (0–100, unit `%`).
+- **Memory** — `{table: memory, gauge: {keyValue: "physical", column: "usedPercent"}}`: a NEW
+  plugin-computed float64 column on the memory table, `used/total × 100`, `0` when
+  `totalBytes ≤ 0` (the swap row on swapless hosts — same degenerate-case rule as cpu), riding
+  the existing per-sweep usage patch. A `derive` virtual table over `memory` could compute this
+  in metadata instead; the plugin column is chosen for slice simplicity and because it is
+  genuine source data — the vtable alternative is noted, not needed.
+
+demo-system.json moves to metadataVersion 1.3 (the gauge binding). First-run defaults gain the
+panel (processes, cpu, memory, gauges). **Restart required**: the monolith's served schemas are
+boot-frozen (§serving path) — the new column + metadata apply on the next start, never to a
+live republish (plugin and metadata ship together in the monolith bundle, so ordering is
+atomic).
+
 ## Later slices (roadmap, not designed here)
 
 3. **Current-value pie charts** — e.g. memory by top-N processes, filesystem usage. Drives the
