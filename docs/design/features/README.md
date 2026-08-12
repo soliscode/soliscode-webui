@@ -11,7 +11,7 @@ surface per [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
 | Spec | Summary | Phase |
 |------|---------|-------|
 | [tables.md](tables.md) | Virtualized real-time grid: flashing conflated updates, server-side sort/filter/search, column layout/groups, editable columns, tree rows, selection, keyboard | MVP |
-| [charts.md](charts.md) | ECharts-based streaming charts with metadata series bindings, zoom/crosshair/legend, downsampling | MVP (line/bar/area/candlestick); Phase 2 (per-type catalog, charts.md T2/#122) |
+| [charts.md](charts.md) | ECharts-based streaming charts: shared streaming/zoom/legend behavior + the type catalog; per-type specs under [charts/](charts/) (one doc per type, #127) | MVP (line/bar/area/candlestick); Phase 2 (per-type catalog, charts.md T2/#122) |
 | [layout-and-windowing.md](layout-and-windowing.md) | Dockview panels (tabs/splits/float/drag-dock), multiple top-level windows on one connection, panel moves, panel header anatomy | MVP |
 | [workspaces.md](workspaces.md) | Named workspaces, autosave, restore SLOs (L7/L8), per-panel view state, default from metadata, multi-device | MVP |
 | [themes.md](themes.md) | Independent color × density axes; two-tier-editable semantic palette (anchors → component aliases; seeds optional); built-in/app/user-owned themes; light/dark, OS sync, WCAG 2.1 AA | MVP (sharing Phase 2) |

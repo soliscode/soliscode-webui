@@ -4,17 +4,17 @@
  * {@link ./table-config}, it lives in `@soliscode/components` — below the shell's interpreter — so
  * the chart depends on no shell types; the shell parses metadata into this shape.
  *
- * MVP chart types are `line | area | bar | candlestick` (doc 02; features/charts.md T1); the full
+ * MVP chart types are `line | area | bar | candlestick` (doc 02; features/charts/line-bar-area.md T1); the full
  * ECharts catalog arrives in Phase 2 via an `echartsOptions` pass-through (T2), not modeled here.
  * This is the structural contract; presentation defaults (palette colors, axis fonts, point
  * budgets) are applied by the chart from the active theme, not baked in here.
  */
 
-/** The MVP chart types (features/charts.md T1). */
+/** The MVP chart types (features/charts/line-bar-area.md T1). */
 export type ChartType = 'line' | 'area' | 'bar' | 'candlestick' | 'gauge';
 
 /**
- * The gauge single-value binding (features/charts.md T16, #123): the value of `column` on the row
+ * The gauge single-value binding (features/charts/gauge.md T16, #123): the value of `column` on the row
  * whose single declared key column (`keyColumn`, interpreter-derived from the table's `key[]`)
  * equals `keyValue` — the key COLUMN's value, not a RecordKey. Current-value semantics.
  */

@@ -69,9 +69,10 @@ the empty column — a stated guard, not an accident). Because the filter is now
 correctness-critical, the two code paths that mutate it are bound by contract (#123 review
 round 2): the readopt comparison is **extended to include `filter`** (today it compares only
 `last`/`cadenceMs` — a re-pointed binding would silently keep the old row's live channel), and
-`consumes[].reaction: "resubscribe"` is **rejected at publish for gauge views** (a
-single-value dial has no scope to re-point; the link overlay REPLACES the filter wholesale,
-which would resurrect the first-row-in-key-order failure through the side door).
+BOTH link overlay reactions (`consumes[].reaction: "filter" | "resubscribe"`) are
+**rejected at publish for gauge views** (the link coordinator treats them as one overlay path
+that REPLACES the filter wholesale — either would resurrect the first-row-in-key-order failure
+through the side door; a single-value dial has no scope to re-point).
 Independently, `GaugeFeed` **matches the bound row** (key-column value equals the binding's
 `keyValue`) rather than trusting position — any filter divergence degrades to the
 awaiting-value state, never to a plausible-looking wrong number. An unknown `chartType`
