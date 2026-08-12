@@ -17,17 +17,19 @@ interface SolisChartProps extends PanelHostProps {
   config: ChartViewConfig;   // chart type, series bindings, history depth (doc 07)
 }
 interface ChartViewConfig {
-  chartType: 'line'|'area'|'bar'|'candlestick'|'gauge';
+  chartType: 'line'|'area'|'bar'|'candlestick'|'gauge'|'pie';
     // Cartesian Phase-2 types extend the per-SERIES registry (registerChartType); NON-cartesian
     // types register whole-option builders (registerChartOptionBuilder, #123) — see §Internal.
-  series: SeriesDef[];       // { id, column, keyFilter?, axis?, style? }; EMPTY for gauge
+  series: SeriesDef[];       // { id, column, keyFilter?, axis?, style? }; EMPTY for gauge/pie
   xAxis: { column: string; type: 'time'|'category' };
-    // Degenerate {column:'', type:'time'} for gauge (kept required so #111 axis resolution
+    // Degenerate {column:'', type:'time'} for gauge/pie (kept required so #111 axis resolution
     // stays total; it no-ops on the empty column — a stated guard).
   gauge?: { keyColumn: string; keyValue: string; column: string; min: number; max: number; unit?: string };
     // keyColumn is interpreter-derived from the table's single declared key (not metadata-authored).
     // The T16 single-value binding; present iff chartType === 'gauge' (metadata 1.3).
-  historyDepth: number;      // points retained per series (N/A for gauge)
+  pie?: { category: string; value: string; limit: number };
+    // The T18 category→value snapshot binding; present iff chartType === 'pie' (metadata 1.4).
+  historyDepth: number;      // points retained per series (N/A for gauge/pie)
 }
 // View-state schema (Workspace): { zoom?: Range; hiddenSeries?: string[] } — a HIDDEN-list
 // (#111): unknown/new series default visible. The pre-#111 `visibleSeries` allowlist is
@@ -55,6 +57,20 @@ value through the same `FlushScheduler` ≤1-`setOption`-per-frame path with the
 paint-pause-while-hidden gating as series feeds (`scPaints` observability included).
 `GaugeChart` joins the tree-shaken `echarts.use` set (a bundle-size line item every app pays —
 recorded here deliberately).
+
+**The pie is a server-SORTED top-N window (#124).** The second non-cartesian type follows the
+gauge's shape with one inversion: its subscription carries `sort: [{value desc}]` + a `limit`
+window instead of a filter — membership IS the ranking, so the link filter overlay stays legal
+(it scopes the population; it never collides with the pie's own spec, unlike the gauge). A
+`PieFeed` reads the windowed rows into keyed `{name, value, itemStyle}` slice data (ChartDatum
+widens again) on the same FlushScheduler/visibility path; `PieChart` joins the tree-shaken
+`echarts.use` set (bundle line item). **Slice identity is the ROW KEY** (the category is only
+the label — T18: duplicate labels render as distinct, identity-colored slices; the color is
+assigned explicitly from the slice key over the theme ramp, because ECharts' palette memoizes
+by NAME and reshuffles on data order). The option sets `stillShowZeroSum: false` with an
+explicit centered no-data state (the default draws an equal-slice pie from all-zero data).
+The sort joins the readopt identity **by value** (a serialized sort key beside the serialized
+filter — a reference compare of fresh arrays would needs-reload every readopt).
 
 **The gauge subscription is a server-filtered one-row window.** `keyFilter` is a client-side
 `PanelStore.series()` binding option and CANNOT scope a subscription; an unfiltered
@@ -190,6 +206,11 @@ changes also update the buffer's downsample budget. Resize is skipped while the 
   (which drew an empty cartesian chart for a gauge config under legal N±1 metadata skew,
   ADR-0015). The `metadata/vectors/charts` fixture pins this observable behavior client-side
   (the server rejects unknown types at publish — the divergence is deliberate defense depth).
+- **Pie no-data / degenerate values** (#124, T18): an empty window — or one whose every value
+  is zero/non-finite — renders the explicit centered no-data state (`stillShowZeroSum: false`;
+  the ECharts default draws N equal slices from all-zero data, a confident chart of nothing).
+  A single zero/non-finite value keeps its slice at zero angle. The value column's finiteness
+  is a SOURCE contract (#128 — the engine's sort comparator throws on NaN on the ingest path).
 - **Gauge awaiting/never-arriving value** (#123, T16): before the first datum — or forever, if
   the bound `keyValue` matches no row (a data-plane fact publish validation cannot see) — the
   dial renders the explicit awaiting-value state (no needle, em-dash label), distinguishable
@@ -232,6 +253,13 @@ the shared scheduler (D2 cohort skipping applies to charts too). R1: raw retenti
 `historyDepth`; render arrays reused. Contributes to `client.long_frames`, `client.freshness`.
 
 ## Testing notes
+
+Pie (#124): unit tests drive the option builder (slice keying/labels/colors, zero-sum-off,
+no-data state, forbidden percentages) and the `PieFeed` against a scripted `PanelStore`
+(window churn: enter/leave/re-rank re-shapes the slice array; duplicate labels stay distinct);
+the vectors fixture re-points the unsupported-type case to `not-a-chart` and adds the pie
+cases; the demo-system e2e asserts the top-N panel per VIEW (≥1 slice, the set survives two
+sample ticks).
 
 Gauge (#123): unit tests drive the whole-option builder (min/max/unit, awaiting state, clamp
 label) and the `GaugeFeed` against a scripted `PanelStore`; the `metadata/vectors/charts`
