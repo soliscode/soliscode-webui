@@ -278,7 +278,7 @@ gets no such path — a blank bind **is** a parse error on both sides.
   stay menu-layout data), so `menus[]` keeps working. Demoting `menus[]` to ordering/grouping hints only
   is the later target, once the action schema grows explicit ordering/grouping (see Migration).
 - **Panel header** (panel) — `primary` actions as toolbar buttons, the rest in the header overflow
-  menu, beside the framework built-ins (close/float/move-to-window) the layout manager already
+  menu, beside the framework built-ins (close/float/pop-out — #118, #119) the layout manager already
   renders. **As built (B3c, see the ADR's 2026-07-20 amendment)** this is a panel-level *content*
   toolbar — a `.sc-panel-header` strip at the top of the panel body, above its view layout — **not**
   chrome inside the Dockview tab. The **overflow menu is now implemented (#70)**: a shared

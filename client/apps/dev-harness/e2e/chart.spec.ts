@@ -14,7 +14,7 @@ test.afterEach(async ({ page }) => {
     return;
   }
   const before = (await shell.getAttribute('data-workspace-saved-revision')) ?? '';
-  const closers = page.locator('.dv-default-tab-action');
+  const closers = page.locator('.sc-tab-close');
   let closedAny = false;
   for (let open = await closers.count(); open > 0; open = await closers.count()) {
     await closers.first().click();

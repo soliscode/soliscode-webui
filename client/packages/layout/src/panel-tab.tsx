@@ -1,12 +1,21 @@
 /**
- * The panel tab renderer (panel linking, ADR-0016): Dockview's default tab (title + close + drag,
- * unchanged) plus a per-panel **link control** — an accessible colored-channel picker. Choosing a
- * colour joins that link channel; choosing Unlinked leaves. Membership itself is owned by the host
- * (framework-owned panel state, persisted in the Workspace) and reached through {@link LinkControlContext}
- * so this package stays free of the connection/bus (doc 12) — the host wires the picker to `linkBus`.
+ * The panel tab renderer (panel linking ADR-0016; tab anatomy #118): the link control, Dockview's
+ * default tab body (title + drag; its close hidden), then the icon-only **pop-out button** and a
+ * locally-rendered **close button** — pop-out sits immediately left of close. Pop-out moves the
+ * panel to a NEW window in the user's gesture; moving to an EXISTING window is the cross-window
+ * tab drag (#119 tracks the accessible non-drag surface). Link membership is owned by the host
+ * (framework-owned panel state, persisted in the Workspace) and reached through
+ * {@link LinkControlContext} so this package stays free of the connection/bus (doc 12).
  *
- * a11y (Q5): the control is a native `<select>` (keyboard + screen-reader native); colour is never the
- * only cue — a text label accompanies the swatch, and the select carries an `aria-label`.
+ * a11y (Q5): the link control is a native `<select>` (keyboard + screen-reader native); colour is
+ * never the only cue — a text label accompanies the swatch, and every icon-only button carries a
+ * title-qualified `aria-label` (a 6-tab strip must not read as six identical "Close" buttons; the
+ * name captures the mount-time title — acceptable, titles are static today). Middle-click close is
+ * reimplemented on the tab wrapper (dockview's own path is disabled by `hideClose`).
+ *
+ * Deliberate departure from dockview chrome (#118 review): dockview hover-reveals its close button
+ * on inactive tabs; these buttons are ALWAYS visible (pop-out discoverability, and chart.spec's
+ * teardown depends on always-visible closers) and have no hover feedback (inline styles).
  */
 import { DockviewDefaultTab, type IDockviewPanelHeaderProps } from 'dockview';
 import { createContext, useContext, useEffect, useState, type ReactElement } from 'react';
@@ -141,18 +150,6 @@ export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
   const membership = useContext(LinkControlContext);
   const moveTargets = useContext(MoveControlContext);
   const panelId = props.api.id;
-  // The live move-target list, kept current via the host's subscription (windows open/close).
-  const [moveTargetOptions, setMoveTargetOptions] = useState<{ windowId: string; label: string }[]>(
-    () => moveTargets?.targets() ?? []
-  );
-  useEffect(() => {
-    if (!moveTargets) {
-      return undefined;
-    }
-    return moveTargets.subscribe(() => {
-      setMoveTargetOptions(moveTargets.targets());
-    });
-  }, [moveTargets]);
   const [channel, setChannel] = useState<string>(() => membership?.get(panelId) ?? CHANNEL_NONE);
   useEffect(() => {
     if (!membership) {
@@ -167,8 +164,49 @@ export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
     });
   }, [membership, panelId]);
 
+  // Interactive chrome inside a draggable tab: preventDefault on pointerdown blocks the HTML5
+  // drag source on .dv-tab (the dominant mouse path — dockview's own close-button treatment);
+  // stopPropagation halts dockview-core's pointer listeners. The mousedown stop is belt-and-braces
+  // for pointer-event-less paths.
+  const chromeGuard = {
+    onPointerDown: (e: { stopPropagation: () => void; preventDefault: () => void }): void => {
+      e.stopPropagation();
+      e.preventDefault();
+    },
+    onMouseDown: (e: { stopPropagation: () => void }): void => {
+      e.stopPropagation();
+    },
+  };
+  const buttonStyle = {
+    display: 'inline-flex',
+    alignItems: 'center',
+    justifyContent: 'center',
+    font: 'inherit',
+    fontSize: '12px',
+    lineHeight: 1,
+    width: '20px',
+    height: '20px',
+    padding: 0,
+    background: 'transparent',
+    border: 'none',
+    borderRadius: '2px',
+    color: 'var(--sc-color-text-secondary, #555)',
+    cursor: 'pointer',
+    flex: 'none',
+  } as const;
+
   return (
-    <div className="sc-panel-tab" style={{ display: 'flex', alignItems: 'center', gap: '4px' }}>
+    <div
+      className="sc-panel-tab"
+      style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
+      // Middle-click closes the panel — parity with dockview's default tab, whose own
+      // middle-click path is disabled by `hideClose` (#118).
+      onPointerUp={(e) => {
+        if (e.button === 1) {
+          props.api.close();
+        }
+      }}
+    >
       {membership ? (
         <LinkControl
           channels={membership.channels}
@@ -178,49 +216,40 @@ export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
           }}
         />
       ) : null}
+      <DockviewDefaultTab {...props} hideClose />
       {moveTargets ? (
-        <select
-          className="sc-move-window"
-          aria-label="Move panel to window"
-          title="Move to window"
-          data-testid={`move-window-${panelId}`}
-          value=""
-          // Interactive chrome inside a draggable tab: don't start a tab drag (same as LinkControl).
-          onPointerDown={(e) => {
-            e.stopPropagation();
-          }}
-          onMouseDown={(e) => {
-            e.stopPropagation();
-          }}
-          onChange={(e) => {
+        <button
+          type="button"
+          className="sc-popout-button"
+          aria-label={`Open ${props.api.title ?? panelId} in new window`}
+          title="Open in new window"
+          data-testid={`popout-${panelId}`}
+          {...chromeGuard}
+          onClick={() => {
             // Runs in the user's gesture: the new-window path's window.open stays popup-safe.
-            const value = e.target.value;
-            if (value === 'new') {
-              moveTargets.moveToNewWindow(panelId);
-            } else if (value !== '') {
-              moveTargets.moveToWindow(panelId, value);
-            }
+            // Moving to an EXISTING window is the cross-window tab drag (#119 tracks the
+            // accessible non-drag surface).
+            moveTargets.moveToNewWindow(panelId);
           }}
-          style={{
-            font: 'inherit',
-            fontSize: '11px',
-            background: 'transparent',
-            border: 'none',
-            color: 'var(--sc-color-text-secondary, #555)',
-            cursor: 'pointer',
-            width: '2.4em',
-          }}
+          style={buttonStyle}
         >
-          <option value="">↗</option>
-          <option value="new">New window</option>
-          {moveTargetOptions.map((target) => (
-            <option key={target.windowId} value={target.windowId}>
-              {target.label}
-            </option>
-          ))}
-        </select>
+          <span aria-hidden="true">↗</span>
+        </button>
       ) : null}
-      <DockviewDefaultTab {...props} />
+      <button
+        type="button"
+        className="sc-tab-close"
+        aria-label={`Close ${props.api.title ?? panelId}`}
+        title="Close"
+        data-testid={`close-${panelId}`}
+        {...chromeGuard}
+        onClick={() => {
+          props.api.close();
+        }}
+        style={buttonStyle}
+      >
+        <span aria-hidden="true">✕</span>
+      </button>
     </div>
   );
 }

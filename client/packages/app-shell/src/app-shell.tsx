@@ -1960,7 +1960,7 @@ function MainShell({
         capture,
       });
       pending.timer = setTimeout(() => {
-        // No panelAdopted in time (the target closed between the menu opening and the click):
+        // No panelAdopted in time (the target closed just before the move was invoked):
         // reopen from the held capture — the same fallback as the new-window path.
         pendingMovesRef.current.delete(adoptId);
         const current = controllerRef.current;
@@ -1982,8 +1982,10 @@ function MainShell({
     [connection, panelFramework, openFromCapture, scheduleSave]
   );
 
-  // The move-target surface the panel tabs render (layout MoveTargets): live registry windows
-  // labelled by panel count, kept current via the registry-change notifications.
+  // The move-target surface the panel tabs render (layout MoveTargets). Since #118 the tab uses
+  // only moveToNewWindow (the pop-out button); targets()/subscribe()/moveToWindow have no
+  // production caller and are RETAINED for the #119 accessible move-to-existing surface — the
+  // e2e direct-adoption coverage is drag-window.spec's real synthesized drop.
   const moveTargets = useMemo(
     () => ({
       targets: (): { windowId: string; label: string }[] =>
@@ -2203,7 +2205,7 @@ function MainShell({
             // The window demonstrably exists: clear any dismiss tombstone and its prompt entry.
             dismissedKeysRef.current.delete(registry.fragment.savedKey);
             setRestorables((prev) => prev.filter((r) => r.key !== registry.fragment.savedKey));
-            notifyTargetListeners(); // the move-target menus refresh (slice 3)
+            notifyTargetListeners(); // move-target observers refresh (retained for #119)
             scheduleMergeSaveRef.current(); // no-op unless this window is the saver
           }
           return;
@@ -2228,7 +2230,7 @@ function MainShell({
           clearDragOverlay();
         }
         mirrorRef.current.remove(registry.savedKey);
-        notifyTargetListeners(); // the move-target menus refresh (slice 3)
+        notifyTargetListeners(); // move-target observers refresh (retained for #119)
         scheduleMergeSaveRef.current();
         return;
       }

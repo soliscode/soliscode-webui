@@ -61,8 +61,8 @@ split tree of views — and, for each leaf view, resolves its `type` to an imple
 app shell's component map) and supplies `PanelHostProps` (a single-view panel is the one-leaf
 case). The user docks and resizes *panels*; the views *within* a panel are fixed by the layout.
 The host also renders the panel chrome shared by all types: title, status strip, **link-group control**
-(colored channel join/leave — panel-linking.md), panel header menu (panel-scope settings,
-close/float/move-to-window). A panel's channel is **framework-owned panel state**
+(colored channel join/leave — panel-linking.md), the icon-only **pop-out button** (immediately
+left of close, #118), and the close button. A panel's channel is **framework-owned panel state**
 (`panels[panelId].framework.linkChannel` in the Workspace, workspaces.md) — *not* the view's
 `viewState` — so it persists and survives cross-window moves; the host calls the link bus
 `join`/`leave` on mount, restore, move, and control changes.
@@ -104,7 +104,7 @@ persistence and the restore prompt — remains #34/OQ5):
   instead (it cannot intercept the claimant's messages or its link membership); the index entry
   is freed by the full port detach. Ids are unguessable (crypto UUIDs) on both the normal and the
   adopted path, and the adoption handshake is additionally correlated by an `adoptId` nonce.
-- **Targets: a NEW window only.** The panel-header menu gains "Move to new window": in the user's
+- **Targets: a NEW window only.** The tab gains the pop-out control (#118: an icon-only button): in the user's
   click (popup-safe — no restore-prompt problem, which is exactly OQ5's still-open concern), the
   source generates the target's window id + an `adoptId` nonce, installs its `windowMessage`
   listener and records the pending move (keyed by `adoptId`, holding the capture) BEFORE calling
@@ -136,8 +136,8 @@ persistence and the restore prompt — remains #34/OQ5):
 ### Multi-window v2 (elaborated 2026-08-04; #34, resolves OQ5)
 
 Supersedes the v1 narrowings above ("ephemeral adopted windows" — secondaries persist via the
-registry; and "targets: a NEW window only" — the move picker lists live registry windows,
-slice 3). Authority and identity are lock-based
+registry; and "targets: a NEW window only" — any live registry window is a valid
+direct-adoption target, slice 3/#118). Authority and identity are lock-based
 throughout — Web Locks give race-free single-holder semantics with automatic succession (the
 pattern proven by the ADR-0005 fallback), independent of which connection host is in use.
 
@@ -228,7 +228,7 @@ overlay + drag intent" sketch above, elaborated.
 *Trust model first*: every participant is a same-origin window running THIS application, joined
 to the same shared worker — the drag layer is UX coordination inside one trust domain, not an
 authorization protocol. A `drop` request grants nothing its sender could not already do (any
-window can already invoke the move seam directly — the picker path is exactly that); the
+window can already invoke the move seam directly — the direct-move rule is exactly that); the
 `dragId` CORRELATES one drag's messages, it does not authorize. What the payloads do pin:
 window identity comes ONLY from the host-stamped `fromWindowId` at delivery (never payload
 content), and every payload carries the workspace registry `scope`, checked on parse — traffic
@@ -267,7 +267,7 @@ from another workspace on the same origin is ignored, same fence as fragments an
   workspace-wide (v2 above) — so a drop can never ship stale state. A drop on a window ALREADY hosting the
   dragged `panelId` inherits the direct-move rule verbatim: the target keeps its own copy's
   state (never clobbered by the capture) and acks, the source closes its copy — the two copies
-  coalesce into the target's, exactly what the move picker does for the same choice. Validation
+  coalesce into the target's, exactly the direct-move rule for the same choice. Validation
   is explicit and bounded: a window that never broadcast a `start` ignores drops; a drop must
   match the ACTIVE `(dragId, panelId)` (or one ended within the grace — a real drop's message
   legitimately races the `end` broadcast on an independent channel), the panel must still be
@@ -306,17 +306,24 @@ from another workspace on the same origin is ignored, same fence as fragments an
   silently no-ops (the user re-drags), and the lost-`dragend` fallback above trades the
   Dockview-cleanup wait for liveness in an already-anomalous engine state.
 
-**Move to an existing window (slice 3).** The move control lists live registry entries (a
-fragment's existence implies the target's listener + layout controller are ready) alongside
-"New window". An existing target receives `panelOpen{adoptId, capture}` DIRECTLY over
+**Move to an existing window (slice 3).** Moving to an existing window is the cross-window
+tab-DRAG path (the drag layer above); the tab's own control is an icon-only **pop-out button**
+(immediately left of close, #118) that moves to a NEW window in the user's gesture. The
+`MoveTargets.moveToWindow`/`targets()`/`subscribe()` surface is retained solely for the #119
+accessible move-to-existing control (no production caller today); direct adoption is e2e-covered
+by drag-window.spec's real synthesized cross-window drop. **Recorded gap (#119)**: drag is now the only user-facing
+move-to-existing flow — an accessible keyboard/no-drag surface (a framework panel-header
+action, ADR-0019/#109 mechanism) is the follow-up. A live registry entry (a
+fragment's existence implies the target's listener + layout controller are ready) is a valid
+direct-adoption target. An existing target receives `panelOpen{adoptId, capture}` DIRECTLY over
 `windowSend` (no `adoptReady` — liveness is registry-proven) with the same idempotent
 `panelAdopted` ack and timeout-reopen as v1; fragment publishes stay suppressed on the source
 until the ack, as above.
 
 **Window registry.** A Zustand store mirrored in every window, synced through the SharedWorker
 (registration in [connection](connection.md) doubles as registry membership). Tracks window ids,
-titles, bounds (best-effort via `moveend`/`resize`), and panel ids — powering the "move to
-window" menu and workspace capture. Worker port death removes a window from the registry; its
+titles, bounds (best-effort via `moveend`/`resize`), and panel ids — powering drag-drop
+adoption targeting and workspace capture. Worker port death removes a window from the registry; its
 layout fragment remains in the last-saved workspace.
 
 **Workspace serialization.** Per doc 05 — the authoritative v2 envelope is the one under

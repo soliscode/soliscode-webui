@@ -152,7 +152,7 @@ export class WindowMirror {
     return [...this.entries.values()].map((entry) => entry.fragment);
   }
 
-  /** The live windows with their addressable runtime ids (the move-target menu, slice 3). */
+  /** The live windows with their addressable runtime ids (direct-adoption targets, slice 3/#118). */
   liveEntries(): MirrorEntry[] {
     return [...this.entries.values()];
   }

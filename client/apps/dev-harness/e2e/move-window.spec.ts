@@ -21,7 +21,7 @@ test('moving a linked panel to a new window keeps its membership (broadcasts sti
   // Move the PRICES panel to a new window via its tab's move control (a real user gesture — the
   // window.open inside it is popup-safe).
   const popupPromise = context.waitForEvent('page');
-  await page.locator('[data-testid="move-window-panel.prices"]').selectOption('new');
+  await page.locator('[data-testid="popout-panel.prices"]').click();
   const moved = await popupPromise;
   await moved.waitForLoadState();
   await expect(moved.getByTestId('state')).toHaveText('connected');

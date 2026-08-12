@@ -14,8 +14,10 @@ import {
   CHANNEL_NONE,
   DEFAULT_CHANNELS,
   LinkControlContext,
+  MoveControlContext,
   PanelTab,
   type LinkMembership,
+  type MoveTargets,
 } from './panel-tab.js';
 
 /** A minimal dockview header-props stand-in (only what DockviewDefaultTab + PanelTab read). */
@@ -106,5 +108,78 @@ describe('PanelTab', () => {
     renderTab(undefined, fakeProps('panel.prices', 'Prices'));
     expect(screen.getByText('Prices')).toBeInTheDocument();
     expect(screen.queryByRole('combobox')).toBeNull();
+  });
+});
+
+describe('PanelTab pop-out + close anatomy (#118)', () => {
+  function fakeMoveTargets(): MoveTargets & { newWindowCalls: string[] } {
+    const newWindowCalls: string[] = [];
+    return {
+      newWindowCalls,
+      targets: () => [],
+      subscribe: () => () => undefined,
+      moveToNewWindow: (panelId) => {
+        newWindowCalls.push(panelId);
+      },
+      moveToWindow: () => undefined,
+    };
+  }
+
+  function renderWithMove(
+    moveTargets: MoveTargets | undefined,
+    props: IDockviewPanelHeaderProps
+  ): ReturnType<typeof render> {
+    return render(
+      <MoveControlContext.Provider value={moveTargets}>
+        <PanelTab {...props} />
+      </MoveControlContext.Provider>
+    );
+  }
+
+  /** fakeProps plus a direct handle on the close spy (member-access on it trips unbound-method). */
+  function fakePropsWithClose(
+    id: string,
+    title: string
+  ): { props: IDockviewPanelHeaderProps; close: ReturnType<typeof vi.fn> } {
+    const props = fakeProps(id, title);
+    const close = vi.fn();
+    (props.api as { close: () => void }).close = close;
+    return { props, close };
+  }
+
+  it('renders an icon-only pop-out button immediately LEFT of the close button', () => {
+    renderWithMove(fakeMoveTargets(), fakeProps('panel.prices', 'Prices'));
+    const popout = screen.getByRole('button', { name: 'Open Prices in new window' });
+    expect(popout.textContent).toBe('↗'); // icon only — no text label
+    const close = screen.getByRole('button', { name: 'Close Prices' });
+    // DOM order within the tab: … title … pop-out, close — pop-out is close's IMMEDIATE
+    // predecessor (nothing interleaved), pinning the stated requirement exactly.
+    expect(popout.nextElementSibling).toBe(close);
+  });
+
+  it('clicking the pop-out moves the panel to a NEW window in the gesture', () => {
+    const moveTargets = fakeMoveTargets();
+    renderWithMove(moveTargets, fakeProps('panel.prices', 'Prices'));
+    fireEvent.click(screen.getByRole('button', { name: 'Open Prices in new window' }));
+    expect(moveTargets.newWindowCalls).toEqual(['panel.prices']);
+  });
+
+  it('the close button closes via the panel api; no pop-out renders without MoveTargets', () => {
+    const { props, close } = fakePropsWithClose('panel.prices', 'Prices');
+    renderWithMove(undefined, props);
+    expect(screen.queryByRole('button', { name: 'Open Prices in new window' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Close Prices' }));
+    expect(close).toHaveBeenCalledTimes(1);
+  });
+
+  it('middle-click anywhere on the tab closes the panel (default-tab parity under hideClose)', () => {
+    const { props, close } = fakePropsWithClose('panel.prices', 'Prices');
+    const { container } = renderWithMove(undefined, props);
+    const tab = container.querySelector('.sc-panel-tab') as HTMLElement;
+    // A LEFT-button release must NOT close — the worst plausible regression of the wrapper handler.
+    fireEvent.pointerUp(tab, { button: 0 });
+    expect(close).not.toHaveBeenCalled();
+    fireEvent.pointerUp(tab, { button: 1 });
+    expect(close).toHaveBeenCalledTimes(1);
   });
 });
