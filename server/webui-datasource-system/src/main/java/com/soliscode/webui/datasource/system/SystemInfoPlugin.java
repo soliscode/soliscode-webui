@@ -525,7 +525,9 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                 return;
             }
             final long sampleTime = microsClock.getAsLong();
+            final Set<String> seen = new LinkedHashSet<>();
             for (final MemorySample sample : samples) {
+                seen.add(sample.id());
                 if (isClosed()) {
                     return;
                 }
@@ -551,6 +553,18 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                     listener.onPatch(RecordKey.of(sample.id()), patch.build());
                 }
                 lastTotal.put(sample.id(), sample.totalBytes());
+            }
+            // Keyed-table stream contract: a pool absent from this sweep is deleted downstream
+            // (mirrors the cpu `seen` pass; the OSHI sampler always returns both pools today).
+            for (final String id : List.copyOf(emitted)) {
+                if (!seen.contains(id)) {
+                    if (isClosed()) {
+                        return;
+                    }
+                    listener.onDelete(RecordKey.of(id));
+                    emitted.remove(id);
+                    lastTotal.remove(id);
+                }
             }
             sweepFinished(startNanos, samples.size(), "memory");
         }

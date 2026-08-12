@@ -261,6 +261,22 @@ class SystemInfoPluginTest {
         assertEquals(600L, swap.getLong(SystemInfoPlugin.COL_TOTAL_BYTES), "a grown pool re-sends total");
     }
 
+    @Test
+    void memoryPoolAbsentFromASweepIsDeleted() {
+        final ScriptedSampler sampler = new ScriptedSampler().memory(List.of(
+                List.of(new MemorySample("physical", 1_000, 400), new MemorySample("swap", 500, 500)),
+                // Swap vanished (seam contract, not observed with OSHI today): delete downstream.
+                List.of(new MemorySample("physical", 1_000, 400))));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
+        plugin.subscribe(table(SystemInfoPlugin.MEMORY_TABLE, SystemInfoPlugin.COL_ID), listener);
+
+        scheduler.runOnce();
+        scheduler.runOnce();
+
+        assertEquals(List.of("record:physical", "record:swap", "patch:physical", "delete:swap"),
+                listener.events);
+    }
+
     // ---- health (per-subscription, slice 2) ----
 
     @Test
