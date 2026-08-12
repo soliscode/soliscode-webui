@@ -45,7 +45,9 @@ public final class MetadataValidator {
     // A view's content type. Multi-view panels are expressed by a panel's layout tree, so `composite`
     // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
     private static final Set<String> VIEW_TYPES = Set.of("table", "chart", "form", "editor", "custom");
-    private static final Set<String> CHART_TYPES = Set.of("line", "area", "bar", "candlestick");
+    private static final Set<String> CHART_TYPES = Set.of("line", "area", "bar", "candlestick", "gauge");
+    /** Column types a gauge may bind (features/charts.md T16). */
+    private static final Set<String> NUMERIC_COLUMN_TYPES = Set.of("int64", "float64", "decimal");
     private static final Set<String> PIPELINE_OPS =
             Set.of("filter", "project", "derive", "join", "aggregate");
     // Panel-linking consume reactions (ADR-0016); the picker joins are client-only (no SWP change).
@@ -58,7 +60,7 @@ public final class MetadataValidator {
     private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings", "add-panel");
     // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
-    private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1", "1.2");
+    private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1", "1.2", "1.3");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -175,9 +177,12 @@ public final class MetadataValidator {
         private final Map<String, Set<String>> commandListParams = new HashMap<>();
         private final Set<String> allIds = new HashSet<>();
         private final Map<String, JsonNode> virtualTables = new LinkedHashMap<>();
-        // Source-table column ids (tableId → columns) for validating panel-linking field maps; and the
-        // app-declared custom context types (FDC3 standard `fdc3.*` are always known). ADR-0016.
-        private final Map<String, Set<String>> tableColumns = new HashMap<>();
+        // Source-table columns (tableId → column id → declared type) for validating panel-linking
+        // field maps and the gauge binding (#123 widened the id-set to id→type); and the app-declared
+        // custom context types (FDC3 standard `fdc3.*` are always known). ADR-0016.
+        private final Map<String, Map<String, String>> tableColumns = new HashMap<>();
+        // Source-table declared key columns (tableId → key[]) for the gauge single-key rule (#123).
+        private final Map<String, List<String>> tableKeys = new HashMap<>();
         private final Set<String> declaredContextTypes = new HashSet<>();
         // Intent names handled by SOME panel (FDC3 `listensFor`, ADR-0016 Phase 2, #69). Collected in the
         // first pass so an `intent` action target can be checked against a handler declared in a LATER panel.
@@ -189,6 +194,9 @@ public final class MetadataValidator {
 
         /** True for metadataVersion 1.2+ documents ({@code chrome.topbar.pins} + the action-type fence, ADR-0023). */
         private boolean schema12;
+
+        /** True for metadataVersion 1.3+ documents (the gauge chart binding, features/charts.md T16, #123). */
+        private boolean schema13;
 
         private Context(final JsonNode document) {
             this.root = document;
@@ -208,6 +216,7 @@ public final class MetadataValidator {
             // the failure to a version the document never declared.
             this.schema11 = KNOWN_METADATA_VERSIONS.contains(version) && !"1.0".equals(version);
             this.schema12 = this.schema11 && !"1.1".equals(version);
+            this.schema13 = this.schema12 && !"1.2".equals(version);
             validateApp();
             collectIds();
             validateDataSources();
@@ -327,7 +336,7 @@ public final class MetadataValidator {
                 err(base + "/columns", "source table requires a non-empty 'columns'");
                 return;
             }
-            final Set<String> colIds = new HashSet<>();
+            final Map<String, String> colTypes = new LinkedHashMap<>();
             for (int j = 0; j < columns.size(); j++) {
                 final JsonNode col = columns.get(j);
                 requireId(base + "/columns/" + j + "/id", col.path("id"));
@@ -335,15 +344,18 @@ public final class MetadataValidator {
                 if (!COLUMN_TYPES.contains(ctype)) {
                     err(base + "/columns/" + j + "/type", "unknown column type: " + ctype);
                 }
-                colIds.add(col.path("id").asText(""));
+                colTypes.put(col.path("id").asText(""), ctype);
             }
             // No source column may be named `key` (reserved — see KEY_RESERVED); a same-named primary-key
             // column is rejected too, since `row.key` is the RecordKey string, not the column's typed value.
-            if (colIds.contains("key")) {
+            if (colTypes.containsKey("key")) {
                 err(base + "/columns", KEY_RESERVED);
             }
-            // Index the columns so panel-linking field maps can be validated against the bound table.
-            tableColumns.put(node.path("id").asText(""), colIds);
+            // Index the columns so panel-linking field maps + the gauge binding validate against the table.
+            tableColumns.put(node.path("id").asText(""), colTypes);
+            final List<String> keyColumns = new ArrayList<>();
+            node.path("key").forEach(k -> keyColumns.add(k.asText("")));
+            tableKeys.put(node.path("id").asText(""), keyColumns);
         }
 
         /** Collect the app-declared custom context types (panel linking); each requires a `type`. */
@@ -643,7 +655,7 @@ public final class MetadataValidator {
                 return;
             }
             // null ⇒ the table is virtual or unknown (no static columns) — skip the column-existence check.
-            final Set<String> columns = tableColumns.get(table);
+            final Map<String, String> columns = tableColumns.get(table);
             for (int i = 0; i < rules.size(); i++) {
                 final JsonNode rule = rules.get(i);
                 final String rbase = base + "/" + i;
@@ -690,7 +702,7 @@ public final class MetadataValidator {
                     }
                     // null columns ⇒ the table is virtual or unknown (no static schema) — skip existence.
                     final String column = isEmit ? value : key;
-                    if (columns != null && !columns.contains(column)) {
+                    if (columns != null && !columns.containsKey(column)) {
                         err(rbase + "/fields",
                                 "column '" + column + "' not found on table '" + table + "'");
                     }
@@ -721,6 +733,76 @@ public final class MetadataValidator {
          * column) is likewise not enforced here — a mismatch renders oddly rather than rejecting;
          * tighten when the chart component lands (slice 4).
          */
+        /** legendPosition (charts.md T13, #117): optional; when present it must be the enum. */
+        private void validateLegendPosition(final JsonNode config, final String base) {
+            final JsonNode legendPosition = config.path("legendPosition");
+            if (!legendPosition.isMissingNode() && !legendPosition.isNull()
+                    && !"top".equals(legendPosition.asText())
+                    && !"bottom".equals(legendPosition.asText())) {
+                err(base + "/config/legendPosition",
+                        "legendPosition must be 'top' or 'bottom': " + legendPosition.asText());
+            }
+        }
+
+        /**
+         * The gauge binding (features/charts.md T16, #123): {@code gauge.keyValue} selects the row
+         * whose SINGLE declared key column equals it (keyless/composite-key tables rejected — the
+         * key→column derivation must be unambiguous), {@code gauge.column} is the bound value. For
+         * source tables the key entry and column must be declared and the column numeric (skipped
+         * for virtual tables — no static schema, the linking field-map precedent). A linking
+         * {@code resubscribe} consume is rejected: the filter IS the row scope (a link overlay
+         * replaces it wholesale — the design-review round-2 hazard), and a single-value dial has
+         * no scope for a link to re-point.
+         */
+        private void validateGauge(final JsonNode view, final JsonNode config, final String table,
+                final String base) {
+            final JsonNode gauge = config.path("gauge");
+            if (!gauge.isObject()) {
+                err(base + "/config/gauge", "a gauge chart requires a 'gauge' binding");
+                return;
+            }
+            if (gauge.path("keyValue").asText("").isEmpty()) {
+                err(base + "/config/gauge/keyValue", "gauge requires a non-empty 'keyValue'");
+            }
+            final String column = gauge.path("column").asText("");
+            if (column.isEmpty()) {
+                err(base + "/config/gauge/column", "gauge requires a 'column'");
+            }
+            final List<String> keys = tableKeys.get(table);
+            if (keys != null) {
+                // A SOURCE table: the key→column derivation + the numeric bound column are checkable.
+                if (keys.size() != 1) {
+                    err(base + "/config/gauge", "gauge requires a table with exactly one declared key "
+                            + "column (found " + keys.size() + " on '" + table + "')");
+                }
+                final Map<String, String> columns = tableColumns.get(table);
+                if (columns != null) {
+                    if (keys.size() == 1 && !columns.containsKey(keys.get(0))) {
+                        err(base + "/config/gauge", "table '" + table + "' key column '" + keys.get(0)
+                                + "' is not a declared column");
+                    }
+                    if (!column.isEmpty() && !columns.containsKey(column)) {
+                        err(base + "/config/gauge/column", "unknown column: " + column);
+                    } else if (!column.isEmpty()
+                            && !NUMERIC_COLUMN_TYPES.contains(columns.get(column))) {
+                        err(base + "/config/gauge/column", "gauge column '" + column
+                                + "' must be numeric (int64/float64/decimal), is: " + columns.get(column));
+                    }
+                }
+            }
+            final double min = gauge.path("min").asDouble(0);
+            final double max = gauge.path("max").asDouble(100);
+            if (min >= max) {
+                err(base + "/config/gauge", "gauge requires min < max (min=" + min + ", max=" + max + ")");
+            }
+            for (final JsonNode consume : view.path("linking").path("consumes")) {
+                if ("resubscribe".equals(consume.path("reaction").asText(""))) {
+                    err(base + "/linking", "a gauge view cannot declare a 'resubscribe' consume "
+                            + "(the subscription filter IS the row binding)");
+                }
+            }
+        }
+
         private void validateChart(final JsonNode view, final String base) {
             final String table = view.path("table").asText("");
             if (table.isEmpty()) {
@@ -729,21 +811,24 @@ public final class MetadataValidator {
                 err(base + "/table", "unknown table: " + table);
             }
             final JsonNode config = view.path("config");
-            if (!CHART_TYPES.contains(config.path("chartType").asText(""))) {
-                err(base + "/config/chartType", "unknown chart type: " + config.path("chartType").asText(""));
+            final String chartType = config.path("chartType").asText("");
+            if (!CHART_TYPES.contains(chartType)) {
+                err(base + "/config/chartType", "unknown chart type: " + chartType);
+            }
+            if ("gauge".equals(chartType)) {
+                // The single-value binding (features/charts.md T16, metadataVersion 1.3): gauge
+                // replaces xAxis/series — the cartesian requirements below do not apply.
+                if (!schema13) {
+                    err(base + "/config/chartType", "chartType 'gauge' requires metadataVersion 1.3+");
+                }
+                validateGauge(view, config, table, base);
+                validateLegendPosition(config, base);
+                return;
             }
             if (config.path("xAxis").path("column").asText("").isEmpty()) {
                 err(base + "/config/xAxis", "a chart requires an 'xAxis.column'");
             }
-            // legendPosition (charts.md T13, #117): optional; when present it must be the enum —
-            // a typo would otherwise silently become the client default (bottom).
-            final JsonNode legendPosition = config.path("legendPosition");
-            if (!legendPosition.isMissingNode() && !legendPosition.isNull()
-                    && !"top".equals(legendPosition.asText())
-                    && !"bottom".equals(legendPosition.asText())) {
-                err(base + "/config/legendPosition",
-                        "legendPosition must be 'top' or 'bottom': " + legendPosition.asText());
-            }
+            validateLegendPosition(config, base);
             final JsonNode series = config.path("series");
             if (!series.isArray() || series.isEmpty()) {
                 err(base + "/config/series", "a chart requires at least one series");

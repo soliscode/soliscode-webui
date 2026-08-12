@@ -256,9 +256,23 @@ class SystemInfoPluginTest {
         scheduler.runOnce();
         final FieldMap physical = listener.patches.get("physical");
         assertEquals(700L, physical.getLong(SystemInfoPlugin.COL_USED_BYTES));
-        assertEquals(3, physical.size(), "unchanged totalBytes is not re-sent");
+        assertEquals(70.0, physical.getDouble(SystemInfoPlugin.COL_USED_PERCENT), "used/total × 100 (#123)");
+        assertEquals(4, physical.size(), "unchanged totalBytes is not re-sent");
         final FieldMap swap = listener.patches.get("swap");
         assertEquals(600L, swap.getLong(SystemInfoPlugin.COL_TOTAL_BYTES), "a grown pool re-sends total");
+    }
+
+    @Test
+    void zeroCapacityPoolReadsZeroPercentNeverNaN() {
+        final ScriptedSampler sampler = new ScriptedSampler().memory(List.of(
+                List.of(new MemorySample("swap", 0, 0))));
+        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
+        plugin.subscribe(table(SystemInfoPlugin.MEMORY_TABLE, SystemInfoPlugin.COL_ID), listener);
+
+        scheduler.runOnce();
+
+        assertEquals(0.0, listener.rows.get("swap").getDouble(SystemInfoPlugin.COL_USED_PERCENT),
+                "swapless hosts read 0%, never NaN (the cpu degenerate-case rule)");
     }
 
     @Test
