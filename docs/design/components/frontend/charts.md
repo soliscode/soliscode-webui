@@ -17,12 +17,16 @@ interface SolisChartProps extends PanelHostProps {
   config: ChartViewConfig;   // chart type, series bindings, history depth (doc 07)
 }
 interface ChartViewConfig {
-  chartType: 'line'|'area'|'bar'|'candlestick';  // MVP set (doc 02); Phase 2 types
-                                                 // (scatter, heatmap, …) register via
-                                                 // registerChartType + echartsOptions
-  series: SeriesDef[];       // { id, column, keyFilter?, axis?, style? }
+  chartType: 'line'|'area'|'bar'|'candlestick'|'gauge';
+    // Cartesian Phase-2 types extend the per-SERIES registry (registerChartType); NON-cartesian
+    // types register whole-option builders (registerChartOptionBuilder, #123) — see §Internal.
+  series: SeriesDef[];       // { id, column, keyFilter?, axis?, style? }; EMPTY for gauge
   xAxis: { column: string; type: 'time'|'category' };
-  historyDepth: number;      // points retained per series
+    // Degenerate {column:'', type:'time'} for gauge (kept required so #111 axis resolution
+    // stays total; it no-ops on the empty column — a stated guard).
+  gauge?: { rowKey: string; column: string; min: number; max: number; unit?: string };
+    // The T16 single-value binding; present iff chartType === 'gauge' (metadata 1.3).
+  historyDepth: number;      // points retained per series (N/A for gauge)
 }
 // View-state schema (Workspace): { zoom?: Range; hiddenSeries?: string[] } — a HIDDEN-list
 // (#111): unknown/new series default visible. The pre-#111 `visibleSeries` allowlist is
@@ -34,6 +38,34 @@ registerChartType(name: string, builder: ChartSeriesBuilder): void;
 ```
 
 ## Internal design
+
+**Non-cartesian types: a second registry, branched at mount (#123).** The per-series
+`registerChartType` builders shape series INSIDE `buildChartOption`'s cartesian scaffold
+(grid/axes/legend/zoom) — that seam stays closed and cartesian. Non-cartesian types register
+**whole-option builders** in a parallel registry (`registerChartOptionBuilder(type, builder)`);
+`buildChartOption` consults it first and returns the self-contained option verbatim (gauge: one
+ECharts `gauge` series with min/max/unit from the T16 binding; no grid/axes/dataZoom/legend
+members at all — including the #111 legend-hidden-list re-apply, which is skipped for an option
+with no legend). `SolisChart` branches at MOUNT, not just option-build: a non-cartesian type
+creates no cartesian `SeriesFeed`s (which dereference `xAxis.column`) and instead mounts the
+type's feed — for gauge a **`GaugeFeed`**: it reads the one-row store via the existing
+`PanelStore.rows()` + `onChange` seam (no new data-layer surface), and flushes the current
+value through the same `FlushScheduler` ≤1-`setOption`-per-frame path with the same
+paint-pause-while-hidden gating as series feeds (`scPaints` observability included).
+`GaugeChart` joins the tree-shaken `echarts.use` set (a bundle-size line item every app pays —
+recorded here deliberately).
+
+**The gauge subscription is a server-filtered one-row window.** `keyFilter` is a client-side
+`PanelStore.series()` binding option and CANNOT scope a subscription; an unfiltered
+`first:0,last:0` window is the first row in record-key order — for the demo's `cpu` table that
+is `cpu0`, never `total` (the #123 design-review blocker). The gauge subscribe spec therefore
+carries the server-evaluated membership filter (`SubscribeSpec.filter`, the grid's
+`{"v":1,"all":[{col,op:'eq',values:[rowKey]}]}` wire shape) on the table's **single declared
+key column**, viewport `[0,0]` — the validator guarantees single-column keys for gauge tables,
+so the key→column derivation is unambiguous. The interpreter still emits the degenerate
+`xAxis: {column: '', type: 'time'}` for gauge configs (`resolveAxisUnitsFromSchema` no-ops on
+the empty column — a stated guard, not an accident), and a gauge spec change reuses the
+existing readopt comparison (a re-pointed `rowKey` is a new filter → resubscribe).
 
 **Instance lifecycle.** One ECharts instance per chart panel, created in a `useEffect` on mount
 (`echarts.init(el, themeName, {renderer:'canvas'})`) and disposed on unmount. The instance is
@@ -138,6 +170,16 @@ changes also update the buffer's downsample budget. Resize is skipped while the 
 
 ## Failure modes
 
+- **Unsupported chart type** (#123): a `chartType` this bundle has no builder for renders an
+  explicit placeholder card naming the type — never the previous silent default-to-`line`
+  (which drew an empty cartesian chart for a gauge config under legal N±1 metadata skew,
+  ADR-0015). The `metadata/vectors/charts` fixture pins this observable behavior client-side
+  (the server rejects unknown types at publish — the divergence is deliberate defense depth).
+- **Gauge awaiting/never-arriving value** (#123, T16): before the first datum — or forever, if
+  the bound `rowKey` matches no row (a data-plane fact publish validation cannot see) — the
+  dial renders the explicit awaiting-value state (dimmed, em-dash label), indistinguishable
+  from neither a real 0 nor a live reading. The standard stale overlay/age badge applies on
+  top, exactly as for cartesian charts.
 - Source stale/gap: chart keeps last-rendered series with the standard stale overlay + age badge; on a
   gap re-snapshot the wrapper arms the store (`beginResnapshot`) and commits on the re-`SUBSCRIBED` echo
   (`commitResnapshot`) — the store's atomic swap `clear()`s every live `SeriesBuffer` before applying the
@@ -175,6 +217,14 @@ the shared scheduler (D2 cohort skipping applies to charts too). R1: raw retenti
 `historyDepth`; render arrays reused. Contributes to `client.long_frames`, `client.freshness`.
 
 ## Testing notes
+
+Gauge (#123): unit tests drive the whole-option builder (min/max/unit, awaiting state, clamp
+label) and the `GaugeFeed` against a scripted `PanelStore`; the `metadata/vectors/charts`
+fixture is consumed by `charts-vectors.test.ts` (client: parsed `chartType`/gauge binding or
+the unsupported-type placeholder) and `ChartsVectorTest.java` (server accept/reject) — the
+panels-fixture precedent. The demo-system e2e scopes per VIEW (`.sc-panel-view[data-view=…]`)
+— the Gauges panel is the demo's first multi-view panel, and the first-`__scChart`-under-panel
+helper would read the wrong view.
 
 Unit: option builders (config → option snapshot), buffer→setOption coalescing with a fake rAF,
 theme derivation from a token fixture. Visual regression in `dev-harness` via Playwright
