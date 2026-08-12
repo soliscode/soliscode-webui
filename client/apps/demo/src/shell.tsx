@@ -24,7 +24,13 @@ import { readOidcConfig } from './oidc-env.js';
 // (slice 2); no link seeding (nothing to link yet).
 const DEFAULT_PANELS_BY_APP: Record<string, string[] | undefined> = {
   demo: ['panel.watchlist', 'panel.price-chart', 'panel.blotter', 'panel.order'],
-  'demo-system': ['panel.processes', 'panel.cpu', 'panel.memory', 'panel.gauges'],
+  'demo-system': [
+    'panel.processes',
+    'panel.cpu',
+    'panel.memory',
+    'panel.gauges',
+    'panel.memory-pie',
+  ],
 };
 const DEFAULT_LINK_CHANNELS_BY_APP: Record<string, Record<string, string> | undefined> = {
   demo: {

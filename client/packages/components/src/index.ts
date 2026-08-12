@@ -20,6 +20,7 @@ export {
 export {
   type ChartViewConfig,
   type GaugeBinding,
+  type PieBinding,
   type ChartType,
   type ChartSeries,
   type ChartXAxis,

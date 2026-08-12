@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.3",
+  "metadataVersion": "1.4",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -113,6 +113,26 @@
         {
           "id": "sampleTime",
           "type": "timestamp"
+        }
+      ]
+    },
+    {
+      "id": "memory-by-process",
+      "type": "virtual",
+      "key": ["name"],
+      "requiredRoles": ["system.read"],
+      "pipeline": [
+        {
+          "op": "aggregate",
+          "input": "processes",
+          "groupBy": ["name"],
+          "aggregates": [
+            {
+              "id": "rssTotal",
+              "fn": "sum",
+              "of": "rssBytes"
+            }
+          ]
         }
       ]
     }
@@ -271,6 +291,22 @@
             }
           }
         ]
+      }
+    },
+    {
+      "id": "panel.memory-pie",
+      "title": "Memory by Process",
+      "view": {
+        "type": "chart",
+        "table": "memory-by-process",
+        "config": {
+          "chartType": "pie",
+          "pie": {
+            "category": "name",
+            "value": "rssTotal",
+            "limit": 10
+          }
+        }
       }
     }
   ]

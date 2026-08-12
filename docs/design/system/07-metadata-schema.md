@@ -200,8 +200,12 @@ by `metadata/vectors/charts` (features/charts.md T2). A `gauge` chart (metadataV
 features/charts/gauge.md T16) binds `gauge: { keyValue, column, min?, max?, unit? }` INSTEAD of
 `xAxis`/`series` — the value of `column` on the row whose single declared key column equals
 `keyValue` (the key column's value, not a RecordKey; tables without exactly one declared key
-entry are rejected for gauge; `min < max`, defaulting 0/100). A form view's
-config (or a top-level `command`) references a command and lays out its parameters.
+entry are rejected for gauge; `min < max`, defaulting 0/100). A `pie` chart
+(metadataVersion 1.4+, features/charts/pie.md T18) binds
+`pie: { category, value, limit? }` INSTEAD of `xAxis`/`series` — rows-as-slices, top-N by the
+numeric `value` column via the server-sorted subscription window (`limit` 1..50, default 10).
+A form view's config (or a top-level `command`) references a command and lays out its
+parameters.
 
 ### Panel linking (per view)
 
@@ -423,12 +427,13 @@ contrast lint (Q5).
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently 1.3 (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding, #123 — each extends
-  ADR-0015): the server validates only known versions and
+  currently 1.4 (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  #124 — each extends ADR-0015): the server validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation
   rules may be version-conditional (e.g. the menu-item allow-list applies from 1.1; the gauge
-  binding — and its relaxation of the xAxis/series requirement for that type — from 1.3).
+  binding — and its relaxation of the xAxis/series requirement for that type — from 1.3; the
+  pie binding likewise from 1.4).
 - `app.version` is semver. **Additive** changes (new panels/tables/commands, new optional config)
   are minor and adopted live by connected clients via `METADATA_UPDATE`. **Breaking** changes
   (removed/retyped columns, removed panels) are major; open panels on affected views show

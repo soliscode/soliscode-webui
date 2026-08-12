@@ -66,6 +66,36 @@ export function registerChartOptionBuilder(name: string, builder: ChartOptionBui
 /** The gauge's single series id — the flush (merge-by-id) must land on the builder's series. */
 export const GAUGE_SERIES_ID = 'gauge-value';
 
+/** The pie's single series id — same merge-by-id coupling as the gauge. */
+export const PIE_SERIES_ID = 'pie-slices';
+
+/**
+ * The pie option (features/charts/pie.md T18): rows-as-slices with the feed supplying keyed
+ * `{name, value, itemStyle}` data. `stillShowZeroSum: false` — the ECharts default draws N
+ * EQUAL slices from all-zero data (a confident chart of nothing); with it off, the feed's
+ * empty/degenerate emission shows the muted empty circle as the explicit no-data state. The
+ * tooltip is `{b}: {c}` — name + RAW value; `{d}` percentages are FORBIDDEN (computed over the
+ * shown top-N, they'd read as a share of the whole — the no-other-bucket decision's
+ * counterpart).
+ */
+function buildPieOption(): EChartsOption {
+  return {
+    animation: false,
+    tooltip: { trigger: 'item', formatter: '{b}: {c}' },
+    series: [
+      {
+        id: PIE_SERIES_ID,
+        type: 'pie',
+        stillShowZeroSum: false,
+        label: { show: true, formatter: '{b}' },
+        data: [],
+      },
+    ],
+  };
+}
+
+registerChartOptionBuilder('pie', buildPieOption);
+
 /**
  * The gauge option (features/charts/gauge.md T16): one dial, min/max/unit from the binding; the detail
  * formatter renders the awaiting-value state (a non-finite datum) as an em-dash — never a fake 0.

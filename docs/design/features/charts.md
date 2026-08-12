@@ -25,9 +25,9 @@ Each chart type's feature spec lives in its own doc under
 [`features/charts/`](charts/) — created by the slice that designs the type (#127; plan state
 lives in the issues). This doc owns the SHARED behavior plus the catalog. T3/T4/T7/T8/T15
 (subscribe, flush, cadence, status, theming) apply to EVERY type; T5/T6/T9–T14 are cartesian.
-A per-type doc may opt out explicitly — gauge opts out of T5/T6/T9–T14 (no history, no
-fan-out, no cartesian chrome, its own binding rules; gauge.md T16). New T-numbers are
-allocated HERE (globally scoped anchors; allocated: T1–T17, next free: T18):
+A per-type doc may opt out explicitly — gauge and pie opt out of T5/T6/T9–T14 (no history,
+no fan-out, no cartesian chrome, their own binding rules; gauge.md T16, pie.md T18). New T-numbers are
+allocated HERE (globally scoped anchors; allocated: T1–T18, next free: T19):
 
 - T2. The catalog grows **one type per tracked feature** (#122 umbrella): each type is its own
   binding design + validator rules + registry builder + tests + per-type doc, and the
@@ -38,7 +38,7 @@ allocated HERE (globally scoped anchors; allocated: T1–T17, next free: T18):
   | `line` / `bar` / `area` | cartesian (T1) | MVP | [charts/line-bar-area](charts/line-bar-area.md) | — |
   | `candlestick` | cartesian + OHLC quad (+ volume pane) | MVP | [charts/candlestick](charts/candlestick.md) | #55 |
   | `gauge` | **single-value** (one keyed row, one column — T16) | Phase 2 | [charts/gauge](charts/gauge.md) | #123 |
-  | `pie` | category→value snapshot (rows-as-slices) | Phase 2 | (with its slice) | #124 |
+  | `pie` | category→value snapshot (rows-as-slices — T18) | Phase 2 | [charts/pie](charts/pie.md) | #124 |
   | `scatter` | cartesian (two value axes) | Phase 2 | (with its slice) | #125 |
   | `heatmap` | matrix (x cat × y cat → value) | Phase 2 | (with its slice) | #126 |
 
@@ -48,7 +48,7 @@ allocated HERE (globally scoped anchors; allocated: T1–T17, next free: T18):
   placeholder** naming the type — never a silently-empty fallback chart (the legal N±1 skew
   case: new metadata, older bundle; ADR-0015). T-numbers are globally scoped to the charts
   area and stay stable across the per-type split (T1 lives in line-bar-area.md, T16 in
-  gauge.md, T17 in candlestick.md — they remain test-traceability anchors).
+  gauge.md, T17 in candlestick.md, T18 in pie.md — they remain test-traceability anchors).
 
 ### Streaming behavior
 
@@ -108,8 +108,9 @@ allocated HERE (globally scoped anchors; allocated: T1–T17, next free: T18):
 [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `chartType`, `series[]`
 (column bindings, names, styles), `seriesKey`, `historyDepth`, `maxPoints`, `updateCadenceMs`,
 `legendPosition` (`"top" | "bottom"`, default `"bottom"` — T13/#117),
-axis formats; per-type bindings live in their type docs (the gauge binding + its
-metadataVersion 1.3 position: [charts/gauge](charts/gauge.md) T16 — one home per rule).
+axis formats; per-type bindings live in their type docs (the gauge binding + its 1.3
+position: [charts/gauge](charts/gauge.md) T16; the pie binding + its 1.4 position:
+[charts/pie](charts/pie.md) T18 — one home per rule).
 Known chart types are pinned cross-language
 by `metadata/vectors/charts` (#122); authoritative schema: doc 07. Contributed `settings` may expose e.g.
 follow-mode default. Themes supply token sets consumed per T15.

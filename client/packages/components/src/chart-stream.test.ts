@@ -7,6 +7,7 @@ import { buildChartOption, volumeSeriesId } from './chart-options.js';
 import {
   createFlushScheduler,
   createGaugeFeed,
+  createPieFeed,
   createSeriesFeeds,
   createSeriesKeyController,
   type ChartDatum,
@@ -763,5 +764,194 @@ describe('createGaugeFeed (#123)', () => {
     feed.dispose();
     seed(store, [[0, 'total', 99]]);
     expect(feed.dirty).toBe(false);
+  });
+});
+
+describe('createPieFeed (#124)', () => {
+  const BINDING = { category: 'name', value: 'rss' };
+  const RAMP = ['red', 'green', 'blue'];
+
+  function seed(store: PanelStore, rows: [number, string, string, number][]): void {
+    store.applyDelta(
+      delta({
+        upserts: rows.map(([index, key, name, rss]) => row(index, key, { name, rss })),
+        totalRows: rows.length,
+      })
+    );
+  }
+
+  it('renders the window as keyed slices — duplicate labels stay DISTINCT with distinct colors (T18)', () => {
+    const store = new PanelStore(immediateRaf);
+    const feed = createPieFeed(
+      store,
+      BINDING,
+      'pie-slices',
+      () => RAMP,
+      () => undefined
+    );
+    seed(store, [
+      [0, 'pid1', 'chrome', 500],
+      [1, 'pid2', 'chrome', 300],
+      [2, 'pid3', 'java', 200],
+    ]);
+    const slices = feed.renderData() as {
+      name: string;
+      value: number;
+      itemStyle?: { color: string };
+    }[];
+    expect(slices.map((s) => s.name)).toEqual(['chrome', 'chrome', 'java']);
+    expect(slices.map((s) => s.value)).toEqual([500, 300, 200]);
+    // Two 'chrome' slices must NOT share a color (ECharts' name-memoized palette would merge them).
+    expect(slices[0]?.itemStyle?.color).not.toBe(slices[1]?.itemStyle?.color);
+    feed.dispose();
+  });
+
+  it('first-seen colors are stable across a re-rank', () => {
+    const store = new PanelStore(immediateRaf);
+    const feed = createPieFeed(
+      store,
+      BINDING,
+      'pie-slices',
+      () => RAMP,
+      () => undefined
+    );
+    seed(store, [
+      [0, 'a', 'A', 500],
+      [1, 'b', 'B', 300],
+    ]);
+    const before = feed.renderData() as { itemStyle?: { color: string } }[];
+    // Re-rank: b overtakes a (moves swap the indices).
+    seed(store, [
+      [0, 'b', 'B', 900],
+      [1, 'a', 'A', 500],
+    ]);
+    const after = feed.renderData() as { name: string; itemStyle?: { color: string } }[];
+    expect(after.map((s) => s.name)).toEqual(['B', 'A']);
+    expect(after[1]?.itemStyle?.color).toBe(before[0]?.itemStyle?.color); // A keeps its color
+    expect(after[0]?.itemStyle?.color).toBe(before[1]?.itemStyle?.color); // B keeps its color
+    feed.dispose();
+  });
+
+  it('empty or all-degenerate windows emit NO slices (the no-data state, never equal slices)', () => {
+    const store = new PanelStore(immediateRaf);
+    const feed = createPieFeed(
+      store,
+      BINDING,
+      'pie-slices',
+      () => RAMP,
+      () => undefined
+    );
+    expect(feed.renderData()).toEqual([]);
+    seed(store, [
+      [0, 'a', 'A', 0],
+      [1, 'b', 'B', 0],
+    ]);
+    expect(feed.renderData()).toEqual([]);
+    // One positive value → the window renders (the zero slice kept at zero angle).
+    seed(store, [
+      [0, 'a', 'A', 10],
+      [1, 'b', 'B', 0],
+    ]);
+    const slices = feed.renderData() as { value: number }[];
+    expect(slices.map((s) => s.value)).toEqual([10, 0]);
+    feed.dispose();
+  });
+
+  it('boundary churn past the ramp size: an entrant takes the DEPARTED slice color, live stay distinct', () => {
+    const store = new PanelStore(immediateRaf);
+    const feed = createPieFeed(
+      store,
+      BINDING,
+      'pie-slices',
+      () => RAMP,
+      () => undefined
+    );
+    // Fill the whole 3-color ramp.
+    seed(store, [
+      [0, 'a', 'A', 30],
+      [1, 'b', 'B', 20],
+      [2, 'c', 'C', 10],
+    ]);
+    const before = feed.renderData() as { name: string; itemStyle?: { color: string } }[];
+    // 'c' drops out of the window (windowed subscriptions delete departing rows); entrant 'd'
+    // arrives — the ever-seen counter this pins against wrapped to index 0 here, coloring 'd'
+    // like the still-visible rank-1 'a'.
+    store.applyDelta(
+      delta({
+        deletes: [{ index: 2, key: 'c' }],
+        upserts: [row(2, 'd', { name: 'D', rss: 15 })],
+        totalRows: 3,
+      })
+    );
+    const after = feed.renderData() as { name: string; itemStyle?: { color: string } }[];
+    expect(after.map((s) => s.name)).toEqual(['A', 'B', 'D']);
+    expect(after[0]?.itemStyle?.color).toBe(before[0]?.itemStyle?.color);
+    expect(after[1]?.itemStyle?.color).toBe(before[1]?.itemStyle?.color);
+    expect(after[2]?.itemStyle?.color).toBe(before[2]?.itemStyle?.color); // freed by 'c'
+    expect(new Set(after.map((s) => s.itemStyle?.color)).size).toBe(3);
+    feed.dispose();
+  });
+
+  it('a theme switch re-colors held positions through getPalette on setWindow', () => {
+    const store = new PanelStore(immediateRaf);
+    let ramp: readonly string[] = RAMP;
+    const feed = createPieFeed(
+      store,
+      BINDING,
+      'pie-slices',
+      () => ramp,
+      () => undefined
+    );
+    seed(store, [
+      [0, 'a', 'A', 30],
+      [1, 'b', 'B', 20],
+    ]);
+    feed.renderData();
+    // The chart re-init (theme switch) path: build() re-runs setWindow with the fresh ramp live.
+    ramp = ['cyan', 'magenta', 'yellow'];
+    feed.setWindow(400);
+    expect(feed.dirty).toBe(true);
+    const after = feed.renderData() as { itemStyle?: { color: string } }[];
+    // Same held positions, fresh ramp — never the stale mount-time colors (review).
+    expect(after.map((s) => s.itemStyle?.color)).toEqual(['cyan', 'magenta']);
+    feed.dispose();
+  });
+
+  it('a non-finite or absent value renders that slice at 0 (T18)', () => {
+    const store = new PanelStore(immediateRaf);
+    const feed = createPieFeed(
+      store,
+      BINDING,
+      'pie-slices',
+      () => RAMP,
+      () => undefined
+    );
+    store.applyDelta(
+      delta({
+        upserts: [row(0, 'a', { name: 'A', rss: 10 }), row(1, 'b', { name: 'B' })],
+        totalRows: 2,
+      })
+    );
+    const slices = feed.renderData() as { name: string; value: number }[];
+    expect(slices.map((s) => s.value)).toEqual([10, 0]);
+    feed.dispose();
+  });
+
+  it('blank categories label as (blank); setWindow re-supplies after a re-init', () => {
+    const store = new PanelStore(immediateRaf);
+    const feed = createPieFeed(
+      store,
+      BINDING,
+      'pie-slices',
+      () => RAMP,
+      () => undefined
+    );
+    store.applyDelta(delta({ upserts: [row(0, 'k', { name: '', rss: 5 })], totalRows: 1 }));
+    const slices = feed.renderData() as { name: string }[];
+    expect(slices[0]?.name).toBe('(blank)');
+    expect(feed.dirty).toBe(false);
+    feed.setWindow(400);
+    expect(feed.dirty).toBe(true);
+    feed.dispose();
   });
 });

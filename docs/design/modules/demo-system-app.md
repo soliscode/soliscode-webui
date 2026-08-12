@@ -312,9 +312,24 @@ boot-frozen (§serving path) — the new column + metadata apply on the next sta
 live republish (plugin and metadata ship together in the monolith bundle, so ordering is
 atomic).
 
+## Slice 3: the Memory by Process panel (#124 consumer)
+
+The pie chart type's demo consumer, landing with #124: **`panel.memory-pie`** ("Memory by
+Process") — a `pie` view over a NEW `groupBy` **aggregate virtual table**
+(`memory-by-process`: `sum(rssBytes) group by name` over `processes`, re-keyed by `name`), so
+one slice per application NAME with honest, unique labels (the raw table would render several
+`chrome` slices — pie.md T18's identity rule). Binding
+`pie: { category: "name", value: "rssTotal", limit: 10 }`; top-N membership rides the
+server-sorted subscription window. Metadata-only — no server changes; the panel also gives the
+demo-system app its first VIRTUAL-table consumer (the Market demo already ships
+`top-of-book`). The vtable's own checks run at metadata RECONCILE (pipeline compile), not
+publish — and the pie's column checks skip virtual tables — so a typo'd aggregate ships
+publish-clean and surfaces as the pie's explicit no-data state (the T18 degenerate rule). demo-system.json moves to metadataVersion 1.4; the
+panel joins the first-run defaults (a five-panel tiling — accepted density; slice values read
+through the tooltip). E2E: the panel asserts ≥1 slice per view and the slice set surviving two
+sample ticks. Restart required, as ever (§serving path — boot-frozen schemas).
+
 ## Later slices (roadmap, not designed here)
 
-3. **Current-value pie charts** — e.g. memory by top-N processes, filesystem usage. Drives the
-   Phase-2 chart catalog (pie is not in the MVP chart set).
 4. **More tables** — filesystems, network interfaces, JVM runtime — exercising column formats
    (rates, bytes, percentages) and derived/virtual tables over live sources.

@@ -55,6 +55,18 @@ export function buildChartSubscribeSpec(tableRef: string, config: ChartViewConfi
       }),
     };
   }
+  if (config.pie !== undefined) {
+    // The pie's server-SORTED top-N window (#124, T18): membership IS the ranking — sorted by
+    // the value column descending, windowed to `limit` rows. No filter: a link filter overlay
+    // legitimately scopes the population (unlike the gauge, whose filter IS the binding).
+    return {
+      tableRef,
+      first: 0,
+      last: Math.max(0, config.pie.limit - 1),
+      sort: [{ column: config.pie.value, dir: 'desc' }],
+      cadenceMs: config.updateCadenceMs ?? DEFAULT_CHART_CADENCE_MS,
+    };
+  }
   const rows = config.seriesKey !== undefined ? (config.seriesCap ?? DEFAULT_SERIES_CAP) : 1;
   return {
     tableRef,
@@ -228,9 +240,11 @@ export function mountChartView(
       if (
         nextSpec.last !== subscribeSpec.last ||
         nextSpec.cadenceMs !== subscribeSpec.cadenceMs ||
-        // The filter is part of the subscription's identity (#123 round 2): a re-pointed gauge
-        // binding must not silently keep the old row's live channel.
-        nextSpec.filter !== subscribeSpec.filter
+        // The filter (#123) and the sort (#124) are part of the subscription's identity: a
+        // re-pointed gauge/pie binding must not silently keep the old scope's live channel.
+        // The sort compares BY VALUE — a reference compare of fresh arrays is always true.
+        nextSpec.filter !== subscribeSpec.filter ||
+        JSON.stringify(nextSpec.sort ?? []) !== JSON.stringify(subscribeSpec.sort ?? [])
       ) {
         return 'needs-reload';
       }

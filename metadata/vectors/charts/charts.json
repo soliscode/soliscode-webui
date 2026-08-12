@@ -1,5 +1,5 @@
 {
-  "description": "Chart-type + gauge-binding validation \u2014 cross-language drift pin (#122/#123). Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`) and the TS app-shell interpreter (asserting `client`, read from the first panel's first view chartConfig). Pins: the known chart-type list on both sides; the deliberate divergences (server rejects at publish where the client stays lenient per ADR-0015 minor tolerance \u2014 version fence, composite keys); and the #123 unsupported-type contract (the client carries an unknown chartType to an explicit placeholder instead of silently defaulting to line).",
+  "description": "Chart-type + gauge-binding validation — cross-language drift pin (#122/#123). Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`) and the TS app-shell interpreter (asserting `client`, read from the first panel's first view chartConfig). Pins: the known chart-type list on both sides; the deliberate divergences (server rejects at publish where the client stays lenient per ADR-0015 minor tolerance — version fence, composite keys); and the #123 unsupported-type contract (the client carries an unknown chartType to an explicit placeholder instead of silently defaulting to line).",
   "cases": [
     {
       "name": "known chart type 'line' accepted; client parses it verbatim",
@@ -347,7 +347,7 @@
       }
     },
     {
-      "name": "unknown chart type: server rejects at publish; client carries it to the placeholder (#123 \u2014 the silent line fallback is retired)",
+      "name": "unknown chart type: server rejects at publish; client carries it to the placeholder (#123 — pinned on a SYNTHETIC type: roadmap types would invert this case when they ship)",
       "metadata": {
         "metadataVersion": "1.3",
         "app": {
@@ -391,7 +391,7 @@
               "type": "chart",
               "table": "cpu",
               "config": {
-                "chartType": "pie",
+                "chartType": "not-a-chart",
                 "xAxis": {
                   "column": "sampleTime",
                   "type": "time"
@@ -409,10 +409,10 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": ["unknown chart type: pie"]
+        "errorsContain": ["unknown chart type: not-a-chart"]
       },
       "client": {
-        "unsupportedChartType": "pie"
+        "unsupportedChartType": "not-a-chart"
       }
     },
     {
@@ -540,7 +540,7 @@
       }
     },
     {
-      "name": "gauge over a composite-key table: server rejects (ambiguous key\u2192column); client binds key[0] \u2014 pinned divergence",
+      "name": "gauge over a composite-key table: server rejects (ambiguous key→column); client binds key[0] — pinned divergence",
       "metadata": {
         "metadataVersion": "1.3",
         "app": {
@@ -807,7 +807,7 @@
       }
     },
     {
-      "name": "gauge over a keyless VIRTUAL table: server rejects (key[] is declared metadata on both kinds \u2014 the skipped-rule regression)",
+      "name": "gauge over a keyless VIRTUAL table: server rejects (key[] is declared metadata on both kinds — the skipped-rule regression)",
       "metadata": {
         "metadataVersion": "1.3",
         "app": {
@@ -1205,6 +1205,603 @@
       "client": {
         "chartType": "gauge",
         "gaugeBindingAbsent": true
+      }
+    },
+    {
+      "name": "pie with a valid binding (1.4) accepted; client parses category/value/limit",
+      "metadata": {
+        "metadataVersion": "1.4",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "pie",
+        "pieCategory": "core",
+        "pieValue": "percent",
+        "pieLimit": 5
+      }
+    },
+    {
+      "name": "pie under metadataVersion 1.3: server rejects (1.4 fence); client parses the type but does NOT honor the unvalidated binding (the pins precedent)",
+      "metadata": {
+        "metadataVersion": "1.3",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires metadataVersion 1.4"]
+      },
+      "client": {
+        "chartType": "pie",
+        "pieBindingAbsent": true
+      }
+    },
+    {
+      "name": "pie without a binding: server rejects; client parses the type with no binding (view degrades to the no-data state)",
+      "metadata": {
+        "metadataVersion": "1.4",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires a 'pie' binding"]
+      },
+      "client": {
+        "chartType": "pie",
+        "pieBindingAbsent": true
+      }
+    },
+    {
+      "name": "pie bound to a non-numeric value column: server rejects",
+      "metadata": {
+        "metadataVersion": "1.4",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "core"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be numeric"]
+      },
+      "client": {
+        "chartType": "pie"
+      }
+    },
+    {
+      "name": "pie limit out of bounds: server rejects (1..50); client clamps 0 up to 1 — pinned divergence",
+      "metadata": {
+        "metadataVersion": "1.4",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 0
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["integer in 1..50"]
+      },
+      "client": {
+        "chartType": "pie",
+        "pieLimit": 1
+      }
+    },
+    {
+      "name": "pie limit must be an integer: a fractional limit is rejected; client clamps leniently — pinned divergence",
+      "metadata": {
+        "metadataVersion": "1.4",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 2.5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["integer in 1..50"]
+      },
+      "client": {
+        "chartType": "pie",
+        "pieLimit": 2
+      }
+    },
+    {
+      "name": "pie limit over 50: server rejects; client clamps down to 50 — pinned divergence",
+      "metadata": {
+        "metadataVersion": "1.4",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "percent",
+                  "limit": 100
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["integer in 1..50"]
+      },
+      "client": {
+        "chartType": "pie",
+        "pieLimit": 50
+      }
+    },
+    {
+      "name": "pie missing category: server rejects; client drops the binding",
+      "metadata": {
+        "metadataVersion": "1.4",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "value": "percent",
+                  "limit": 5
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["non-empty string 'category'"]
+      },
+      "client": {
+        "chartType": "pie",
+        "pieBindingAbsent": true
+      }
+    },
+    {
+      "name": "pie over a virtual table: column checks skipped (no static schema) — accepted at publish; a typo'd binding surfaces as the client no-data state",
+      "metadata": {
+        "metadataVersion": "1.4",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          },
+          {
+            "id": "vt",
+            "type": "virtual",
+            "key": ["core"],
+            "pipeline": [
+              {
+                "op": "aggregate",
+                "input": "cpu",
+                "groupBy": ["core"],
+                "aggregates": [
+                  {
+                    "id": "total",
+                    "fn": "sum",
+                    "of": "percent"
+                  }
+                ]
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "vt",
+              "config": {
+                "chartType": "pie",
+                "pie": {
+                  "category": "core",
+                  "value": "total"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "pie",
+        "pieCategory": "core",
+        "pieValue": "total",
+        "pieLimit": 10
       }
     }
   ]

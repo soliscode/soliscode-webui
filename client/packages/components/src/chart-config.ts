@@ -11,7 +11,7 @@
  */
 
 /** The MVP chart types (features/charts/line-bar-area.md T1). */
-export type ChartType = 'line' | 'area' | 'bar' | 'candlestick' | 'gauge';
+export type ChartType = 'line' | 'area' | 'bar' | 'candlestick' | 'gauge' | 'pie';
 
 /**
  * The gauge single-value binding (features/charts/gauge.md T16, #123): the value of `column` on the row
@@ -25,6 +25,17 @@ export interface GaugeBinding {
   min: number;
   max: number;
   unit?: string;
+}
+
+/**
+ * The pie rows-as-slices binding (features/charts/pie.md T18, #124): `category` labels each
+ * slice (any type, stringified), the numeric `value` column sizes it, and `limit` is the
+ * server-sorted top-N subscription window (the `seriesCap` role; 1..50, default 10).
+ */
+export interface PieBinding {
+  category: string;
+  value: string;
+  limit: number;
 }
 
 /** OHLC column bindings for a candlestick series (features/charts/candlestick.md T17). */
@@ -100,6 +111,8 @@ export interface ChartViewConfig {
   legendPosition?: 'top' | 'bottom';
   /** The T16 single-value binding; present iff {@link chartType} is `gauge` and the binding parsed. */
   gauge?: GaugeBinding;
+  /** The T18 category→value snapshot binding; present iff {@link chartType} is `pie` (metadata 1.4). */
+  pie?: PieBinding;
   /**
    * A `chartType` this bundle doesn't know (#123): carried verbatim so the view renders an explicit
    * unsupported-type placeholder NAMING the type — never the old silent default-to-line (the legal

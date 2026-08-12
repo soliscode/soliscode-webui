@@ -2653,8 +2653,9 @@ function MainShell({
                 // during the opens so a fresh session always starts from defaults until the user changes the
                 // layout (which then persists). A present-but-empty saved layout is honoured by the restore
                 // path below, so an intentional empty workspace is never re-seeded with defaults. The first
-                // panel anchors the layout; the rest TILE around it (right, then below) so the demo lands on
-                // several panels at once rather than a stack of tabs.
+                // panel anchors the layout; the rest TILE into TWO columns — each 'below' references the
+                // panel two slots earlier, so splits distribute across both columns instead of repeatedly
+                // halving the anchor (a 5th default left the anchor at 1/8 height — #124 review).
                 if (defaultPanels && defaultPanels.length > 0) {
                   restoringRef.current = true;
                   try {
@@ -2663,7 +2664,7 @@ function MainShell({
                       openWith(controller, anchor);
                       rest.forEach((panelId, i) => {
                         openWith(controller, panelId, {
-                          referencePanelId: anchor,
+                          referencePanelId: i < 2 ? anchor : (rest[i - 2] ?? anchor),
                           direction: i === 0 ? 'right' : 'below',
                         });
                       });

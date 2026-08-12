@@ -4,6 +4,7 @@ import type { ChartViewConfig } from './chart-config.js';
 import {
   buildChartOption,
   GAUGE_SERIES_ID,
+  PIE_SERIES_ID,
   buildSeries,
   buildVolumeSeries,
   registerChartType,
@@ -225,6 +226,31 @@ describe('buildChartOption', () => {
     expect(Number.isNaN(s.data?.[0])).toBe(true);
     expect(s.detail?.formatter?.(Number.NaN)).toBe('—');
     expect(s.detail?.formatter?.(42.35)).toBe('42.4%');
+  });
+
+  it('pie: self-contained option — zero-sum off, {b}:{c} tooltip (no {d}), no cartesian chrome (#124)', () => {
+    const option = buildChartOption(
+      config({ chartType: 'pie', pie: { category: 'name', value: 'rssTotal', limit: 10 } })
+    );
+    expect(option.grid).toBeUndefined();
+    expect(option.legend).toBeUndefined();
+    expect(option.dataZoom).toBeUndefined();
+    expect(option.xAxis).toBeUndefined();
+    const s = series(option)[0] as {
+      id?: string;
+      type?: string;
+      stillShowZeroSum?: boolean;
+      data?: unknown[];
+    };
+    expect(s.id).toBe(PIE_SERIES_ID);
+    expect(s.type).toBe('pie');
+    // The ECharts default draws N EQUAL slices from all-zero data — a confident chart of nothing.
+    expect(s.stillShowZeroSum).toBe(false);
+    expect(s.data).toEqual([]);
+    // {d} percentages are FORBIDDEN (top-N share would read as share of the whole — T18).
+    const tooltip = option.tooltip as { formatter?: string };
+    expect(tooltip.formatter).toBe('{b}: {c}');
+    expect(JSON.stringify(option)).not.toContain('{d}');
   });
 
   it('keeps a single grid for a candlestick with no volume', () => {

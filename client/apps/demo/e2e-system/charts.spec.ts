@@ -47,9 +47,11 @@ async function boot(page: Page): Promise<void> {
     timeout: 20_000,
   });
   for (const title of ['Processes', 'CPU', 'Memory']) {
-    await expect(page.locator('.sc-panel-tab', { hasText: title })).toBeVisible({
-      timeout: 15_000,
-    });
+    // Exact title match — plain hasText is a substring filter, and 'Memory' would also hit the
+    // 'Memory by Process' pie tab (#124).
+    await expect(
+      page.locator('.sc-panel-tab').filter({ has: page.getByText(title, { exact: true }) })
+    ).toBeVisible({ timeout: 15_000 });
   }
 }
 
