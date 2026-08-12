@@ -45,7 +45,8 @@ public final class MetadataValidator {
     // A view's content type. Multi-view panels are expressed by a panel's layout tree, so `composite`
     // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
     private static final Set<String> VIEW_TYPES = Set.of("table", "chart", "form", "editor", "custom");
-    private static final Set<String> CHART_TYPES = Set.of("line", "area", "bar", "candlestick", "gauge");
+    private static final Set<String> CHART_TYPES =
+            Set.of("line", "area", "bar", "candlestick", "gauge", "pie");
     /** Column types a gauge may bind (features/charts/gauge.md T16). */
     private static final Set<String> NUMERIC_COLUMN_TYPES = Set.of("int64", "float64", "decimal");
     private static final Set<String> PIPELINE_OPS =
@@ -60,7 +61,7 @@ public final class MetadataValidator {
     private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings", "add-panel");
     // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
-    private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1", "1.2", "1.3");
+    private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1", "1.2", "1.3", "1.4");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -198,6 +199,9 @@ public final class MetadataValidator {
         /** True for metadataVersion 1.3+ documents (the gauge chart binding, features/charts/gauge.md T16, #123). */
         private boolean schema13;
 
+        /** True for metadataVersion 1.4+ documents (the pie binding, features/charts/pie.md T18, #124). */
+        private boolean schema14;
+
         private Context(final JsonNode document) {
             this.root = document;
         }
@@ -217,6 +221,7 @@ public final class MetadataValidator {
             this.schema11 = KNOWN_METADATA_VERSIONS.contains(version) && !"1.0".equals(version);
             this.schema12 = this.schema11 && !"1.1".equals(version);
             this.schema13 = this.schema12 && !"1.2".equals(version);
+            this.schema14 = this.schema13 && !"1.3".equals(version);
             validateApp();
             collectIds();
             validateDataSources();
@@ -816,6 +821,48 @@ public final class MetadataValidator {
          * column-ref-to-schema checks (T9) remain deferred (grid columns are unchecked too); the
          * chartType↔binding coupling for cartesian types is likewise not enforced here.
          */
+        /**
+         * The pie binding (features/charts/pie.md T18, #124): rows-as-slices — {@code category}
+         * labels, numeric {@code value} sizes, top-N membership via the server-sorted window
+         * ({@code limit} 1..50, default 10). For source tables both columns must be declared and
+         * {@code value} numeric (skipped for virtual tables — no static schema; a typo'd binding
+         * there surfaces as the client's explicit no-data state, never a fake chart).
+         */
+        private void validatePie(final JsonNode config, final String table, final String base) {
+            final JsonNode pie = config.path("pie");
+            if (!pie.isObject()) {
+                err(base + "/config/pie", "a pie chart requires a 'pie' binding");
+                return;
+            }
+            final JsonNode category = pie.path("category");
+            if (!category.isTextual() || category.asText().isEmpty()) {
+                err(base + "/config/pie/category", "pie requires a non-empty string 'category'");
+            }
+            final JsonNode valueNode = pie.path("value");
+            final String value = valueNode.isTextual() ? valueNode.asText() : "";
+            if (value.isEmpty()) {
+                err(base + "/config/pie/value", "pie requires a string 'value'");
+            }
+            final Map<String, String> columns = tableColumns.get(table);
+            if (columns != null) {
+                if (category.isTextual() && !category.asText().isEmpty()
+                        && !columns.containsKey(category.asText())) {
+                    err(base + "/config/pie/category", "unknown column: " + category.asText());
+                }
+                if (!value.isEmpty() && !columns.containsKey(value)) {
+                    err(base + "/config/pie/value", "unknown column: " + value);
+                } else if (!value.isEmpty() && !NUMERIC_COLUMN_TYPES.contains(columns.get(value))) {
+                    err(base + "/config/pie/value", "pie value column '" + value
+                            + "' must be numeric (int64/float64/decimal), is: " + columns.get(value));
+                }
+            }
+            final JsonNode limit = pie.path("limit");
+            if (!limit.isMissingNode() && (!limit.isIntegralNumber()
+                    || limit.asInt() < 1 || limit.asInt() > 50)) {
+                err(base + "/config/pie/limit", "pie limit must be an integer in 1..50: " + limit);
+            }
+        }
+
         private void validateChart(final JsonNode view, final String base) {
             final String table = view.path("table").asText("");
             if (table.isEmpty()) {
@@ -827,6 +874,17 @@ public final class MetadataValidator {
             final String chartType = config.path("chartType").asText("");
             if (!CHART_TYPES.contains(chartType)) {
                 err(base + "/config/chartType", "unknown chart type: " + chartType);
+            }
+            if ("pie".equals(chartType)) {
+                // The category→value snapshot binding (features/charts/pie.md T18, metadataVersion
+                // 1.4): pie replaces xAxis/series like gauge. Link overlays are ALLOWED (the pie's
+                // subscription uses sort + window, never the filter) — no consume rejection here.
+                if (!schema14) {
+                    err(base + "/config/chartType", "chartType 'pie' requires metadataVersion 1.4+");
+                }
+                validatePie(config, table, base);
+                validateLegendPosition(config, base);
+                return;
             }
             if ("gauge".equals(chartType)) {
                 // The single-value binding (features/charts/gauge.md T16, metadataVersion 1.3): gauge
