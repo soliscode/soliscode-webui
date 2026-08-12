@@ -28,7 +28,21 @@ describe('ThemeEngine', () => {
     engine.applyTo(target);
     expect(target.props['--sc-color-bg-base']).toBe('#f5f5f5'); // anchor: literal value
     expect(target.props['--sc-table-header-bg']).toBe('var(--sc-color-bg-base)'); // component alias, var chain
-    expect(target.props).toEqual({ ...engine.cssVariables() }); // applyTo writes exactly cssVariables()
+    // applyTo writes exactly cssVariables() plus the ride-along color-scheme (#116).
+    expect(target.props).toEqual({ ...engine.cssVariables(), 'color-scheme': 'light' });
+  });
+
+  it('writes color-scheme with the theme mode so native scrollbars and controls follow (#116)', () => {
+    const engine = new ThemeEngine();
+    const target = recordingTarget();
+    engine.applyTo(target);
+    expect(target.props['color-scheme']).toBe('light');
+
+    engine.setColorTheme('theme.dark');
+    expect(target.props['color-scheme']).toBe('dark');
+
+    engine.setColorTheme('theme.light');
+    expect(target.props['color-scheme']).toBe('light');
   });
 
   it('switches color theme: re-applies to all sinks, re-resolves, and emits onChange', () => {

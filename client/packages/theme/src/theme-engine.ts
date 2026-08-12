@@ -305,6 +305,11 @@ export class ThemeEngine {
     for (const [name, value] of Object.entries(this.merged)) {
       target.setProperty(name, value);
     }
+    // The standard `color-scheme` property rides along with the tokens (#116): native scrollbars
+    // and form controls follow the theme's mode instead of the browser's default light scheme.
+    // mode() is already fallback-consistent (#88), and every registered target — the main window,
+    // dialog windows — gets it on the same recompute/applyAll path as the tokens.
+    target.setProperty('color-scheme', this.mode());
   }
 
   private applyAll(): void {

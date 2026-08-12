@@ -89,7 +89,9 @@ metadata: [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
   ECharts theme APIs (contains risk R8). Data components read `--sc-*` variables (and a JS mirror
   for canvas charts) directly.
 - T13. Applying a theme writes the merged token map onto `:root` of every window — a variable swap,
-  never a stylesheet swap or React re-render of panel content (L3, R2). One repaint.
+  never a stylesheet swap or React re-render of panel content (L3, R2). One repaint. The standard
+  `color-scheme` property is written alongside the tokens with the theme's mode, so native
+  scrollbars and form controls follow the theme instead of the browser default (#116).
 - T14. **OS sync**: an optional setting (`Follow OS light/dark`, default on) binds the color axis to
   `prefers-color-scheme`, choosing the app's designated default light/dark theme; manual selection
   turns sync off.

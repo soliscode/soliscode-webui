@@ -13,18 +13,24 @@ test('color theme switch repaints :root tokens + the dockview theme class', asyn
   const bg = (): Promise<string> =>
     page.evaluate(() => document.documentElement.style.getPropertyValue('--sc-color-bg-base'));
 
+  const scheme = (): Promise<string> =>
+    page.evaluate(() => getComputedStyle(document.documentElement).colorScheme);
+
   // Default = built-in light theme: --sc-color-bg-base is the literal light anchor (ADR-0020);
-  // dockview light.
+  // dockview light; native scrollbars/controls on the light scheme (#116).
   await expect.poll(bg).toBe('#f5f5f5');
   await expect(page.locator('.dockview-theme-light')).toHaveCount(1);
+  await expect.poll(scheme).toBe('light');
 
   // Switch to the built-in dark theme via the pinned theme dropdown (#110).
   await pickTheme(page, 'Color theme', 'dark');
 
-  // :root re-painted to the dark anchor value; dockview switched to the dark class (no resubscribe).
+  // :root re-painted to the dark anchor value; dockview switched to the dark class (no resubscribe);
+  // color-scheme rides along so native scrollbars/controls go dark too (#116).
   await expect.poll(bg).toBe('#141414');
   await expect(page.locator('.dockview-theme-dark')).toHaveCount(1);
   await expect(page.locator('.dockview-theme-light')).toHaveCount(0);
+  await expect.poll(scheme).toBe('dark');
 });
 
 // #56: the density switch must visibly resize the streaming grid rows live (the grid derives its row
