@@ -21,48 +21,34 @@ Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-arch
 
 ### Chart types
 
-- T1. MVP chart types: `line`, `bar`, `area`, `candlestick` (OHLC), each with multi-series
-  support and a time or category x-axis.
-- T2. Phase 2 grows the catalog **one type per tracked feature** (#122 umbrella): each type is
-  its own binding design + validator rules + registry builder + tests, and the known-type list
-  is pinned cross-language by the `metadata/vectors/charts` drift fixture. The catalog (plan
-  state lives in the issues, per the repo convention):
+Each chart type's feature spec lives in its own doc under
+[`features/charts/`](charts/) — created by the slice that designs the type (#127; plan state
+lives in the issues). This doc owns the SHARED behavior plus the catalog. T3/T4/T7/T8/T15
+(subscribe, flush, cadence, status, theming) apply to EVERY type; T5/T6/T9–T14 are cartesian.
+A per-type doc may opt out explicitly — gauge opts out of T5/T6/T9–T14 (no history, no
+fan-out, no cartesian chrome, its own binding rules; gauge.md T16). New T-numbers are
+allocated HERE (globally scoped anchors; allocated: T1–T17, next free: T18):
 
-  | type | binding | phase | issue |
-  |---|---|---|---|
-  | `line` / `bar` / `area` | cartesian (x-axis + series columns, T5 append/update) | MVP | — |
-  | `candlestick` | cartesian + OHLC column quad (+ volume pane T9) | MVP | #55 |
-  | `gauge` | **single-value** (one keyed row, one column — T16) | Phase 2 | #123 |
-  | `pie` | category→value snapshot (rows-as-slices) | Phase 2 | #124 |
-  | `scatter` | cartesian (two value axes) | Phase 2 | #125 |
-  | `heatmap` | matrix (x cat × y cat → value) | Phase 2 | #126 |
+- T2. The catalog grows **one type per tracked feature** (#122 umbrella): each type is its own
+  binding design + validator rules + registry builder + tests + per-type doc, and the
+  known-type list is pinned cross-language by the `metadata/vectors/charts` drift fixture.
+
+  | type | binding | phase | spec | issue |
+  |---|---|---|---|---|
+  | `line` / `bar` / `area` | cartesian (T1) | MVP | [charts/line-bar-area](charts/line-bar-area.md) | — |
+  | `candlestick` | cartesian + OHLC quad (+ volume pane) | MVP | [charts/candlestick](charts/candlestick.md) | #55 |
+  | `gauge` | **single-value** (one keyed row, one column — T16) | Phase 2 | [charts/gauge](charts/gauge.md) | #123 |
+  | `pie` | category→value snapshot (rows-as-slices) | Phase 2 | (with its slice) | #124 |
+  | `scatter` | cartesian (two value axes) | Phase 2 | (with its slice) | #125 |
+  | `heatmap` | matrix (x cat × y cat → value) | Phase 2 | (with its slice) | #126 |
 
   Further types on demand (#122); an `echartsOptions` pass-through for exotic one-offs remains
   a later Phase-2 idea, subordinate to typed bindings (governance recorded on ADR-0007). A
   chart type the CLIENT bundle doesn't know renders an explicit **unsupported-chart-type
   placeholder** naming the type — never a silently-empty fallback chart (the legal N±1 skew
-  case: new metadata, older bundle; ADR-0015).
-- T16. **Gauge** (#123, the first non-cartesian type — it defines the single-value binding):
-  a `gauge` view renders ONE bound value as a dial. Binding
-  `gauge: { keyValue, column, min?, max?, unit? }` — `keyValue` is the **key column's typed
-  value as a string** (deliberately NOT named rowKey: a RecordKey string and a key column's
-  value are distinct concepts in this framework), selecting the row whose single declared key
-  column equals it. Publish validation: the bound table must declare **exactly one** `key`
-  entry (keyless and composite-key tables rejected — the key→column derivation must be
-  unambiguous) and, for source tables, that entry and `column` must be declared columns with
-  `column` of a **numeric type** (the validator's column index widens from an id-set to
-  id→type to check this — the first step of the deferred column-ref hardening; both checks are
-  skipped for virtual tables, which have no static schema); `keyValue` non-empty;
-  `xAxis`/`series` NOT required for this type; and `consumes[].reaction: "resubscribe"` is
-  rejected on gauge views (a single-value dial has no scope for a link to re-point). `min < max` is validated (defaults 0/100); `unit` is a short
-  display suffix on the dial label (a static axis annotation — deliberately not a doc-07
-  `format` id, which format VALUES; one dial shows both). Current-value semantics: each delta
-  replaces the dial value — no history, no append; values outside `[min,max]` pin the needle
-  at the bound while the value label shows the actual reading. Before the first value arrives
-  (or if the bound row never materializes — a data-plane fact no publish check can see) the
-  dial renders an explicit **awaiting-value** state (no needle, em-dash label) — never a fake 0.
-  A gauge has **no cartesian chrome** — no axes, zoom slider, or legend bands (the #112/#117
-  strip layout does not apply); the dial + value label fill the panel.
+  case: new metadata, older bundle; ADR-0015). T-numbers are globally scoped to the charts
+  area and stay stable across the per-type split (T1 lives in line-bar-area.md, T16 in
+  gauge.md, T17 in candlestick.md — they remain test-traceability anchors).
 
 ### Streaming behavior
 
@@ -83,9 +69,9 @@ Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-arch
 
 ### Metadata binding
 
-- T9. Series→column binding is declared in view config: each series names `x` and `y` column refs
-  (candlestick: `open/high/low/close`, optional `volume` sub-chart), display name, and style
-  hints. Bindings are validated against the table schema at metadata publish time.
+- T9. Series→column binding is declared in view config: each series names `x` and `y` column
+  refs (per-type bindings in the type docs — e.g. candlestick's OHLC quad, T17), display name,
+  and style hints. Bindings are validated against the table schema at metadata publish time.
 - T10. Optional `seriesKey` column splits one table into N series dynamically (one series per
   distinct key value), with a configurable series cap.
 
@@ -122,10 +108,9 @@ Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-arch
 [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `chartType`, `series[]`
 (column bindings, names, styles), `seriesKey`, `historyDepth`, `maxPoints`, `updateCadenceMs`,
 `legendPosition` (`"top" | "bottom"`, default `"bottom"` — T13/#117),
-axis formats; for `gauge` (T16) the binding is `gauge: { keyValue, column, min?, max?, unit? }`
-instead of `xAxis`/`series` — a validated field new in **metadataVersion 1.3** (the ADR-0023
-precedent: added validated surface bumps the minor; a 1.3 validator also relaxes the
-xAxis/series requirement for the gauge type only). Known chart types are pinned cross-language
+axis formats; per-type bindings live in their type docs (the gauge binding + its
+metadataVersion 1.3 position: [charts/gauge](charts/gauge.md) T16 — one home per rule).
+Known chart types are pinned cross-language
 by `metadata/vectors/charts` (#122); authoritative schema: doc 07. Contributed `settings` may expose e.g.
 follow-mode default. Themes supply token sets consumed per T15.
 

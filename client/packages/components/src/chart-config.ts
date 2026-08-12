@@ -4,17 +4,17 @@
  * {@link ./table-config}, it lives in `@soliscode/components` — below the shell's interpreter — so
  * the chart depends on no shell types; the shell parses metadata into this shape.
  *
- * MVP chart types are `line | area | bar | candlestick` (doc 02; features/charts.md T1); the full
+ * MVP chart types are `line | area | bar | candlestick` (doc 02; features/charts/line-bar-area.md T1); the full
  * ECharts catalog arrives in Phase 2 via an `echartsOptions` pass-through (T2), not modeled here.
  * This is the structural contract; presentation defaults (palette colors, axis fonts, point
  * budgets) are applied by the chart from the active theme, not baked in here.
  */
 
-/** The MVP chart types (features/charts.md T1). */
+/** The MVP chart types (features/charts/line-bar-area.md T1). */
 export type ChartType = 'line' | 'area' | 'bar' | 'candlestick' | 'gauge';
 
 /**
- * The gauge single-value binding (features/charts.md T16, #123): the value of `column` on the row
+ * The gauge single-value binding (features/charts/gauge.md T16, #123): the value of `column` on the row
  * whose single declared key column (`keyColumn`, interpreter-derived from the table's `key[]`)
  * equals `keyValue` — the key COLUMN's value, not a RecordKey. Current-value semantics.
  */
@@ -27,7 +27,7 @@ export interface GaugeBinding {
   unit?: string;
 }
 
-/** OHLC column bindings for a candlestick series (features/charts.md T9). */
+/** OHLC column bindings for a candlestick series (features/charts/candlestick.md T17). */
 export interface OhlcBinding {
   open: string;
   high: string;
@@ -52,7 +52,7 @@ export interface ChartSeries {
   ohlc?: OhlcBinding;
   /**
    * Optional volume column rendered as a paired bar in a volume **sub-chart** below the candlestick
-   * (features/charts.md T9), tinted up/down per bar. Only ONE volume pane is supported (issue #55): the
+   * (features/charts/candlestick.md T17), tinted up/down per bar. Only ONE volume pane is supported (#55): the
    * FIRST `volume`+`ohlc` template renders volume, and a `seriesKey` fan-out only when single-key
    * (`seriesCap === 1`) — multi-template / multi-key volume would overlap the one grid, so it's suppressed.
    */

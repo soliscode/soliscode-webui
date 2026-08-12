@@ -67,7 +67,7 @@ export function registerChartOptionBuilder(name: string, builder: ChartOptionBui
 export const GAUGE_SERIES_ID = 'gauge-value';
 
 /**
- * The gauge option (features/charts.md T16): one dial, min/max/unit from the binding; the detail
+ * The gauge option (features/charts/gauge.md T16): one dial, min/max/unit from the binding; the detail
  * formatter renders the awaiting-value state (a non-finite datum) as an em-dash — never a fake 0.
  * The feed swaps the single datum in place (current-value semantics).
  */
@@ -209,7 +209,7 @@ export function volumeSeriesId(baseId: string): string {
 }
 
 /**
- * The paired volume bar for a candlestick template (T9 "volume sub-chart"), bound to the volume grid
+ * The paired volume bar for a candlestick template (T17 "volume sub-chart", features/charts/candlestick.md), bound to the volume grid
  * (xAxisIndex/yAxisIndex 1). Returns `null` when the template declares no `volume`. Axis indices live
  * here (not in the per-type builder) so the candlestick series stays grid-agnostic for the single-grid
  * and seriesKey paths.
@@ -331,7 +331,7 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
 
   if (wantsVolumePane) {
     // Dual grid: candlestick on grid 0 (default axis indices), the volume bars on grid 1. A shared
-    // dataZoom and a linked axisPointer keep the two panes in lockstep (charts.md T9 sub-chart).
+    // dataZoom and a linked axisPointer keep the two panes in lockstep (charts/candlestick.md T17 sub-chart).
     return {
       animation: false,
       legend,

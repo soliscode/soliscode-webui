@@ -46,7 +46,7 @@ public final class MetadataValidator {
     // is no longer a type; `editor` is reserved (Phase 2) but accepted by the schema.
     private static final Set<String> VIEW_TYPES = Set.of("table", "chart", "form", "editor", "custom");
     private static final Set<String> CHART_TYPES = Set.of("line", "area", "bar", "candlestick", "gauge");
-    /** Column types a gauge may bind (features/charts.md T16). */
+    /** Column types a gauge may bind (features/charts/gauge.md T16). */
     private static final Set<String> NUMERIC_COLUMN_TYPES = Set.of("int64", "float64", "decimal");
     private static final Set<String> PIPELINE_OPS =
             Set.of("filter", "project", "derive", "join", "aggregate");
@@ -195,7 +195,7 @@ public final class MetadataValidator {
         /** True for metadataVersion 1.2+ documents ({@code chrome.topbar.pins} + the action-type fence, ADR-0023). */
         private boolean schema12;
 
-        /** True for metadataVersion 1.3+ documents (the gauge chart binding, features/charts.md T16, #123). */
+        /** True for metadataVersion 1.3+ documents (the gauge chart binding, features/charts/gauge.md T16, #123). */
         private boolean schema13;
 
         private Context(final JsonNode document) {
@@ -739,14 +739,14 @@ public final class MetadataValidator {
         }
 
         /**
-         * The gauge binding (features/charts.md T16, #123): {@code gauge.keyValue} selects the row
+         * The gauge binding (features/charts/gauge.md T16, #123): {@code gauge.keyValue} selects the row
          * whose SINGLE declared key column equals it (keyless/composite-key tables rejected — the
          * key→column derivation must be unambiguous), {@code gauge.column} is the bound value. For
          * source tables the key entry and column must be declared and the column numeric (skipped
          * for virtual tables — no static schema, the linking field-map precedent). A linking
-         * {@code resubscribe} consume is rejected: the filter IS the row scope (a link overlay
-         * replaces it wholesale — the design-review round-2 hazard), and a single-value dial has
-         * no scope for a link to re-point.
+         * {@code filter} OR {@code resubscribe} consume is rejected: both overlay reactions
+         * replace the filter wholesale (the design-review round-2 hazard), and a single-value
+         * dial has no scope for a link to re-point.
          */
         private void validateGauge(final JsonNode view, final JsonNode config, final String table,
                 final String base) {
@@ -829,7 +829,7 @@ public final class MetadataValidator {
                 err(base + "/config/chartType", "unknown chart type: " + chartType);
             }
             if ("gauge".equals(chartType)) {
-                // The single-value binding (features/charts.md T16, metadataVersion 1.3): gauge
+                // The single-value binding (features/charts/gauge.md T16, metadataVersion 1.3): gauge
                 // replaces xAxis/series — the cartesian requirements below do not apply.
                 if (!schema13) {
                     err(base + "/config/chartType", "chartType 'gauge' requires metadataVersion 1.3+");

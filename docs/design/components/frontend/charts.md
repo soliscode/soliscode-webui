@@ -69,9 +69,10 @@ the empty column — a stated guard, not an accident). Because the filter is now
 correctness-critical, the two code paths that mutate it are bound by contract (#123 review
 round 2): the readopt comparison is **extended to include `filter`** (today it compares only
 `last`/`cadenceMs` — a re-pointed binding would silently keep the old row's live channel), and
-`consumes[].reaction: "resubscribe"` is **rejected at publish for gauge views** (a
-single-value dial has no scope to re-point; the link overlay REPLACES the filter wholesale,
-which would resurrect the first-row-in-key-order failure through the side door).
+BOTH link overlay reactions (`consumes[].reaction: "filter" | "resubscribe"`) are
+**rejected at publish for gauge views** (the link coordinator treats them as one overlay path
+that REPLACES the filter wholesale — either would resurrect the first-row-in-key-order failure
+through the side door; a single-value dial has no scope to re-point).
 Independently, `GaugeFeed` **matches the bound row** (key-column value equals the binding's
 `keyValue`) rather than trusting position — any filter divergence degrades to the
 awaiting-value state, never to a plausible-looking wrong number. An unknown `chartType`
@@ -109,7 +110,7 @@ wrapper re-applies the live series set with `setOption(..., { replaceMerge: ['se
 absent ids) and immediately re-windows + flushes the survivors, so there is no blank frame.
 
 **Volume sub-chart (candlestick).** A candlestick series with a `volume` column renders a paired
-volume bar in a second grid below the candles (features/charts.md T9). `buildChartOption` switches to a
+volume bar in a second grid below the candles (features/charts/candlestick.md T17). `buildChartOption` switches to a
 dual-grid layout (candles on grid 0, volume on grid 1) with a shared `dataZoom` and a linked
 `axisPointer`; the volume bar is a `bar` series on `xAxisIndex/yAxisIndex 1` whose id is the series id
 in a reserved (NUL-namespaced) `volumeSeriesId` — collision-proof against a fanned candle id, which is a
