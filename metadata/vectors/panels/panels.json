@@ -325,6 +325,171 @@
           }
         ]
       }
+    },
+    {
+      "name": "declared leaf titles accepted: the client carries them as the region captions (#131)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "a",
+                    "type": "custom",
+                    "title": "Quotes"
+                  }
+                },
+                {
+                  "view": {
+                    "id": "b",
+                    "type": "custom",
+                    "title": "Order"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["a", "b"],
+        "viewTitles": ["Quotes", "Order"]
+      }
+    },
+    {
+      "name": "absent or null leaf title: UNDECLARED on both sides — no caption, no reject (#131)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "a",
+                    "type": "custom"
+                  }
+                },
+                {
+                  "view": {
+                    "id": "b",
+                    "type": "custom",
+                    "title": null
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "viewIds": ["a", "b"],
+        "viewTitles": [null, null]
+      }
+    },
+    {
+      "name": "blank leaf title: server rejects; client drops it to undeclared — never an empty caption (#131)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "a",
+                    "type": "custom",
+                    "title": "   "
+                  }
+                },
+                {
+                  "view": {
+                    "id": "b",
+                    "type": "custom",
+                    "title": "Order"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a non-empty string"]
+      },
+      "client": {
+        "viewIds": ["a", "b"],
+        "viewTitles": [null, "Order"]
+      }
+    },
+    {
+      "name": "non-string leaf title: server rejects; client drops it to undeclared (#131)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "layout": {
+              "children": [
+                {
+                  "view": {
+                    "id": "a",
+                    "type": "custom",
+                    "title": 123
+                  }
+                },
+                {
+                  "view": {
+                    "id": "b",
+                    "type": "custom",
+                    "title": "Order"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a non-empty string"]
+      },
+      "client": {
+        "viewIds": ["a", "b"],
+        "viewTitles": [null, "Order"]
+      }
     }
   ]
 }

@@ -1856,3 +1856,145 @@ describe('AppShell — topbar pinning (ADR-0023)', () => {
     });
   });
 });
+
+/**
+ * View captions (#131, layout-and-windowing T15–T19): a MULTI-view panel names each of its regions
+ * from the view's DECLARED title. The gap this closes was user-visible — the demo-system gauges
+ * panel rendered two unlabelled dials.
+ */
+describe('AppShell — view captions (#131)', () => {
+  beforeEach(() => {
+    localStorage.clear();
+  });
+
+  /** A definition whose `panel.split` holds two leaves with the given declared titles. */
+  function splitMetadata(
+    titles: (string | number | null | undefined)[],
+    opts: { single?: boolean; version?: string } = {}
+  ): string {
+    const leaf = (title: (typeof titles)[number], i: number): Record<string, unknown> => ({
+      id: `v${String(i)}`,
+      type: 'table',
+      table: 'prices',
+      ...(title === undefined ? {} : { title }),
+      config: { columns: [{ ref: 'symbol' }] },
+    });
+    const views = titles.map(leaf);
+    return JSON.stringify({
+      metadataVersion: '1.0',
+      app: { id: 'dev-harness', version: opts.version ?? '0.1.0', title: 'Dev Harness' },
+      tables: [
+        {
+          id: 'prices',
+          type: 'source',
+          key: ['symbol'],
+          columns: [{ id: 'symbol', type: 'string' }],
+        },
+      ],
+      panels: [
+        {
+          id: 'panel.split',
+          title: 'Split',
+          ...(opts.single === true
+            ? { view: views[0] }
+            : { layout: { direction: 'row', children: views.map((view) => ({ size: 1, view })) } }),
+        },
+      ],
+      menus: [{ id: 'menu.main', title: 'Market', items: [] }],
+    });
+  }
+
+  function captions(): string[] {
+    return [...document.querySelectorAll('.sc-view-caption')].map((el) => el.textContent);
+  }
+
+  async function openSplit(definition: string): Promise<ReturnType<typeof makeConnection>> {
+    const conn = makeConnection();
+    conn.setDefinition(definition);
+    render(<AppShell model={interpret(definition)} connection={conn.client} />);
+    await openViaCatalog('Split');
+    await waitFor(() => {
+      expect(document.querySelectorAll('.sc-panel-view')).toHaveLength(
+        interpret(definition).panels.get('panel.split')?.layout.kind === 'view' ? 1 : 2
+      );
+    });
+    return conn;
+  }
+
+  it('captions each declared leaf of a multi-view panel and names it as an ARIA region', async () => {
+    await openSplit(splitMetadata(['Quotes', 'Order']));
+
+    expect(captions()).toEqual(['Quotes', 'Order']);
+    const leaf = document.querySelector('.sc-panel-view[data-view="v0"]');
+    const band = leaf?.querySelector<HTMLElement>('.sc-view-caption');
+    expect(leaf?.getAttribute('role')).toBe('group');
+    expect(leaf?.getAttribute('aria-labelledby')).toBe(band?.id);
+    expect(band?.id).toBe('sc-view-caption:panel.split/v0');
+    // The full name stays readable when the band ellipsizes.
+    expect(band?.title).toBe('Quotes');
+    // FIRST child of the leaf: the view toolbar + content hosts follow it (caption → toolbar →
+    // content), so the content box shrinks by the band rather than sitting under it.
+    expect(leaf?.firstElementChild).toBe(band);
+  });
+
+  it('renders NO band for an undeclared, blank, or non-string title — never an empty caption', async () => {
+    await openSplit(splitMetadata([undefined, '   ']));
+
+    expect(captions()).toEqual([]);
+    for (const viewId of ['v0', 'v1']) {
+      const leaf = document.querySelector(`.sc-panel-view[data-view="${viewId}"]`);
+      // An uncaptioned leaf keeps bare-div semantics rather than becoming an unlabelled group.
+      expect(leaf?.getAttribute('role')).toBeNull();
+      expect(leaf?.getAttribute('aria-labelledby')).toBeNull();
+    }
+  });
+
+  it('captions only the DECLARED leaves — a partly-named panel keeps the others bare (T17)', async () => {
+    await openSplit(splitMetadata(['Quotes', undefined]));
+    expect(captions()).toEqual(['Quotes']);
+  });
+
+  it('never captions a SINGLE-view panel — its tab already names it (T15)', async () => {
+    await openSplit(splitMetadata(['Quotes'], { single: true }));
+    expect(captions()).toEqual([]);
+    expect(document.querySelector('.sc-panel-view')?.getAttribute('role')).toBeNull();
+  });
+
+  it('a live METADATA_UPDATE renames the caption in place, with no reload badge (T19)', async () => {
+    const conn = await openSplit(splitMetadata(['Quotes', 'Order']));
+
+    conn.setDefinition(splitMetadata(['Bids', 'Order'], { version: '0.2.0' }));
+    act(() => {
+      conn.emitMetadataUpdate();
+    });
+
+    await waitFor(() => {
+      expect(captions()).toEqual(['Bids', 'Order']);
+    });
+    expect(document.querySelector<HTMLElement>('.sc-view-caption')?.title).toBe('Bids');
+    // A title-only change touches CHROME, not view content: the leaf never runs through readopt
+    // (which a table view would refuse), so the panel keeps running unbadged — the badge banner
+    // stays display:none, as it is always present in the DOM.
+    expect(document.querySelector<HTMLElement>('.sc-panel-reload')?.style.display).toBe('none');
+  });
+
+  it('a live update that ADDS or REMOVES a title adds or removes the band with its ARIA wiring', async () => {
+    const conn = await openSplit(splitMetadata([undefined, 'Order']));
+    expect(captions()).toEqual(['Order']);
+
+    // Add a title to the bare leaf, drop the other's.
+    conn.setDefinition(splitMetadata(['Quotes', undefined], { version: '0.2.0' }));
+    act(() => {
+      conn.emitMetadataUpdate();
+    });
+
+    await waitFor(() => {
+      expect(captions()).toEqual(['Quotes']);
+    });
+    const gained = document.querySelector('.sc-panel-view[data-view="v0"]');
+    const lost = document.querySelector('.sc-panel-view[data-view="v1"]');
+    expect(gained?.getAttribute('aria-labelledby')).toBe('sc-view-caption:panel.split/v0');
+    expect(lost?.getAttribute('role')).toBeNull();
+    expect(lost?.getAttribute('aria-labelledby')).toBeNull();
+  });
+});

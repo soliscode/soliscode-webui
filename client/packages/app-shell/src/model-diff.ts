@@ -211,13 +211,24 @@ export function classifyPanelChange(
       return 'breaking';
     }
     if (
-      JSON.stringify(b) !== JSON.stringify(a) ||
+      viewContentJson(b) !== viewContentJson(a) ||
       commandJson(b, oldModel) !== commandJson(a, newModel)
     ) {
       additive = true; // presentation (view config) or a form's command params changed additively
     }
   }
   return additive ? 'additive' : 'unchanged';
+}
+
+/**
+ * A view's comparable shape: everything EXCEPT `title` (#131). The title is panel CHROME — the
+ * caption band, repainted from the live model on every model change like the view toolbar beside
+ * it — so a rename must not mark the view's CONTENT changed. Left in, a title-only edit would run
+ * the leaf through `readopt`, and a view that can't adopt it (the table view re-adopts only
+ * specific config deltas) would badge the whole panel for reload over a word in its caption.
+ */
+function viewContentJson(view: ViewModel): string {
+  return JSON.stringify({ ...view, title: undefined });
 }
 
 /**
@@ -242,7 +253,7 @@ export function changedViewIds(
     const b = before[i];
     if (
       !b ||
-      JSON.stringify(b) !== JSON.stringify(a) ||
+      viewContentJson(b) !== viewContentJson(a) ||
       commandJson(b, oldModel) !== commandJson(a, newModel)
     ) {
       ids.add(a.id);

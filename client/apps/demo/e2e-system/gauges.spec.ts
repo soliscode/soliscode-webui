@@ -62,6 +62,32 @@ async function boot(page: Page): Promise<void> {
   });
 }
 
+// #131 acceptance: the panel's two regions are NAMED. Before this, the panel rendered two
+// identical unlabelled dials — the metadata declared "CPU"/"Memory" all along and the shell
+// never drew them.
+test('each gauge region is captioned with its declared view title and labelled for a11y', async ({
+  page,
+}) => {
+  await boot(page);
+
+  const regions: [string, string][] = [
+    ['gauge-cpu', 'CPU'],
+    ['gauge-memory', 'Memory'],
+  ];
+  for (const [viewId, title] of regions) {
+    const leaf = page.locator(
+      `[data-sc-panel="panel.gauges"] .sc-panel-view[data-view="${viewId}"]`
+    );
+    const caption = leaf.locator('.sc-view-caption');
+    await expect(caption).toHaveText(title, { timeout: 15_000 });
+    // The region is announced by that name (never a bare unlabelled group).
+    await expect(leaf).toHaveAttribute('role', 'group');
+    const captionId = await caption.getAttribute('id');
+    expect(captionId).toBe(`sc-view-caption:panel.gauges/${viewId}`);
+    await expect(leaf).toHaveAttribute('aria-labelledby', captionId ?? '');
+  }
+});
+
 test('both gauge dials render and receive live values via the filtered one-row subscribe', async ({
   page,
 }) => {

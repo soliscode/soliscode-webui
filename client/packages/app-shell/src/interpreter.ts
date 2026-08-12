@@ -114,8 +114,14 @@ export interface ViewModel {
    * history/cadence), parsed from the view's `config` block. Undefined for non-chart views.
    */
   chartConfig?: ChartViewConfig;
-  /** Display title (used as the view's region label when a panel shows more than one view). */
-  title: string;
+  /**
+   * The view's DECLARED display title, undefined when the metadata declares none (#131). Its
+   * presence IS the caption predicate: a multi-view panel captions each leaf that has one
+   * (layout-and-windowing T15–T19), and the view `id` is never shown to the user. Diagnostics
+   * that need a name for every view read `title ?? id`. A blank or non-string title parses as
+   * undefined, mirroring the server's publish reject (doc 07).
+   */
+  title?: string;
   /** Panel-linking bindings (ADR-0016): emit/consume context. Undefined when the view declares none. */
   linking?: LinkBinding;
 }
@@ -1380,9 +1386,10 @@ function interpretView(
     .map((s) => ({ column: str(s['column']), dir: s['dir'] === 'desc' ? 'desc' : 'asc' }));
 
   const type = str(v['type']);
+  const declaredTitle = str(v['title']);
   return {
     id,
-    title: str(v['title'], id),
+    title: isBlank(declaredTitle) ? undefined : declaredTitle,
     type,
     table,
     command: str(config['command']) || str(v['command']) || undefined,

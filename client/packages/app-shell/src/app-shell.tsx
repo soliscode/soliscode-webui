@@ -281,6 +281,83 @@ function createReloadBadge(
 }
 
 /**
+ * The live-model seam a view caption needs (#131): the leaf's CURRENT declared title, and a
+ * registration on the shell's chrome-repaint set (the one the view toolbar beside it already uses,
+ * fired on every model change). Deliberately NOT the `readopt` registry — that map is keyed per
+ * leaf and overwrites by key, so registering here would replace the view's own readopt.
+ */
+interface CaptionSeam {
+  titleOf: (panelId: string, viewId: string) => string | undefined;
+  onModelChange: (repaint: () => void) => () => void;
+}
+
+/** Leaf count of a layout subtree — the caption predicate is "this panel shows more than one view". */
+function countLeaves(node: LayoutNode): number {
+  if (node.kind === 'view') {
+    return 1;
+  }
+  let total = 0;
+  for (const child of node.children) {
+    total += countLeaves(child.node);
+  }
+  return total;
+}
+
+const CAPTION_STYLE =
+  'flex:none;padding:calc(var(--sc-pad) / 2) var(--sc-pad);' +
+  'font-size:var(--sc-font-size);color:var(--sc-color-text-secondary);' +
+  'border-bottom:1px solid var(--sc-color-border);' +
+  'white-space:nowrap;overflow:hidden;text-overflow:ellipsis';
+
+/**
+ * Caption one leaf of a MULTI-view panel with its declared title (#131, layout-and-windowing
+ * T15–T19): the band is the leaf's first child, above the view toolbar `mountViewContent` adds, so
+ * the content box simply shrinks by its height and every `.sc-panel-view`-scoped selector, chart
+ * `clientWidth` read and resize path is untouched. A leaf with no declared title gets no band (the
+ * view id is never UI text). The caption also NAMES the region for assistive tech, and repaints on
+ * a live metadata change — including its own presence, when a title is added or removed.
+ */
+function mountViewCaption(
+  viewEl: HTMLElement,
+  panelId: string,
+  viewId: string,
+  seam: CaptionSeam
+): () => void {
+  const captionId = `sc-view-caption:${panelId}/${viewId}`;
+  let band: HTMLElement | undefined;
+  const apply = (): void => {
+    const title = seam.titleOf(panelId, viewId);
+    if (title === undefined) {
+      band?.remove();
+      band = undefined;
+      viewEl.removeAttribute('role');
+      viewEl.removeAttribute('aria-labelledby');
+      return;
+    }
+    if (!band) {
+      band = document.createElement('div');
+      band.className = 'sc-view-caption';
+      band.id = captionId;
+      band.style.cssText = CAPTION_STYLE;
+      // FIRST child: the toolbar host and content host are appended after this by mountViewContent,
+      // giving the fixed caption → toolbar → content order.
+      viewEl.prepend(band);
+      viewEl.setAttribute('role', 'group');
+      viewEl.setAttribute('aria-labelledby', captionId);
+    }
+    band.textContent = title;
+    // The band never grows: a long name ellipsizes, and the full string stays readable on hover.
+    band.title = title;
+  };
+  apply();
+  const off = seam.onModelChange(apply);
+  return () => {
+    off();
+    band?.remove();
+  };
+}
+
+/**
  * Mount a panel into its (Dockview) container: render its app-fixed layout tree as a non-interactive
  * nested flex split, mounting each leaf VIEW's content (the user docks panels but can't rearrange views
  * within one). Returns a disposer over every mounted view.
@@ -312,9 +389,12 @@ function mountPanel(
     row: PanelRow | undefined,
     clientX: number,
     clientY: number
-  ) => void
+  ) => void,
+  captionSeam?: CaptionSeam
 ): () => void {
   const disposers: Array<() => void> = [];
+  // Captions name the REGIONS of a multi-view panel; a single-view panel is named by its tab (T15).
+  const captioned = countLeaves(panel.layout) > 1;
   // One link coordinator per panel (ADR-0016): owns the panel's single linkBus.onContext registration
   // and fans context to each view's consume reaction; emit is gated on the panel's channel membership.
   const coordinator = createLinkCoordinator(connection, panel.id, linkMembership);
@@ -337,6 +417,9 @@ function mountPanel(
     viewEl.dataset['view'] = node.view.id;
     viewEl.style.cssText = 'flex:1 1 0;min-width:0;min-height:0;position:relative;overflow:hidden';
     parent.appendChild(viewEl);
+    if (captioned && captionSeam) {
+      disposers.push(mountViewCaption(viewEl, panel.id, node.view.id, captionSeam));
+    }
     disposers.push(
       mountViewContent(
         viewEl,
@@ -468,7 +551,7 @@ function mountViewContent(
   }
   if (view.type === 'form') {
     if (!tracker) {
-      contentHost.textContent = `Form view "${view.title}" references an unknown command.`;
+      contentHost.textContent = `Form view "${view.title ?? view.id}" references an unknown command.`;
       return () => {
         toolbar?.dispose();
       };
@@ -494,7 +577,7 @@ function mountViewContent(
     return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));
   }
   // editor/custom ship in later phases (doc 02/05); a clear placeholder beats a blank region.
-  contentHost.textContent = `View "${view.title}" uses type "${view.type}", which is not yet supported.`;
+  contentHost.textContent = `View "${view.title ?? view.id}" uses type "${view.type}", which is not yet supported.`;
   return () => {
     toolbar?.dispose();
   };
@@ -1591,6 +1674,27 @@ function MainShell({
     [mountPortal, settingsService]
   );
 
+  // The view-caption seam (#131): reads each leaf's DECLARED title from the LIVE model (never the
+  // definition captured at mount) and repaints through the same chrome re-render set as the view
+  // toolbar, so a renamed/added/removed title tracks a METADATA_UPDATE without touching the
+  // per-leaf readopt registry (whose keys it would clobber). Stable — refs only.
+  const captionSeam = useMemo<CaptionSeam>(
+    () => ({
+      titleOf: (panelId, viewId) => {
+        const panel = modelRef.current.panels.get(panelId);
+        return panel ? panelViews(panel).find((view) => view.id === viewId)?.title : undefined;
+      },
+      onModelChange: (repaint) => {
+        const rerenders = toolbarRerendersRef.current;
+        rerenders.add(repaint);
+        return () => {
+          rerenders.delete(repaint);
+        };
+      },
+    }),
+    []
+  );
+
   // The single open row action menu (ADR-0019 Phase B, B4b): a grid row right-click resolves the row's
   // scoped actions + a point-in-time context (the acted row + the current selection snapshot) and, if any
   // are visible, opens the menu at the cursor. Suppressed while the panel is badged for reload (its grid
@@ -1712,7 +1816,8 @@ function MainShell({
             selectionRegistryRef.current,
             mountPanelHeader,
             mountViewToolbar,
-            openRowMenu
+            openRowMenu,
+            captionSeam
           ),
       });
     },
@@ -1730,6 +1835,7 @@ function MainShell({
       mountPanelHeader,
       mountViewToolbar,
       openRowMenu,
+      captionSeam,
     ]
   );
 
@@ -1767,7 +1873,8 @@ function MainShell({
               selectionRegistryRef.current,
               mountPanelHeader,
               mountViewToolbar,
-              openRowMenu
+              openRowMenu,
+              captionSeam
             )
         : undefined;
     },
@@ -1785,6 +1892,7 @@ function MainShell({
       mountPanelHeader,
       mountViewToolbar,
       openRowMenu,
+      captionSeam,
     ]
   );
 
