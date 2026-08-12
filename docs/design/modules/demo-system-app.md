@@ -249,11 +249,52 @@ against a 1–2 s interval, and the overrun guard covers the exception. All samp
 the host scheduler pool, never on a transport thread. Downstream, conflation (ADR-0014)
 handles the per-sample patch batch like any other source traffic.
 
+## Slice 2: machine performance graphs (`cpu` + `memory` tables, streaming charts)
+
+Two more tables on the same source and sweep interval, and two chart panels over them. The
+existing chart bindings ([features/charts](../features/charts.md) T5/T9/T10) already cover the
+shapes needed — a keyed table whose rows update each sweep streams into per-key *append* series
+via `seriesKey`, exactly the Market price-chart pattern — so slice 2 is plugin tables +
+metadata, no chart-engine changes. What it *validates* is that fan-out on a non-financial 1 Hz
+source; formatting gaps it surfaces (byte-scaled y axes, percent axis bounds) are follow-up
+work to record on the #113 umbrella as they are confirmed — charts.md carries no such
+findings today, and this slice adds none.
+
+- **`cpu`** — key `["core"]`; columns `core` (string: `total`, `cpu0`…`cpuN`), `percent`
+  (float64), `sampleTime` (timestamp, wall-clock micros at the sweep — the time x-axis, the
+  prices `lastUpdate` convention). `CpuSample(core, busyTicks, totalTicks)` carries
+  **cumulative** tick counters; the plugin computes `Δbusy/Δtotal × 100` between consecutive
+  sweeps (`0` on first sight or `Δtotal ≤ 0`), and per sweep patches `percent` + `sampleTime`.
+  The OSHI sampler sums the tick categories (busy = total − idle − iowait) — representation
+  knowledge, not delta logic.
+- **`memory`** — key `["id"]`; two rows, `physical` and `swap`: `id`, `totalBytes`,
+  `usedBytes`, `availableBytes`, `sampleTime`. `MemorySample(id, totalBytes, availableBytes)`;
+  `used = total − available` computed in the plugin (the sampler normalizes swap to the same
+  shape).
+- **Seam refactor**: the three per-table sampler interfaces collapse into one
+  `SystemSampler { processes(); cpu(); memory(); }` (single OSHI-backed implementation holding
+  one `SystemInfo`; one deterministic fake). Same lazy-native rule: constructed only in
+  `start()`.
+- **Health counters move per-subscription** (the recorded slice-1 constraint): each
+  subscription owns its failure streak + overrun state; `health()` reports the worst state
+  across active subscriptions (still cheap and non-blocking) — one table's healthy sweep no
+  longer resets another's streak.
+- **`subscribe()` dispatches by table id** (`processes` | `cpu` | `memory`; unknown still
+  throws), mirroring the simulator's multi-table shape.
+- **Metadata**: `demo-system.json` adds the two tables and two panels — `panel.cpu` (chart,
+  `line`, `xAxis: sampleTime/time`, `seriesKey: core`, series `percent`, **explicit
+  `seriesCap: 129`** — the subscribe window is the first N rows in record-key order and
+  `total` sorts after `cpu*`, so the default 64-row window would drop it on a 64+-core host;
+  129 keeps `total` in-window up to 128 cores) and `panel.memory` (chart, `area`,
+  `seriesKey: id`, series `usedBytes`). First-run defaults for `demo-system` become
+  `['panel.processes', 'panel.cpu', 'panel.memory']` (panel ids — the shell's default-layout
+  keys, not table ids).
+- **E2E** (`e2e-system/`): open both chart panels; assert the chart surface renders, the cpu
+  legend contains `total` plus at least one per-core series, the memory legend contains
+  `physical`/`swap`, and the view survives two sample ticks without error.
+
 ## Later slices (roadmap, not designed here)
 
-2. **Machine performance graphs** — `cpu` (per-core + total) and `memory` tables sampled on
-   the same plugin; streaming line/area charts. Expected to drive time-series chart-binding
-   work in [features/charts](../features/charts.md).
 3. **Current-value pie charts** — e.g. memory by top-N processes, filesystem usage. Drives the
    Phase-2 chart catalog (pie is not in the MVP chart set).
 4. **More tables** — filesystems, network interfaces, JVM runtime — exercising column formats
