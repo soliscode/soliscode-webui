@@ -60,7 +60,7 @@ Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-arch
   replaces the dial value — no history, no append; values outside `[min,max]` pin the needle
   at the bound while the value label shows the actual reading. Before the first value arrives
   (or if the bound row never materializes — a data-plane fact no publish check can see) the
-  dial renders an explicit **awaiting-value** state (dimmed, em-dash label) — never a fake 0.
+  dial renders an explicit **awaiting-value** state (no needle, em-dash label) — never a fake 0.
   A gauge has **no cartesian chrome** — no axes, zoom slider, or legend bands (the #112/#117
   strip layout does not apply); the dial + value label fill the panel.
 

@@ -420,11 +420,9 @@ export function SolisChart({
       }
       // The controller path applies hiddenSeries per instance in registerSeries; restore it here
       // only for the static path (its series exist now after setOption(baseOption)).
-      if (
-        gaugeBinding === undefined &&
-        controller === null &&
-        viewState.hiddenSeries !== undefined
-      ) {
+      // Skipped for the gauge like the zoom dispatch below (#123 review): a dropped-binding
+      // gauge still has gaugeBinding === undefined, and its option has no legend to select in.
+      if (!isGauge && controller === null && viewState.hiddenSeries !== undefined) {
         const hidden = viewState.hiddenSeries;
         const selected: Record<string, boolean> = {};
         for (const name of legendNames(c)) {

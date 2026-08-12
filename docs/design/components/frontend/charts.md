@@ -61,7 +61,7 @@ recorded here deliberately).
 `first:0,last:0` window is the first row in record-key order — for the demo's `cpu` table that
 is `cpu0`, never `total` (the #123 design-review blocker). The gauge subscribe spec therefore
 carries the server-evaluated membership filter (`SubscribeSpec.filter`, the grid's
-`{"v":1,"all":[{col,op:'eq',values:[rowKey]}]}` wire shape) on the table's **single declared
+`{"v":1,"all":[{col,op:'eq',values:[keyValue]}]}` wire shape) on the table's **single declared
 key column**, viewport `[0,0]` — the validator guarantees single-column keys for gauge tables,
 so the key→column derivation is unambiguous. The interpreter still emits the degenerate
 `xAxis: {column: '', type: 'time'}` for gauge configs (`resolveAxisUnitsFromSchema` no-ops on
@@ -190,8 +190,8 @@ changes also update the buffer's downsample budget. Resize is skipped while the 
   ADR-0015). The `metadata/vectors/charts` fixture pins this observable behavior client-side
   (the server rejects unknown types at publish — the divergence is deliberate defense depth).
 - **Gauge awaiting/never-arriving value** (#123, T16): before the first datum — or forever, if
-  the bound `rowKey` matches no row (a data-plane fact publish validation cannot see) — the
-  dial renders the explicit awaiting-value state (dimmed, em-dash label), distinguishable
+  the bound `keyValue` matches no row (a data-plane fact publish validation cannot see) — the
+  dial renders the explicit awaiting-value state (no needle, em-dash label), distinguishable
   from both a real 0 and a live reading. The standard stale overlay/age badge applies on
   top, exactly as for cartesian charts.
 - Source stale/gap: chart keeps last-rendered series with the standard stale overlay + age badge; on a
