@@ -197,9 +197,10 @@ Hierarchical example (order blotter): `"hierarchy": { "parentKey": "parentOrderI
 view's config enables tree display over a self-referencing key. Chart view config names the chart
 type, series→column bindings, and history depth; the known chart types are pinned cross-language
 by `metadata/vectors/charts` (features/charts.md T2). A `gauge` chart (metadataVersion 1.3+,
-features/charts.md T16) binds `gauge: { rowKey, column, min?, max?, unit? }` INSTEAD of
+features/charts.md T16) binds `gauge: { keyValue, column, min?, max?, unit? }` INSTEAD of
 `xAxis`/`series` — the value of `column` on the row whose single declared key column equals
-`rowKey` (composite-key tables rejected for gauge; `min < max`, defaulting 0/100). A form view's
+`keyValue` (the key column's value, not a RecordKey; tables without exactly one declared key
+entry are rejected for gauge; `min < max`, defaulting 0/100). A form view's
 config (or a top-level `command`) references a command and lays out its parameters.
 
 ### Panel linking (per view)

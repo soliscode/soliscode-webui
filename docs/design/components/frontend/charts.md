@@ -64,8 +64,21 @@ carries the server-evaluated membership filter (`SubscribeSpec.filter`, the grid
 key column**, viewport `[0,0]` — the validator guarantees single-column keys for gauge tables,
 so the key→column derivation is unambiguous. The interpreter still emits the degenerate
 `xAxis: {column: '', type: 'time'}` for gauge configs (`resolveAxisUnitsFromSchema` no-ops on
-the empty column — a stated guard, not an accident), and a gauge spec change reuses the
-existing readopt comparison (a re-pointed `rowKey` is a new filter → resubscribe).
+the empty column — a stated guard, not an accident). Because the filter is now
+correctness-critical, the two code paths that mutate it are bound by contract (#123 review
+round 2): the readopt comparison is **extended to include `filter`** (today it compares only
+`last`/`cadenceMs` — a re-pointed binding would silently keep the old row's live channel), and
+`consumes[].reaction: "resubscribe"` is **rejected at publish for gauge views** (a
+single-value dial has no scope to re-point; the link overlay REPLACES the filter wholesale,
+which would resurrect the first-row-in-key-order failure through the side door).
+Independently, `GaugeFeed` **matches the bound row** (key-column value equals the binding's
+`keyValue`) rather than trusting position — any filter divergence degrades to the
+awaiting-value state, never to a plausible-looking wrong number. An unknown `chartType`
+survives interpretation as `unsupportedChartType?: string` on the view model (the normalized
+`chartType` union stays closed) so the placeholder can NAME the type instead of reproducing
+the old silent line coercion. The persisted view-state re-applies (`hiddenSeries` legend
+select AND the `zoom` dataZoom dispatch) are both skipped for optionless non-cartesian types —
+a reused view id's stale state must not dispatch against components the option doesn't have.
 
 **Instance lifecycle.** One ECharts instance per chart panel, created in a `useEffect` on mount
 (`echarts.init(el, themeName, {renderer:'canvas'})`) and disposed on unmount. The instance is
@@ -177,8 +190,8 @@ changes also update the buffer's downsample budget. Resize is skipped while the 
   (the server rejects unknown types at publish — the divergence is deliberate defense depth).
 - **Gauge awaiting/never-arriving value** (#123, T16): before the first datum — or forever, if
   the bound `rowKey` matches no row (a data-plane fact publish validation cannot see) — the
-  dial renders the explicit awaiting-value state (dimmed, em-dash label), indistinguishable
-  from neither a real 0 nor a live reading. The standard stale overlay/age badge applies on
+  dial renders the explicit awaiting-value state (dimmed, em-dash label), distinguishable
+  from both a real 0 and a live reading. The standard stale overlay/age badge applies on
   top, exactly as for cartesian charts.
 - Source stale/gap: chart keeps last-rendered series with the standard stale overlay + age badge; on a
   gap re-snapshot the wrapper arms the store (`beginResnapshot`) and commits on the re-`SUBSCRIBED` echo

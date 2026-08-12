@@ -298,8 +298,8 @@ findings today, and this slice adds none.
 The gauge chart type's demo consumer, landing with #123: **`panel.gauges`** ("System Gauges"),
 the demo's first **multi-view panel** — a row-split layout tree of two `gauge` views:
 
-- **CPU** — `{table: cpu, gauge: {rowKey: "total", column: "percent"}}` (0–100, unit `%`).
-- **Memory** — `{table: memory, gauge: {rowKey: "physical", column: "usedPercent"}}`: a NEW
+- **CPU** — `{table: cpu, gauge: {keyValue: "total", column: "percent"}}` (0–100, unit `%`).
+- **Memory** — `{table: memory, gauge: {keyValue: "physical", column: "usedPercent"}}`: a NEW
   plugin-computed float64 column on the memory table, `used/total × 100`, `0` when
   `totalBytes ≤ 0` (the swap row on swapless hosts — same degenerate-case rule as cpu), riding
   the existing per-sweep usage patch. A `derive` virtual table over `memory` could compute this
