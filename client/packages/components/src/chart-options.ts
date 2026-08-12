@@ -49,6 +49,51 @@ export function registerChartType(name: string, builder: ChartSeriesBuilder): vo
   builders.set(name, builder);
 }
 
+/**
+ * Whole-option builders for NON-cartesian types (#123): the per-series registry above shapes series
+ * INSIDE the cartesian scaffold (grid/axes/legend/zoom) and stays closed + cartesian; a type
+ * registered here returns a complete, self-contained option and `buildChartOption` hands it back
+ * verbatim — no cartesian members at all.
+ */
+export type ChartOptionBuilder = (config: ChartViewConfig) => EChartsOption;
+
+const optionBuilders = new Map<string, ChartOptionBuilder>();
+
+export function registerChartOptionBuilder(name: string, builder: ChartOptionBuilder): void {
+  optionBuilders.set(name, builder);
+}
+
+/**
+ * The gauge option (features/charts.md T16): one dial, min/max/unit from the binding; the detail
+ * formatter renders the awaiting-value state (a non-finite datum) as an em-dash — never a fake 0.
+ * The feed swaps the single datum in place (current-value semantics).
+ */
+function buildGaugeOption(config: ChartViewConfig): EChartsOption {
+  const binding = config.gauge;
+  const unit = binding?.unit ?? '';
+  return {
+    animation: false,
+    series: [
+      {
+        id: 'gauge-value',
+        type: 'gauge',
+        min: binding?.min ?? 0,
+        max: binding?.max ?? 100,
+        // Values outside [min,max] pin the needle at the bound while the label shows the actual
+        // reading (T16) — ECharts clamps the needle natively; the formatter never clamps.
+        detail: {
+          formatter: (value: number): string =>
+            Number.isFinite(value) ? `${String(Math.round(value * 10) / 10)}${unit}` : '—',
+        },
+        // Awaiting-value until the feed delivers: no needle, em-dash detail.
+        data: [Number.NaN],
+      },
+    ],
+  };
+}
+
+registerChartOptionBuilder('gauge', buildGaugeOption);
+
 /** Line/area builder: `area` adds a fill. An explicit instance colour overrides the theme palette. */
 function lineSeriesBuilder(area: boolean): ChartSeriesBuilder {
   return (template, instance) => {
@@ -247,6 +292,10 @@ export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTin
   // A time axis auto-scales to its data extent; a category axis derives its categories from the x
   // values (`scale` is a value/log-axis option only, so it lives on the y axis).
   const xType = config.xAxis.type === 'time' ? 'time' : 'category';
+  const wholeOption = optionBuilders.get(config.chartType);
+  if (wholeOption !== undefined) {
+    return wholeOption(config); // a non-cartesian type: self-contained, no cartesian scaffold
+  }
   const primary = dynamic ? [] : staticSeries(config);
   // Volume sub-chart (at most one pane, {@link volumeTemplate}): the static path builds the one bar now;
   // a single-key seriesKey candlestick registers its bar at runtime (issue #55), but the volume PANE

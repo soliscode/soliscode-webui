@@ -11,7 +11,21 @@
  */
 
 /** The MVP chart types (features/charts.md T1). */
-export type ChartType = 'line' | 'area' | 'bar' | 'candlestick';
+export type ChartType = 'line' | 'area' | 'bar' | 'candlestick' | 'gauge';
+
+/**
+ * The gauge single-value binding (features/charts.md T16, #123): the value of `column` on the row
+ * whose single declared key column (`keyColumn`, interpreter-derived from the table's `key[]`)
+ * equals `keyValue` — the key COLUMN's value, not a RecordKey. Current-value semantics.
+ */
+export interface GaugeBinding {
+  keyColumn: string;
+  keyValue: string;
+  column: string;
+  min: number;
+  max: number;
+  unit?: string;
+}
 
 /** OHLC column bindings for a candlestick series (features/charts.md T9). */
 export interface OhlcBinding {
@@ -84,6 +98,15 @@ export interface ChartViewConfig {
   seriesCap?: number;
   /** Legend band placement (features/charts.md T13, #117). Default: `bottom`. */
   legendPosition?: 'top' | 'bottom';
+  /** The T16 single-value binding; present iff {@link chartType} is `gauge` and the binding parsed. */
+  gauge?: GaugeBinding;
+  /**
+   * A `chartType` this bundle doesn't know (#123): carried verbatim so the view renders an explicit
+   * unsupported-type placeholder NAMING the type — never the old silent default-to-line (the legal
+   * N±1 skew case, ADR-0015). When set, {@link chartType} holds the `line` carrier and must not
+   * mount a chart.
+   */
+  unsupportedChartType?: string;
   /** Raw points retained per series — the data-layer ring-buffer bound (features/charts.md T6). */
   historyDepth: number;
   /**

@@ -10,7 +10,7 @@
  */
 import { chartUpDownColors, deriveEChartsTheme, type TokenMap } from '@soliscode/theme';
 import type { PanelStore } from '@soliscode/connection';
-import { BarChart, CandlestickChart, LineChart } from 'echarts/charts';
+import { BarChart, CandlestickChart, GaugeChart, LineChart } from 'echarts/charts';
 import {
   DataZoomComponent,
   GridComponent,
@@ -33,6 +33,7 @@ import {
 } from './chart-options.js';
 import {
   createFlushScheduler,
+  createGaugeFeed,
   createSeriesFeeds,
   createSeriesKeyController,
   type FlushScheduler,
@@ -45,6 +46,8 @@ echarts.use([
   LineChart,
   BarChart,
   CandlestickChart,
+  // The gauge (#123): a bundle-size line item every app pays, recorded in components/charts.md.
+  GaugeChart,
   GridComponent,
   TooltipComponent,
   DataZoomComponent,
@@ -234,11 +237,26 @@ export function SolisChart({
     // A `seriesKey` view fans series out dynamically (one per distinct key value, append-mode LTTB);
     // otherwise the declared series are static. The controller's feed array IS the scheduler's feed
     // array — it grows as keys appear and the scheduler iterates it live.
+    // A non-cartesian gauge (#123) mounts its single-value feed; cartesian configs build series
+    // feeds (which dereference xAxis.column) or the seriesKey fan-out controller as before.
+    // requestPaintRef is DECLARED BEFORE the feeds that close over it — the bundled output's
+    // declaration order is load-bearing (a later declaration TDZ'd in the built dist).
+    let requestPaintRef: () => void = () => undefined;
+    const gaugeBinding = config.chartType === 'gauge' ? config.gauge : undefined;
     const controller: SeriesKeyController | null =
-      config.seriesKey !== undefined && config.seriesKey !== ''
+      gaugeBinding === undefined && config.seriesKey !== undefined && config.seriesKey !== ''
         ? createSeriesKeyController(store, config)
         : null;
-    const feeds = controller !== null ? controller.feeds : createSeriesFeeds(store, config);
+    const feeds =
+      gaugeBinding !== undefined
+        ? [
+            createGaugeFeed(store, gaugeBinding, 'gauge-value', () => {
+              requestPaintRef();
+            }),
+          ]
+        : controller !== null
+          ? controller.feeds
+          : createSeriesFeeds(store, config);
 
     let chart: EChartsType | null = null;
     let scheduler: FlushScheduler | null = null;
@@ -256,6 +274,11 @@ export function SolisChart({
       paints += 1;
       el.dataset.scPaints = String(paints);
       scheduler?.request();
+    };
+    requestPaintRef = (): void => {
+      if (isVisible()) {
+        requestPaint();
+      }
     };
 
     const onZoom = (): void => {
@@ -391,7 +414,11 @@ export function SolisChart({
       }
       // The controller path applies hiddenSeries per instance in registerSeries; restore it here
       // only for the static path (its series exist now after setOption(baseOption)).
-      if (controller === null && viewState.hiddenSeries !== undefined) {
+      if (
+        gaugeBinding === undefined &&
+        controller === null &&
+        viewState.hiddenSeries !== undefined
+      ) {
         const hidden = viewState.hiddenSeries;
         const selected: Record<string, boolean> = {};
         for (const name of legendNames(c)) {
@@ -399,7 +426,8 @@ export function SolisChart({
         }
         c.setOption({ legend: [{ selected }] });
       }
-      if (viewState.zoom !== undefined) {
+      // A reused view id's stale zoom must not dispatch against an option with no dataZoom (#123).
+      if (gaugeBinding === undefined && viewState.zoom !== undefined) {
         c.dispatchAction({
           type: 'dataZoom',
           start: viewState.zoom.start,

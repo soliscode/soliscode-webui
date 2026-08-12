@@ -19,6 +19,7 @@ export {
 } from './table-config.js';
 export {
   type ChartViewConfig,
+  type GaugeBinding,
   type ChartType,
   type ChartSeries,
   type ChartXAxis,
@@ -38,7 +39,9 @@ export {
   buildSeries,
   buildVolumeSeries,
   volumeSeriesId,
+  registerChartOptionBuilder,
   registerChartType,
+  type ChartOptionBuilder,
   type ChartSeriesBuilder,
   type ChartSeriesOption,
   type SeriesInstanceRef,

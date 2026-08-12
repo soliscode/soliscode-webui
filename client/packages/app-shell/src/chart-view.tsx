@@ -40,6 +40,21 @@ const DEFAULT_CHART_CADENCE_MS = 100;
  * series (T10, issue #22), so it windows `seriesCap` rows.
  */
 export function buildChartSubscribeSpec(tableRef: string, config: ChartViewConfig): SubscribeSpec {
+  if (config.gauge !== undefined) {
+    // The gauge's SERVER-FILTERED one-row window (#123, the design-review blocker): keyFilter is a
+    // client-side store option, and an unfiltered [0,0] window is the first row in record-key
+    // order — for the demo cpu table that is cpu0, never 'total'. The membership filter on the
+    // single declared key column makes the window the bound row itself.
+    return {
+      tableRef,
+      first: 0,
+      last: 0,
+      cadenceMs: config.updateCadenceMs ?? DEFAULT_CHART_CADENCE_MS,
+      filter: serializeFilter({
+        clauses: [{ column: config.gauge.keyColumn, op: 'eq', values: [config.gauge.keyValue] }],
+      }),
+    };
+  }
   const rows = config.seriesKey !== undefined ? (config.seriesCap ?? DEFAULT_SERIES_CAP) : 1;
   return {
     tableRef,
@@ -66,6 +81,18 @@ export function mountChartView(
   const config = view.chartConfig;
   if (config === undefined || view.table === undefined) {
     container.textContent = `Chart view "${view.title}" is missing its chart configuration or a bound table.`;
+    return { dispose: () => {} };
+  }
+  if (config.unsupportedChartType !== undefined) {
+    // The explicit unsupported-type placeholder (#123): a chartType this bundle doesn't know —
+    // the legal N±1 skew case (new metadata, older bundle; ADR-0015) — NAMES the type instead of
+    // the old silent default-to-line (which drew an empty cartesian chart for a gauge config).
+    container.replaceChildren();
+    const placeholder = document.createElement('div');
+    placeholder.className = 'sc-chart-unsupported';
+    placeholder.setAttribute('role', 'note');
+    placeholder.textContent = `Chart type "${config.unsupportedChartType}" is not supported by this client version.`;
+    container.appendChild(placeholder);
     return { dispose: () => {} };
   }
   const tableRef = view.table;
@@ -95,17 +122,25 @@ export function mountChartView(
   // Panel linking `resubscribe` (ADR-0016): a link filter overlay re-scopes the chart's subscription to
   // the linked instrument (e.g. symbol = AAPL); an empty/null overlay (unlink) restores the unscoped
   // subscription. The store + series reconcile to the new rows like any subscription change.
-  const offLinkFilter = host?.link.onApplyFilter((clauses) => {
-    // Clear-on-repoint for a single-series chart (issue #58 item 4): its one static feed accumulates by x
-    // with no per-key eviction, so the prior instrument's points would bleed into the re-pointed scope.
-    // Drop the prior scope's rows + points atomically before the new filter's rows arrive. The `seriesKey`
-    // fan-out already evicts departed keys on reconcile — skip it there (it would drop a surviving key's
-    // history) and let the reconcile do the clean-up.
-    if (config.seriesKey === undefined) {
-      store.repoint();
-    }
-    channel.updateFilter(serializeFilter(clauses && clauses.length > 0 ? { clauses } : undefined));
-  });
+  // A gauge's filter IS the row binding (#123): the validator rejects `resubscribe` consumes on
+  // gauge views at publish, and the client defensively never registers the overlay handler (a
+  // replaced filter would resurrect the first-row-in-key-order failure through the side door).
+  const offLinkFilter =
+    config.gauge !== undefined
+      ? undefined
+      : host?.link.onApplyFilter((clauses) => {
+          // Clear-on-repoint for a single-series chart (issue #58 item 4): its one static feed accumulates by x
+          // with no per-key eviction, so the prior instrument's points would bleed into the re-pointed scope.
+          // Drop the prior scope's rows + points atomically before the new filter's rows arrive. The `seriesKey`
+          // fan-out already evicts departed keys on reconcile — skip it there (it would drop a surviving key's
+          // history) and let the reconcile do the clean-up.
+          if (config.seriesKey === undefined) {
+            store.repoint();
+          }
+          channel.updateFilter(
+            serializeFilter(clauses && clauses.length > 0 ? { clauses } : undefined)
+          );
+        });
   const root = createRoot(container);
   // Time-axis unit resolution, runtime fallback (#111): the interpreter resolves
   // `xAxis.microsToMillis` from DECLARED column types, but a virtual table's schema is
@@ -190,7 +225,13 @@ export function mountChartView(
         return 'needs-reload';
       }
       const nextSpec = buildChartSubscribeSpec(tableRef, nextConfig);
-      if (nextSpec.last !== subscribeSpec.last || nextSpec.cadenceMs !== subscribeSpec.cadenceMs) {
+      if (
+        nextSpec.last !== subscribeSpec.last ||
+        nextSpec.cadenceMs !== subscribeSpec.cadenceMs ||
+        // The filter is part of the subscription's identity (#123 round 2): a re-pointed gauge
+        // binding must not silently keep the old row's live channel.
+        nextSpec.filter !== subscribeSpec.filter
+      ) {
         return 'needs-reload';
       }
       root.render(

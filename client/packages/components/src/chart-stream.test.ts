@@ -255,7 +255,8 @@ describe('createSeriesKeyController', () => {
       );
     }
     const [feed] = controller.feeds;
-    const data = feed?.renderData() ?? [];
+    // ChartDatum widened for the gauge's scalar datum (#123): narrow back to the point tuples here.
+    const data = (feed?.renderData() ?? []).filter((d): d is number[] => Array.isArray(d));
     expect(data).toHaveLength(3); // 5 raw points → LTTB to the 3-point budget
     expect(data[0]?.[0]).toBe(1); // first kept
     expect(data[data.length - 1]?.[0]).toBe(5); // last kept
