@@ -35,7 +35,8 @@ windowing model), ADR-0008 (Dockview).
 
 ### Panel header anatomy
 
-- T5. Every panel header contains, in order: panel **title** (view title, user-renamable),
+- T5. Every panel header contains, in order: panel **title** (the panel's own declared title,
+  user-renamable — not a view title; a multi-view panel's regions are captioned separately, T15),
   **status indicator** (live / stale-with-age / gap-recovering / error — the compact form of the
   status strip), **link-group control** (colored channel join/leave for panel linking,
   [panel-linking.md](panel-linking.md); shown only for views that declare a `linking` block),
@@ -81,6 +82,36 @@ windowing model), ADR-0008 (Dockview).
   for the T11 last-window check, and they close themselves when the last non-dialog window
   closes (and on the session boundary).
 
+### View captions (multi-view panels)
+
+- T15. A panel whose `layout` holds **more than one leaf view** captions each leaf with that
+  view's **declared** `title` (#131). The panel tab names the *panel*; inside the panel nothing
+  else identifies which region is which — two gauge dials, or two tables of the same shape, are
+  otherwise indistinguishable. A **single-view** panel is never captioned: the tab already names
+  it, and a caption would only duplicate that. (A single-view panel that declares a *different*
+  view title drops it — deliberately: one panel, one name.)
+- T16. The caption renders **only when the view declares a title**. `view.id` is an addressing
+  handle, never UI text — a panel whose views declare no title (the demo app's shipped
+  `panel.trade`, which declares none) stays uncaptioned rather than showing `view0` / `quotes` at
+  the user. An app opts a region in by
+  naming it. A blank or non-string title counts as **undeclared** on the client (the server
+  rejects it at publish, doc 07) — a caption is either a real name or absent, never an empty band.
+- T17. Captioning is **per leaf, not per panel**: in a panel where only some leaves are named, the
+  named ones get a band and the others do not, so their content tops sit at different heights.
+  Accepted deliberately — reserving an empty band on every sibling spends vertical space to
+  align regions the app chose not to name, and forcing all-or-nothing would make one caption
+  compel names for the rest. Apps wanting an even top simply title every leaf.
+- T18. The caption **names the region for assistive tech** (Q5): a captioned leaf is a labelled
+  region, so a screen reader announces "CPU" / "Memory" instead of meeting two unlabelled charts.
+  This is the accessibility half of the same gap and ships with it, not after.
+- T19. A live `METADATA_UPDATE` that renames a view title is an **additive** change: the caption
+  re-renders in place — text, tooltip, and its presence when a title is added or removed — and
+  never forces a reload badge on its own (O8, [dynamic-loading.md](dynamic-loading.md)). Panel
+  chrome tracks the **live** definition unconditionally, as the view toolbar in the same leaf
+  already does, including while the panel is badged for reload and its *content* still runs on the
+  older definition; the badge is the existing signal for that lag, and splitting the two strips in
+  one leaf across two definitions would buy nothing.
+
 ## Non-functional notes
 
 - C2 (windows/panels per heavy user), L7/L8 (restore interactivity/hydration), L3 (drag
@@ -90,7 +121,11 @@ windowing model), ADR-0008 (Dockview).
 
 ## Metadata/config surface
 
-Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `panels[]` supply the views, titles, and catalog presentation (`icon`/`description`) — the panel-catalog dialog is the open-a-panel surface (ADR-0022); `defaultWorkspace` provides the initial
+Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `panels[]` supply the
+views, titles, and catalog presentation (`icon`/`description`) — the panel-catalog dialog is the
+open-a-panel surface (ADR-0022); a leaf `view.title` inside a multi-view `layout` is that region's
+caption (T15–T19) — optional, and when present a non-blank string (publish-rejected otherwise),
+with no `metadataVersion` gate; `defaultWorkspace` provides the initial
 multi-window layout for first-run users. Panel-header settings content comes from each view's
 `settings` blocks with `panel` scope.
 

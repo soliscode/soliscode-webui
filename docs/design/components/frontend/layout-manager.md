@@ -64,6 +64,61 @@ The host also renders the panel chrome shared by all types: title, status strip,
 (colored channel join/leave — panel-linking.md), the icon-only **pop-out button** (immediately
 left of close, #118), and the close button.
 
+**View captions (#131, layout-and-windowing T15–T19).** When the panel's layout holds more than
+one leaf, each leaf whose view DECLARED a title renders a `.sc-view-caption` band **inside its own
+`.sc-panel-view` element, above the view toolbar**: `mountViewContent` already splits that element
+into `toolbarHost` + `contentHost` (ADR-0019 B3b), so the caption is prepended to give the fixed
+order **caption → view toolbar → content** — the name of the region sits above the actions that
+operate on it, mirroring the panel header's title-then-actions reading order. Keeping the band
+inside `.sc-panel-view` (never a wrapper around it) is what preserves every
+`[data-sc-panel] .sc-panel-view[data-view=…]`-scoped selector, the chart's own `clientWidth`
+sizing and `ResizeObserver` (both bound to the `.sc-chart` element under `contentHost`), and the
+per-view resize path: the leaf is already a flex column, so a `flex: none` band simply shrinks the
+content box by its own height.
+
+**Declared vs defaulted.** `ViewModel.title` becomes **optional** (`title?: string`) — undefined
+*is* "not declared", so the caption predicate is the type rather than a second field that can
+disagree with the first. The four diagnostic consumers (two panel-mount error strings, the chart
+and form "missing binding" placeholders) read `view.title ?? view.id`, preserving today's id
+fallback exactly where it was always meant to be. A blank or non-string title parses as undefined
+(the interpreter's `isBlank` path), matching the server's publish rejection: never an empty band.
+
+The band is styled inline from tokens like the rest of the shell chrome:
+`--sc-color-text-secondary` text on the panel background, `--sc-font-size` and `--sc-pad` (so
+compact / normal / spacious move its height with everything else), a `--sc-color-border` bottom
+rule — the token every other 1px chrome rule in the shell already uses, so the caption reads as
+attached to its region rather than floating over it — and
+single-line ellipsis truncation with the full string in a native `title` attribute — a long name
+must never grow the band and squeeze the content, nor become unreadable.
+
+For assistive tech the leaf becomes `role="group"` + `aria-labelledby` pointing at the caption's
+id, generated as `sc-view-caption:<panelId>/<viewId>` — unique because the layout controller keys
+panels by id and re-activates rather than duplicating, and per-view state already addresses this
+same pair. Uncaptioned leaves keep their bare-`div` semantics rather than gaining an unlabelled
+group.
+
+**Live updates (O8).** A `METADATA_UPDATE` that only renames a view title classifies as
+*additive* (`classifyPanelChange` compares whole views; `viewBroke` never inspects `title`), so
+the shell re-adopts that leaf's view implementation — which owns none of the panel chrome, leaving
+the caption stale behind a running panel. The caption therefore follows the **view toolbar's**
+precedent, not the readopt path: `mountPanel` adds a repaint callback to the toolbar-style
+re-render set that the shell fires on every `[model]` change, and the callback re-reads its leaf's
+declared title from the CURRENT model (by `panelId`/`viewId`) and applies text, tooltip, and
+*presence* — a title added or removed adds or removes the band and re-points `aria-labelledby`
+with it. It must **not** register in the `readopt` map (`registerView`): that map is keyed by
+`<panelId>/<viewId>` and its registrar overwrites by key, so a second callback there would replace
+the view's own `readopt` and silently kill in-place re-adoption for that leaf.
+
+Repainting is **unconditional**, exactly like the toolbar beside it: panel chrome tracks the live
+definition even for a panel badged for reload, whose *content* is deliberately still running on
+the older one. The alternative — holding a badged panel's caption back — would put the two strips
+in the same leaf on different definitions for no user benefit, since the reload badge is already
+the signal that the content lags. A caption change alone never raises that badge.
+
+Select the band by its class in tests; the aria id is deliberately not a usable CSS `#id`
+(it contains `.` and `/`, which need escaping in a selector — `aria-labelledby` resolves through
+`getElementById`, which does not).
+
 **Link control mechanism + visual contract (#120).** A 20×20 dot trigger (matching the #118
 button hit targets): the native `<select class="sc-link-select">` stays the interactive element
 with an invisible closed face (`appearance: none`, transparent text, no border) exactly under
@@ -392,6 +447,15 @@ subscriptions hydrate async, measured via `client.workspace.restore_*`), C2 (20�
 stores promptly).
 
 ## Testing notes
+
+View captions (#131): unit tests over the four shapes — multi-leaf + declared title ⇒ band with
+`role="group"`/`aria-labelledby` wiring; multi-leaf + undeclared (and blank / non-string / null)
+⇒ no band; single-leaf + declared ⇒ no band; a live title rename/add/remove ⇒ the band updates in
+place with no reload badge. The cross-language `metadata/vectors/panels/` corpus gains the
+title accept/reject pair, which needs its TS walker extended with a per-leaf title expectation
+(`viewTitles`, `null` encoding undeclared) — today it collects only ids, directions and sizes.
+The demo-system gauges e2e is the end-to-end acceptance (the two dials read "CPU" and "Memory");
+the caption must not disturb the per-view chart assertions there.
 
 Unit: serialization round-trip (layout → JSON → layout), registry reducer logic, panel host
 prop wiring with stub panel types. Playwright multi-window: open/move/float/cross-window-move,

@@ -170,9 +170,9 @@ cannot change it.
   "layout": {
     "direction": "column",
     "children": [
-      { "size": 3, "view": { "id": "quotes", "type": "table", "table": "table.quotes",
+      { "size": 3, "view": { "id": "quotes", "title": "Quotes", "type": "table", "table": "table.quotes",
                              "config": { "...": "table view config" } } },
-      { "size": 2, "view": { "id": "order",  "type": "form",  "command": "cmd.submit-order" } }
+      { "size": 2, "view": { "id": "order", "title": "Order", "type": "form", "command": "cmd.submit-order" } }
     ]
   }
 }
@@ -182,6 +182,26 @@ A panel declares **exactly one** of `view` (single-view shorthand) or `layout` (
 publishing rejects a panel with neither or both. View ids are unique within their panel (defaulted
 to `view0`, `view1`, … in document order when omitted, and validated for uniqueness at publish
 time) and address per-view workspace state as `"<panelId>/<viewId>"`.
+
+A leaf view's optional `title` is that region's **caption** in a multi-view panel
+(layout-and-windowing.md T15–T19): the client captions each declared-title leaf and names the
+region for assistive tech. It is display text — free-form, but **absent or `null` means
+undeclared, and any other value must be textual and non-blank**, publish-rejected otherwise (the
+`requireString` predicate panel and command titles already carry, applied only when the field is
+present — absence is legal here, emptiness is not; `null` follows the validator's established
+"absent or null ⇒ omitted" convention for optional fields). It is ignored for a
+single-view panel, whose tab shows the panel title. Omitting it leaves that region uncaptioned;
+the view `id` is never shown to the user. The client stays lenient per ADR-0015 — a blank or
+non-string title that reached it anyway parses as *undeclared* (no caption) rather than an empty
+band — and `metadata/vectors/panels/` pins that accept/reject pair.
+
+There is **no `metadataVersion` bump and no version gate** for this. The *rendering* is a pure
+client change — the field already existed and already parsed, so a document behaves identically
+across minors — but the *validation above tightens un-gated*, the #72/#73 precedent: a published
+document carrying a blank or non-string leaf title validates today and must be corrected before
+its next publish. Two consequences worth stating plainly: that migration, and the fact that an app
+already setting leaf titles in a multi-view panel for other reasons will see captions appear on
+client upgrade — intended, since that is the field's documented meaning.
 
 `requiredRoles` is declared at the **panel** level — it gates whether the panel appears in menus
 and opens. A panel's individual views are not separately role-gated in metadata; server-side
