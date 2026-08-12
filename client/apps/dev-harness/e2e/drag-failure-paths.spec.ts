@@ -14,7 +14,7 @@ async function bootShell(page: Page, panels: string[]): Promise<void> {
   await openPanels(page, ...panels);
 }
 
-/** Move a panel to a NEW window via its tab picker; resolves to the popup once its dock is live. */
+/** Move a panel to a NEW window via its pop-out button; resolves to the popup once its dock is live. */
 async function moveToNewWindow(page: Page, panelId: string, tabText: string): Promise<Page> {
   const popupPromise = page.context().waitForEvent('page');
   await page.locator(`[data-testid="popout-${panelId}"]`).click();

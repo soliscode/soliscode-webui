@@ -8,9 +8,14 @@
  * {@link LinkControlContext} so this package stays free of the connection/bus (doc 12).
  *
  * a11y (Q5): the link control is a native `<select>` (keyboard + screen-reader native); colour is
- * never the only cue — a text label accompanies the swatch, and every icon-only button carries an
- * `aria-label`. Middle-click close is reimplemented on the tab wrapper (dockview's own path is
- * disabled by `hideClose`).
+ * never the only cue — a text label accompanies the swatch, and every icon-only button carries a
+ * title-qualified `aria-label` (a 6-tab strip must not read as six identical "Close" buttons; the
+ * name captures the mount-time title — acceptable, titles are static today). Middle-click close is
+ * reimplemented on the tab wrapper (dockview's own path is disabled by `hideClose`).
+ *
+ * Deliberate departure from dockview chrome (#118 review): dockview hover-reveals its close button
+ * on inactive tabs; these buttons are ALWAYS visible (pop-out discoverability, and chart.spec's
+ * teardown depends on always-visible closers) and have no hover feedback (inline styles).
  */
 import { DockviewDefaultTab, type IDockviewPanelHeaderProps } from 'dockview';
 import { createContext, useContext, useEffect, useState, type ReactElement } from 'react';
@@ -159,9 +164,10 @@ export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
     });
   }, [membership, panelId]);
 
-  // Interactive chrome inside a draggable tab: keep pointer events on the buttons from arming a
-  // tab drag (stopPropagation) and from focus/selection side effects (preventDefault — the same
-  // treatment dockview gives its own close button).
+  // Interactive chrome inside a draggable tab: preventDefault on pointerdown blocks the HTML5
+  // drag source on .dv-tab (the dominant mouse path — dockview's own close-button treatment);
+  // stopPropagation halts dockview-core's pointer listeners. The mousedown stop is belt-and-braces
+  // for pointer-event-less paths.
   const chromeGuard = {
     onPointerDown: (e: { stopPropagation: () => void; preventDefault: () => void }): void => {
       e.stopPropagation();
@@ -215,7 +221,7 @@ export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
         <button
           type="button"
           className="sc-popout-button"
-          aria-label="Open in new window"
+          aria-label={`Open ${props.api.title ?? panelId} in new window`}
           title="Open in new window"
           data-testid={`popout-${panelId}`}
           {...chromeGuard}
@@ -233,7 +239,7 @@ export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
       <button
         type="button"
         className="sc-tab-close"
-        aria-label="Close panel"
+        aria-label={`Close ${props.api.title ?? panelId}`}
         title="Close"
         data-testid={`close-${panelId}`}
         {...chromeGuard}

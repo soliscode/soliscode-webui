@@ -1421,6 +1421,9 @@ describe('AppShell — cross-window drag source (#102/#104)', () => {
       });
       // …and the panel closes in the SAME synchronous turn (Dockview's tab close control):
       // the close-cancel must clear the recorded drop and broadcast the end.
+      // hideClose really reached the real DockviewDefaultTab: its own close control is gone
+      // (otherwise the tab would have TWO close paths — the #118 review's unpinned regression).
+      expect(tab.querySelectorAll('.dv-default-tab-action')).toHaveLength(0);
       fireEvent.click(tab.querySelector('.sc-tab-close') as HTMLElement);
       await waitFor(() => {
         const ended = broadcastCalls()

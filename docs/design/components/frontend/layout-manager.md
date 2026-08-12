@@ -104,7 +104,7 @@ persistence and the restore prompt — remains #34/OQ5):
   instead (it cannot intercept the claimant's messages or its link membership); the index entry
   is freed by the full port detach. Ids are unguessable (crypto UUIDs) on both the normal and the
   adopted path, and the adoption handshake is additionally correlated by an `adoptId` nonce.
-- **Targets: a NEW window only.** The panel-header menu gains "Move to new window": in the user's
+- **Targets: a NEW window only.** The tab gains the pop-out control (#118: an icon-only button): in the user's
   click (popup-safe — no restore-prompt problem, which is exactly OQ5's still-open concern), the
   source generates the target's window id + an `adoptId` nonce, installs its `windowMessage`
   listener and records the pending move (keyed by `adoptId`, holding the capture) BEFORE calling
@@ -228,7 +228,7 @@ overlay + drag intent" sketch above, elaborated.
 *Trust model first*: every participant is a same-origin window running THIS application, joined
 to the same shared worker — the drag layer is UX coordination inside one trust domain, not an
 authorization protocol. A `drop` request grants nothing its sender could not already do (any
-window can already invoke the move seam directly — the picker path is exactly that); the
+window can already invoke the move seam directly — the direct-move rule is exactly that); the
 `dragId` CORRELATES one drag's messages, it does not authorize. What the payloads do pin:
 window identity comes ONLY from the host-stamped `fromWindowId` at delivery (never payload
 content), and every payload carries the workspace registry `scope`, checked on parse — traffic
@@ -309,9 +309,9 @@ from another workspace on the same origin is ignored, same fence as fragments an
 **Move to an existing window (slice 3).** Moving to an existing window is the cross-window
 tab-DRAG path (the drag layer above); the tab's own control is an icon-only **pop-out button**
 (immediately left of close, #118) that moves to a NEW window in the user's gesture. The
-`MoveTargets.moveToWindow` seam stays (drag-drop adoption + the `__SC_MOVE_DEBUG` e2e seam —
-Playwright cannot synthesize this dock's cross-window drag, so direct adoption is e2e-driven
-through the seam). **Recorded gap (#119)**: drag is now the only user-facing
+`MoveTargets.moveToWindow`/`targets()`/`subscribe()` surface is retained solely for the #119
+accessible move-to-existing control (no production caller today); direct adoption is e2e-covered
+by drag-window.spec's real synthesized cross-window drop. **Recorded gap (#119)**: drag is now the only user-facing
 move-to-existing flow — an accessible keyboard/no-drag surface (a framework panel-header
 action, ADR-0019/#109 mechanism) is the follow-up. A live registry entry (a
 fragment's existence implies the target's listener + layout controller are ready) is a valid

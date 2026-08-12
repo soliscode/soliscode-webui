@@ -47,7 +47,8 @@ export interface LayoutHostProps {
   linkMembership?: LinkMembership;
   /**
    * Cross-window move surface (layout-manager.md §Cross-window move v1 + v2 slice 3). When
-   * provided, each panel tab renders a move picker (new window + live registry targets) whose
+   * provided, each panel tab renders an icon-only pop-out button (#118: move to a NEW window;
+   * existing-window moves are the cross-window tab drag) whose
    * actions run in the user's gesture; omit ⇒ none.
    */
   moveTargets?: MoveTargets;
