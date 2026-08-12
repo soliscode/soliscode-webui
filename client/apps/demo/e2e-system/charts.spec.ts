@@ -1,0 +1,106 @@
+import { type Page } from '@playwright/test';
+
+import { expect, test } from './fixtures';
+
+// demo-system slice-2 acceptance (#115): the cpu/memory chart panels, end-to-end against the live
+// monolith — the framework's chart bindings (seriesKey fan-out, time x-axis) over the OSHI cpu and
+// memory tables. Assertions read the ECharts option through the __SC_CHART_DEBUG seam (the canvas
+// is a black box), scoped per panel because two charts are open at once.
+
+interface SeriesSnapshot {
+  name: string;
+  points: number;
+  lastX: number;
+}
+
+/** Read one panel's chart option (series names + point counts) through the debug seam. */
+async function readSeries(page: Page, panelId: string): Promise<SeriesSnapshot[] | undefined> {
+  return page.evaluate((panel) => {
+    const root = document.querySelector(`[data-sc-panel="${panel}"]`);
+    if (!root) {
+      return undefined;
+    }
+    const el = [...root.querySelectorAll('.sc-chart, .sc-chart *')].find(
+      (d) => (d as { __scChart?: unknown }).__scChart !== undefined
+    ) as { __scChart?: { getOption(): unknown } } | undefined;
+    const o = el?.__scChart?.getOption() as
+      | { series?: { name?: string; data?: [number, number][] }[] }
+      | undefined;
+    return o === undefined
+      ? undefined
+      : (o.series ?? []).map((s) => ({
+          name: s.name ?? '',
+          points: s.data?.length ?? 0,
+          lastX: s.data?.[s.data.length - 1]?.[0] ?? 0,
+        }));
+  }, panelId);
+}
+
+/** Boot with the debug seam on; the slice-2 first-run default opens all three panels. */
+async function boot(page: Page): Promise<void> {
+  await page.addInitScript(() => {
+    (globalThis as { __SC_CHART_DEBUG?: boolean }).__SC_CHART_DEBUG = true;
+  });
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected', { timeout: 20_000 });
+  await expect(page.locator('[data-testid="shell-root"]')).toHaveAttribute('data-ready', 'true', {
+    timeout: 20_000,
+  });
+  for (const title of ['Processes', 'CPU', 'Memory']) {
+    await expect(page.locator('.sc-panel-tab', { hasText: title })).toBeVisible({
+      timeout: 15_000,
+    });
+  }
+}
+
+test('the cpu chart fans out per-core series including total, and points accrue', async ({
+  page,
+}) => {
+  await boot(page);
+  await expect(page.locator('[data-sc-panel="panel.cpu"] .sc-chart canvas').first()).toBeVisible({
+    timeout: 15_000,
+  });
+  await expect(page.locator('.sc-chart-error')).toHaveCount(0);
+
+  // Series fan out from the `core` key: `total` plus at least one per-core series.
+  await expect
+    .poll(async () => (await readSeries(page, 'panel.cpu'))?.map((s) => s.name) ?? [], {
+      timeout: 20_000,
+    })
+    .toEqual(expect.arrayContaining(['total', 'cpu0']));
+
+  // Points accrue across sample ticks (the per-sweep sampleTime patch advances x).
+  await expect
+    .poll(
+      async () =>
+        (await readSeries(page, 'panel.cpu'))?.find((s) => s.name === 'total')?.points ?? 0,
+      { timeout: 20_000 }
+    )
+    .toBeGreaterThan(1);
+
+  // x values are sane epoch millis (the timestamp-micros carrier converts correctly).
+  const total = (await readSeries(page, 'panel.cpu'))?.find((s) => s.name === 'total');
+  expect(Math.abs(Date.now() - (total?.lastX ?? 0))).toBeLessThan(60 * 60 * 1000);
+});
+
+test('the memory chart streams both pools', async ({ page }) => {
+  await boot(page);
+  await expect(page.locator('[data-sc-panel="panel.memory"] .sc-chart canvas').first()).toBeVisible(
+    { timeout: 15_000 }
+  );
+  await expect(page.locator('.sc-chart-error')).toHaveCount(0);
+
+  await expect
+    .poll(async () => (await readSeries(page, 'panel.memory'))?.map((s) => s.name).sort() ?? [], {
+      timeout: 20_000,
+    })
+    .toEqual(['physical', 'swap']);
+
+  await expect
+    .poll(
+      async () =>
+        (await readSeries(page, 'panel.memory'))?.find((s) => s.name === 'physical')?.points ?? 0,
+      { timeout: 20_000 }
+    )
+    .toBeGreaterThan(1);
+});

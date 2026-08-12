@@ -1,7 +1,7 @@
 package com.soliscode.webui.datasource.system;
 
 /**
- * One process observed by a {@link ProcessSampler} sweep — raw values only, no OSHI type
+ * One process observed by a {@link SystemSampler} sweep — raw values only, no OSHI type
  * (demo-system-app.md §sampler seam). The time counters are <b>cumulative</b> per process, so the
  * plugin computes CPU% between two consecutive samples of the same {@code (pid, startTimeMs)}
  * identity; a recycled pid is detected by a changed {@code startTimeMs}.

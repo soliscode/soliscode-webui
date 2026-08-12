@@ -61,6 +61,56 @@
           "type": "timestamp"
         }
       ]
+    },
+    {
+      "id": "cpu",
+      "type": "source",
+      "source": "system-info",
+      "key": ["core"],
+      "requiredRoles": ["system.read"],
+      "columns": [
+        {
+          "id": "core",
+          "type": "string"
+        },
+        {
+          "id": "percent",
+          "type": "float64"
+        },
+        {
+          "id": "sampleTime",
+          "type": "timestamp"
+        }
+      ]
+    },
+    {
+      "id": "memory",
+      "type": "source",
+      "source": "system-info",
+      "key": ["id"],
+      "requiredRoles": ["system.read"],
+      "columns": [
+        {
+          "id": "id",
+          "type": "string"
+        },
+        {
+          "id": "totalBytes",
+          "type": "int64"
+        },
+        {
+          "id": "usedBytes",
+          "type": "int64"
+        },
+        {
+          "id": "availableBytes",
+          "type": "int64"
+        },
+        {
+          "id": "sampleTime",
+          "type": "timestamp"
+        }
+      ]
     }
   ],
   "panels": [
@@ -121,6 +171,56 @@
           ],
           "userFilter": true,
           "search": true
+        }
+      }
+    },
+    {
+      "id": "panel.cpu",
+      "title": "CPU",
+      "view": {
+        "type": "chart",
+        "table": "cpu",
+        "config": {
+          "chartType": "line",
+          "xAxis": {
+            "column": "sampleTime",
+            "type": "time"
+          },
+          "seriesKey": "core",
+          "seriesCap": 129,
+          "series": [
+            {
+              "id": "s.percent",
+              "column": "percent"
+            }
+          ],
+          "historyDepth": 600,
+          "maxPoints": 600
+        }
+      }
+    },
+    {
+      "id": "panel.memory",
+      "title": "Memory",
+      "view": {
+        "type": "chart",
+        "table": "memory",
+        "config": {
+          "chartType": "area",
+          "xAxis": {
+            "column": "sampleTime",
+            "type": "time"
+          },
+          "seriesKey": "id",
+          "seriesCap": 2,
+          "series": [
+            {
+              "id": "s.used",
+              "column": "usedBytes"
+            }
+          ],
+          "historyDepth": 600,
+          "maxPoints": 600
         }
       }
     }
