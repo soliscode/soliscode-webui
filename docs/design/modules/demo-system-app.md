@@ -321,7 +321,10 @@ one slice per application NAME with honest, unique labels (the raw table would r
 `chrome` slices — pie.md T18's identity rule). Binding
 `pie: { category: "name", value: "rssTotal", limit: 10 }`; top-N membership rides the
 server-sorted subscription window. Metadata-only — no server changes; the panel also gives the
-demo its first VIRTUAL-table consumer. demo-system.json moves to metadataVersion 1.4; the
+demo-system app its first VIRTUAL-table consumer (the Market demo already ships
+`top-of-book`). The vtable's own checks run at metadata RECONCILE (pipeline compile), not
+publish — and the pie's column checks skip virtual tables — so a typo'd aggregate ships
+publish-clean and surfaces as the pie's explicit no-data state (the T18 degenerate rule). demo-system.json moves to metadataVersion 1.4; the
 panel joins the first-run defaults (a five-panel tiling — accepted density; slice values read
 through the tooltip). E2E: the panel asserts ≥1 slice per view and the slice set surviving two
 sample ticks. Restart required, as ever (§serving path — boot-frozen schemas).
