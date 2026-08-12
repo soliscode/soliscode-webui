@@ -92,7 +92,7 @@ export function mountChartView(
 ): MountedView {
   const config = view.chartConfig;
   if (config === undefined || view.table === undefined) {
-    container.textContent = `Chart view "${view.title}" is missing its chart configuration or a bound table.`;
+    container.textContent = `Chart view "${view.title ?? view.id}" is missing its chart configuration or a bound table.`;
     return { dispose: () => {} };
   }
   if (config.unsupportedChartType !== undefined) {

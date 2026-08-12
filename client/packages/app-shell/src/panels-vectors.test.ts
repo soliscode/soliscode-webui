@@ -34,6 +34,8 @@ interface PanelCase {
     sizes?: number[];
     /** Catalog presentation (ADR-0022): per panel in document order; icon/description absent = dropped. */
     catalog?: { id: string; icon?: string | { asset: string }; description?: string }[];
+    /** Leaf DECLARED titles in depth-first order (#131); `null` encodes undeclared (no caption). */
+    viewTitles?: (string | null)[];
   };
 }
 
@@ -45,11 +47,14 @@ interface Walked {
   viewIds: string[];
   directions: string[];
   sizes: number[];
+  viewTitles: (string | null)[];
 }
 
 function walk(node: LayoutNode, out: Walked): void {
   if (node.kind === 'view') {
     out.viewIds.push(node.view.id);
+    // `undefined` (declared nothing, or a blank/non-string the client drops) serializes as null.
+    out.viewTitles.push(node.view.title ?? null);
     return;
   }
   out.directions.push(node.direction);
@@ -68,7 +73,7 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
         const model = interpret(JSON.stringify(c.metadata));
         const panel = [...model.panels.values()][0];
         expect(panel, 'the case must declare at least one panel').toBeDefined();
-        const out: Walked = { viewIds: [], directions: [], sizes: [] };
+        const out: Walked = { viewIds: [], directions: [], sizes: [], viewTitles: [] };
         if (panel !== undefined) {
           walk(panel.layout, out);
         }
@@ -80,6 +85,9 @@ for (const file of readdirSync(VECTOR_DIR).filter((f) => f.endsWith('.json'))) {
         }
         if (c.client.sizes !== undefined) {
           expect(out.sizes, 'sizes').toEqual(c.client.sizes);
+        }
+        if (c.client.viewTitles !== undefined) {
+          expect(out.viewTitles, 'viewTitles').toEqual(c.client.viewTitles);
         }
         if (c.client.catalog !== undefined) {
           expect(

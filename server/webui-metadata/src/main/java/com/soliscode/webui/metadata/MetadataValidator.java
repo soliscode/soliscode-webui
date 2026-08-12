@@ -560,11 +560,34 @@ public final class MetadataValidator {
             if (!viewIds.add(viewId)) {
                 err(base, "duplicate view id within panel: " + viewId);
             }
+            validateViewTitle(view, base);
             validateViewContent(view, base);
             // View-scope actions[] and a table view's row-scope config.rowActions[] (ADR-0019 B5b): each is
             // its own name namespace.
             validateActionList(view.path("actions"), base + "/actions");
             validateActionList(view.path("config").path("rowActions"), base + "/config/rowActions");
+        }
+
+        /**
+         * A leaf view's OPTIONAL {@code title} (#131): the region caption in a multi-view panel
+         * (layout-and-windowing.md T15–T19). Absent or null means UNDECLARED (that region is simply
+         * uncaptioned); anything else must be a non-blank string — the same predicate panel and
+         * command titles carry, applied only when the field is present. An un-gated tightening
+         * (#72/#73 precedent): a document carrying a blank or non-string leaf title validates
+         * today and must be corrected before its next publish.
+         *
+         * <p>The client is lenient per ADR-0015 — it parses a blank/non-string title as undeclared
+         * and renders no caption rather than an empty band. {@code metadata/vectors/panels/} pins
+         * that accept/reject pair.
+         */
+        private void validateViewTitle(final JsonNode view, final String base) {
+            final JsonNode title = view.path("title");
+            if (title.isMissingNode() || title.isNull()) {
+                return;
+            }
+            if (!title.isTextual() || title.asText().isBlank()) {
+                err(base + "/title", "a view title, when present, must be a non-empty string");
+            }
         }
 
         /**

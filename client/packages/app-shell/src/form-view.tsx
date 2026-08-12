@@ -24,7 +24,7 @@ export function mountFormView(
 ): MountedView {
   const command = getCommand(view.command ?? '');
   if (!command) {
-    container.textContent = `Form view "${view.title}" references an unknown command.`;
+    container.textContent = `Form view "${view.title ?? view.id}" references an unknown command.`;
     return { dispose: () => {} };
   }
   // A dedicated host inside the panel container; the app-shell portals the form React tree into it. dispose
