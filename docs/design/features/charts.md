@@ -23,10 +23,11 @@ Architecture: [../system/05-frontend-architecture.md](../system/05-frontend-arch
 
 Each chart type's feature spec lives in its own doc under
 [`features/charts/`](charts/) — created by the slice that designs the type (#127; plan state
-lives in the issues). This doc owns the SHARED behavior plus the catalog. Shared bullets are
-CARTESIAN unless marked otherwise, and a per-type doc may opt out explicitly — gauge opts out
-of T5/T6/T10–T14 (no history, no fan-out, no cartesian chrome; gauge.md T16). New T-numbers
-are allocated HERE (globally scoped anchors; allocated: T1–T17, next free: T18):
+lives in the issues). This doc owns the SHARED behavior plus the catalog. T3/T4/T7/T8/T15
+(subscribe, flush, cadence, status, theming) apply to EVERY type; T5/T6/T9–T14 are cartesian.
+A per-type doc may opt out explicitly — gauge opts out of T5/T6/T9–T14 (no history, no
+fan-out, no cartesian chrome, its own binding rules; gauge.md T16). New T-numbers are
+allocated HERE (globally scoped anchors; allocated: T1–T17, next free: T18):
 
 - T2. The catalog grows **one type per tracked feature** (#122 umbrella): each type is its own
   binding design + validator rules + registry builder + tests + per-type doc, and the

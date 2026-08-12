@@ -27,7 +27,7 @@ export interface GaugeBinding {
   unit?: string;
 }
 
-/** OHLC column bindings for a candlestick series (features/charts.md T9). */
+/** OHLC column bindings for a candlestick series (features/charts/candlestick.md T17). */
 export interface OhlcBinding {
   open: string;
   high: string;
@@ -52,7 +52,7 @@ export interface ChartSeries {
   ohlc?: OhlcBinding;
   /**
    * Optional volume column rendered as a paired bar in a volume **sub-chart** below the candlestick
-   * (features/charts.md T9), tinted up/down per bar. Only ONE volume pane is supported (issue #55): the
+   * (features/charts/candlestick.md T17), tinted up/down per bar. Only ONE volume pane is supported (#55): the
    * FIRST `volume`+`ohlc` template renders volume, and a `seriesKey` fan-out only when single-key
    * (`seriesCap === 1`) — multi-template / multi-key volume would overlap the one grid, so it's suppressed.
    */

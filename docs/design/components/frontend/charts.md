@@ -110,7 +110,7 @@ wrapper re-applies the live series set with `setOption(..., { replaceMerge: ['se
 absent ids) and immediately re-windows + flushes the survivors, so there is no blank frame.
 
 **Volume sub-chart (candlestick).** A candlestick series with a `volume` column renders a paired
-volume bar in a second grid below the candles (features/charts.md T9). `buildChartOption` switches to a
+volume bar in a second grid below the candles (features/charts/candlestick.md T17). `buildChartOption` switches to a
 dual-grid layout (candles on grid 0, volume on grid 1) with a shared `dataZoom` and a linked
 `axisPointer`; the volume bar is a `bar` series on `xAxisIndex/yAxisIndex 1` whose id is the series id
 in a reserved (NUL-namespaced) `volumeSeriesId` — collision-proof against a fanned candle id, which is a
