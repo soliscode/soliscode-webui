@@ -293,13 +293,18 @@ findings today, and this slice adds none.
   legend contains `total` plus at least one per-core series, the memory legend contains
   `physical`/`swap`, and the view survives two sample ticks without error.
 
-## Slice 2b: the Gauges panel (#123 consumer)
+## Slice 2b: the Gauges panel (#123 consumer, #132 dial labels)
 
 The gauge chart type's demo consumer, landing with #123: **`panel.gauges`** ("System Gauges"),
-the demo's first **multi-view panel** — a row-split layout tree of two `gauge` views:
+the demo's first **multi-view panel** — a row-split layout tree of two `gauge` views. Each view's
+declared `title` is its region's name: since #132 the DIAL draws it (the deliberately mismatched
+`titlePosition` per dial exercises both placements in one screen, and the e2e asserts the painted
+geometry of each), while the framework's caption band drops to accessible-name-only — which is why
+this document is at `metadataVersion` **1.5**.
 
-- **CPU** — `{table: cpu, gauge: {keyValue: "total", column: "percent"}}` (0–100, unit `%`).
-- **Memory** — `{table: memory, gauge: {keyValue: "physical", column: "usedPercent"}}`: a NEW
+- **CPU** — `{table: cpu, gauge: {keyValue: "total", column: "percent"}}` (0–100, unit `%`),
+  `titlePosition: "bottom"`.
+- **Memory** — `titlePosition: "top"`, `{table: memory, gauge: {keyValue: "physical", column: "usedPercent"}}`: a NEW
   plugin-computed float64 column on the memory table, `used/total × 100`, `0` when
   `totalBytes ≤ 0` (the swap row on swapless hosts — same degenerate-case rule as cpu), riding
   the existing per-sweep usage patch. A `derive` virtual table over `memory` could compute this

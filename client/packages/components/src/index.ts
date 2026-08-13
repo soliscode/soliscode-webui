@@ -30,6 +30,7 @@ export {
   SolisChart,
   parseChartViewState,
   type SolisChartProps,
+  type RegionLabel,
   type ChartThemeSource,
   type ChartPanelHost,
   type ChartVisibility,

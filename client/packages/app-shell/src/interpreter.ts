@@ -734,6 +734,7 @@ export function interpret(json: string): AppModel {
   // KNOWN minor never honors them.
   const schema13 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 3;
   const schema14 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 4;
+  const schema15 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 5;
   const appNode = obj(root['app']);
   const app: AppInfo = {
     id: str(appNode['id']),
@@ -771,7 +772,7 @@ export function interpret(json: string): AppModel {
     if (!id) {
       continue;
     }
-    panels.set(id, interpretPanel(id, p, actions, tables, schema13, schema14));
+    panels.set(id, interpretPanel(id, p, actions, tables, schema13, schema14, schema15));
   }
 
   const commands = new Map<string, CommandDefinition>();
@@ -1277,7 +1278,8 @@ function interpretPanel(
   actions: ActionRegistry,
   tables: Map<string, TableModel>,
   schema13: boolean,
-  schema14: boolean
+  schema14: boolean,
+  schema15: boolean
 ): PanelModel {
   registerActions(actions, { kind: 'panel', panelId: id }, arr(p['actions']));
   // One monotonic counter across the whole panel: defaulted view ids are unique and follow
@@ -1293,7 +1295,7 @@ function interpretPanel(
       { kind: 'row', panelId: id, viewId },
       arr(obj(v['config'])['rowActions'])
     );
-    return { kind: 'view', view: interpretView(viewId, v, tables, schema13, schema14) };
+    return { kind: 'view', view: interpretView(viewId, v, tables, schema13, schema14, schema15) };
   };
   // Recursively parse a layout node: a split (has a `children` array) or a leaf view.
   const walk = (node: Json): LayoutNode => {
@@ -1363,7 +1365,8 @@ function interpretView(
   v: Json,
   tables: Map<string, TableModel>,
   schema13: boolean,
-  schema14: boolean
+  schema14: boolean,
+  schema15: boolean
 ): ViewModel {
   const config = obj(v['config']);
   const table = str(v['table']) || undefined;
@@ -1399,7 +1402,7 @@ function interpretView(
     tableConfig: type === 'table' ? interpretTableConfig(config) : undefined,
     chartConfig:
       type === 'chart'
-        ? interpretChartConfig(config, table ?? '', tables, schema13, schema14)
+        ? interpretChartConfig(config, table ?? '', tables, schema13, schema14, schema15)
         : undefined,
     linking: interpretLinking(v['linking']),
   };
@@ -1419,7 +1422,8 @@ function interpretChartConfig(
   tableRef: string,
   tables: Map<string, TableModel>,
   schema13: boolean,
-  schema14: boolean
+  schema14: boolean,
+  schema15: boolean
 ): ChartViewConfig {
   const ct = str(config['chartType']);
   const known = ct === '' || CHART_TYPES.has(ct);
@@ -1505,6 +1509,9 @@ function interpretChartConfig(
     seriesCap: num(config['seriesCap']),
     // Anything but an explicit 'top' is the default bottom band (T13, #117).
     legendPosition: config['legendPosition'] === 'top' ? 'top' : 'bottom',
+    // Where a self-labelling type draws the region name (T19, #132) — honored only from 1.5, and
+    // anything else (unknown value, older minor) is the default bottom, never an error.
+    titlePosition: schema15 && config['titlePosition'] === 'top' ? 'top' : 'bottom',
     gauge,
     pie,
     unsupportedChartType: known ? undefined : ct,

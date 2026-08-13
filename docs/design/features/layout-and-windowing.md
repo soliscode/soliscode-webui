@@ -115,6 +115,18 @@ windowing model), ADR-0008 (Dockview).
   the panel or leaf from the model entirely, a still-rendered region **holds its last caption**
   rather than going anonymous — stripping the name (and its ARIA label) off a running region is
   the very state T15 exists to prevent, and it would hit exactly when the user most needs it.
+- T20. A view may **own its visible label** (#132; the charts area has its own T20 — this is the
+  layout one): where the content renders the region's name better than a band above it can — a
+  gauge draws it on the dial face, centered and tight — the framework caption becomes
+  **accessible-name-only** (visually hidden, zero height) instead of disappearing, for exactly as
+  long as that view is actually drawing it. A view that falls back to an error or placeholder is
+  drawing nothing, so its region gets its visible caption back rather than going anonymous. The region keeps its `role="group"` + `aria-labelledby` naming from T18 (canvas
+  text has no accessible name), the name still comes from one place (the declared `title`), and
+  the panel spends no height on a band the content already draws (hidden by the clip pattern, not
+  `display:none` — that would drop the node from the accessibility tree and undo T18). Everything
+  else in T15–T19 is unchanged: the same declared-title rule, the same multi-view-only rule, and
+  the same live repaint — a rename updates the hidden node and the view's own drawn label on the
+  same tick, from the same accessor, so the two can never disagree.
 
 ## Non-functional notes
 
@@ -128,7 +140,7 @@ windowing model), ADR-0008 (Dockview).
 Per [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `panels[]` supply the
 views, titles, and catalog presentation (`icon`/`description`) — the panel-catalog dialog is the
 open-a-panel surface (ADR-0022); a leaf `view.title` inside a multi-view `layout` is that region's
-caption (T15–T19) — optional, and when present a non-blank string (publish-rejected otherwise),
+caption (T15–T20) — optional, and when present a non-blank string (publish-rejected otherwise),
 with no `metadataVersion` gate; `defaultWorkspace` provides the initial
 multi-window layout for first-run users. Panel-header settings content comes from each view's
 `settings` blocks with `panel` scope.

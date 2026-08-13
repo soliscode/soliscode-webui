@@ -109,6 +109,14 @@ export interface ChartViewConfig {
   seriesCap?: number;
   /** Legend band placement (features/charts.md T13, #117). Default: `bottom`. */
   legendPosition?: 'top' | 'bottom';
+  /**
+   * Where a view type that DRAWS the region's name itself places it (gauge.md T19, #132, metadata
+   * 1.5). Materialized like {@link legendPosition}; today only `gauge` honors it. The name TEXT is
+   * deliberately not here — it is chrome, and everything in this config is view CONTENT a rename
+   * would diff into a re-adoption (#131 T19); it arrives at runtime via `RegionLabelAccessor`.
+   * Optional here and always materialized by the interpreter — the {@link legendPosition} convention.
+   */
+  titlePosition?: 'top' | 'bottom';
   /** The T16 single-value binding; present iff {@link chartType} is `gauge` and the binding parsed. */
   gauge?: GaugeBinding;
   /** The T18 category→value snapshot binding; present iff {@link chartType} is `pie` (metadata 1.4). */

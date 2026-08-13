@@ -13,6 +13,7 @@ import {
   type ChartThemeSource,
   type ChartViewConfig,
   type ChartVisibility,
+  type RegionLabel,
 } from '@soliscode/components';
 import {
   PanelStore,
@@ -88,7 +89,8 @@ export function mountChartView(
   theme: ChartThemeSource,
   frames: FrameScheduler,
   host?: PanelHost,
-  visibility?: ChartVisibility
+  visibility?: ChartVisibility,
+  regionLabel?: RegionLabel
 ): MountedView {
   const config = view.chartConfig;
   if (config === undefined || view.table === undefined) {
@@ -202,6 +204,7 @@ export function mountChartView(
         theme={theme}
         host={host}
         visibility={visibility}
+        regionLabel={regionLabel}
         raf={paintFrame.raf}
       />
     );
@@ -255,6 +258,7 @@ export function mountChartView(
           theme={theme}
           host={host}
           visibility={visibility}
+          regionLabel={regionLabel}
           raf={paintFrame.raf}
         />
       );

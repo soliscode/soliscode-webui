@@ -3,6 +3,8 @@ import { describe, expect, it } from 'vitest';
 import type { ChartViewConfig } from './chart-config.js';
 import {
   buildChartOption,
+  gaugeLabelPatch,
+  gaugeLabelWidth,
   GAUGE_SERIES_ID,
   PIE_SERIES_ID,
   buildSeries,
@@ -226,6 +228,45 @@ describe('buildChartOption', () => {
     expect(Number.isNaN(s.data?.[0])).toBe(true);
     expect(s.detail?.formatter?.(Number.NaN)).toBe('—');
     expect(s.detail?.formatter?.(42.35)).toBe('42.4%');
+  });
+
+  it('gauge: the builder emits only the UNLABELLED base — labelled geometry is runtime (#132)', () => {
+    const option = buildChartOption(
+      config({
+        chartType: 'gauge',
+        gauge: { keyColumn: 'core', keyValue: 'total', column: 'percent', min: 0, max: 100 },
+        titlePosition: 'top',
+      })
+    );
+    const s = series(option)[0] as { radius?: string; center?: string[]; title?: unknown };
+    // The dial fills its region (the ECharts default 75% left 53px above the arc and 93px below).
+    expect(s.radius).toBe('88%');
+    // Centre is UNSHIFTED here even though titlePosition is 'top': whether the region actually has
+    // a name is runtime state the builder cannot see, so it must not bake in a label's offset.
+    expect(s.center).toEqual(['50%', '50%']);
+  });
+
+  it('gaugeLabelPatch shifts the centre AWAY from the labelled side and places the name', () => {
+    expect(gaugeLabelPatch('bottom')).toEqual({
+      center: ['50%', '46%'],
+      title: { offsetCenter: [0, '80%'] },
+    });
+    expect(gaugeLabelPatch('top')).toEqual({
+      center: ['50%', '56%'],
+      title: { offsetCenter: [0, '-108%'] },
+    });
+    expect(gaugeLabelPatch(undefined)).toEqual(gaugeLabelPatch('bottom')); // default
+  });
+
+  it('gaugeLabelWidth bounds a BOTTOM name by the dial geometry, not the region width (#132)', () => {
+    // A bottom label sits between the arc's endpoint tips, so its free span is ~1.4r — at 620x190
+    // the region fraction (527px) would let a long name overprint the arc ends.
+    expect(gaugeLabelWidth('bottom', 620, 190)).toBe(117);
+    expect(gaugeLabelWidth('bottom', 620, 190)).toBeLessThan(0.85 * 620);
+    // A top label clears the arc entirely, so the full region fraction really is free.
+    expect(gaugeLabelWidth('top', 620, 190)).toBe(527);
+    // Square-ish: the geometry bound and the region bound are close; the smaller still wins.
+    expect(gaugeLabelWidth('bottom', 380, 390)).toBe(234);
   });
 
   it('pie: self-contained option — zero-sum off, {b}:{c} tooltip (no {d}), no cartesian chrome (#124)', () => {

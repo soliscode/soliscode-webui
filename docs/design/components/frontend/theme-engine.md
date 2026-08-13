@@ -221,8 +221,18 @@ settings; `applyTo(win)` is called by the app shell at window boot and on change
 through the worker, so all windows stay in lockstep without sharing DOM references.
 
 **ECharts derivation.** `deriveEChartsTheme` produces a theme object (background, text, axis,
-grid, palette from `--sc-ref-series-*`, up/down colors for candlesticks) registered with
+grid, palette from `--sc-ref-series-*`, up/down colors for candlesticks, and — since #132 — a
+`gauge: { title: { color, fontSize } }` entry) registered with
 `echarts.registerTheme('sc-active', ...)`; charts re-init on change (see [charts](charts.md)).
+
+The `gauge.title` entry styles the dial's region NAME (charts.md §Gauge dial label): ECharts
+themes are keyed BY SERIES TYPE, which is what lets a canvas-drawn label pick up the active theme
+at all — the chart option builder takes no theme argument. Without it the label falls back to
+ECharts' own defaults (a fixed secondary colour at 16px), which is wrong in dark mode and,
+because the size feeds the dial's clearance and truncation geometry, wrong dimensionally too. It
+therefore carries the same obligations as the rest of this map: the **density** axis supplies the
+size (`--sc-font-size`: 12/13/14px), the dark palette supplies its own colour, and both are
+covered by the theme snapshot tests.
 
 ## Interactions
 

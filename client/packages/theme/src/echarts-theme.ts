@@ -26,6 +26,14 @@ export interface EChartsTheme {
   candlestick: {
     itemStyle: { color: string; color0: string; borderColor: string; borderColor0: string };
   };
+  /**
+   * The gauge dial's region NAME (#132, gauge.md T19). ECharts themes are keyed by series TYPE,
+   * which is the ONLY seam a canvas-drawn label has to the active theme — the chart option builder
+   * takes no theme argument. Without it the label inherits ECharts' own defaults (a fixed
+   * secondary at 16px): wrong in dark mode, and wrong dimensionally too, since the size feeds the
+   * dial's clearance and truncation geometry.
+   */
+  gauge: { title: { color: string; fontSize: number } };
 }
 
 /** First non-empty resolved value among `names`, else `fallback` (so a chart always renders). */
@@ -118,5 +126,13 @@ export function deriveEChartsTheme(resolved: Readonly<TokenMap>): EChartsTheme {
         borderColor0: upDown.down,
       },
     },
+    gauge: { title: { color: muted, fontSize: fontSize(resolved) } },
   };
+}
+
+/** The density axis' font size in px (`--sc-font-size`: 12/13/14) — ECharts needs a number. */
+function fontSize(resolved: Readonly<TokenMap>): number {
+  const raw = pick(resolved, '13px', '--sc-font-size');
+  const parsed = Number.parseFloat(raw);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed : 13;
 }

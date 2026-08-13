@@ -61,7 +61,7 @@ public final class MetadataValidator {
     private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings", "add-panel");
     // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
-    private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1", "1.2", "1.3", "1.4");
+    private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -201,6 +201,7 @@ public final class MetadataValidator {
 
         /** True for metadataVersion 1.4+ documents (the pie binding, features/charts/pie.md T18, #124). */
         private boolean schema14;
+        private boolean schema15;
 
         private Context(final JsonNode document) {
             this.root = document;
@@ -222,6 +223,7 @@ public final class MetadataValidator {
             this.schema12 = this.schema11 && !"1.1".equals(version);
             this.schema13 = this.schema12 && !"1.2".equals(version);
             this.schema14 = this.schema13 && !"1.3".equals(version);
+            this.schema15 = this.schema14 && !"1.4".equals(version);
             validateApp();
             collectIds();
             validateDataSources();
@@ -755,6 +757,28 @@ public final class MetadataValidator {
             return true;
         }
 
+        /**
+         * titlePosition (features/charts/gauge.md T19, #132, metadataVersion 1.5+): where a view type
+         * that DRAWS the region's name itself puts it. Top-level beside {@link #validateLegendPosition}
+         * — presentation, not a per-type binding, so the next self-labelling type reuses it. Declaring
+         * it where nothing draws a name is legal but inert (the mirror of legendPosition, which gauge
+         * and pie validate but ignore).
+         */
+        private void validateTitlePosition(final JsonNode config, final String base) {
+            final JsonNode titlePosition = config.path("titlePosition");
+            if (titlePosition.isMissingNode() || titlePosition.isNull()) {
+                return;
+            }
+            if (!schema15) {
+                err(base + "/config/titlePosition", "titlePosition requires metadataVersion 1.5+");
+                return;
+            }
+            if (!"top".equals(titlePosition.asText()) && !"bottom".equals(titlePosition.asText())) {
+                err(base + "/config/titlePosition",
+                        "titlePosition must be 'top' or 'bottom': " + titlePosition.asText());
+            }
+        }
+
         /** legendPosition (charts.md T13, #117): optional; when present it must be the enum. */
         private void validateLegendPosition(final JsonNode config, final String base) {
             final JsonNode legendPosition = config.path("legendPosition");
@@ -907,6 +931,7 @@ public final class MetadataValidator {
                 }
                 validatePie(config, table, base);
                 validateLegendPosition(config, base);
+                validateTitlePosition(config, base);
                 return;
             }
             if ("gauge".equals(chartType)) {
@@ -917,12 +942,14 @@ public final class MetadataValidator {
                 }
                 validateGauge(view, config, table, base);
                 validateLegendPosition(config, base);
+                validateTitlePosition(config, base);
                 return;
             }
             if (config.path("xAxis").path("column").asText("").isEmpty()) {
                 err(base + "/config/xAxis", "a chart requires an 'xAxis.column'");
             }
             validateLegendPosition(config, base);
+            validateTitlePosition(config, base);
             final JsonNode series = config.path("series");
             if (!series.isArray() || series.isEmpty()) {
                 err(base + "/config/series", "a chart requires at least one series");
