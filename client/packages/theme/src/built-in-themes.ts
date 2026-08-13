@@ -162,7 +162,8 @@ function densityTheme(
   rowHeight: string,
   pad: string,
   fontSize: string,
-  control: string
+  control: string,
+  dock: { tabbarHeight: string; tabPadX: string; tabGap: string }
 ): DensityThemeDefinition {
   return {
     id,
@@ -173,15 +174,48 @@ function densityTheme(
       '--sc-pad': pad,
       '--sc-font-size': fontSize,
       '--sc-control-height': control,
+      // Dock chrome sizing (#134). DENSITY axis, not the Tier-2 component map: a sizing token in
+      // the colour map would defy the axis partition (ADR-0017: the axes share no tokens) and be
+      // frozen into every saved user COLOUR theme. Literals, so there is no cross-axis var() edge.
+      // The ladder's floor is the tab controls' 20px hit target + the #107 1px boundary — density
+      // compresses the whitespace ABOVE that floor and never the controls themselves.
+      '--sc-dock-tabbar-height': dock.tabbarHeight,
+      '--sc-dock-tab-pad-x': dock.tabPadX,
+      '--sc-dock-tab-gap': dock.tabGap,
     },
   };
 }
 
 export const THEME_LIGHT = colorTheme('theme.light', 'light', LIGHT_ANCHORS, SERIES_LIGHT);
 export const THEME_DARK = colorTheme('theme.dark', 'dark', DARK_ANCHORS, SERIES_DARK);
-export const DENSITY_COMPACT = densityTheme('density.compact', '22px', '4px', '12px', '24px');
-export const DENSITY_NORMAL = densityTheme('density.normal', '28px', '8px', '13px', '32px');
-export const DENSITY_SPACIOUS = densityTheme('density.spacious', '34px', '12px', '14px', '40px');
+const DOCK_COMPACT = { tabbarHeight: '24px', tabPadX: '2px', tabGap: '2px' };
+const DOCK_NORMAL = { tabbarHeight: '28px', tabPadX: '4px', tabGap: '4px' };
+const DOCK_SPACIOUS = { tabbarHeight: '32px', tabPadX: '6px', tabGap: '6px' };
+
+export const DENSITY_COMPACT = densityTheme(
+  'density.compact',
+  '22px',
+  '4px',
+  '12px',
+  '24px',
+  DOCK_COMPACT
+);
+export const DENSITY_NORMAL = densityTheme(
+  'density.normal',
+  '28px',
+  '8px',
+  '13px',
+  '32px',
+  DOCK_NORMAL
+);
+export const DENSITY_SPACIOUS = densityTheme(
+  'density.spacious',
+  '34px',
+  '12px',
+  '14px',
+  '40px',
+  DOCK_SPACIOUS
+);
 
 /** All built-in themes (both axes). The engine registers these before app/user themes. */
 export const BUILTIN_THEMES: ThemeDefinition[] = [

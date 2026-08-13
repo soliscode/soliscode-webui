@@ -57,6 +57,56 @@ test('density switch resizes grid rows live', async ({ page }) => {
   await expect.poll(rowH).toBeGreaterThan(normal);
 });
 
+// #134 acceptance: the panel TABS follow density too — they used to render at dockview's flat 35px
+// at every density. The principle this pins is as much about what must NOT change: compact removes
+// whitespace, it does not zoom the UI out, so the controls' hit targets and the tab text hold their
+// size while the strip and its padding compress.
+test('density compresses the tab strip — and never the tab controls or text', async ({ page }) => {
+  await page.goto('/shell.html');
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await openPanels(page, 'panel.prices');
+  const strip = page.locator('.dv-tabs-and-actions-container').first();
+  const closeBtn = page.locator('.sc-tab-close').first();
+  await expect(strip).toBeVisible();
+  await expect(closeBtn).toBeVisible();
+
+  const box = (loc: typeof strip): Promise<{ w: number; h: number }> =>
+    loc.evaluate((el) => {
+      const r = el.getBoundingClientRect();
+      return { w: Math.round(r.width), h: Math.round(r.height) };
+    });
+  const fontOf = (loc: typeof strip): Promise<string> =>
+    loc.evaluate((el) => getComputedStyle(el).fontSize);
+  const tabText = page.locator('.dv-default-tab-content').first();
+
+  const normalStrip = await box(strip);
+  const normalControl = await box(closeBtn);
+  const normalFont = await fontOf(tabText);
+
+  // Compact: the STRIP shrinks…
+  await pickTheme(page, 'Density', 'compact');
+  await expect.poll(async () => (await box(strip)).h).toBeLessThan(normalStrip.h);
+  // …while the control keeps its hit target and the label keeps its size (never a zoom-out).
+  expect(await box(closeBtn)).toEqual(normalControl);
+  expect(await fontOf(tabText)).toBe(normalFont);
+  // The padding rewrite is what makes the compressed strip work, so assert IT: the strip height
+  // is the whole vertical budget (zero vertical padding centres the 20px control row in it), and
+  // the horizontal padding follows density. A size comparison here could not fail — the button
+  // carries its own inline 20px and a bounding box never shrinks on overflow (review).
+  const compactStrip = await box(strip);
+  const tab = page.locator('.dv-tabs-and-actions-container .dv-tab').first();
+  await expect(tab).toHaveCSS('padding-top', '0px');
+  await expect(tab).toHaveCSS('padding-bottom', '0px');
+  await expect(tab).toHaveCSS('padding-left', '2px');
+  // The #106/#107 edge treatment survives at the smaller height.
+  await expect(page.locator('.dv-tab').first()).toHaveCSS('border-bottom-style', 'solid');
+
+  // Spacious grows it back past compact, proving the strip tracks the token in both directions.
+  await pickTheme(page, 'Density', 'spacious');
+  await expect.poll(async () => (await box(strip)).h).toBeGreaterThan(compactStrip.h);
+  expect(await box(closeBtn)).toEqual(normalControl);
+});
+
 // #57 acceptance: the dark theme must restyle the grid *internals* (not just the AntD/dockview chrome).
 // Slice 2 made the grid consume --sc-* tokens, so a dark switch repaints the grid surface AND the
 // right-click column menu (a fixed-position popup that previously hardcoded a white background).

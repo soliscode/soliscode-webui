@@ -3,8 +3,16 @@
  * `dockview.css` styles its theme classes with literal palettes only — nothing reads our tokens, so
  * the dock ignored the theme entirely (and user theme edits could never reach it). This stylesheet
  * is the binding `built-in-themes.ts` documents: the `--dv-*` chrome variables resolve from the
- * `--sc-dock-*` component tokens (which alias the semantic anchors, so app/user themes flow through
- * natively). Injected once per document by {@link injectDockTheme} — the grid.ts pattern.
+ * `--sc-dock-*` tokens — COLOURS from the Tier-2 component map (which alias the semantic anchors,
+ * so app/user themes flow through natively), and since #134 the three SIZING tokens
+ * (`--sc-dock-tabbar-height`/`--sc-dock-tab-pad-x`/`--sc-dock-tab-gap`) from the DENSITY axis, so
+ * the dock finally follows compact/normal/spacious. Injected once per document by
+ * {@link injectDockTheme} — the grid.ts pattern.
+ *
+ * Every read carries a LITERAL fallback: this package does not depend on `@soliscode/theme`, and an
+ * unset token makes the declaration invalid at computed-value time — which for the strip height
+ * would collapse it to `height: auto`, not fall back to dockview's 35px (the same trap the focus
+ * ring below records).
  *
  * It also adds the EDGES stock dockview lacks: this dockview version separates tabs and groups by
  * background contrast alone (`.dv-tab` has no border rules; the group separator is a faint
@@ -22,6 +30,12 @@ const DOCK_THEME_CSS = `
 .dockview-theme-dark {
   --dv-group-view-background-color: var(--sc-dock-group-bg);
   --dv-tabs-and-actions-container-background-color: var(--sc-dock-tabbar-bg);
+  /* Density sizing (#134): dockview ships a flat 35px that no density ever reached. */
+  --dv-tabs-and-actions-container-height: var(--sc-dock-tabbar-height, 35px);
+  /* The chip is align-self:center with line-height:1 — NOT stretched by the strip — so the
+     vertical-budget argument does not apply to it; zeroing would only pull the #107 boundary it
+     carries away from the strip edge (review). Keep a vertical component. */
+  --dv-tab-group-chip-padding: var(--sc-dock-tab-pad-x, 4px) var(--sc-dock-tab-pad-x, 8px);
   --dv-activegroup-visiblepanel-tab-background-color: var(--sc-dock-tab-active-bg);
   --dv-inactivegroup-visiblepanel-tab-background-color: var(--sc-dock-tab-active-bg);
   --dv-activegroup-hiddenpanel-tab-background-color: var(--sc-dock-tab-inactive-bg);
@@ -94,6 +108,33 @@ const DOCK_THEME_CSS = `
 .dockview-theme-light .dv-tab.dv-active-tab,
 .dockview-theme-dark .dv-tab.dv-active-tab {
   box-shadow: inset 0 2px 0 0 var(--sc-dock-active-outline);
+}
+
+/* Tab SPACING follows density (#134). dockview hard-codes .dv-tab padding (0.25rem 0.5rem) with
+   no --dv-* to bind, so the padding is rewritten here — and the VERTICAL half is zeroed because
+   the strip height IS the vertical budget: paired with .sc-panel-tab's height:100%, zero vertical
+   padding CENTRES the control row in the strip. (Measured: it does not prevent clipping — nothing
+   below the strip clips — it prevents the row bottom-anchoring onto the #107 boundary, which at a
+   24px strip puts the controls flush against that line.)
+
+   SCOPED TO THE STRIP, not the theme class: dockview's tab-overflow popover renders .dv-tab rows
+   too, and it is prepended into the dockview ROOT, outside this container. A blanket
+   .dockview-theme-* .dv-tab also tightened those popover rows to 21px at EVERY density —
+   including spacious, where density is supposed to ADD whitespace (review). The popover has no
+   strip budget forcing the zero, so it keeps dockview's own padding. */
+.dockview-theme-light .dv-tabs-and-actions-container .dv-tab,
+.dockview-theme-dark .dv-tabs-and-actions-container .dv-tab {
+  padding: 0 var(--sc-dock-tab-pad-x, 8px);
+}
+/* An inter-control GAP (title → pop-out), so it rides the gap token, not the padding one — an app
+   density theme that sets the two differently should get what it asked for (review). */
+.dockview-theme-light .dv-tab .dv-default-tab .dv-default-tab-content,
+.dockview-theme-dark .dv-tab .dv-default-tab .dv-default-tab-content {
+  margin-right: var(--sc-dock-tab-gap, 4px);
+}
+.dockview-theme-light .dv-tabs-overflow-dropdown-default,
+.dockview-theme-dark .dv-tabs-overflow-dropdown-default {
+  padding: 0 var(--sc-dock-tab-pad-x, 8px);
 }
 
 /* Keyboard focus (#120 review): the tab chrome is inline-styled, so :focus-visible cannot live in

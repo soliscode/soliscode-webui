@@ -279,7 +279,16 @@ export function PanelTab(props: IDockviewPanelHeaderProps): ReactElement {
   return (
     <div
       className="sc-panel-tab"
-      style={{ display: 'flex', alignItems: 'center', gap: '4px' }}
+      // height 100% so the row fills the density-sized strip (#134) — dockview's React adapter
+      // wraps this in a `.dv-react-part` that carries an inline height:100%, so the percentage
+      // chain resolves against `.dv-tab`'s stretched cross size. Gap follows density; the controls
+      // themselves never do (compact removes whitespace, it does not zoom out).
+      style={{
+        display: 'flex',
+        alignItems: 'center',
+        height: '100%',
+        gap: 'var(--sc-dock-tab-gap, 4px)',
+      }}
       // Middle-click closes the panel — parity with dockview's default tab, whose own
       // middle-click path is disabled by `hideClose` (#118).
       onPointerUp={(e) => {

@@ -220,6 +220,62 @@ re-binds the virtualizer. Optional OS dark-mode sync subscribes to
 settings; `applyTo(win)` is called by the app shell at window boot and on change events relayed
 through the worker, so all windows stay in lockstep without sharing DOM references.
 
+**Dock chrome sizing — density compresses SPACING, never scale (#134).** The dock's tokens were
+colour-only, so panel tabs rendered identically at every density: measured, the tab strip is
+**35px** and each tab spends **93px of chrome around a 51px title** at compact *and* normal, while
+the density tokens underneath move (`--sc-row-height` 28→22, `--sc-pad` 8→4, `--sc-font-size`
+13→12). Three sizing tokens close that gap — and they are **density-axis** tokens, declared in
+`DENSITY_COMPACT/NORMAL/SPACIOUS` beside `--sc-row-height`, with literal values:
+
+| token | compact | normal | spacious | binds |
+|---|---|---|---|---|
+| `--sc-dock-tabbar-height` | 24px | 28px | 32px | `--dv-tabs-and-actions-container-height` |
+| `--sc-dock-tab-pad-x` | 2px | 4px | 6px | `.dv-tab` horizontal padding (no `--dv-*` exists) |
+| `--sc-dock-tab-gap` | 2px | 4px | 6px | `.sc-panel-tab`'s inter-control gap |
+
+**Why the density axis and not the Tier-2 component map**, where the other `--sc-dock-*` tokens
+live: Tier 2 is defined as component tokens *defaulting from a Tier-1 anchor* (§Tiers), the axis
+partition already assigns control heights to density (§Axes), doc 07 constrains token values to
+literal colours or `var()` colour references, and ADR-0017/themes.md T1 state the axes **share no
+tokens** and user themes are colour-only. A sizing token in the colour map would violate all four —
+and concretely, `ThemeEngine.draftFrom` copies the component map into every user draft, so each
+saved *colour* theme would permanently freeze the dock's geometry. Literals per density also avoid
+a cross-axis `var()` edge, which would falsify the validator's "built-ins carry no cross-axis
+edges" premise (`MetadataValidator`, cycle detection). The `--sc-dock-*` prefix therefore now spans
+both axes: colours in the component map, sizes here.
+
+**Height derivation.** The ladder is `20px + --sc-pad` (24 / 28 / 32), where `20px` is the tab
+controls' hit target (#118/#120). The 1px #107 tab/content boundary comes OUT of that padding, so
+real clearance around the control is `--sc-pad − 1` (3 / 7 / 11px) — compact keeps the control
+whole with 3px to spare. This is
+deliberately NOT the existing `--sc-control-height` ladder (24/32/40): that one sizes form
+controls, whose target is 24-40px; the dock's own controls are 20px icon buttons.
+
+**Every density moves, not just compact** — the reporter confirmed normal is oversized too, so the
+default strip tightens 35 → 28px and spacious lands at 32px. Today's 35px is not a considered value
+at any density: it is dockview's stock literal, which no density ever reached.
+
+**What density must NOT do to dock chrome**: the 20×20 hit targets, the link dot's 14px glyph, the
+12px pop-out/close glyphs, and the 13px tab text all keep their size at every density. Binding
+`--dv-tabs-and-actions-container-font-size` to `--sc-font-size` is specifically rejected — it would
+render tab text at 12px in compact, i.e. zoom the chrome out rather than tighten it, and small
+targets are the first thing to become unclickable. **Compact means less whitespace, not a smaller
+UI.** This is a deliberate divergence from the GRID, where density does scale row height and text
+(a data surface trades legibility for rows-on-screen; chrome has no such trade — it is the same
+handful of controls either way).
+
+An app-authored density theme that declares only some tokens keeps the rest of the **normal**
+ladder — `mergeTokens` layers `DENSITY_NORMAL` first, then the selection — so a partial density
+theme is valid and inherits normal's dock chrome rather than erroring. That is the cost of literals
+over a `calc()` formula (which would have tracked `--sc-pad` automatically) and it is accepted:
+doc 07 documents the fuller token set so an app author sizing its own density knows the dock knobs
+exist.
+
+Adding these keys changes `mergeTokens(THEME_*, DENSITY_NORMAL)`, so
+`server/.../theme/token-base-v1.json` is **regenerated as part of the change** (the #88 drift
+guard). The merged map is written to `:root` verbatim, so the browser resolves the values and a
+density switch re-resolves live with no JS recompute.
+
 **ECharts derivation.** `deriveEChartsTheme` produces a theme object (background, text, axis,
 grid, palette from `--sc-ref-series-*`, up/down colors for candlesticks, and — since #132 — a
 `gauge: { title: { color, fontSize } }` entry) registered with
