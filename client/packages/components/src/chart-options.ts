@@ -97,23 +97,23 @@ function buildPieOption(): EChartsOption {
 registerChartOptionBuilder('pie', buildPieOption);
 
 /**
- * The gauge option (features/charts/gauge.md T16): one dial, min/max/unit from the binding; the detail
- * formatter renders the awaiting-value state (a non-finite datum) as an em-dash — never a fake 0.
- * The feed swaps the single datum in place (current-value semantics).
- */
-/**
- * The gauge's UNLABELLED static base (#132, gauge.md T20). Label-dependent geometry (the shifted
- * `center` and the `title.offsetCenter`) is deliberately NOT here: whether the region currently has
- * a name is RUNTIME state that can flip mid-life (a title added or removed by a live
- * METADATA_UPDATE, a claim released when the dial falls back to an error), and this builder sees
- * only `config`. {@link GAUGE_UNLABELLED_CENTER} is the safe base; the runtime patches the labelled
- * geometry through {@link gaugeLabelPatch} whenever a name is present, so one place owns everything
- * the name affects. `radius` is shared: the dial fills its region either way (the default 75% left
- * 53px above the arc and 93px below at the demo's dial size, plus a dead 90° wedge beneath it).
+ * The dial's shared radius and its UNLABELLED centre (#132, gauge.md T20). The dial fills its
+ * region either way — ECharts' default 75% left 53px above the arc and 93px below at the demo's
+ * dial size, plus a dead 90° wedge beneath it.
  */
 const GAUGE_RADIUS = '88%';
 export const GAUGE_UNLABELLED_CENTER: [string, string] = ['50%', '50%'];
 
+/**
+ * The gauge option (features/charts/gauge.md T16): one dial, min/max/unit from the binding; the detail
+ * formatter renders the awaiting-value state (a non-finite datum) as an em-dash — never a fake 0.
+ * The feed swaps the single datum in place (current-value semantics).
+ *
+ * Emits the UNLABELLED base only (#132): whether the region currently has a name is RUNTIME state
+ * that can flip mid-life (a title added or removed by a live METADATA_UPDATE, a claim released when
+ * the dial falls back to an error), and this builder sees only `config`. The runtime patches the
+ * labelled geometry through {@link gaugeLabelPatch}, so one place owns everything the name affects.
+ */
 function buildGaugeOption(config: ChartViewConfig): EChartsOption {
   const binding = config.gauge;
   const unit = binding?.unit ?? '';
@@ -171,7 +171,10 @@ export function gaugeLabelWidth(
   heightPx: number
 ): number {
   const regionBound = 0.85 * widthPx;
-  if (position === 'top') {
+  if (position === 'top' || heightPx <= 0) {
+    // An UNKNOWN box (a panel mounted hidden reports 0×0) must fall back to the region bound: a
+    // radius of 0 would otherwise collapse the width to 1px and render the name as a bare
+    // ellipsis — an anonymous dial, with its caption already clipped away.
     return Math.max(1, Math.round(regionBound));
   }
   // radius resolves against min(w,h)/2 — the same basis ECharts uses for a percentage radius.

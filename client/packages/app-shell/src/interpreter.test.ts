@@ -1025,8 +1025,6 @@ describe('interpret — chart view config (M6.22)', () => {
       legendPosition: 'bottom',
       // Materialized like legendPosition, and defaulted for every type (#132).
       titlePosition: 'bottom',
-      gauge: undefined,
-      pie: undefined,
       historyDepth: 1000,
       maxPoints: undefined,
       updateCadenceMs: undefined,

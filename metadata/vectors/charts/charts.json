@@ -2124,6 +2124,77 @@
         "chartType": "gauge",
         "titlePosition": "bottom"
       }
+    },
+    {
+      "name": "titlePosition on a CARTESIAN chart: validated there too, and inert (nothing draws a name) — #132",
+      "metadata": {
+        "metadataVersion": "1.5",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ],
+                "titlePosition": "middle"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["titlePosition must be 'top' or 'bottom'"]
+      },
+      "client": {
+        "chartType": "line",
+        "titlePosition": "bottom"
+      }
     }
   ]
 }

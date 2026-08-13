@@ -4,6 +4,7 @@ import { describe, expect, it } from 'vitest';
 
 import type { ChartViewConfig } from './chart-config.js';
 import { buildChartOption, volumeSeriesId } from './chart-options.js';
+import { gaugeLabelWidth } from './chart-options.js';
 import {
   createFlushScheduler,
   createGaugeFeed,
@@ -796,8 +797,9 @@ describe('createGaugeFeed — the drawn region name (#132)', () => {
     const feed = createGaugeFeed(store, BINDING, 'g', () => undefined, source);
     seedTotal(store, 42);
 
-    // Before setWindow the box is unknown, so the datum stays a bare value rather than guessing.
-    expect(feed.renderData()).toEqual([42]);
+    // The name is present as soon as there IS one — the box only sizes its bound, and an unknown
+    // box falls back rather than suppressing the name (a nameless dial is the failure mode).
+    expect((feed.renderData()[0] as { name: string }).name).toBe('CPU');
 
     feed.setWindow(620, 190);
     const datum = feed.renderData()[0] as {
@@ -845,6 +847,43 @@ describe('createGaugeFeed — the drawn region name (#132)', () => {
     plain.setWindow(400, 400);
     expect(plain.renderData()).toEqual([42]);
     plain.dispose();
+  });
+
+  it('re-bounds the name on a VERTICAL resize — the bound tracks the dial, not just the width', () => {
+    const store = new PanelStore(immediateRaf);
+    const feed = createGaugeFeed(store, BINDING, 'g', () => undefined, {
+      get: () => 'CPU',
+      widthFor: (w, h) => gaugeLabelWidth('bottom', w, h),
+    });
+    seedTotal(store, 42);
+
+    feed.setWindow(620, 400);
+    const tall = (feed.renderData()[0] as { title: { width: number } }).title.width;
+    // Same width, much shorter region: the dial shrinks, so the label's free span shrinks with it.
+    feed.setWindow(620, 190);
+    const short = (feed.renderData()[0] as { title: { width: number } }).title.width;
+    expect(short).toBeLessThan(tall);
+    expect(short).toBe(gaugeLabelWidth('bottom', 620, 190));
+    feed.dispose();
+  });
+
+  it('a dial mounted at 0×0 (background tab) never collapses its name to an ellipsis', () => {
+    const store = new PanelStore(immediateRaf);
+    const feed = createGaugeFeed(store, BINDING, 'g', () => undefined, {
+      get: () => 'CPU',
+      widthFor: (w, h) => gaugeLabelWidth('bottom', w, h),
+    });
+    seedTotal(store, 42);
+
+    // A hidden panel measures 0×0 at mount; on show the width arrives. An unknown height must not
+    // drive the bound to 1px — the name would render as a bare "…" while its caption is clipped.
+    feed.setWindow(0, 0);
+    feed.setWindow(400, 0);
+    const datum = feed.renderData()[0] as { name: string; title: { width: number } };
+    expect(datum.name).toBe('CPU');
+    expect(datum.title.width).toBeGreaterThan(1);
+    expect(datum.title.width).toBe(gaugeLabelWidth('bottom', 400, 0));
+    feed.dispose();
   });
 
   it('keeps the awaiting-value datum named, so a dial that has no reading is still identified', () => {

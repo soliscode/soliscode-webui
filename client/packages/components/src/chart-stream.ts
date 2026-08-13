@@ -556,14 +556,6 @@ export interface FlushScheduler {
  * id without re-supplying untouched series.
  */
 /**
- * The gauge's single-value feed (#123): reads the ONE-row filtered store via `rows()` + `onChange`
- * and renders `[value]` (a single numeric datum — the ECharts gauge shape). It MATCHES the bound
- * row (the key column's value equals the binding's `keyValue`) rather than trusting position, so
- * any filter divergence degrades to the awaiting-value state (`[NaN]` → the dial's em-dash detail),
- * never to a plausible-looking wrong number. Implements {@link SeriesFeed}, so it rides the same
- * FlushScheduler ≤1-setOption-per-frame path and paint-pause-while-hidden gating as series feeds.
- */
-/**
  * What a gauge feed needs to draw the region's NAME (#132): the resolved name (undefined ⇒ the
  * dial draws none) and the truncation width for a given rendered box. Both are read at RENDER
  * time, never captured — a live rename must land without rebuilding the feed (the `getPalette`
@@ -574,6 +566,18 @@ export interface GaugeLabelSource {
   widthFor(widthPx: number, heightPx: number): number;
 }
 
+/**
+ * The gauge's single-value feed (#123): reads the ONE-row filtered store via `rows()` + `onChange`
+ * and renders `[value]` (a single numeric datum — the ECharts gauge shape). It MATCHES the bound
+ * row (the key column's value equals the binding's `keyValue`) rather than trusting position, so
+ * any filter divergence degrades to the awaiting-value state (`[NaN]` → the dial's em-dash detail),
+ * never to a plausible-looking wrong number. Implements {@link SeriesFeed}, so it rides the same
+ * FlushScheduler ≤1-setOption-per-frame path and paint-pause-while-hidden gating as series feeds.
+ *
+ * With a {@link GaugeLabelSource} it also carries the region's NAME on the datum (#132) — ECharts
+ * renders a gauge title from the datum's name — with the truncation box on the datum's own title
+ * override, since only this feed learns the rendered pixel size (through `setWindow`).
+ */
 export function createGaugeFeed(
   store: PanelStore,
   binding: { keyColumn: string; keyValue: string; column: string },
@@ -617,7 +621,7 @@ export function createGaugeFeed(
     renderData(): ChartDatum[] {
       dirtyFlag = false;
       const name = label?.get();
-      if (label === undefined || name === undefined || width <= 0) {
+      if (label === undefined || name === undefined) {
         return [value];
       }
       // Canvas text has no CSS ellipsis and ECharts leaves it unbounded, so a long name runs to

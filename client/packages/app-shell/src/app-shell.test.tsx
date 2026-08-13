@@ -3,6 +3,7 @@ import type {
   ConnectionClient,
   MetadataUpdateMessage,
   NotificationMessage,
+  SubscribeRejection,
   SubscribeSpec,
   SubscribedInfo,
   SubscriptionChannel,
@@ -199,6 +200,8 @@ function makeConnection(
   linkJoins: [string, string][];
   linkLeaves: string[];
   emitSubscribed: (info: SubscribedInfo) => void;
+  /** Fires a TERMINAL subscribe reject (the chart swaps itself for an error card). */
+  emitTerminalReject: (message?: string) => void;
   saves: SavedWorkspace[];
   recordedActions: { action: string; panelId?: string; detail?: Record<string, unknown> }[];
   loadCount: () => number;
@@ -220,6 +223,7 @@ function makeConnection(
   const linkJoins: [string, string][] = [];
   const linkLeaves: string[] = [];
   const subscribedCbs = new Set<(info: SubscribedInfo) => void>();
+  const rejectCbs = new Set<(rejection: SubscribeRejection) => void>();
   const metadataUpdateCbs = new Set<(update: MetadataUpdateMessage) => void>();
   const notificationCbs = new Set<(notification: NotificationMessage) => void>();
   const resourceChangeCbs = new Map<string, Set<(id: string, document: string) => void>>();
@@ -334,7 +338,10 @@ function makeConnection(
           return () => subscribedCbs.delete(cb);
         },
         onDelta: () => () => {},
-        onReject: () => () => {},
+        onReject: (cb) => {
+          rejectCbs.add(cb);
+          return () => rejectCbs.delete(cb);
+        },
         onStatus: () => () => {},
         onResnapshot: () => () => {},
         setViewport: vi.fn(),
@@ -375,6 +382,11 @@ function makeConnection(
     subscribeSpecs,
     linkJoins,
     linkLeaves,
+    emitTerminalReject: (message = 'not authorized') => {
+      for (const cb of rejectCbs) {
+        cb({ code: 7, message, terminal: true, stale: false });
+      }
+    },
     emitSubscribed: (info) => {
       for (const cb of subscribedCbs) {
         cb(info);
@@ -2049,6 +2061,41 @@ describe('AppShell — view captions (#131)', () => {
     const leaf = document.querySelector('.sc-panel-view[data-view="v0"]');
     expect(leaf?.getAttribute('role')).toBe('group');
     expect(leaf?.getAttribute('aria-labelledby')).toBe(band?.id);
+  });
+
+  it('a TERMINAL reject releases the claim — the errored region gets its visible band back', async () => {
+    const definition = gaugeSplitMetadata(['CPU', 'Memory']);
+    const conn = makeConnection();
+    conn.setDefinition(definition);
+    render(<AppShell model={interpret(definition)} connection={conn.client} />);
+    await openViaCatalog('Split');
+    await waitFor(() => {
+      expect(document.querySelectorAll('.sc-panel-view')).toHaveLength(2);
+    });
+    // Claimed while the dial draws: band hidden.
+    await waitFor(() => {
+      expect(document.querySelector<HTMLElement>('.sc-view-caption')?.style.position).toBe(
+        'absolute'
+      );
+    });
+
+    // The subscription is rejected terminally: the chart swaps itself for an error card, so
+    // NOTHING is drawing the name any more. The band must come back, or the user is left with two
+    // unlabelled error cards — the exact anonymous-region failure #131/#132 exist to prevent.
+    act(() => {
+      conn.emitTerminalReject();
+    });
+
+    await waitFor(() => {
+      expect(document.querySelectorAll('.sc-chart-error').length).toBeGreaterThan(0);
+    });
+    await waitFor(() => {
+      const band = document.querySelector<HTMLElement>('.sc-view-caption');
+      expect(band?.style.position).not.toBe('absolute');
+    });
+    const band = document.querySelector<HTMLElement>('.sc-view-caption');
+    expect(band?.textContent).toBe('CPU');
+    expect(band?.style.clipPath).toBe('');
   });
 
   it('a gauge with NO binding never claims — the visible band stays (never an anonymous region)', async () => {

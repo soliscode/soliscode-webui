@@ -317,7 +317,7 @@ function createRegionLabel(
   viewId: string,
   captioned: boolean,
   seam: CaptionSeam
-): RegionLabelAccessor {
+): RegionLabelAccessor & { readonly claimed: boolean } {
   let held: string | undefined;
   let claims = 0;
   const listeners = new Set<() => void>();
@@ -357,7 +357,7 @@ function createRegionLabel(
     get claimed(): boolean {
       return claims > 0;
     },
-  } as RegionLabelAccessor & { claimed: boolean };
+  };
 }
 
 /** Leaf count of a layout subtree — the caption predicate is "this panel shows more than one view". */
@@ -398,7 +398,7 @@ function mountViewCaption(
   viewEl: HTMLElement,
   panelId: string,
   viewId: string,
-  label: RegionLabelAccessor & { claimed: boolean }
+  label: RegionLabelAccessor & { readonly claimed: boolean }
 ): () => void {
   const captionId = `sc-view-caption:${panelId}/${viewId}`;
   let band: HTMLElement | undefined;
@@ -506,14 +506,7 @@ function mountPanel(
     // ONE accessor per leaf, shared by the caption and by any view that draws the name itself, so
     // the band and the drawn label can never disagree (#132).
     const regionLabel = captionSeam
-      ? (createRegionLabel(
-          panel.id,
-          node.view.id,
-          captioned,
-          captionSeam
-        ) as RegionLabelAccessor & {
-          claimed: boolean;
-        })
+      ? createRegionLabel(panel.id, node.view.id, captioned, captionSeam)
       : undefined;
     if (regionLabel) {
       disposers.push(mountViewCaption(viewEl, panel.id, node.view.id, regionLabel));

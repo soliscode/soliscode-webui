@@ -460,6 +460,8 @@ export function SolisChart({
         ? gaugeLabelPatch(config.titlePosition)
         : {
             center: GAUGE_UNLABELLED_CENTER,
+            // Any offset: with no name the title text is EMPTY and nothing paints. This exists
+            // only to undo a previously-applied labelled offset, which a merge cannot unset.
             title: { offsetCenter: [0, '20%'] as [number, string] },
           };
       c.setOption({ series: [{ id: GAUGE_SERIES_ID, ...geometry }] });
@@ -617,7 +619,9 @@ export function SolisChart({
       } else {
         const width = el.clientWidth;
         for (const feed of feeds) {
-          feed.setWindow(width);
+          // Height too: a gauge's label bound derives from the dial radius (min(w, h)), and this
+          // is the path a panel opened in a BACKGROUND TAB takes on first show — mounted at 0×0.
+          feed.setWindow(width, el.clientHeight);
         }
         requestPaint();
       }
@@ -642,7 +646,7 @@ export function SolisChart({
           controller.setWindow(width);
         } else {
           for (const feed of feeds) {
-            feed.setWindow(width);
+            feed.setWindow(width, el.clientHeight);
           }
         }
         requestPaint();

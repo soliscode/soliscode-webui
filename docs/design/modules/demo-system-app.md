@@ -30,12 +30,12 @@ OSHI (and its JNA native-code transitives) is a demo dependency, not a framework
   `com.github.oshi:*` and `net.java.dev.jna:*` repo-wide, in **its own enforcer execution**
   (`ban-native-deps`) — separate from the existing `enforce` execution — so the two exempt
   modules (`webui-datasource-system`; `webui-monolith-app`, which hits the ban only
-  _transitively_ via its dependency on the module) override just that execution with
+  *transitively* via its dependency on the module) override just that execution with
   `skip=true` and keep `dependencyConvergence` + the other base rules intact. The isolation
   is enforced, not aspirational.
 - `webui-monolith-app` adds a compile dependency on `webui-datasource-system` and preloads
   the plugin class in its registry beside the market simulator. **Recorded consequence**
-  (ADR-0024): the `webui-monolith` image — used for dev, CI, _and small deployments_
+  (ADR-0024): the `webui-monolith` image — used for dev, CI, *and small deployments*
   (ADR-0002) — now carries OSHI + JNA. The production two-tier assemblies
   (`webui-server-app`, `webui-adapter-app`) remain OSHI-free; that is the hard isolation
   boundary. A monolith deployment that objects removes the one dependency, or runs the source
@@ -88,7 +88,6 @@ OSHI (and its JNA native-code transitives) is a demo dependency, not a framework
     exited-pid deletes are all plugin logic, unit-tested against deterministic fake samplers.
     The mandatory public no-arg constructor is production; a package-private constructor
     injects fakes.
-
   - **Pid reuse**: a process's identity is `(pid, startTimeMs)`. A known pid with a changed
     `startTimeMs` is an exited process plus a new one: emit delete + fresh full row and reset
     the prior-sample counters. The table key stays `pid` (single-column, per `RecordKey`).
@@ -100,22 +99,20 @@ OSHI (and its JNA native-code transitives) is a demo dependency, not a framework
   - **Overrun guard**: each sweep is timed; a sweep exceeding `sampleIntervalMs` logs and
     flips health to `DEGRADED` (recovering on the next in-budget sweep). The host scheduler's
     fixed-rate contract already prevents overlapping runs.
-
 - **Slice-1 table** — `processes`, keyed by `pid`:
 
-  | Column        | Type      | Source (via `ProcessSample`)                                                                                                          |
-  | ------------- | --------- | ------------------------------------------------------------------------------------------------------------------------------------- |
-  | `pid`         | int64     | `pid`                                                                                                                                 |
-  | `name`        | string    | `name`                                                                                                                                |
-  | `user`        | string    | `user` (may be empty without privileges)                                                                                              |
-  | `state`       | string    | `state`                                                                                                                               |
-  | `cpuPercent`  | float64   | computed between samples (above); `0` on first sight; may exceed 100 on multi-core hosts (matches `top`)                              |
-  | `rssBytes`    | int64     | `rssBytes`                                                                                                                            |
-  | `threadCount` | int64     | `threadCount`                                                                                                                         |
-  | `startTime`   | timestamp | `startTimeMs × 1000` — the metadata `timestamp` type's carrier is int64 **microseconds** (the `FieldMap` convention; OSHI reports ms) |
+  | Column | Type | Source (via `ProcessSample`) |
+  |---|---|---|
+  | `pid` | int64 | `pid` |
+  | `name` | string | `name` |
+  | `user` | string | `user` (may be empty without privileges) |
+  | `state` | string | `state` |
+  | `cpuPercent` | float64 | computed between samples (above); `0` on first sight; may exceed 100 on multi-core hosts (matches `top`) |
+  | `rssBytes` | int64 | `rssBytes` |
+  | `threadCount` | int64 | `threadCount` |
+  | `startTime` | timestamp | `startTimeMs × 1000` — the metadata `timestamp` type's carrier is int64 **microseconds** (the `FieldMap` convention; OSHI reports ms) |
 
   `commandLine` and executable `path` are **deliberately excluded** (exposure, below).
-
 - **Testing**: TCK subclass + unit tests driving `SystemInfoPlugin` through the SPI against
   fake samplers (deterministic pid churn, CPU tick sequences, cap eviction, pid reuse); one
   opt-in smoke test exercises the real OSHI sampler (`assumeTrue` non-empty; a skipped test
@@ -230,7 +227,7 @@ rows, `pid`/`name`/`cpuPercent` columns present, and rows update across a sample
 (1 s shipped interval). Sort assertions pin to a stable ordering (`pid`) or assert
 non-increasing `cpuPercent` within a single rendered frame — never across ticks. Both configs'
 monolith `webServer` entries set **`reuseExistingServer: false`** (a leftover server from the
-_other_ profile must be a fast failure, in both directions); the suites share ports (the shell
+*other* profile must be a fast failure, in both directions); the suites share ports (the shell
 hardcodes `:8080`) and run sequentially.
 
 ## Failure modes
@@ -256,9 +253,9 @@ handles the per-sample patch batch like any other source traffic.
 
 Two more tables on the same source and sweep interval, and two chart panels over them. The
 existing chart bindings ([features/charts](../features/charts.md) T5/T9/T10) already cover the
-shapes needed — a keyed table whose rows update each sweep streams into per-key _append_ series
+shapes needed — a keyed table whose rows update each sweep streams into per-key *append* series
 via `seriesKey`, exactly the Market price-chart pattern — so slice 2 is plugin tables +
-metadata, no chart-engine changes. What it _validates_ is that fan-out on a non-financial 1 Hz
+metadata, no chart-engine changes. What it *validates* is that fan-out on a non-financial 1 Hz
 source; formatting gaps it surfaces (byte-scaled y axes, percent axis bounds) are follow-up
 work to record on the #113 umbrella as they are confirmed — charts.md carries no such
 findings today, and this slice adds none.

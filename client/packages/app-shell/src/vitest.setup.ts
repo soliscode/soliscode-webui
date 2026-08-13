@@ -31,7 +31,13 @@ if (typeof window.matchMedia !== 'function') {
 // test would otherwise throw out of zrender's painter. This stub only has to let the render CALL
 // through: real rendering and every geometry claim (#132's dial label bounds) are asserted by the
 // Playwright e2e against a real browser, never here (charts.md §Testing notes).
-if (typeof HTMLCanvasElement !== 'undefined') {
+// Guarded like the shims above by PROBING for a real 2D context: jsdom returns null unless the
+// optional `canvas` package is installed, and if it ever is, that real implementation must win —
+// a future test wanting true text measurement must never be silently stubbed out.
+const canDrawFor2d =
+  typeof HTMLCanvasElement !== 'undefined' &&
+  document.createElement('canvas').getContext('2d') !== null;
+if (typeof HTMLCanvasElement !== 'undefined' && !canDrawFor2d) {
   HTMLCanvasElement.prototype.getContext = (() =>
     new Proxy(
       { measureText: (text: string) => ({ width: text.length * 7 }), canvas: {} },

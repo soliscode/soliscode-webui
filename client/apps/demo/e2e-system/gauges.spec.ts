@@ -159,8 +159,11 @@ test('each dial draws its own name at its declared position, and the band costs 
       `[data-sc-panel="panel.gauges"] .sc-panel-view[data-view="${viewId}"] .sc-view-caption`
     );
     await expect(band).toHaveAttribute('id', `sc-view-caption:panel.gauges/${viewId}`);
-    const box = await band.boundingBox();
-    expect(box?.height ?? 0).toBeLessThanOrEqual(1);
+    // POLL: the band is created synchronously at panel mount, but the claim that clips it lands a
+    // tick later (React render → effect → claim), so a one-shot read can catch the visible band.
+    await expect
+      .poll(async () => (await band.boundingBox())?.height ?? 99, { timeout: 15_000 })
+      .toBeLessThanOrEqual(1);
 
     // The name is PAINTED, and it is inside the container, centered on the dial's vertical axis.
     await expect
