@@ -32,7 +32,10 @@ const DOCK_THEME_CSS = `
   --dv-tabs-and-actions-container-background-color: var(--sc-dock-tabbar-bg);
   /* Density sizing (#134): dockview ships a flat 35px that no density ever reached. */
   --dv-tabs-and-actions-container-height: var(--sc-dock-tabbar-height, 35px);
-  --dv-tab-group-chip-padding: 0 var(--sc-dock-tab-pad-x, 8px);
+  /* The chip is align-self:center with line-height:1 — NOT stretched by the strip — so the
+     vertical-budget argument does not apply to it; zeroing would only pull the #107 boundary it
+     carries away from the strip edge (review). Keep a vertical component. */
+  --dv-tab-group-chip-padding: var(--sc-dock-tab-pad-x, 4px) var(--sc-dock-tab-pad-x, 8px);
   --dv-activegroup-visiblepanel-tab-background-color: var(--sc-dock-tab-active-bg);
   --dv-inactivegroup-visiblepanel-tab-background-color: var(--sc-dock-tab-active-bg);
   --dv-activegroup-hiddenpanel-tab-background-color: var(--sc-dock-tab-inactive-bg);
@@ -108,18 +111,26 @@ const DOCK_THEME_CSS = `
 }
 
 /* Tab SPACING follows density (#134). dockview hard-codes .dv-tab padding (0.25rem 0.5rem) with
-   no --dv-* to bind, so the padding is rewritten here — and the VERTICAL half is zeroed
-   deliberately: .dv-tab is border-box and stretches to the strip, so 4px top + 4px bottom plus
-   the 1px boundary above would leave 15px of a 24px compact strip and CLIP the 20px controls this
-   change exists to protect. The strip height IS the vertical budget. The overflow dropdown is
-   included because it appears exactly when tabs stop fitting — the crowded case compact targets. */
-.dockview-theme-light .dv-tab,
-.dockview-theme-dark .dv-tab {
+   no --dv-* to bind, so the padding is rewritten here — and the VERTICAL half is zeroed because
+   the strip height IS the vertical budget: paired with .sc-panel-tab's height:100%, zero vertical
+   padding CENTRES the control row in the strip. (Measured: it does not prevent clipping — nothing
+   below the strip clips — it prevents the row bottom-anchoring onto the #107 boundary, which at a
+   24px strip puts the controls flush against that line.)
+
+   SCOPED TO THE STRIP, not the theme class: dockview's tab-overflow popover renders .dv-tab rows
+   too, and it is prepended into the dockview ROOT, outside this container. A blanket
+   .dockview-theme-* .dv-tab also tightened those popover rows to 21px at EVERY density —
+   including spacious, where density is supposed to ADD whitespace (review). The popover has no
+   strip budget forcing the zero, so it keeps dockview's own padding. */
+.dockview-theme-light .dv-tabs-and-actions-container .dv-tab,
+.dockview-theme-dark .dv-tabs-and-actions-container .dv-tab {
   padding: 0 var(--sc-dock-tab-pad-x, 8px);
 }
+/* An inter-control GAP (title → pop-out), so it rides the gap token, not the padding one — an app
+   density theme that sets the two differently should get what it asked for (review). */
 .dockview-theme-light .dv-tab .dv-default-tab .dv-default-tab-content,
 .dockview-theme-dark .dv-tab .dv-default-tab .dv-default-tab-content {
-  margin-right: var(--sc-dock-tab-pad-x, 4px);
+  margin-right: var(--sc-dock-tab-gap, 4px);
 }
 .dockview-theme-light .dv-tabs-overflow-dropdown-default,
 .dockview-theme-dark .dv-tabs-overflow-dropdown-default {

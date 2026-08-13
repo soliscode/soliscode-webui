@@ -89,9 +89,15 @@ test('density compresses the tab strip — and never the tab controls or text', 
   // …while the control keeps its hit target and the label keeps its size (never a zoom-out).
   expect(await box(closeBtn)).toEqual(normalControl);
   expect(await fontOf(tabText)).toBe(normalFont);
-  // The control still FITS the compressed strip — the whole point of the 20px floor.
+  // The padding rewrite is what makes the compressed strip work, so assert IT: the strip height
+  // is the whole vertical budget (zero vertical padding centres the 20px control row in it), and
+  // the horizontal padding follows density. A size comparison here could not fail — the button
+  // carries its own inline 20px and a bounding box never shrinks on overflow (review).
   const compactStrip = await box(strip);
-  expect((await box(closeBtn)).h).toBeLessThanOrEqual(compactStrip.h);
+  const tab = page.locator('.dv-tabs-and-actions-container .dv-tab').first();
+  await expect(tab).toHaveCSS('padding-top', '0px');
+  await expect(tab).toHaveCSS('padding-bottom', '0px');
+  await expect(tab).toHaveCSS('padding-left', '2px');
   // The #106/#107 edge treatment survives at the smaller height.
   await expect(page.locator('.dv-tab').first()).toHaveCSS('border-bottom-style', 'solid');
 

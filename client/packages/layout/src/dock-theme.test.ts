@@ -68,9 +68,8 @@ describe('dock theme bridge (#106)', () => {
       '--dv-tabs-and-actions-container-height: var(--sc-dock-tabbar-height, 35px)'
     );
     expect(css).toContain('padding: 0 var(--sc-dock-tab-pad-x, 8px)');
-    expect(css).toContain('margin-right: var(--sc-dock-tab-pad-x, 4px)');
     expect(css).toContain('.dv-tabs-overflow-dropdown-default');
-    expect(css).toContain('--dv-tab-group-chip-padding: 0 var(--sc-dock-tab-pad-x, 8px)');
+    expect(css).toContain('--dv-tab-group-chip-padding: var(--sc-dock-tab-pad-x, 4px)');
 
     // Every sizing read carries a LITERAL fallback: this package doesn't depend on the theme
     // package, and an unset token is invalid-at-computed-value-time — which for the strip height
@@ -78,14 +77,20 @@ describe('dock theme bridge (#106)', () => {
     for (const decl of [
       'var(--sc-dock-tabbar-height, 35px)',
       'var(--sc-dock-tab-pad-x, 8px)',
-      'var(--sc-dock-tab-pad-x, 4px)',
+      'var(--sc-dock-tab-gap, 4px)',
     ]) {
       expect(css).toContain(decl);
     }
-    // The VERTICAL padding is zeroed, not merely reduced: dockview's 4px top/bottom on a
-    // border-box tab plus the #107 1px boundary would leave 15px of a 24px compact strip and
-    // clip the 20px controls this change exists to protect.
-    expect(css).not.toMatch(/\.dv-tab,[\s\S]{0,80}padding: var\(/);
+    // The VERTICAL padding is zeroed, not merely reduced — paired with .sc-panel-tab's
+    // height:100% that CENTRES the control row in the strip instead of bottom-anchoring it onto
+    // the #107 boundary (measured; it is alignment, not clipping — review).
     expect(css).not.toContain('padding: var(--sc-pad)');
+    // Scoped to the STRIP: dockview's overflow popover renders .dv-tab rows into the dockview
+    // root, outside this container — a blanket theme-class scope tightened those rows at every
+    // density, including spacious, where density must ADD whitespace.
+    expect(css).toContain('.dockview-theme-light .dv-tabs-and-actions-container .dv-tab');
+    expect(css).not.toMatch(/\.dockview-theme-light \.dv-tab \{/);
+    // The title's trailing space is an inter-control GAP, so it rides the gap token.
+    expect(css).toContain('margin-right: var(--sc-dock-tab-gap, 4px)');
   });
 });

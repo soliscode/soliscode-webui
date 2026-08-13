@@ -167,13 +167,19 @@ Select the band by its class in tests; the aria id is deliberately not a usable 
 `--dv-tabs-and-actions-container-height` to `--sc-dock-tabbar-height`, and — because dockview
 hard-codes `.dv-tab { padding: 0.25rem 0.5rem }` with no variable to bind — the stylesheet also
 rewrites that padding as **`padding: 0 var(--sc-dock-tab-pad-x, 8px)`**. Zeroing the VERTICAL
-padding is load-bearing, not tidiness: `.dv-tab` is `box-sizing: border-box` and stretches to the
-strip, so dockview's 4px top + 4px bottom plus the #107 1px boundary would leave only 15px of a
-24px strip — clipping the 20px control that this change exists to protect. The strip height IS the
-vertical budget; the 1px boundary comes out of it (floor 21px). Alongside: `.dv-default-tab-content`
+padding is load-bearing, not tidiness — though not because of clipping (measured: nothing below the
+strip clips). `.dv-tab` is `box-sizing: border-box` and stretches to the strip, so with dockview's
+4px top + 4px bottom the control row bottom-anchors onto the #107 boundary; zero vertical padding
+paired with `.sc-panel-tab { height: 100% }` CENTRES it in the strip instead. The strip height IS
+the vertical budget: `20px + --sc-pad`, with the 1px boundary coming out of the padding. Alongside: `.dv-default-tab-content`
 loses its 4px trailing margin to the same token, `.sc-panel-tab` gains `height: 100%` (it has none
 today) so the row genuinely fills the strip, and its inter-control gap reads
 `--sc-dock-tab-gap`.
+
+The padding rule is scoped to the **strip container**, not merely the theme class: dockview's
+tab-overflow popover renders `.dv-tab` rows of its own and mounts them in the dockview root, outside
+the strip. A theme-class-wide rule tightened those popover rows at every density — including
+spacious, where density must ADD whitespace — so the popover keeps dockview's own padding.
 
 Every bridged read carries a **literal fallback** (`35px`, `8px`, `4px`) — `@soliscode/layout` does
 not depend on `@soliscode/theme`, and an unset token makes the declaration invalid at
@@ -184,11 +190,15 @@ The strip's siblings are in scope for the same treatment: the **overflow dropdow
 (`.dv-tabs-overflow-dropdown-default`, stock `0.25rem 0.5rem`) appears precisely when tabs no
 longer fit — the crowded case compact targets — and would clip at 24px; the tab-group chip's
 padding is bindable (`--dv-tab-group-chip-padding`) and follows. One consequence worth knowing:
-dockview's 4px overlay scrollbar lane sits at the strip's bottom edge, which the 20px control now
-reaches — cosmetic and hover-only, accepted.
+dockview's 3px scrollbar lane sits at the strip's bottom edge, which the 20px control now
+reaches. Measured on macOS it is a true overlay (it consumes no budget); on a classic-scrollbar
+platform it would take those 3px, leaving the tab content box at exactly 20px — zero clearance,
+still not clipping. Accepted.
 
-Target effect (to be verified on the built app, against the pre-change measurement above): strip
-**35 → 24px** at compact and **35 → 28px** at normal, per-tab chrome **93 → ~73px**. The horizontal
+Measured on the built app (1600×950, first tab; against the 35px / 93px pre-change baseline in
+theme-engine.md §Dock chrome sizing): strip **35 → 28px** at normal and **24px** at compact,
+per-tab chrome **93 → 85px** normal and **73px** compact, with the close button at 20×20 and tab
+text at 13px in BOTH — the invariance is the point. The horizontal
 floor is the three 20px controls themselves (link dot, pop-out, close = 60px); everything above it
 is padding and gaps, and this slice takes those to the density ladder. Reclaiming the last 60px
 would mean hiding controls behind hover on inactive tabs — an affordance change, not a whitespace

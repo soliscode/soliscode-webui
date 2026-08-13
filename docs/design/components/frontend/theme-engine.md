@@ -244,9 +244,10 @@ a cross-axis `var()` edge, which would falsify the validator's "built-ins carry 
 edges" premise (`MetadataValidator`, cycle detection). The `--sc-dock-*` prefix therefore now spans
 both axes: colours in the component map, sizes here.
 
-**Height derivation.** `20px` is the tab controls' hit target (#118/#120) and #107 draws a 1px
-tab/content boundary, so the floor is **21px**: compact's 24px keeps the control whole with 3px to
-spare, and the ladder adds `--sc-pad`-sized breathing room above it (24 / 28 / 32). This is
+**Height derivation.** The ladder is `20px + --sc-pad` (24 / 28 / 32), where `20px` is the tab
+controls' hit target (#118/#120). The 1px #107 tab/content boundary comes OUT of that padding, so
+real clearance around the control is `--sc-pad − 1` (3 / 7 / 11px) — compact keeps the control
+whole with 3px to spare. This is
 deliberately NOT the existing `--sc-control-height` ladder (24/32/40): that one sizes form
 controls, whose target is 24-40px; the dock's own controls are 20px icon buttons.
 
