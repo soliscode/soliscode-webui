@@ -393,7 +393,8 @@ unknown container is ignored, forward-compatibly) — and **emits a
       "component": { "--sc-table-row-hover-bg": "var(--sc-color-selected)" }
     } },
   { "id": "density.compact", "kind": "density",
-    "tokens": { "--sc-row-height": "22px", "--sc-pad": "4px" } }
+    "tokens": { "--sc-row-height": "22px", "--sc-pad": "4px",
+    "--sc-dock-tabbar-height": "24px", "--sc-dock-tab-pad-x": "2px", "--sc-dock-tab-gap": "2px" } }
 ],
 "settings": [
   { "id": "app.priceFormat", "type": "enum", "values": ["fraction", "decimal"],
@@ -443,7 +444,10 @@ Color themes use the **two-tier-editable token model** (ADR-0020, refining ADR-0
 text/secondary/disabled, success/warning/error/info, selected, overlay; AntD-v5-aligned) that carry
 the light/dark values. `component` tokens (`--sc-table-*`, `--sc-dock-*`, `--sc-form-*`,
 `--sc-chart-*`, plus the retained finance domain tokens `--sc-up`/`--sc-down`/`--sc-flash-*`) each
-**default to (alias) a semantic anchor** and are set only to diverge. The categorical chart `series`
+**default to (alias) a semantic anchor** and are set only to diverge (the dock's three SIZING tokens —
+`--sc-dock-tabbar-height`, `--sc-dock-tab-pad-x`, `--sc-dock-tab-gap` — are the exception: they are
+**density-axis** tokens, not component tokens, and alias no anchor; theme-engine.md §Dock chrome
+sizing). The categorical chart `series`
 ramp (8–10 hues, `--sc-ref-series-1..10`) is its own palette — it does not alias the neutrals.
 **Optional `ref` seeds** (Tier 0) remain available for a generated tonal ramp (OKLCH), but a theme
 that sets the semantic anchors directly needs no seeds. Token values may be literal colors or

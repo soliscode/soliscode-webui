@@ -163,6 +163,44 @@ Select the band by its class in tests; the aria id is deliberately not a usable 
 (it contains `.` and `/`, which need escaping in a selector — `aria-labelledby` resolves through
 `getElementById`, which does not).
 
+**Tab metrics (#134).** The bridge carries SIZE as well as colour. It binds dockview's
+`--dv-tabs-and-actions-container-height` to `--sc-dock-tabbar-height`, and — because dockview
+hard-codes `.dv-tab { padding: 0.25rem 0.5rem }` with no variable to bind — the stylesheet also
+rewrites that padding as **`padding: 0 var(--sc-dock-tab-pad-x, 8px)`**. Zeroing the VERTICAL
+padding is load-bearing, not tidiness: `.dv-tab` is `box-sizing: border-box` and stretches to the
+strip, so dockview's 4px top + 4px bottom plus the #107 1px boundary would leave only 15px of a
+24px strip — clipping the 20px control that this change exists to protect. The strip height IS the
+vertical budget; the 1px boundary comes out of it (floor 21px). Alongside: `.dv-default-tab-content`
+loses its 4px trailing margin to the same token, `.sc-panel-tab` gains `height: 100%` (it has none
+today) so the row genuinely fills the strip, and its inter-control gap reads
+`--sc-dock-tab-gap`.
+
+Every bridged read carries a **literal fallback** (`35px`, `8px`, `4px`) — `@soliscode/layout` does
+not depend on `@soliscode/theme`, and an unset token makes the declaration invalid at
+computed-value time, which would collapse the strip to `height: auto` rather than fall back to
+dockview's 35px. This is the same lesson the focus-ring rule in this stylesheet already records.
+
+The strip's siblings are in scope for the same treatment: the **overflow dropdown**
+(`.dv-tabs-overflow-dropdown-default`, stock `0.25rem 0.5rem`) appears precisely when tabs no
+longer fit — the crowded case compact targets — and would clip at 24px; the tab-group chip's
+padding is bindable (`--dv-tab-group-chip-padding`) and follows. One consequence worth knowing:
+dockview's 4px overlay scrollbar lane sits at the strip's bottom edge, which the 20px control now
+reaches — cosmetic and hover-only, accepted.
+
+Target effect (to be verified on the built app, against the pre-change measurement above): strip
+**35 → 24px** at compact and **35 → 28px** at normal, per-tab chrome **93 → ~73px**. The horizontal
+floor is the three 20px controls themselves (link dot, pop-out, close = 60px); everything above it
+is padding and gaps, and this slice takes those to the density ladder. Reclaiming the last 60px
+would mean hiding controls behind hover on inactive tabs — an affordance change, not a whitespace
+change, and deliberately out of scope.
+
+**Guards.** `dock-theme.test.ts` pins the three new bindings AND their literal fallbacks, as it
+pins the colour ones. An e2e asserts the strip height FOLLOWS a live density switch (the density
+test in `theme.spec.ts` that resizes grid rows is the template), and that the #106/#107 edge
+treatment still renders at 24px. Most important, because it is the principle this introduces and
+nothing would otherwise catch its regression: an assertion that the 20px hit targets and the 13px
+tab text are **unchanged** across densities.
+
 **Link control mechanism + visual contract (#120).** A 20×20 dot trigger (matching the #118
 button hit targets): the native `<select class="sc-link-select">` stays the interactive element
 with an invisible closed face (`appearance: none`, transparent text, no border) exactly under

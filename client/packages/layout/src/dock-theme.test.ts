@@ -58,4 +58,34 @@ describe('dock theme bridge (#106)', () => {
     expect(css).toContain('.dockview-theme-light .dv-tab');
     expect(css).toContain('.dockview-theme-dark .dv-tab');
   });
+
+  it('sizes the tab chrome from the DENSITY axis, with literal fallbacks (#134)', () => {
+    injectDockTheme();
+    const css = document.getElementById('sc-dock-theme')?.textContent ?? '';
+    // The strip height, the tab padding dockview exposes no variable for, and the sibling
+    // surfaces in the same strip all read the density-axis sizing tokens.
+    expect(css).toContain(
+      '--dv-tabs-and-actions-container-height: var(--sc-dock-tabbar-height, 35px)'
+    );
+    expect(css).toContain('padding: 0 var(--sc-dock-tab-pad-x, 8px)');
+    expect(css).toContain('margin-right: var(--sc-dock-tab-pad-x, 4px)');
+    expect(css).toContain('.dv-tabs-overflow-dropdown-default');
+    expect(css).toContain('--dv-tab-group-chip-padding: 0 var(--sc-dock-tab-pad-x, 8px)');
+
+    // Every sizing read carries a LITERAL fallback: this package doesn't depend on the theme
+    // package, and an unset token is invalid-at-computed-value-time — which for the strip height
+    // collapses it to `height: auto` rather than falling back to dockview's 35px.
+    for (const decl of [
+      'var(--sc-dock-tabbar-height, 35px)',
+      'var(--sc-dock-tab-pad-x, 8px)',
+      'var(--sc-dock-tab-pad-x, 4px)',
+    ]) {
+      expect(css).toContain(decl);
+    }
+    // The VERTICAL padding is zeroed, not merely reduced: dockview's 4px top/bottom on a
+    // border-box tab plus the #107 1px boundary would leave 15px of a 24px compact strip and
+    // clip the 20px controls this change exists to protect.
+    expect(css).not.toMatch(/\.dv-tab,[\s\S]{0,80}padding: var\(/);
+    expect(css).not.toContain('padding: var(--sc-pad)');
+  });
 });

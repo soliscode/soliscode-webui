@@ -42,11 +42,16 @@ metadata: [../system/07-metadata-schema.md](../system/07-metadata-schema.md).
   `text`/`text-secondary`/`text-disabled`, `success`/`warning`/`error`/`info`, `selected`, `overlay` —
   AntD-v5-aligned, carrying the light/dark **values**. These are the only tokens a user edits to
   reskin the app.
-- T3. **Tier 2 — component.** Per-surface tokens — `--sc-table-*`, `--sc-dock-*`, `--sc-form-*`,
-  `--sc-chart-*`, and the finance domain tokens `--sc-up`/`--sc-down`/`--sc-flash-*`/`--sc-grid-*` —
-  each **defaulting from (aliasing) a Tier-1 anchor** via `var()` (e.g.
+- T3. **Tier 2 — component.** Per-surface **colour** tokens — `--sc-table-*`, `--sc-dock-*`,
+  `--sc-form-*`, `--sc-chart-*`, and the finance domain tokens
+  `--sc-up`/`--sc-down`/`--sc-flash-*`/`--sc-grid-*` — each **defaulting from (aliasing) a Tier-1
+  anchor** via `var()` (e.g.
   `--sc-table-header-bg: var(--sc-color-bg-base)`, `--sc-up: var(--sc-color-success)`). Override one
   only to make an element diverge from its anchor.
+  The dock's three SIZING tokens (`--sc-dock-tabbar-height`, `--sc-dock-tab-pad-x`,
+  `--sc-dock-tab-gap`, #134) are NOT part of this tier: sizing belongs to the density axis, so
+  they sit there with the other density literals and alias no anchor — the axes still share no
+  tokens (T1), and a user colour theme never carries dock geometry.
 - T4. **Categorical series palette.** A separate ramp of up to 10 distinct, colorblind-considerate
   hues (`--sc-ref-series-1..N`, brightened in dark mode) for chart series — its own palette, **not**
   an alias of the neutrals; maps onto the ECharts `color` array.
