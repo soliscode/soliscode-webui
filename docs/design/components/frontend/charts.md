@@ -24,9 +24,14 @@ interface ChartViewConfig {
   xAxis: { column: string; type: 'time'|'category' };
     // Degenerate {column:'', type:'time'} for gauge/pie (kept required so #111 axis resolution
     // stays total; it no-ops on the empty column — a stated guard).
-  gauge?: { keyColumn: string; keyValue: string; column: string; min: number; max: number; unit?: string };
+  gauge?: { keyColumn: string; keyValue: string; column: string; min: number; max: number;
+            unit?: string };
     // keyColumn is interpreter-derived from the table's single declared key (not metadata-authored).
     // The T16 single-value binding; present iff chartType === 'gauge' (metadata 1.3).
+  titlePosition: 'top' | 'bottom';  // where a self-labelling type draws the region NAME (T19,
+    // metadata 1.5, materialized like legendPosition). The name TEXT is deliberately NOT in this
+    // config — it is chrome, and everything here is view CONTENT a rename would diff into a
+    // re-adoption; see §Where the dial's label TEXT comes from.
   pie?: { category: string; value: string; limit: number };
     // The T18 category→value snapshot binding; present iff chartType === 'pie' (metadata 1.4).
   historyDepth: number;      // points retained per series (N/A for gauge/pie)
@@ -201,6 +206,87 @@ changes also update the buffer's downsample budget. Resize is skipped while the 
   settings accessor.
 - Protocol (indirect): subscriptions/queries for history backfill via the store.
 
+**Where the dial's label TEXT comes from (#132).** Not from `ChartViewConfig`: a view title is
+CHROME (#131, layout-and-windowing T19), excluded from the view-content diff so a rename never
+re-adopts or badges a panel. Putting the resolved name in the config would drag it straight back
+into that diff — and leaving it out of the diff while reading it from the config would strand the
+canvas label on the mount-time name after a live rename. It therefore arrives as a **runtime
+seam**, the same one the framework caption uses. The panel mount hands each leaf a
+**`RegionLabelAccessor`**:
+
+The interface is declared once, on `PanelHostProps`
+([layout-manager.md](layout-manager.md) §Internal design): `get()` + `onChange(repaint)` +
+`claim()`. `onChange` fires for **any** change the consumers must react to — the resolved name
+changing AND a claim being taken or released — so the caption re-evaluates its hidden mode from
+the same single subscription it already uses for its text, with no second channel and no polling.
+
+`get()` is the RESOLVED name, not a raw title lookup — it encapsulates the same three rules the
+caption obeys, so the drawn label and the hidden caption cannot disagree: (a) **multi-view only**
+(a single-view panel resolves `undefined`, so a lone gauge never draws an inert view title its tab
+already carries — T15); (b) **declared only** (blank / non-string / absent ⇒ `undefined`); and
+(c) **hold-last** (a leaf gone from the live model keeps its last resolved name rather than
+blanking, T19 — a badged panel must not lose the label off its running dial any more than it loses
+its accessible name). The accessor is built ONCE per leaf and handed to both consumers; nothing
+downstream re-derives the name from the model. The chart view threads it into `SolisChart`, and
+`GaugeFeed` takes `get` as a **thunk** — the `getPalette` pattern the pie feed already uses
+(#124). The repaint hook is the feed's existing `setWindow(widthPx)`: it already re-reads state and
+marks the feed dirty, and it is the only input carrying the pixel width the truncation bound needs,
+so one call refreshes the name and its bound together (no new `SeriesFeed` method). On a live
+rename the chrome repaint fires, the chart calls `setWindow(el.clientWidth)`, the feed re-emits its
+datum with the new `name`; the hidden caption updates on the same tick from the same accessor, so
+the two can never disagree. No config change, no readopt, no reload badge. The chart holds
+`regionLabel.claim()` for as long as it actually draws the dial and releases it when it renders an
+error or placeholder instead — which is what un-hides the caption in those states.
+
+**Long names must truncate (#132).** Canvas text has no CSS ellipsis, and ECharts does not bound
+it by default: measured at a 240px-wide region, a 38-character process name renders x 7..235 —
+flush against both edges, and past them for a longer name or narrower region. The label therefore
+carries `overflow: 'truncate'` with an explicit pixel `width` and an `ellipsis`. The width is
+geometry-derived (gauge.md T20): `min(0.85·W, 1.4·r)` for a bottom label, whose free span runs only
+between the arc's endpoint tips, and `0.85·W` for a top label, which sits clear above the arc. A
+flat 85% of the region would exceed the bottom label's free span at every shape measured (527px vs
+~118px at 620×190) and let a long name overprint the arc ends —
+which measures 25..217 with a trailing `…` on the same input — the canvas equivalent of the DOM
+caption's `text-overflow: ellipsis`. Since only the feed knows the current pixel width (it receives
+it on `setWindow`), the bound rides the DATUM's own title override (`GaugeDataItemOption.title`,
+verified to truncate identically) rather than the static series option, so it re-bounds on resize
+with no rebuild. The untruncated name stays available as the region's accessible name on the hidden
+caption — nothing is lost, unlike a bare visual clip.
+
+**Gauge dial label + geometry (#132, gauge.md T19–T20).** The dial's name rides the series' own
+`title` (its text comes from the datum's `name`, so `GaugeFeed` emits `{name, value}` instead of a
+bare number) at `title.offsetCenter: [0, '80%']` for a bottom label and `[0, '-108%']` for a top
+one — centered on the dial's vertical axis by construction (x offset 0). Its colour and size come
+from the theme through `deriveEChartsTheme`, which gains a `gauge: { title: { color, fontSize } }`
+entry — ECharts themes style BY SERIES TYPE, and the option builder signature
+(`(config) => EChartsOption`) carries no theme argument, so widening the builder for one type
+would be the larger change. Without that entry the label would silently inherit ECharts' own
+defaults (`color: secondary`, `fontSize: 16`), which is the wrong colour in dark mode. The font
+size matters twice over: it is an input to BOTH the clearance measurements and the truncation
+bound, so the theme's density-axis size is what the measured guard must render with (the reported
+bounds assume 13px, the normal-density `--sc-font-size`). The dial renders at `radius: '88%'` with
+`center: ['50%','46%']` (bottom) or `['50%','56%']` (top), and plain `['50%','50%']` when the
+region has no name — and that split is precisely why the geometry is NOT emitted by the option
+builder. `ChartOptionBuilder` sees only `config`, while "does this region have a name" is runtime
+state that can flip mid-life (a title added or removed by a live `METADATA_UPDATE`, or a claim
+released when the dial falls back to an error). The builder therefore emits the **unlabelled**
+geometry as its static base, and the same runtime path that supplies the name applies the labelled
+geometry as a series patch (`setOption` on the gauge series' `center` + `title.offsetCenter`) —
+at mount and on every change, so the two can never disagree and no case is left rendering
+label-geometry with no label, or vice versa. One place owns everything the name affects. These constants are MEASURED, not chosen: ECharts' defaults (`radius: '75%'`,
+centered, arc `225°→-45°`) leave 53px above and 93px below the arc at the demo's ~380×390 dial
+plus a dead 90° wedge beneath it, and the values above were checked at 380×390, 620×190 and
+240×430 for arc clipping, label clipping, and collision with the readout and tick numbers. Because they are geometry, the guard is a **measured** test — and it must measure what
+production renders, which is the **canvas** renderer (`echarts.init(..., { renderer: 'canvas' })`),
+where there are no DOM nodes to read and asserting the option's own constants would only assert the
+code against itself. The honest source is zrender's scene graph, which survives the canvas
+renderer: `chart.getZr().storage.getDisplayList()` with `el.getBoundingRect()` yields the rendered
+arc, title and detail rects, reachable through the `__SC_CHART_DEBUG` seam the gauge e2e already
+uses. That makes "title rect inside the container, disjoint from the detail rect, arc unclipped"
+assertable at each measured shape — and it is what would catch an ECharts upgrade moving these
+defaults out from under T19/T20. The framework caption for that leaf goes visually hidden rather than absent, keeping the
+region's accessible name (layout-and-windowing.md T20).
+
 ## Failure modes
 
 - **Unsupported chart type** (#123): a `chartType` this bundle has no builder for renders an
@@ -262,6 +348,25 @@ no-data state, forbidden percentages) and the `PieFeed` against a scripted `Pane
 the vectors fixture re-points the unsupported-type case to `not-a-chart` and adds the pie
 cases; the demo-system e2e asserts the top-N panel per VIEW (≥1 slice, the set survives two
 sample ticks).
+
+Gauge dial label (#132): the option BUILDER is pinned only for what it actually owns — the
+unlabelled static base (`radius`, the plain `['50%','50%']` centre, no title placement), since
+labelled geometry is runtime state it cannot see. The labelled `center` + `title.offsetCenter` for
+`titlePosition` top / bottom / defaulted, and the transitions (a name added or removed mid-life
+re-patching the series, a claim released restoring the unlabelled geometry), are pinned at the
+runtime/feed level against a live chart; likewise the feed's `{name, value}` datum and its label
+thunk (a rename re-emits with the new name through the existing `setWindow` hook, no config
+change), and the caption's hidden mode (zero height, `role`/`aria-labelledby` still wired,
+re-evaluated from the same `onChange` on claim and release, and VISIBLE again when the dial
+renders an error or placeholder). Geometry is guarded by a **measured**
+test — render at the three shapes the design measured (380×390, 620×190, 240×430), read back the
+rendered arc/label/readout bounds and assert no clipping and no collision — because canvas text
+has no DOM node to assert on. The same measured test pins **truncation**: a long name at a narrow
+region renders with a trailing ellipsis inside the region (against the unbounded default, which
+measures flush to the edges), the bound rides the datum's title override, and a resize re-bounds
+it without a rebuild. Cross-language: `metadata/vectors/charts` gains the 1.5 cases —
+accepted top/bottom, a rejected enum value the client falls back to `bottom` for, and the 1.4
+fence (declared below 1.5 ⇒ server rejects, client ignores the field and uses `bottom`).
 
 Gauge (#123): unit tests drive the whole-option builder (min/max/unit, awaiting state, clamp
 label) and the `GaugeFeed` against a scripted `PanelStore`; the `metadata/vectors/charts`

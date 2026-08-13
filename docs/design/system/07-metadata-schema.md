@@ -184,7 +184,7 @@ to `view0`, `view1`, … in document order when omitted, and validated for uniqu
 time) and address per-view workspace state as `"<panelId>/<viewId>"`.
 
 A leaf view's optional `title` is that region's **caption** in a multi-view panel
-(layout-and-windowing.md T15–T19): the client captions each declared-title leaf and names the
+(layout-and-windowing.md T15–T20): the client captions each declared-title leaf and names the
 region for assistive tech. It is display text — free-form, but **absent or `null` means
 undeclared, and any other value must be textual and non-blank**, publish-rejected otherwise (the
 `requireString` predicate panel and command titles already carry, applied only when the field is
@@ -219,8 +219,18 @@ type, series→column bindings, and history depth; the known chart types are pin
 by `metadata/vectors/charts` (features/charts.md T2). A `gauge` chart (metadataVersion 1.3+,
 features/charts/gauge.md T16) binds `gauge: { keyValue, column, min?, max?, unit? }` INSTEAD of
 `xAxis`/`series` — the value of `column` on the row whose single declared key column equals
-`keyValue` (the key column's value, not a RecordKey; tables without exactly one declared key
-entry are rejected for gauge; `min < max`, defaulting 0/100). A `pie` chart
+`keyValue` (the key column's value, not a RecordKey; tables without exactly one declared key entry
+are rejected for gauge; `min < max`, defaulting 0/100).
+
+A chart view may also declare **`titlePosition`** (`"top" | "bottom"`, default `bottom`,
+**metadataVersion 1.5+**, gauge.md T19): where a view type that draws the region's NAME itself puts
+it. It sits at chart-config top level beside `legendPosition`, NOT inside a type's binding block —
+it is presentation, and the next self-labelling type reuses it rather than re-declaring it. The
+name itself is the view's declared `title` (#131), never a string declared here: one name per
+region, one place to set it. Today only `gauge` honors it; a rejected value fails publish while the
+client, lenient per ADR-0015, falls back to `bottom`; the interpreter always materializes it (the
+`legendPosition` convention). Declaring it where nothing draws a name is legal but inert — the
+mirror of `legendPosition`, which gauge and pie validate but ignore (they have no legend band). A `pie` chart
 (metadataVersion 1.4+, features/charts/pie.md T18) binds
 `pie: { category, value, limit? }` INSTEAD of `xAxis`/`series` — rows-as-slices, top-N by the
 numeric `value` column via the server-sorted subscription window (`limit` 1..50, default 10).
@@ -447,12 +457,13 @@ contrast lint (Q5).
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently 1.4 (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
-  #124 — each extends ADR-0015): the server validates only known versions and
+  currently 1.5 (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  #124; 1.5 the chart `titlePosition` #132 — each extends ADR-0015): the server validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation
   rules may be version-conditional (e.g. the menu-item allow-list applies from 1.1; the gauge
-  binding — and its relaxation of the xAxis/series requirement for that type — from 1.3; the
+  binding — and its relaxation of the xAxis/series requirement for that type — from 1.3;
+  `titlePosition` from 1.5; the
   pie binding likewise from 1.4).
 - `app.version` is semver. **Additive** changes (new panels/tables/commands, new optional config)
   are minor and adopted live by connected clients via `METADATA_UPDATE`. **Breaking** changes

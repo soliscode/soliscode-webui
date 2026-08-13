@@ -36,7 +36,18 @@ interface PanelHostProps {
   viewState: { get<T>(): T; set(next: unknown): void };  // view-owned, keyed <panelId>/<viewId> (Workspace)
   selection: SelectionApi;                   // panel reports user/link-origin selection (panel-linking.md)
   visibility: { visible: boolean; onChange(cb: (v: boolean) => void): Unsubscribe };
+  regionLabel: RegionLabelAccessor;          // the region's RESOLVED name, repaint hook + claim (#132)
 }
+
+// The one source of a region's name (#132, charts.md §Where the dial's label TEXT comes from):
+// built once per leaf by the panel mount and read by BOTH the framework caption and any view that
+// draws the name itself, so the two renderings cannot drift. `get()` is the RESOLVED name — it
+// already applies multi-view-only, declared-only and hold-last — never a raw title lookup.
+interface RegionLabelAccessor {
+  get(): string | undefined;                 // RESOLVED name (multi-view-only, declared, hold-last)
+  onChange(repaint: () => void): Unsubscribe;// fires on a name change AND on claim/release
+  claim(): Unsubscribe;                      // a view DRAWING the name holds this; release restores
+}                                            // the visible band (error/placeholder must not go anonymous)
 
 // Linkable panels (grid, chart, custom) report selection through this; the host maps user-origin
 // selection to a context broadcast and applies consume reactions as link-origin selection.
@@ -75,6 +86,34 @@ inside `.sc-panel-view` (never a wrapper around it) is what preserves every
 sizing and `ResizeObserver` (both bound to the `.sc-chart` element under `contentHost`), and the
 per-view resize path: the leaf is already a flex column, so a `flex: none` band simply shrinks the
 content box by its own height.
+
+**Hidden mode: when the view owns its visible label (#132, layout-and-windowing T20).** Some view
+types render the region's name better than a band can — a gauge draws it on the dial face, tight
+and centered (charts.md §Gauge dial label). For those the caption is **not skipped**; it renders
+with the same text and the same `role="group"` + `aria-labelledby` wiring, but visually hidden, so
+the region keeps an accessible name (canvas text has none) while the panel spends **zero height**
+on chrome — which is the whole point of #132, so "zero height" is the contract, not an
+approximation. Hiding uses the standard clip pattern (`position:absolute; width:1px; height:1px;
+margin:-1px; padding:0; overflow:hidden; clip-path:inset(50%); white-space:nowrap`) rather than
+`display:none` or `visibility:hidden` — both of which remove the node from the accessibility tree
+and would silently undo #131. Because the node is taken out of flow, it contributes no height to
+the leaf's flex column and the content host gets the full region.
+
+Hidden mode follows a **live claim, not a view-type predicate**: a view that is actually drawing
+the name calls `regionLabel.claim()` and releases it on dispose, and the caption hides exactly
+while a claim is held. A type predicate would hide the band whenever the metadata said "gauge" —
+including when the leaf is showing `.sc-chart-error`, the unsupported-type placeholder, or the
+missing-binding message, leaving a region with no name at all in the one state where the user most
+needs to know which region failed. Claiming also removes a staleness question: the mode tracks
+what is on screen rather than a config field read once at mount.
+
+The name itself comes from the single `RegionLabelAccessor` built for that leaf (charts.md §Where
+the dial's label TEXT comes from), which both the caption and the view's own renderer read — the
+multi-view-only, declared-only and hold-last rules live there once, so the two renderings cannot
+drift apart. Everything else about the caption is unchanged:
+same declared-title rule, same multi-view-only rule, same live repaint on the chrome set — a
+rename updates the hidden node and the dial's canvas label on the same tick, from the same
+accessor.
 
 **Declared vs defaulted.** `ViewModel.title` becomes **optional** (`title?: string`) — undefined
 *is* "not declared", so the caption predicate is the type rather than a second field that can
