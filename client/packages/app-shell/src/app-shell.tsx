@@ -297,6 +297,69 @@ interface CaptionSeam {
   onModelChange: (repaint: () => void) => () => void;
 }
 
+/**
+ * The one source of a region's name (#132, layout-manager.md §PanelHostProps): built once per leaf
+ * and read by BOTH the framework caption and any view that draws the name itself, so the two
+ * renderings cannot drift. `get()` is the RESOLVED name — multi-view-only, declared-only and
+ * hold-last already applied — never a raw title lookup. `claim()` is taken by a view that is
+ * ACTUALLY drawing the name; the caption hides only while a claim is held, so an errored or
+ * placeholder view gets the visible band back instead of leaving its region anonymous.
+ */
+interface RegionLabelAccessor {
+  get(): string | undefined;
+  onChange(repaint: () => void): () => void;
+  claim(): () => void;
+}
+
+/** Builds one leaf's accessor over the shell seam; `captioned` is "this panel shows >1 view". */
+function createRegionLabel(
+  panelId: string,
+  viewId: string,
+  captioned: boolean,
+  seam: CaptionSeam
+): RegionLabelAccessor {
+  let held: string | undefined;
+  let claims = 0;
+  const listeners = new Set<() => void>();
+  const notify = (): void => {
+    for (const listener of listeners) {
+      listener();
+    }
+  };
+  return {
+    get: () => {
+      if (!captioned) {
+        return undefined; // a single-view panel is named by its tab (T15)
+      }
+      const current = seam.titleOf(panelId, viewId);
+      if (current !== null) {
+        held = current;
+      }
+      return held;
+    },
+    onChange: (repaint) => {
+      listeners.add(repaint);
+      const offModel = seam.onModelChange(repaint);
+      return () => {
+        listeners.delete(repaint);
+        offModel();
+      };
+    },
+    claim: () => {
+      claims += 1;
+      notify(); // the caption re-evaluates hidden mode off its existing subscription
+      return () => {
+        claims -= 1;
+        notify();
+      };
+    },
+    // Read by the caption only; not part of the view-facing contract.
+    get claimed(): boolean {
+      return claims > 0;
+    },
+  } as RegionLabelAccessor & { claimed: boolean };
+}
+
 /** Leaf count of a layout subtree — the caption predicate is "this panel shows more than one view". */
 function countLeaves(node: LayoutNode): number {
   if (node.kind === 'view') {
@@ -308,6 +371,12 @@ function countLeaves(node: LayoutNode): number {
   }
   return total;
 }
+
+// Accessible-name-only (#132): out of flow so the leaf's flex column gets the full region, still
+// in the accessibility tree (unlike display:none / visibility:hidden) so the region keeps its name.
+const CAPTION_HIDDEN_STYLE =
+  'position:absolute;width:1px;height:1px;margin:-1px;padding:0;' +
+  'overflow:hidden;clip-path:inset(50%);white-space:nowrap';
 
 // Token-driven with literal fallbacks, like the reload badge beside it: an unset --sc-pad would
 // make the whole `padding` shorthand invalid-at-computed-value-time, not just one side.
@@ -329,7 +398,7 @@ function mountViewCaption(
   viewEl: HTMLElement,
   panelId: string,
   viewId: string,
-  seam: CaptionSeam
+  label: RegionLabelAccessor & { claimed: boolean }
 ): () => void {
   const captionId = `sc-view-caption:${panelId}/${viewId}`;
   let band: HTMLElement | undefined;
@@ -338,10 +407,7 @@ function mountViewCaption(
     viewEl.removeAttribute('aria-labelledby');
   };
   const apply = (): void => {
-    const title = seam.titleOf(panelId, viewId);
-    if (title === null) {
-      return; // leaf gone from the live model — hold the last caption rather than going anonymous
-    }
+    const title = label.get();
     if (title === undefined) {
       band?.remove();
       band = undefined;
@@ -362,9 +428,13 @@ function mountViewCaption(
     band.textContent = title;
     // The band never grows: a long name ellipsizes, and the full string stays readable on hover.
     band.title = title;
+    // Hidden mode (#132): while a view is DRAWING this name itself (a gauge on its dial face), the
+    // band keeps its text and ARIA wiring but takes no space — clipped, never `display:none`,
+    // which would drop it from the accessibility tree and undo #131's region naming.
+    band.style.cssText = label.claimed ? CAPTION_HIDDEN_STYLE : CAPTION_STYLE;
   };
   apply();
-  const off = seam.onModelChange(apply);
+  const off = label.onChange(apply);
   return () => {
     off();
     band?.remove();
@@ -433,8 +503,20 @@ function mountPanel(
     viewEl.dataset['view'] = node.view.id;
     viewEl.style.cssText = 'flex:1 1 0;min-width:0;min-height:0;position:relative;overflow:hidden';
     parent.appendChild(viewEl);
-    if (captioned && captionSeam) {
-      disposers.push(mountViewCaption(viewEl, panel.id, node.view.id, captionSeam));
+    // ONE accessor per leaf, shared by the caption and by any view that draws the name itself, so
+    // the band and the drawn label can never disagree (#132).
+    const regionLabel = captionSeam
+      ? (createRegionLabel(
+          panel.id,
+          node.view.id,
+          captioned,
+          captionSeam
+        ) as RegionLabelAccessor & {
+          claimed: boolean;
+        })
+      : undefined;
+    if (regionLabel) {
+      disposers.push(mountViewCaption(viewEl, panel.id, node.view.id, regionLabel));
     }
     disposers.push(
       mountViewContent(
@@ -453,7 +535,8 @@ function mountPanel(
         visibility,
         selectionRegistry,
         mountViewToolbar,
-        openRowMenu
+        openRowMenu,
+        regionLabel
       )
     );
   };
@@ -516,7 +599,8 @@ function mountViewContent(
     row: PanelRow | undefined,
     clientX: number,
     clientY: number
-  ) => void
+  ) => void,
+  regionLabel?: RegionLabelAccessor
 ): () => void {
   // Split the leaf into a view-toolbar strip (ADR-0019 Phase B) above the view content: the toolbar and
   // the imperatively-mounted grid/form/chart get SEPARATE hosts so they never fight for the same
@@ -587,7 +671,16 @@ function mountViewContent(
   }
   if (view.type === 'chart') {
     const host = makeHost(viewKey);
-    const mounted = mountChartView(contentHost, view, connection, theme, frames, host, visibility);
+    const mounted = mountChartView(
+      contentHost,
+      view,
+      connection,
+      theme,
+      frames,
+      host,
+      visibility,
+      regionLabel
+    );
     // Panel linking (ADR-0016): a chart consumes context via `resubscribe` — re-scoping its
     // subscription to the linked instrument through the host's link overlay.
     return wire(mounted, wireViewLinking(view.linking, host.selection, host.link, coordinator));

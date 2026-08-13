@@ -17,7 +17,13 @@ const DEFAULT_SERIES_CAP = 64;
 export type ChartDatum =
   | number[]
   | number
-  | { name: string; value: number; itemStyle?: { color: string } };
+  | {
+      name: string;
+      value: number;
+      itemStyle?: { color: string };
+      /** Per-datum title override — the gauge's region-name box (#132). */
+      title?: { overflow: 'truncate'; ellipsis: string; width: number };
+    };
 
 /** A chart series' data source: dirty tracking, the render array, width-driven re-windowing, teardown. */
 export interface SeriesFeed {
@@ -26,8 +32,12 @@ export interface SeriesFeed {
   readonly dirty: boolean;
   /** The ECharts `data` array for this series (consumes dirty). */
   renderData(): ChartDatum[];
-  /** Feed the panel pixel width to the buffer's downsample budget (charts.md resize handling). */
-  setWindow(widthPx: number): void;
+  /**
+   * Feed the panel pixel size to the buffer's downsample budget (charts.md resize handling). The
+   * height is optional and ignored by every cartesian feed; the gauge needs it because its label's
+   * truncation bound derives from the dial radius, which resolves against `min(w, h)` (#132).
+   */
+  setWindow(widthPx: number, heightPx?: number): void;
   /** Stop this feed's store subscription(s) so it (and its buffer) can be evicted — issue #22. */
   dispose(): void;
 }
@@ -553,14 +563,31 @@ export interface FlushScheduler {
  * never to a plausible-looking wrong number. Implements {@link SeriesFeed}, so it rides the same
  * FlushScheduler ≤1-setOption-per-frame path and paint-pause-while-hidden gating as series feeds.
  */
+/**
+ * What a gauge feed needs to draw the region's NAME (#132): the resolved name (undefined ⇒ the
+ * dial draws none) and the truncation width for a given rendered box. Both are read at RENDER
+ * time, never captured — a live rename must land without rebuilding the feed (the `getPalette`
+ * thunk pattern the pie feed uses).
+ */
+export interface GaugeLabelSource {
+  get(): string | undefined;
+  widthFor(widthPx: number, heightPx: number): number;
+}
+
 export function createGaugeFeed(
   store: PanelStore,
   binding: { keyColumn: string; keyValue: string; column: string },
   seriesId: string,
-  onDirty: () => void
+  onDirty: () => void,
+  label?: GaugeLabelSource
 ): SeriesFeed {
   let value = Number.NaN;
   let dirtyFlag = true; // render the awaiting state on the first flush
+  // The region NAME the dial draws (#132) and the pixel box it must fit. ECharts renders a gauge
+  // series' title from the DATUM's name, so the name rides the datum — and the truncation bound
+  // rides the datum's own title override, since only this feed learns the pixel width (setWindow).
+  let width = 0;
+  let height = 0;
 
   const read = (): void => {
     let next = Number.NaN;
@@ -589,11 +616,31 @@ export function createGaugeFeed(
     },
     renderData(): ChartDatum[] {
       dirtyFlag = false;
-      return [value];
+      const name = label?.get();
+      if (label === undefined || name === undefined || width <= 0) {
+        return [value];
+      }
+      // Canvas text has no CSS ellipsis and ECharts leaves it unbounded, so a long name runs to
+      // (and past) the region edge — bound it here, where the pixel size is known.
+      return [
+        {
+          name,
+          value,
+          title: {
+            overflow: 'truncate',
+            ellipsis: '…',
+            width: label.widthFor(width, height),
+          },
+        },
+      ];
     },
-    setWindow(): void {
+    setWindow(widthPx: number, heightPx?: number): void {
       // A dial has no point budget, but a re-init (theme switch) re-seeds the series with the
       // NaN awaiting datum — stay re-suppliable or a LIVE dial blanks to the em-dash (review).
+      // This is also the label's repaint hook (#132): one call refreshes the name AND its width
+      // bound, so a live rename needs no new SeriesFeed method.
+      width = widthPx;
+      height = heightPx ?? height;
       dirtyFlag = true;
     },
     dispose(): void {

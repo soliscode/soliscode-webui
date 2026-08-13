@@ -767,6 +767,98 @@ describe('createGaugeFeed (#123)', () => {
   });
 });
 
+describe('createGaugeFeed — the drawn region name (#132)', () => {
+  const BINDING = { keyColumn: 'core', keyValue: 'total', column: 'percent' };
+
+  function seedTotal(store: PanelStore, percent: number): void {
+    store.applyDelta(
+      delta({ upserts: [row(0, 'total', { core: 'total', percent })], totalRows: 1 })
+    );
+  }
+
+  /** A label source whose name is swappable, mirroring the shell's live accessor. */
+  function labelSource(initial: string | undefined): {
+    source: { get: () => string | undefined; widthFor: () => number };
+    set: (next: string | undefined) => void;
+  } {
+    let name = initial;
+    return {
+      source: { get: () => name, widthFor: () => 200 },
+      set: (next) => {
+        name = next;
+      },
+    };
+  }
+
+  it('emits a NAMED datum with a truncation box once it knows its pixel width', () => {
+    const store = new PanelStore(immediateRaf);
+    const { source } = labelSource('CPU');
+    const feed = createGaugeFeed(store, BINDING, 'g', () => undefined, source);
+    seedTotal(store, 42);
+
+    // Before setWindow the box is unknown, so the datum stays a bare value rather than guessing.
+    expect(feed.renderData()).toEqual([42]);
+
+    feed.setWindow(620, 190);
+    const datum = feed.renderData()[0] as {
+      name: string;
+      value: number;
+      title: { overflow: string; ellipsis: string; width: number };
+    };
+    expect(datum.name).toBe('CPU'); // ECharts renders a gauge title from the DATUM's name
+    expect(datum.value).toBe(42);
+    // Canvas text has no CSS ellipsis — the bound is what stops a long name at the region edge.
+    expect(datum.title).toEqual({ overflow: 'truncate', ellipsis: '…', width: 200 });
+    feed.dispose();
+  });
+
+  it('a live rename lands through setWindow — no rebuild, no config change (#132)', () => {
+    const store = new PanelStore(immediateRaf);
+    const { source, set } = labelSource('CPU');
+    const feed = createGaugeFeed(store, BINDING, 'g', () => undefined, source);
+    seedTotal(store, 42);
+    feed.setWindow(400, 400);
+    feed.renderData();
+
+    set('Processor');
+    // The shell's chrome repaint calls setWindow; the name is re-READ, never captured.
+    feed.setWindow(400, 400);
+    expect(feed.dirty).toBe(true);
+    expect((feed.renderData()[0] as { name: string }).name).toBe('Processor');
+    feed.dispose();
+  });
+
+  it('no name (or no label source at all) emits the bare value — an unnamed dial draws none', () => {
+    const store = new PanelStore(immediateRaf);
+    const { source, set } = labelSource('CPU');
+    const feed = createGaugeFeed(store, BINDING, 'g', () => undefined, source);
+    seedTotal(store, 42);
+    feed.setWindow(400, 400);
+    expect((feed.renderData()[0] as { name?: string }).name).toBe('CPU');
+
+    set(undefined); // the title was removed live, or the panel dropped to a single view
+    feed.setWindow(400, 400);
+    expect(feed.renderData()).toEqual([42]);
+    feed.dispose();
+
+    const plain = createGaugeFeed(store, BINDING, 'g', () => undefined);
+    plain.setWindow(400, 400);
+    expect(plain.renderData()).toEqual([42]);
+    plain.dispose();
+  });
+
+  it('keeps the awaiting-value datum named, so a dial that has no reading is still identified', () => {
+    const store = new PanelStore(immediateRaf);
+    const { source } = labelSource('Memory');
+    const feed = createGaugeFeed(store, BINDING, 'g', () => undefined, source);
+    feed.setWindow(400, 400);
+    const datum = feed.renderData()[0] as { name: string; value: number };
+    expect(datum.name).toBe('Memory');
+    expect(Number.isNaN(datum.value)).toBe(true);
+    feed.dispose();
+  });
+});
+
 describe('createPieFeed (#124)', () => {
   const BINDING = { category: 'name', value: 'rss' };
   const RAMP = ['red', 'green', 'blue'];

@@ -29,6 +29,9 @@ import {
   buildSeries,
   buildVolumeSeries,
   GAUGE_SERIES_ID,
+  GAUGE_UNLABELLED_CENTER,
+  gaugeLabelPatch,
+  gaugeLabelWidth,
   PIE_SERIES_ID,
   volumeTemplate,
   type ChartSeriesOption,
@@ -40,6 +43,7 @@ import {
   createSeriesFeeds,
   createSeriesKeyController,
   type FlushScheduler,
+  type GaugeLabelSource,
   type Raf,
   type SeriesInstance,
   type SeriesKeyController,
@@ -145,8 +149,22 @@ export interface SolisChartProps {
   visibility?: ChartVisibility;
   /** Extra class on the container (always carries `sc-chart`). */
   className?: string;
+  /**
+   * The region's NAME + a claim on drawing it (#132). A self-labelling type (today: gauge) draws
+   * the name on its canvas and CLAIMS it, which is what puts the framework's caption band into
+   * accessible-name-only mode; releasing the claim (error/placeholder, unmount) gives the visible
+   * band back, so a region never goes anonymous.
+   */
+  regionLabel?: RegionLabel;
   /** Injected in tests; defaults to `requestAnimationFrame`. */
   raf?: Raf;
+}
+
+/** The chart's view of the shell's `RegionLabelAccessor` (layout-manager.md §PanelHostProps). */
+export interface RegionLabel {
+  get(): string | undefined;
+  onChange(repaint: () => void): () => void;
+  claim(): () => void;
 }
 
 const defaultRaf: Raf = (cb) => {
@@ -224,6 +242,7 @@ export function SolisChart({
   host,
   visibility,
   className,
+  regionLabel,
   raf,
 }: SolisChartProps): ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -258,12 +277,29 @@ export function SolisChart({
       !isNonCartesian && config.seriesKey !== undefined && config.seriesKey !== ''
         ? createSeriesKeyController(store, config)
         : null;
+    // The dial DRAWS the region's name (#132) — it is the label's live source, re-read on every
+    // render rather than captured, so a rename lands without rebuilding the feed. The truncation
+    // bound comes from the dial's own geometry, which is why the feed needs the rendered box.
+    const gaugeLabel: GaugeLabelSource | undefined =
+      isGauge && regionLabel !== undefined
+        ? {
+            get: () => regionLabel.get(),
+            widthFor: (widthPx, heightPx) =>
+              gaugeLabelWidth(config.titlePosition, widthPx, heightPx),
+          }
+        : undefined;
     const feeds = isNonCartesian
       ? gaugeBinding !== undefined
         ? [
-            createGaugeFeed(store, gaugeBinding, GAUGE_SERIES_ID, () => {
-              requestPaintRef();
-            }),
+            createGaugeFeed(
+              store,
+              gaugeBinding,
+              GAUGE_SERIES_ID,
+              () => {
+                requestPaintRef();
+              },
+              gaugeLabel
+            ),
           ]
         : pieBinding !== undefined
           ? [
@@ -410,6 +446,25 @@ export function SolisChart({
       scheduler?.flush();
     };
 
+    // The dial's label-dependent geometry (#132, gauge.md T20). Applied to the LIVE chart because
+    // the option builder sees only `config`, while whether the region currently has a name is
+    // runtime state: a title added or removed by a METADATA_UPDATE flips this mid-life, and the
+    // unlabelled centre must come back when it does — otherwise the dial keeps a label's offset
+    // with nothing in it.
+    const applyGaugeGeometry = (c: EChartsType): void => {
+      if (!isGauge || gaugeBinding === undefined) {
+        return;
+      }
+      const named = gaugeLabel?.get() !== undefined;
+      const geometry = named
+        ? gaugeLabelPatch(config.titlePosition)
+        : {
+            center: GAUGE_UNLABELLED_CENTER,
+            title: { offsetCenter: [0, '20%'] as [number, string] },
+          };
+      c.setOption({ series: [{ id: GAUGE_SERIES_ID, ...geometry }] });
+    };
+
     const build = (): void => {
       if (theme !== undefined) {
         echarts.registerTheme(ACTIVE_THEME, deriveEChartsTheme(theme.tokens()));
@@ -425,6 +480,10 @@ export function SolisChart({
       // theme — issue #55). Absent theme ⇒ no tint (default bar colour).
       const volumeTint = theme !== undefined ? chartUpDownColors(theme.tokens()) : undefined;
       c.setOption(buildChartOption(config, volumeTint));
+      // The label-dependent half of the dial's geometry (#132): the builder emits the UNLABELLED
+      // base because "does this region have a name" is runtime state it can't see, so the patch is
+      // applied here — at build and again whenever the name appears or disappears.
+      applyGaugeGeometry(c);
       const width = el.clientWidth;
       if (controller !== null) {
         // Width first so feeds created by reconcile size correctly. Reconcile the live set (add new
@@ -436,7 +495,7 @@ export function SolisChart({
       } else {
         // Seed the first paint from rows already buffered when the static feeds were created.
         for (const feed of feeds) {
-          feed.setWindow(width);
+          feed.setWindow(width, el.clientHeight);
         }
       }
       // The controller path applies hiddenSeries per instance in registerSeries; restore it here
@@ -471,6 +530,29 @@ export function SolisChart({
     };
 
     build();
+
+    // The dial is now DRAWING the region's name, so claim it: the framework's caption band drops to
+    // accessible-name-only for as long as this holds (#132). Only claimed when a gauge actually has
+    // a binding to draw — a dropped-binding dial renders the awaiting state and leaves the visible
+    // band alone, so the region is never anonymous.
+    const releaseClaim =
+      isGauge && gaugeBinding !== undefined && regionLabel !== undefined
+        ? regionLabel.claim()
+        : undefined;
+    // A live rename (or a name appearing/disappearing) repaints through the shell's chrome set —
+    // never the readopt path, which would re-init the chart over a word. setWindow re-reads the
+    // name AND its width bound in one call, and the geometry patch follows the name's presence.
+    const offLabel = regionLabel?.onChange(() => {
+      if (chart !== null) {
+        applyGaugeGeometry(chart);
+      }
+      for (const feed of feeds) {
+        feed.setWindow(el.clientWidth, el.clientHeight);
+      }
+      if (isVisible()) {
+        requestPaint();
+      }
+    });
 
     // Theme switch: ECharts themes are init-time, so capture state, dispose, and re-init (charts.md).
     const offTheme = theme?.onChange(() => {
@@ -577,6 +659,14 @@ export function SolisChart({
       if (offTheme !== undefined) {
         offTheme();
       }
+      if (offLabel !== undefined) {
+        offLabel();
+      }
+      // Release BEFORE teardown: the caption band must come back the moment this dial stops
+      // drawing the name, or the region is left anonymous (#132).
+      if (releaseClaim !== undefined) {
+        releaseClaim();
+      }
       scheduler?.dispose();
       chart?.dispose();
       // Null the refs so a resize frame queued before unmount no-ops via the `chart === null` guards
@@ -589,7 +679,7 @@ export function SolisChart({
       // onChange). The caller must give the chart a dedicated store and owns the subscription itself.
       store.dispose();
     };
-  }, [store, config, theme, host, visibility, raf]);
+  }, [store, config, theme, host, visibility, regionLabel, raf]);
 
   return (
     <div

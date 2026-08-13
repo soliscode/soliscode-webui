@@ -41,6 +41,7 @@ interface ChartCase {
     pieValue?: string;
     pieLimit?: number;
     pieBindingAbsent?: boolean;
+    titlePosition?: string;
   };
 }
 
@@ -118,6 +119,9 @@ describe('charts vectors (cross-language contract, #122/#123)', () => {
         }
         if (want.pieBindingAbsent === true) {
           expect(config.pie).toBeUndefined();
+        }
+        if (want.titlePosition !== undefined) {
+          expect(config.titlePosition).toBe(want.titlePosition);
         }
       });
     }

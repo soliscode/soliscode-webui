@@ -101,6 +101,19 @@ registerChartOptionBuilder('pie', buildPieOption);
  * formatter renders the awaiting-value state (a non-finite datum) as an em-dash — never a fake 0.
  * The feed swaps the single datum in place (current-value semantics).
  */
+/**
+ * The gauge's UNLABELLED static base (#132, gauge.md T20). Label-dependent geometry (the shifted
+ * `center` and the `title.offsetCenter`) is deliberately NOT here: whether the region currently has
+ * a name is RUNTIME state that can flip mid-life (a title added or removed by a live
+ * METADATA_UPDATE, a claim released when the dial falls back to an error), and this builder sees
+ * only `config`. {@link GAUGE_UNLABELLED_CENTER} is the safe base; the runtime patches the labelled
+ * geometry through {@link gaugeLabelPatch} whenever a name is present, so one place owns everything
+ * the name affects. `radius` is shared: the dial fills its region either way (the default 75% left
+ * 53px above the arc and 93px below at the demo's dial size, plus a dead 90° wedge beneath it).
+ */
+const GAUGE_RADIUS = '88%';
+export const GAUGE_UNLABELLED_CENTER: [string, string] = ['50%', '50%'];
+
 function buildGaugeOption(config: ChartViewConfig): EChartsOption {
   const binding = config.gauge;
   const unit = binding?.unit ?? '';
@@ -110,6 +123,8 @@ function buildGaugeOption(config: ChartViewConfig): EChartsOption {
       {
         id: GAUGE_SERIES_ID,
         type: 'gauge',
+        radius: GAUGE_RADIUS,
+        center: GAUGE_UNLABELLED_CENTER,
         min: binding?.min ?? 0,
         max: binding?.max ?? 100,
         // Values outside [min,max] pin the needle at the bound while the label shows the actual
@@ -126,6 +141,43 @@ function buildGaugeOption(config: ChartViewConfig): EChartsOption {
 }
 
 registerChartOptionBuilder('gauge', buildGaugeOption);
+
+/**
+ * The label-dependent half of the dial's geometry (#132, gauge.md T20), applied at runtime because
+ * only the runtime knows whether the region currently HAS a name. The centre moves AWAY from the
+ * labelled side so the label gets margin without shrinking the dial: measured (echarts 6.1, three
+ * region shapes) neither the arc nor the label clips at these values, and a top label at the
+ * unmoved centre clipped off the canvas.
+ */
+export function gaugeLabelPatch(position: 'top' | 'bottom' | undefined): {
+  center: [string, string];
+  title: { offsetCenter: [number, string] };
+} {
+  return position === 'top'
+    ? { center: ['50%', '56%'], title: { offsetCenter: [0, '-108%'] } }
+    : { center: ['50%', '46%'], title: { offsetCenter: [0, '80%'] } };
+}
+
+/**
+ * The label's truncation width in px — derived from the DIAL's geometry, not from region width
+ * alone (gauge.md T20). A bottom label sits just past the arc's endpoint tips and horizontally
+ * BETWEEN them, so its free span is only ~1.4r; a flat fraction of the region would exceed that at
+ * every measured shape (527px vs ~118px at 620×190) and let a long name overprint the arc ends. A
+ * top label clears the arc entirely, so the full region fraction really is free.
+ */
+export function gaugeLabelWidth(
+  position: 'top' | 'bottom' | undefined,
+  widthPx: number,
+  heightPx: number
+): number {
+  const regionBound = 0.85 * widthPx;
+  if (position === 'top') {
+    return Math.max(1, Math.round(regionBound));
+  }
+  // radius resolves against min(w,h)/2 — the same basis ECharts uses for a percentage radius.
+  const radius = (Number.parseFloat(GAUGE_RADIUS) / 100) * (Math.min(widthPx, heightPx) / 2);
+  return Math.max(1, Math.round(Math.min(regionBound, 1.4 * radius)));
+}
 
 /** Line/area builder: `area` adds a fill. An explicit instance colour overrides the theme palette. */
 function lineSeriesBuilder(area: boolean): ChartSeriesBuilder {

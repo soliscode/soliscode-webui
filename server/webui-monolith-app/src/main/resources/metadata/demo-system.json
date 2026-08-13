@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.4",
+  "metadataVersion": "1.5",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -268,7 +268,8 @@
                   "min": 0,
                   "max": 100,
                   "unit": "%"
-                }
+                },
+                "titlePosition": "bottom"
               }
             }
           },
@@ -286,7 +287,8 @@
                   "min": 0,
                   "max": 100,
                   "unit": "%"
-                }
+                },
+                "titlePosition": "top"
               }
             }
           }

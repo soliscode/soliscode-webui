@@ -1803,6 +1803,327 @@
         "pieValue": "total",
         "pieLimit": 10
       }
+    },
+    {
+      "name": "titlePosition 'top' (1.5) accepted; the dial draws its region name above (#132)",
+      "metadata": {
+        "metadataVersion": "1.5",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                },
+                "titlePosition": "top"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "gauge",
+        "titlePosition": "top"
+      }
+    },
+    {
+      "name": "titlePosition 'bottom' (1.5) accepted — the explicit default",
+      "metadata": {
+        "metadataVersion": "1.5",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                },
+                "titlePosition": "bottom"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "gauge",
+        "titlePosition": "bottom"
+      }
+    },
+    {
+      "name": "titlePosition absent: materialized to the bottom default on the client (#132)",
+      "metadata": {
+        "metadataVersion": "1.5",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                }
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "gauge",
+        "titlePosition": "bottom"
+      }
+    },
+    {
+      "name": "titlePosition rejected value: server rejects; client falls back to bottom — pinned divergence",
+      "metadata": {
+        "metadataVersion": "1.5",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                },
+                "titlePosition": "middle"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["titlePosition must be 'top' or 'bottom'"]
+      },
+      "client": {
+        "chartType": "gauge",
+        "titlePosition": "bottom"
+      }
+    },
+    {
+      "name": "titlePosition below 1.5: server rejects the fence; client ignores the field and uses bottom",
+      "metadata": {
+        "metadataVersion": "1.4",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "gauge",
+                "gauge": {
+                  "keyValue": "total",
+                  "column": "percent"
+                },
+                "titlePosition": "top"
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["titlePosition requires metadataVersion 1.5+"]
+      },
+      "client": {
+        "chartType": "gauge",
+        "titlePosition": "bottom"
+      }
     }
   ]
 }

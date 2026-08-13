@@ -27,6 +27,22 @@ if (typeof window.matchMedia !== 'function') {
   }));
 }
 
+// ECharts paints to a 2D canvas context, which jsdom does not implement — a chart panel in a shell
+// test would otherwise throw out of zrender's painter. This stub only has to let the render CALL
+// through: real rendering and every geometry claim (#132's dial label bounds) are asserted by the
+// Playwright e2e against a real browser, never here (charts.md §Testing notes).
+if (typeof HTMLCanvasElement !== 'undefined') {
+  HTMLCanvasElement.prototype.getContext = (() =>
+    new Proxy(
+      { measureText: (text: string) => ({ width: text.length * 7 }), canvas: {} },
+      {
+        get: (target: Record<string, unknown>, prop: string) =>
+          prop in target ? target[prop] : (): void => undefined,
+        set: () => true,
+      }
+    )) as unknown as HTMLCanvasElement['getContext'];
+}
+
 afterEach(() => {
   cleanup();
 });

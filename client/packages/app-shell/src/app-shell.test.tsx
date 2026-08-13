@@ -1904,6 +1904,50 @@ describe('AppShell — view captions (#131)', () => {
     });
   }
 
+  /** Two GAUGE leaves (the System Gauges shape) — the type that draws its own name (#132). */
+  function gaugeSplitMetadata(titles: string[], opts: { dropBinding?: boolean } = {}): string {
+    return JSON.stringify({
+      metadataVersion: '1.5',
+      app: { id: 'dev-harness', version: '0.1.0', title: 'Dev Harness' },
+      tables: [
+        {
+          id: 'cpu',
+          type: 'source',
+          key: ['core'],
+          columns: [
+            { id: 'core', type: 'string' },
+            { id: 'percent', type: 'float64' },
+          ],
+        },
+      ],
+      panels: [
+        {
+          id: 'panel.split',
+          title: 'Split',
+          layout: {
+            direction: 'row',
+            children: titles.map((title, i) => ({
+              size: 1,
+              view: {
+                id: `v${String(i)}`,
+                title,
+                type: 'chart',
+                table: 'cpu',
+                config: {
+                  chartType: 'gauge',
+                  ...(opts.dropBinding === true
+                    ? {}
+                    : { gauge: { keyValue: 'total', column: 'percent', min: 0, max: 100 } }),
+                },
+              },
+            })),
+          },
+        },
+      ],
+      menus: [{ id: 'menu.main', title: 'Market', items: [] }],
+    });
+  }
+
   function captions(): string[] {
     return [...document.querySelectorAll('.sc-view-caption')].map((el) => el.textContent);
   }
@@ -1976,6 +2020,51 @@ describe('AppShell — view captions (#131)', () => {
     // (which a table view would refuse), so the panel keeps running unbadged — the badge banner
     // stays display:none, as it is always present in the DOM.
     expect(document.querySelector<HTMLElement>('.sc-panel-reload')?.style.display).toBe('none');
+  });
+
+  it('a gauge CLAIMS its name: the band keeps text + ARIA but takes no height (#132)', async () => {
+    // Two gauge leaves — the demo-system System Gauges shape, which is what #132 was reported on.
+    const definition = gaugeSplitMetadata(['CPU', 'Memory']);
+    const conn = makeConnection();
+    conn.setDefinition(definition);
+    render(<AppShell model={interpret(definition)} connection={conn.client} />);
+    await openViaCatalog('Split');
+    await waitFor(() => {
+      expect(document.querySelectorAll('.sc-panel-view')).toHaveLength(2);
+    });
+
+    await waitFor(() => {
+      const band = document.querySelector<HTMLElement>('.sc-view-caption');
+      expect(band?.style.position).toBe('absolute');
+    });
+    const band = document.querySelector<HTMLElement>('.sc-view-caption');
+    // Clipped, NOT display:none/visibility:hidden — those drop it from the accessibility tree and
+    // would undo #131's region naming, which is the whole reason the node survives at all.
+    expect(band?.style.display).not.toBe('none');
+    expect(band?.style.visibility).not.toBe('hidden');
+    expect(band?.style.clipPath).toBe('inset(50%)');
+    expect(band?.style.height).toBe('1px'); // out of flow: the leaf's content gets the region
+    // The name and its ARIA wiring are untouched — the dial draws the same string on canvas.
+    expect(band?.textContent).toBe('CPU');
+    const leaf = document.querySelector('.sc-panel-view[data-view="v0"]');
+    expect(leaf?.getAttribute('role')).toBe('group');
+    expect(leaf?.getAttribute('aria-labelledby')).toBe(band?.id);
+  });
+
+  it('a gauge with NO binding never claims — the visible band stays (never an anonymous region)', async () => {
+    // A dropped binding renders the awaiting dial; nothing draws the name, so the band must show.
+    const definition = gaugeSplitMetadata(['CPU', 'Memory'], { dropBinding: true });
+    const conn = makeConnection();
+    conn.setDefinition(definition);
+    render(<AppShell model={interpret(definition)} connection={conn.client} />);
+    await openViaCatalog('Split');
+    await waitFor(() => {
+      expect(document.querySelectorAll('.sc-panel-view')).toHaveLength(2);
+    });
+    const band = document.querySelector<HTMLElement>('.sc-view-caption');
+    expect(band?.textContent).toBe('CPU');
+    expect(band?.style.position).not.toBe('absolute');
+    expect(band?.style.clipPath).toBe('');
   });
 
   it('HOLDS its caption when the panel leaves the live model — a running region never goes anonymous', async () => {

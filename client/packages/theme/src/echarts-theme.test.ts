@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
-import { DENSITY_NORMAL, THEME_LIGHT } from './built-in-themes.js';
+import {
+  DENSITY_COMPACT,
+  DENSITY_NORMAL,
+  DENSITY_SPACIOUS,
+  THEME_DARK,
+  THEME_LIGHT,
+} from './built-in-themes.js';
 import { chartUpDownColors, deriveEChartsTheme } from './echarts-theme.js';
 import { resolveTokens } from './resolve.js';
 
@@ -30,11 +36,34 @@ describe('deriveEChartsTheme', () => {
     expect(theme.candlestick.itemStyle.color0).toBe('#ff4d4f'); // down → --sc-color-error (light)
   });
 
+  it('styles the gauge dial label from the theme, per density and per colour scheme (#132)', () => {
+    // ECharts themes are keyed by series TYPE — this entry is the ONLY seam a canvas-drawn label
+    // has to the active theme, since the chart option builder takes no theme argument. Without it
+    // the label keeps ECharts' own defaults: wrong colour in dark mode, and wrong SIZE, which
+    // feeds the dial's clearance and truncation geometry.
+    expect(theme.gauge.title.color).toBe(theme.legend.textStyle.color); // the muted text anchor
+    expect(theme.gauge.title.fontSize).toBe(13); // normal density --sc-font-size
+
+    // Density moves the size with everything else…
+    expect(
+      deriveEChartsTheme(resolveTokens(THEME_LIGHT, DENSITY_COMPACT)).gauge.title.fontSize
+    ).toBe(12);
+    expect(
+      deriveEChartsTheme(resolveTokens(THEME_LIGHT, DENSITY_SPACIOUS)).gauge.title.fontSize
+    ).toBe(14);
+
+    // …and the dark palette supplies its own colour (never the light one carried over).
+    const dark = deriveEChartsTheme(resolveTokens(THEME_DARK, DENSITY_NORMAL));
+    expect(dark.gauge.title.color).not.toBe(theme.gauge.title.color);
+    expect(dark.gauge.title.color).toBe(dark.legend.textStyle.color);
+  });
+
   it('falls back to safe defaults for an empty token map (chart still renders)', () => {
     const fallback = deriveEChartsTheme({});
     expect(fallback.backgroundColor).toBe('transparent');
     expect(fallback.color.length).toBeGreaterThan(0); // a default palette
     expect(fallback.textStyle.color).toMatch(/^#/);
+    expect(fallback.gauge.title.fontSize).toBe(13); // a usable size even with no tokens at all
   });
 
   it('chartUpDownColors resolves the same bullish/bearish colours the candlestick uses (issue #55)', () => {
