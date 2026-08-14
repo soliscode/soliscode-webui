@@ -16,6 +16,7 @@ import net.jqwik.api.Tuple;
 import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
 
@@ -160,6 +161,192 @@ class AggregateOperatorTest {
             assertEquals(agg[0], byAccount.get(account).getLong("qty"), "sum for " + account);
             assertEquals(agg[1], byAccount.get(account).getLong("n"), "count for " + account);
         });
+    }
+
+    // ---- Indexed aggregates (#135): last / min / max -----------------------------------------
+
+    /** The #136 shape: a per-sample history reduced to one current row per group, ordered by time. */
+    private static AggregateOperator lastByTime() {
+        return new AggregateOperator(List.of("core"),
+                List.of(AggregateSpec.indexed("pct", AggregateFn.LAST, "pct", "t", FieldType.FLOAT64)));
+    }
+
+    private static RecordDelta sample(final String key, final String core, final long t,
+            final Double pct) {
+        final FieldMap.Builder row = FieldMap.builder().string("core", core).int64("t", t);
+        if (pct != null) {
+            row.float64("pct", pct);
+        }
+        return new RecordDelta.Upsert(RecordKey.of(key), row.build());
+    }
+
+    private static Map<Object, FieldMap> byCore(final Map<RecordKey, FieldMap> output) {
+        final Map<Object, FieldMap> byCore = new LinkedHashMap<>();
+        for (final FieldMap row : output.values()) {
+            byCore.put(row.getString("core"), row);
+        }
+        return byCore;
+    }
+
+    @Test
+    void lastByColumnTakesTheGreatestOrderingValueRegardlessOfArrivalOrder() {
+        // Out-of-order arrival is the whole reason `by` exists: t=3 wins even though t=2 arrived last.
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(lastByTime(),
+                List.of(sample("s1", "cpu0", 1, 10.0), sample("s3", "cpu0", 3, 30.0),
+                        sample("s2", "cpu0", 2, 20.0), sample("s4", "cpu1", 9, 90.0))));
+        assertEquals(30.0, out.get("cpu0").getDouble("pct"));
+        assertEquals(90.0, out.get("cpu1").getDouble("pct"));
+    }
+
+    @Test
+    void deletingTheWinnerFallsBackToTheNextGreatest() {
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(lastByTime(),
+                List.of(sample("s1", "cpu0", 1, 10.0), sample("s2", "cpu0", 2, 20.0), delete("s2"))));
+        assertEquals(10.0, out.get("cpu0").getDouble("pct"), "the index retracts and re-ranks");
+    }
+
+    @Test
+    void aPatchThatMovesTheOrderingValueReRanksWithoutAnyMembershipChange() {
+        // s1 starts behind s2, then its own t jumps ahead — the pre-patch ordering value must have
+        // been retracted, which is only possible because the member retained it.
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(lastByTime(),
+                List.of(sample("s1", "cpu0", 1, 10.0), sample("s2", "cpu0", 2, 20.0),
+                        sample("s1", "cpu0", 5, 50.0))));
+        assertEquals(50.0, out.get("cpu0").getDouble("pct"));
+    }
+
+    @Test
+    void anUnrankableOrderingValueIsNotACandidate() {
+        // NaN and a missing `by` are non-values: they never win, even arriving last.
+        final AggregateOperator op = lastByTime();
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(op, List.of(
+                sample("s1", "cpu0", 1, 10.0),
+                new RecordDelta.Upsert(RecordKey.of("s2"), FieldMap.builder().string("core", "cpu0")
+                        .float64("t", Double.NaN).float64("pct", 99.0).build()),
+                new RecordDelta.Upsert(RecordKey.of("s3"), FieldMap.builder().string("core", "cpu0")
+                        .float64("pct", 98.0).build()))));
+        assertEquals(10.0, out.get("cpu0").getDouble("pct"));
+    }
+
+    @Test
+    void aGroupWithNoEligibleMemberEmitsNoValueButKeepsItsGroupRow() {
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(lastByTime(),
+                List.of(new RecordDelta.Upsert(RecordKey.of("s1"),
+                        FieldMap.builder().string("core", "cpu0").float64("pct", 5.0).build()))));
+        assertTrue(out.containsKey("cpu0"), "the group still exists (it has a member)");
+        assertTrue(out.get("cpu0").get("pct") == null, "but no value — the all-null AVG rule");
+    }
+
+    @Test
+    void theWinnersOwnValueMayBeMissingAndTheColumnIsThenOmitted() {
+        // s2 is the most recent sample and simply has no pct: the answer is "no value", NOT the
+        // older row's value — the operator must not fall through to the next candidate.
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(lastByTime(),
+                List.of(sample("s1", "cpu0", 1, 10.0), sample("s2", "cpu0", 2, null))));
+        assertTrue(out.get("cpu0").get("pct") == null);
+    }
+
+    @Test
+    void lastWithoutAByOrdersByArrivalAndReStampsOnEveryUpsert() {
+        final AggregateOperator op = new AggregateOperator(List.of("core"),
+                List.of(AggregateSpec.indexed("pct", AggregateFn.LAST, "pct", null, FieldType.FLOAT64)));
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(op,
+                List.of(sample("s1", "cpu0", 1, 10.0), sample("s2", "cpu0", 2, 20.0),
+                        sample("s1", "cpu0", 3, 11.0))));
+        assertEquals(11.0, out.get("cpu0").getDouble("pct"), "s1 was re-stamped by its own update");
+    }
+
+    @Test
+    void minAndMaxOrderByTheirOwnColumnAndInfinityRanksAsAValue() {
+        final AggregateOperator op = new AggregateOperator(List.of("core"),
+                List.of(AggregateSpec.indexed("lo", AggregateFn.MIN, "pct", null, FieldType.FLOAT64),
+                        AggregateSpec.indexed("hi", AggregateFn.MAX, "pct", null, FieldType.FLOAT64)));
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(op,
+                List.of(sample("s1", "cpu0", 1, 10.0), sample("s2", "cpu0", 2, 30.0),
+                        sample("s3", "cpu0", 3, Double.POSITIVE_INFINITY))));
+        assertEquals(10.0, out.get("cpu0").getDouble("lo"));
+        assertEquals(Double.POSITIVE_INFINITY, out.get("cpu0").getDouble("hi"),
+                "an infinity IS a value and ranks at the extreme");
+    }
+
+    @Test
+    void indexedAggregatesPassNonNumericValuesThroughUnchanged() {
+        final AggregateOperator op = new AggregateOperator(List.of("core"),
+                List.of(AggregateSpec.indexed("status", AggregateFn.LAST, "status", "t",
+                        FieldType.STRING)));
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(op, List.of(
+                new RecordDelta.Upsert(RecordKey.of("s1"), FieldMap.builder().string("core", "cpu0")
+                        .int64("t", 1).string("status", "warming").build()),
+                new RecordDelta.Upsert(RecordKey.of("s2"), FieldMap.builder().string("core", "cpu0")
+                        .int64("t", 2).string("status", "steady").build()))));
+        assertEquals("steady", out.get("cpu0").getString("status"));
+    }
+
+    @Test
+    void aCarrierThatDisagreesWithTheDeclaredTypeFailsLoudly() {
+        // Pass-through converts nothing, so without this check a String would ride out under a
+        // column declared FLOAT64 (#135).
+        final AggregateOperator op = new AggregateOperator(List.of("core"),
+                List.of(AggregateSpec.indexed("pct", AggregateFn.LAST, "pct", "t", FieldType.FLOAT64)));
+        assertThrows(IllegalArgumentException.class, () -> materializeOutputStrict(op, List.of(
+                new RecordDelta.Upsert(RecordKey.of("s1"), FieldMap.builder().string("core", "cpu0")
+                        .int64("t", 1).string("pct", "hot").build()))));
+    }
+
+    @Test
+    void aMemberMigratingGroupsCarriesItsIndexEntryWithIt() {
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(lastByTime(),
+                List.of(sample("s1", "cpu0", 5, 50.0), sample("s2", "cpu0", 1, 10.0),
+                        sample("s1", "cpu1", 5, 50.0))));
+        assertEquals(10.0, out.get("cpu0").getDouble("pct"), "cpu0 falls back to its remaining row");
+        assertEquals(50.0, out.get("cpu1").getDouble("pct"));
+    }
+
+    @Test
+    void everyDeclaredCarrierTypePassesThroughItsOwnValue() {
+        // Pass-through has to accept EVERY carrier, not just the numeric ones the additive fns take.
+        final AggregateOperator op = new AggregateOperator(List.of("core"), List.of(
+                AggregateSpec.indexed("s", AggregateFn.LAST, "s", "t", FieldType.STRING),
+                AggregateSpec.indexed("i", AggregateFn.LAST, "i", "t", FieldType.INT64),
+                AggregateSpec.indexed("ts", AggregateFn.LAST, "ts", "t", FieldType.TIMESTAMP),
+                AggregateSpec.indexed("d", AggregateFn.LAST, "d", "t", FieldType.DECIMAL),
+                AggregateSpec.indexed("b", AggregateFn.LAST, "b", "t", FieldType.BOOL),
+                AggregateSpec.indexed("by", AggregateFn.LAST, "by", "t", FieldType.BYTES)));
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(op, List.of(
+                new RecordDelta.Upsert(RecordKey.of("r1"), FieldMap.builder()
+                        .string("core", "cpu0").int64("t", 1)
+                        .string("s", "up").int64("i", 7L).int64("ts", 1_700_000L)
+                        .decimal("d", new BigDecimal("1.25")).bool("b", true)
+                        .put("by", new byte[] {9}).build()))));
+        final FieldMap row = out.get("cpu0");
+        assertEquals("up", row.getString("s"));
+        assertEquals(7L, row.getLong("i"));
+        assertEquals(1_700_000L, row.getLong("ts"));
+        assertEquals(new BigDecimal("1.25"), row.get("d"));
+        assertEquals(Boolean.TRUE, row.get("b"));
+        assertEquals(9, ((byte[]) row.get("by"))[0]);
+    }
+
+    @Test
+    void anAggregateWithNoGroupByOrNoAggregatesIsRejected() {
+        final List<AggregateSpec> one = List.of(AggregateSpec.count("n"));
+        assertThrows(IllegalArgumentException.class, () -> new AggregateOperator(List.of(), one));
+        assertThrows(IllegalArgumentException.class,
+                () -> new AggregateOperator(List.of("account"), List.of()));
+    }
+
+    @Test
+    void aggregateSpecRejectsMalformedDeclarations() {
+        assertThrows(IllegalArgumentException.class,
+                () -> AggregateSpec.of(" ", AggregateFn.SUM, "q", AggregateType.LONG), "blank id");
+        assertThrows(IllegalArgumentException.class,
+                () -> AggregateSpec.of("v", AggregateFn.SUM, "", AggregateType.LONG), "missing 'of'");
+        assertThrows(IllegalArgumentException.class,
+                () -> AggregateSpec.indexed("v", AggregateFn.MIN, "q", "t", FieldType.INT64),
+                "'by' is accepted only with last");
+        assertThrows(NullPointerException.class,
+                () -> AggregateSpec.indexed("v", AggregateFn.LAST, "q", null, null),
+                "an indexed aggregate must carry the input column's type");
     }
 
     private static Map<Object, FieldMap> byAccount(final Map<RecordKey, FieldMap> output) {

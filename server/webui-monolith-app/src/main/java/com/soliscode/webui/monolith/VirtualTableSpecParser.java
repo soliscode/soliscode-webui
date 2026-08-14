@@ -308,6 +308,9 @@ public final class VirtualTableSpecParser {
             case "sum" -> AggregateFn.SUM;
             case "count" -> AggregateFn.COUNT;
             case "avg" -> AggregateFn.AVG;
+            case "last" -> AggregateFn.LAST;
+            case "min" -> AggregateFn.MIN;
+            case "max" -> AggregateFn.MAX;
             default -> throw new IllegalArgumentException(
                     id + ": aggregate '" + aggId + "' has an unknown fn '" + node.path("fn").asText("") + "'");
         };
@@ -316,6 +319,23 @@ public final class VirtualTableSpecParser {
         }
         final String of = reqText(node, "of", id);
         final FieldType ofType = require(schema, of, id);
+        if (fn.isIndexed()) {
+            // Pass-through: the output carries the input column's own type, so ANY carrier is legal
+            // (a `last` of a string status or a timestamp is as meaningful as of a number, #135).
+            final String by = node.path("by").asText("");
+            if (!by.isEmpty()) {
+                if (fn != AggregateFn.LAST) {
+                    throw new IllegalArgumentException(id + ": aggregate '" + aggId
+                            + "' declares 'by', which is accepted only with 'last'");
+                }
+                require(schema, by, id);   // must be a column in scope at this stage
+            }
+            return AggregateSpec.indexed(aggId, fn, of, by.isEmpty() ? null : by, ofType);
+        }
+        if (!node.path("by").asText("").isEmpty()) {
+            throw new IllegalArgumentException(id + ": aggregate '" + aggId
+                    + "' declares 'by', which is accepted only with 'last'");
+        }
         final AggregateType type = switch (ofType) {
             case INT64 -> fn == AggregateFn.AVG ? AggregateType.DOUBLE : AggregateType.LONG;
             case FLOAT64 -> AggregateType.DOUBLE;

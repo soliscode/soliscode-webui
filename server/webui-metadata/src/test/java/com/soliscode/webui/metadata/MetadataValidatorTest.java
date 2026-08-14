@@ -1162,6 +1162,59 @@ class MetadataValidatorTest {
                 "reserved for the row's primary key");
     }
 
+    // ---- Indexed aggregate functions (#135) ---------------------------------------------------
+
+    private static String aggregateDoc(final String version, final String aggregate) {
+        return """
+                { "metadataVersion": "%s", "app": { "id": "a", "version": "1" },
+                  "tables": [ { "id": "v", "type": "virtual", "key": ["k"], "pipeline": [
+                    { "op": "aggregate", "groupBy": ["k"], "aggregates": [ %s ] } ] } ] }
+                """.formatted(version, aggregate);
+    }
+
+    @Test
+    void indexedAggregateFunctionsAreAcceptedFrom16() {
+        for (final String fn : new String[] {"last", "min", "max"}) {
+            assertTrue(validator.validate(aggregateDoc("1.6",
+                            "{ \"id\": \"v\", \"fn\": \"" + fn + "\", \"of\": \"c\" }")).isEmpty(),
+                    () -> "expected '" + fn + "' to publish at 1.6");
+        }
+    }
+
+    @Test
+    void indexedAggregateFunctionsAreFencedBelow16() {
+        assertRejected(aggregateDoc("1.5", """
+                { "id": "v", "fn": "last", "of": "c" }"""),
+                "aggregate fn 'last' requires metadataVersion 1.6+");
+    }
+
+    @Test
+    void anUnknownAggregateFnIsRejectedAtPUBLISH() {
+        // Previously this only failed later, at pipeline reconcile (#135 moves the allow-list here).
+        assertRejected(aggregateDoc("1.6", """
+                { "id": "v", "fn": "median", "of": "c" }"""),
+                "unknown aggregate fn: median");
+    }
+
+    @Test
+    void byIsAcceptedOnlyWithLast() {
+        assertTrue(validator.validate(aggregateDoc("1.6", """
+                { "id": "v", "fn": "last", "of": "c", "by": "t" }""")).isEmpty(),
+                "last takes an optional ordering column");
+        for (final String fn : new String[] {"max", "sum"}) {
+            assertRejected(aggregateDoc("1.6",
+                            "{ \"id\": \"v\", \"fn\": \"" + fn + "\", \"of\": \"c\", \"by\": \"t\" }"),
+                    "'by' is accepted only with the 'last' aggregate");
+        }
+    }
+
+    @Test
+    void theAdditiveFunctionsStillPublishAtAnyVersion() {
+        assertTrue(validator.validate(aggregateDoc("1.0", """
+                { "id": "v", "fn": "sum", "of": "c" }""")).isEmpty(),
+                "the pre-existing functions are not fenced");
+    }
+
     @Test
     void aVirtualTableAggregateOutputNamedKeyIsRejected() {
         assertRejected("""

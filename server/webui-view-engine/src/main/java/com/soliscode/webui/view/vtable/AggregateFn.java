@@ -1,13 +1,27 @@
 package com.soliscode.webui.view.vtable;
 
 /**
- * Incremental aggregate functions (doc 06 §Virtual table model). This slice covers the additive
- * functions — those maintainable from a running total + member count without indexing the values:
- * {@link #SUM}, {@link #COUNT}, {@link #AVG}. The indexed functions (min/max with index, last) land in
- * a following slice.
+ * Incremental aggregate functions (doc 06 §Virtual table model), in two families.
+ *
+ * <p><b>Additive</b> — {@link #SUM}, {@link #COUNT}, {@link #AVG} — are maintainable from a running
+ * total plus a member count, with no per-value index, and compute a NEW number in a declared
+ * numeric carrier.
+ *
+ * <p><b>Indexed</b> — {@link #LAST}, {@link #MIN}, {@link #MAX} (#135) — return a value that already
+ * exists in a row, so they emit it unchanged (any carrier type, not only numeric) and each keeps a
+ * per-group ordered index: when the row holding the answer leaves or changes, the answer must come
+ * from the remaining members. See view-engine.md §Indexed aggregates.
  */
 public enum AggregateFn {
     SUM,
     COUNT,
-    AVG
+    AVG,
+    LAST,
+    MIN,
+    MAX;
+
+    /** True for the functions that keep a per-group ordered index and pass their value through. */
+    public boolean isIndexed() {
+        return this == LAST || this == MIN || this == MAX;
+    }
 }
