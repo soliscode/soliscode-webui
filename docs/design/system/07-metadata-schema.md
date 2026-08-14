@@ -128,6 +128,19 @@ That split also closes a pre-existing gap: an unknown `fn` currently fails at re
 at publish. The client never evaluates a pipeline and never reads `fn`, so it is unaffected and
 **no cross-language fixture is owed** — the behaviour exists in Java only.
 
+A `union` head names its inputs as an **array** (`{"op":"union","inputs":[...]}`) rather than the
+scalar `input`/`right` every other operator uses — which is how it fell out of both publish checks at
+once (#138): the operator allow-list omitted it, so a union pipeline the engine implements and the
+reconcile parser accepts could not be published at all, and the unknown-table ref check never looked
+at `inputs`, so a typo'd member would have published clean and failed at reconcile. Both are closed.
+Cycle detection reads the same reference set, so a cycle carried through `inputs[]` is a publish
+error like any other. The remaining split is deliberate and follows the 1.6 rule above: publish
+decides what a document may SAY (the op, the table refs, the cycle), reconcile decides what it can
+MEAN — a union whose inputs are schema-aligned but keyed differently is a reconcile rejection. Not
+because the validator cannot see per-table keys (it can — the declared `key[]` is right there), but
+because deciding a union's alignment needs each input's RESOLVED output key, which only exists once
+the pipelines are compiled in dependency order.
+
 Expressions use CEL; the publish-time type-checker verifies them against column types. Virtual
 tables can reference other virtual tables (DAG; cycles rejected). Operator logic beyond the closed
 declarative set (doc 06) is a hot-loaded plugin stage — `{ "op": "plugin", "plugin": "<id>",
