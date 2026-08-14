@@ -333,7 +333,10 @@ export function mountChartView(
           // Drop the prior scope's rows + points atomically before the new filter's rows arrive. The `seriesKey`
           // fan-out already evicts departed keys on reconcile — skip it there (it would drop a surviving key's
           // history) and let the reconcile do the clean-up.
-          if (config.seriesKey === undefined) {
+          // `liveConfig`, not the mount-time config: a readopt can change the fan-out mode without
+          // changing the subscribe spec (a `seriesKey` transition at `seriesCap: 1` keeps the same
+          // window), and re-pointing on a stale mode either bleeds points or drops a key's history.
+          if (liveConfig.seriesKey === undefined) {
             store.repoint();
           }
           liveFilter = serializeFilter(clauses && clauses.length > 0 ? { clauses } : undefined);
@@ -518,6 +521,11 @@ export function mountChartView(
         amendAxisUnits(lastSchema);
       }
       if (reharvest) {
+        // The anchor was collected under the OLD x column and the OLD binding; a reharvest happens
+        // precisely when that shape changed, so it no longer means the same instant. Clearing costs
+        // one deferral frame and removes the chance of windowing the new binding around the old
+        // column's latest value.
+        anchorWireX = undefined;
         maybeHarvest(true);
       }
       rangeOptions = rangeOptionsFor(liveConfig);

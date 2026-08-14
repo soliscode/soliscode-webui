@@ -1034,6 +1034,57 @@ describe('mountChartView — the window rides the subscription (T25, #137)', () 
     mounted.dispose();
   });
 
+  it('drops the anchor on a reharvest, so the new shape is not windowed on the old column', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      container,
+      windowed(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    h.emitDelta({
+      upserts: [priceRow(9_000_000)],
+      patches: [],
+      deletes: [],
+      moves: [],
+      totalRows: 1,
+    });
+    expect(h.subscribeSpecs).toHaveLength(2);
+
+    // A readopt onto a different x column: the anchor was collected under the OLD one, so the read
+    // must DEFER for a delta on the new column rather than window around a stale instant.
+    const next = windowed({
+      chartConfig: chartConfig({
+        seriesKey: 'symbol',
+        seriesCap: 8,
+        xAxis: { column: 'ts2', type: 'time', microsToMillis: true, rangeSpan: 60_000 },
+      }),
+      chartHistory: { ...HISTORY, xColumn: 'ts2', orderColumn: 'ts2' },
+    });
+    expect(mounted.readopt?.(next)).toBe('adopted');
+    expect(h.subscribeSpecs).toHaveLength(2);
+
+    h.emitDelta({
+      upserts: [{ index: 0, key: 'k', fields: { symbol: 'A', ts2: 5_000_000, price: 1 } }],
+      patches: [],
+      deletes: [],
+      moves: [],
+      totalRows: 1,
+    });
+    expect(JSON.parse(h.subscribeSpecs[2]?.filter ?? '{}')).toEqual({
+      v: 1,
+      all: [
+        { col: 'ts2', op: 'gte', values: ['-55000000'] },
+        { col: 'ts2', op: 'lte', values: ['5000000'] },
+      ],
+    });
+    mounted.dispose();
+  });
+
   it('reads once, not on every delta, while the window is unchanged', () => {
     const h = makeHarness();
     const mounted = mountChartView(
