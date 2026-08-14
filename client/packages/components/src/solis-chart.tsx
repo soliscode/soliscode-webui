@@ -723,6 +723,10 @@ export function SolisChart({
     };
     seedFromHistory();
     const offHistory = history?.onChange(seedFromHistory);
+    // Unconditionally, not just via the seed: a static chart (and a seriesKey chart with no history
+    // source) never enters `seedFromHistory` at all, so without this its already-loaded rows paint
+    // UNCLIPPED until some later store notify happens to re-anchor them.
+    applyRange();
 
     const offData = store.onChange(() => {
       const visible = isVisible();

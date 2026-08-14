@@ -853,7 +853,9 @@ function rangeSpanOf(raw: unknown, axisType: ChartXAxis['type']): { rangeSpan?: 
     const span = num(raw);
     return span !== undefined && span > 0 ? { rangeSpan: span } : {};
   }
-  const match = /^([1-9]\d*)([smhd])$/.exec(typeof raw === 'string' ? raw.trim() : '');
+  // No trim: the server's pattern is anchored and does not allow surrounding space either, and a
+  // grammar the two sides disagree about is worse than a strict one.
+  const match = /^([1-9]\d*)([smhd])$/.exec(typeof raw === 'string' ? raw : '');
   const count = Number(match?.[1] ?? '0');
   const unit = RANGE_UNITS_MS[match?.[2] ?? ''];
   return unit !== undefined && count > 0 ? { rangeSpan: count * unit } : {};
@@ -1713,9 +1715,15 @@ function interpretChartConfig(
   // one against a guessed kind is how a typo turns into a chart that is confidently wrong: `type:
   // "tim"` + `range: "5m"` would clip numeric data to a 300-second window. An UNRECOGNIZED kind
   // therefore takes no range at all — the chart draws everything, which is the honest fallback.
-  const declaredType = str(ax['type']);
+  // Recognized-ness is decided on the RAW node, not on `str()`'s coercion: `str(123)` and
+  // `str({...})` are both `''`, which would make a nonsense declaration look like an absent one and
+  // hand it a range against a guessed kind. Absent/null IS recognized (the server treats it as the
+  // `time` default too).
+  const rawType = ax['type'];
+  const declaredType = str(rawType);
   const recognized =
-    declaredType === '' ||
+    rawType === undefined ||
+    rawType === null ||
     declaredType === 'category' ||
     declaredType === 'value' ||
     declaredType === 'time';

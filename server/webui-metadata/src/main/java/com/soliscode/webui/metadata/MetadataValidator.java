@@ -861,7 +861,11 @@ public final class MetadataValidator {
                 case "category" -> err(base + "/range",
                         "xAxis.range is not supported on a 'category' axis");
                 case "value" -> {
-                    if (!range.isNumber() || range.asDouble() <= 0) {
+                    // FINITE, not merely positive: an out-of-double-range literal parses to
+                    // Infinity here while the client's own numeric parse rejects it — a grammar the
+                    // two sides disagree about is worse than a strict one.
+                    if (!range.isNumber() || !Double.isFinite(range.asDouble())
+                            || range.asDouble() <= 0) {
                         err(base + "/range", "a 'value' axis range must be a positive number: "
                                 + range.asText());
                     }
