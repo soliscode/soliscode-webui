@@ -244,13 +244,26 @@ export function mountChartView(
   // in the first moments are rebuilt; rows are retained by the store). Never overrides an
   // interpreter-resolved value, and flips at most once.
   let liveConfig = config;
-  const resolveAxisUnitsFromSchema = (info: SubscribedInfo): void => {
+  // The last SUBSCRIBED schema, retained so a READOPT can re-derive the axis units from it. A
+  // readopt replaces `liveConfig` wholesale and is not followed by a new SUBSCRIBED, so without
+  // this an amended `microsToMillis` would be lost and a virtual-table timestamp chart would go
+  // back to plotting raw micros — 1000× off — until something else re-subscribed.
+  let lastSchema: SubscribedInfo | undefined;
+  /** Amend `liveConfig` from the runtime schema; returns true when it changed something. */
+  const amendAxisUnits = (info: SubscribedInfo): boolean => {
     if (liveConfig.xAxis.type !== 'time' || liveConfig.xAxis.microsToMillis !== undefined) {
-      return;
+      return false;
     }
     const column = info.schema.find((c) => c.id === liveConfig.xAxis.column);
-    if (column?.type === TIMESTAMP_COLUMN_TYPE) {
-      liveConfig = { ...liveConfig, xAxis: { ...liveConfig.xAxis, microsToMillis: true } };
+    if (column?.type !== TIMESTAMP_COLUMN_TYPE) {
+      return false;
+    }
+    liveConfig = { ...liveConfig, xAxis: { ...liveConfig.xAxis, microsToMillis: true } };
+    return true;
+  };
+  const resolveAxisUnitsFromSchema = (info: SubscribedInfo): void => {
+    lastSchema = info;
+    if (amendAxisUnits(info)) {
       renderChart();
     }
   };
@@ -378,7 +391,12 @@ export function mountChartView(
       // wrapper, the range control and the bridge, so an adopted config change would silently
       // remove the control and leave the fresh chart with nothing bound to select into.
       liveConfig = nextConfig;
-      rangeOptions = rangeOptionsFor(nextConfig);
+      // Re-derive the runtime axis units against the retained schema BEFORE rendering: the new
+      // config carries only what the metadata declared, and no fresh SUBSCRIBED is coming.
+      if (lastSchema !== undefined) {
+        amendAxisUnits(lastSchema);
+      }
+      rangeOptions = rangeOptionsFor(liveConfig);
       renderChart();
       return 'adopted';
     },

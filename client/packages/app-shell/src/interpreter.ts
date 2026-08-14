@@ -860,7 +860,13 @@ function rangeSpanOf(raw: unknown, axisType: ChartXAxis['type']): { rangeSpan?: 
   const match = /^([1-9]\d*)([smhd])$/.exec(typeof raw === 'string' ? raw : '');
   const count = Number(match?.[1] ?? '0');
   const unit = RANGE_UNITS_MS[match?.[2] ?? ''];
-  return unit !== undefined && count > 0 ? { rangeSpan: count * unit } : {};
+  if (unit === undefined || !(count > 0)) {
+    return {};
+  }
+  // FINITE, matching the server: the grammar admits any digit count, so an absurd duration
+  // overflows to Infinity — and an infinite span is not a window, it is the absence of one.
+  const span = count * unit;
+  return Number.isFinite(span) ? { rangeSpan: span } : {};
 }
 
 /**

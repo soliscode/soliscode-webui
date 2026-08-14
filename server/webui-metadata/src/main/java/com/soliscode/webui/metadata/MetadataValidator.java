@@ -864,26 +864,14 @@ public final class MetadataValidator {
                 err(base + "/range", "xAxis.range requires metadataVersion 1.7+");
                 return;
             }
-            switch (type) {
-                case "category" -> err(base + "/range",
-                        "xAxis.range is not supported on a 'category' axis");
-                case "value" -> {
-                    // FINITE, not merely positive: an out-of-double-range literal parses to
-                    // Infinity here while the client's own numeric parse rejects it — a grammar the
-                    // two sides disagree about is worse than a strict one.
-                    if (!range.isNumber() || !Double.isFinite(range.asDouble())
-                            || range.asDouble() <= 0) {
-                        err(base + "/range", "a 'value' axis range must be a positive number: "
-                                + range.asText());
-                    }
-                }
-                default -> {
-                    if (!range.isTextual() || !RANGE_DURATION.matcher(range.asText()).matches()) {
-                        err(base + "/range", "a 'time' axis range must be a duration like '5m' "
-                                + "(<positive integer><s|m|h|d>): " + range.asText());
-                    }
-                }
+            if ("category".equals(type)) {
+                err(base + "/range", "xAxis.range is not supported on a 'category' axis");
+                return;
             }
+            // Through the SAME parse the list uses (rather than a second copy of the grammar): the
+            // two drifted the first time they were written separately — the single range accepted an
+            // absurd duration the list rejected as non-finite.
+            rangeSpan(range, type, base + "/range");
         }
 
         /**
