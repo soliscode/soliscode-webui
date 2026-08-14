@@ -5,6 +5,7 @@ import java.util.List;
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
@@ -1246,6 +1247,47 @@ class MetadataValidatorTest {
     @Test
     void rejectsAUnionInputThatNamesAnUnknownTable() {
         assertRejected(unionDefinition("[\"eu\", \"nope\"]"), "unknown table: nope");
+    }
+
+    /**
+     * Allow-listing `union` without teaching cycle detection about `inputs[]` would have let a cycle
+     * carried through a union's ARRAY inputs publish clean — breaking the invariant this module
+     * documents, for the one operator that does not name its refs with `input`.
+     */
+    @Test
+    void rejectsACycleCarriedThroughAUnionsInputs() {
+        assertRejected("""
+            { "metadataVersion": "1.0",
+              "app": { "id": "union-app", "version": "1.0.0" },
+              "dataSources": [ { "id": "s", "plugin": "p" } ],
+              "tables": [
+                { "id": "eu", "type": "source", "source": "s", "key": ["id"],
+                  "columns": [ {"id":"id","type":"string"} ] },
+                { "id": "a", "type": "virtual", "key": ["id"],
+                  "pipeline": [ { "op": "union", "inputs": ["eu", "b"] } ] },
+                { "id": "b", "type": "virtual", "key": ["id"],
+                  "pipeline": [ { "op": "filter", "input": "a", "expr": "true" } ] }
+              ] }""", "cycle");
+    }
+
+    /**
+     * `inputs` as an OBJECT: its `size()` is a field count, so indexing it positionally yields null.
+     * The ref walk must not index it — a malformed shape is a shape error, not an NPE inside the
+     * validator, which would escape as a 500 rather than a metadata error.
+     */
+    @Test
+    void survivesAUnionWhoseInputsAreNotAnArray() {
+        final List<MetadataError> errors = validator.validate("""
+            { "metadataVersion": "1.0",
+              "app": { "id": "union-app", "version": "1.0.0" },
+              "dataSources": [ { "id": "s", "plugin": "p" } ],
+              "tables": [
+                { "id": "eu", "type": "source", "source": "s", "key": ["id"],
+                  "columns": [ {"id":"id","type":"string"} ] },
+                { "id": "u", "type": "virtual", "key": ["id"],
+                  "pipeline": [ { "op": "union", "inputs": {"a": "eu", "b": "eu"} } ] }
+              ] }""");
+        assertNotNull(errors, "a malformed `inputs` must not throw out of the validator");
     }
 
     /** A two-source definition whose one virtual table unions {@code inputs}. */

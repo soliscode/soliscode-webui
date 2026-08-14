@@ -453,26 +453,48 @@ public final class MetadataValidator {
                 if (!PIPELINE_OPS.contains(opName)) {
                     err(base + "/pipeline/" + j + "/op", "unknown pipeline op: " + opName);
                 }
-                for (final String refField : List.of("input", "right")) {
-                    final String ref = op.path(refField).asText("");
-                    if (!ref.isEmpty() && !tableIds.contains(ref)) {
-                        err(base + "/pipeline/" + j + "/" + refField, "unknown table: " + ref);
-                    }
-                }
-                // A `union` names its inputs as an ARRAY rather than the scalar `input`, so the loop
-                // above never sees them. Left unchecked, a typo'd union input publishes clean and
-                // then fails at RECONCILE — a log warning and a missing table, instead of the
-                // publish error every other unknown table ref gets.
-                final JsonNode unionInputs = op.path("inputs");
-                for (int k = 0; k < unionInputs.size(); k++) {
-                    final String ref = unionInputs.get(k).asText("");
-                    if (!ref.isEmpty() && !tableIds.contains(ref)) {
-                        err(base + "/pipeline/" + j + "/inputs/" + k, "unknown table: " + ref);
+                final String opBase = base + "/pipeline/" + j;
+                for (final Map.Entry<String, String> ref : pipelineRefs(op).entrySet()) {
+                    if (!tableIds.contains(ref.getValue())) {
+                        err(opBase + "/" + ref.getKey(), "unknown table: " + ref.getValue());
                     }
                 }
                 rejectKeyOutput(op, base + "/pipeline/" + j);
                 validateAggregateFns(op, base + "/pipeline/" + j);
             }
+        }
+
+        /**
+         * Every table a pipeline op REFERENCES, as {@code relative json path → table id}. One place,
+         * because it feeds two rules that must agree — the unknown-table check and cycle detection —
+         * and they had already drifted: `union` names its inputs as an ARRAY (`inputs[]`) rather
+         * than the scalar `input`/`right`, so neither rule saw them (#138). A typo'd member would
+         * have published clean and failed at reconcile, and a cycle carried through `inputs[]` would
+         * have escaped the cycle invariant entirely.
+         *
+         * <p>Only TEXTUAL entries count. `inputs` that is an object rather than an array is skipped
+         * — its `size()` is a field count, so indexing it positionally yields null — and a numeric
+         * or boolean entry is not a table id, so coercing it through {@code asText} would invent
+         * one. Both are shape errors the surrounding op rules report; this method's job is refs.
+         */
+        private Map<String, String> pipelineRefs(final JsonNode op) {
+            final Map<String, String> refs = new LinkedHashMap<>();
+            for (final String refField : List.of("input", "right")) {
+                final String ref = op.path(refField).asText("");
+                if (!ref.isEmpty()) {
+                    refs.put(refField, ref);
+                }
+            }
+            final JsonNode inputs = op.path("inputs");
+            if (inputs.isArray()) {
+                for (int k = 0; k < inputs.size(); k++) {
+                    final JsonNode entry = inputs.get(k);
+                    if (entry.isTextual() && !entry.asText().isEmpty()) {
+                        refs.put("inputs/" + k, entry.asText());
+                    }
+                }
+            }
+            return refs;
         }
 
         /**
@@ -1881,8 +1903,10 @@ public final class MetadataValidator {
             final JsonNode pipeline = virtualTables.getOrDefault(id, MAPPER.nullNode()).path("pipeline");
             if (pipeline.isArray()) {
                 for (final JsonNode op : pipeline) {
-                    for (final String refField : List.of("input", "right")) {
-                        final String ref = op.path(refField).asText("");
+                    // Through pipelineRefs, so a `union`'s ARRAY inputs count as dependencies too:
+                    // allow-listing the operator without this would let a cycle carried by
+                    // `inputs[]` publish clean and break the cycle invariant this module documents.
+                    for (final String ref : pipelineRefs(op).values()) {
                         if (virtualTables.containsKey(ref)) {
                             deps.add(ref);
                         }

@@ -73,17 +73,18 @@ class VirtualTableGateCoherenceTest {
     }
 
     /**
-     * The union key rule the parser enforces is the parser's alone — the validator has no access to
-     * per-table keys at that point — so a mismatched-key union publishes and is then rejected at
-     * reconcile. Pinned so the asymmetry is a recorded decision rather than a surprise: publish
-     * catches what a document can say, reconcile catches what it can mean.
+     * A mismatched-key union publishes and is then rejected at reconcile. Not because the validator
+     * cannot see per-table keys — the declared `key[]` is right there — but because deciding a
+     * union's alignment needs each input's RESOLVED output key, which exists only once the pipelines
+     * are compiled in dependency order. Pinned so the asymmetry is a recorded decision rather than a
+     * surprise: publish catches what a document can say, reconcile catches what it can mean.
      */
     @Test
     void aKeyMismatchedUnionPublishesButIsRejectedAtReconcile() {
         final String json = definition("""
                 { "op": "union", "inputs": ["eu", "by-name"] }""");
         assertTrue(new MetadataValidator().validate(json).isEmpty(),
-                "the document is structurally valid — key alignment is not decidable here");
+                "the document is structurally valid — alignment needs resolved output keys");
         assertTrue(
                 org.junit.jupiter.api.Assertions
                         .assertThrows(IllegalArgumentException.class, () -> parse(json))
