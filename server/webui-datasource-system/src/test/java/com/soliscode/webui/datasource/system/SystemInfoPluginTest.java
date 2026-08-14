@@ -30,15 +30,27 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 /**
  * Drives {@link SystemInfoPlugin} through the SPI against deterministic fake samplers and a manual
  * scheduler (each test runs sweeps synchronously) — delta computation, CPU% (process and per-core),
- * pid reuse, cap eviction, memory usage streams, per-subscription health — all without OSHI
+ * pid reuse, cap eviction, the bounded history streams, per-subscription health — all without OSHI
  * (demo-system-app.md §testing).
+ *
+ * <p>Time is injected, not measured: {@link #nanos} is the scheduler's notion of "now" and
+ * {@link #wallMicros} the wall clock {@code start()} anchors {@code sampleTime} to once. History
+ * tests therefore drive sweeps with {@link #tick} so a sweep's {@code sampleTime} — half of every
+ * history row key, and the retention sweep's reference point — is exactly the elapsed test time.
  */
 class SystemInfoPluginTest {
 
     private static final String PID_1 = "1";
+    /** 1 Hz sweeps holding 3 seconds of history — small enough to walk the window in a test. */
+    private static final Map<String, String> HISTORY_CONFIG =
+            Map.of("sampleIntervalMs", "1000", "historyWindowMs", "3000");
 
     private final ManualScheduler scheduler = new ManualScheduler();
     private final CapturingListener listener = new CapturingListener();
+    /** The injected monotonic clock; {@link #tick} advances it a sweep at a time. */
+    private final AtomicLong nanos = new AtomicLong();
+    /** The injected wall clock, read once at {@code start()} — 0 so a sampleTime IS elapsed micros. */
+    private final AtomicLong wallMicros = new AtomicLong();
 
     // ---- processes (slice 1) ----
 
@@ -197,98 +209,249 @@ class SystemInfoPluginTest {
         assertEquals(List.of("record:1"), listener.events, "the un-tracked row is re-seeded next sweep");
     }
 
-    // ---- cpu (slice 2) ----
+    // ---- cpu-history (slice 4, #136) ----
 
     @Test
-    void cpuSeedsPerCoreRowsThenPatchesPercentAndSampleTimeEverySweep() {
+    void cpuHistoryWritesOneRowPerCorePerSweepAndNeverPatches() {
         final ScriptedSampler sampler = new ScriptedSampler().cpu(List.of(
                 List.of(new CpuSample("total", 100, 1_000), new CpuSample("cpu0", 50, 500)),
                 // Δbusy 300 / Δtotal 1000 → 30%; cpu0: Δ450/Δ500 → 90%.
                 List.of(new CpuSample("total", 400, 2_000), new CpuSample("cpu0", 500, 1_000))));
-        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
-        plugin.subscribe(table(SystemInfoPlugin.CPU_TABLE, SystemInfoPlugin.COL_CORE), listener);
+        final SystemInfoPlugin plugin = plugin(sampler, HISTORY_CONFIG);
+        subscribeCpuHistory(plugin);
 
-        scheduler.runOnce();
-        assertEquals(List.of("record:total", "record:cpu0"), listener.events);
-        assertEquals(0.0, listener.rows.get("total").getDouble(SystemInfoPlugin.COL_PERCENT));
-        assertEquals(1_000L, listener.rows.get("total").getLong(SystemInfoPlugin.COL_SAMPLE_TIME));
+        tick(0);
+        // The (re)subscribe reset comes first: history covers only this subscription's tenure.
+        assertEquals(List.of("clear", "record:total@0", "record:cpu0@0"), listener.events);
+        assertEquals(0.0, listener.rows.get("total@0").getDouble(SystemInfoPlugin.COL_PERCENT),
+                "first sight still reads 0 — the derived dial's awaiting → first-value is unchanged");
+        assertEquals(0L, listener.rows.get("total@0").getLong(SystemInfoPlugin.COL_SAMPLE_TIME));
+        assertEquals("total@0", listener.rows.get("total@0").getString(SystemInfoPlugin.COL_SAMPLE_ID));
+        assertEquals("total", listener.rows.get("total@0").getString(SystemInfoPlugin.COL_CORE),
+                "the group-by column the derived `cpu` re-keys on");
 
-        scheduler.runOnce();
-        assertEquals(List.of("record:total", "record:cpu0", "patch:total", "patch:cpu0"),
-                listener.events);
-        assertEquals(30.0, listener.patches.get("total").getDouble(SystemInfoPlugin.COL_PERCENT));
-        assertEquals(90.0, listener.patches.get("cpu0").getDouble(SystemInfoPlugin.COL_PERCENT));
-        // sampleTime advances every sweep — that x advance is what accrues chart points.
-        assertEquals(2_000L, listener.patches.get("total").getLong(SystemInfoPlugin.COL_SAMPLE_TIME));
+        tick(1_000);
+        // A SECOND row per core, not a patch: history is rows (conflation would collapse patches).
+        assertEquals(List.of("clear", "record:total@0", "record:cpu0@0",
+                "record:total@1000000", "record:cpu0@1000000"), listener.events);
+        assertEquals(30.0, listener.rows.get("total@1000000").getDouble(SystemInfoPlugin.COL_PERCENT));
+        assertEquals(90.0, listener.rows.get("cpu0@1000000").getDouble(SystemInfoPlugin.COL_PERCENT));
+        assertEquals(1_000_000L,
+                listener.rows.get("total@1000000").getLong(SystemInfoPlugin.COL_SAMPLE_TIME));
     }
 
     @Test
-    void cpuNonPositiveTickDeltaYieldsZeroAndAVanishedCoreIsDeleted() {
+    void retentionDeletesTheRowThatFallsOutAtTheWindowBoundary() {
+        final SystemInfoPlugin plugin = plugin(repeatingCpu(), HISTORY_CONFIG);   // window 3s @ 1s
+        subscribeCpuHistory(plugin);
+
+        tick(0);
+        tick(1_000);
+        tick(2_000);
+        listener.events.clear();
+        // Exactly 3s old is still IN the window — the edge is exclusive (see expire()).
+        tick(3_000);
+        assertEquals(List.of("record:total@3000000"), listener.events,
+                "the boundary sample is the window's last member, not the first one out");
+
+        listener.events.clear();
+        tick(4_000);
+        assertEquals(List.of("delete:total@0", "record:total@4000000"), listener.events,
+                "one sweep later it is strictly older than the window, and goes");
+
+        listener.events.clear();
+        tick(5_000);
+        assertEquals(List.of("delete:total@1000000", "record:total@5000000"), listener.events,
+                "and one row leaves per sweep thereafter — the window holds steady");
+    }
+
+    @Test
+    void retentionRunsUnconditionallySoAThrowingSamplerStillAgesItsGroupOut() {
+        final Deque<List<CpuSample>> sweeps =
+                new ArrayDeque<>(List.of(List.of(new CpuSample("total", 100, 1_000))));
+        final ScriptedSampler sampler = new ScriptedSampler() {
+            @Override
+            public List<CpuSample> cpu() {
+                if (sweeps.isEmpty()) {
+                    throw new IllegalStateException("cpu sampling failed");
+                }
+                return sweeps.pop();
+            }
+        };
+        final SystemInfoPlugin plugin = plugin(sampler, HISTORY_CONFIG);
+        subscribeCpuHistory(plugin);
+
+        tick(0);
+        listener.events.clear();
+        tick(1_000);   // the sampler throws from here on: no rows, but the sweep still runs
+        tick(2_000);
+        tick(3_000);
+        assertEquals(List.of(), listener.events, "nothing is past the window's edge yet");
+
+        tick(4_000);
+        assertEquals(List.of("delete:total@0"), listener.events,
+                "a promise of at most historyWindowMs must not be suspended by a sampler fault — the "
+                        + "group drains and the derived dial returns to awaiting");
+        assertEquals(HealthStatus.State.DEGRADED, plugin.health().state());
+    }
+
+    @Test
+    void aVanishedCoreTakesItsHistoryWithIt() {
         final ScriptedSampler sampler = new ScriptedSampler().cpu(List.of(
                 List.of(new CpuSample("total", 100, 1_000), new CpuSample("cpu0", 50, 500)),
-                // total's ticks did not advance (Δtotal 0 → 0%); cpu0 vanished.
+                // total's ticks did not advance (Δtotal 0 → 0%); cpu0 vanished (virtualized hosts).
                 List.of(new CpuSample("total", 900, 1_000))));
-        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
-        plugin.subscribe(table(SystemInfoPlugin.CPU_TABLE, SystemInfoPlugin.COL_CORE), listener);
+        final SystemInfoPlugin plugin = plugin(sampler, HISTORY_CONFIG);
+        subscribeCpuHistory(plugin);
 
-        scheduler.runOnce();
-        scheduler.runOnce();
+        tick(0);
+        listener.events.clear();
+        tick(1_000);
 
-        assertEquals(List.of("record:total", "record:cpu0", "patch:total", "delete:cpu0"),
-                listener.events);
-        assertEquals(0.0, listener.patches.get("total").getDouble(SystemInfoPlugin.COL_PERCENT));
+        // Not merely "stop sampling it": an aggregate deletes a group only when its LAST member
+        // leaves, so the derived row would otherwise linger a whole window at a frozen reading.
+        assertEquals(List.of("record:total@1000000", "delete:cpu0@0"), listener.events);
+        assertEquals(0.0, listener.rows.get("total@1000000").getDouble(SystemInfoPlugin.COL_PERCENT));
     }
 
-    // ---- memory (slice 2) ----
+    @Test
+    void anEmptySampleListIsEveryKeyVanishing() {
+        final ScriptedSampler sampler = new ScriptedSampler().cpu(List.of(
+                List.of(new CpuSample("total", 100, 1_000)), List.of()));
+        final SystemInfoPlugin plugin = plugin(sampler, HISTORY_CONFIG);
+        subscribeCpuHistory(plugin);
+
+        tick(0);
+        listener.events.clear();
+        tick(1_000);
+
+        assertEquals(List.of("delete:total@0"), listener.events,
+                "an empty sweep removes those rows at once — the other stall shape, and a different one");
+    }
 
     @Test
-    void memorySeedsPoolsThenPatchesUsageEverySweepAndTotalOnlyOnChange() {
+    void aRowIsFiledForRetentionEvenWhenItsOwnDeliveryFails() {
+        final SystemInfoPlugin plugin = plugin(repeatingCpu(), HISTORY_CONFIG);
+        subscribeCpuHistory(plugin);
+        listener.throwOnNextRecord = true;
+
+        // The record never lands, but the ledger was written FIRST (unlike the processes stream's
+        // advance-on-success): a row that may be half-delivered must stay reachable by retention.
+        assertThrows(IllegalStateException.class, () -> tick(0));
+        assertEquals(List.of("clear"), listener.events);
+
+        tick(4_000);
+        assertEquals(List.of("clear", "delete:total@0", "record:total@4000000"), listener.events,
+                "an unfiled row would leak into the materialized table and the aggregate's index "
+                        + "forever — a delete of a key that never landed is a downstream no-op");
+    }
+
+    @Test
+    void aFailedRetentionDeleteIsRetriedOnTheNextSweepNotDropped() {
+        final SystemInfoPlugin plugin = plugin(repeatingCpu(), HISTORY_CONFIG);
+        subscribeCpuHistory(plugin);
+
+        tick(0);
+        listener.throwOnNextDelete = true;
+        // The row is un-filed only AFTER its delete lands, so a throwing listener leaves it filed.
+        assertThrows(IllegalStateException.class, () -> tick(4_000));
+
+        listener.events.clear();
+        tick(5_000);
+        assertEquals(List.of("delete:total@0", "record:total@5000000"), listener.events,
+                "the eviction is retried rather than lost — otherwise the window silently grows");
+    }
+
+    @Test
+    void sampleTimeIsMonotonicAcrossABackwardsWallClockStep() {
+        wallMicros.set(5_000_000L);
+        final SystemInfoPlugin plugin = plugin(repeatingCpu(), HISTORY_CONFIG);
+        subscribeCpuHistory(plugin);
+
+        tick(0);
+        // An NTP step moves the wall clock a minute BACKWARDS mid-tenure. sampleTime is half the row
+        // key and the `by` of the derived `last`, so a repeat would overwrite a distinct sample and
+        // pin the dial to a future one — it must not follow the wall clock at all after start().
+        wallMicros.set(5_000_000L - 60_000_000L);
+        tick(1_000);
+        tick(2_000);
+
+        assertEquals(List.of("clear", "record:total@5000000", "record:total@6000000",
+                "record:total@7000000"), listener.events);
+    }
+
+    // ---- memory-history (slice 4, #136) ----
+
+    @Test
+    void memoryHistoryWritesOneRowPerPoolPerSweep() {
         final ScriptedSampler sampler = new ScriptedSampler().memory(List.of(
                 List.of(new MemorySample("physical", 1_000, 400), new MemorySample("swap", 500, 500)),
                 List.of(new MemorySample("physical", 1_000, 300), new MemorySample("swap", 600, 500))));
-        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
-        plugin.subscribe(table(SystemInfoPlugin.MEMORY_TABLE, SystemInfoPlugin.COL_ID), listener);
+        final SystemInfoPlugin plugin = plugin(sampler, HISTORY_CONFIG);
+        subscribeMemoryHistory(plugin);
 
-        scheduler.runOnce();
-        assertEquals(List.of("record:physical", "record:swap"), listener.events);
-        assertEquals(600L, listener.rows.get("physical").getLong(SystemInfoPlugin.COL_USED_BYTES));
+        tick(0);
+        assertEquals(List.of("clear", "record:physical@0", "record:swap@0"), listener.events);
+        assertEquals(600L, listener.rows.get("physical@0").getLong(SystemInfoPlugin.COL_USED_BYTES));
+        assertEquals("physical", listener.rows.get("physical@0").getString(SystemInfoPlugin.COL_ID),
+                "the POOL name survives under `id` — the client's seriesKey and gauge filter read it");
 
-        scheduler.runOnce();
-        final FieldMap physical = listener.patches.get("physical");
+        tick(1_000);
+        final FieldMap physical = listener.rows.get("physical@1000000");
         assertEquals(700L, physical.getLong(SystemInfoPlugin.COL_USED_BYTES));
         assertEquals(70.0, physical.getDouble(SystemInfoPlugin.COL_USED_PERCENT), "used/total × 100 (#123)");
-        assertEquals(4, physical.size(), "unchanged totalBytes is not re-sent");
-        final FieldMap swap = listener.patches.get("swap");
-        assertEquals(600L, swap.getLong(SystemInfoPlugin.COL_TOTAL_BYTES), "a grown pool re-sends total");
+        assertEquals(7, physical.size(), "a full row every sweep — history is never patched");
+        assertEquals(600L, listener.rows.get("swap@1000000").getLong(SystemInfoPlugin.COL_TOTAL_BYTES));
     }
 
     @Test
     void zeroCapacityPoolReadsZeroPercentNeverNaN() {
         final ScriptedSampler sampler = new ScriptedSampler().memory(List.of(
                 List.of(new MemorySample("swap", 0, 0))));
-        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
-        plugin.subscribe(table(SystemInfoPlugin.MEMORY_TABLE, SystemInfoPlugin.COL_ID), listener);
+        final SystemInfoPlugin plugin = plugin(sampler, HISTORY_CONFIG);
+        subscribeMemoryHistory(plugin);
 
-        scheduler.runOnce();
+        tick(0);
 
-        assertEquals(0.0, listener.rows.get("swap").getDouble(SystemInfoPlugin.COL_USED_PERCENT),
+        assertEquals(0.0, listener.rows.get("swap@0").getDouble(SystemInfoPlugin.COL_USED_PERCENT),
                 "swapless hosts read 0%, never NaN (the cpu degenerate-case rule)");
     }
 
     @Test
-    void memoryPoolAbsentFromASweepIsDeleted() {
+    void aVanishedMemoryPoolTakesItsHistoryWithIt() {
         final ScriptedSampler sampler = new ScriptedSampler().memory(List.of(
                 List.of(new MemorySample("physical", 1_000, 400), new MemorySample("swap", 500, 500)),
-                // Swap vanished (seam contract, not observed with OSHI today): delete downstream.
+                // Swap vanished (seam contract, not observed with OSHI today).
                 List.of(new MemorySample("physical", 1_000, 400))));
-        final SystemInfoPlugin plugin = plugin(sampler, Map.of());
-        plugin.subscribe(table(SystemInfoPlugin.MEMORY_TABLE, SystemInfoPlugin.COL_ID), listener);
+        final SystemInfoPlugin plugin = plugin(sampler, HISTORY_CONFIG);
+        subscribeMemoryHistory(plugin);
 
-        scheduler.runOnce();
-        scheduler.runOnce();
+        tick(0);
+        listener.events.clear();
+        tick(1_000);
 
-        assertEquals(List.of("record:physical", "record:swap", "patch:physical", "delete:swap"),
-                listener.events);
+        assertEquals(List.of("record:physical@1000000", "delete:swap@0"), listener.events,
+                "the pool's history goes too — same rule as a vanished core, so its group empties");
+    }
+
+    @Test
+    void historyWindowBelowTheSampleIntervalIsFlooredAtOneSweep() {
+        // A window shorter than a sweep would age every sample out the tick after it landed,
+        // leaving the derived current-value tables permanently empty.
+        final SystemInfoPlugin plugin = plugin(repeatingCpu(),
+                Map.of("sampleIntervalMs", "1000", "historyWindowMs", "10"));
+        subscribeCpuHistory(plugin);
+
+        tick(0);
+        listener.events.clear();
+        tick(1_000);
+        assertEquals(List.of("record:total@1000000"), listener.events,
+                "floored at the interval, so the group is never momentarily empty");
+
+        listener.events.clear();
+        tick(2_000);
+        assertEquals(List.of("delete:total@0", "record:total@2000000"), listener.events,
+                "and it still holds only the window: one sample in, one out");
     }
 
     // ---- health (per-subscription, slice 2) ----
@@ -328,7 +491,7 @@ class SystemInfoPluginTest {
                 new ScriptedSampler().processes(List.of(List.of(sample(1, 0, 0, 1_000))));
         final SystemInfoPlugin plugin = plugin(sampler, Map.of());
         subscribeProcesses(plugin);
-        plugin.subscribe(table(SystemInfoPlugin.CPU_TABLE, SystemInfoPlugin.COL_CORE), listener);
+        subscribeCpuHistory(plugin);
 
         // The cpu domain is unscripted → its sampler call throws every sweep, while the processes
         // sweep stays healthy. Per-subscription streaks: three runs degrade the plugin's folded
@@ -347,10 +510,12 @@ class SystemInfoPluginTest {
                 List.of(sample(1, 0, 0, 1_000)),
                 List.of(sample(1, 0, 0, 2_000)),
                 List.of(sample(1, 0, 0, 3_000))));
-        // Nano clock: sweep 1 takes 150ms (> 100ms interval), sweeps 2 and 3 take 1ms.
-        final Deque<Long> nanos = new ArrayDeque<>(List.of(
-                0L, 150_000_000L, 200_000_000L, 201_000_000L, 300_000_000L, 301_000_000L));
-        final SystemInfoPlugin plugin = new SystemInfoPlugin(() -> sampler, nanos::pop, () -> 0L);
+        // Nano clock, one read for start()'s sampleTime anchor and then start/end per sweep: sweep 1
+        // takes 150ms (> 100ms interval), sweeps 2 and 3 take 1ms.
+        final Deque<Long> scriptedNanos = new ArrayDeque<>(List.of(
+                0L, 0L, 150_000_000L, 200_000_000L, 201_000_000L, 300_000_000L, 301_000_000L));
+        final SystemInfoPlugin plugin =
+                new SystemInfoPlugin(() -> sampler, scriptedNanos::pop, () -> 0L);
         plugin.init(new SimplePluginContext("test", Map.of("sampleIntervalMs", "100"), scheduler));
         plugin.start();
         subscribeProcesses(plugin);
@@ -399,16 +564,35 @@ class SystemInfoPluginTest {
     // ---- harness ----
 
     private SystemInfoPlugin plugin(final SystemSampler sampler, final Map<String, String> config) {
-        final AtomicLong micros = new AtomicLong();
         final SystemInfoPlugin plugin =
-                new SystemInfoPlugin(() -> sampler, () -> 0L, () -> micros.addAndGet(1_000));
+                new SystemInfoPlugin(() -> sampler, nanos::get, wallMicros::get);
         plugin.init(new SimplePluginContext("test", config, scheduler));
         plugin.start();
         return plugin;
     }
 
+    /** Run one sweep as if it fired {@code atMs} after {@code start()} — its sampleTime follows. */
+    private void tick(final long atMs) {
+        nanos.set(atMs * 1_000_000L);
+        scheduler.runOnce();
+    }
+
     private Subscription subscribeProcesses(final SystemInfoPlugin plugin) {
         return plugin.subscribe(table(SystemInfoPlugin.PROCESSES_TABLE, SystemInfoPlugin.COL_PID), listener);
+    }
+
+    private void subscribeCpuHistory(final SystemInfoPlugin plugin) {
+        plugin.subscribe(table(SystemInfoPlugin.CPU_HISTORY_TABLE, SystemInfoPlugin.COL_SAMPLE_ID), listener);
+    }
+
+    private void subscribeMemoryHistory(final SystemInfoPlugin plugin) {
+        plugin.subscribe(table(SystemInfoPlugin.MEMORY_HISTORY_TABLE, SystemInfoPlugin.COL_SAMPLE_ID),
+                listener);
+    }
+
+    /** A cpu sampler that reports one idle {@code total} core forever (the retention fixtures). */
+    private static ScriptedSampler repeatingCpu() {
+        return new ScriptedSampler().cpu(List.of(List.of(new CpuSample("total", 100, 1_000))));
     }
 
     private static TableSpec table(final String tableId, final String keyColumn) {
@@ -491,6 +675,7 @@ class SystemInfoPluginTest {
         private final Map<String, FieldMap> rows = new HashMap<>();
         private final Map<String, FieldMap> patches = new HashMap<>();
         private boolean throwOnNextRecord;
+        private boolean throwOnNextDelete;
 
         @Override
         public void onRecord(final RecordKey key, final FieldMap fields) {
@@ -510,6 +695,10 @@ class SystemInfoPluginTest {
 
         @Override
         public void onDelete(final RecordKey key) {
+            if (throwOnNextDelete) {
+                throwOnNextDelete = false;
+                throw new IllegalStateException("listener failure");
+            }
             events.add("delete:" + key.value());
         }
 

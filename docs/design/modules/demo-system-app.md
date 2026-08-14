@@ -283,9 +283,14 @@ findings today, and this slice adds none.
   throws), mirroring the simulator's multi-table shape.
 - **Metadata**: `demo-system.json` adds the two tables and two panels — `panel.cpu` (chart,
   `line`, `xAxis: sampleTime/time`, `seriesKey: core`, series `percent`, **explicit
-  `seriesCap: 129`** — the subscribe window is the first N rows in record-key order and
-  `total` sorts after `cpu*`, so the default 64-row window would drop it on a 64+-core host;
-  129 keeps `total` in-window up to 128 cores) and `panel.memory` (chart, `area`,
+  `seriesCap: 129`** — the subscribe window is the first N rows in record-key order, and the
+  default 64-row window would drop a series on a 64+-core host; 129 covers 128 cores plus
+  `total`. *(Corrected in slice 4: this originally reasoned from `total` sorting after `cpu*`
+  in bare-key order. Since `cpu` became a derived table its keys are the aggregate's
+  length-prefixed encoding — `s4:cpu0`, `s5:cpu10`, `s5:total`, `s6:cpu100` — under which
+  `total` sorts at position ~101 on a 128-core host, not last. The cap is still right; the
+  reason is now "one row per core plus `total`", not where `total` falls.)* — and
+  `panel.memory` (chart, `area`,
   `seriesKey: id`, series `usedBytes`). First-run defaults for `demo-system` become
   `['panel.processes', 'panel.cpu', 'panel.memory']` (panel ids — the shell's default-layout
   keys, not table ids).
@@ -334,7 +339,163 @@ panel joins the first-run defaults (a five-panel tiling — accepted density; sl
 through the tooltip). E2E: the panel asserts ≥1 slice per view and the slice set surviving two
 sample ticks. Restart required, as ever (§serving path — boot-frozen schemas).
 
+## Slice 4: time-series history tables (#136)
+
+Charts start EMPTY and fill one sample at a time, because the server holds no history: `cpu` is
+keyed by `core` — one row per core, patched each sweep — and the BROWSER accumulates the points as
+that row changes. A plugin-side replay cannot fix that: conflation collapses repeated updates to one
+key down to the latest by design, so 300 historical readings for `cpu0` would arrive as one row.
+History has to be **rows**, which means a different table shape.
+
+**The shape** (the virtual-table model doing what it was built for):
+
+- **`cpu-history`** — what the sampler actually writes: one row per core per sample, columns
+  `sampleId, core, percent, sampleTime`. **`memory-history`** mirrors it with
+  `sampleId, id, totalBytes, usedBytes, availableBytes, usedPercent, sampleTime`. Note `sampleTime`
+  survives as a column in its own right even though it is also half the key string — it is the `by`
+  column. The key is a **synthetic single-column `sampleId`** (`"<core>@<sampleTime>"`, and
+  `"<id>@<sampleTime>"` for memory), deliberately NOT named `id`: `memory` is already keyed `["id"]`
+  where `id` carries the pool name, and that name is load-bearing twice on the client — `panel.memory`
+  declares `seriesKey: "id"` and the memory gauge's server-side filter column is derived from
+  `memory.key[0]`. Renaming the pool column instead would silently break both. Nor is it a declared
+  composite key: nothing
+  in the system derives meaning from a multi-column key (`ViewInstance.range`/`locatePrefix`, the
+  sort tiebreak, selection and the grid all treat a record key as an opaque string; the only readers
+  are the interpreter's `key[0]`, a column NAME, and the reserved `row.key` action bind), while a
+  composite key would make this the repo's first and force a third key encoding — the SQL plugin and
+  the view engine already hand-roll two different ones, and the engine's is package-private and
+  unreachable from a plugin module. `TableSpec.of` also types every key column `STRING`, which a
+  declared `(core, sampleTime)` key would misdeclare.
+- **`cpu`** — a VIRTUAL table over it: `groupBy: ["core"]` with `last(of: <column>, by: sampleTime)`
+  per value column, yielding exactly one row per core. The gauges and the CPU chart keep binding a
+  table of the same name, shape and cadence. `memory` follows the same pattern, grouping by `id`.
+
+`by: sampleTime` is REQUIRED here, not optional: an arrival-ordered `last` is unspecified across a
+reseed (view-engine.md §Indexed aggregates), which would let a reconcile hand the gauges an
+arbitrary sample. `last(of: sampleTime, by: sampleTime)` is legal (`by == of` degenerates to `max`)
+and is how the derived table keeps the x column the chart reads. Declaring the aggregates in the
+order `percent`, `sampleTime` reproduces today's announced column order exactly.
+
+**`sampleTime` must become monotonic.** It is `System.currentTimeMillis()` today, and an NTP step
+moves it backwards — under `last(by: sampleTime)` that pins the dial to a future sample until the
+wall clock catches up, and a repeated value silently OVERWRITES a distinct sample rather than adding
+one, because it is half the row key. The sampler therefore anchors wall-clock once at `start()` and
+advances it by the `nanoClock` delta it already injects, so the emitted `sampleTime` never goes
+backwards within a source's tenure. (This is a different question from the micros carrier
+convention above.)
+
+**The bound is the plugin's** (#135/#136 decision): the sampler deletes rows older than the window
+it promises. Concretely: **`historyWindowMs`, default 600_000 (10 minutes)**, matching the
+`historyDepth`/`maxPoints` of 600 the cpu panel already ships at 1 Hz — the client keeps 10 minutes,
+so the server promising the same is the coherent pair. It lives in the metadata `dataSources[].config`
+block beside `sampleIntervalMs`, is validated `>= sampleIntervalMs`, and is NOT patchable (the
+descriptor declares no patchable keys, so changing it restarts the source — see the restart rule
+below, which is precisely why that matters).
+
+Two edges the implementation pins, neither decidable from the sentence above. The validation is a
+**floor with a warning**, not a rejection — matching how `sampleIntervalMs` already clamps, and
+keeping a mis-set window from failing a source outright. And the window's trailing edge is
+**exclusive**: a sample exactly `historyWindowMs` old is the window's last member, not the first one
+out. Evicting it instead would, at the floor (window == interval), drain a single-member group to
+empty for the instant between the eviction and that sweep's own row — and the aggregate publishes
+that as a group `Delete`, i.e. the derived dial would blink to awaiting once per sweep.
+
+The cost is charged three times per retained row — the adapter's last-value cache, the UI-server's
+materialized table, and the aggregate's per-row member — for roughly 7,800 cpu and 1,200 memory rows
+at the 10-minute default and 1 Hz. The aggregate's INDEX cost is per indexed aggregate, not per row:
+`AggregateOperator` files one entry per row per `last`, so `cpu`'s two (`percent`, `sampleTime`) and
+`memory`'s five come to ~15,600 and ~6,000 entries. Retention deletes also roughly DOUBLE the derived
+table's emission rate, because the aggregate publishes a full-row upsert per input delta including
+removals.
+
+**The bound fails open across a source restart unless the plugin says so.** A sweep ledger lives on
+the subscription instance, and a supervised restart or any config change builds a fresh one, while
+the UI-server's materialized table is long-lived and is never told a source restarted. With
+single-row-per-core tables that self-heals (the same keys are overwritten); with a history table the
+pre-restart keys are unreachable — the new ledger cannot even enumerate them — and leak permanently
+into the materialized table, the aggregate's member map and its index. So a history subscription
+**emits `onClear()` as its first act on (re)subscribe**: the plugin's promise covers only what it
+currently holds, and history is therefore **adapter-tenure-scoped**. The corollary is worth stating
+plainly: a source restart (and, on the two-tier path, an adapter failover re-snapshotting from an
+empty last-value cache) starts history empty again.
+
+**Where "behaves as today" is exact, and where it is not.** Three deltas, each accepted knowingly:
+
+- **A vanished core/pool must still vanish immediately.** Today the plugin deletes a core's row the
+  sweep it disappears, and `memory` mirrors that pass for a pool that goes away (a swapless host);
+  an aggregate only deletes a group when its LAST member leaves, so over retained history the
+  derived row would linger for the whole window with a frozen value and a stale `sampleTime`. The
+  sampler therefore deletes that key's **history rows** too — for a vanished core AND a vanished
+  memory pool — which empties the group and restores exact delete semantics. The trade: that key's
+  trailing history goes with it.
+- **A stalled sampler behaves differently, and the two stall shapes differ from each other.** The
+  retention sweep runs **unconditionally on every tick**, independent of whether sampling succeeded:
+  a promise of "at most `historyWindowMs` of history" must not be suspended by a sampler fault, and
+  the guarded sampler call returns early on failure, so a sweep written after it would never age
+  anything out. Consequently a **throwing** sampler ages its group out over the window and the dial
+  returns to awaiting (today it would freeze on the last value indefinitely), while an **empty
+  sample list** is "every key vanished" and removes those rows at once by the rule above. Both are
+  defensible; both are changes, and the gauge e2e should not be surprised by either.
+- **First-sweep/awaiting is preserved**: the first sweep writes a history row with `percent = 0`
+  exactly as today, so the dial's awaiting → first-value transition is unchanged.
+
+**Record-key ORDER changes, and two recorded rationales go stale with it.** The derived table
+re-keys through the aggregate's composite encoding, so `cpu`'s keys become type-tagged
+(`s4:cpu0`, `s5:total`, …) rather than the bare `cpu0`/`total`. Slice 2's `seriesCap: 129`
+justification above ("`total` sorts after `cpu*`, so a 64-row window would drop it") and the same
+reasoning in the gauge e2e no longer hold under length-prefixed ordering — both must be corrected in
+this slice's MR. The gauge itself is unaffected (its FILTER is the binding, not the window), and
+legend labels are unaffected (series identity comes from the `core` column value, not the key).
+
+**Two answers this slice owes.** The gauges' subscription cost is **unchanged**: their
+`filter + [0,0]` window is a view over the vtable's OUTPUT (13 rows), never over the history table —
+the instinctive worry that they now filter thousands of rows is wrong. And **#130**: this changes
+`cpu`'s producer from a bus-fed source feed to a vtable tap, and its deltas from patches to full-row
+upserts. The view-side path is identical either way, so this neither fixes nor breaks that
+starvation bug — but it does invalidate its bisect baseline ("main's `demo-system.json`, no
+aggregate vtable"), so either #130 lands first or its investigation re-baselines.
+
+`demo-system.json` moves to **metadataVersion 1.6** (the indexed aggregate functions are fenced
+there). The client's gates are `>=` comparisons, so the gauge, pie and `titlePosition` features
+declared at 1.3–1.5 keep working at 1.6. Two consequences of `cpu`/`memory` becoming virtual are
+also worth recording: publish-time validation of the gauge bindings' column existence/type **stops
+firing** (the validator indexes column types for source tables only — the same trade already
+recorded for the pie), and the chart's time axis now depends on #111's runtime schema fallback,
+since a virtual table declares no columns for the interpreter to resolve `microsToMillis` from.
+The new tables take `requiredRoles: ["system.read"]`, the same posture as every other table here.
+
+**Two slices**, because the second is a client feature and the first is server-only:
+
+- **4-1 (server)**: the plugin emits the history tables (with the monotonic clock, the retention
+  sweep, the vanished-core deletion and the on-subscribe `Clear`), and `cpu`/`memory` become virtual
+  tables derived with `last`. Every panel behaves as today, subject to the three deltas above, and
+  the history table simply EXISTS and is subscribable. Mechanically: `SystemInfoPlugin.subscribe`
+  switches on table id and THROWS for unknown ids, so it gains the history ids and loses the ones
+  that became virtual; `ServedSourceTables` derives the served set from metadata `type: "source"`,
+  so a table that becomes virtual drops out automatically and is registered by `VirtualTableService`
+  instead.
+  *Tests*: fake-sampler unit tests for row-per-sample emission, retention deleting at the boundary,
+  the on-subscribe `Clear`, a vanished core AND a vanished memory pool each removing their history,
+  a THROWING sampler still ageing its group out over the window (the retention sweep runs
+  unconditionally),
+  and monotonic `sampleTime` across a simulated backwards clock step; monolith tests that the
+  derived `cpu` and `memory` reproduce their source tables' rows INCLUDING the delete-when-drained
+  case; and the existing `charts.spec`/`gauges.spec`
+  passing unchanged (asserted, not assumed — legend names come from the `core` column and the gauge
+  filter still resolves).
+- **4-2 (client)**: charts bind the history table directly. The gap is NOT that the client cannot
+  plot a row-per-point table — `createSeriesFeeds` already binds in `update` mode keyed by x and its
+  own docblock says it is correct for a row-per-point table. The gap is the **`seriesKey` fan-out**:
+  each series binds a `keyFilter` of ONE representative row key, which cannot express "every row
+  where `core = X`", and both demo charts use `seriesKey`. Two further constraints this slice must
+  face: the panel store re-pumps ALL loaded rows into a feed on every notify (O(rows) per frame,
+  untenable at thousands), and the series buffer's `append` mode DROPS any x ≤ the last x while
+  `update` mode evicts by insertion order rather than by x — which fights the `sort: sampleTime desc`
+  windowed subscription this slice wants. #137's range control is the natural consumer of that
+  window; neither blocks the other.
+
+
 ## Later slices (roadmap, not designed here)
 
-4. **More tables** — filesystems, network interfaces, JVM runtime — exercising column formats
+5. **More tables** — filesystems, network interfaces, JVM runtime — exercising column formats
    (rates, bytes, percentages) and derived/virtual tables over live sources.

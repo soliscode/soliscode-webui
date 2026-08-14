@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.5",
+  "metadataVersion": "1.6",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -16,7 +16,8 @@
       "plugin": "soliscode.system",
       "adapterGroup": "monolith",
       "config": {
-        "sampleIntervalMs": "1000"
+        "sampleIntervalMs": "1000",
+        "historyWindowMs": "600000"
       }
     }
   ],
@@ -63,12 +64,16 @@
       ]
     },
     {
-      "id": "cpu",
+      "id": "cpu-history",
       "type": "source",
       "source": "system-info",
-      "key": ["core"],
+      "key": ["sampleId"],
       "requiredRoles": ["system.read"],
       "columns": [
+        {
+          "id": "sampleId",
+          "type": "string"
+        },
         {
           "id": "core",
           "type": "string"
@@ -84,12 +89,16 @@
       ]
     },
     {
-      "id": "memory",
+      "id": "memory-history",
       "type": "source",
       "source": "system-info",
-      "key": ["id"],
+      "key": ["sampleId"],
       "requiredRoles": ["system.read"],
       "columns": [
+        {
+          "id": "sampleId",
+          "type": "string"
+        },
         {
           "id": "id",
           "type": "string"
@@ -113,6 +122,78 @@
         {
           "id": "sampleTime",
           "type": "timestamp"
+        }
+      ]
+    },
+    {
+      "id": "cpu",
+      "type": "virtual",
+      "key": ["core"],
+      "requiredRoles": ["system.read"],
+      "pipeline": [
+        {
+          "op": "aggregate",
+          "input": "cpu-history",
+          "groupBy": ["core"],
+          "aggregates": [
+            {
+              "id": "percent",
+              "fn": "last",
+              "of": "percent",
+              "by": "sampleTime"
+            },
+            {
+              "id": "sampleTime",
+              "fn": "last",
+              "of": "sampleTime",
+              "by": "sampleTime"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "id": "memory",
+      "type": "virtual",
+      "key": ["id"],
+      "requiredRoles": ["system.read"],
+      "pipeline": [
+        {
+          "op": "aggregate",
+          "input": "memory-history",
+          "groupBy": ["id"],
+          "aggregates": [
+            {
+              "id": "totalBytes",
+              "fn": "last",
+              "of": "totalBytes",
+              "by": "sampleTime"
+            },
+            {
+              "id": "usedBytes",
+              "fn": "last",
+              "of": "usedBytes",
+              "by": "sampleTime"
+            },
+            {
+              "id": "availableBytes",
+              "fn": "last",
+              "of": "availableBytes",
+              "by": "sampleTime"
+            },
+            {
+              "id": "usedPercent",
+              "fn": "last",
+              "of": "usedPercent",
+              "by": "sampleTime"
+            },
+            {
+              "id": "sampleTime",
+              "fn": "last",
+              "of": "sampleTime",
+              "by": "sampleTime"
+            }
+          ]
         }
       ]
     },

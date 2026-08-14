@@ -19,7 +19,11 @@ import oshi.software.os.OperatingSystem;
  */
 final class OshiSystemSampler implements SystemSampler {
 
-    /** The cpu table's aggregate row key; sorts after {@code cpu*} (see the seriesCap note). */
+    /**
+     * The whole-machine core label, alongside {@code cpu0}…{@code cpuN}. Since #136 it is a
+     * {@code core} column VALUE — one history row per sweep like any other core, collapsing to one
+     * derived {@code cpu} row — not that table's record key, and it no longer sorts last.
+     */
     static final String TOTAL_CORE = "total";
     static final String PHYSICAL_MEMORY = "physical";
     static final String SWAP_MEMORY = "swap";

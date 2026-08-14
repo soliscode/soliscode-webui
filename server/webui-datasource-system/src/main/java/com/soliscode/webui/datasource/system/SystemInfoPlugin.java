@@ -4,11 +4,14 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
+import java.util.Iterator;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Set;
+import java.util.TreeMap;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicReference;
@@ -37,11 +40,41 @@ import com.soliscode.webui.datasource.spi.Version;
  * <ul>
  * <li>{@code processes} (slice 1, keyed by {@code pid}) — seed full rows, then per sweep patches
  * for changed fields, full rows for new pids, deletes for exited pids;</li>
- * <li>{@code cpu} (slice 2, keyed by {@code core}) — one row per logical core plus {@code total},
- * patched with {@code percent} + {@code sampleTime} every sweep (the time-series x advance);</li>
- * <li>{@code memory} (slice 2, keyed by {@code id}) — the {@code physical}/{@code swap} pools,
- * patched with usage + {@code sampleTime} every sweep.</li>
+ * <li>{@code cpu-history} (slice 4, keyed by {@code sampleId}) — ONE ROW PER CORE PER SWEEP for
+ * every logical core plus {@code total}, never patched;</li>
+ * <li>{@code memory-history} (slice 4, keyed by {@code sampleId}) — one row per pool per sweep for
+ * the {@code physical}/{@code swap} pools.</li>
  * </ul>
+ *
+ * <p><b>History, not current value</b> (#136). The {@code cpu}/{@code memory} tables the charts and
+ * gauges bind are no longer served here: they are VIRTUAL tables the metadata derives from these two
+ * with {@code groupBy} + {@code last(of: X, by: sampleTime)}, so the current value cannot disagree
+ * with the history it comes from. This plugin only writes samples — and bounds them.
+ *
+ * <p><b>The retention bound is the plugin's.</b> {@code historyWindowMs} (default 10 minutes,
+ * floored at {@code sampleIntervalMs}) is how much history a history subscription promises to hold;
+ * it deletes rows older than that. Three consequences worth stating, each load-bearing:
+ *
+ * <ul>
+ * <li>the sweep runs <b>unconditionally on every tick</b>, before the sampler call — a promise of
+ * "at most {@code historyWindowMs}" must not be suspended by a sampler fault, and the guarded call
+ * returns early on failure. So a THROWING sampler ages its group out over the window (the derived
+ * dial returns to awaiting) rather than freezing on its last value;</li>
+ * <li>history is <b>adapter-tenure-scoped</b>: the ledger of what to age out lives on the
+ * subscription, so a restart could never reach pre-restart keys — they would leak permanently into
+ * the UI-server's long-lived materialized table and the aggregate's index. A history subscription
+ * therefore emits {@code onClear()} as its first act on (re)subscribe, and a source restart starts
+ * history empty;</li>
+ * <li>a <b>vanished</b> core or pool takes its history with it. An aggregate deletes a group only
+ * when its last member leaves, so retaining the history of a removed core would leave the derived
+ * row frozen at a stale reading for the whole window instead of vanishing at once, as it does
+ * today.</li>
+ * </ul>
+ *
+ * <p><b>{@code sampleTime} is monotonic within a tenure</b>, anchored to wall-clock once at
+ * {@link #start()} and advanced by the injected nano clock. It is half of the row key AND the
+ * {@code by} column of the derived {@code last}, so an NTP step backwards would otherwise both pin
+ * the dial to a future sample and silently overwrite a distinct one.
  *
  * <p><b>Lazy-native invariant (ADR-0024).</b> This class is instantiated under every monolith
  * profile (the preloaded registry reads {@link #descriptor()}), so the constructor, static state,
@@ -79,15 +112,21 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     public static final String COL_THREAD_COUNT = "threadCount";
     public static final String COL_START_TIME = "startTime";
 
-    /** The slice-2 per-core cpu table ({@code total} + {@code cpu0}…{@code cpuN}). */
-    public static final String CPU_TABLE = "cpu";
+    /** The per-core cpu history ({@code total} + {@code cpu0}…{@code cpuN}), one row per sweep. */
+    public static final String CPU_HISTORY_TABLE = "cpu-history";
     public static final String COL_CORE = "core";
     public static final String COL_PERCENT = "percent";
-    /** Shared by the cpu and memory tables: wall-clock micros at the sweep — the time x-axis. */
+    /** Shared by both history tables: monotonic micros at the sweep — the time x-axis. */
     public static final String COL_SAMPLE_TIME = "sampleTime";
+    /**
+     * Both history tables' synthetic single-column key, {@code "<key>@<sampleTime>"}. Deliberately
+     * NOT named {@code id}: {@code memory} keys on {@code id} carrying the POOL name, which the
+     * client's {@code seriesKey} and the memory gauge's filter column both read.
+     */
+    public static final String COL_SAMPLE_ID = "sampleId";
 
-    /** The slice-2 memory table ({@code physical} and {@code swap} pools). */
-    public static final String MEMORY_TABLE = "memory";
+    /** The memory history ({@code physical} and {@code swap} pools), one row per pool per sweep. */
+    public static final String MEMORY_HISTORY_TABLE = "memory-history";
     public static final String COL_ID = "id";
     public static final String COL_TOTAL_BYTES = "totalBytes";
     public static final String COL_USED_BYTES = "usedBytes";
@@ -98,6 +137,12 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     private static final String PLUGIN_ID = "soliscode.system";
     private static final int DEFAULT_SAMPLE_INTERVAL_MS = 2000;
     private static final int MIN_SAMPLE_INTERVAL_MS = 100;
+    /**
+     * How much history a history subscription promises to hold. 10 minutes matches the 600-point
+     * {@code historyDepth}/{@code maxPoints} the cpu panel already ships at 1 Hz — client and server
+     * promising the same window is the coherent pair.
+     */
+    private static final int DEFAULT_HISTORY_WINDOW_MS = 600_000;
     /** Consecutive sampler failures before health degrades (demo-system-app.md §failure modes). */
     private static final int DEGRADE_AFTER_FAILURES = 3;
 
@@ -110,7 +155,11 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     private SystemSampler sampler;
     private volatile HealthStatus lifecycle = HealthStatus.down("not started");
     private volatile int sampleIntervalMs = DEFAULT_SAMPLE_INTERVAL_MS;
+    private volatile int historyWindowMs = DEFAULT_HISTORY_WINDOW_MS;
     private volatile int processLimit;
+    /** The tenure's monotonic {@code sampleTime} origin: wall-clock micros and nanos at start(). */
+    private volatile long baseSampleMicros;
+    private volatile long baseSampleNanos;
 
     /** Production: the OSHI sampler (created lazily in {@link #start()}) and the system clocks. */
     public SystemInfoPlugin() {
@@ -136,6 +185,15 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         this.ctx = context;
         this.sampleIntervalMs = Math.max(MIN_SAMPLE_INTERVAL_MS,
                 context.config().getInt("sampleIntervalMs", DEFAULT_SAMPLE_INTERVAL_MS));
+        final int window = context.config().getInt("historyWindowMs", DEFAULT_HISTORY_WINDOW_MS);
+        // A window below one sweep would age every sample out the tick after it lands, leaving the
+        // derived current-value tables permanently empty. Floor it at the interval and say so.
+        this.historyWindowMs = Math.max(sampleIntervalMs, window);
+        if (window < sampleIntervalMs) {
+            context.logger().log(System.Logger.Level.WARNING,
+                    "historyWindowMs {0} is below sampleIntervalMs {1} — raised to the interval",
+                    window, sampleIntervalMs);
+        }
         this.processLimit = Math.max(0, context.config().getInt("processLimit", 0));
     }
 
@@ -144,6 +202,10 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
         // The one place native code loads (ADR-0024): the OSHI sampler is created only when the host
         // actually starts this source — never at class load, construction, or descriptor().
         sampler = samplerFactory.get();
+        // Anchor the tenure's sample clock: wall-clock ONCE, advanced by the monotonic nano clock
+        // thereafter, so an NTP step cannot move `sampleTime` backwards (it is half the row key).
+        baseSampleMicros = microsClock.getAsLong();
+        baseSampleNanos = nanoClock.getAsLong();
         lifecycle = HealthStatus.up();
     }
 
@@ -177,12 +239,15 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
         final SweepSubscription subscription = switch (table.tableId()) {
             case PROCESSES_TABLE -> new ProcessesSubscription(listener);
-            case CPU_TABLE -> new CpuSubscription(listener);
-            case MEMORY_TABLE -> new MemorySubscription(listener);
+            case CPU_HISTORY_TABLE -> new CpuHistorySubscription(listener);
+            case MEMORY_HISTORY_TABLE -> new MemoryHistorySubscription(listener);
             default -> throw new IllegalArgumentException("plugin " + PLUGIN_ID + " serves only '"
-                    + PROCESSES_TABLE + "'/'" + CPU_TABLE + "'/'" + MEMORY_TABLE + "', not '"
-                    + table.tableId() + "'");
+                    + PROCESSES_TABLE + "'/'" + CPU_HISTORY_TABLE + "'/'" + MEMORY_HISTORY_TABLE
+                    + "', not '" + table.tableId() + "'");
         };
+        // Before the first sweep can run: a history subscription resets the long-lived materialized
+        // table, because its retention ledger only covers what THIS subscription wrote.
+        subscription.onSubscribed();
         final Duration period = Duration.ofMillis(sampleIntervalMs);
         subscription.bind(ctx.scheduler().scheduleAtFixedRate(subscription::sweep, Duration.ZERO, period));
         active.add(subscription);
@@ -195,6 +260,11 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
 
     private static long nowMicros() {
         return System.currentTimeMillis() * 1_000L;
+    }
+
+    /** The tenure's monotonic sample instant: the wall-clock anchor plus the elapsed nano delta. */
+    private long sampleTimeMicros(final long atNanos) {
+        return baseSampleMicros + (atNanos - baseSampleNanos) / 1_000L;
     }
 
     /** CPU% between two samples of the same process; {@code 0} when the denominator is not positive. */
@@ -284,6 +354,11 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
 
         /** The sweep body: sample (via {@link #guarded}) and emit. */
         abstract void doSweep(long startNanos);
+
+        /** Called once on the subscribing thread, before the sweep task is scheduled. */
+        void onSubscribed() {
+            // Nothing by default; a history stream resets the downstream table here.
+        }
 
         final void sweep() {
             if (isClosed()) {
@@ -457,24 +532,114 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
     }
 
     /**
-     * The slice-2 per-core cpu stream: seed a row per core, then patch {@code percent} +
-     * {@code sampleTime} EVERY sweep — the x advance is what accrues chart points.
+     * A time-series history stream: one full row per sampled key per sweep, never patched, bounded
+     * by {@code historyWindowMs}. Owns the three things that make that bound hold — the retention
+     * ledger, the unconditional per-tick sweep, and the on-subscribe reset (see the class javadoc).
      */
-    private final class CpuSubscription extends SweepSubscription {
+    private abstract class HistorySubscription extends SweepSubscription {
+
+        /** key (core / pool id) → its live rows by {@code sampleTime}. Only the sweep thread touches it. */
+        private final Map<String, NavigableMap<Long, RecordKey>> history = new LinkedHashMap<>();
+
+        HistorySubscription(final SubscriptionListener subscriptionListener) {
+            super(subscriptionListener);
+        }
+
+        /** Sample and emit one sweep's rows; {@link #forgetUnseen} closes the vanished-key pass. */
+        abstract void sample(long startNanos, long sampleTime);
+
+        /**
+         * History is adapter-tenure-scoped: the ledger below only covers rows THIS subscription
+         * wrote, so anything a previous tenure left in the long-lived materialized table would be
+         * unreachable — it could never be enumerated, let alone aged out.
+         */
+        @Override
+        final void onSubscribed() {
+            listener.onClear();
+        }
+
+        @Override
+        final void doSweep(final long startNanos) {
+            // The sweep's own start instant, so every row of one sweep shares an x (and the derived
+            // `last(by: sampleTime)` sees one sample per key per tick).
+            final long sampleTime = sampleTimeMicros(startNanos);
+            // UNCONDITIONALLY, and before the sampler call: `sample` returns early when the guarded
+            // call fails, so retention written after it would never age anything out — a sampler
+            // fault would silently suspend the window the plugin promised.
+            expire(sampleTime);
+            sample(startNanos, sampleTime);
+        }
+
+        /** Record one sample of {@code key}, filing its row for later retention. */
+        final void emit(final String key, final long sampleTime, final FieldMap fields) {
+            final RecordKey rowKey = RecordKey.of(key + '@' + sampleTime);
+            // Ledger BEFORE delivery, unlike the processes stream's advance-on-success: a row that
+            // may have been half-delivered must still be reachable by the retention sweep, and a
+            // delete of a key that never landed is a downstream no-op. Leaking is the worse failure.
+            history.computeIfAbsent(key, k -> new TreeMap<>()).put(sampleTime, rowKey);
+            listener.onRecord(rowKey, fields);
+        }
+
+        /**
+         * Delete every row of every key absent from this sweep. A vanished core/pool must vanish
+         * from the DERIVED table immediately, and an aggregate only deletes a group when its last
+         * member leaves — so the group has to be emptied, not merely stopped.
+         */
+        final void forgetUnseen(final Set<String> seen) {
+            for (final String key : List.copyOf(history.keySet())) {
+                if (!seen.contains(key)) {
+                    drop(history.get(key), key);
+                }
+            }
+        }
+
+        /**
+         * Age out every row strictly OLDER than the window, across every key. Exclusive at the edge
+         * on purpose: a sample exactly {@code historyWindowMs} old is the window's last member, and
+         * evicting it would drain a single-member group (a window floored to one interval) to empty
+         * for the instant between this delete and the sweep's own row — a delete the derived table
+         * would publish.
+         */
+        private void expire(final long sampleTime) {
+            final long cutoff = sampleTime - historyWindowMs * 1_000L;
+            for (final String key : List.copyOf(history.keySet())) {
+                drop(history.get(key).headMap(cutoff, false), key);
+            }
+        }
+
+        /**
+         * Delete {@code doomed} (a view over the key's ledger) row by row, un-filing each only after
+         * its delete lands — a throwing listener leaves the rest filed, so the next sweep retries
+         * them rather than leaking them.
+         */
+        private void drop(final NavigableMap<Long, RecordKey> doomed, final String key) {
+            for (final Iterator<RecordKey> rows = doomed.values().iterator(); rows.hasNext();) {
+                final RecordKey rowKey = rows.next();
+                if (isClosed()) {
+                    return;
+                }
+                listener.onDelete(rowKey);
+                rows.remove();
+            }
+            history.computeIfPresent(key, (k, rows) -> rows.isEmpty() ? null : rows);
+        }
+    }
+
+    /** The per-core cpu history: one row per core per sweep, carrying that sweep's {@code percent}. */
+    private final class CpuHistorySubscription extends HistorySubscription {
 
         private final Map<String, CpuSample> prior = new HashMap<>();
 
-        CpuSubscription(final SubscriptionListener subscriptionListener) {
+        CpuHistorySubscription(final SubscriptionListener subscriptionListener) {
             super(subscriptionListener);
         }
 
         @Override
-        void doSweep(final long startNanos) {
+        void sample(final long startNanos, final long sampleTime) {
             final List<CpuSample> samples = guarded(sampler::cpu, "cpu");
             if (samples == null) {
                 return;
             }
-            final long sampleTime = microsClock.getAsLong();
             final Set<String> seen = new LinkedHashSet<>();
             for (final CpuSample sample : samples) {
                 if (isClosed()) {
@@ -482,98 +647,59 @@ public final class SystemInfoPlugin implements DataSourcePlugin {
                 }
                 seen.add(sample.core());
                 final CpuSample previous = prior.get(sample.core());
+                // First sight still reads 0 — the derived dial's awaiting → first-value transition
+                // is unchanged by history.
                 final double percent = previous == null ? 0.0 : coreCpuPercent(previous, sample);
-                if (previous == null) {
-                    listener.onRecord(RecordKey.of(sample.core()), FieldMap.builder()
-                            .string(COL_CORE, sample.core())
-                            .float64(COL_PERCENT, percent)
-                            .int64(COL_SAMPLE_TIME, sampleTime)
-                            .build());
-                } else {
-                    listener.onPatch(RecordKey.of(sample.core()), FieldMap.builder()
-                            .float64(COL_PERCENT, percent)
-                            .int64(COL_SAMPLE_TIME, sampleTime)
-                            .build());
-                }
+                emit(sample.core(), sampleTime, FieldMap.builder()
+                        .string(COL_SAMPLE_ID, sample.core() + '@' + sampleTime)
+                        .string(COL_CORE, sample.core())
+                        .float64(COL_PERCENT, percent)
+                        .int64(COL_SAMPLE_TIME, sampleTime)
+                        .build());
                 prior.put(sample.core(), sample);
             }
-            for (final String core : List.copyOf(prior.keySet())) {
-                if (!seen.contains(core)) {
-                    if (isClosed()) {
-                        return;
-                    }
-                    listener.onDelete(RecordKey.of(core));   // a core vanished (virtualized hosts)
-                    prior.remove(core);
-                }
-            }
+            prior.keySet().retainAll(seen);   // a core vanished (virtualized hosts): drop its deltas
+            forgetUnseen(seen);               // …and its history, so the derived group empties
             sweepFinished(startNanos, samples.size(), "cpu");
         }
     }
 
-    /** The slice-2 memory stream: {@code physical}/{@code swap} rows, usage patched every sweep. */
-    private final class MemorySubscription extends SweepSubscription {
+    /** The memory history: one row per {@code physical}/{@code swap} pool per sweep. */
+    private final class MemoryHistorySubscription extends HistorySubscription {
 
-        private final Set<String> emitted = new LinkedHashSet<>();
-        private final Map<String, Long> lastTotal = new HashMap<>();
-
-        MemorySubscription(final SubscriptionListener subscriptionListener) {
+        MemoryHistorySubscription(final SubscriptionListener subscriptionListener) {
             super(subscriptionListener);
         }
 
         @Override
-        void doSweep(final long startNanos) {
+        void sample(final long startNanos, final long sampleTime) {
             final List<MemorySample> samples = guarded(sampler::memory, "memory");
             if (samples == null) {
                 return;
             }
-            final long sampleTime = microsClock.getAsLong();
             final Set<String> seen = new LinkedHashSet<>();
             for (final MemorySample sample : samples) {
-                seen.add(sample.id());
                 if (isClosed()) {
                     return;
                 }
+                seen.add(sample.id());
                 final long used = sample.totalBytes() - sample.availableBytes();
                 // The degenerate case matches the cpu rule (demo-system-app.md §Slice 2b): a
                 // zero-capacity pool (swap on swapless hosts) reads 0%, never NaN.
                 final double usedPercent =
                         sample.totalBytes() <= 0 ? 0.0 : used * 100.0 / sample.totalBytes();
-                if (!emitted.contains(sample.id())) {
-                    listener.onRecord(RecordKey.of(sample.id()), FieldMap.builder()
-                            .string(COL_ID, sample.id())
-                            .int64(COL_TOTAL_BYTES, sample.totalBytes())
-                            .int64(COL_USED_BYTES, used)
-                            .int64(COL_AVAILABLE_BYTES, sample.availableBytes())
-                            .float64(COL_USED_PERCENT, usedPercent)
-                            .int64(COL_SAMPLE_TIME, sampleTime)
-                            .build());
-                    emitted.add(sample.id());
-                } else {
-                    final FieldMap.Builder patch = FieldMap.builder()
-                            .int64(COL_USED_BYTES, used)
-                            .int64(COL_AVAILABLE_BYTES, sample.availableBytes())
-                            .float64(COL_USED_PERCENT, usedPercent)
-                            .int64(COL_SAMPLE_TIME, sampleTime);
-                    final Long priorTotal = lastTotal.get(sample.id());
-                    if (priorTotal == null || priorTotal != sample.totalBytes()) {
-                        patch.int64(COL_TOTAL_BYTES, sample.totalBytes());
-                    }
-                    listener.onPatch(RecordKey.of(sample.id()), patch.build());
-                }
-                lastTotal.put(sample.id(), sample.totalBytes());
+                emit(sample.id(), sampleTime, FieldMap.builder()
+                        .string(COL_SAMPLE_ID, sample.id() + '@' + sampleTime)
+                        .string(COL_ID, sample.id())
+                        .int64(COL_TOTAL_BYTES, sample.totalBytes())
+                        .int64(COL_USED_BYTES, used)
+                        .int64(COL_AVAILABLE_BYTES, sample.availableBytes())
+                        .float64(COL_USED_PERCENT, usedPercent)
+                        .int64(COL_SAMPLE_TIME, sampleTime)
+                        .build());
             }
-            // Keyed-table stream contract: a pool absent from this sweep is deleted downstream
-            // (mirrors the cpu `seen` pass; the OSHI sampler always returns both pools today).
-            for (final String id : List.copyOf(emitted)) {
-                if (!seen.contains(id)) {
-                    if (isClosed()) {
-                        return;
-                    }
-                    listener.onDelete(RecordKey.of(id));
-                    emitted.remove(id);
-                    lastTotal.remove(id);
-                }
-            }
+            // A pool absent from this sweep takes its history with it, exactly as a core does.
+            forgetUnseen(seen);
             sweepFinished(startNanos, samples.size(), "memory");
         }
     }

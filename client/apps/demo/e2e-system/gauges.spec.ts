@@ -246,8 +246,11 @@ test('both gauge dials render and receive live values via the filtered one-row s
   await expect(page.locator('.sc-chart-error')).toHaveCount(0);
 
   // Each dial is a gauge series with the declared bounds, and — the #123 blocker's regression
-  // guard — the FILTERED subscription delivers the BOUND row's value (cpu 'total' sorts LAST in
-  // key order, so an unfiltered window would leave this dial awaiting forever).
+  // guard — the FILTERED subscription delivers the BOUND row's value, not whichever row a
+  // positional window happened to land on. (This originally reasoned that cpu 'total' sorts LAST
+  // in key order; since #136 made `cpu` a derived table its keys are the aggregate's
+  // length-prefixed encoding, under which 'total' is mid-window. The filter is the binding either
+  // way — that is the point of the guard.)
   for (const viewId of ['gauge-cpu', 'gauge-memory']) {
     await expect
       .poll(async () => (await readGauge(page, viewId))?.value, { timeout: 20_000 })
