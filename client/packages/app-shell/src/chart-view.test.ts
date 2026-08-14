@@ -1001,6 +1001,39 @@ describe('mountChartView — the window rides the subscription (T25, #137)', () 
     mounted.dispose();
   });
 
+  it('re-harvests a READOPTED binding with the NEW binding’s window rule, not the old one', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      container,
+      windowed(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    h.emitDelta({
+      upserts: [priceRow(9_000_000)],
+      patches: [],
+      deletes: [],
+      moves: [],
+      totalRows: 1,
+    });
+    expect(JSON.parse(h.subscribeSpecs[1]?.filter ?? '{}')).toHaveProperty('all');
+
+    // The readopted binding orders by a column the chart does not plot, so the new read must be
+    // UNWINDOWED. Harvesting before adopting the new state would aim the old binding's window at
+    // the new binding's column — a window over something the user cannot see.
+    expect(mounted.readopt?.(windowed({ chartHistory: { ...HISTORY, orderColumn: 'seq' } }))).toBe(
+      'adopted'
+    );
+
+    expect(h.subscribeSpecs).toHaveLength(3);
+    expect(h.subscribeSpecs[2]?.filter).toBeUndefined();
+    mounted.dispose();
+  });
+
   it('reads once, not on every delta, while the window is unchanged', () => {
     const h = makeHarness();
     const mounted = mountChartView(

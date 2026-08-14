@@ -250,7 +250,9 @@ export function mountChartView(
     | { kind: 'wait' };
 
   const windowIntent = (): WindowIntent => {
-    const binding = view.chartHistory;
+    // `adoptedView`, not the mount-time `view`: a readopt can replace the history binding, and
+    // deciding the window from the old one would apply an old column's span to a new column.
+    const binding = adoptedView.chartHistory;
     // No range, no history binding, or an aggregate that orders by a column the chart does not plot
     // — filtering `orderBy` while the chart draws x would window by something the user cannot see.
     if (binding === undefined || activeRange === null || binding.orderColumn !== binding.xColumn) {
@@ -410,7 +412,9 @@ export function mountChartView(
         // The bridge is the STATE channel, not the control's: it is needed whenever there is a
         // control to drive OR a history read whose window follows the active range.
         rangeBridge={
-          rangeOptions.length > 0 || view.chartHistory !== undefined ? rangeBridge : undefined
+          rangeOptions.length > 0 || adoptedView.chartHistory !== undefined
+            ? rangeBridge
+            : undefined
         }
         raf={paintFrame.raf}
       />
@@ -433,7 +437,7 @@ export function mountChartView(
           }}
           // The region's LIVE name (#131/#132) where the shell knows one — a single-view panel
           // declares no view title, so `view.title` alone would leave every control anonymous.
-          label={regionLabel?.get() ?? view.title}
+          label={regionLabel?.get() ?? adoptedView.title}
         />
         <div style={{ flex: '1 1 auto', minHeight: 0 }}>{chart}</div>
       </div>
@@ -470,6 +474,7 @@ export function mountChartView(
       if (nextConfig === undefined || nextView.table !== tableRef) {
         return 'needs-reload';
       }
+      let reharvest = false;
       const nextSpec = buildChartSubscribeSpec(tableRef, nextConfig);
       if (
         nextSpec.last !== subscribeSpec.last ||
@@ -497,8 +502,11 @@ export function mountChartView(
           nextHistory,
           backfillRowCount(nextConfig, DEFAULT_SERIES_CAP)
         );
-        maybeHarvest(true);
+        reharvest = true;
       }
+      // Adopt the new state BEFORE anything reads it. `windowIntent` decides from the CURRENT
+      // binding and `liveConfig`'s units, so harvesting first would aim the old binding's window at
+      // the new binding's column — precisely the mistake the orderBy≠x rule exists to prevent.
       adoptedView = nextView;
       // Through renderChart, NOT a bare root.render: rendering SolisChart alone would drop the
       // wrapper, the range control and the bridge, so an adopted config change would silently
@@ -508,6 +516,9 @@ export function mountChartView(
       // config carries only what the metadata declared, and no fresh SUBSCRIBED is coming.
       if (lastSchema !== undefined) {
         amendAxisUnits(lastSchema);
+      }
+      if (reharvest) {
+        maybeHarvest(true);
       }
       rangeOptions = rangeOptionsFor(liveConfig);
       renderChart();
