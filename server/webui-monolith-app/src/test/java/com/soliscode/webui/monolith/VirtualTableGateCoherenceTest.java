@@ -1,0 +1,119 @@
+package com.soliscode.webui.monolith;
+
+import java.util.List;
+
+import org.junit.jupiter.api.Test;
+import org.junit.jupiter.params.ParameterizedTest;
+import org.junit.jupiter.params.provider.MethodSource;
+
+import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.databind.ObjectMapper;
+import com.soliscode.webui.metadata.MetadataError;
+import com.soliscode.webui.metadata.MetadataValidator;
+
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+/**
+ * A virtual table passes through TWO independent gates, in two modules: {@link MetadataValidator}
+ * decides what may be PUBLISHED (webui-metadata) and {@link VirtualTableSpecParser} decides what can
+ * be RECONCILED into a running catalog (here). Each was well tested on its own — and they disagreed
+ * for the entire life of the {@code union} operator (#138), which the engine implements, the parser
+ * accepts, doc 06 documents, and the publish allow-list omitted. Every union test lived on the
+ * reconcile side, so nothing ever asked whether a pipeline that RECONCILES also PUBLISHES.
+ *
+ * <p>This is that question, asked of one document per operator. It is deliberately not a test of
+ * either gate's rules — those belong with each gate — but of the claim the two of them make
+ * together: that the set of pipelines the framework accepts is one set, not two.
+ */
+class VirtualTableGateCoherenceTest {
+
+    private static final ObjectMapper MAPPER = new ObjectMapper();
+
+    /** One document per pipeline operator doc 06 defines, each exercising it minimally. */
+    static List<org.junit.jupiter.params.provider.Arguments> operators() {
+        return List.of(
+                org.junit.jupiter.params.provider.Arguments.of("filter",
+                        """
+                        { "op": "filter", "input": "eu", "expr": "px > 0.0" }"""),
+                org.junit.jupiter.params.provider.Arguments.of("project",
+                        """
+                        { "op": "project", "input": "eu", "columns": ["id", "px"] }"""),
+                org.junit.jupiter.params.provider.Arguments.of("derive",
+                        """
+                        { "op": "derive", "input": "eu",
+                          "columns": [ {"id":"twice","type":"decimal","expr":"px * 2.0"} ] }"""),
+                org.junit.jupiter.params.provider.Arguments.of("join",
+                        """
+                        { "op": "filter", "input": "eu", "expr": "true" },
+                        { "op": "join", "right": "us", "on": {"id":"id"}, "select": {"other":"px"} }"""),
+                org.junit.jupiter.params.provider.Arguments.of("aggregate",
+                        """
+                        { "op": "aggregate", "input": "eu", "groupBy": ["id"],
+                          "aggregates": [ {"id":"total","fn":"sum","of":"px"} ] }"""),
+                // The operator this test exists for: implemented, documented, reconcilable — and
+                // unpublishable, because only one of the two gates had ever heard of it.
+                org.junit.jupiter.params.provider.Arguments.of("union",
+                        """
+                        { "op": "union", "inputs": ["eu", "us"] }"""));
+    }
+
+    @ParameterizedTest(name = "a `{0}` pipeline both publishes and reconciles")
+    @MethodSource("operators")
+    void aPipelineThatReconcilesAlsoPublishes(final String operator, final String pipeline) {
+        final String json = definition(pipeline);
+
+        final List<MetadataError> errors = new MetadataValidator().validate(json);
+        assertTrue(errors.isEmpty(),
+                () -> "the '" + operator + "' operator does not PUBLISH: " + errors);
+
+        final VirtualTableCatalog catalog = parse(json);
+        assertNotNull(catalog.virtualTables().get("derived"),
+                () -> "the '" + operator + "' operator does not RECONCILE");
+    }
+
+    /**
+     * The union key rule the parser enforces is the parser's alone — the validator has no access to
+     * per-table keys at that point — so a mismatched-key union publishes and is then rejected at
+     * reconcile. Pinned so the asymmetry is a recorded decision rather than a surprise: publish
+     * catches what a document can say, reconcile catches what it can mean.
+     */
+    @Test
+    void aKeyMismatchedUnionPublishesButIsRejectedAtReconcile() {
+        final String json = definition("""
+                { "op": "union", "inputs": ["eu", "by-name"] }""");
+        assertTrue(new MetadataValidator().validate(json).isEmpty(),
+                "the document is structurally valid — key alignment is not decidable here");
+        assertTrue(
+                org.junit.jupiter.api.Assertions
+                        .assertThrows(IllegalArgumentException.class, () -> parse(json))
+                        .getMessage().contains("does not match the head input"),
+                "reconcile is where a union's key alignment is decided");
+    }
+
+    private static VirtualTableCatalog parse(final String json) {
+        try {
+            return VirtualTableSpecParser.parse(MAPPER.readTree(json));
+        } catch (final JsonProcessingException e) {
+            throw new IllegalStateException(e);
+        }
+    }
+
+    /** Two same-shaped sources (plus one keyed differently) and a virtual table over {@code pipeline}. */
+    private static String definition(final String pipeline) {
+        return """
+            { "metadataVersion": "1.0",
+              "app": { "id": "coherence-app", "version": "1.0.0" },
+              "dataSources": [ { "id": "s", "plugin": "p" } ],
+              "tables": [
+                { "id": "eu", "type": "source", "source": "s", "key": ["id"],
+                  "columns": [ {"id":"id","type":"string"}, {"id":"px","type":"decimal"} ] },
+                { "id": "us", "type": "source", "source": "s", "key": ["id"],
+                  "columns": [ {"id":"id","type":"string"}, {"id":"px","type":"decimal"} ] },
+                { "id": "by-name", "type": "source", "source": "s", "key": ["px"],
+                  "columns": [ {"id":"id","type":"string"}, {"id":"px","type":"decimal"} ] },
+                { "id": "derived", "type": "virtual", "key": ["id"],
+                  "pipeline": [ %s ] }
+              ] }""".formatted(pipeline);
+    }
+}

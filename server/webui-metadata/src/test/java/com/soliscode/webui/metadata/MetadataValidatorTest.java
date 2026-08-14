@@ -1226,6 +1226,44 @@ class MetadataValidatorTest {
                 "reserved for the row's primary key");
     }
 
+    /**
+     * `union` is a doc-06 operator the view engine implements ({@code UnionOperator}) and the
+     * reconcile-time parser accepts — but the publish allow-list omitted it, so it was unreachable
+     * through metadata (#138). The reconcile side was well covered; nothing checked that a document
+     * which RECONCILES also PUBLISHES, which is the coherence
+     * {@code VirtualTableGateCoherenceTest} now pins.
+     */
+    @Test
+    void acceptsAUnionPipeline() {
+        assertValid(unionDefinition("[\"eu\", \"us\"]"));
+    }
+
+    /**
+     * A union names its inputs as an ARRAY, which the scalar `input`/`right` ref check never saw. An
+     * unchecked typo published clean and failed at RECONCILE — a log warning and a missing table
+     * instead of the publish error every other unknown table ref gets.
+     */
+    @Test
+    void rejectsAUnionInputThatNamesAnUnknownTable() {
+        assertRejected(unionDefinition("[\"eu\", \"nope\"]"), "unknown table: nope");
+    }
+
+    /** A two-source definition whose one virtual table unions {@code inputs}. */
+    private static String unionDefinition(final String inputs) {
+        return """
+            { "metadataVersion": "1.0",
+              "app": { "id": "union-app", "version": "1.0.0" },
+              "dataSources": [ { "id": "s", "plugin": "p" } ],
+              "tables": [
+                { "id": "eu", "type": "source", "source": "s", "key": ["id"],
+                  "columns": [ {"id":"id","type":"string"}, {"id":"px","type":"decimal"} ] },
+                { "id": "us", "type": "source", "source": "s", "key": ["id"],
+                  "columns": [ {"id":"id","type":"string"}, {"id":"px","type":"decimal"} ] },
+                { "id": "all-quotes", "type": "virtual", "key": ["id"],
+                  "pipeline": [ { "op": "union", "inputs": %s } ] }
+              ] }""".formatted(inputs);
+    }
+
     private void assertRejected(final String json, final String expected) {
         final List<MetadataError> errors = validator.validate(json);
         assertFalse(errors.isEmpty(), "expected validation errors");
