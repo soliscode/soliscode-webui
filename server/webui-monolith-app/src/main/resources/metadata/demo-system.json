@@ -289,7 +289,8 @@
           "chartType": "line",
           "xAxis": {
             "column": "sampleTime",
-            "type": "time"
+            "type": "time",
+            "ranges": ["30s", "1m", "5m"]
           },
           "seriesKey": "core",
           "seriesCap": 129,
