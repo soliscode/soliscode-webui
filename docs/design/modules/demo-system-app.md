@@ -483,16 +483,72 @@ The new tables take `requiredRoles: ["system.read"]`, the same posture as every 
   case; and the existing `charts.spec`/`gauges.spec`
   passing unchanged (asserted, not assumed — legend names come from the `core` column and the gauge
   filter still resolves).
-- **4-2 (client)**: charts bind the history table directly. The gap is NOT that the client cannot
-  plot a row-per-point table — `createSeriesFeeds` already binds in `update` mode keyed by x and its
-  own docblock says it is correct for a row-per-point table. The gap is the **`seriesKey` fan-out**:
-  each series binds a `keyFilter` of ONE representative row key, which cannot express "every row
-  where `core = X`", and both demo charts use `seriesKey`. Two further constraints this slice must
-  face: the panel store re-pumps ALL loaded rows into a feed on every notify (O(rows) per frame,
-  untenable at thousands), and the series buffer's `append` mode DROPS any x ≤ the last x while
-  `update` mode evicts by insertion order rather than by x — which fights the `sort: sampleTime desc`
-  windowed subscription this slice wants. #137's range control is the natural consumer of that
-  window; neither blocks the other.
+- **4-2 (client)**: charts **backfill** from the history table once, and keep streaming the derived
+  table. See §Slice 4-2 below — the shape changed at the design gate, and the paragraph this replaced
+  (charts binding the history table *continuously*) is recorded there as the rejected option.
+
+## Slice 4-2: chart history backfill (#136)
+
+A chart bound to `cpu` opens EMPTY and accrues one point per second, because the client's only source
+of past values is having watched them go by. The history table now holds them — but a chart cannot
+subscribe to it continuously, for two reasons measured at the gate, not assumed:
+
+- **A rank-ordered subscription is the wrong primitive for an append-only table.** `WindowDiffer`
+  emits one `Move` per rank-shifted row per diff cycle, and a time-ordered window over a table that
+  gains rows at one end and loses them at the other shifts *every* rank in the window on *every*
+  tick — ~1,000 Moves/sec at a 1,000-row window, for a consumer that never reads rank. Conflation
+  coalesces a key's moves to the net move; it does not remove them.
+- **A positional viewport cannot express "N points for each of M series."** `[first,last]` is over
+  the whole table's rank order, so N points × M series needs an M×N-row window: the cpu chart's
+  `seriesCap: 129` × `maxPoints: 600` would be 77,400 rows for a subscription that today costs 129.
+
+So the live binding is **unchanged** — the derived 13-row `cpu`, one row per core, exactly as it
+streams today — and history arrives as a **one-shot backfill**: a transient SUBSCRIBE to the history
+table sorted `sampleTime desc`, harvested once, then UNSUBSCRIBEd. The window is one page,
+`[0, maxViewportRows-1]`; note `ResumableSession.mapViewport` **clamps** an over-large viewport
+rather than rejecting it, so asking for more than the server's cap silently yields the cap. At the
+1,000-row default that is ~77 s of history across 13 cores, and ~8 minutes across the 2 memory pools
+— the depth is self-balancing in the series count, which is not known at config time. **Paging to
+the full window is #137's job**, not this slice's: the range control is what makes "show me more
+history" a user act rather than a fixed cost paid on every panel open.
+
+**The history table is derived, not declared.** No new metadata field: `cpu` is *already* declared as
+a single-stage `aggregate` over `cpu-history`, so the relationship is in the document. When a chart's
+bound table is virtual with one `aggregate` stage whose aggregates are all `last`, the chart's
+`seriesKey` equals the `groupBy` column, and the chart's x and y columns are `last` outputs, then
+each history row **is** a past row of the derived table by construction — provably the same series,
+which a declared `historySource: {table}` field could not guarantee (it could name a table that
+disagrees). Any of those conditions failing means no backfill and a chart that behaves exactly as
+today. An explicit field is the right answer only if a history source ever needs to be something the
+pipeline does not already name.
+
+**Ordering is the trap.** `SeriesBuffer.push` in `append` mode DROPS any `x < last.x` and counts it in
+`outOfOrderDrops` — so backfill points arriving after a live point would be silently discarded *and*
+would light up a real diagnostic. Backfill therefore does not go through `push` at all: `seed()` is a
+separate one-shot contract that merges by x, keeps the live value on a collision (live is
+authoritative), sorts ascending, and trims to the ring — and never touches the drop counter. Two
+further consequences: the harvest retains **rows**, not points, so a re-render that resolves
+`xAxis.microsToMillis` differently re-derives its points with the right conversion; and the seed is
+**epoch-scoped** — a gap re-snapshot clears every buffer by design (no mixed-epoch series), so the
+backfill re-runs on the live channel's re-`SUBSCRIBED` rather than being replayed from a stale cache.
+
+**The time axis now resolves statically, and that is not a tidy-up.** #111 resolves
+`xAxis.microsToMillis` from DECLARED column types and falls back to the runtime SUBSCRIBED schema
+when a virtual table declares none. A `last` aggregate is the case that fallback should never have
+had to handle: the x column is carried unchanged from a source table that DOES declare a type, so
+the interpreter now looks through `columnOf` to resolve it. The fallback amends the config and
+RE-INITS the chart — and until it lands the first points are pumped unconverted — so a chart that
+could resolve statically was painting one frame 1000× off the axis and then rebuilding its series,
+with a window where the chart momentarily has no series at all. Measured, not theorised: a probe of
+the demo cpu panel caught the first paint at `1786723670806136` (raw micros) before the re-init
+brought it back to millis. The runtime fallback stays for tables that genuinely have no declared
+type to resolve against.
+
+Backfill is scoped to the **`seriesKey` fan-out** (what both demo charts use). The fan-out builds a
+value's feeds lazily on reconcile, so a harvest can land before the feed exists: the controller holds
+the rows per value and drains them when the feed is built. The store's O(rows)-per-notify re-pump is
+untouched and stays out of this path — a backfill that went through `store.series()` would re-push
+every harvested row on every notify.
 
 
 ## Later slices (roadmap, not designed here)

@@ -160,6 +160,49 @@ export class SeriesBuffer {
     }
   }
 
+  /**
+   * Install a batch of HISTORICAL points (a one-shot backfill, #136) — deliberately not `pushMany`.
+   * `push` in append mode is the streaming contract: it drops any `x < last.x` and counts the drop
+   * in {@link outOfOrderDrops}. Backfill is older than whatever is already here almost by
+   * definition, so pushing it would discard the history AND light up a diagnostic that means
+   * "an upstream feed is delivering out of order" — which would then be a lie.
+   *
+   * Merges by x with the points already retained, keeping the EXISTING value on a collision: a live
+   * point is the authoritative observation for its instant, and a backfill row for the same instant
+   * is at best a duplicate of it. Sorts ascending (the invariant LTTB requires) and trims to the
+   * ring from the OLD end. Idempotent, and safe to call repeatedly — a re-seed after a re-snapshot
+   * clear rebuilds the same series.
+   */
+  seed(points: readonly SeriesPoint[]): void {
+    if (points.length === 0) {
+      return;
+    }
+    if (this.mode === 'update') {
+      // Update mode is keyed by x already; there is no ordering contract to violate. (Chart backfill
+      // does not use this path today — the seriesKey fan-out is append mode — but the primitive
+      // should not silently do nothing if it ever does.)
+      for (const p of points) {
+        if (!this.keyed.has(p.x)) {
+          this.push(p.x, p.y);
+        }
+      }
+      return;
+    }
+    const merged = new Map<number, number>();
+    for (const p of points) {
+      if (Number.isFinite(p.x) && Number.isFinite(p.y)) {
+        merged.set(p.x, p.y);
+      }
+    }
+    for (const p of this.points) {
+      merged.set(p.x, p.y); // live wins on a collision
+    }
+    const sorted = [...merged].sort((a, b) => a[0] - b[0]).map(([x, y]) => ({ x, y }));
+    this.points.length = 0;
+    this.points.push(...sorted.slice(Math.max(0, sorted.length - this.cap)));
+    this.dirtyFlag = true;
+  }
+
   /** Drop all retained points (on re-snapshot / GAP — charts.md: no mixed-epoch series). */
   clear(): void {
     this.points.length = 0;

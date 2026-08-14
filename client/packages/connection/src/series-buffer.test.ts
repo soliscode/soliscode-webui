@@ -157,3 +157,101 @@ describe('SeriesBuffer — dirty flag', () => {
     expect(buf.dirty).toBe(true);
   });
 });
+
+describe('SeriesBuffer — seed (history backfill, #136)', () => {
+  it('installs older points underneath live ones instead of dropping them', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    buf.push(300, 3); // a live point landed before the backfill came back
+
+    buf.seed([
+      { x: 100, y: 1 },
+      { x: 200, y: 2 },
+    ]);
+
+    // push() would have dropped both as out-of-order (they are older than the newest retained
+    // point) — which is exactly what makes a backfill need its own contract.
+    expect(buf.renderData()).toEqual([
+      { x: 100, y: 1 },
+      { x: 200, y: 2 },
+      { x: 300, y: 3 },
+    ]);
+    expect(buf.outOfOrderDrops).toBe(0);
+  });
+
+  it('sorts a descending harvest ascending — the server sends newest-first', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+
+    buf.seed([
+      { x: 300, y: 3 },
+      { x: 100, y: 1 },
+      { x: 200, y: 2 },
+    ]);
+
+    expect(buf.renderData().map((p) => p.x)).toEqual([100, 200, 300]);
+  });
+
+  it('keeps the LIVE value when a seeded point collides on x', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    buf.push(100, 999);
+
+    buf.seed([{ x: 100, y: 1 }]);
+
+    // The live observation is authoritative for its instant; a history row for the same instant is
+    // at best a duplicate of it.
+    expect(buf.renderData()).toEqual([{ x: 100, y: 999 }]);
+  });
+
+  it('trims a seed larger than the ring from the OLD end', () => {
+    const buf = new SeriesBuffer({ historyDepth: 3 });
+
+    buf.seed([
+      { x: 1, y: 1 },
+      { x: 2, y: 2 },
+      { x: 3, y: 3 },
+      { x: 4, y: 4 },
+      { x: 5, y: 5 },
+    ]);
+
+    expect(buf.renderData().map((p) => p.x)).toEqual([3, 4, 5]);
+  });
+
+  it('is idempotent, so a re-seed after an epoch clear rebuilds the same series', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    const history = [
+      { x: 100, y: 1 },
+      { x: 200, y: 2 },
+    ];
+
+    buf.seed(history);
+    buf.push(300, 3);
+    const before = buf.renderData();
+
+    buf.clear(); // what a gap re-snapshot does to every buffer
+    buf.seed(history);
+
+    expect(buf.renderData()).toEqual(before.filter((p) => p.x !== 300));
+  });
+
+  it('leaves the buffer and its drop counter untouched for an empty seed', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    buf.push(100, 1);
+    buf.renderData(); // consume dirty
+
+    buf.seed([]);
+
+    expect(buf.dirty).toBe(false);
+    expect(buf.outOfOrderDrops).toBe(0);
+  });
+
+  it('ignores non-finite seeded points rather than poisoning the axis', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+
+    buf.seed([
+      { x: 100, y: 1 },
+      { x: Number.NaN, y: 2 },
+      { x: 200, y: Number.POSITIVE_INFINITY },
+    ]);
+
+    expect(buf.renderData()).toEqual([{ x: 100, y: 1 }]);
+  });
+});

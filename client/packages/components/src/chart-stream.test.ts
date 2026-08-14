@@ -1,5 +1,5 @@
 import { PanelStore } from '@soliscode/connection';
-import type { DecodedDelta, DecodedRow } from '@soliscode/connection';
+import type { DecodedDelta, DecodedRow, PanelRow } from '@soliscode/connection';
 import { describe, expect, it } from 'vitest';
 
 import type { ChartViewConfig } from './chart-config.js';
@@ -1084,5 +1084,162 @@ describe('createPieFeed (#124)', () => {
     feed.setWindow(400);
     expect(feed.dirty).toBe(true);
     feed.dispose();
+  });
+});
+
+describe('createSeriesKeyController — history backfill (#136)', () => {
+  const config: ChartViewConfig = {
+    chartType: 'line',
+    series: [{ id: 's', column: 'percent' }],
+    xAxis: { column: 'sampleTime', type: 'time' },
+    seriesKey: 'core',
+    seriesCap: 8,
+    historyDepth: 100,
+  };
+  /** Harvested rows for one seriesKey value, in the server's newest-first order. */
+  const history = (core: string, points: [number, number][]): Map<string, PanelRow[]> =>
+    new Map([
+      [
+        core,
+        points.map(([sampleTime, percent], i) => ({
+          key: `${core}@${String(sampleTime)}`,
+          index: i,
+          fields: { core, sampleTime, percent },
+        })),
+      ],
+    ]);
+
+  it('seeds a series built AFTER the harvest — the fan-out discovers values lazily', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, config);
+
+    // The harvest lands first: no row has arrived, so no feed exists for 'cpu0' yet.
+    controller.seedHistory(
+      history('cpu0', [
+        [300, 3],
+        [100, 1],
+        [200, 2],
+      ])
+    );
+    expect(controller.feeds).toHaveLength(0);
+
+    store.applyDelta(
+      delta({ upserts: [row(0, 'k', { core: 'cpu0', sampleTime: 400, percent: 4 })], totalRows: 1 })
+    );
+    controller.reconcile();
+
+    // The retained rows drained into the feed when it was built — and sorted ascending underneath
+    // the live point, which `push` would have dropped as out-of-order.
+    expect(controller.feeds[0]?.renderData()).toEqual([
+      [100, 1],
+      [200, 2],
+      [300, 3],
+      [400, 4],
+    ]);
+  });
+
+  it('seeds a series that already exists when the harvest lands', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, config);
+    store.applyDelta(
+      delta({ upserts: [row(0, 'k', { core: 'cpu0', sampleTime: 400, percent: 4 })], totalRows: 1 })
+    );
+    controller.reconcile();
+    expect(controller.feeds[0]?.renderData()).toEqual([[400, 4]]);
+
+    controller.seedHistory(history('cpu0', [[100, 1]]));
+
+    expect(controller.feeds[0]?.renderData()).toEqual([
+      [100, 1],
+      [400, 4],
+    ]);
+  });
+
+  it('seeds only the values it harvested, leaving other series untouched', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, config);
+    store.applyDelta(
+      delta({
+        upserts: [
+          row(0, 'k0', { core: 'cpu0', sampleTime: 400, percent: 4 }),
+          row(1, 'k1', { core: 'total', sampleTime: 400, percent: 9 }),
+        ],
+        totalRows: 2,
+      })
+    );
+    controller.reconcile();
+
+    controller.seedHistory(history('cpu0', [[100, 1]]));
+
+    expect(controller.feeds[0]?.renderData()).toHaveLength(2);
+    expect(controller.feeds[1]?.renderData()).toEqual([[400, 9]]);
+  });
+
+  it('converts a micros x exactly as the live pump does', () => {
+    // Seeded and streamed points MUST land on the same scale — the whole chart is one axis.
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, {
+      ...config,
+      xAxis: { column: 'sampleTime', type: 'time', microsToMillis: true },
+    });
+    controller.seedHistory(history('cpu0', [[100_000, 1]]));
+    store.applyDelta(
+      delta({
+        upserts: [row(0, 'k', { core: 'cpu0', sampleTime: 200_000, percent: 2 })],
+        totalRows: 1,
+      })
+    );
+    controller.reconcile();
+
+    expect(controller.feeds[0]?.renderData()).toEqual([
+      [100, 1],
+      [200, 2],
+    ]);
+  });
+
+  it('re-seeds after a re-snapshot cleared the buffers, rather than losing the history', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, config);
+    store.applyDelta(
+      delta({ upserts: [row(0, 'k', { core: 'cpu0', sampleTime: 400, percent: 4 })], totalRows: 1 })
+    );
+    controller.reconcile();
+    controller.seedHistory(history('cpu0', [[100, 1]]));
+
+    // A gap re-snapshot drops every buffer's points by design (no mixed-epoch series)…
+    store.beginResnapshot();
+    store.commitResnapshot();
+    store.applyDelta(
+      delta({ upserts: [row(0, 'k', { core: 'cpu0', sampleTime: 500, percent: 5 })], totalRows: 1 })
+    );
+    controller.reconcile();
+    expect(controller.feeds[0]?.renderData()).toEqual([[500, 5]]);
+
+    // …and the fresh harvest for the new epoch restores the history under the new live points.
+    controller.seedHistory(history('cpu0', [[100, 1]]));
+    expect(controller.feeds[0]?.renderData()).toEqual([
+      [100, 1],
+      [500, 5],
+    ]);
+  });
+
+  it('ignores a harvested row missing the x or y column', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, config);
+    const partial: PanelRow[] = [
+      { key: 'a', index: 0, fields: { core: 'cpu0', sampleTime: 100, percent: 1 } },
+      { key: 'b', index: 1, fields: { core: 'cpu0', sampleTime: 200 } },
+      { key: 'c', index: 2, fields: { core: 'cpu0', percent: 3 } },
+    ];
+    controller.seedHistory(new Map([['cpu0', partial]]));
+    store.applyDelta(
+      delta({ upserts: [row(0, 'k', { core: 'cpu0', sampleTime: 400, percent: 4 })], totalRows: 1 })
+    );
+    controller.reconcile();
+
+    expect(controller.feeds[0]?.renderData()).toEqual([
+      [100, 1],
+      [400, 4],
+    ]);
   });
 });

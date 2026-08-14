@@ -25,6 +25,7 @@ import {
 } from '@soliscode/connection';
 import { createRoot } from 'react-dom/client';
 
+import { backfillRowCount, createChartHistoryHarvest } from './chart-history.js';
 import type { ViewModel } from './interpreter.js';
 import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
 
@@ -129,9 +130,23 @@ export function mountChartView(
   const offResnapshot = channel.onResnapshot(() => {
     store.beginResnapshot();
   });
+  // The history backfill (#136). Started on every SUBSCRIBED, not just the first: a gap re-snapshot
+  // clears every series buffer by design (no mixed-epoch series), so history is re-read for the new
+  // epoch rather than replayed from a stale cache. `undefined` when the bound table has no provable
+  // history source — the chart then accrues its points live, exactly as before.
+  const historyHarvest =
+    view.chartHistory === undefined
+      ? undefined
+      : createChartHistoryHarvest(
+          connection,
+          config,
+          view.chartHistory,
+          backfillRowCount(config, DEFAULT_SERIES_CAP)
+        );
   const offSubscribed = channel.onSubscribed((info) => {
     store.commitResnapshot();
     resolveAxisUnitsFromSchema(info);
+    historyHarvest?.start();
   });
   // Panel linking `resubscribe` (ADR-0016): a link filter overlay re-scopes the chart's subscription to
   // the linked instrument (e.g. symbol = AAPL); an empty/null overlay (unlink) restores the unscoped
@@ -205,6 +220,7 @@ export function mountChartView(
         host={host}
         visibility={visibility}
         regionLabel={regionLabel}
+        history={historyHarvest?.source}
         raf={paintFrame.raf}
       />
     );
@@ -217,6 +233,7 @@ export function mountChartView(
       offSubscribed();
       offReject();
       offLinkFilter?.();
+      historyHarvest?.dispose();
       channel.unsubscribe();
       // Unregister both scheduler members so the cohort split stays balanced and no disposed callback
       // lingers in the loop (the store's own teardown rides SolisChart's unmount below).

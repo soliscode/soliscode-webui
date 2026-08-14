@@ -10,6 +10,7 @@ import { expect, test } from './fixtures';
 interface SeriesSnapshot {
   name: string;
   points: number;
+  firstX: number;
   lastX: number;
 }
 
@@ -31,6 +32,7 @@ async function readSeries(page: Page, panelId: string): Promise<SeriesSnapshot[]
       : (o.series ?? []).map((s) => ({
           name: s.name ?? '',
           points: s.data?.length ?? 0,
+          firstX: s.data?.[0]?.[0] ?? 0,
           lastX: s.data?.[s.data.length - 1]?.[0] ?? 0,
         }));
   }, panelId);
@@ -105,4 +107,29 @@ test('the memory chart streams both pools', async ({ page }) => {
       { timeout: 20_000 }
     )
     .toBeGreaterThan(1);
+});
+
+// #136 slice 4-2 acceptance: the chart opens showing its PAST. Before the backfill, a freshly-opened
+// cpu panel started empty and accrued one point per second, so its x-span was however long you had
+// been watching. Now it is seeded from `cpu-history` — a one-shot read of the history table the
+// derived `cpu` is `last()` of — so the span covers the server's retained window immediately.
+test('the cpu chart opens seeded with history, not accruing from empty', async ({ page }) => {
+  const opened = Date.now();
+  await boot(page);
+  await expect(page.locator('[data-sc-panel="panel.cpu"] .sc-chart canvas').first()).toBeVisible({
+    timeout: 15_000,
+  });
+
+  // The differential that makes this a real assertion: a chart accruing live can only ever span the
+  // time since IT opened. Poll for the seed to land, then check the span against that elapsed time.
+  const spanMs = async (): Promise<number> => {
+    const total = (await readSeries(page, 'panel.cpu'))?.find((s) => s.name === 'total');
+    return total === undefined ? 0 : total.lastX - total.firstX;
+  };
+  await expect.poll(spanMs, { timeout: 20_000 }).toBeGreaterThan(10_000);
+
+  // Seeded, not merely long-running: the span exceeds the wall time this panel has been open. (The
+  // backfill is bounded by the server's viewport cap, so this is a floor, not the full window.)
+  expect(await spanMs()).toBeGreaterThan(Date.now() - opened);
+  await expect(page.locator('.sc-chart-error')).toHaveCount(0);
 });

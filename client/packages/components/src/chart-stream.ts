@@ -40,6 +40,12 @@ export interface SeriesFeed {
   setWindow(widthPx: number, heightPx?: number): void;
   /** Stop this feed's store subscription(s) so it (and its buffer) can be evicted — issue #22. */
   dispose(): void;
+  /**
+   * Install historical points underneath the live ones (#136) — a one-shot backfill, not a push
+   * (see `SeriesBuffer.seed`). Implemented only by the single-column x/y feed: a candlestick's bars
+   * are server-aggregated and a gauge has no history to hold, so both leave it undefined.
+   */
+  seed?(points: readonly { x: number; y: number }[]): void;
 }
 
 /** A single-column (x, y) series backed by one {@link SeriesBuffer}. */
@@ -52,6 +58,10 @@ class XyFeed implements SeriesFeed {
 
   get dirty(): boolean {
     return this.buffer.dirty;
+  }
+
+  seed(points: readonly { x: number; y: number }[]): void {
+    this.buffer.seed(points);
   }
 
   renderData(): ChartDatum[] {
@@ -323,6 +333,8 @@ interface LiveValue {
   repKey: string;
   ids: string[];
   feeds: SeriesFeed[];
+  /** The subset of `feeds` that can take a history seed, with the template each reads its y from (#136). */
+  seedable: { feed: SeriesFeed; template: ChartSeries }[];
 }
 
 /**
@@ -351,6 +363,14 @@ export interface SeriesKeyController {
   instances(): readonly SeriesInstance[];
   /** Feed the panel width to all feeds (and to feeds created by later reconciles). */
   setWindow(widthPx: number): void;
+  /**
+   * Install a harvested history backfill (#136): rows grouped by their `seriesKey` value, as
+   * delivered by a one-shot read of the bound table's history source. Seeds every live value's feeds
+   * now and RETAINS the rows, so a value whose series is built later (the fan-out discovers values
+   * lazily) still gets its history, and so a re-seed after an epoch clear rebuilds the same points.
+   * Rows are retained rather than points because the x conversion is applied at seed time.
+   */
+  seedHistory(rowsByValue: ReadonlyMap<string, readonly PanelRow[]>): void;
 }
 
 export function createSeriesKeyController(
@@ -370,6 +390,8 @@ export function createSeriesKeyController(
   const feeds: SeriesFeed[] = [];
   const instanceList: SeriesInstance[] = [];
   const live = new Map<string, LiveValue>();
+  /** Harvested history rows per seriesKey value (#136); retained for values not yet built. */
+  let history: ReadonlyMap<string, readonly PanelRow[]> = new Map();
   let width = 0;
 
   /** The seriesKey value of a row: the key column's value (or the row key when the column is absent). */
@@ -378,15 +400,52 @@ export function createSeriesKeyController(
     return raw === undefined ? row.key : String(raw);
   };
 
+  /** A finite number from a decoded field (decimals arrive as numeric strings), else undefined. */
+  const toNum = (raw: unknown): number | undefined => {
+    const n = typeof raw === 'number' ? raw : Number(raw);
+    return typeof raw !== 'boolean' && raw !== undefined && raw !== null && Number.isFinite(n)
+      ? n
+      : undefined;
+  };
+
+  /**
+   * The (x, y) points a history row set yields for one template. The x conversion MUST match the
+   * live pump's (`PanelStore.series`), or seeded and streamed points land on different scales.
+   */
+  const pointsFor = (
+    rows: readonly PanelRow[],
+    template: ChartSeries
+  ): { x: number; y: number }[] => {
+    const column = template.column;
+    if (column === undefined) {
+      return [];
+    }
+    const points: { x: number; y: number }[] = [];
+    for (const row of rows) {
+      const rawX = toNum(row.fields[config.xAxis.column]);
+      const x = rawX !== undefined && config.xAxis.microsToMillis === true ? rawX / 1000 : rawX;
+      const y = toNum(row.fields[column]);
+      if (x !== undefined && y !== undefined) {
+        points.push({ x, y });
+      }
+    }
+    return points;
+  };
+
   // Build the feeds + instances for one value bound to `rowKey`, appending the feeds to the shared feed
   // array (the flush scheduler iterates it live). The caller registers the returned instances (add) or
   // ignores them (re-point — the ids are unchanged).
   const buildFeeds = (
     value: string,
     rowKey: string
-  ): { instances: SeriesInstance[]; feeds: SeriesFeed[] } => {
+  ): {
+    instances: SeriesInstance[];
+    feeds: SeriesFeed[];
+    seedable: { feed: SeriesFeed; template: ChartSeries }[];
+  } => {
     const instances: SeriesInstance[] = [];
     const valueFeeds: SeriesFeed[] = [];
+    const seedable: { feed: SeriesFeed; template: ChartSeries }[] = [];
     for (const template of config.series) {
       // One ECharts series per (template, value). With a single template the id/name are the bare
       // value; with several, the template disambiguates them.
@@ -401,6 +460,13 @@ export function createSeriesKeyController(
       }
       if (width > 0) {
         feed.setWindow(width);
+      }
+      // Drain any harvested history for this value BEFORE the feed streams (#136). The fan-out
+      // discovers values lazily, so the backfill routinely lands before the series it belongs to
+      // exists; seeding here is what makes arrival order stop mattering.
+      seedFeed(feed, value, template);
+      if (feed.seed !== undefined) {
+        seedable.push({ feed, template });
       }
       feeds.push(feed);
       instances.push({ id, name, template });
@@ -423,7 +489,19 @@ export function createSeriesKeyController(
         }
       }
     }
-    return { instances, feeds: valueFeeds };
+    return { instances, feeds: valueFeeds, seedable };
+  };
+
+  /** Seed one feed from the retained history for `value`, if any (a no-op for a feed without `seed`). */
+  const seedFeed = (feed: SeriesFeed, value: string, template: ChartSeries): void => {
+    const rows = history.get(value);
+    if (rows === undefined || feed.seed === undefined) {
+      return;
+    }
+    const points = pointsFor(rows, template);
+    if (points.length > 0) {
+      feed.seed(points);
+    }
   };
 
   const disposeFeeds = (entry: LiveValue): void => {
@@ -452,7 +530,9 @@ export function createSeriesKeyController(
   // (the value is unchanged) so the ECharts series lives on — only its data buffer restarts.
   const repoint = (entry: LiveValue, newRow: PanelRow): void => {
     disposeFeeds(entry);
-    entry.feeds = buildFeeds(valueOf(newRow), newRow.key).feeds;
+    const rebuilt = buildFeeds(valueOf(newRow), newRow.key);
+    entry.feeds = rebuilt.feeds;
+    entry.seedable = rebuilt.seedable;
     entry.repKey = newRow.key;
   };
 
@@ -502,7 +582,7 @@ export function createSeriesKeyController(
       if (live.has(value)) {
         continue;
       }
-      const { instances, feeds: valueFeeds } = buildFeeds(value, row.key);
+      const { instances, feeds: valueFeeds, seedable } = buildFeeds(value, row.key);
       if (valueFeeds.length > 0) {
         instanceList.push(...instances);
         added.push(...instances);
@@ -510,6 +590,7 @@ export function createSeriesKeyController(
           repKey: row.key,
           ids: instances.map((instance) => instance.id),
           feeds: valueFeeds,
+          seedable,
         });
       }
       // A value whose templates all yielded null (a misconfigured chart) isn't recorded, so it's
@@ -526,6 +607,15 @@ export function createSeriesKeyController(
       width = widthPx;
       for (const feed of feeds) {
         feed.setWindow(widthPx);
+      }
+    },
+    seedHistory(rowsByValue: ReadonlyMap<string, readonly PanelRow[]>): void {
+      history = rowsByValue;
+      // Values already built get their history now; the rest drain in buildFeeds as they appear.
+      for (const [value, entry] of live) {
+        for (const { feed, template } of entry.seedable) {
+          seedFeed(feed, value, template);
+        }
       }
     },
   };
