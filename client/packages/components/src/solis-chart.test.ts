@@ -2,7 +2,12 @@ import { describe, expect, it } from 'vitest';
 
 // Importing SolisChart registers the tree-shaken ECharts modules at load; the parser is exercised
 // here, while the canvas-rendering component itself is covered by the dev-harness Playwright e2e.
-import { hiddenFromOption, parseChartViewState } from './solis-chart.js';
+import {
+  activeRangeSpan,
+  hiddenFromOption,
+  parseChartViewState,
+  resolveRangeClip,
+} from './solis-chart.js';
 
 describe('parseChartViewState', () => {
   it('returns an empty state for non-objects', () => {
@@ -87,5 +92,70 @@ describe('hiddenFromOption (#111 — the capture core)', () => {
   it('returns undefined when nothing was ever toggled (no selection map)', () => {
     expect(hiddenFromOption({ series: [{ id: 'a' }] })).toBeUndefined();
     expect(hiddenFromOption({})).toBeUndefined();
+  });
+});
+
+describe('activeRangeSpan (T22/T23, #137)', () => {
+  it('uses the metadata default when the user has never chosen', () => {
+    expect(activeRangeSpan(undefined, 300_000)).toBe(300_000);
+  });
+
+  it('honours an explicit choice over the default', () => {
+    expect(activeRangeSpan(60_000, 300_000)).toBe(60_000);
+  });
+
+  it('treats NULL as "the user zoomed away" — not as "no choice yet"', () => {
+    // The distinction is the whole reason the state is tri-valued: collapsing null to undefined
+    // would hand the range back on every remount, undoing the zoom the user just performed.
+    expect(activeRangeSpan(null, 300_000)).toBeUndefined();
+  });
+
+  it('is undefined when neither exists', () => {
+    expect(activeRangeSpan(undefined, undefined)).toBeUndefined();
+  });
+});
+
+describe('resolveRangeClip (T23, #137)', () => {
+  it('anchors the window at the newest x across ALL series, not per series', () => {
+    // A stalled series must not drag its own window back with it: anchored per series, the axis
+    // would span the union and show "the last minute" of nothing.
+    expect(resolveRangeClip(60_000, [1_000_000, 900_000, undefined])).toEqual({
+      min: 940_000,
+      max: 1_000_000,
+    });
+  });
+
+  it('is undefined with no range, and with a range but no data to anchor on', () => {
+    expect(resolveRangeClip(undefined, [1_000_000])).toBeUndefined();
+    expect(resolveRangeClip(60_000, [])).toBeUndefined();
+    expect(resolveRangeClip(60_000, [undefined, undefined])).toBeUndefined();
+  });
+});
+
+describe('parseChartViewState — range + absolute zoom (#137)', () => {
+  it('reads the absolute zoom values alongside the legacy percentages', () => {
+    expect(
+      parseChartViewState({ zoom: { start: 10, end: 90, startValue: 1000, endValue: 9000 } })
+    ).toEqual({ zoom: { start: 10, end: 90, startValue: 1000, endValue: 9000 } });
+  });
+
+  it('keeps reading a legacy percentage-only zoom', () => {
+    expect(parseChartViewState({ zoom: { start: 10, end: 90 } })).toEqual({
+      zoom: { start: 10, end: 90 },
+    });
+  });
+
+  it('ignores a partial absolute pair rather than restoring half a window', () => {
+    expect(parseChartViewState({ zoom: { start: 10, end: 90, startValue: 1000 } })).toEqual({
+      zoom: { start: 10, end: 90 },
+    });
+  });
+
+  it('reads a positive rangeSpan and a NULL one, but not a malformed value', () => {
+    expect(parseChartViewState({ rangeSpan: 60_000 }).rangeSpan).toBe(60_000);
+    expect(parseChartViewState({ rangeSpan: null }).rangeSpan).toBeNull();
+    expect(parseChartViewState({ rangeSpan: 0 }).rangeSpan).toBeUndefined();
+    expect(parseChartViewState({ rangeSpan: -5 }).rangeSpan).toBeUndefined();
+    expect(parseChartViewState({ rangeSpan: '5m' }).rangeSpan).toBeUndefined();
   });
 });

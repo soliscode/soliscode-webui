@@ -254,9 +254,9 @@
       }
     },
     {
-      "name": "unknown metadataVersion: rejected at publish (client tolerates unknown minors separately)",
+      "name": "unknown metadataVersion: rejected at publish (client tolerates unknown minors separately). Deliberately FAR out (1.99) rather than the next minor — this case pinned 1.7 and broke the moment #137 made 1.7 real",
       "metadata": {
-        "metadataVersion": "1.7",
+        "metadataVersion": "1.99",
         "app": {
           "id": "a",
           "version": "1"

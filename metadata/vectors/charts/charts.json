@@ -2195,6 +2195,933 @@
         "chartType": "line",
         "titlePosition": "bottom"
       }
+    },
+    {
+      "name": "x-axis range '5m' on a time axis: accepted at 1.7 and normalized to millis (T22/#137)",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time",
+                  "range": "5m"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "time",
+        "xAxisRangeSpan": 300000
+      }
+    },
+    {
+      "name": "x-axis range on a 'value' axis is a numeric SPAN, carried verbatim (T21/T22)",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "percent",
+                  "type": "value",
+                  "range": 250
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "value",
+        "xAxisRangeSpan": 250
+      }
+    },
+    {
+      "name": "x-axis range is fenced at 1.7: the server REJECTS at 1.6, the client stays lenient (ADR-0015)",
+      "metadata": {
+        "metadataVersion": "1.6",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time",
+                  "range": "5m"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["xAxis.range requires metadataVersion 1.7+"]
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "time",
+        "xAxisRangeSpanAbsent": true
+      }
+    },
+    {
+      "name": "a 'category' axis takes no range: rejected at publish rather than silently doing nothing",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "core",
+                  "type": "category",
+                  "range": "5m"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["not supported on a 'category' axis"]
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "category",
+        "xAxisRangeSpanAbsent": true
+      }
+    },
+    {
+      "name": "a malformed time range is a publish error, and the client DROPS it (a chart, not a break)",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time",
+                  "range": "5 minutes"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a duration like '5m'"]
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "time",
+        "xAxisRangeSpanAbsent": true
+      }
+    },
+    {
+      "name": "a non-positive 'value' range is rejected; the client drops it",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "percent",
+                  "type": "value",
+                  "range": 0
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a positive number"]
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "value",
+        "xAxisRangeSpanAbsent": true
+      }
+    },
+    {
+      "name": "an unknown x-axis type is a publish error; the client falls back to 'time' (ADR-0015 skew)",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "logarithmic"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown x-axis type: logarithmic"]
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "time"
+      }
+    },
+    {
+      "name": "an UNDECLARED x-axis type stays 'time' on both sides (the shipped default for a bare axis)",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "time"
+      }
+    },
+    {
+      "name": "a ZERO duration is rejected on both sides — the grammar says a POSITIVE integer",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time",
+                  "range": "0s"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a duration like '5m'"]
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "time",
+        "xAxisRangeSpanAbsent": true
+      }
+    },
+    {
+      "name": "an unrecognized axis kind takes NO range: rendering falls back to time, the range does not",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "tim",
+                  "range": "5m"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown x-axis type: tim"]
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "time",
+        "xAxisRangeSpanAbsent": true
+      }
+    },
+    {
+      "name": "a padded duration is rejected on BOTH sides — the grammar is anchored, not trimmed",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time",
+                  "range": " 5m "
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a duration like '5m'"]
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "time",
+        "xAxisRangeSpanAbsent": true
+      }
+    },
+    {
+      "name": "a NON-STRING axis kind is not an absent one: no range reaches the guessed axis",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": 123,
+                  "range": "5m"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown x-axis type"]
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "time",
+        "xAxisRangeSpanAbsent": true
+      }
+    },
+    {
+      "name": "an explicitly NULL axis kind is the 'time' default, and takes its range",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": null,
+                  "range": "2m"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "time",
+        "xAxisRangeSpan": 120000
+      }
     }
   ]
 }

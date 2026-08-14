@@ -92,12 +92,13 @@ describe('SeriesBuffer — append (time series)', () => {
     expect(buf.renderData().length).toBeLessThanOrEqual(50);
   });
 
-  it('clips render output to the zoom range without touching raw retention', () => {
+  it('clips render output to the range without touching raw retention', () => {
     const buf = new SeriesBuffer({ historyDepth: 1000 });
     for (let x = 0; x < 200; x++) {
       buf.push(x, x);
     }
-    buf.setWindow(1000, { min: 50, max: 60 });
+    // The clip moved off setWindow onto setClip (#137): a resize must not clear a chart's range.
+    buf.setClip({ min: 50, max: 60 });
     const data = buf.renderData();
     expect(data.every((p) => p.x >= 50 && p.x <= 60)).toBe(true);
     expect(buf.rawLength).toBe(200); // raw unaffected by the window
@@ -351,5 +352,69 @@ describe('SeriesBuffer — update-mode seeds carry the same ownership (#136)', (
       { x: 200, y: 99 },
       { x: 300, y: 3 },
     ]);
+  });
+});
+
+describe('SeriesBuffer — setClip (the chart range lever, #137)', () => {
+  const filled = (): SeriesBuffer => {
+    const buf = new SeriesBuffer({ historyDepth: 100 });
+    for (let x = 1; x <= 10; x++) {
+      buf.push(x * 100, x);
+    }
+    return buf;
+  };
+
+  it('clips rendering to the range without touching retention', () => {
+    const buf = filled();
+    buf.setClip({ min: 800, max: 1000 });
+
+    expect(buf.renderData().map((p) => p.x)).toEqual([800, 900, 1000]);
+    expect(buf.rawLength).toBe(10); // retention is untouched — clearing restores the whole series
+
+    buf.setClip(undefined);
+    expect(buf.renderData()).toHaveLength(10);
+  });
+
+  it('clips BEFORE downsampling, so a short range keeps its detail', () => {
+    // The reason the range is a buffer clip and not an axis window: windowing the axis would show a
+    // slice of an already-downsampled whole, so a short range over dense history under-renders.
+    const dense = new SeriesBuffer({ historyDepth: 1000, maxPoints: 5 });
+    for (let x = 0; x < 1000; x++) {
+      dense.push(x, x);
+    }
+    dense.setClip({ min: 995, max: 999 });
+
+    // Five points survive the clip and fit the budget exactly — none are downsampled away.
+    expect(dense.renderData().map((p) => p.x)).toEqual([995, 996, 997, 998, 999]);
+  });
+
+  it('is idempotent by VALUE so an idle chart does not repaint forever', () => {
+    // The chart re-applies the same range on every flush, and a dirty buffer is what schedules a
+    // repaint — an unconditional dirty here would defeat the hidden-panel paint pause.
+    const buf = filled();
+    buf.setClip({ min: 800, max: 1000 });
+    buf.renderData(); // consume dirty
+
+    buf.setClip({ min: 800, max: 1000 });
+    expect(buf.dirty).toBe(false);
+
+    buf.setClip({ min: 700, max: 1000 });
+    expect(buf.dirty).toBe(true);
+  });
+
+  it('does not fight setWindow: a resize keeps the clip, a clip keeps the budget', () => {
+    const buf = filled();
+    buf.setClip({ min: 800, max: 1000 });
+    buf.setWindow(400); // a resize
+    expect(buf.renderData().map((p) => p.x)).toEqual([800, 900, 1000]);
+  });
+
+  it('reports the newest retained x in both modes — the chart-wide range anchor', () => {
+    expect(filled().newestX()).toBe(1000);
+    const keyed = new SeriesBuffer({ historyDepth: 10, mode: 'update' });
+    keyed.push(500, 1);
+    keyed.push(100, 2);
+    expect(keyed.newestX()).toBe(500);
+    expect(new SeriesBuffer({ historyDepth: 10 }).newestX()).toBeUndefined();
   });
 });

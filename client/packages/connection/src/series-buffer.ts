@@ -243,13 +243,56 @@ export class SeriesBuffer {
   }
 
   /**
-   * Set the render budget from the panel's pixel width (≈ 2× width, charts.md downsampling handoff)
-   * and an optional zoom range. Marks the buffer dirty so the next `renderData` re-downsamples.
+   * Set the render budget from the panel's pixel width (≈ 2× width, charts.md downsampling handoff).
+   * Marks the buffer dirty so the next `renderData` re-downsamples.
+   *
+   * <p>Deliberately does NOT touch the clip. It used to take an optional range and assign it
+   * unconditionally, so a RESIZE — which never has one to pass — silently cleared the chart's active
+   * range (#137). The clip has exactly one owner, {@link setClip}.
    */
-  setWindow(widthPx: number, range?: SeriesRange): void {
+  setWindow(widthPx: number): void {
     this.budget = Math.max(2, Math.ceil(widthPx * 2));
+    this.dirtyFlag = true;
+  }
+
+  /**
+   * Clip rendering to an inclusive x range — the chart's active RANGE (features/charts.md T22/#137),
+   * separate from {@link setWindow}'s pixel budget so a resize and a range don't overwrite each
+   * other. Raw retention is untouched: clearing the clip restores the whole retained series.
+   *
+   * <p>Clipping here rather than at the axis is the point (T23): the clip runs BEFORE LTTB, so a
+   * short range over dense history downsamples the window rather than downsampling the whole
+   * retention and then showing a slice of the result.
+   *
+   * <p>Idempotent by VALUE — an unchanged clip does not mark the buffer dirty. The chart re-applies
+   * the same range on every flush, and a dirty buffer is what schedules a repaint; without this an
+   * idle chart with a range would repaint forever and never pause while hidden.
+   */
+  setClip(range: SeriesRange | undefined): void {
+    const current = this.range;
+    if (
+      range === undefined
+        ? current === undefined
+        : current !== undefined && current.min === range.min && current.max === range.max
+    ) {
+      return;
+    }
     this.range = range;
     this.dirtyFlag = true;
+  }
+
+  /** The newest retained x, or undefined when empty — the chart anchors a trailing range on it. */
+  newestX(): number | undefined {
+    if (this.mode === 'update') {
+      let max: number | undefined;
+      for (const x of this.keyed.keys()) {
+        if (max === undefined || x > max) {
+          max = x;
+        }
+      }
+      return max;
+    }
+    return this.points[this.points.length - 1]?.x;
   }
 
   /** True since the last `renderData` if points changed or the window moved. */

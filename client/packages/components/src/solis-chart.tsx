@@ -93,7 +93,21 @@ export interface ChartVisibility {
 
 /** Persisted chart view state (charts.md): the dataZoom window and which series are HIDDEN. */
 export interface ChartViewState {
-  zoom?: { start: number; end: number };
+  /**
+   * The user's explicit zoom. `startValue`/`endValue` are ABSOLUTE axis values (T23/#137): a
+   * percentage means a different window as the data grows, and a different one again the instant an
+   * active range changes the extent — so clearing a range would make the view jump. `start`/`end`
+   * percentages are still READ (legacy state keeps working) and are used when the absolute pair is
+   * unavailable.
+   */
+  zoom?: { start: number; end: number; startValue?: number; endValue?: number };
+  /**
+   * The x-axis range the chart is showing (T22/T23, #137), as the declared SPAN — never a computed
+   * min/max, which would be meaningless a minute later. Tri-state on purpose:
+   * `undefined` ⇒ use the metadata default; a number ⇒ this span; `null` ⇒ the user zoomed away
+   * from the range and wants no range at all.
+   */
+  rangeSpan?: number | null;
   /**
    * Series the user explicitly toggled OFF (#111). A HIDDEN-list, deliberately: the original
    * `visibleSeries` allowlist hid every series NOT on it, so a list captured against a transient
@@ -117,8 +131,18 @@ export function parseChartViewState(raw: unknown): ChartViewState {
   if (typeof zoom === 'object' && zoom !== null) {
     const z = zoom as Record<string, unknown>;
     if (typeof z['start'] === 'number' && typeof z['end'] === 'number') {
-      state.zoom = { start: z['start'], end: z['end'] };
+      state.zoom = {
+        start: z['start'],
+        end: z['end'],
+        ...(typeof z['startValue'] === 'number' && typeof z['endValue'] === 'number'
+          ? { startValue: z['startValue'], endValue: z['endValue'] }
+          : {}),
+      };
     }
+  }
+  const range = obj['rangeSpan'];
+  if (range === null || (typeof range === 'number' && Number.isFinite(range) && range > 0)) {
+    state.rangeSpan = range;
   }
   const hidden = obj['hiddenSeries'];
   if (Array.isArray(hidden) && hidden.every((v): v is string => typeof v === 'string')) {
@@ -199,16 +223,61 @@ function legendNames(chart: EChartsType): string[] {
   return option.legend?.[0]?.data ?? [];
 }
 
-/** The current dataZoom window as start/end percentages, or undefined when unzoomed. */
-function readZoom(chart: EChartsType): { start: number; end: number } | undefined {
+/**
+ * The current dataZoom window. Percentages always; ABSOLUTE axis values too when ECharts resolved
+ * them (T23/#137) — those are what survive a change in the data extent, so they are preferred on
+ * restore and the percentages are the fallback for state saved before this existed.
+ */
+function readZoom(chart: EChartsType): ChartViewState['zoom'] {
   const option = chart.getOption() as unknown as {
-    dataZoom?: { start?: number; end?: number }[];
+    dataZoom?: { start?: number; end?: number; startValue?: number; endValue?: number }[];
   };
   const dz = option.dataZoom?.[0];
   if (dz === undefined || typeof dz.start !== 'number' || typeof dz.end !== 'number') {
     return undefined;
   }
-  return { start: dz.start, end: dz.end };
+  return {
+    start: dz.start,
+    end: dz.end,
+    ...(typeof dz.startValue === 'number' && typeof dz.endValue === 'number'
+      ? { startValue: dz.startValue, endValue: dz.endValue }
+      : {}),
+  };
+}
+
+/**
+ * The range the chart should be showing (features/charts.md T22/T23, #137). Tri-state, and the
+ * middle state is the whole point: `undefined` in view state means "never chosen, use the metadata
+ * default", while `null` means the user zoomed AWAY from the range and must not have it handed back
+ * on the next mount.
+ */
+export function activeRangeSpan(
+  saved: number | null | undefined,
+  declared: number | undefined
+): number | undefined {
+  return saved === undefined ? declared : (saved ?? undefined);
+}
+
+/**
+ * The absolute clip a trailing range resolves to, anchored CHART-WIDE at the newest x across every
+ * series (T23) — never per series. Anchoring per series would let a STALLED series draw its own
+ * trailing window at its own old x while the axis spanned the union of both, which is "the last 5
+ * minutes" of nothing. Undefined when there is no range, or no data to anchor on yet.
+ */
+export function resolveRangeClip(
+  span: number | undefined,
+  newestPerSeries: readonly (number | undefined)[]
+): { min: number; max: number } | undefined {
+  if (span === undefined) {
+    return undefined;
+  }
+  let newest: number | undefined;
+  for (const x of newestPerSeries) {
+    if (x !== undefined && (newest === undefined || x > newest)) {
+      newest = x;
+    }
+  }
+  return newest === undefined ? undefined : { min: newest - span, max: newest };
 }
 
 /** The option shape {@link hiddenFromOption} inspects (a getOption() subset; exported for tests). */
@@ -359,13 +428,46 @@ export function SolisChart({
       }
     };
 
+    // The active range (T22/T23): the user's choice if they made one, else the metadata default.
+    // `null` is a choice — "I zoomed away from the range" — so it must not fall back to the default.
+    let activeSpan: number | undefined = activeRangeSpan(
+      viewState.rangeSpan,
+      config.xAxis.rangeSpan
+    );
+
+    /**
+     * Push the active range onto every feed as an absolute clip, anchored CHART-WIDE at the newest x
+     * across series (T23). Per series, a stalled series would draw its own trailing window at its own
+     * old x while the axis spanned the union — not "the last 5 minutes" of anything. `setClip` is
+     * idempotent by value, so an idle chart does not repaint itself forever.
+     */
+    const applyRange = (): void => {
+      const clip = resolveRangeClip(
+        activeSpan,
+        feeds.map((feed) => feed.newestX?.())
+      );
+      for (const feed of feeds) {
+        feed.setClip?.(clip);
+      }
+    };
+
+    // A PROGRAMMATIC dataZoom dispatch (restoring saved zoom at mount) fires the same event a user
+    // gesture does. Without this guard every reload would read it as "the user zoomed" and clear the
+    // range — the feature would work exactly once per panel (T23).
+    let programmaticZoom = false;
+
     const onZoom = (): void => {
-      if (chart === null) {
+      if (chart === null || programmaticZoom) {
         return;
       }
       const zoom = readZoom(chart);
       if (zoom !== undefined) {
-        viewState = { ...viewState, zoom };
+        // Zoom is the more specific act and wins: it clears the range. Absolute zoom values mean the
+        // view does NOT jump when the clip lifts and the full retention comes back.
+        activeSpan = undefined;
+        viewState = { ...viewState, zoom, rangeSpan: null };
+        applyRange();
+        requestPaintRef();
         persist();
       }
     };
@@ -529,11 +631,17 @@ export function SolisChart({
       }
       // A reused view id's stale zoom must not dispatch against an option with no dataZoom (#123).
       if (!isNonCartesian && viewState.zoom !== undefined) {
-        c.dispatchAction({
-          type: 'dataZoom',
-          start: viewState.zoom.start,
-          end: viewState.zoom.end,
-        });
+        const saved = viewState.zoom;
+        programmaticZoom = true;
+        try {
+          c.dispatchAction(
+            saved.startValue !== undefined && saved.endValue !== undefined
+              ? { type: 'dataZoom', startValue: saved.startValue, endValue: saved.endValue }
+              : { type: 'dataZoom', start: saved.start, end: saved.end }
+          );
+        } finally {
+          programmaticZoom = false;
+        }
       }
       c.on('datazoom', onZoom);
       c.on('legendselectchanged', onLegend);
@@ -607,15 +715,27 @@ export function SolisChart({
         return;
       }
       controller.seedHistory(history.get());
+      // Seeding moves the series' extent, so the range's anchor moves with it. Without this a
+      // harvest that lands AFTER mount (the normal case — it is a round-trip) would paint
+      // unclipped until some unrelated store change happened to re-anchor it.
+      applyRange();
       requestPaintRef();
     };
     seedFromHistory();
     const offHistory = history?.onChange(seedFromHistory);
+    // Unconditionally, not just via the seed: a static chart (and a seriesKey chart with no history
+    // source) never enters `seedFromHistory` at all, so without this its already-loaded rows paint
+    // UNCLIPPED until some later store notify happens to re-anchor them.
+    applyRange();
 
     const offData = store.onChange(() => {
       const visible = isVisible();
       if (controller !== null && chart !== null) {
         const { added, evicted } = controller.reconcile();
+        // Re-anchor BEFORE anything reads render data (T23). `syncLiveSeries` re-supplies the
+        // survivors immediately rather than waiting for the scheduled flush, so anchoring after it
+        // would paint one frame against the PREVIOUS newest-x and then correct itself.
+        applyRange();
         if (visible) {
           if (evicted.length > 0) {
             syncLiveSeries(chart); // remove the evicted series (and re-supply the survivors)
@@ -623,6 +743,8 @@ export function SolisChart({
             registerSeries(chart, added); // incremental add (the common growth path)
           }
         }
+      } else {
+        applyRange();
       }
       if (visible) {
         requestPaint();

@@ -377,9 +377,11 @@ function isSeriesKeyed(config: ChartViewConfig): boolean {
  */
 export function buildChartOption(config: ChartViewConfig, volumeTint?: VolumeTint): EChartsOption {
   const dynamic = isSeriesKeyed(config);
-  // A time axis auto-scales to its data extent; a category axis derives its categories from the x
-  // values (`scale` is a value/log-axis option only, so it lives on the y axis).
-  const xType = config.xAxis.type === 'time' ? 'time' : 'category';
+  // A time/value axis auto-scales to its data extent; a category axis derives its categories from
+  // the x values (`scale` is a value/log-axis option only, so it lives on the y axis). The three
+  // kinds map 1:1 onto ECharts' own (T21) — the interpreter has already resolved the declared kind
+  // fail-closed, so there is no default-to-time guess left to make here.
+  const xType = config.xAxis.type;
   const wholeOption = optionBuilders.get(config.chartType);
   if (wholeOption !== undefined) {
     return wholeOption(config); // a non-cartesian type: self-contained, no cartesian scaffold

@@ -78,8 +78,12 @@ export interface ChartSeries {
 export interface ChartXAxis {
   /** The x-value column ref. */
   column: string;
-  /** Axis kind: a time axis (epoch values) or a discrete category axis. */
-  type: 'time' | 'category';
+  /**
+   * Axis kind (features/charts.md T21): a time axis (epoch values), a numeric `value` axis, or a
+   * discrete category axis. Resolved FAIL-CLOSED by the interpreter — an unknown declared kind is
+   * not silently read as `time`.
+   */
+  type: 'time' | 'value' | 'category';
   /** Optional tick/label format id (timestamp formats for a time axis). */
   format?: string;
   /**
@@ -89,6 +93,14 @@ export interface ChartXAxis {
    * untouched (flag absent).
    */
   microsToMillis?: boolean;
+  /**
+   * The default trailing window the chart opens on (features/charts.md T22, metadata 1.7) in the
+   * AXIS's own units: milliseconds for `time` (the converted unit — see {@link microsToMillis}), the
+   * x column's own numeric units for `value`. The metadata grammar is type-aware (`"5m"` for time, a
+   * number for value); the interpreter normalizes it to this span. Absent ⇒ the chart shows
+   * everything it retains, as it always did.
+   */
+  rangeSpan?: number;
 }
 
 /** The normalized `type: "chart"` view configuration (doc 07; features/charts.md §Metadata). */

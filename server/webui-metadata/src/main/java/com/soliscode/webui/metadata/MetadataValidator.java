@@ -47,6 +47,10 @@ public final class MetadataValidator {
     private static final Set<String> VIEW_TYPES = Set.of("table", "chart", "form", "editor", "custom");
     private static final Set<String> CHART_TYPES =
             Set.of("line", "area", "bar", "candlestick", "gauge", "pie");
+    /** The x-axis kinds a cartesian chart may declare (features/charts.md T21, #137). */
+    private static final Set<String> X_AXIS_TYPES = Set.of("time", "value", "category");
+    /** A `time` axis range: a positive integer with a unit suffix (features/charts.md T22). */
+    private static final Pattern RANGE_DURATION = Pattern.compile("^[1-9]\\d*[smhd]$");
     /** Column types a gauge may bind (features/charts/gauge.md T16). */
     private static final Set<String> NUMERIC_COLUMN_TYPES = Set.of("int64", "float64", "decimal");
     /** The aggregate functions doc 06 defines; the indexed three are fenced at metadataVersion 1.6. */
@@ -66,7 +70,8 @@ public final class MetadataValidator {
     private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings", "add-panel");
     // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
-    private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6");
+    private static final Set<String> KNOWN_METADATA_VERSIONS =
+            Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -208,6 +213,7 @@ public final class MetadataValidator {
         private boolean schema14;
         private boolean schema15;
         private boolean schema16;
+        private boolean schema17;
 
         private Context(final JsonNode document) {
             this.root = document;
@@ -231,6 +237,7 @@ public final class MetadataValidator {
             this.schema14 = this.schema13 && !"1.3".equals(version);
             this.schema15 = this.schema14 && !"1.4".equals(version);
             this.schema16 = this.schema15 && !"1.5".equals(version);
+            this.schema17 = this.schema16 && !"1.6".equals(version);
             validateApp();
             collectIds();
             validateDataSources();
@@ -819,6 +826,59 @@ public final class MetadataValidator {
             }
         }
 
+        /**
+         * The x-axis kind + trailing range (features/charts.md T21/T22, #137, metadataVersion 1.7).
+         *
+         * <p>"Range" means a different thing per axis kind, so the grammar is type-aware: a DURATION
+         * for {@code time} ({@code 30s}/{@code 5m}/{@code 1h}/{@code 1d}), a positive NUMBER for
+         * {@code value}. A {@code category} axis takes none at all — its x values never reach a
+         * client series buffer (the data plane coerces x to a number), so a span would clip against
+         * numbers that do not exist, and accepting the declaration would let an author ship
+         * something that silently does nothing.
+         *
+         * <p>The unknown-kind case is an ERROR here while the client leniently falls back to
+         * {@code time} — the recorded ADR-0015 asymmetry (strict at publish, tolerant at render),
+         * pinned by the charts drift vectors.
+         */
+        private void validateXAxisRange(final JsonNode xAxis, final String base) {
+            final JsonNode typeNode = xAxis.path("type");
+            final String type = typeNode.isMissingNode() || typeNode.isNull()
+                    ? "time" : typeNode.asText("");
+            if (!X_AXIS_TYPES.contains(type)) {
+                err(base + "/type", "unknown x-axis type: " + type
+                        + " (known: " + new TreeSet<>(X_AXIS_TYPES) + ")");
+                return;
+            }
+            final JsonNode range = xAxis.path("range");
+            if (range.isMissingNode() || range.isNull()) {
+                return;
+            }
+            if (!schema17) {
+                err(base + "/range", "xAxis.range requires metadataVersion 1.7+");
+                return;
+            }
+            switch (type) {
+                case "category" -> err(base + "/range",
+                        "xAxis.range is not supported on a 'category' axis");
+                case "value" -> {
+                    // FINITE, not merely positive: an out-of-double-range literal parses to
+                    // Infinity here while the client's own numeric parse rejects it — a grammar the
+                    // two sides disagree about is worse than a strict one.
+                    if (!range.isNumber() || !Double.isFinite(range.asDouble())
+                            || range.asDouble() <= 0) {
+                        err(base + "/range", "a 'value' axis range must be a positive number: "
+                                + range.asText());
+                    }
+                }
+                default -> {
+                    if (!range.isTextual() || !RANGE_DURATION.matcher(range.asText()).matches()) {
+                        err(base + "/range", "a 'time' axis range must be a duration like '5m' "
+                                + "(<positive integer><s|m|h|d>): " + range.asText());
+                    }
+                }
+            }
+        }
+
         /** legendPosition (charts.md T13, #117): optional; when present it must be the enum. */
         private void validateLegendPosition(final JsonNode config, final String base) {
             final JsonNode legendPosition = config.path("legendPosition");
@@ -988,6 +1048,7 @@ public final class MetadataValidator {
             if (config.path("xAxis").path("column").asText("").isEmpty()) {
                 err(base + "/config/xAxis", "a chart requires an 'xAxis.column'");
             }
+            validateXAxisRange(config.path("xAxis"), base + "/config/xAxis");
             validateLegendPosition(config, base);
             validateTitlePosition(config, base);
             final JsonNode series = config.path("series");
