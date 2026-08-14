@@ -283,9 +283,14 @@ findings today, and this slice adds none.
   throws), mirroring the simulator's multi-table shape.
 - **Metadata**: `demo-system.json` adds the two tables and two panels — `panel.cpu` (chart,
   `line`, `xAxis: sampleTime/time`, `seriesKey: core`, series `percent`, **explicit
-  `seriesCap: 129`** — the subscribe window is the first N rows in record-key order and
-  `total` sorts after `cpu*`, so the default 64-row window would drop it on a 64+-core host;
-  129 keeps `total` in-window up to 128 cores) and `panel.memory` (chart, `area`,
+  `seriesCap: 129`** — the subscribe window is the first N rows in record-key order, and the
+  default 64-row window would drop a series on a 64+-core host; 129 covers 128 cores plus
+  `total`. *(Corrected in slice 4: this originally reasoned from `total` sorting after `cpu*`
+  in bare-key order. Since `cpu` became a derived table its keys are the aggregate's
+  length-prefixed encoding — `s4:cpu0`, `s5:cpu10`, `s5:total`, `s6:cpu100` — under which
+  `total` sorts at position ~101 on a 128-core host, not last. The cap is still right; the
+  reason is now "one row per core plus `total`", not where `total` falls.)* — and
+  `panel.memory` (chart, `area`,
   `seriesKey: id`, series `usedBytes`). First-run defaults for `demo-system` become
   `['panel.processes', 'panel.cpu', 'panel.memory']` (panel ids — the shell's default-layout
   keys, not table ids).
@@ -386,6 +391,14 @@ so the server promising the same is the coherent pair. It lives in the metadata 
 block beside `sampleIntervalMs`, is validated `>= sampleIntervalMs`, and is NOT patchable (the
 descriptor declares no patchable keys, so changing it restarts the source — see the restart rule
 below, which is precisely why that matters).
+
+Two edges the implementation pins, neither decidable from the sentence above. The validation is a
+**floor with a warning**, not a rejection — matching how `sampleIntervalMs` already clamps, and
+keeping a mis-set window from failing a source outright. And the window's trailing edge is
+**exclusive**: a sample exactly `historyWindowMs` old is the window's last member, not the first one
+out. Evicting it instead would, at the floor (window == interval), drain a single-member group to
+empty for the instant between the eviction and that sweep's own row — and the aggregate publishes
+that as a group `Delete`, i.e. the derived dial would blink to awaiting once per sweep.
 
 The cost is charged three times per retained row — the adapter's last-value cache, the UI-server's
 materialized table, and the aggregate's per-row member plus one per-group index entry — for roughly
