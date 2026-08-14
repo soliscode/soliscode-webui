@@ -819,6 +819,46 @@ function historySourceOf(t: Json): HistorySource | undefined {
   return { table, groupBy, columnOf, orderBy: orderColumn };
 }
 
+/** Metadata-minor feature gates, bundled so they cannot be transposed at a call site. */
+interface SchemaGates {
+  /** 1.3+: the gauge binding (#123). */
+  v13: boolean;
+  /** 1.4+: the pie binding (#124). */
+  v14: boolean;
+  /** 1.5+: `titlePosition` (#132). */
+  v15: boolean;
+  /** 1.7+: the x-axis range (#137). */
+  v17: boolean;
+}
+
+/** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
+const RANGE_UNITS_MS: Record<string, number> = { s: 1000, m: 60_000, h: 3_600_000, d: 86_400_000 };
+
+/**
+ * Normalize a declared `xAxis.range` into the span the chart clips by (T22/#137), in the AXIS's own
+ * units — millis for `time` (the converted unit the buffers hold), the x column's own numbers for
+ * `value`. Returns an empty object when there is nothing usable, so the caller can spread it.
+ *
+ * The client is LENIENT where the server rejects (ADR-0015 N±1 skew, the pie-limit precedent): an
+ * unparseable or non-positive range is DROPPED — a chart that shows everything is a working chart,
+ * whereas a thrown error or a zero-width window is a broken one. A `category` axis takes no range at
+ * all: its x values never reach a series buffer (`PanelStore.series` coerces x through `toNum`), so
+ * a span would clip against numbers that do not exist.
+ */
+function rangeSpanOf(raw: unknown, axisType: ChartXAxis['type']): { rangeSpan?: number } {
+  if (raw === undefined || raw === null || axisType === 'category') {
+    return {};
+  }
+  if (axisType === 'value') {
+    const span = num(raw);
+    return span !== undefined && span > 0 ? { rangeSpan: span } : {};
+  }
+  const match = /^(\d+)([smhd])$/.exec(typeof raw === 'string' ? raw.trim() : '');
+  const count = Number(match?.[1] ?? '0');
+  const unit = RANGE_UNITS_MS[match?.[2] ?? ''];
+  return unit !== undefined && count > 0 ? { rangeSpan: count * unit } : {};
+}
+
 /** Parses the Application Definition JSON into the shell's {@link AppModel}. */
 export function interpret(json: string): AppModel {
   const root = obj(JSON.parse(json));
@@ -842,6 +882,14 @@ export function interpret(json: string): AppModel {
   const schema13 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 3;
   const schema14 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 4;
   const schema15 = versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 5;
+  // The x-axis range is 1.7+ (#137). Bundled rather than threaded as a fourth positional boolean:
+  // four same-typed params in a row is a transposition waiting to happen.
+  const gates: SchemaGates = {
+    v13: schema13,
+    v14: schema14,
+    v15: schema15,
+    v17: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 7,
+  };
   const appNode = obj(root['app']);
   const app: AppInfo = {
     id: str(appNode['id']),
@@ -881,7 +929,7 @@ export function interpret(json: string): AppModel {
     if (!id) {
       continue;
     }
-    panels.set(id, interpretPanel(id, p, actions, tables, schema13, schema14, schema15));
+    panels.set(id, interpretPanel(id, p, actions, tables, gates));
   }
 
   const commands = new Map<string, CommandDefinition>();
@@ -1407,9 +1455,7 @@ function interpretPanel(
   p: Json,
   actions: ActionRegistry,
   tables: Map<string, TableModel>,
-  schema13: boolean,
-  schema14: boolean,
-  schema15: boolean
+  gates: SchemaGates
 ): PanelModel {
   registerActions(actions, { kind: 'panel', panelId: id }, arr(p['actions']));
   // One monotonic counter across the whole panel: defaulted view ids are unique and follow
@@ -1425,7 +1471,7 @@ function interpretPanel(
       { kind: 'row', panelId: id, viewId },
       arr(obj(v['config'])['rowActions'])
     );
-    return { kind: 'view', view: interpretView(viewId, v, tables, schema13, schema14, schema15) };
+    return { kind: 'view', view: interpretView(viewId, v, tables, gates) };
   };
   // Recursively parse a layout node: a split (has a `children` array) or a leaf view.
   const walk = (node: Json): LayoutNode => {
@@ -1494,9 +1540,7 @@ function interpretView(
   id: string,
   v: Json,
   tables: Map<string, TableModel>,
-  schema13: boolean,
-  schema14: boolean,
-  schema15: boolean
+  gates: SchemaGates
 ): ViewModel {
   const config = obj(v['config']);
   const table = str(v['table']) || undefined;
@@ -1520,9 +1564,7 @@ function interpretView(
 
   const type = str(v['type']);
   const chartConfig =
-    type === 'chart'
-      ? interpretChartConfig(config, table ?? '', tables, schema13, schema14, schema15)
-      : undefined;
+    type === 'chart' ? interpretChartConfig(config, table ?? '', tables, gates) : undefined;
   // Trimmed: a declared title is rendered in a nowrap band, where leading space is just a dent.
   const declaredTitle = str(v['title']).trim();
   return {
@@ -1608,9 +1650,7 @@ function interpretChartConfig(
   config: Json,
   tableRef: string,
   tables: Map<string, TableModel>,
-  schema13: boolean,
-  schema14: boolean,
-  schema15: boolean
+  gates: SchemaGates
 ): ChartViewConfig {
   const ct = str(config['chartType']);
   const known = ct === '' || CHART_TYPES.has(ct);
@@ -1622,7 +1662,7 @@ function interpretChartConfig(
   // Honored only from 1.3 (the schema12 pins precedent): in an older KNOWN minor the binding is
   // unvalidated data — the type still parses (the dial renders awaiting-value; the server rejects
   // such documents at publish anyway, pinned in the charts vectors).
-  if (chartType === 'gauge' && schema13) {
+  if (chartType === 'gauge' && gates.v13) {
     const g = obj(config['gauge']);
     const keyValue = str(g['keyValue']);
     const column = str(g['column']);
@@ -1665,17 +1705,28 @@ function interpretChartConfig(
     });
 
   const ax = obj(config['xAxis']);
+  // FAIL-CLOSED on the declared kind (T21/#137): this used to read anything that was not `category`
+  // as `time`, so a typo produced a silently wrong time axis over numbers. An UNDECLARED kind still
+  // defaults to `time` (the shipped default for a bare axis); an unknown one does too, but only
+  // because the client stays lenient where the server rejects at publish (ADR-0015 N±1 skew) — the
+  // charts vectors pin that divergence.
+  const declaredType = str(ax['type']);
+  const xType: ChartXAxis['type'] =
+    declaredType === 'category' || declaredType === 'value' || declaredType === 'time'
+      ? declaredType
+      : 'time';
   const xAxis: ChartXAxis = {
     column: str(ax['column']),
-    type: ax['type'] === 'category' ? 'category' : 'time',
+    type: xType,
     format: str(ax['format']) || undefined,
+    ...(gates.v17 ? rangeSpanOf(ax['range'], xType) : {}),
   };
 
   // The T18 pie binding (#124), honored only from 1.4 (the pins precedent). The client is
   // lenient where the server is strict: a non-integer/out-of-range limit clamps into 1..50
   // (pinned divergence in the charts vectors); default 10.
   let pie: ChartViewConfig['pie'];
-  if (chartType === 'pie' && schema14) {
+  if (chartType === 'pie' && gates.v14) {
     const pieNode = obj(config['pie']);
     const category = str(pieNode['category']);
     const value = str(pieNode['value']);
@@ -1698,7 +1749,7 @@ function interpretChartConfig(
     legendPosition: config['legendPosition'] === 'top' ? 'top' : 'bottom',
     // Where a self-labelling type draws the region name (T19, #132) — honored only from 1.5, and
     // anything else (unknown value, older minor) is the default bottom, never an error.
-    titlePosition: schema15 && config['titlePosition'] === 'top' ? 'top' : 'bottom',
+    titlePosition: gates.v15 && config['titlePosition'] === 'top' ? 'top' : 'bottom',
     gauge,
     pie,
     unsupportedChartType: known ? undefined : ct,

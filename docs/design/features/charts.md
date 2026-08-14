@@ -28,7 +28,7 @@ lives in the issues). This doc owns the SHARED behavior plus the catalog. T3/T4/
 A per-type doc may opt out explicitly — gauge and pie opt out of T5/T6/T9–T14 (no history,
 no fan-out, no cartesian chrome, their own binding rules; gauge.md T16 and its dial-label
 geometry T19–T20, pie.md T18). New T-numbers are
-allocated HERE (globally scoped anchors; allocated: T1–T20, next free: T21):
+allocated HERE (globally scoped anchors; allocated: T1–T23, next free: T24):
 
 - T2. The catalog grows **one type per tracked feature** (#122 umbrella): each type is its own
   binding design + validator rules + registry builder + tests + per-type doc, and the
@@ -91,6 +91,44 @@ allocated HERE (globally scoped anchors; allocated: T1–T20, next free: T21):
   strips re-derive their insets from the chosen position.
 - T14. Keyboard: +/- zoom, arrow pan, `L` returns to live edge (Q5).
 
+### X-axis range (#137)
+
+- T21. **Three x-axis kinds, and the third is new.** `time` (epoch values) and `category` (discrete)
+  were the only two the option builder could produce; a numeric x now maps to ECharts' **`value`**
+  axis. The interpreter resolves the declared kind **fail-closed** — it previously coerced anything
+  that was not `category` to `time`, so a typo silently produced a time axis over numbers.
+  A `category` x remains declarable but is NOT plottable today, and that is a data-plane fact rather
+  than an axis one: `PanelStore.series` coerces every x through `toNum` before buffering, so a
+  string category never reaches a buffer at all. Slice 1 therefore does not claim category range
+  support — it REJECTS a range on a category axis at publish rather than accepting a declaration
+  that would do nothing.
+- T22. **A default range** narrows what the chart shows to a trailing window of its x axis:
+  `xAxis.range`, **metadata 1.7**, type-aware because "range" means something different per kind —
+  a DURATION for `time` (`"30s"`, `"5m"`, `"1h"`, `"1d"`), a numeric SPAN for `value`. Validated
+  against the axis kind at publish; the client is lenient in the ADR-0015 way (an unparseable range
+  is dropped, never a broken chart). It is a **default**, not a constraint: a range longer than what
+  the client retains simply draws what exists. `historyDepth` is deliberately NOT publish-validated
+  against it — the two are only commensurable when the axis is time AND the sample interval is
+  known, which no metadata states.
+- T23. **Range and zoom are mutually exclusive, and zoom wins.** An explicit user zoom is the more
+  specific act: it CLEARS the active range, and (from #137 slice 2) selecting a range clears the
+  stored zoom. Three mechanics make that hold rather than merely being stated:
+  - the range clips the **retained points** (`SeriesBuffer`), not the axis. Windowing at the axis
+    would window what LTTB had already downsampled from the full retention, so a short range over
+    dense history would under-render;
+  - the clip is anchored **chart-wide**, at the newest x across all series — not per series. Per
+    series, a stalled series would draw its own trailing window at its own old x while the axis
+    spanned the union of both, which is not "the last 5 minutes" of anything;
+  - zoom persists as **absolute axis values**, not the percentages it used to (a percentage means a
+    different window as the data grows, and it would mean a different one again the instant a range
+    clip changed the extent — the view would jump when the zoom cleared the range). Legacy
+    percentage state is still read, so a saved workspace keeps working.
+
+  The view state stores the range **spec**, never a computed min/max, and distinguishes three
+  states: absent (use the metadata default), a spec (explicitly selected), and `null` (the user
+  zoomed away from it). A **programmatic** `dataZoom` dispatch — restoring a saved zoom at mount —
+  must not be mistaken for a user zoom, or every reload would clear the range.
+
 ### Theming
 
 - T15. Chart palettes, axis/grid/text colors, and up/down candle colors come from the active
@@ -110,6 +148,7 @@ allocated HERE (globally scoped anchors; allocated: T1–T20, next free: T21):
 [../system/07-metadata-schema.md](../system/07-metadata-schema.md): `chartType`, `series[]`
 (column bindings, names, styles), `seriesKey`, `historyDepth`, `maxPoints`, `updateCadenceMs`,
 `legendPosition` (`"top" | "bottom"`, default `"bottom"` — T13/#117),
+`xAxis.type` (`"time" | "value" | "category"` — T21) and `xAxis.range` (metadata 1.7, T22),
 axis formats; per-type bindings live in their type docs (the gauge binding + its 1.3
 position: [charts/gauge](charts/gauge.md) T16, and the shared top-level `titlePosition`
 (`"top" | "bottom"`, default `"bottom"`, metadata 1.5) it is the first type to honor: T19;

@@ -133,3 +133,33 @@ test('the cpu chart opens seeded with history, not accruing from empty', async (
   expect(await spanMs()).toBeGreaterThan(Date.now() - opened);
   await expect(page.locator('.sc-chart-error')).toHaveCount(0);
 });
+
+// #137 T22 acceptance: the memory panel declares `xAxis.range: "1m"`, so it shows only the last
+// minute however much history it has; the cpu panel beside it declares none and shows everything.
+//
+// The differential needs the server to actually HAVE more than a minute of history, which it does
+// not the instant the suite starts — so this waits for that precondition on the UNRANGED panel
+// rather than assuming it. Without the wait the clip assertion passes vacuously (nothing to clip
+// yet), which is what the first version of this test did.
+test('a declared x-axis range clips the chart to its trailing window', async ({ page }) => {
+  test.setTimeout(180_000);
+  await boot(page);
+  await expect(page.locator('[data-sc-panel="panel.memory"] .sc-chart canvas').first()).toBeVisible(
+    { timeout: 15_000 }
+  );
+
+  const spanOf = async (panel: string, series: string): Promise<number> => {
+    const s = (await readSeries(page, panel))?.find((x) => x.name === series);
+    return s === undefined ? 0 : s.lastX - s.firstX;
+  };
+
+  // Precondition: the un-ranged cpu panel has accrued more than the memory panel's declared minute.
+  await expect
+    .poll(async () => spanOf('panel.cpu', 'total'), { timeout: 150_000, intervals: [2_000] })
+    .toBeGreaterThan(65_000);
+
+  // The memory panel saw at least as much (a 2-pool backfill reaches further back than a 13-core
+  // one) and is nonetheless clipped to its declared range.
+  expect(await spanOf('panel.memory', 'physical')).toBeLessThanOrEqual(65_000);
+  await expect(page.locator('.sc-chart-error')).toHaveCount(0);
+});

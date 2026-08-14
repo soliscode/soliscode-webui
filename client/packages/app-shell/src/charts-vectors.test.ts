@@ -42,6 +42,12 @@ interface ChartCase {
     pieLimit?: number;
     pieBindingAbsent?: boolean;
     titlePosition?: string;
+    /** The resolved x-axis kind (T21/#137) — fail-closed, so an unknown declaration is pinned too. */
+    xAxisType?: string;
+    /** The declared range normalized to the axis's own span units (T22/#137). */
+    xAxisRangeSpan?: number;
+    /** The range was dropped: unparseable, out of version, or on an axis kind that takes none. */
+    xAxisRangeSpanAbsent?: boolean;
   };
 }
 
@@ -107,6 +113,15 @@ describe('charts vectors (cross-language contract, #122/#123)', () => {
         }
         if (want.unsupportedChartTypeAbsent === true) {
           expect(config.unsupportedChartType).toBeUndefined();
+        }
+        if (want.xAxisType !== undefined) {
+          expect(config.xAxis.type).toBe(want.xAxisType);
+        }
+        if (want.xAxisRangeSpan !== undefined) {
+          expect(config.xAxis.rangeSpan).toBe(want.xAxisRangeSpan);
+        }
+        if (want.xAxisRangeSpanAbsent === true) {
+          expect(config.xAxis.rangeSpan).toBeUndefined();
         }
         if (want.pieCategory !== undefined) {
           expect(config.pie?.category).toBe(want.pieCategory);

@@ -46,6 +46,14 @@ export interface SeriesFeed {
    * are server-aggregated and a gauge has no history to hold, so both leave it undefined.
    */
   seed?(points: readonly { x: number; y: number }[]): void;
+  /**
+   * Clip rendering to an inclusive x range — the chart's active RANGE (features/charts.md T22/#137).
+   * Separate from {@link setWindow}'s pixel budget so a resize and a range do not overwrite each
+   * other, and idempotent by value so an idle chart with a range does not repaint forever.
+   */
+  setClip?(range: { min: number; max: number } | undefined): void;
+  /** The newest x this feed holds, or undefined when empty — the chart anchors a trailing range on it. */
+  newestX?(): number | undefined;
 }
 
 /** A single-column (x, y) series backed by one {@link SeriesBuffer}. */
@@ -62,6 +70,14 @@ class XyFeed implements SeriesFeed {
 
   seed(points: readonly { x: number; y: number }[]): void {
     this.buffer.seed(points);
+  }
+
+  setClip(range: { min: number; max: number } | undefined): void {
+    this.buffer.setClip(range);
+  }
+
+  newestX(): number | undefined {
+    return this.buffer.newestX();
   }
 
   renderData(): ChartDatum[] {
@@ -132,6 +148,18 @@ class OhlcFeed implements SeriesFeed {
     this.low.setWindow(widthPx);
     this.close.setWindow(widthPx);
   }
+
+  // All four, or the zip in renderData() would pair a clipped open against an unclipped high.
+  setClip(range: { min: number; max: number } | undefined): void {
+    this.open.setClip(range);
+    this.high.setClip(range);
+    this.low.setClip(range);
+    this.close.setClip(range);
+  }
+
+  newestX(): number | undefined {
+    return this.open.newestX();
+  }
 }
 
 /**
@@ -169,6 +197,16 @@ class VolumeFeed implements SeriesFeed {
     this.volume.setWindow(widthPx);
     this.open.setWindow(widthPx);
     this.close.setWindow(widthPx);
+  }
+
+  setClip(range: { min: number; max: number } | undefined): void {
+    this.volume.setClip(range);
+    this.open.setClip(range);
+    this.close.setClip(range);
+  }
+
+  newestX(): number | undefined {
+    return this.volume.newestX();
   }
 
   dispose(): void {
