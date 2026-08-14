@@ -72,7 +72,7 @@ Each operator is a pure per-record function over `(delta in) → (deltas out)` p
 | `filter` | membership bit per input key | predicate flips emit Upsert/Delete downstream |
 | `project`/`derive` | none (stateless) | CEL programs compiled once per instantiation; typed against column schema |
 | `join` (stream-table, left-stream) | right-side index `key → row` + reverse index `joinKey → left keys` | left delta ⇒ lookup + emit; right delta ⇒ re-emit affected left rows via reverse index; n-way via chaining |
-| `aggregate` | per-group accumulators: sum/count/avg (running), min/max (pair-heap with index for O(log g) retraction), last (seq-stamped) | emits group-row Upsert on accumulator change, Delete when count→0 |
+| `aggregate` | per-group accumulators: sum/count/avg (running), min/max/last (INDEXED — see §Indexed aggregates) | emits a group-row Upsert per input row in the group (not only on an accumulator change), Delete when count→0 |
 | `union` | per-input key tag | key collisions resolved by input precedence; schema aligned at publish time |
 
 Derived/CEL evaluation uses cel-java with the doc 09 allowlist (no reflection); programs are
@@ -101,6 +101,39 @@ Per client subscription, pinned to its table's shard set:
    private membership at viewport evaluation; a per-view membership-count augmentation (each
    shared tree node carries per-view presence bits for up to k dense views, falling back to a
    private tree when sharing would cost more than it saves) keeps rank-within-membership O(log n).
+
+   The value order is a **total order over carrier values**, shared by the sort path and by the
+   indexed aggregates (§Indexed aggregates), and it is pinned as:
+
+   **`null` < `NaN` < −Infinity < finite < +Infinity**
+
+The placement of `NaN` is the load-bearing choice, and it is deliberately NOT
+   `Double.compare`'s convention (which ranks `NaN` above everything). `NaN` is the one value that
+   is **not a number at all**, so it sorts beside `null`, the other non-value. That matters because
+   this ordering feeds ranked windows: a top-N subscription sorts DESCENDING (the pie's
+   `sort: [{value, desc}]` is the live example), and `NaN`-as-greatest would let garbage fill the
+   window and push valid rows out of it — a no-data chart while real data sat outside the limit.
+
+   **±Infinity, by contrast, stays rankable**, at the natural extremes. An infinity is a
+   well-ordered value, not a non-value: `−Infinity < every finite < +Infinity` is what "largest"
+   means, and a sort that demoted it would be lying about the data. The consequence is honest and
+   worth stating: a source that emits `+Infinity` into a descending window WILL see it rank first,
+   because it is first. That is a source-data problem, not an ordering problem — a far narrower
+   contract than the blanket finiteness guarantee the chart docs used to carry.
+
+   Against `RowFilters`' treat-non-finite-as-absent rule this is a partial, deliberate alignment:
+   both agree `NaN` is not a value; a filter additionally drops ±Infinity because it fails closed
+   (a row it cannot compare must not silently match), while a sort must place every row it is
+   given and can place an infinity correctly.
+
+   Every FINITE comparison is unchanged, so no existing sort result moves. Note what that requires:
+   the finite path STAYS on `BigDecimal` (under which `-0.0` compares equal to `0.0`, as today),
+   and only the non-finite values are special-cased ahead of it. This closes **#128**: the
+   comparator previously converted through `BigDecimal.valueOf(double)`, which THROWS on
+   NaN/±Infinity, so a non-finite value on the ingest path killed the sort rather than ordering it.
+   The one currently-passing path that moves is the mixed-carrier fallback (a `NaN` against a
+   non-number, today compared as the string `"NaN"`).
+
 3. **Viewport** — window `[first, last+overscan]`. For each record event the engine computes the
    old and new rank; only events whose old or new rank intersects the window produce output:
    *enters* (row + full fields), *leaves* (key), *moves* (index→index within window), in-window
@@ -121,6 +154,83 @@ governing cost model (doc 06): membership and order maintenance are O(log n) per
 viewport-relevant deltas — this is what makes C3 + C5 compatible with R1/R4. Operator state is
 charged to the virtual table that owns it; the Subscription Manager's teardown (with linger)
 frees exclusively-owned DAG nodes.
+
+### Indexed aggregates (#135)
+
+`sum`/`count`/`avg` are maintainable from a running total plus a member count. `last`, `min` and
+`max` are not: when the row holding the answer leaves or changes, the answer must come from the
+remaining members, so each keeps a **per-group ordered index** of its members. Retraction is
+`O(log g)`. The index lives **inside `GroupState`**, so it is discarded with the group when the
+last member leaves and can never strand entries.
+
+**`min`/`max`** order by their own `of` column and emit that column's value; `by` is not accepted
+for them.
+
+**`last` orders by arrival unless given a column — and the arrival form has a sharp limit.** Each
+member carries a monotonic **sequence stamp** from a single per-operator counter (a `long`;
+overflow is not reachable at any plausible rate), re-stamped whenever that row is upserted. Note
+that the input layer promotes a `Patch` to a full-row update, so a patch to ANY column re-stamps
+the member: "last arrived" means *most recently updated row*, even if the update touched nothing
+this aggregate reads. That is the intended reading for a live feed.
+
+Its limit: arrival order is defined **only over deltas observed after attach**. A tap seeds a new
+consumer by iterating a materialized snapshot whose order is unspecified, and the pipeline is
+rebuilt and re-tapped on a metadata reconcile, so after any reseed the arrival-ordered winner is
+**unspecified** — it can change for every group with no data change, and the minimal reseed diff
+faithfully ships that churn. Arrival ordering is therefore honest only where arrival IS the
+meaning (reducing an append-only feed live).
+
+For any value that must survive a reseed — above all the current-value-over-history pattern (#136)
+— name an ordering column, **`by: "<column>"`**: the winner is the member with the greatest value
+of it, so the data carries its own order and a rebuild reproduces the same answer.
+`groupBy: ["core"] + last(of: percent, by: sampleTime)` is #136's shape, and #136 **requires** `by`
+rather than merely permitting it. Ties on `by` break by sequence stamp.
+
+**Output type: pass-through, not coercion.** The additive functions declare a numeric carrier up
+front because they compute a NEW number. The indexed functions return a value that already exists
+in a row, so they emit it **unchanged** and the output column's declared type is the `of` column's
+own type. Consequently they are **not restricted to numeric inputs** — `last` of a string status or
+of a `timestamp` is as meaningful as of a percentage, and the existing "input is not numeric"
+rejection must not fire for them. Two mechanisms this requires, neither of which exists today and both
+of which an implementer would otherwise guess:
+- The carrier model cannot express it — `AggregateType` has only LONG/DOUBLE/DECIMAL, `AggregateSpec`
+  requires a non-null one, and the pipeline publishes that carrier for EVERY aggregate — so an
+  indexed spec must carry the `of` column's own `FieldType` and the output schema must publish
+  that. Suppressing the numeric-input rejection is necessary but not sufficient.
+- "Fails loudly on a carrier mismatch" is a mechanism, not an analogy: `sum` fails because its
+  numeric conversion throws, and pass-through converts nothing, so NOTHING throws unless the
+  operator is handed the `of` column's `FieldType` and checks the value's carrier on the row path.
+  Without that check the outcome is exactly the silent carrier swap on the wire this rule exists to
+  prevent.
+
+**Candidate eligibility.** Eligibility is decided by the ORDER key: a member whose ordering value
+is a **non-value** — null, absent, or `NaN` (§Order groups those) — is **excluded from the index
+entirely** rather than ordered within it, so `firstEntry()` can never hand `min` a non-value. An
+infinity is a legitimate extreme and remains a candidate, indexed at its natural position, exactly
+as the sort ranks it. If no member of a group is eligible, the aggregate emits no value for that
+group, the rule `avg` already applies to an all-null group. Separately, an eligible winner may still have a null `of` (a sample with a valid
+timestamp but a missing value): the column is then omitted for that group rather than emitting a
+null, and the operator does NOT fall through to the next candidate — the most recent row is the
+answer even when that answer is "no value".
+
+**Ordering semantics** reuse the view's existing total order over carrier values (`FieldValues`)
+rather than a second, subtly-different one. That class is package-private in the `view` package
+while this operator is in `view.vtable`, so sharing costs a **visibility widening within this
+module** — deliberately not a move to `common.field`, tempting as that home is: this module carries
+the ≥ 0.90 branch gate that the new non-finite branches (and the #128 fix's own cases) need, and
+`webui-common` inherits the 0.00 default. Relocating it is a separate cleanup that must bring a
+gate override with it.
+
+Sharing forces the #128 fix (see §Order), which is the point: a second comparator would drift. The regression risk is
+narrow but not nil: every non-finite value compared against another NUMBER throws today, so those
+cases cannot regress, while the mixed-carrier fallback (a `NaN` against a non-number) does compare
+today and moves — a malformed-row case pinned by an existing test, so it moves knowingly.
+
+**What a member retains**: its group, its additive contribution (as now), its sequence stamp, and
+its previous ordering value — the last of these because the input layer merges a patch into the row
+BEFORE the operator sees it, so the pre-patch ordering value is otherwise unrecoverable and the
+index entry could not be retracted. Retraction happens on the same remove-then-add path the running
+totals already use, before the old group is emitted on a cross-group migration.
 
 ## Interactions
 
@@ -151,6 +261,15 @@ instantiation after validation).
   marginal cost near zero.
 
 ## Testing notes
+
+Indexed aggregates (#135) carry their own obligations — under this module's branch gate each of
+these is a case: an ineligible (null/absent) ordering value; an all-null
+group; NaN and ±Infinity as ordering values; `by` present and absent; a tie on `by` broken by
+sequence; deleting the current winner; a patch that changes ONLY `by`; a cross-group migration with
+an index; and `onClear` mid-stream. The existing property oracle compares against the
+order-INDEPENDENT net input state, so it cannot express `last`-by-arrival — that needs an
+ordered-replay oracle instead. `FieldValues` has no non-finite case at all today; the #128 fix adds
+them there.
 
 - Unit: operator algebra property tests — applying a random delta stream incrementally equals
   recomputing from scratch (the golden oracle), per operator and composed DAGs; order-statistic

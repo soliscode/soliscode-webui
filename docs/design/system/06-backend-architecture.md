@@ -92,7 +92,7 @@ flowchart LR
 | `filter` | Predicate on fields; emits upsert/delete as rows enter/leave the set |
 | `project`/`derive` | Column selection + derived columns via a safe expression language (CEL — Apache 2.0) |
 | `join` | MVP: keyed stream-table join (left side stream, right side materialized lookup by key); n-way via chaining |
-| `aggregate` | Group-by with incremental aggregates (sum, count, min/max with index, avg, last); emits group-row updates |
+| `aggregate` | Group-by with incremental aggregates (sum, count, avg running; min/max/last indexed — `last` optionally ordered by a named column, else by arrival); emits group-row updates |
 | `union` | Schema-aligned merge of tables |
 | `plugin` | (ADR-0021, Phase 3) a `TRANSFORM`-capability plugin operator; hot-loaded, fault-isolated, and held to the same purity rule — the code escape hatch that keeps this declarative set closed (R7) |
 

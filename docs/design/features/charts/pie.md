@@ -40,10 +40,14 @@ T-numbers are globally scoped to the charts area.
   explicit centered **no-data** state ("awaiting data"), never
   ECharts' default equal-slice pie (a confident chart asserting ten identical values from no
   data). An individual zero slice is kept at zero angle (its label line stays legible); a
-  non-finite value renders that slice at 0. **The value column must never carry non-finite
-  values at the source**: it is a server-side sort key here, and the engine's comparator
-  currently throws on NaN/Infinity on the ingest path (#128 tracks the engine guard; the
-  SystemInfoPlugin columns already guarantee finiteness). A missing value sorts last under
+  non-finite value renders that slice at 0. A non-finite value in the value column is **ordered, not fatal**: it
+  is a server-side sort key here, and it used to THROW on the ingest path (the defect #128 tracked,
+  closed by #135), which is why this slice originally demanded finiteness at the source. That
+  blanket contract is retired, and what replaces it is narrower: a `NaN` ranks beside `null`
+  (view-engine.md §Order), so it sinks to the bottom of this view's `value desc` window and cannot
+  displace real slices — but **`+Infinity` legitimately ranks first**, because it is the largest
+  value, and would occupy a top-N slot while rendering at zero angle. Sources feeding a ranked
+  window should not emit infinities; a NaN is now harmless. A missing value sorts last under
   `desc` — effectively out of the window.
 - Publish validation: `category` and `value` required; for source tables both must be declared
   columns with `value` numeric (skipped for virtual tables — no static schema); `limit` an

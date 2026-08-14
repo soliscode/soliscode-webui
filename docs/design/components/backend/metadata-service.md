@@ -52,6 +52,14 @@ compiled CEL programs, resolved reference graph — built once at activation and
 4. **Cycle check**: virtual-table pipeline references form a DAG; cycles rejected with the path.
    Schema compatibility of each operator's input/output is verified along the way (union
    alignment, join key types, aggregate output schema).
+
+   Note the split this implies, made explicit by #135 (doc 07 §Virtual tables): what publish can
+   check **without a stage schema** — an operator's name, an aggregate's `fn` against the
+   allow-list, its version fence, and shape rules like `by`-only-with-`last` — is enforced HERE and
+   yields a precise metadata error. What needs the in-force schema at that point in the pipeline —
+   a column's existence and its type — is enforced when the pipeline is compiled at reconcile.
+   Both are publish-blocking for a document that reaches activation; they differ in which layer
+   owns the message.
 5. **Persist** the new version (inactive).
 6. **Activate** (same call or separately): flip the active flag transactionally, build the
    compiled form, notify `MetadataChangeListener`s (View Engine re-instantiates changed virtual

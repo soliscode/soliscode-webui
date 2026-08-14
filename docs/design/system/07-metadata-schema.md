@@ -105,6 +105,29 @@ Source tables declare schema + origin; virtual tables declare an operator pipeli
 }
 ```
 
+An `aggregate` stage's `fn` is one of **`sum`, `count`, `avg`, `min`, `max`, `last`** (doc 06;
+mechanics in components/backend/view-engine.md §Indexed aggregates). `count` takes no `of`; the
+rest aggregate the named `of` column. **`by` is accepted only with `last`**
+(`{ "id": "percent", "fn": "last", "of": "percent", "by": "sampleTime" }`): with it, the group's
+value comes from the member with the greatest `by`; without it, from the most recently updated
+member — which is **unspecified across a reseed**, so a value that must survive a republish names
+`by`. Rules for `by`: it must be a column in scope at that stage (the same requirement `of`
+carries), of any orderable carrier — `timestamp` is the expected case; `by == of` is legal (it
+degenerates to `max`); `by` on a `groupBy` column is legal but degenerate (every member ties, so
+the sequence stamp decides); and `by` with any other `fn` is an error, never ignored.
+
+`sum`/`avg` still require a NUMERIC `of`, but `min`/`max`/`last` do not — they pass the value
+through unchanged, so the output column's type is the `of` column's own type (a `last` of a string
+or a `timestamp` is legal).
+
+The `min`/`max`/`last` functions are new in **metadataVersion 1.6**, enforced in two places by
+design: the **publish** validator owns what it can see without a schema — the `fn` allow-list, the
+version fence, and the `by`-only-with-`last` shape — producing a precise metadata error, while
+column existence and type stay at pipeline **reconcile**, where the in-force stage schema lives.
+That split also closes a pre-existing gap: an unknown `fn` currently fails at reconcile rather than
+at publish. The client never evaluates a pipeline and never reads `fn`, so it is unaffected and
+**no cross-language fixture is owed** — the behaviour exists in Java only.
+
 Expressions use CEL; the publish-time type-checker verifies them against column types. Virtual
 tables can reference other virtual tables (DAG; cycles rejected). Operator logic beyond the closed
 declarative set (doc 06) is a hot-loaded plugin stage — `{ "op": "plugin", "plugin": "<id>",
@@ -461,13 +484,14 @@ contrast lint (Q5).
 ## Versioning and runtime updates
 
 - `metadataVersion` (the **schema** version; distinct from `app.version`) is `major.minor`,
-  currently 1.5 (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
-  #124; 1.5 the chart `titlePosition` #132 — each extends ADR-0015): the server validates only known versions and
+  currently 1.6 (1.1 ADR-0022; 1.2 ADR-0023; 1.3 the gauge binding #123; 1.4 the pie binding
+  #124; 1.5 the chart `titlePosition` #132; 1.6 the indexed aggregate functions #135 — each
+  extends ADR-0015): the server validates only known versions and
   rejects an unknown one at publish; the client tolerates an unknown minor within a known major
   (interpreting with the rules it knows) and hard-errors only on a major mismatch. Validation
   rules may be version-conditional (e.g. the menu-item allow-list applies from 1.1; the gauge
   binding — and its relaxation of the xAxis/series requirement for that type — from 1.3;
-  `titlePosition` from 1.5; the
+  `titlePosition` from 1.5; the `min`/`max`/`last` aggregate functions from 1.6; the
   pie binding likewise from 1.4).
 - `app.version` is semver. **Additive** changes (new panels/tables/commands, new optional config)
   are minor and adopted live by connected clients via `METADATA_UPDATE`. **Breaking** changes
