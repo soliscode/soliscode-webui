@@ -209,3 +209,37 @@ test('the range control re-clips the chart, and All restores the full retained s
 
   await expect(page.locator('.sc-chart-error')).toHaveCount(0);
 });
+
+// #137 T25 acceptance: the window is in the SUBSCRIPTION, so widening the range fetches more history
+// rather than merely un-clipping what the client happened to hold. The memory panel opens at its
+// declared 1m — which is now also all it ASKED the server for — so the only way its span can exceed
+// a minute is a re-read with a wider window.
+test('widening the range re-reads history from the server, not just the client buffer', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await boot(page);
+  const memory = page.locator('[data-sc-panel="panel.memory"]');
+  await expect(memory.locator('.sc-chart canvas').first()).toBeVisible({ timeout: 15_000 });
+
+  const spanOf = async (panel: string, series: string): Promise<number> => {
+    const s = (await readSeries(page, panel))?.find((x) => x.name === series);
+    return s === undefined ? 0 : s.lastX - s.firstX;
+  };
+
+  // Precondition: the server holds more than a minute, so a wider window has something to return.
+  await expect
+    .poll(async () => spanOf('panel.cpu', 'total'), { timeout: 150_000, intervals: [2_000] })
+    .toBeGreaterThan(65_000);
+
+  // At the declared 1m default the chart holds only a minute — it never asked for more.
+  expect(await spanOf('panel.memory', 'physical')).toBeLessThanOrEqual(65_000);
+
+  await memory.locator('.sc-chart-range [data-sc-range="300000"]').click();
+
+  // Beyond a minute: those points were not in the client's buffer a moment ago.
+  await expect
+    .poll(async () => spanOf('panel.memory', 'physical'), { timeout: 30_000 })
+    .toBeGreaterThan(65_000);
+  await expect(page.locator('.sc-chart-error')).toHaveCount(0);
+});

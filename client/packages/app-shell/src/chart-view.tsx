@@ -23,6 +23,7 @@ import {
   PanelStore,
   TIMESTAMP_COLUMN_TYPE,
   type ConnectionClient,
+  type DecodedDelta,
   type FrameScheduler,
   type SubscribeSpec,
   type SubscribedInfo,
@@ -142,8 +143,29 @@ export function mountChartView(
   const store = new PanelStore(storeFrame.raf);
   const subscribeSpec = buildChartSubscribeSpec(tableRef, config);
   const channel = connection.subscribe(subscribeSpec);
+  // The newest x the LIVE subscription has delivered, in WIRE units. It anchors the history window
+  // (T25): the chart is already subscribed to the current-value table, so the server's own latest
+  // sample is available and no clock-skew assumption is needed. Read from the deltas rather than the
+  // store because the store applies on a frame boundary and the first harvest wants this now.
+  let anchorWireX: number | undefined;
+  const noteAnchor = (delta: DecodedDelta): void => {
+    const column = liveConfig.xAxis.column;
+    for (const row of [...delta.upserts, ...delta.patches]) {
+      const raw = row.fields[column];
+      const value = typeof raw === 'number' ? raw : Number(raw);
+      if (
+        raw !== undefined &&
+        Number.isFinite(value) &&
+        (anchorWireX === undefined || value > anchorWireX)
+      ) {
+        anchorWireX = value;
+      }
+    }
+  };
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
+    noteAnchor(delta);
+    maybeHarvest();
   });
   // GAP / re-snapshot (data-layer.md): the worker is re-SUBSCRIBING after a gap → arm the store for an
   // atomic epoch swap; the swap commits on the following SUBSCRIBED echo. This drops the chart's old
@@ -151,6 +173,9 @@ export function mountChartView(
   // notify (departed keys evicted, new keys added).
   const offResnapshot = channel.onResnapshot(() => {
     store.beginResnapshot();
+    // The anchor belongs to the epoch being replaced: a source restart resets history entirely, so
+    // windowing the new read against the old epoch's newest sample would ask for the wrong span.
+    anchorWireX = undefined;
   });
   // The history backfill (#136). Started on every SUBSCRIBED, not just the first: a gap re-snapshot
   // clears every series buffer by design (no mixed-epoch series), so history is re-read for the new
@@ -190,26 +215,123 @@ export function mountChartView(
   };
   let rangeOptions: ChartRangeOption[] = rangeOptionsFor(config);
   let rangeSelect: ((span: number | null) => void) | undefined;
-  let activeRange: number | null = null;
+  // Seeded from the declared default so the chart's first report usually matches and costs no
+  // re-render; the chart corrects it if persisted view state overrode the default.
+  let activeRange: number | null = config.xAxis.rangeSpan ?? null;
   const rangeBridge: ChartRangeBridge = {
     bind: (select) => {
       rangeSelect = select;
     },
     report: (active) => {
-      if (active !== activeRange) {
-        activeRange = active;
-        renderChart(); // the control is React chrome; the chart's data plane is untouched
+      if (active === activeRange) {
+        return;
       }
+      activeRange = active;
+      // Only the CONTROL is visual; with no ranges on offer there is nothing to repaint, and
+      // re-rendering from inside the chart's mount commit would be a nested render for nothing.
+      if (rangeOptions.length > 0) {
+        renderChart();
+      }
+      maybeHarvest();
     },
   };
   // The view the mount is currently rendering — successive readopts compare against this, not the
   // one the panel first mounted with.
   let adoptedView = view;
+  /**
+   * What this chart wants from the server's history read (T25). Three OUTCOMES, deliberately not
+   * one optional value: "wait for an anchor", "read unwindowed", and "read this window" are
+   * different instructions, and collapsing them into `undefined` made a finite range → All never
+   * re-read (it read as "no widening") and made a non-plotted order column defer forever.
+   */
+  type WindowIntent =
+    | { kind: 'window'; window: { from: number; to: number; span: number } }
+    | { kind: 'unwindowed' }
+    | { kind: 'wait' };
+
+  const windowIntent = (): WindowIntent => {
+    // `adoptedView`, not the mount-time `view`: a readopt can replace the history binding, and
+    // deciding the window from the old one would apply an old column's span to a new column.
+    const binding = adoptedView.chartHistory;
+    // No range, no history binding, or an aggregate that orders by a column the chart does not plot
+    // — filtering `orderBy` while the chart draws x would window by something the user cannot see.
+    if (binding === undefined || activeRange === null || binding.orderColumn !== binding.xColumn) {
+      return { kind: 'unwindowed' };
+    }
+    if (anchorWireX === undefined) {
+      return { kind: 'wait' };
+    }
+    // The axis span is in the AXIS's units; the filter must be in the COLUMN's. A wire `timestamp`
+    // carries epoch MICROS and the store pump divides by 1000, so a millis span multiplies back up.
+    const wireSpan = activeRange * (liveConfig.xAxis.microsToMillis === true ? 1000 : 1);
+    return {
+      kind: 'window',
+      window: { from: anchorWireX - wireSpan, to: anchorWireX, span: activeRange },
+    };
+  };
+
+  /**
+   * An invalidation that has not been spent yet. A scope or epoch change can arrive while the read
+   * is still waiting for an anchor; without carrying the intent across, the deferred read would go
+   * out as an ordinary widen and the previous epoch's rows would survive it.
+   */
+  let pendingInvalidate = false;
+
+  /**
+   * Read history if there is something new to ask for. Called on SUBSCRIBED, on each delta (so a
+   * deferred read fires as soon as an anchor exists), on a range change, on a link re-point, and on
+   * readopt. Re-reads only on an INVALIDATION or a WIDENING: narrowing is already served by the
+   * chart's clip, and re-reading would blank the chart for a round-trip.
+   */
+  const maybeHarvest = (invalidate = false): void => {
+    if (historyHarvest === undefined) {
+      return;
+    }
+    if (invalidate) {
+      pendingInvalidate = true;
+    }
+    const intent = windowIntent();
+    if (intent.kind === 'wait') {
+      return; // the next delta brings an anchor, and `pendingInvalidate` waits with it
+    }
+    // An UNWINDOWED read is the widest possible ask, so it compares as infinite in both directions:
+    // it never re-reads over an existing unwindowed read, and choosing All after a finite range
+    // always does.
+    const previousSpan = historyHarvest.requestedSpan() ?? Number.POSITIVE_INFINITY;
+    const nextSpan = intent.kind === 'window' ? intent.window.span : Number.POSITIVE_INFINITY;
+    if (!pendingInvalidate && !(nextSpan > previousSpan)) {
+      return;
+    }
+    const invalidating = pendingInvalidate;
+    pendingInvalidate = false;
+    historyHarvest.start({
+      filter: liveFilter,
+      ...(intent.kind === 'window' ? { window: intent.window } : {}),
+      ...(invalidating ? { invalidate: true } : {}),
+    });
+  };
+
   const offSubscribed = channel.onSubscribed((info) => {
     store.commitResnapshot();
     resolveAxisUnitsFromSchema(info);
-    historyHarvest?.start(liveFilter);
+    // A new epoch: SUBSCRIBED arrives BEFORE its first delta, so a ranged chart has no anchor yet
+    // and the read defers one frame rather than going out unwindowed and immediately re-reading.
+    maybeHarvest(true);
   });
+  // Time-axis unit resolution, runtime fallback (#111): the interpreter resolves
+  // `xAxis.microsToMillis` from DECLARED column types, but a virtual table's schema is
+  // pipeline-derived (no declared columns), leaving the flag unresolved — and a wire `timestamp`
+  // x would render 1000× off. The SUBSCRIBED schema is authoritative for what actually streams:
+  // when the flag is unresolved and the runtime column is a timestamp, amend the config and
+  // re-render — SolisChart re-inits on the new config object with fresh feeds (points buffered
+  // in the first moments are rebuilt; rows are retained by the store). Never overrides an
+  // interpreter-resolved value, and flips at most once.
+  // Declared BEFORE the link-overlay registration below: `createPanelLinkOverlay` REPLAYS a retained
+  // overlay synchronously to a late subscriber (#77), so the handler can run during registration —
+  // and reading a `let` declared after it would be a TDZ crash on mount for any chart that joins a
+  // channel with a filter already applied.
+  let liveConfig = config;
+
   // Panel linking `resubscribe` (ADR-0016): a link filter overlay re-scopes the chart's subscription to
   // the linked instrument (e.g. symbol = AAPL); an empty/null overlay (unlink) restores the unscoped
   // subscription. The store + series reconcile to the new rows like any subscription change.
@@ -225,25 +347,22 @@ export function mountChartView(
           // Drop the prior scope's rows + points atomically before the new filter's rows arrive. The `seriesKey`
           // fan-out already evicts departed keys on reconcile — skip it there (it would drop a surviving key's
           // history) and let the reconcile do the clean-up.
-          if (config.seriesKey === undefined) {
+          // `liveConfig`, not the mount-time config: a readopt can change the fan-out mode without
+          // changing the subscribe spec (a `seriesKey` transition at `seriesCap: 1` keeps the same
+          // window), and re-pointing on a stale mode either bleeds points or drops a key's history.
+          if (liveConfig.seriesKey === undefined) {
             store.repoint();
           }
           liveFilter = serializeFilter(clauses && clauses.length > 0 ? { clauses } : undefined);
           channel.updateFilter(liveFilter);
-          // Re-read history for the new scope: `start` drops the previous scope's rows first, so a
-          // re-pointed chart cannot keep seeding the old instrument's past.
-          historyHarvest?.start(liveFilter);
+          // Re-read history for the new SCOPE — an invalidating start, so the previous instrument's
+          // past is dropped rather than kept alongside the new one's.
+          // The anchor belonged to the previous instrument; the next scoped delta supplies one, and
+          // `maybeHarvest` defers until it does rather than reading the new scope unwindowed.
+          anchorWireX = undefined;
+          maybeHarvest(true);
         });
   const root = createRoot(container);
-  // Time-axis unit resolution, runtime fallback (#111): the interpreter resolves
-  // `xAxis.microsToMillis` from DECLARED column types, but a virtual table's schema is
-  // pipeline-derived (no declared columns), leaving the flag unresolved — and a wire `timestamp`
-  // x would render 1000× off. The SUBSCRIBED schema is authoritative for what actually streams:
-  // when the flag is unresolved and the runtime column is a timestamp, amend the config and
-  // re-render — SolisChart re-inits on the new config object with fresh feeds (points buffered
-  // in the first moments are rebuilt; rows are retained by the store). Never overrides an
-  // interpreter-resolved value, and flips at most once.
-  let liveConfig = config;
   // The last SUBSCRIBED schema, retained so a READOPT can re-derive the axis units from it. A
   // readopt replaces `liveConfig` wholesale and is not followed by a new SUBSCRIBED, so without
   // this an amended `microsToMillis` would be lost and a virtual-table timestamp chart would go
@@ -298,7 +417,13 @@ export function mountChartView(
         visibility={visibility}
         regionLabel={regionLabel}
         history={historyHarvest?.source}
-        rangeBridge={rangeOptions.length > 0 ? rangeBridge : undefined}
+        // The bridge is the STATE channel, not the control's: it is needed whenever there is a
+        // control to drive OR a history read whose window follows the active range.
+        rangeBridge={
+          rangeOptions.length > 0 || adoptedView.chartHistory !== undefined
+            ? rangeBridge
+            : undefined
+        }
         raf={paintFrame.raf}
       />
     );
@@ -320,7 +445,7 @@ export function mountChartView(
           }}
           // The region's LIVE name (#131/#132) where the shell knows one — a single-view panel
           // declares no view title, so `view.title` alone would leave every control anonymous.
-          label={regionLabel?.get() ?? view.title}
+          label={regionLabel?.get() ?? adoptedView.title}
         />
         <div style={{ flex: '1 1 auto', minHeight: 0 }}>{chart}</div>
       </div>
@@ -357,6 +482,7 @@ export function mountChartView(
       if (nextConfig === undefined || nextView.table !== tableRef) {
         return 'needs-reload';
       }
+      let reharvest = false;
       const nextSpec = buildChartSubscribeSpec(tableRef, nextConfig);
       if (
         nextSpec.last !== subscribeSpec.last ||
@@ -374,18 +500,33 @@ export function mountChartView(
       // (which drops them first) rather than forcing a panel reload — an additive series change is
       // exactly the O8 case readopt exists for. Only a binding that appears or vanishes reloads,
       // since there is then no harvester to re-aim (or nothing left to aim it at).
+      let anchorStale = false;
       if (harvestShape(nextView) !== harvestShape(adoptedView)) {
         const nextHistory = nextView.chartHistory;
         if (historyHarvest === undefined || nextHistory === undefined) {
           return 'needs-reload';
         }
+        // Only when the anchor's MEANING changed. A projection-only readopt (different series
+        // columns, same x and same binding columns) keeps a valid anchor — dropping it there would
+        // defer the reharvest on a delta that may never come, leaving the chart on old-shaped or
+        // empty history.
+        const previousHistory = adoptedView.chartHistory;
+        anchorStale =
+          nextConfig.xAxis.column !== liveConfig.xAxis.column ||
+          nextHistory.xColumn !== previousHistory?.xColumn ||
+          // No `?.` here: reaching this operand means the previous one compared equal to a
+          // non-optional string, which narrows `previousHistory` to defined.
+          nextHistory.orderColumn !== previousHistory.orderColumn;
         historyHarvest.retarget(
           nextConfig,
           nextHistory,
           backfillRowCount(nextConfig, DEFAULT_SERIES_CAP)
         );
-        historyHarvest.start(liveFilter);
+        reharvest = true;
       }
+      // Adopt the new state BEFORE anything reads it. `windowIntent` decides from the CURRENT
+      // binding and `liveConfig`'s units, so harvesting first would aim the old binding's window at
+      // the new binding's column — precisely the mistake the orderBy≠x rule exists to prevent.
       adoptedView = nextView;
       // Through renderChart, NOT a bare root.render: rendering SolisChart alone would drop the
       // wrapper, the range control and the bridge, so an adopted config change would silently
@@ -395,6 +536,14 @@ export function mountChartView(
       // config carries only what the metadata declared, and no fresh SUBSCRIBED is coming.
       if (lastSchema !== undefined) {
         amendAxisUnits(lastSchema);
+      }
+      if (reharvest) {
+        if (anchorStale) {
+          // Collected under the OLD x column: it no longer names the same instant, so the read
+          // defers for a delta on the new one rather than windowing around a stale value.
+          anchorWireX = undefined;
+        }
+        maybeHarvest(true);
       }
       rangeOptions = rangeOptionsFor(liveConfig);
       renderChart();
