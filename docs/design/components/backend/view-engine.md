@@ -107,7 +107,7 @@ Per client subscription, pinned to its table's shard set:
 
    **`null` < `NaN` < −Infinity < finite < +Infinity**
 
-The placement of `NaN` is the load-bearing choice, and it is deliberately NOT
+   The placement of `NaN` is the load-bearing choice, and it is deliberately NOT
    `Double.compare`'s convention (which ranks `NaN` above everything). `NaN` is the one value that
    is **not a number at all**, so it sorts beside `null`, the other non-value. That matters because
    this ordering feeds ranked windows: a top-N subscription sorts DESCENDING (the pie's
@@ -122,9 +122,9 @@ The placement of `NaN` is the load-bearing choice, and it is deliberately NOT
    contract than the blanket finiteness guarantee the chart docs used to carry.
 
    Against `RowFilters`' treat-non-finite-as-absent rule this is a partial, deliberate alignment:
-   both agree `NaN` is not a value; a filter additionally drops ±Infinity because it fails closed
-   (a row it cannot compare must not silently match), while a sort must place every row it is
-   given and can place an infinity correctly.
+   both treat `NaN` as absent rather than as a value. They differ in what they can do about it: a
+   filter drops the row (fail-closed — a row it cannot compare must not silently match), while a
+   sort must place every row it is given. An infinity is compared normally by both.
 
    Every FINITE comparison is unchanged, so no existing sort result moves. Note what that requires:
    the finite path STAYS on `BigDecimal` (under which `-0.0` compares equal to `0.0`, as today),
@@ -224,7 +224,8 @@ gate override with it.
 Sharing forces the #128 fix (see §Order), which is the point: a second comparator would drift. The regression risk is
 narrow but not nil: every non-finite value compared against another NUMBER throws today, so those
 cases cannot regress, while the mixed-carrier fallback (a `NaN` against a non-number) does compare
-today and moves — a malformed-row case pinned by an existing test, so it moves knowingly.
+today and moves — a malformed-row case, and the one behaviour change to a currently-PASSING path,
+so this slice pins it with a test of its own in both directions.
 
 **What a member retains**: its group, its additive contribution (as now), its sequence stamp, and
 its previous ordering value — the last of these because the input layer merges a patch into the row

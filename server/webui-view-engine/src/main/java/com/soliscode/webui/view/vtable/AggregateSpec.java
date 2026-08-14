@@ -12,7 +12,12 @@ import com.soliscode.webui.common.field.FieldType;
  * @param id   the output column id
  * @param fn   the aggregate function
  * @param of   the input column to aggregate; ignored (may be blank) for {@link AggregateFn#COUNT}
- * @param type the output carrier type ({@link AggregateFn#COUNT} is always {@link AggregateType#LONG})
+ * @param type the output carrier for an ADDITIVE function; {@code null} for an indexed one, which
+ *             passes its input value through rather than computing a new number
+ * @param by   the ordering column for {@link AggregateFn#LAST} ({@code null} ⇒ order by arrival);
+ *             rejected for every other function
+ * @param valueType the input column's own type, carried by an INDEXED function because that is the
+ *             type its output column publishes; {@code null} for an additive one
  */
 public record AggregateSpec(String id, AggregateFn fn, String of, AggregateType type, String by,
         FieldType valueType) {
@@ -39,8 +44,14 @@ public record AggregateSpec(String id, AggregateFn fn, String of, AggregateType 
         }
     }
 
-    /** The ordering column for an indexed aggregate: {@code by} for LAST, else its own {@code of}. */
+    /**
+     * The ordering column for an INDEXED aggregate: {@code by} for LAST (null ⇒ order by arrival),
+     * its own {@code of} for MIN/MAX. Null for an additive function, where ordering has no meaning.
+     */
     public String orderColumn() {
+        if (!fn.isIndexed()) {
+            return null;
+        }
         if (fn == AggregateFn.LAST) {
             return by == null || by.isBlank() ? null : by;   // null ⇒ order by arrival
         }

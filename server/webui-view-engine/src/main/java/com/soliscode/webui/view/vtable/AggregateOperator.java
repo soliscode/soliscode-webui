@@ -18,13 +18,15 @@ import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.view.FieldValues;
 
 /**
- * Group-by aggregate operator (doc 06 §Virtual table model) for the additive functions
- * (sum / count / avg), maintained incrementally from per-group running totals + counts — no per-value
- * index. The output table is keyed by the {@code groupBy} columns; each output row carries the group's
- * column values plus one column per {@link AggregateSpec}.
+ * Group-by aggregate operator (doc 06 §Virtual table model) in two families: the ADDITIVE functions
+ * (sum / count / avg), maintained incrementally from per-group running totals + counts, and the
+ * INDEXED ones (last / min / max, #135), which return a value that already exists in a row and so
+ * keep a per-group ordered index — when the row holding the answer leaves or changes, the answer
+ * must come from the remaining members. The output table is keyed by the {@code groupBy} columns;
+ * each output row carries the group's column values plus one column per {@link AggregateSpec}.
  *
- * <p>Each input row contributes to exactly one group (derived from its {@code groupBy} values). When a
- * row changes, its old contribution is subtracted from its previous group and its new contribution added
+ * <p>Each input row contributes to exactly one group (derived from its {@code groupBy} values). When
+ * a row changes, its old contribution is subtracted from its previous group and its new one added
  * to its current group; a group whose last member leaves (member count reaches zero) is emitted as a
  * {@code Delete}. A single input update can emit two group rows (the row migrating between groups).
  * Extends {@link SingleInputOperator} for full-row input materialization; emits group-keyed deltas.
@@ -37,7 +39,12 @@ import com.soliscode.webui.view.FieldValues;
  */
 public final class AggregateOperator extends SingleInputOperator {
 
-    /** The constant every arrival-ordered LAST files under: its sequence stamp alone orders it. */
+    /**
+     * The constant every arrival-ordered LAST files under: its sequence stamp alone orders it. It is
+     * a {@code Boolean} deliberately — {@link FieldValues} compares same-class {@link Comparable}s
+     * naturally, whereas a bare {@code new Object()} would fall through to the {@code toString()}
+     * arm and order by identity hash, i.e. non-deterministically.
+     */
     private static final Object ARRIVAL_ORDER = Boolean.TRUE;
 
     private final List<String> groupBy;
@@ -127,8 +134,10 @@ public final class AggregateOperator extends SingleInputOperator {
         member.orderValues().forEach((aggId, orderValue) -> {
             final IndexedState index = state.indexes.get(aggId);
             if (index != null) {
-                // No empty-index cleanup: an index lives in GroupState, and a group with no members
-                // is discarded whole below, so an emptied index cannot outlive its last member.
+                // No empty-index cleanup: an index lives in GroupState, so it cannot outlive its
+                // GROUP (discarded whole below). It can briefly outlive its last ENTRY — a group
+                // whose members all have ineligible ordering values — which is bounded by the
+                // aggregate count and not worth a branch.
                 index.remove(orderValue, member.seq());
             }
         });
@@ -169,7 +178,7 @@ public final class AggregateOperator extends SingleInputOperator {
                     // eligible winner whose own `of` is null likewise omits the column — the most
                     // recent row is the answer even when that answer is "no value".
                     if (winner != null && winner.getValue() != null) {
-                        row.put(spec.id(), checkedCarrier(spec, winner.getValue()));
+                        row.put(spec.id(), winner.getValue());
                     }
                 }
                 default -> throw new IllegalStateException("unsupported aggregate fn: " + spec.fn());
@@ -189,6 +198,7 @@ public final class AggregateOperator extends SingleInputOperator {
             if (!spec.fn().isIndexed()) {
                 continue;
             }
+            checkCarrier(spec, row.get(spec.of()));
             final String orderColumn = spec.orderColumn();
             if (orderColumn == null) {
                 values.put(spec.id(), ARRIVAL_ORDER);   // the seq stamp alone decides
@@ -205,15 +215,16 @@ public final class AggregateOperator extends SingleInputOperator {
     /**
      * Pass-through emits the row's own value, so nothing converts and nothing would otherwise catch
      * a carrier that disagrees with the column's declared type — which would put (say) a String
-     * under a declared FLOAT64 column on the wire. Check it here and fail loudly instead (#135).
+     * under a declared FLOAT64 column on the wire. Checked on the ROW path (before any state
+     * mutation), so a bad row fails where it arrives rather than later, when it happens to win, and
+     * without leaving itself filed in the index (#135).
      */
-    private static Object checkedCarrier(final AggregateSpec spec, final Object value) {
-        if (!carrierMatches(spec.valueType(), value)) {
+    private static void checkCarrier(final AggregateSpec spec, final Object value) {
+        if (value != null && !carrierMatches(spec.valueType(), value)) {
             throw new IllegalArgumentException("aggregate '" + spec.id() + "' (" + spec.fn()
                     + ") read a " + value.getClass().getSimpleName() + " from column '" + spec.of()
                     + "', which is declared " + spec.valueType());
         }
-        return value;
     }
 
     /** The carrier each declared {@link FieldType} is allowed to appear as on the row path. */
@@ -329,10 +340,6 @@ public final class AggregateOperator extends SingleInputOperator {
 
         private void remove(final Object orderValue, final long seq) {
             byOrder.remove(new OrderKey(orderValue, seq));
-        }
-
-        private boolean isEmpty() {
-            return byOrder.isEmpty();
         }
 
         /** LAST/MAX take the greatest ordering value; MIN the least. */

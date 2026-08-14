@@ -206,13 +206,43 @@ class AggregateOperatorTest {
     }
 
     @Test
-    void aPatchThatMovesTheOrderingValueReRanksWithoutAnyMembershipChange() {
-        // s1 starts behind s2, then its own t jumps ahead — the pre-patch ordering value must have
-        // been retracted, which is only possible because the member retained it.
+    void aPatchThatMovesTheOrderingValueDOWNWARDReRanks() {
+        // The discriminating case for the retained ordering value: s1 leads, then a real PATCH moves
+        // its own t BELOW s2's. Retracting with the post-merge row value would leave the stale
+        // (t=5) entry in the index and s1 would still win — moving it upward would pass either way.
         final Map<Object, FieldMap> out = byCore(materializeOutputStrict(lastByTime(),
-                List.of(sample("s1", "cpu0", 1, 10.0), sample("s2", "cpu0", 2, 20.0),
-                        sample("s1", "cpu0", 5, 50.0))));
-        assertEquals(50.0, out.get("cpu0").getDouble("pct"));
+                List.of(sample("s1", "cpu0", 5, 50.0), sample("s2", "cpu0", 2, 20.0),
+                        new RecordDelta.Patch(RecordKey.of("s1"),
+                                FieldMap.builder().int64("t", 1).float64("pct", 10.0).build()))));
+        assertEquals(20.0, out.get("cpu0").getDouble("pct"), "s2 now holds the greatest 'by'");
+    }
+
+    @Test
+    void aTieOnByIsBrokenByArrivalSequence() {
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(lastByTime(),
+                List.of(sample("s1", "cpu0", 7, 10.0), sample("s2", "cpu0", 7, 20.0))));
+        assertEquals(20.0, out.get("cpu0").getDouble("pct"), "same 'by' ⇒ the later arrival wins");
+    }
+
+    @Test
+    void negativeInfinityIsARankableOrderingValue() {
+        final AggregateOperator op = new AggregateOperator(List.of("core"),
+                List.of(AggregateSpec.indexed("pct", AggregateFn.LAST, "pct", "t", FieldType.FLOAT64)));
+        final Map<Object, FieldMap> out = byCore(materializeOutputStrict(op, List.of(
+                new RecordDelta.Upsert(RecordKey.of("s1"), FieldMap.builder().string("core", "cpu0")
+                        .float64("t", Double.NEGATIVE_INFINITY).float64("pct", 1.0).build()),
+                new RecordDelta.Upsert(RecordKey.of("s2"), FieldMap.builder().string("core", "cpu0")
+                        .float64("t", -1e308).float64("pct", 2.0).build()))));
+        assertEquals(2.0, out.get("cpu0").getDouble("pct"), "-Infinity ranks BELOW any finite value");
+    }
+
+    @Test
+    void onClearDropsTheIndexWithItsGroups() {
+        final Map<RecordKey, FieldMap> out = materializeOutputStrict(lastByTime(),
+                List.of(sample("s1", "cpu0", 1, 10.0), new RecordDelta.Clear(),
+                        sample("s2", "cpu1", 2, 20.0)));
+        assertEquals(1, out.size(), "only the post-clear group survives");
+        assertEquals(20.0, byCore(out).get("cpu1").getDouble("pct"));
     }
 
     @Test
@@ -288,8 +318,11 @@ class AggregateOperatorTest {
         // column declared FLOAT64 (#135).
         final AggregateOperator op = new AggregateOperator(List.of("core"),
                 List.of(AggregateSpec.indexed("pct", AggregateFn.LAST, "pct", "t", FieldType.FLOAT64)));
+        // Checked where the row ARRIVES, so a bad carrier fails even when that row would never win
+        // (here s2 is older than s1) — not later, when the winner happens to change.
         assertThrows(IllegalArgumentException.class, () -> materializeOutputStrict(op, List.of(
-                new RecordDelta.Upsert(RecordKey.of("s1"), FieldMap.builder().string("core", "cpu0")
+                sample("s1", "cpu0", 9, 90.0),
+                new RecordDelta.Upsert(RecordKey.of("s2"), FieldMap.builder().string("core", "cpu0")
                         .int64("t", 1).string("pct", "hot").build()))));
     }
 

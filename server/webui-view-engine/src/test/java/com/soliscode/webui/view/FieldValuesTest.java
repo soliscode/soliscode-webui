@@ -1,10 +1,15 @@
 package com.soliscode.webui.view;
 
 import java.math.BigDecimal;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.Comparator;
+import java.util.List;
 
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 class FieldValuesTest {
@@ -59,6 +64,10 @@ class FieldValuesTest {
         // Across carrier types too — an infinite Double against a Long is still ordered.
         assertTrue(FieldValues.compare(Double.POSITIVE_INFINITY, Long.MAX_VALUE) > 0);
         assertTrue(FieldValues.compare(Float.NaN, 0L) < 0);
+        // The one currently-PASSING path that moves: a NaN against a non-number used to fall to the
+        // string fallback and compare as "NaN"; it now sorts with the other non-values.
+        assertTrue(FieldValues.compare(Double.NaN, "abc") < 0);
+        assertTrue(FieldValues.compare("abc", Double.NaN) > 0);
     }
 
     /**
@@ -68,10 +77,9 @@ class FieldValuesTest {
      */
     @Test
     void nanRanksLowestSoADescendingWindowKeepsRealRows() {
-        final java.util.List<Object> values = new java.util.ArrayList<>(
-                java.util.Arrays.asList(5.0, Double.NaN, 10.0, null, 1.0));
-        values.sort(java.util.Comparator.comparing(v -> v, FieldValues::compare).reversed());
-        assertEquals(java.util.Arrays.asList(10.0, 5.0, 1.0, Double.NaN, null), values);
+        final List<Object> values = new ArrayList<>(Arrays.asList(5.0, Double.NaN, 10.0, null, 1.0));
+        values.sort(Comparator.comparing(v -> v, FieldValues::compare).reversed());
+        assertEquals(Arrays.asList(10.0, 5.0, 1.0, Double.NaN, null), values);
     }
 
     /** The finite path stays on BigDecimal, so -0.0 keeps comparing EQUAL to 0.0 (unchanged). */
@@ -85,7 +93,7 @@ class FieldValuesTest {
         assertTrue(FieldValues.isNonValue(null));
         assertTrue(FieldValues.isNonValue(Double.NaN));
         assertTrue(FieldValues.isNonValue(Float.NaN));
-        assertTrue(!FieldValues.isNonValue(Double.POSITIVE_INFINITY));   // an infinity IS a value
-        assertTrue(!FieldValues.isNonValue(0L));
+        assertFalse(FieldValues.isNonValue(Double.POSITIVE_INFINITY));   // an infinity IS a value
+        assertFalse(FieldValues.isNonValue(0L));
     }
 }

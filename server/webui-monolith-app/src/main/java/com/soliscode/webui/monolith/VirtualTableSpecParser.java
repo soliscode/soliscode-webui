@@ -279,7 +279,12 @@ public final class VirtualTableSpecParser {
                         aggregated.put(column, require(schema, column, id));
                     }
                     for (final AggregateSpec aggregate : aggregates) {
-                        aggregated.put(aggregate.id(), carrier(aggregate.type()));
+                        // An INDEXED aggregate publishes the input column's own type (it emits that
+                        // value unchanged) and carries no numeric AggregateType — `carrier(null)`
+                        // NPEs. This must stay identical to VirtualTablePipelineFactory's runtime
+                        // schema, since THIS is the client-visible one (#135).
+                        aggregated.put(aggregate.id(), aggregate.fn().isIndexed()
+                                ? aggregate.valueType() : carrier(aggregate.type()));
                     }
                     schema.clear();
                     schema.putAll(aggregated);

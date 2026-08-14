@@ -62,6 +62,64 @@ class VirtualTableSpecParserTest {
                 List.copyOf(vt.outputSchema().keySet()));
     }
 
+    /**
+     * #135/#136: the current-value-over-history shape. The indexed aggregates publish the INPUT
+     * column's own type — this schema is the CLIENT-visible one (SUBSCRIBED), so it must agree with
+     * the runtime schema the pipeline factory builds. Parsing this used to NPE, because an indexed
+     * spec carries no numeric AggregateType.
+     */
+    @Test
+    void indexedAggregatesPublishTheInputColumnsOwnType() {
+        final VirtualTableCatalog catalog = parse("""
+            { "tables": [
+              { "id": "samples", "type": "source", "source": "s", "key": ["core","t"],
+                "columns": [ {"id":"core","type":"string"}, {"id":"t","type":"timestamp"},
+                             {"id":"pct","type":"float64"}, {"id":"status","type":"string"} ] },
+              { "id": "current", "type": "virtual", "key": ["core"],
+                "pipeline": [
+                  { "op": "aggregate", "input": "samples", "groupBy": ["core"],
+                    "aggregates": [ {"id":"pct","fn":"last","of":"pct","by":"t"},
+                                    {"id":"status","fn":"last","of":"status","by":"t"},
+                                    {"id":"peak","fn":"max","of":"pct"},
+                                    {"id":"seen","fn":"count"} ] } ] }
+            ] }""");
+
+        final VirtualTableCatalog.Compiled vt = catalog.virtualTables().get("current");
+        assertEquals(List.of("core"), vt.key());
+        // A `last` of a STRING is legal — indexed aggregates pass the value through, so the
+        // numeric-input rule that governs sum/avg does not apply to them.
+        assertEquals(Map.of("core", FieldType.STRING, "pct", FieldType.FLOAT64,
+                "status", FieldType.STRING, "peak", FieldType.FLOAT64, "seen", FieldType.INT64),
+                vt.outputSchema());
+    }
+
+    @Test
+    void anIndexedAggregateWhoseByColumnIsNotInScopeIsRejected() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "samples", "type": "source", "source": "s", "key": ["core"],
+                "columns": [ {"id":"core","type":"string"}, {"id":"pct","type":"float64"} ] },
+              { "id": "current", "type": "virtual", "key": ["core"],
+                "pipeline": [
+                  { "op": "aggregate", "input": "samples", "groupBy": ["core"],
+                    "aggregates": [ {"id":"pct","fn":"last","of":"pct","by":"nosuch"} ] } ] }
+            ] }"""));
+    }
+
+    @Test
+    void byIsRejectedOnANonLastAggregate() {
+        assertThrows(IllegalArgumentException.class, () -> parse("""
+            { "tables": [
+              { "id": "samples", "type": "source", "source": "s", "key": ["core"],
+                "columns": [ {"id":"core","type":"string"}, {"id":"t","type":"timestamp"},
+                             {"id":"pct","type":"float64"} ] },
+              { "id": "current", "type": "virtual", "key": ["core"],
+                "pipeline": [
+                  { "op": "aggregate", "input": "samples", "groupBy": ["core"],
+                    "aggregates": [ {"id":"pct","fn":"max","of":"pct","by":"t"} ] } ] }
+            ] }"""));
+    }
+
     @Test
     void ignoresAStrayRightFieldOutsideAJoin() {
         // A `right` on a non-join op is not a dependency (it must not inflate inputs / block resolution).
