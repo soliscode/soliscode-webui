@@ -899,11 +899,67 @@ describe('mountChartView — the window rides the subscription (T25, #137)', () 
     mounted.dispose();
   });
 
-  it('does not window when the aggregate orders by a column the chart does not plot', () => {
+  it('reads UNWINDOWED when the aggregate orders by a column the chart does not plot', () => {
     const h = makeHarness();
     const mounted = mountChartView(
       container,
       windowed({ chartHistory: { ...HISTORY, orderColumn: 'seq' } }),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+
+    // Filtering `seq` while the chart draws `ts` would window by something the user cannot see — so
+    // it reads unwindowed, IMMEDIATELY (deferring forever would mean no history at all). Asserting
+    // only that the filter is absent would pass just as well if no read had happened, so the read's
+    // existence is asserted first.
+    expect(h.subscribeSpecs).toHaveLength(2);
+    expect(h.subscribeSpecs[1]?.tableRef).toBe('prices-history');
+    expect(h.subscribeSpecs[1]?.filter).toBeUndefined();
+    mounted.dispose();
+  });
+
+  it('re-reads UNWINDOWED when the user widens from a finite range to All', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      container,
+      windowed(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    h.emitDelta({
+      upserts: [priceRow(9_000_000)],
+      patches: [],
+      deletes: [],
+      moves: [],
+      totalRows: 1,
+    });
+    expect(h.subscribeSpecs).toHaveLength(2);
+
+    // All is the WIDEST ask, so it must re-read — treating "no window" as "nothing to compare"
+    // would leave the server window stuck on the previous finite range.
+    const bridge = (
+      renderedElement(h.root, 0).props as { rangeBridge?: { report: (a: number | null) => void } }
+    ).rangeBridge;
+    bridge?.report(null);
+
+    expect(h.subscribeSpecs).toHaveLength(3);
+    expect(h.subscribeSpecs[2]?.filter).toBeUndefined();
+    mounted.dispose();
+  });
+
+  it('carries an invalidation across the deferral, so a new epoch does not keep old history', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      container,
+      windowed(),
       h.connection,
       theme,
       createFrameScheduler(),
@@ -919,8 +975,29 @@ describe('mountChartView — the window rides the subscription (T25, #137)', () 
       totalRows: 1,
     });
 
-    // Filtering `seq` while the chart draws `ts` would window by something the user cannot see.
-    expect(h.subscribeSpecs[1]?.filter).toBeUndefined();
+    // A gap re-snapshot drops the anchor with the epoch, so the fresh SUBSCRIBED defers — and the
+    // invalidation has to wait WITH it, or the deferred read goes out as an ordinary widen and the
+    // previous epoch's rows survive it.
+    h.emitResnapshot();
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    expect(h.subscribeSpecs).toHaveLength(2); // deferred: no anchor for the new epoch yet
+
+    h.emitDelta({
+      upserts: [priceRow(9_500_000)],
+      patches: [],
+      deletes: [],
+      moves: [],
+      totalRows: 1,
+    });
+    expect(h.subscribeSpecs).toHaveLength(3);
+    // Windowed against the NEW epoch's anchor, not the one the old epoch left behind.
+    expect(JSON.parse(h.subscribeSpecs[2]?.filter ?? '{}')).toEqual({
+      v: 1,
+      all: [
+        { col: 'ts', op: 'gte', values: ['-50500000'] },
+        { col: 'ts', op: 'lte', values: ['9500000'] },
+      ],
+    });
     mounted.dispose();
   });
 

@@ -173,6 +173,9 @@ export function mountChartView(
   // notify (departed keys evicted, new keys added).
   const offResnapshot = channel.onResnapshot(() => {
     store.beginResnapshot();
+    // The anchor belongs to the epoch being replaced: a source restart resets history entirely, so
+    // windowing the new read against the old epoch's newest sample would ask for the wrong span.
+    anchorWireX = undefined;
   });
   // The history backfill (#136). Started on every SUBSCRIBED, not just the first: a gap re-snapshot
   // clears every series buffer by design (no mixed-epoch series), so history is re-read for the new
@@ -236,67 +239,82 @@ export function mountChartView(
   // one the panel first mounted with.
   let adoptedView = view;
   /**
-   * The window this chart wants from the server, in the history column's WIRE units (T25). Undefined
-   * when there is nothing to window by: no active range, no anchor yet, or — the subtle one — an
-   * aggregate that orders by a column the chart does not plot, where filtering `orderBy` would window
-   * by something the user cannot see.
+   * What this chart wants from the server's history read (T25). Three OUTCOMES, deliberately not
+   * one optional value: "wait for an anchor", "read unwindowed", and "read this window" are
+   * different instructions, and collapsing them into `undefined` made a finite range → All never
+   * re-read (it read as "no widening") and made a non-plotted order column defer forever.
    */
-  const historyWindow = (): { from: number; to: number; span: number } | undefined => {
+  type WindowIntent =
+    | { kind: 'window'; window: { from: number; to: number; span: number } }
+    | { kind: 'unwindowed' }
+    | { kind: 'wait' };
+
+  const windowIntent = (): WindowIntent => {
     const binding = view.chartHistory;
-    if (binding === undefined || activeRange === null || anchorWireX === undefined) {
-      return undefined;
+    // No range, no history binding, or an aggregate that orders by a column the chart does not plot
+    // — filtering `orderBy` while the chart draws x would window by something the user cannot see.
+    if (binding === undefined || activeRange === null || binding.orderColumn !== binding.xColumn) {
+      return { kind: 'unwindowed' };
     }
-    if (binding.orderColumn !== binding.xColumn) {
-      return undefined;
+    if (anchorWireX === undefined) {
+      return { kind: 'wait' };
     }
     // The axis span is in the AXIS's units; the filter must be in the COLUMN's. A wire `timestamp`
     // carries epoch MICROS and the store pump divides by 1000, so a millis span multiplies back up.
     const wireSpan = activeRange * (liveConfig.xAxis.microsToMillis === true ? 1000 : 1);
-    return { from: anchorWireX - wireSpan, to: anchorWireX, span: activeRange };
+    return {
+      kind: 'window',
+      window: { from: anchorWireX - wireSpan, to: anchorWireX, span: activeRange },
+    };
   };
 
-  /** True while the first read is deliberately deferred, waiting for an anchor (T25). */
-  let awaitingAnchor = false;
+  /**
+   * An invalidation that has not been spent yet. A scope or epoch change can arrive while the read
+   * is still waiting for an anchor; without carrying the intent across, the deferred read would go
+   * out as an ordinary widen and the previous epoch's rows would survive it.
+   */
+  let pendingInvalidate = false;
 
   /**
    * Read history if there is something new to ask for. Called on SUBSCRIBED, on each delta (so a
-   * deferred first read fires as soon as an anchor exists), and on a range change. Re-reads only on
-   * a WIDENING: narrowing is already served by the chart's clip, and re-reading would blank the
-   * chart for a round-trip.
+   * deferred read fires as soon as an anchor exists), on a range change, on a link re-point, and on
+   * readopt. Re-reads only on an INVALIDATION or a WIDENING: narrowing is already served by the
+   * chart's clip, and re-reading would blank the chart for a round-trip.
    */
   const maybeHarvest = (invalidate = false): void => {
     if (historyHarvest === undefined) {
       return;
     }
-    const window = historyWindow();
-    if (awaitingAnchor && window === undefined) {
-      return; // still no anchor — the next delta will bring one
+    if (invalidate) {
+      pendingInvalidate = true;
     }
-    const previous = historyHarvest.requestedSpan();
-    const widening = window !== undefined && (previous === undefined || window.span > previous);
-    if (!invalidate && !awaitingAnchor && !widening) {
+    const intent = windowIntent();
+    if (intent.kind === 'wait') {
+      return; // the next delta brings an anchor, and `pendingInvalidate` waits with it
+    }
+    // An UNWINDOWED read is the widest possible ask, so it compares as infinite in both directions:
+    // it never re-reads over an existing unwindowed read, and choosing All after a finite range
+    // always does.
+    const previousSpan = historyHarvest.requestedSpan() ?? Number.POSITIVE_INFINITY;
+    const nextSpan = intent.kind === 'window' ? intent.window.span : Number.POSITIVE_INFINITY;
+    if (!pendingInvalidate && !(nextSpan > previousSpan)) {
       return;
     }
-    awaitingAnchor = false;
+    const invalidating = pendingInvalidate;
+    pendingInvalidate = false;
     historyHarvest.start({
       filter: liveFilter,
-      ...(window === undefined ? {} : { window }),
-      ...(invalidate ? { invalidate: true } : {}),
+      ...(intent.kind === 'window' ? { window: intent.window } : {}),
+      ...(invalidating ? { invalidate: true } : {}),
     });
   };
 
   const offSubscribed = channel.onSubscribed((info) => {
     store.commitResnapshot();
     resolveAxisUnitsFromSchema(info);
-    // SUBSCRIBED arrives BEFORE the first delta, so a ranged chart has no anchor yet. Defer rather
-    // than reading unwindowed and then immediately re-reading: the deferral costs one frame, the
-    // double read costs a round-trip and a visible re-seed.
-    awaitingAnchor = view.chartHistory !== undefined && activeRange !== null;
-    if (awaitingAnchor) {
-      maybeHarvest(true);
-    } else {
-      historyHarvest?.start({ filter: liveFilter, invalidate: true });
-    }
+    // A new epoch: SUBSCRIBED arrives BEFORE its first delta, so a ranged chart has no anchor yet
+    // and the read defers one frame rather than going out unwindowed and immediately re-reading.
+    maybeHarvest(true);
   });
   // Panel linking `resubscribe` (ADR-0016): a link filter overlay re-scopes the chart's subscription to
   // the linked instrument (e.g. symbol = AAPL); an empty/null overlay (unlink) restores the unscoped
@@ -320,6 +338,8 @@ export function mountChartView(
           channel.updateFilter(liveFilter);
           // Re-read history for the new SCOPE — an invalidating start, so the previous instrument's
           // past is dropped rather than kept alongside the new one's.
+          // The anchor belonged to the previous instrument; the next scoped delta supplies one, and
+          // `maybeHarvest` defers until it does rather than reading the new scope unwindowed.
           anchorWireX = undefined;
           maybeHarvest(true);
         });
