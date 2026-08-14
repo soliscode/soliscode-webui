@@ -318,6 +318,20 @@ export function mountChartView(
     // and the read defers one frame rather than going out unwindowed and immediately re-reading.
     maybeHarvest(true);
   });
+  // Time-axis unit resolution, runtime fallback (#111): the interpreter resolves
+  // `xAxis.microsToMillis` from DECLARED column types, but a virtual table's schema is
+  // pipeline-derived (no declared columns), leaving the flag unresolved — and a wire `timestamp`
+  // x would render 1000× off. The SUBSCRIBED schema is authoritative for what actually streams:
+  // when the flag is unresolved and the runtime column is a timestamp, amend the config and
+  // re-render — SolisChart re-inits on the new config object with fresh feeds (points buffered
+  // in the first moments are rebuilt; rows are retained by the store). Never overrides an
+  // interpreter-resolved value, and flips at most once.
+  // Declared BEFORE the link-overlay registration below: `createPanelLinkOverlay` REPLAYS a retained
+  // overlay synchronously to a late subscriber (#77), so the handler can run during registration —
+  // and reading a `let` declared after it would be a TDZ crash on mount for any chart that joins a
+  // channel with a filter already applied.
+  let liveConfig = config;
+
   // Panel linking `resubscribe` (ADR-0016): a link filter overlay re-scopes the chart's subscription to
   // the linked instrument (e.g. symbol = AAPL); an empty/null overlay (unlink) restores the unscoped
   // subscription. The store + series reconcile to the new rows like any subscription change.
@@ -349,15 +363,6 @@ export function mountChartView(
           maybeHarvest(true);
         });
   const root = createRoot(container);
-  // Time-axis unit resolution, runtime fallback (#111): the interpreter resolves
-  // `xAxis.microsToMillis` from DECLARED column types, but a virtual table's schema is
-  // pipeline-derived (no declared columns), leaving the flag unresolved — and a wire `timestamp`
-  // x would render 1000× off. The SUBSCRIBED schema is authoritative for what actually streams:
-  // when the flag is unresolved and the runtime column is a timestamp, amend the config and
-  // re-render — SolisChart re-inits on the new config object with fresh feeds (points buffered
-  // in the first moments are rebuilt; rows are retained by the store). Never overrides an
-  // interpreter-resolved value, and flips at most once.
-  let liveConfig = config;
   // The last SUBSCRIBED schema, retained so a READOPT can re-derive the axis units from it. A
   // readopt replaces `liveConfig` wholesale and is not followed by a new SUBSCRIBED, so without
   // this an amended `microsToMillis` would be lost and a virtual-table timestamp chart would go
@@ -495,11 +500,23 @@ export function mountChartView(
       // (which drops them first) rather than forcing a panel reload — an additive series change is
       // exactly the O8 case readopt exists for. Only a binding that appears or vanishes reloads,
       // since there is then no harvester to re-aim (or nothing left to aim it at).
+      let anchorStale = false;
       if (harvestShape(nextView) !== harvestShape(adoptedView)) {
         const nextHistory = nextView.chartHistory;
         if (historyHarvest === undefined || nextHistory === undefined) {
           return 'needs-reload';
         }
+        // Only when the anchor's MEANING changed. A projection-only readopt (different series
+        // columns, same x and same binding columns) keeps a valid anchor — dropping it there would
+        // defer the reharvest on a delta that may never come, leaving the chart on old-shaped or
+        // empty history.
+        const previousHistory = adoptedView.chartHistory;
+        anchorStale =
+          nextConfig.xAxis.column !== liveConfig.xAxis.column ||
+          nextHistory.xColumn !== previousHistory?.xColumn ||
+          // No `?.` here: reaching this operand means the previous one compared equal to a
+          // non-optional string, which narrows `previousHistory` to defined.
+          nextHistory.orderColumn !== previousHistory.orderColumn;
         historyHarvest.retarget(
           nextConfig,
           nextHistory,
@@ -521,11 +538,11 @@ export function mountChartView(
         amendAxisUnits(lastSchema);
       }
       if (reharvest) {
-        // The anchor was collected under the OLD x column and the OLD binding; a reharvest happens
-        // precisely when that shape changed, so it no longer means the same instant. Clearing costs
-        // one deferral frame and removes the chance of windowing the new binding around the old
-        // column's latest value.
-        anchorWireX = undefined;
+        if (anchorStale) {
+          // Collected under the OLD x column: it no longer names the same instant, so the read
+          // defers for a delta on the new one rather than windowing around a stale value.
+          anchorWireX = undefined;
+        }
         maybeHarvest(true);
       }
       rangeOptions = rangeOptionsFor(liveConfig);

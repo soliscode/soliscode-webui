@@ -1085,6 +1085,69 @@ describe('mountChartView — the window rides the subscription (T25, #137)', () 
     mounted.dispose();
   });
 
+  it('mounts cleanly into a channel that ALREADY has a link filter (the overlay replays)', () => {
+    // `createPanelLinkOverlay` replays a retained overlay synchronously to a late subscriber (#77),
+    // so the handler runs DURING registration — anything it reads must already be initialized.
+    const h = makeHarness();
+    const overlay = createPanelLinkOverlay();
+    overlay.applyFilter([{ column: 'symbol', op: 'eq', values: ['A'] }]);
+    const mounted = mountChartView(
+      container,
+      windowed(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost({ link: overlay }),
+      undefined
+    );
+    expect(h.updateFilter).toHaveBeenCalled();
+    mounted.dispose();
+  });
+
+  it('KEEPS the anchor across a projection-only readopt', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      container,
+      windowed(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    h.emitDelta({
+      upserts: [priceRow(9_000_000)],
+      patches: [],
+      deletes: [],
+      moves: [],
+      totalRows: 1,
+    });
+
+    // Same x, same binding columns, different SERIES columns: the anchor still names the same
+    // instant, so the reharvest must go out NOW rather than defer for a delta that may never come.
+    const next = windowed({
+      chartConfig: chartConfig({
+        seriesKey: 'symbol',
+        seriesCap: 8,
+        series: [{ id: 'px', column: 'volume' }],
+        xAxis: { column: 'ts', type: 'time', microsToMillis: true, rangeSpan: 60_000 },
+      }),
+      chartHistory: { ...HISTORY, columnFor: { volume: 'volume' } },
+    });
+    expect(mounted.readopt?.(next)).toBe('adopted');
+
+    expect(h.subscribeSpecs).toHaveLength(3);
+    expect(JSON.parse(h.subscribeSpecs[2]?.filter ?? '{}')).toEqual({
+      v: 1,
+      all: [
+        { col: 'ts', op: 'gte', values: ['-51000000'] },
+        { col: 'ts', op: 'lte', values: ['9000000'] },
+      ],
+    });
+    mounted.dispose();
+  });
+
   it('reads once, not on every delta, while the window is unchanged', () => {
     const h = makeHarness();
     const mounted = mountChartView(
