@@ -10,12 +10,14 @@ import java.util.Map;
 
 import org.junit.jupiter.api.Test;
 
-import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.metadata.AppDefinition;
+import com.soliscode.webui.protocol.v1.ColumnSchema;
+import com.soliscode.webui.protocol.v1.ColumnType;
 import com.soliscode.webui.view.vtable.OperatorPipeline;
 import com.soliscode.webui.view.vtable.VirtualTablePipelineFactory;
 
@@ -43,6 +45,24 @@ class DemoSystemDerivedTablesTest {
 
     private final VirtualTableCatalog catalog = parseBundledDemoSystem();
     private final List<RecordDelta> emitted = new ArrayList<>();
+
+    // ---- the served set ----
+
+    @Test
+    void theHistoryTablesAreServedAndTheDerivedOnesDropOutOfTheBusFedSet() {
+        // Nothing declares this: ServedSourceTables derives the bus-fed set from `type`, so a table
+        // that became virtual leaves it on its own (and VirtualTableService picks it up instead).
+        // Pinned against the REAL bundled file, since that is what the claim is about.
+        final ServedSourceTables served = ServedSourceTables.derive(
+                new AppDefinition("demo-system", "1.0.0", "etag", bundledDemoSystemJson()), "monolith");
+
+        assertEquals(List.of("processes", "cpu-history", "memory-history"),
+                List.copyOf(served.tables().keySet()));
+        assertEquals(List.of("sampleId", "core", "percent", "sampleTime"),
+                served.tables().get("cpu-history").stream().map(ColumnSchema::getId).toList());
+        assertEquals(ColumnType.COLUMN_TYPE_TIMESTAMP,
+                served.tables().get("cpu-history").get(3).getType());
+    }
 
     // ---- cpu ----
 
@@ -195,11 +215,18 @@ class DemoSystemDerivedTablesTest {
     }
 
     private static VirtualTableCatalog parseBundledDemoSystem() {
+        try {
+            return VirtualTableSpecParser.parse(MAPPER.readTree(bundledDemoSystemJson()));
+        } catch (final IOException e) {
+            throw new AssertionError("could not parse the bundled demo-system definition", e);
+        }
+    }
+
+    private static String bundledDemoSystemJson() {
         try (InputStream in = DemoSystemDerivedTablesTest.class
                 .getResourceAsStream("/metadata/demo-system.json")) {
             assertNotNull(in, "missing bundled resource: /metadata/demo-system.json");
-            final JsonNode root = MAPPER.readTree(new String(in.readAllBytes(), StandardCharsets.UTF_8));
-            return VirtualTableSpecParser.parse(root);
+            return new String(in.readAllBytes(), StandardCharsets.UTF_8);
         } catch (final IOException e) {
             throw new AssertionError("could not read the bundled demo-system definition", e);
         }

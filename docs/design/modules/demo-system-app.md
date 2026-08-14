@@ -401,10 +401,12 @@ empty for the instant between the eviction and that sweep's own row — and the 
 that as a group `Delete`, i.e. the derived dial would blink to awaiting once per sweep.
 
 The cost is charged three times per retained row — the adapter's last-value cache, the UI-server's
-materialized table, and the aggregate's per-row member plus one per-group index entry — for roughly
-7,800 cpu and 1,200 memory rows at the 10-minute default and 1 Hz. Retention deletes also roughly
-DOUBLE the derived table's emission rate, because the aggregate publishes a full-row upsert per
-input delta including removals.
+materialized table, and the aggregate's per-row member — for roughly 7,800 cpu and 1,200 memory rows
+at the 10-minute default and 1 Hz. The aggregate's INDEX cost is per indexed aggregate, not per row:
+`AggregateOperator` files one entry per row per `last`, so `cpu`'s two (`percent`, `sampleTime`) and
+`memory`'s five come to ~15,600 and ~6,000 entries. Retention deletes also roughly DOUBLE the derived
+table's emission rate, because the aggregate publishes a full-row upsert per input delta including
+removals.
 
 **The bound fails open across a source restart unless the plugin says so.** A sweep ledger lives on
 the subscription instance, and a supervised restart or any config change builds a fresh one, while

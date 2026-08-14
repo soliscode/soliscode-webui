@@ -330,6 +330,39 @@ class SystemInfoPluginTest {
     }
 
     @Test
+    void aRowIsFiledForRetentionEvenWhenItsOwnDeliveryFails() {
+        final SystemInfoPlugin plugin = plugin(repeatingCpu(), HISTORY_CONFIG);
+        subscribeCpuHistory(plugin);
+        listener.throwOnNextRecord = true;
+
+        // The record never lands, but the ledger was written FIRST (unlike the processes stream's
+        // advance-on-success): a row that may be half-delivered must stay reachable by retention.
+        assertThrows(IllegalStateException.class, () -> tick(0));
+        assertEquals(List.of("clear"), listener.events);
+
+        tick(4_000);
+        assertEquals(List.of("clear", "delete:total@0", "record:total@4000000"), listener.events,
+                "an unfiled row would leak into the materialized table and the aggregate's index "
+                        + "forever — a delete of a key that never landed is a downstream no-op");
+    }
+
+    @Test
+    void aFailedRetentionDeleteIsRetriedOnTheNextSweepNotDropped() {
+        final SystemInfoPlugin plugin = plugin(repeatingCpu(), HISTORY_CONFIG);
+        subscribeCpuHistory(plugin);
+
+        tick(0);
+        listener.throwOnNextDelete = true;
+        // The row is un-filed only AFTER its delete lands, so a throwing listener leaves it filed.
+        assertThrows(IllegalStateException.class, () -> tick(4_000));
+
+        listener.events.clear();
+        tick(5_000);
+        assertEquals(List.of("delete:total@0", "record:total@5000000"), listener.events,
+                "the eviction is retried rather than lost — otherwise the window silently grows");
+    }
+
+    @Test
     void sampleTimeIsMonotonicAcrossABackwardsWallClockStep() {
         wallMicros.set(5_000_000L);
         final SystemInfoPlugin plugin = plugin(repeatingCpu(), HISTORY_CONFIG);
@@ -642,6 +675,7 @@ class SystemInfoPluginTest {
         private final Map<String, FieldMap> rows = new HashMap<>();
         private final Map<String, FieldMap> patches = new HashMap<>();
         private boolean throwOnNextRecord;
+        private boolean throwOnNextDelete;
 
         @Override
         public void onRecord(final RecordKey key, final FieldMap fields) {
@@ -661,6 +695,10 @@ class SystemInfoPluginTest {
 
         @Override
         public void onDelete(final RecordKey key) {
+            if (throwOnNextDelete) {
+                throwOnNextDelete = false;
+                throw new IllegalStateException("listener failure");
+            }
             events.add("delete:" + key.value());
         }
 
