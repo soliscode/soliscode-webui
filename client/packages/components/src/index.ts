@@ -32,6 +32,7 @@ export {
   type SolisChartProps,
   type RegionLabel,
   type ChartHistorySource,
+  type ChartRangeBridge,
   type ChartThemeSource,
   type ChartPanelHost,
   type ChartVisibility,
@@ -170,3 +171,9 @@ export {
   type LabelStyle,
 } from './labeled-action.js';
 export { resolveIcon, registerIcon, type IconRef } from './icon-registry.js';
+export {
+  ChartRangeControl,
+  formatRangeLabel,
+  type ChartRangeControlProps,
+  type ChartRangeOption,
+} from './chart-range-control.js';

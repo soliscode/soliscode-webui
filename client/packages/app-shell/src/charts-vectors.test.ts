@@ -48,6 +48,9 @@ interface ChartCase {
     xAxisRangeSpan?: number;
     /** The range was dropped: unparseable, out of version, or on an axis kind that takes none. */
     xAxisRangeSpanAbsent?: boolean;
+    /** The selectable range list, normalized to spans in the author's order (T24/#137). */
+    xAxisRangeSpans?: number[];
+    xAxisRangeSpansAbsent?: boolean;
   };
 }
 
@@ -122,6 +125,12 @@ describe('charts vectors (cross-language contract, #122/#123)', () => {
         }
         if (want.xAxisRangeSpanAbsent === true) {
           expect(config.xAxis.rangeSpan).toBeUndefined();
+        }
+        if (want.xAxisRangeSpans !== undefined) {
+          expect(config.xAxis.rangeSpans).toEqual(want.xAxisRangeSpans);
+        }
+        if (want.xAxisRangeSpansAbsent === true) {
+          expect(config.xAxis.rangeSpans).toBeUndefined();
         }
         if (want.pieCategory !== undefined) {
           expect(config.pie?.category).toBe(want.pieCategory);

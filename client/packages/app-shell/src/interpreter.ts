@@ -829,6 +829,8 @@ interface SchemaGates {
   v15: boolean;
   /** 1.7+: the x-axis range (#137). */
   v17: boolean;
+  /** 1.8+: the selectable x-axis range list (#137 T24). */
+  v18: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -861,6 +863,26 @@ function rangeSpanOf(raw: unknown, axisType: ChartXAxis['type']): { rangeSpan?: 
   return unit !== undefined && count > 0 ? { rangeSpan: count * unit } : {};
 }
 
+/**
+ * The SELECTABLE ranges (T24/#137), normalized to spans in the axis's own units and de-duplicated —
+ * the control carries a resolved span, so two labels for one span (`60s` and `1m`) cannot round-trip
+ * through it. Order is the author's. Client-lenient like {@link rangeSpanOf}: unparseable entries are
+ * dropped rather than breaking the chart, and a list that ends up empty yields no control at all.
+ */
+function rangeSpansOf(raw: unknown, axisType: ChartXAxis['type']): { rangeSpans?: number[] } {
+  if (!Array.isArray(raw) || axisType === 'category') {
+    return {};
+  }
+  const spans: number[] = [];
+  for (const entry of raw) {
+    const span = rangeSpanOf(entry, axisType).rangeSpan;
+    if (span !== undefined && !spans.includes(span)) {
+      spans.push(span);
+    }
+  }
+  return spans.length > 0 ? { rangeSpans: spans } : {};
+}
+
 /** Parses the Application Definition JSON into the shell's {@link AppModel}. */
 export function interpret(json: string): AppModel {
   const root = obj(JSON.parse(json));
@@ -891,6 +913,7 @@ export function interpret(json: string): AppModel {
     v14: schema14,
     v15: schema15,
     v17: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 7,
+    v18: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 8,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -1734,6 +1757,7 @@ function interpretChartConfig(
     type: xType,
     format: str(ax['format']) || undefined,
     ...(gates.v17 && recognized ? rangeSpanOf(ax['range'], xType) : {}),
+    ...(gates.v18 && recognized ? rangeSpansOf(ax['ranges'], xType) : {}),
   };
 
   // The T18 pie binding (#124), honored only from 1.4 (the pins precedent). The client is

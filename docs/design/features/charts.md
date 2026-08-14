@@ -28,7 +28,7 @@ lives in the issues). This doc owns the SHARED behavior plus the catalog. T3/T4/
 A per-type doc may opt out explicitly — gauge and pie opt out of T5/T6/T9–T14 (no history,
 no fan-out, no cartesian chrome, their own binding rules; gauge.md T16 and its dial-label
 geometry T19–T20, pie.md T18). New T-numbers are
-allocated HERE (globally scoped anchors; allocated: T1–T23, next free: T24):
+allocated HERE (globally scoped anchors; allocated: T1–T24, next free: T25):
 
 - T2. The catalog grows **one type per tracked feature** (#122 umbrella): each type is its own
   binding design + validator rules + registry builder + tests + per-type doc, and the
@@ -129,9 +129,37 @@ allocated HERE (globally scoped anchors; allocated: T1–T23, next free: T24):
     percentage state is still read, so a saved workspace keeps working.
 
   The view state stores the range **spec**, never a computed min/max, and distinguishes three
-  states: absent (use the metadata default), a spec (explicitly selected), and `null` (the user
-  zoomed away from it). A **programmatic** `dataZoom` dispatch — restoring a saved zoom at mount —
-  must not be mistaken for a user zoom, or every reload would clear the range.
+  states: absent (use the metadata default), a spec (explicitly selected), and `null` (**no active
+  range** — reached either by zooming away from one or, from T24, by choosing "All"). A
+  **programmatic** `dataZoom` dispatch — restoring a saved zoom at mount, or resetting the zoom when
+  a range is chosen — must not be mistaken for a user zoom, or every reload would clear the range.
+- T24. **The range control** turns T22's default into a choice: `xAxis.ranges` (**metadata 1.8** —
+  1.7 is released, and extending a shipped minor would change what it means) lists the selectable
+  ranges in the SAME per-kind grammar, and the chart renders a control offering them plus **"All"**.
+  Without an All entry a user who picks a range can never get back to the whole retained series
+  except by zooming, which is the one gesture that means something else.
+
+  Four rules the control has to obey, none of them cosmetic:
+  - **Choosing a range clears the zoom** — the other half of T23's exclusivity — and that means
+    resetting the LIVE `dataZoom`, not just dropping the persisted value, or the chart stays visibly
+    zoomed inside its new window. The reset rides the same programmatic guard.
+  - **Selectable ranges are normalized and de-duplicated by span.** `["60s", "1m"]` are one range;
+    the control carries a resolved span, so two labels for one span cannot round-trip. Duplicates
+    are a publish error rather than a silently-collapsed list.
+  - **A declared `range` must be a member of `ranges`** when both are present, or the control opens
+    unable to represent the state the chart is actually in.
+  - **A persisted selection that is no longer offered is ignored** (fall back to the declared default,
+    else All). Metadata can be republished with a different list; the saved state must not strand the
+    control on a value it cannot show.
+
+  It renders in the **shell**, not inside `SolisChart` — a band above the chart, in the panel's
+  content host. `SolisChart` returns the element ECharts owns (`echarts.init`, the ResizeObserver,
+  the paint counter, the `__scChart` seam and the gauge's measured geometry all hang off it), so the
+  control shrinking that box from outside is what keeps the measured band stack (T13/#112/#117) from
+  needing to re-derive anything. The chart stays the owner of the range state — it is where a zoom
+  clears it and where view state is persisted — and the shell drives it through a stable bridge, the
+  same shape as the region-label and history seams. Not rendered for `gauge`/`pie`/unsupported types,
+  which skip the cartesian machinery entirely.
 
 ### Theming
 
