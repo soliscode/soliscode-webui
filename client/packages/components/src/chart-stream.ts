@@ -494,14 +494,13 @@ export function createSeriesKeyController(
 
   /** Seed one feed from the retained history for `value`, if any (a no-op for a feed without `seed`). */
   const seedFeed = (feed: SeriesFeed, value: string, template: ChartSeries): void => {
-    const rows = history.get(value);
-    if (rows === undefined || feed.seed === undefined) {
+    if (feed.seed === undefined) {
       return;
     }
-    const points = pointsFor(rows, template);
-    if (points.length > 0) {
-      feed.seed(points);
-    }
+    // An ABSENT value seeds an EMPTY batch rather than skipping: that is how a feed learns the
+    // previous scope/epoch's seeded points are no longer valid (SeriesBuffer.seed reclaims them).
+    // Returning early here would leave a re-pointed chart showing the old instrument's past.
+    feed.seed(pointsFor(history.get(value) ?? [], template));
   };
 
   const disposeFeeds = (entry: LiveValue): void => {

@@ -255,3 +255,81 @@ describe('SeriesBuffer — seed (history backfill, #136)', () => {
     expect(buf.renderData()).toEqual([{ x: 100, y: 1 }]);
   });
 });
+
+describe('SeriesBuffer — a seed is reclaimable (epoch/scope change, #136)', () => {
+  it('drops the PREVIOUS seed rather than merging the new one on top', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    buf.seed([
+      { x: 100, y: 1 },
+      { x: 200, y: 2 },
+    ]);
+
+    // A link re-point or a source restart re-harvests a different scope/epoch. Merging would leave
+    // the chart showing the previous instrument's past, or samples the server deliberately dropped.
+    buf.seed([{ x: 500, y: 5 }]);
+
+    expect(buf.renderData()).toEqual([{ x: 500, y: 5 }]);
+  });
+
+  it('an EMPTY seed reclaims the previous one — "this scope has no history" is an answer', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    buf.seed([{ x: 100, y: 1 }]);
+
+    buf.seed([]);
+
+    expect(buf.renderData()).toEqual([]);
+  });
+
+  it('never reclaims a point a LIVE push has claimed', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    buf.seed([
+      { x: 100, y: 1 },
+      { x: 200, y: 2 },
+    ]);
+    buf.push(200, 99); // a live observation landing on a previously-seeded x (last-writer-wins)
+    buf.push(300, 3); // and one beyond it
+
+    buf.seed([]);
+
+    // x=100 was only ever seeded, so it goes; 200 became an observation and 300 always was.
+    expect(buf.renderData()).toEqual([
+      { x: 200, y: 99 },
+      { x: 300, y: 3 },
+    ]);
+  });
+
+  it('a push REJECTED as out-of-order does not claim the x from the seed', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    buf.seed([
+      { x: 100, y: 1 },
+      { x: 200, y: 2 },
+    ]);
+    buf.push(300, 3);
+    buf.push(100, 99); // older than the newest retained point — append mode ignores it (#80)
+
+    buf.seed([]);
+
+    // The push never took effect, so x=100 is still the seed's and goes with it.
+    expect(buf.renderData()).toEqual([{ x: 300, y: 3 }]);
+    expect(buf.outOfOrderDrops).toBe(1);
+  });
+
+  it('re-seeding the SAME history is stable, not cumulative', () => {
+    const buf = new SeriesBuffer({ historyDepth: 10 });
+    const history = [
+      { x: 100, y: 1 },
+      { x: 200, y: 2 },
+    ];
+    buf.seed(history);
+    buf.push(300, 3);
+
+    buf.seed(history);
+    buf.seed(history);
+
+    expect(buf.renderData()).toEqual([
+      { x: 100, y: 1 },
+      { x: 200, y: 2 },
+      { x: 300, y: 3 },
+    ]);
+  });
+});

@@ -84,7 +84,17 @@ function makeHarness(): Harness {
       // chart may open a second, transient subscription (the #136 history harvest); handing it the
       // same channel object would let its registrations clobber the live ones, so it gets its own.
       if (subscribeSpecs.length > 1) {
-        return { ...channel, onSubscribed: () => () => undefined };
+        return {
+          ...channel,
+          // Every registration must be independent: sharing even one of these lets the transient
+          // subscription's callbacks displace the live channel's, so `emitDelta` would drive the
+          // harvest instead of the store — a harness lie that hides exactly the bugs this covers.
+          onSubscribed: () => () => undefined,
+          onDelta: () => () => undefined,
+          onReject: () => () => undefined,
+          onResnapshot: () => () => undefined,
+          onStatus: () => () => undefined,
+        };
       }
       return channel;
     },

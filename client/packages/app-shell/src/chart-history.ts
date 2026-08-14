@@ -240,6 +240,11 @@ export function createChartHistoryHarvest(
     },
     start,
     retarget: (nextConfig, nextBinding, nextRowCount) => {
+      // Cancel any harvest in flight FIRST. `finish` reads the current `binding`/`config`, so an
+      // in-flight harvest that completed after a retarget would group and project the OLD shape's
+      // rows through the NEW one. The caller is told to `start` again (which would cancel it
+      // anyway) — but the invariant should not rest on the caller getting that right.
+      inFlight?.close();
       config = nextConfig;
       binding = nextBinding;
       rowCount = nextRowCount;

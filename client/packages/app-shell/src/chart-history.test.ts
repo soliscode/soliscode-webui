@@ -239,6 +239,21 @@ describe('createChartHistoryHarvest (#136)', () => {
     expect(h.unsubscribe).toHaveBeenCalledTimes(1); // the first was closed, not left open
   });
 
+  it('cancels an in-flight harvest on retarget, so it cannot finish through the new shape', () => {
+    const h = harness();
+    const harvest = makeHarvest(h);
+    harvest.start();
+
+    harvest.retarget(CONFIG, { ...BINDING, seriesKeyColumn: 'other' }, 10);
+    // `finish` reads the CURRENT binding, so an in-flight harvest completing after a retarget would
+    // group the old shape's rows by the new shape's column.
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    h.emitDelta({ ...EMPTY, upserts: [row('cpu0', 100, 1)], totalRows: 1 });
+
+    expect(harvest.source.get().size).toBe(0);
+    expect(h.unsubscribe).toHaveBeenCalledTimes(1);
+  });
+
   it('cancels an in-flight harvest on dispose', () => {
     const h = harness();
     const harvest = makeHarvest(h);

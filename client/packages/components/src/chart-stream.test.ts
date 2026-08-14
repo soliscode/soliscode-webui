@@ -1243,3 +1243,48 @@ describe('createSeriesKeyController — history backfill (#136)', () => {
     ]);
   });
 });
+
+describe('createSeriesKeyController — a re-harvest supersedes the previous one (#136)', () => {
+  const config: ChartViewConfig = {
+    chartType: 'line',
+    series: [{ id: 's', column: 'percent' }],
+    xAxis: { column: 'sampleTime', type: 'time' },
+    seriesKey: 'core',
+    seriesCap: 8,
+    historyDepth: 100,
+  };
+  const history = (core: string, points: [number, number][]): Map<string, PanelRow[]> =>
+    new Map([
+      [
+        core,
+        points.map(([sampleTime, percent], i) => ({
+          key: `${core}@${String(sampleTime)}`,
+          index: i,
+          fields: { core, sampleTime, percent },
+        })),
+      ],
+    ]);
+
+  it('drops the previous scope’s seeded points when the harvest is invalidated', () => {
+    const store = new PanelStore(immediateRaf);
+    const controller = createSeriesKeyController(store, config);
+    store.applyDelta(
+      delta({ upserts: [row(0, 'k', { core: 'cpu0', sampleTime: 400, percent: 4 })], totalRows: 1 })
+    );
+    controller.reconcile();
+    controller.seedHistory(history('cpu0', [[100, 1]]));
+    expect(controller.feeds[0]?.renderData()).toHaveLength(2);
+
+    // A link re-point (or a source restart) invalidates the harvest: the source reports an empty
+    // map first, and the surviving series must lose the OLD scope's past — not keep it merged.
+    controller.seedHistory(new Map());
+    expect(controller.feeds[0]?.renderData()).toEqual([[400, 4]]);
+
+    // …then the new scope's harvest lands.
+    controller.seedHistory(history('cpu0', [[300, 3]]));
+    expect(controller.feeds[0]?.renderData()).toEqual([
+      [300, 3],
+      [400, 4],
+    ]);
+  });
+});
