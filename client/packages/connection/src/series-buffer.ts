@@ -191,14 +191,24 @@ export class SeriesBuffer {
       return;
     }
     if (this.mode === 'update') {
-      // Update mode is keyed by x already; there is no ordering contract to violate. (Chart backfill
-      // does not use this path today — the seriesKey fan-out is append mode — but the primitive
-      // should not silently do nothing if it ever does.)
+      // Update mode is keyed by x already, so there is no ordering contract to violate — but seed
+      // OWNERSHIP still has to hold, or this mode would quietly keep a superseded scope's points
+      // while append mode reclaims them. No production path seeds an update-mode feed today (the
+      // seriesKey fan-out is append mode); the primitive should not have two different contracts
+      // waiting for one.
+      for (const x of this.seededX) {
+        this.keyed.delete(x);
+      }
+      this.seededX.clear();
       for (const p of points) {
-        if (!this.keyed.has(p.x)) {
-          this.push(p.x, p.y);
+        if (!this.keyed.has(p.x) && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+          this.push(p.x, p.y); // push evicts by the ring bound and clears any stale attribution
+          if (this.keyed.has(p.x)) {
+            this.seededX.add(p.x); // …so re-attribute only what actually survived
+          }
         }
       }
+      this.dirtyFlag = true;
       return;
     }
     // The LIVE points are everything not still attributed to the previous seed; anything that IS

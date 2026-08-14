@@ -333,3 +333,23 @@ describe('SeriesBuffer — a seed is reclaimable (epoch/scope change, #136)', ()
     ]);
   });
 });
+
+describe('SeriesBuffer — update-mode seeds carry the same ownership (#136)', () => {
+  it('reclaims a previous seed and never reclaims a live-written key', () => {
+    // No production path seeds an update-mode feed today; the point is that the primitive has ONE
+    // contract rather than two waiting for a future consumer to discover the difference.
+    const buf = new SeriesBuffer({ historyDepth: 10, mode: 'update' });
+    buf.seed([
+      { x: 100, y: 1 },
+      { x: 200, y: 2 },
+    ]);
+    buf.push(200, 99); // a live observation claims that key
+
+    buf.seed([{ x: 300, y: 3 }]);
+
+    expect(buf.renderData().sort((a, b) => a.x - b.x)).toEqual([
+      { x: 200, y: 99 },
+      { x: 300, y: 3 },
+    ]);
+  });
+});
