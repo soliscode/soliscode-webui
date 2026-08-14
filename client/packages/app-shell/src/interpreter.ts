@@ -38,12 +38,35 @@ export interface ColumnModel {
   type: string;
 }
 
+/**
+ * Where a chart bound to a `last`-aggregate virtual table can read that table's PAST rows (#136).
+ *
+ * A single-stage `aggregate` pipeline whose aggregates are all `last` publishes, per group, the most
+ * recent input row projected through `{id → of}`. So the input table's rows ARE that table's history,
+ * by construction — which is why this is derived from the pipeline the document already declares
+ * rather than from a `historySource` field a definition could point at a table that disagrees with.
+ * Absent unless every one of those conditions holds; a consumer must still check that the columns it
+ * needs are in {@link columnOf} and that its grouping matches {@link groupBy}.
+ */
+interface HistorySource {
+  /** The aggregate's input table — one row per group per observation. */
+  table: string;
+  /** The aggregate's group-by columns; a chart's `seriesKey` must be the single one of these. */
+  groupBy: string[];
+  /** Output column id → the input column it is the `last` of (often, but not always, the same name). */
+  columnOf: Record<string, string>;
+  /** The shared `by` column every `last` orders on — the input's own time column. */
+  orderBy: string;
+}
+
 export interface TableModel {
   id: string;
   kind: 'source' | 'virtual';
   columns: ColumnModel[];
   key: string[];
   requiredRoles: string[];
+  /** Present only for a virtual table that is a pure single-stage `last` aggregate (#136). */
+  historySource?: HistorySource;
 }
 
 /** A column as configured in a view (a ref into the bound table's schema, plus presentation). */
@@ -124,6 +147,30 @@ export interface ViewModel {
   title?: string;
   /** Panel-linking bindings (ADR-0016): emit/consume context. Undefined when the view declares none. */
   linking?: LinkBinding;
+  /**
+   * Where this chart can read its own past points (#136), resolved from the bound table's
+   * {@link HistorySource}. Present only when the backfill is provably the same series — see
+   * {@link chartHistoryBinding}. Undefined ⇒ the chart accrues points live, exactly as before.
+   */
+  chartHistory?: ChartHistoryBinding;
+}
+
+/**
+ * A chart's resolved history backfill (#136): which table to read once, how to order it, and which of
+ * ITS columns carry the chart's x, its seriesKey, and each series' y. Resolved at interpret time
+ * because that is where the chart config and the table declarations are both in scope; the mount just
+ * reads it.
+ */
+export interface ChartHistoryBinding {
+  table: string;
+  /** Sort this DESC to take the NEWEST rows within the server's viewport cap. */
+  orderColumn: string;
+  /** The history column carrying the chart's x value. */
+  xColumn: string;
+  /** The history column carrying the seriesKey value (the aggregate's group-by). */
+  seriesKeyColumn: string;
+  /** Chart series column → the history column carrying it. */
+  columnFor: Record<string, string>;
 }
 
 /**
@@ -712,6 +759,66 @@ function strRecord(value: unknown): Record<string, string> | undefined {
   return entries.length > 0 ? Object.fromEntries(entries) : undefined;
 }
 
+/**
+ * The {@link HistorySource} of a table declaration, or undefined when it is not one (#136).
+ *
+ * Deliberately strict — every condition below is what makes "the input's rows are this table's past
+ * rows" TRUE rather than merely plausible, so a table that fails any of them yields no backfill and
+ * a chart that behaves exactly as it did before:
+ * - `type: virtual` with EXACTLY ONE pipeline stage, and that stage an `aggregate`. A second stage
+ *   could filter, derive or join, so the input rows would no longer map onto the output.
+ * - EVERY aggregate is `last`. One `sum` or `count` means the output is computed from the whole
+ *   group rather than carried from one row, so no input row is a past output row.
+ * - Every `last` orders `by` the SAME column. `last` with no `by` is arrival-ordered (unspecified
+ *   across a reseed), and two different orderings would mean the output row is a mix of inputs
+ *   drawn from different instants — not any single past row.
+ *
+ * One limit this cannot check, and does not claim: if two rows of a group TIE on `by`, the server
+ * breaks the tie by arrival sequence, which the client cannot reconstruct — so the point seeded at
+ * that x is one of the tied observations rather than necessarily the one the derived table
+ * published. Every seeded point is still a real observed value at its own x; what a tie costs is the
+ * guarantee that the seeded series is IDENTICAL to the one the chart would have accumulated. Keying
+ * a history row by `(group, by)` — as the demo's `sampleId` does — makes ties impossible.
+ */
+function historySourceOf(t: Json): HistorySource | undefined {
+  if (t['type'] !== 'virtual') {
+    return undefined;
+  }
+  const pipeline = arr(t['pipeline']);
+  if (pipeline.length !== 1) {
+    return undefined;
+  }
+  const stage = obj(pipeline[0]);
+  const table = str(stage['input']);
+  if (stage['op'] !== 'aggregate' || table === '') {
+    return undefined;
+  }
+  const groupBy = roles(stage['groupBy']);
+  const aggregates = arr(stage['aggregates']).map(obj);
+  if (groupBy.length === 0 || aggregates.length === 0) {
+    return undefined;
+  }
+  const columnOf: Record<string, string> = {};
+  let orderColumn: string | undefined;
+  for (const a of aggregates) {
+    const id = str(a['id']);
+    const of = str(a['of']);
+    const by = str(a['by']);
+    if (a['fn'] !== 'last' || id === '' || of === '' || by === '') {
+      return undefined;
+    }
+    if (orderColumn !== undefined && by !== orderColumn) {
+      return undefined;
+    }
+    orderColumn = by;
+    columnOf[id] = of;
+  }
+  if (orderColumn === undefined) {
+    return undefined; // unreachable (aggregates is non-empty and every `by` is checked), but typed
+  }
+  return { table, groupBy, columnOf, orderBy: orderColumn };
+}
+
 /** Parses the Application Definition JSON into the shell's {@link AppModel}. */
 export function interpret(json: string): AppModel {
   const root = obj(JSON.parse(json));
@@ -750,6 +857,7 @@ export function interpret(json: string): AppModel {
     if (!id) {
       continue;
     }
+    const history = historySourceOf(t);
     tables.set(id, {
       id,
       kind: t['type'] === 'virtual' ? 'virtual' : 'source',
@@ -759,6 +867,7 @@ export function interpret(json: string): AppModel {
         .map((c) => ({ id: str(c['id']), type: str(c['type']) })),
       key: roles(t['key']),
       requiredRoles: roles(t['requiredRoles']),
+      ...(history === undefined ? {} : { historySource: history }),
     });
   }
 
@@ -844,7 +953,29 @@ export function interpret(json: string): AppModel {
   // carries epoch MICROSECONDS (the FieldValue contract), while ECharts' time axis expects epoch
   // millis — flag the axis so the series pump divides by 1000. An int64 x column an app already
   // populates with millis is untouched, as is a chart over a table with no declared column for
-  // the ref (e.g. a schema-derived virtual table — no type to resolve against).
+  // the ref (a pipeline-derived virtual table declares none, so its schema is only known at
+  // runtime — chart-view.tsx keeps the SUBSCRIBED-schema fallback for those).
+  //
+  // A `last`-aggregate virtual table is the case the fallback should NOT have to handle (#136): its
+  // x column is carried unchanged from a SOURCE table that DOES declare a type, so it resolves
+  // statically here. That matters beyond tidiness — the runtime fallback amends the config and
+  // re-inits the chart, and until it lands the first points are pumped unconverted, so a chart that
+  // could resolve statically would otherwise paint one frame 1000× off and then rebuild its series.
+  const axisColumnType = (tableRef: string, column: string): string | undefined => {
+    const table = tables.get(tableRef);
+    const declared = table?.columns.find((c) => c.id === column);
+    if (declared !== undefined) {
+      return declared.type;
+    }
+    const source = table?.historySource;
+    if (source === undefined) {
+      return undefined;
+    }
+    const inputColumn = source.columnOf[column];
+    return inputColumn === undefined
+      ? undefined
+      : tables.get(source.table)?.columns.find((c) => c.id === inputColumn)?.type;
+  };
   for (const panel of panels.values()) {
     const resolveChartAxes = (node: LayoutNode): void => {
       if (node.kind === 'split') {
@@ -855,8 +986,7 @@ export function interpret(json: string): AppModel {
       }
       const cc = node.view.chartConfig;
       if (cc !== undefined && cc.xAxis.type === 'time' && node.view.table !== undefined) {
-        const column = tables.get(node.view.table)?.columns.find((c) => c.id === cc.xAxis.column);
-        if (column?.type === 'timestamp') {
+        if (axisColumnType(node.view.table, cc.xAxis.column) === 'timestamp') {
           cc.xAxis.microsToMillis = true;
         }
       }
@@ -1389,6 +1519,10 @@ function interpretView(
     .map((s) => ({ column: str(s['column']), dir: s['dir'] === 'desc' ? 'desc' : 'asc' }));
 
   const type = str(v['type']);
+  const chartConfig =
+    type === 'chart'
+      ? interpretChartConfig(config, table ?? '', tables, schema13, schema14, schema15)
+      : undefined;
   // Trimmed: a declared title is rendered in a nowrap band, where leading space is just a dent.
   const declaredTitle = str(v['title']).trim();
   return {
@@ -1400,11 +1534,64 @@ function interpretView(
     columns,
     defaultSort,
     tableConfig: type === 'table' ? interpretTableConfig(config) : undefined,
-    chartConfig:
-      type === 'chart'
-        ? interpretChartConfig(config, table ?? '', tables, schema13, schema14, schema15)
-        : undefined,
+    chartConfig: chartConfig,
+    chartHistory:
+      chartConfig === undefined
+        ? undefined
+        : chartHistoryBinding(chartConfig, tables.get(table ?? '')),
     linking: interpretLinking(v['linking']),
+  };
+}
+
+/**
+ * Resolve a chart's history backfill (#136) from its bound table's {@link HistorySource}, or
+ * undefined when the backfill would not provably be the SAME series the chart is drawing. Every
+ * condition is load-bearing:
+ * - the chart fans out by `seriesKey`, and that column is the aggregate's SINGLE group-by. A
+ *   multi-column group-by has no one column carrying the series identity, and the non-fan-out paths
+ *   (a single static series, gauge, pie, candlestick) are not seeded by this slice at all.
+ * - the chart's x is a `last` output. Otherwise the history rows carry no x to plot them at.
+ * - EVERY series' y is a `last` output. A chart whose second series reads a column the aggregate
+ *   does not carry would otherwise backfill one series and not the other — a chart that lies more
+ *   convincingly than an empty one.
+ */
+function chartHistoryBinding(
+  config: ChartViewConfig,
+  table: TableModel | undefined
+): ChartHistoryBinding | undefined {
+  const source = table?.historySource;
+  const seriesKey = config.seriesKey;
+  if (source === undefined || seriesKey === undefined || config.chartType === 'candlestick') {
+    return undefined;
+  }
+  if (source.groupBy.length !== 1 || source.groupBy[0] !== seriesKey) {
+    return undefined;
+  }
+  const xColumn = source.columnOf[config.xAxis.column];
+  if (xColumn === undefined) {
+    return undefined;
+  }
+  const columnFor: Record<string, string> = {};
+  for (const series of config.series) {
+    const column = series.column;
+    if (column === undefined) {
+      return undefined;
+    }
+    const historyColumn = source.columnOf[column];
+    if (historyColumn === undefined) {
+      return undefined;
+    }
+    columnFor[column] = historyColumn;
+  }
+  if (Object.keys(columnFor).length === 0) {
+    return undefined;
+  }
+  return {
+    table: source.table,
+    orderColumn: source.orderBy,
+    xColumn,
+    seriesKeyColumn: seriesKey,
+    columnFor,
   };
 }
 

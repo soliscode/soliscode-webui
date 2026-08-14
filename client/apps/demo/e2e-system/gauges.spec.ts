@@ -175,7 +175,9 @@ test('each dial draws its own name at its declared position, and the band costs 
     const detail = g?.detail;
     expect(label).toBeDefined();
     expect(arc).toBeDefined();
-    if (!label || !arc || !detail || !g) {
+    // No `!g` here: a truthy `g?.label` already narrows `g` to defined, so testing it again is
+    // dead (and typescript-eslint's no-unnecessary-condition rejects it).
+    if (!label || !arc || !detail) {
       throw new Error('dial geometry unavailable');
     }
     // Inside the region on every side — the rejected first candidate clipped the top label out.

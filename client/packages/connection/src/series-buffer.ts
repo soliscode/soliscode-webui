@@ -109,6 +109,14 @@ export class SeriesBuffer {
   private dirtyFlag = true;
   /** Count of append-mode points ignored for arriving with an older x than the newest retained point. */
   private outOfOrderDropped = 0;
+  /**
+   * The x values currently held from a {@link seed} rather than observed live (#136). A seed belongs
+   * to one epoch/scope, so the NEXT seed must be able to take the previous one's points back —
+   * merging on top would leave a chart showing a restarted source's dropped samples, or a
+   * re-pointed chart showing the previous instrument's past. An x drops out of this set the moment
+   * a live push claims it: from then on it is an observation, not a backfill.
+   */
+  private seededX = new Set<number>();
 
   constructor(opts: SeriesBufferOptions) {
     this.cap = Math.max(1, Math.floor(opts.historyDepth));
@@ -126,11 +134,13 @@ export class SeriesBuffer {
         }
       }
       this.keyed.set(x, y);
+      this.seededX.delete(x);
     } else {
       const last = this.points[this.points.length - 1];
       if (last !== undefined && x === last.x) {
         // Same timestamp re-emitted → last-writer-wins: replace the last point's value in place.
         last.y = y;
+        this.seededX.delete(x); // a live observation at this x: no longer the seed's to reclaim
       } else if (last !== undefined && x < last.x) {
         // OLDER timestamp. Append mode's contract is a monotonic time series (see the file header), so an
         // out-of-order point is out-of-contract. IGNORE it rather than overwrite the newest point:
@@ -145,6 +155,7 @@ export class SeriesBuffer {
         return; // no data changed → do NOT mark dirty
       } else {
         this.points.push({ x, y });
+        this.seededX.delete(x); // a live observation at this x: no longer the seed's to reclaim
         // Lazy trim with 25% slack so steady-state appends stay amortized O(1).
         if (this.points.length > this.cap * 1.25) {
           this.points.splice(0, this.points.length - this.cap);
@@ -160,10 +171,74 @@ export class SeriesBuffer {
     }
   }
 
+  /**
+   * Install a batch of HISTORICAL points (a one-shot backfill, #136) — deliberately not `pushMany`.
+   * `push` in append mode is the streaming contract: it drops any `x < last.x` and counts the drop
+   * in {@link outOfOrderDrops}. Backfill is older than whatever is already here almost by
+   * definition, so pushing it would discard the history AND light up a diagnostic that means
+   * "an upstream feed is delivering out of order" — which would then be a lie.
+   *
+   * Merges by x with the points already retained, keeping the EXISTING value on a collision: a live
+   * point is the authoritative observation for its instant, and a backfill row for the same instant
+   * is at best a duplicate of it. Sorts ascending (the invariant LTTB requires) and trims to the
+   * ring from the OLD end. Idempotent, and safe to call repeatedly — a re-seed after a re-snapshot
+   * clear rebuilds the same series.
+   */
+  seed(points: readonly SeriesPoint[]): void {
+    // An EMPTY seed is meaningful, not a no-op: it is how a consumer says "this scope/epoch has no
+    // history", and the previously seeded points must go even so.
+    if (points.length === 0 && this.seededX.size === 0) {
+      return;
+    }
+    if (this.mode === 'update') {
+      // Update mode is keyed by x already, so there is no ordering contract to violate — but seed
+      // OWNERSHIP still has to hold, or this mode would quietly keep a superseded scope's points
+      // while append mode reclaims them. No production path seeds an update-mode feed today (the
+      // seriesKey fan-out is append mode); the primitive should not have two different contracts
+      // waiting for one.
+      for (const x of this.seededX) {
+        this.keyed.delete(x);
+      }
+      this.seededX.clear();
+      for (const p of points) {
+        if (!this.keyed.has(p.x) && Number.isFinite(p.x) && Number.isFinite(p.y)) {
+          this.push(p.x, p.y); // push evicts by the ring bound and clears any stale attribution
+          if (this.keyed.has(p.x)) {
+            this.seededX.add(p.x); // …so re-attribute only what actually survived
+          }
+        }
+      }
+      this.dirtyFlag = true;
+      return;
+    }
+    // The LIVE points are everything not still attributed to the previous seed; anything that IS
+    // belongs to an epoch or scope this seed supersedes, and is dropped.
+    const liveX = new Set<number>();
+    const merged = new Map<number, number>();
+    for (const p of points) {
+      if (Number.isFinite(p.x) && Number.isFinite(p.y)) {
+        merged.set(p.x, p.y);
+      }
+    }
+    for (const p of this.points) {
+      if (!this.seededX.has(p.x)) {
+        merged.set(p.x, p.y); // live wins on a collision
+        liveX.add(p.x);
+      }
+    }
+    const sorted = [...merged].sort((a, b) => a[0] - b[0]).map(([x, y]) => ({ x, y }));
+    this.points.length = 0;
+    this.points.push(...sorted.slice(Math.max(0, sorted.length - this.cap)));
+    // An x is now the seed's iff it survived the trim and no live point claimed it.
+    this.seededX = new Set(this.points.map((p) => p.x).filter((x) => !liveX.has(x)));
+    this.dirtyFlag = true;
+  }
+
   /** Drop all retained points (on re-snapshot / GAP — charts.md: no mixed-epoch series). */
   clear(): void {
     this.points.length = 0;
     this.keyed.clear();
+    this.seededX.clear();
     this.dirtyFlag = true;
   }
 

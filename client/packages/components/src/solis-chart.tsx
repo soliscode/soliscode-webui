@@ -9,7 +9,7 @@
  * (grid/tooltip/dataZoom/legend), and the canvas renderer — registered once at module load.
  */
 import { chartUpDownColors, deriveEChartsTheme, type TokenMap } from '@soliscode/theme';
-import type { PanelStore } from '@soliscode/connection';
+import type { PanelRow, PanelStore } from '@soliscode/connection';
 import { BarChart, CandlestickChart, GaugeChart, LineChart, PieChart } from 'echarts/charts';
 import {
   DataZoomComponent,
@@ -156,8 +156,22 @@ export interface SolisChartProps {
    * band back, so a region never goes anonymous.
    */
   regionLabel?: RegionLabel;
+  /**
+   * A live source of harvested history rows per `seriesKey` value (#136) — a one-shot backfill the
+   * caller fetches from the bound table's history source. Read at controller-build time and re-read
+   * on change (the {@link RegionLabel} thunk pattern), never captured: a chart that re-inits (config
+   * or theme change) rebuilds its feeds and re-seeds from the same source, and a backfill that lands
+   * after mount seeds the feeds already built.
+   */
+  history?: ChartHistorySource;
   /** Injected in tests; defaults to `requestAnimationFrame`. */
   raf?: Raf;
+}
+
+/** The live history backfill a chart reads (#136); see {@link SolisChartProps.history}. */
+export interface ChartHistorySource {
+  get(): ReadonlyMap<string, readonly PanelRow[]>;
+  onChange(cb: () => void): () => void;
 }
 
 /** The chart's view of the shell's `RegionLabelAccessor` (layout-manager.md §PanelHostProps). */
@@ -243,6 +257,7 @@ export function SolisChart({
   visibility,
   className,
   regionLabel,
+  history,
   raf,
 }: SolisChartProps): ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -583,6 +598,20 @@ export function SolisChart({
     // accumulating) AND evicts/disposes the feeds of keys whose row left the window (the data-plane
     // leak); registering/removing the ECharts series + the paint are gated on visibility (on re-show
     // `onShow` does a full live-set sync, so evictions while hidden are reconciled then).
+    // The history backfill (#136): seed the fan-out now with whatever has been harvested, and re-seed
+    // when a later harvest lands. `seedHistory` also RETAINS the rows, so a value whose series is
+    // built on a later reconcile still gets its history — the fan-out discovers values lazily, so a
+    // backfill routinely arrives before the series it belongs to exists.
+    const seedFromHistory = (): void => {
+      if (controller === null || history === undefined) {
+        return;
+      }
+      controller.seedHistory(history.get());
+      requestPaintRef();
+    };
+    seedFromHistory();
+    const offHistory = history?.onChange(seedFromHistory);
+
     const offData = store.onChange(() => {
       const visible = isVisible();
       if (controller !== null && chart !== null) {
@@ -657,6 +686,9 @@ export function SolisChart({
     return () => {
       observer.disconnect();
       offData();
+      if (offHistory !== undefined) {
+        offHistory();
+      }
       if (offVisibility !== undefined) {
         offVisibility();
       }
@@ -683,7 +715,7 @@ export function SolisChart({
       // onChange). The caller must give the chart a dedicated store and owns the subscription itself.
       store.dispose();
     };
-  }, [store, config, theme, host, visibility, regionLabel, raf]);
+  }, [store, config, theme, host, visibility, regionLabel, history, raf]);
 
   return (
     <div

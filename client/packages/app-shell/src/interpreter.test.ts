@@ -1542,3 +1542,194 @@ describe('interpret — chart time-axis units (#111)', () => {
     expect(axis?.microsToMillis).toBeUndefined();
   });
 });
+
+// ---- chart history backfill resolution (#136) ----
+
+/**
+ * A demo-system-shaped document: a history source table, a `last`-aggregate view over it, and a
+ * seriesKey chart bound to that view. `overrides` mutate the aggregate stage or the chart config so
+ * each test can break exactly one of the conditions that make the backfill provably the same series.
+ */
+function historyDoc(overrides?: {
+  aggregate?: Record<string, unknown>;
+  chart?: Record<string, unknown>;
+  pipeline?: unknown[];
+}): string {
+  return JSON.stringify({
+    metadataVersion: '1.6',
+    app: { id: 'a', version: '1' },
+    dataSources: [{ id: 's1', plugin: 'p', adapterGroup: 'g' }],
+    tables: [
+      {
+        id: 'cpu-history',
+        type: 'source',
+        source: 's1',
+        key: ['sampleId'],
+        columns: [
+          { id: 'sampleId', type: 'string' },
+          { id: 'core', type: 'string' },
+          { id: 'percent', type: 'float64' },
+          { id: 'sampleTime', type: 'timestamp' },
+        ],
+      },
+      {
+        id: 'cpu',
+        type: 'virtual',
+        key: ['core'],
+        pipeline: overrides?.pipeline ?? [
+          {
+            op: 'aggregate',
+            input: 'cpu-history',
+            groupBy: ['core'],
+            aggregates: [
+              { id: 'percent', fn: 'last', of: 'percent', by: 'sampleTime' },
+              { id: 'sampleTime', fn: 'last', of: 'sampleTime', by: 'sampleTime' },
+            ],
+            ...overrides?.aggregate,
+          },
+        ],
+      },
+    ],
+    panels: [
+      {
+        id: 'p.cpu',
+        title: 'CPU',
+        view: {
+          type: 'chart',
+          table: 'cpu',
+          config: {
+            chartType: 'line',
+            xAxis: { column: 'sampleTime', type: 'time' },
+            seriesKey: 'core',
+            series: [{ id: 's.percent', column: 'percent' }],
+            ...overrides?.chart,
+          },
+        },
+      },
+    ],
+  });
+}
+
+describe('interpreter — chart history backfill (#136)', () => {
+  it('resolves the backfill from the aggregate the document already declares', () => {
+    // No `historySource` field anywhere: `cpu` IS `last()` of `cpu-history`, so the input's rows are
+    // its past rows by construction.
+    expect(firstView(interpret(historyDoc()), 'p.cpu')?.chartHistory).toEqual({
+      table: 'cpu-history',
+      orderColumn: 'sampleTime',
+      xColumn: 'sampleTime',
+      seriesKeyColumn: 'core',
+      columnFor: { percent: 'percent' },
+    });
+  });
+
+  it('maps through the aggregate when an output is named differently from its input', () => {
+    const doc = historyDoc({
+      aggregate: {
+        aggregates: [
+          { id: 'load', fn: 'last', of: 'percent', by: 'sampleTime' },
+          { id: 'sampleTime', fn: 'last', of: 'sampleTime', by: 'sampleTime' },
+        ],
+      },
+      chart: { series: [{ id: 's.load', column: 'load' }] },
+    });
+    expect(firstView(interpret(doc), 'p.cpu')?.chartHistory?.columnFor).toEqual({
+      load: 'percent',
+    });
+  });
+
+  it('declines when any aggregate is not `last` — the output is not carried from one row', () => {
+    const doc = historyDoc({
+      aggregate: {
+        aggregates: [
+          { id: 'percent', fn: 'sum', of: 'percent' },
+          { id: 'sampleTime', fn: 'last', of: 'sampleTime', by: 'sampleTime' },
+        ],
+      },
+    });
+    expect(firstView(interpret(doc), 'p.cpu')?.chartHistory).toBeUndefined();
+  });
+
+  it('declines an arrival-ordered `last` — unspecified across a reseed, so not a time series', () => {
+    const doc = historyDoc({
+      aggregate: {
+        aggregates: [{ id: 'percent', fn: 'last', of: 'percent' }],
+      },
+    });
+    expect(firstView(interpret(doc), 'p.cpu')?.chartHistory).toBeUndefined();
+  });
+
+  it('declines two different `by` columns — the output row would mix instants', () => {
+    const doc = historyDoc({
+      aggregate: {
+        aggregates: [
+          { id: 'percent', fn: 'last', of: 'percent', by: 'sampleTime' },
+          { id: 'sampleTime', fn: 'last', of: 'sampleTime', by: 'percent' },
+        ],
+      },
+    });
+    expect(firstView(interpret(doc), 'p.cpu')?.chartHistory).toBeUndefined();
+  });
+
+  it('declines a multi-stage pipeline — a later stage breaks the row-to-row mapping', () => {
+    const doc = historyDoc({
+      pipeline: [
+        {
+          op: 'aggregate',
+          input: 'cpu-history',
+          groupBy: ['core'],
+          aggregates: [
+            { id: 'percent', fn: 'last', of: 'percent', by: 'sampleTime' },
+            { id: 'sampleTime', fn: 'last', of: 'sampleTime', by: 'sampleTime' },
+          ],
+        },
+        { op: 'filter', expr: 'percent > 0' },
+      ],
+    });
+    expect(firstView(interpret(doc), 'p.cpu')?.chartHistory).toBeUndefined();
+  });
+
+  it('declines when the seriesKey is not the group-by column', () => {
+    expect(
+      firstView(interpret(historyDoc({ chart: { seriesKey: 'percent' } })), 'p.cpu')?.chartHistory
+    ).toBeUndefined();
+  });
+
+  it('declines when a SECOND series reads a column the aggregate does not carry', () => {
+    // Backfilling one series and not the other would draw a chart that lies more convincingly
+    // than an empty one.
+    const doc = historyDoc({
+      chart: {
+        series: [
+          { id: 's.percent', column: 'percent' },
+          { id: 's.other', column: 'notAggregated' },
+        ],
+      },
+    });
+    expect(firstView(interpret(doc), 'p.cpu')?.chartHistory).toBeUndefined();
+  });
+
+  it('declines a chart with no seriesKey, and a source table', () => {
+    expect(
+      firstView(interpret(historyDoc({ chart: { seriesKey: undefined } })), 'p.cpu')?.chartHistory
+    ).toBeUndefined();
+    // A plain source-table chart has no aggregate to derive anything from.
+    expect(firstView(interpret(DEFINITION), 'panel.watchlist')?.chartHistory).toBeUndefined();
+  });
+});
+
+describe('interpreter — time-axis units through a `last` aggregate (#136)', () => {
+  it('resolves microsToMillis statically from the SOURCE column a `last` carries', () => {
+    // Without this the runtime SUBSCRIBED-schema fallback would have to do it — which amends the
+    // config and re-inits the chart, after a first frame pumped 1000× off.
+    const view = firstView(interpret(historyDoc()), 'p.cpu');
+    expect(view?.chartConfig?.xAxis.microsToMillis).toBe(true);
+  });
+
+  it('leaves it unresolved when the aggregate does not carry the x column', () => {
+    const doc = historyDoc({
+      aggregate: { aggregates: [{ id: 'percent', fn: 'last', of: 'percent', by: 'sampleTime' }] },
+    });
+    expect(firstView(interpret(doc), 'p.cpu')?.chartConfig?.xAxis.microsToMillis).toBeUndefined();
+  });
+});
