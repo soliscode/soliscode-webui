@@ -121,13 +121,20 @@ public final class VirtualTablePipelineFactory {
                 }
                 case StageSpec.Aggregate aggregate -> {
                     for (final AggregateSpec aggregateSpec : aggregate.aggregates()) {
-                        if (aggregateSpec.fn() != AggregateFn.COUNT) {
-                            final FieldType ofType =
-                                    requireColumn(schema, aggregateSpec.of(), "aggregate input");
-                            if (!isNumeric(ofType)) {
-                                throw new IllegalArgumentException("aggregate '" + aggregateSpec.id()
-                                        + "' input '" + aggregateSpec.of() + "' is " + ofType + ", not numeric");
-                            }
+                        if (aggregateSpec.fn() == AggregateFn.COUNT) {
+                            continue;
+                        }
+                        final FieldType ofType =
+                                requireColumn(schema, aggregateSpec.of(), "aggregate input");
+                        // Indexed fns PASS THE VALUE THROUGH, so any carrier is legal — only the
+                        // additive fns compute a number and need a numeric input (#135).
+                        if (!aggregateSpec.fn().isIndexed() && !isNumeric(ofType)) {
+                            throw new IllegalArgumentException("aggregate '" + aggregateSpec.id()
+                                    + "' input '" + aggregateSpec.of() + "' is " + ofType + ", not numeric");
+                        }
+                        final String orderColumn = aggregateSpec.orderColumn();
+                        if (orderColumn != null && !orderColumn.equals(aggregateSpec.of())) {
+                            requireColumn(schema, orderColumn, "aggregate 'by'");
                         }
                     }
                     stages.add(new PipelineStage.Single(
@@ -197,7 +204,9 @@ public final class VirtualTablePipelineFactory {
             output.put(column, requireColumn(inputSchema, column, "group-by"));
         }
         for (final AggregateSpec spec : aggregate.aggregates()) {
-            output.put(spec.id(), carrier(spec.type()));
+            // An indexed aggregate publishes the INPUT column's own type — it emits that value
+            // unchanged — while an additive one publishes its declared numeric carrier.
+            output.put(spec.id(), spec.fn().isIndexed() ? spec.valueType() : carrier(spec.type()));
         }
         return output;
     }

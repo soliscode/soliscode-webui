@@ -93,6 +93,36 @@ class VirtualTablePipelineFactoryTest {
     }
 
     @Test
+    void indexedAggregatesPublishTheInputTypeAndAcceptNonNumericInputs() {
+        // The runtime half of the schema the parser publishes to clients — the two must agree, and
+        // a `last` over a STRING must compile (the numeric-input rule governs sum/avg only, #135).
+        final VirtualTableSpec spec = new VirtualTableSpec("agg", "t", List.of(new StageSpec.Aggregate(
+                List.of("g"), List.of(
+                        AggregateSpec.indexed("v", AggregateFn.LAST, "v", "t", FieldType.INT64),
+                        AggregateSpec.indexed("s", AggregateFn.LAST, "s", null, FieldType.STRING),
+                        AggregateSpec.indexed("hi", AggregateFn.MAX, "v", null, FieldType.INT64)))));
+        final Map<String, Map<String, FieldType>> schemas = Map.of("t", Map.of("g", FieldType.STRING,
+                "v", FieldType.INT64, "s", FieldType.STRING, "t", FieldType.TIMESTAMP));
+
+        final VirtualTablePipelineFactory.CompiledPipeline compiled =
+                VirtualTablePipelineFactory.compile(spec, schemas, sink);
+        assertEquals(FieldType.INT64, compiled.outputSchema().get("v"));
+        assertEquals(FieldType.STRING, compiled.outputSchema().get("s"));
+        assertEquals(FieldType.INT64, compiled.outputSchema().get("hi"));
+    }
+
+    @Test
+    void anIndexedAggregateWhoseByColumnIsMissingFromTheStageSchemaIsRejected() {
+        final VirtualTableSpec spec = new VirtualTableSpec("agg", "t", List.of(new StageSpec.Aggregate(
+                List.of("g"), List.of(
+                        AggregateSpec.indexed("v", AggregateFn.LAST, "v", "nosuch", FieldType.INT64)))));
+        final Map<String, Map<String, FieldType>> schemas =
+                Map.of("t", Map.of("g", FieldType.STRING, "v", FieldType.INT64));
+        assertThrows(IllegalArgumentException.class,
+                () -> VirtualTablePipelineFactory.compile(spec, schemas, sink));
+    }
+
+    @Test
     void projectNarrowsTheSchemaAndRowsToTheSelectedColumns() {
         final VirtualTableSpec spec = new VirtualTableSpec("proj", "t", List.of(
                 new StageSpec.Project(List.of("a", "c"))));

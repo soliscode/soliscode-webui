@@ -7,20 +7,26 @@ import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.NavigableMap;
 import java.util.Objects;
+import java.util.TreeMap;
 
 import com.soliscode.webui.common.field.FieldMap;
+import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.record.RecordDelta;
 import com.soliscode.webui.common.record.RecordKey;
+import com.soliscode.webui.view.FieldValues;
 
 /**
- * Group-by aggregate operator (doc 06 §Virtual table model) for the additive functions
- * (sum / count / avg), maintained incrementally from per-group running totals + counts — no per-value
- * index. The output table is keyed by the {@code groupBy} columns; each output row carries the group's
- * column values plus one column per {@link AggregateSpec}.
+ * Group-by aggregate operator (doc 06 §Virtual table model) in two families: the ADDITIVE functions
+ * (sum / count / avg), maintained incrementally from per-group running totals + counts, and the
+ * INDEXED ones (last / min / max, #135), which return a value that already exists in a row and so
+ * keep a per-group ordered index — when the row holding the answer leaves or changes, the answer
+ * must come from the remaining members. The output table is keyed by the {@code groupBy} columns;
+ * each output row carries the group's column values plus one column per {@link AggregateSpec}.
  *
- * <p>Each input row contributes to exactly one group (derived from its {@code groupBy} values). When a
- * row changes, its old contribution is subtracted from its previous group and its new contribution added
+ * <p>Each input row contributes to exactly one group (derived from its {@code groupBy} values). When
+ * a row changes, its old contribution is subtracted from its previous group and its new one added
  * to its current group; a group whose last member leaves (member count reaches zero) is emitted as a
  * {@code Delete}. A single input update can emit two group rows (the row migrating between groups).
  * Extends {@link SingleInputOperator} for full-row input materialization; emits group-keyed deltas.
@@ -33,11 +39,21 @@ import com.soliscode.webui.common.record.RecordKey;
  */
 public final class AggregateOperator extends SingleInputOperator {
 
+    /**
+     * The constant every arrival-ordered LAST files under: its sequence stamp alone orders it. It is
+     * a {@code Boolean} deliberately — {@link FieldValues} compares same-class {@link Comparable}s
+     * naturally, whereas a bare {@code new Object()} would fall through to the {@code toString()}
+     * arm and order by identity hash, i.e. non-deterministically.
+     */
+    private static final Object ARRIVAL_ORDER = Boolean.TRUE;
+
     private final List<String> groupBy;
     private final List<AggregateSpec> aggregates;
 
     private final Map<RecordKey, Member> members = new LinkedHashMap<>();
     private final Map<RecordKey, GroupState> groups = new LinkedHashMap<>();
+    /** One per-operator counter; a long cannot overflow at any plausible update rate. */
+    private long sequence;
 
     public AggregateOperator(final List<String> groupByColumns, final List<AggregateSpec> aggregateSpecs) {
         this.groupBy = List.copyOf(Objects.requireNonNull(groupByColumns, "groupByColumns"));
@@ -61,8 +77,12 @@ public final class AggregateOperator extends SingleInputOperator {
                 emitGroup(previous.group(), out);   // the row left this group
             }
         }
-        addContribution(newGroup, contribution, row);
-        members.put(key, new Member(newGroup, contribution));
+        // A new stamp on EVERY upsert: the input layer promotes a patch to a full-row update, so
+        // "last arrived" means most recently updated — even if the patch touched another column.
+        final long seq = ++sequence;
+        final Map<String, Object> orderValues = orderValues(row);
+        addContribution(newGroup, contribution, row, seq, orderValues);
+        members.put(key, new Member(newGroup, contribution, seq, orderValues));
         emitGroup(newGroup, out);
     }
 
@@ -83,13 +103,20 @@ public final class AggregateOperator extends SingleInputOperator {
     }
 
     private void addContribution(final RecordKey group, final Map<String, BigDecimal> contribution,
-            final FieldMap row) {
+            final FieldMap row, final long seq, final Map<String, Object> orderValues) {
         final GroupState state = groups.computeIfAbsent(group, g -> new GroupState(groupValues(row)));
         state.memberCount++;
         contribution.forEach((aggId, value) -> {
             state.sums.merge(aggId, value, BigDecimal::add);
             state.nonNullCounts.merge(aggId, 1L, Long::sum);
         });
+        for (final AggregateSpec spec : aggregates) {
+            if (!spec.fn().isIndexed() || !orderValues.containsKey(spec.id())) {
+                continue;   // an ineligible (null/absent/NaN) ordering value is never filed
+            }
+            state.indexes.computeIfAbsent(spec.id(), a -> new IndexedState())
+                    .put(orderValues.get(spec.id()), seq, row.get(spec.of()));
+        }
     }
 
     private void removeContribution(final Member member) {
@@ -101,6 +128,18 @@ public final class AggregateOperator extends SingleInputOperator {
         member.contribution().forEach((aggId, value) -> {
             state.sums.merge(aggId, value.negate(), BigDecimal::add);
             state.nonNullCounts.merge(aggId, -1L, Long::sum);
+        });
+        // Retract the index entries under the values this member was FILED under, not the row's
+        // current ones — a patch has already overwritten the row by the time we get here.
+        member.orderValues().forEach((aggId, orderValue) -> {
+            final IndexedState index = state.indexes.get(aggId);
+            if (index != null) {
+                // No empty-index cleanup: an index lives in GroupState, so it cannot outlive its
+                // GROUP (discarded whole below). It can briefly outlive its last ENTRY — a group
+                // whose members all have ineligible ordering values — which is bounded by the
+                // aggregate count and not worth a branch.
+                index.remove(orderValue, member.seq());
+            }
         });
         if (state.memberCount == 0) {
             groups.remove(member.group());   // group emptied; discard its (now-irrelevant) running totals
@@ -131,18 +170,81 @@ public final class AggregateOperator extends SingleInputOperator {
                         row.put(spec.id(), average(state.sums.get(spec.id()), nonNull, spec.type()));
                     }
                 }
+                case LAST, MIN, MAX -> {
+                    final IndexedState index = state.indexes.get(spec.id());
+                    final Map.Entry<OrderKey, Object> winner =
+                            index == null ? null : index.winner(spec.fn());
+                    // No eligible member ⇒ no value for this group (the all-null AVG rule); an
+                    // eligible winner whose own `of` is null likewise omits the column — the most
+                    // recent row is the answer even when that answer is "no value".
+                    if (winner != null && winner.getValue() != null) {
+                        row.put(spec.id(), winner.getValue());
+                    }
+                }
                 default -> throw new IllegalStateException("unsupported aggregate fn: " + spec.fn());
             }
         }
         return row.build();
     }
 
+    /**
+     * The ordering value each indexed aggregate would file this row under — absent from the map when
+     * the row is not a candidate (a NON-VALUE ordering key: null, absent, or NaN). LAST with no
+     * {@code by} orders by arrival alone, so it files every row under a constant.
+     */
+    private Map<String, Object> orderValues(final FieldMap row) {
+        final Map<String, Object> values = new LinkedHashMap<>();
+        for (final AggregateSpec spec : aggregates) {
+            if (!spec.fn().isIndexed()) {
+                continue;
+            }
+            checkCarrier(spec, row.get(spec.of()));
+            final String orderColumn = spec.orderColumn();
+            if (orderColumn == null) {
+                values.put(spec.id(), ARRIVAL_ORDER);   // the seq stamp alone decides
+                continue;
+            }
+            final Object orderValue = row.get(orderColumn);
+            if (!FieldValues.isNonValue(orderValue)) {
+                values.put(spec.id(), orderValue);
+            }
+        }
+        return values;
+    }
+
+    /**
+     * Pass-through emits the row's own value, so nothing converts and nothing would otherwise catch
+     * a carrier that disagrees with the column's declared type — which would put (say) a String
+     * under a declared FLOAT64 column on the wire. Checked on the ROW path (before any state
+     * mutation), so a bad row fails where it arrives rather than later, when it happens to win, and
+     * without leaving itself filed in the index (#135).
+     */
+    private static void checkCarrier(final AggregateSpec spec, final Object value) {
+        if (value != null && !carrierMatches(spec.valueType(), value)) {
+            throw new IllegalArgumentException("aggregate '" + spec.id() + "' (" + spec.fn()
+                    + ") read a " + value.getClass().getSimpleName() + " from column '" + spec.of()
+                    + "', which is declared " + spec.valueType());
+        }
+    }
+
+    /** The carrier each declared {@link FieldType} is allowed to appear as on the row path. */
+    private static boolean carrierMatches(final FieldType type, final Object value) {
+        return switch (type) {
+            case STRING, ENUM -> value instanceof String;
+            case INT64, TIMESTAMP -> value instanceof Long;
+            case FLOAT64 -> value instanceof Double;
+            case DECIMAL -> value instanceof BigDecimal;
+            case BOOL -> value instanceof Boolean;
+            case BYTES -> value instanceof byte[];
+        };
+    }
+
     /** A row's contribution: one entry per SUM/AVG aggregate whose input value is non-null. */
     private Map<String, BigDecimal> contribution(final FieldMap row) {
         final Map<String, BigDecimal> contribution = new LinkedHashMap<>();
         for (final AggregateSpec spec : aggregates) {
-            if (spec.fn() == AggregateFn.COUNT) {
-                continue;   // count is membership, not a column total
+            if (spec.fn() == AggregateFn.COUNT || spec.fn().isIndexed()) {
+                continue;   // count is membership; indexed fns pass a value through, they don't total
             }
             final Object value = row.get(spec.of());
             if (value != null) {
@@ -204,6 +306,8 @@ public final class AggregateOperator extends SingleInputOperator {
         private final Map<String, Object> groupValues;
         private final Map<String, BigDecimal> sums = new LinkedHashMap<>();
         private final Map<String, Long> nonNullCounts = new LinkedHashMap<>();
+        // Per indexed aggregate; lives HERE so it is discarded with the group and can never strand.
+        private final Map<String, IndexedState> indexes = new LinkedHashMap<>();
         private long memberCount;
 
         private GroupState(final Map<String, Object> values) {
@@ -211,7 +315,46 @@ public final class AggregateOperator extends SingleInputOperator {
         }
     }
 
-    /** An input row's current group and its per-aggregate (non-null) contribution, for exact subtraction. */
-    private record Member(RecordKey group, Map<String, BigDecimal> contribution) {
+    /**
+     * An input row's current group, its per-aggregate (non-null) contribution for exact subtraction,
+     * its arrival sequence stamp, and the ordering value each indexed aggregate filed it under —
+     * the last because {@code SingleInputOperator} merges a patch into the row BEFORE this operator
+     * sees it, so the pre-patch ordering value could not otherwise be retracted (#135).
+     */
+    private record Member(RecordKey group, Map<String, BigDecimal> contribution, long seq,
+            Map<String, Object> orderValues) {
+    }
+
+    /**
+     * One indexed aggregate's per-group index: members ordered by their ordering value (ties, and
+     * the arrival-ordered case, broken by sequence stamp). Non-values (null/absent/NaN) are never
+     * filed, so the winner can never be one.
+     */
+    private static final class IndexedState {
+
+        private final NavigableMap<OrderKey, Object> byOrder = new TreeMap<>();
+
+        private void put(final Object orderValue, final long seq, final Object emitted) {
+            byOrder.put(new OrderKey(orderValue, seq), emitted);
+        }
+
+        private void remove(final Object orderValue, final long seq) {
+            byOrder.remove(new OrderKey(orderValue, seq));
+        }
+
+        /** LAST/MAX take the greatest ordering value; MIN the least. */
+        private Map.Entry<OrderKey, Object> winner(final AggregateFn fn) {
+            return fn == AggregateFn.MIN ? byOrder.firstEntry() : byOrder.lastEntry();
+        }
+    }
+
+    /** An index entry's sort key: the ordering value, then the arrival stamp as a total-order tiebreak. */
+    private record OrderKey(Object value, long seq) implements Comparable<OrderKey> {
+
+        @Override
+        public int compareTo(final OrderKey other) {
+            final int byValue = FieldValues.compare(value, other.value);
+            return byValue != 0 ? byValue : Long.compare(seq, other.seq);
+        }
     }
 }

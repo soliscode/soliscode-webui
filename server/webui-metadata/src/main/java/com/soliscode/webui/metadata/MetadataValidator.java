@@ -49,6 +49,11 @@ public final class MetadataValidator {
             Set.of("line", "area", "bar", "candlestick", "gauge", "pie");
     /** Column types a gauge may bind (features/charts/gauge.md T16). */
     private static final Set<String> NUMERIC_COLUMN_TYPES = Set.of("int64", "float64", "decimal");
+    /** The aggregate functions doc 06 defines; the indexed three are fenced at metadataVersion 1.6. */
+    private static final Set<String> AGGREGATE_FNS =
+            Set.of("sum", "count", "avg", "last", "min", "max");
+    private static final Set<String> INDEXED_AGGREGATE_FNS = Set.of("last", "min", "max");
+
     private static final Set<String> PIPELINE_OPS =
             Set.of("filter", "project", "derive", "join", "aggregate");
     // Panel-linking consume reactions (ADR-0016); the picker joins are client-only (no SWP change).
@@ -61,7 +66,7 @@ public final class MetadataValidator {
     private static final Set<String> SUPPORTED_BUILTINS = Set.of("notifications", "settings", "add-panel");
     // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
-    private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5");
+    private static final Set<String> KNOWN_METADATA_VERSIONS = Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -202,6 +207,7 @@ public final class MetadataValidator {
         /** True for metadataVersion 1.4+ documents (the pie binding, features/charts/pie.md T18, #124). */
         private boolean schema14;
         private boolean schema15;
+        private boolean schema16;
 
         private Context(final JsonNode document) {
             this.root = document;
@@ -224,6 +230,7 @@ public final class MetadataValidator {
             this.schema13 = this.schema12 && !"1.2".equals(version);
             this.schema14 = this.schema13 && !"1.3".equals(version);
             this.schema15 = this.schema14 && !"1.4".equals(version);
+            this.schema16 = this.schema15 && !"1.5".equals(version);
             validateApp();
             collectIds();
             validateDataSources();
@@ -388,6 +395,38 @@ public final class MetadataValidator {
             }
         }
 
+        /**
+         * The publish-time half of the aggregate contract (#135): the {@code fn} allow-list, the 1.6
+         * fence on the INDEXED functions, and the {@code by}-only-with-{@code last} shape. Column
+         * existence and type are NOT checked here — they need the in-force stage schema, which only
+         * the pipeline compiler has, so they stay at reconcile (metadata-service.md §Publish). This
+         * layer owns everything decidable from the document alone, which also means an unknown
+         * {@code fn} now fails at PUBLISH rather than at reconcile.
+         */
+        private void validateAggregateFns(final JsonNode op, final String base) {
+            if (!"aggregate".equals(op.path("op").asText(""))) {
+                return;
+            }
+            final JsonNode aggregates = op.path("aggregates");
+            for (int i = 0; i < aggregates.size(); i++) {
+                final JsonNode agg = aggregates.get(i);
+                final String path = base + "/aggregates/" + i;
+                final String fn = agg.path("fn").asText("");
+                if (!AGGREGATE_FNS.contains(fn)) {
+                    err(path + "/fn", "unknown aggregate fn: " + fn
+                            + " (known: " + new TreeSet<>(AGGREGATE_FNS) + ")");
+                    continue;
+                }
+                if (INDEXED_AGGREGATE_FNS.contains(fn) && !schema16) {
+                    err(path + "/fn", "aggregate fn '" + fn + "' requires metadataVersion 1.6+");
+                }
+                final JsonNode by = agg.path("by");
+                if (!by.isMissingNode() && !by.isNull() && !"last".equals(fn)) {
+                    err(path + "/by", "'by' is accepted only with the 'last' aggregate, not '" + fn + "'");
+                }
+            }
+        }
+
         private void validateVirtualTable(final JsonNode node, final String base) {
             final JsonNode pipeline = node.path("pipeline");
             if (!pipeline.isArray() || pipeline.isEmpty()) {
@@ -408,6 +447,7 @@ public final class MetadataValidator {
                     }
                 }
                 rejectKeyOutput(op, base + "/pipeline/" + j);
+                validateAggregateFns(op, base + "/pipeline/" + j);
             }
         }
 

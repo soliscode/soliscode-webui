@@ -297,8 +297,11 @@ region's accessible name (layout-and-windowing.md T20).
 - **Pie no-data / degenerate values** (#124, T18): an empty window — or one whose every value
   is zero/non-finite — renders the explicit centered no-data state (`stillShowZeroSum: false`;
   the ECharts default draws N equal slices from all-zero data, a confident chart of nothing).
-  A single zero/non-finite value keeps its slice at zero angle. The value column's finiteness
-  is a SOURCE contract (#128 — the engine's sort comparator throws on NaN on the ingest path).
+  A single zero/non-finite value keeps its slice at zero angle. A non-finite value in the sorted
+  value column is ORDERED rather than fatal (the comparator used to throw — #128, closed by #135).
+  A `NaN` ranks beside `null` (view-engine.md §Order) and sinks to the bottom of the descending
+  top-N; an `+Infinity` legitimately ranks FIRST and would hold a slot at zero angle, so a ranked
+  window's source should not emit infinities.
 - **Gauge awaiting/never-arriving value** (#123, T16): before the first datum — or forever, if
   the bound `keyValue` matches no row (a data-plane fact publish validation cannot see) — the
   dial renders the explicit awaiting-value state (no needle, em-dash label), distinguishable
