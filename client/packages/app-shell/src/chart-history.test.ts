@@ -178,18 +178,19 @@ describe('createChartHistoryHarvest (#136)', () => {
     expect(harvest.source.get().get('cpu0')?.[0]?.fields).toEqual({ ts: 100, load: 42 });
   });
 
-  it('notifies listeners when a harvest completes', () => {
+  it('notifies listeners on the start invalidation and again when the harvest completes', () => {
     const h = harness();
     const harvest = makeHarvest(h);
     const seen = vi.fn();
     harvest.source.onChange(seen);
 
     harvest.start();
+    expect(seen).toHaveBeenCalledTimes(1); // the invalidation — consumers must drop the old rows
     h.emitSubscribed({ schema: [], totalRows: 1 });
-    expect(seen).not.toHaveBeenCalled();
+    expect(seen).toHaveBeenCalledTimes(1); // nothing to report until rows land
     h.emitDelta({ ...EMPTY, upserts: [row('cpu0', 100, 1)], totalRows: 1 });
 
-    expect(seen).toHaveBeenCalledTimes(1);
+    expect(seen).toHaveBeenCalledTimes(2);
   });
 
   it('settles on the timeout with whatever arrived, rather than hanging', () => {
@@ -246,6 +247,42 @@ describe('createChartHistoryHarvest (#136)', () => {
 
     expect(h.unsubscribe).toHaveBeenCalledTimes(1);
     expect(h.timeoutCancelled()).toBe(true);
+  });
+
+  it('DROPS the previous harvest before the new one lands (epoch/scope invalidation)', () => {
+    const h = harness();
+    const harvest = makeHarvest(h);
+    harvest.start();
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    h.emitDelta({ ...EMPTY, upserts: [row('cpu0', 100, 1)], totalRows: 1 });
+    expect(harvest.source.get().size).toBe(1);
+
+    // A gap re-snapshot or a link re-point restarts the harvest. Until the new rows land the source
+    // must report NOTHING: a feed built meanwhile would otherwise seed from the old scope/epoch, and
+    // SeriesBuffer.seed merges, so those points could never be taken back.
+    const seen = vi.fn();
+    harvest.source.onChange(seen);
+    harvest.start();
+
+    expect(harvest.source.get().size).toBe(0);
+    expect(seen).toHaveBeenCalled();
+  });
+
+  it('reads the same SCOPE as the live subscription (a link overlay filters both)', () => {
+    const h = harness();
+    const harvest = makeHarvest(h);
+
+    harvest.start('{"all":[{"column":"core","op":"eq","values":["cpu0"]}]}');
+
+    // An unfiltered history read would seed a re-pointed chart with every other scope's past under
+    // the same seriesKey values.
+    expect(h.specs[0]?.filter).toBe('{"all":[{"column":"core","op":"eq","values":["cpu0"]}]}');
+  });
+
+  it('omits the filter entirely when the chart has no scope', () => {
+    const h = harness();
+    makeHarvest(h).start('');
+    expect(h.specs[0]).not.toHaveProperty('filter');
   });
 
   it('does not complete before SUBSCRIBED, when no row count is known yet', () => {

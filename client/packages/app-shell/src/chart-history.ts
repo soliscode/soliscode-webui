@@ -36,8 +36,19 @@ const HARVEST_TIMEOUT_MS = 5000;
 export interface ChartHistoryHarvest {
   /** The live source to hand {@link SolisChart}; empty until the first harvest completes. */
   readonly source: ChartHistorySource;
-  /** (Re)start a harvest, superseding any in flight. Call on each live SUBSCRIBED. */
-  start(): void;
+  /**
+   * (Re)start a harvest, superseding any in flight and DROPPING the previous one's rows. Call on
+   * each live SUBSCRIBED and whenever the live scope changes; `filter` must be the live
+   * subscription's current membership filter, or the harvest reads a different scope than the chart
+   * is drawing.
+   */
+  start(filter?: string): void;
+  /**
+   * Re-aim the harvester at a new config/binding (an additive readopt changed the chart's columns).
+   * The rows already harvested were projected through the OLD shape, so the caller must
+   * {@link start} again — which drops them — rather than leaving them to seed the new config.
+   */
+  retarget(config: ChartViewConfig, binding: ChartHistoryBinding, rowCount: number): void;
   /** Cancel any harvest in flight and drop the listeners (panel unmount). */
   dispose(): void;
 }
@@ -84,15 +95,19 @@ function projectRow(
  */
 export function createChartHistoryHarvest(
   connection: ConnectionClient,
-  config: ChartViewConfig,
-  binding: ChartHistoryBinding,
-  rowCount: number,
+  initialConfig: ChartViewConfig,
+  initialBinding: ChartHistoryBinding,
+  initialRowCount: number,
   scheduleTimeout: (cb: () => void, ms: number) => unknown = setTimeout,
   cancelTimeout: (handle: unknown) => void = (h) => {
     clearTimeout(h as ReturnType<typeof setTimeout>);
   }
 ): ChartHistoryHarvest {
   const listeners = new Set<() => void>();
+  // Re-aimable (see `retarget`): a readopt can change the chart's columns without remounting.
+  let config = initialConfig;
+  let binding = initialBinding;
+  let rowCount = initialRowCount;
   let harvested: ReadonlyMap<string, readonly PanelRow[]> = new Map();
   /** The in-flight harvest, if any — closing it is how a superseding start cancels the old one. */
   let inFlight: { channel: SubscriptionChannel; close: () => void } | null = null;
@@ -121,61 +136,96 @@ export function createChartHistoryHarvest(
     }
   };
 
-  const start = (): void => {
+  const start = (filter?: string): void => {
     inFlight?.close();
+    // Drop the previous harvest's rows BEFORE the new one lands. They belong to a scope or an epoch
+    // that no longer applies — and `SeriesBuffer.seed` merges, so a feed built while this harvest is
+    // in flight would take them permanently. A source restart makes this concrete: slice 4-1 scopes
+    // history to the adapter's tenure, so replaying pre-restart rows would resurrect samples the
+    // server deliberately dropped.
+    harvested = new Map();
+    for (const cb of listeners) {
+      cb();
+    }
     const rows = new Map<string, PanelRow>();
     // Unknown until SUBSCRIBED; until then no row count can complete the harvest, so only the
     // timeout can — which is the correct behaviour for a server that never confirms.
     let expected: number | undefined;
-    let settled = false;
+    // A holder rather than a `let`: the flag is set inside callbacks, and TypeScript's control-flow
+    // analysis narrows a captured `let` to its initializer at the post-registration check below
+    // (the known unsoundness), which typescript-eslint then reports as dead code.
+    const harvest = { settled: false };
+    // Teardown is a LIST built as each handle is acquired, and `close` is declared before `done`,
+    // so a harvest that completes DURING registration cannot reach a not-yet-initialized binding.
+    // Today's client registers callbacks purely (a Set.add, no synchronous replay) so that cannot
+    // happen — but this code should not silently depend on a property of another module, and this
+    // repo has been bitten by a declaration order that only broke in the bundled dist.
+    const teardown: (() => void)[] = [];
+    const close = (): void => {
+      if (inFlight?.close === close) {
+        inFlight = null;
+      }
+      while (teardown.length > 0) {
+        teardown.pop()?.();
+      }
+    };
+    const done = (): void => {
+      if (harvest.settled) {
+        return;
+      }
+      harvest.settled = true;
+      close();
+      finish(rows);
+    };
+
     const channel = connection.subscribe({
       tableRef: binding.table,
       sort: [{ column: binding.orderColumn, dir: 'desc' }],
       first: 0,
       last: Math.max(0, rowCount - 1),
+      // The chart's own scope. A link overlay re-points the LIVE subscription to one instrument; an
+      // unfiltered history read would then seed that chart with every other scope's past under the
+      // same seriesKey values — wrong data, drawn convincingly.
+      ...(filter === undefined || filter === '' ? {} : { filter }),
     });
-    const done = (): void => {
-      if (settled) {
-        return;
-      }
-      settled = true;
-      current.close();
-      finish(rows);
-    };
+    teardown.push(() => {
+      channel.unsubscribe();
+    });
     const timer = scheduleTimeout(done, HARVEST_TIMEOUT_MS);
-    const offSubscribed = channel.onSubscribed((info) => {
-      expected = Math.min(info.totalRows, rowCount);
-      if (rows.size >= expected) {
-        done(); // an empty or already-complete window
-      }
+    teardown.push(() => {
+      cancelTimeout(timer);
     });
-    const offDelta = channel.onDelta((delta) => {
-      for (const row of delta.upserts) {
-        rows.set(row.key, { key: row.key, index: row.index, fields: row.fields });
-      }
-      if (expected !== undefined && rows.size >= expected) {
-        done();
-      }
-    });
+    teardown.push(
+      channel.onSubscribed((info) => {
+        expected = Math.min(info.totalRows, rowCount);
+        if (rows.size >= expected) {
+          done(); // an empty or already-complete window
+        }
+      })
+    );
+    teardown.push(
+      channel.onDelta((delta) => {
+        for (const row of delta.upserts) {
+          rows.set(row.key, { key: row.key, index: row.index, fields: row.fields });
+        }
+        if (expected !== undefined && rows.size >= expected) {
+          done();
+        }
+      })
+    );
     // A rejected history read (RBAC, a table this principal cannot see) is not a chart error: seed
     // nothing and let the chart accrue its points live, exactly as it did before this feature.
-    const offReject = channel.onReject(() => {
-      done();
-    });
-    const current = {
-      channel,
-      close: () => {
-        if (inFlight?.channel === channel) {
-          inFlight = null;
-        }
-        cancelTimeout(timer);
-        offSubscribed();
-        offDelta();
-        offReject();
-        channel.unsubscribe();
-      },
-    };
-    inFlight = current;
+    teardown.push(
+      channel.onReject(() => {
+        done();
+      })
+    );
+
+    if (harvest.settled) {
+      close(); // completed mid-registration: drain the handles acquired after it settled
+    } else {
+      inFlight = { channel, close };
+    }
   };
 
   return {
@@ -189,6 +239,11 @@ export function createChartHistoryHarvest(
       },
     },
     start,
+    retarget: (nextConfig, nextBinding, nextRowCount) => {
+      config = nextConfig;
+      binding = nextBinding;
+      rowCount = nextRowCount;
+    },
     dispose: () => {
       inFlight?.close();
       listeners.clear();

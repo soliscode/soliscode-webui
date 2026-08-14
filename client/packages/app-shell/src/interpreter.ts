@@ -772,6 +772,13 @@ function strRecord(value: unknown): Record<string, string> | undefined {
  * - Every `last` orders `by` the SAME column. `last` with no `by` is arrival-ordered (unspecified
  *   across a reseed), and two different orderings would mean the output row is a mix of inputs
  *   drawn from different instants — not any single past row.
+ *
+ * One limit this cannot check, and does not claim: if two rows of a group TIE on `by`, the server
+ * breaks the tie by arrival sequence, which the client cannot reconstruct — so the point seeded at
+ * that x is one of the tied observations rather than necessarily the one the derived table
+ * published. Every seeded point is still a real observed value at its own x; what a tie costs is the
+ * guarantee that the seeded series is IDENTICAL to the one the chart would have accumulated. Keying
+ * a history row by `(group, by)` — as the demo's `sampleId` does — makes ties impossible.
  */
 function historySourceOf(t: Json): HistorySource | undefined {
   if (t['type'] !== 'virtual') {

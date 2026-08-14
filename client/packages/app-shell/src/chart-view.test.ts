@@ -80,6 +80,12 @@ function makeHarness(): Harness {
   const connection = {
     subscribe: (spec: SubscribeSpec): SubscriptionChannel => {
       subscribeSpecs.push(spec);
+      // Only the FIRST subscribe is the live channel whose callbacks the emit* helpers drive. A
+      // chart may open a second, transient subscription (the #136 history harvest); handing it the
+      // same channel object would let its registrations clobber the live ones, so it gets its own.
+      if (subscribeSpecs.length > 1) {
+        return { ...channel, onSubscribed: () => () => undefined };
+      }
       return channel;
     },
   } as unknown as ConnectionClient;
@@ -602,5 +608,119 @@ describe('pie views (#124)', () => {
     expect(h.updateFilter).toHaveBeenCalledWith(
       serializeFilter({ clauses: [{ column: 'name', op: 'eq', values: ['chrome'] }] })
     );
+  });
+});
+
+describe('mountChartView — history backfill (#136)', () => {
+  const HISTORY = {
+    table: 'prices-history',
+    orderColumn: 'ts',
+    xColumn: 'ts',
+    seriesKeyColumn: 'symbol',
+    columnFor: { price: 'price' },
+  };
+  const historyView = (overrides: Partial<ViewModel> = {}): ViewModel =>
+    chartView({
+      chartConfig: chartConfig({ seriesKey: 'symbol', seriesCap: 8 }),
+      chartHistory: HISTORY,
+      ...overrides,
+    });
+
+  let container: HTMLDivElement;
+  beforeEach(() => {
+    container = document.createElement('div');
+  });
+
+  it('reads history on SUBSCRIBED, and again on each re-SUBSCRIBED (a gap re-reads the epoch)', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      container,
+      historyView(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+    expect(h.subscribeSpecs).toHaveLength(1); // only the live channel until SUBSCRIBED
+
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    expect(h.subscribeSpecs[1]?.tableRef).toBe('prices-history');
+    expect(h.subscribeSpecs[1]?.sort).toEqual([{ column: 'ts', dir: 'desc' }]);
+
+    h.emitResnapshot();
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    expect(h.subscribeSpecs[2]?.tableRef).toBe('prices-history');
+    mounted.dispose();
+  });
+
+  it('keeps the history source across a readopt', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      container,
+      historyView(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+    const first = (renderedElement(h.root, 0).props as { history?: unknown }).history;
+    expect(first).toBeDefined();
+
+    const grown = chartConfig({ seriesKey: 'symbol', seriesCap: 8, historyDepth: 200 });
+    expect(mounted.readopt?.(historyView({ chartConfig: grown }))).toBe('adopted');
+
+    // Dropping the prop here would silently disable backfill for the rest of the panel's life.
+    expect((renderedElement(h.root, 1).props as { history?: unknown }).history).toBe(first);
+    mounted.dispose();
+  });
+
+  it('re-harvests rather than reloading when a readopt reshapes the harvested rows', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      container,
+      historyView(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    expect(h.subscribeSpecs).toHaveLength(2);
+
+    // The harvest projected its rows through the OLD series column, so they are shaped for the old
+    // config. Re-aim and re-harvest rather than forcing a panel reload — this is the O8 additive
+    // readopt case, and `start` drops the stale rows before the new ones land.
+    const recolumned = chartConfig({
+      seriesKey: 'symbol',
+      seriesCap: 8,
+      series: [{ id: 'px', column: 'volume' }],
+    });
+    expect(mounted.readopt?.(historyView({ chartConfig: recolumned }))).toBe('adopted');
+    expect(h.subscribeSpecs).toHaveLength(3); // re-harvested for the new shape
+
+    // A binding that VANISHES has nothing to re-aim at, so that one does reload.
+    expect(mounted.readopt?.(historyView({ chartHistory: undefined }))).toBe('needs-reload');
+    mounted.dispose();
+  });
+
+  it('does not read history at all for a view with no resolved binding', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      container,
+      chartView({ chartConfig: chartConfig({ seriesKey: 'symbol', seriesCap: 8 }) }),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+
+    expect(h.subscribeSpecs).toHaveLength(1);
+    mounted.dispose();
   });
 });

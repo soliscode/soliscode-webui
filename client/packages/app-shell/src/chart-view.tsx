@@ -35,6 +35,24 @@ const DEFAULT_SERIES_CAP = 64;
 const DEFAULT_CHART_CADENCE_MS = 100;
 
 /**
+ * The part of a view that the history harvest's rows are shaped by (#136): the resolved history
+ * binding plus the chart column names the rows are projected into. A readopt that changes any of it
+ * invalidates rows already harvested, so the mount asks for a reload instead of adopting.
+ */
+function harvestShape(view: ViewModel): string {
+  const history = view.chartHistory;
+  if (history === undefined) {
+    return ''; // no backfill either way — an ordinary config change is unaffected by any of this
+  }
+  const config = view.chartConfig;
+  return JSON.stringify([
+    history,
+    config?.xAxis.column ?? null,
+    config?.series.map((s) => s.column) ?? null,
+  ]);
+}
+
+/**
  * The SUBSCRIBE spec for a chart view (pure). The viewport bounds source rows, not the point history —
  * the chart accumulates that client-side in its SeriesBuffers. A chart with no `seriesKey` plots a
  * single source row's column(s) over time, so it windows ONE row: `update`-mode points then render in
@@ -143,10 +161,17 @@ export function mountChartView(
           view.chartHistory,
           backfillRowCount(config, DEFAULT_SERIES_CAP)
         );
+  // The live subscription's current membership filter — the chart's SCOPE. The history read must
+  // use the same one, or a link-overlaid chart seeds every other scope's past under its own
+  // seriesKey values.
+  let liveFilter = subscribeSpec.filter;
+  // The view the mount is currently rendering — successive readopts compare against this, not the
+  // one the panel first mounted with.
+  let adoptedView = view;
   const offSubscribed = channel.onSubscribed((info) => {
     store.commitResnapshot();
     resolveAxisUnitsFromSchema(info);
-    historyHarvest?.start();
+    historyHarvest?.start(liveFilter);
   });
   // Panel linking `resubscribe` (ADR-0016): a link filter overlay re-scopes the chart's subscription to
   // the linked instrument (e.g. symbol = AAPL); an empty/null overlay (unlink) restores the unscoped
@@ -166,9 +191,11 @@ export function mountChartView(
           if (config.seriesKey === undefined) {
             store.repoint();
           }
-          channel.updateFilter(
-            serializeFilter(clauses && clauses.length > 0 ? { clauses } : undefined)
-          );
+          liveFilter = serializeFilter(clauses && clauses.length > 0 ? { clauses } : undefined);
+          channel.updateFilter(liveFilter);
+          // Re-read history for the new scope: `start` drops the previous scope's rows first, so a
+          // re-pointed chart cannot keep seeding the old instrument's past.
+          historyHarvest?.start(liveFilter);
         });
   const root = createRoot(container);
   // Time-axis unit resolution, runtime fallback (#111): the interpreter resolves
@@ -268,6 +295,24 @@ export function mountChartView(
       ) {
         return 'needs-reload';
       }
+      // The harvest projected its rows through THIS view's history binding and column names, so a
+      // readopt that changes either leaves them shaped for the old config. Re-aim and re-harvest
+      // (which drops them first) rather than forcing a panel reload — an additive series change is
+      // exactly the O8 case readopt exists for. Only a binding that appears or vanishes reloads,
+      // since there is then no harvester to re-aim (or nothing left to aim it at).
+      if (harvestShape(nextView) !== harvestShape(adoptedView)) {
+        const nextHistory = nextView.chartHistory;
+        if (historyHarvest === undefined || nextHistory === undefined) {
+          return 'needs-reload';
+        }
+        historyHarvest.retarget(
+          nextConfig,
+          nextHistory,
+          backfillRowCount(nextConfig, DEFAULT_SERIES_CAP)
+        );
+        historyHarvest.start(liveFilter);
+      }
+      adoptedView = nextView;
       root.render(
         <SolisChart
           store={store}
@@ -276,6 +321,7 @@ export function mountChartView(
           host={host}
           visibility={visibility}
           regionLabel={regionLabel}
+          history={historyHarvest?.source}
           raf={paintFrame.raf}
         />
       );

@@ -516,10 +516,17 @@ history" a user act rather than a fixed cost paid on every panel open.
 a single-stage `aggregate` over `cpu-history`, so the relationship is in the document. When a chart's
 bound table is virtual with one `aggregate` stage whose aggregates are all `last`, the chart's
 `seriesKey` equals the `groupBy` column, and the chart's x and y columns are `last` outputs, then
-each history row **is** a past row of the derived table by construction — provably the same series,
-which a declared `historySource: {table}` field could not guarantee (it could name a table that
-disagrees). Any of those conditions failing means no backfill and a chart that behaves exactly as
-today. An explicit field is the right answer only if a history source ever needs to be something the
+each history row **is** a past row of the derived table by construction — the same series, which a
+declared `historySource: {table}` field could not guarantee (it could name a table that disagrees).
+Any of those conditions failing means no backfill and a chart that behaves exactly as today.
+
+One limit the rule cannot check, stated rather than glossed: if two rows of a group **tie** on `by`,
+the server breaks the tie by arrival sequence, which the client cannot reconstruct — so the point
+seeded at that x is one of the tied observations, not necessarily the one the derived table
+published. Every seeded point is still a real observed value at its own x; a tie costs the guarantee
+that the seeded series is *identical* to the one the chart would have accumulated. Keying a history
+row by `(group, by)` — which the demo's `sampleId` does by construction — makes ties impossible, and
+is the shape to prefer for any table meant to be backfilled from. An explicit field is the right answer only if a history source ever needs to be something the
 pipeline does not already name.
 
 **Ordering is the trap.** `SeriesBuffer.push` in `append` mode DROPS any `x < last.x` and counts it in
