@@ -23,6 +23,7 @@ import {
   PanelStore,
   TIMESTAMP_COLUMN_TYPE,
   type ConnectionClient,
+  type DecodedDelta,
   type FrameScheduler,
   type SubscribeSpec,
   type SubscribedInfo,
@@ -142,8 +143,29 @@ export function mountChartView(
   const store = new PanelStore(storeFrame.raf);
   const subscribeSpec = buildChartSubscribeSpec(tableRef, config);
   const channel = connection.subscribe(subscribeSpec);
+  // The newest x the LIVE subscription has delivered, in WIRE units. It anchors the history window
+  // (T25): the chart is already subscribed to the current-value table, so the server's own latest
+  // sample is available and no clock-skew assumption is needed. Read from the deltas rather than the
+  // store because the store applies on a frame boundary and the first harvest wants this now.
+  let anchorWireX: number | undefined;
+  const noteAnchor = (delta: DecodedDelta): void => {
+    const column = liveConfig.xAxis.column;
+    for (const row of [...delta.upserts, ...delta.patches]) {
+      const raw = row.fields[column];
+      const value = typeof raw === 'number' ? raw : Number(raw);
+      if (
+        raw !== undefined &&
+        Number.isFinite(value) &&
+        (anchorWireX === undefined || value > anchorWireX)
+      ) {
+        anchorWireX = value;
+      }
+    }
+  };
   const offDelta = channel.onDelta((delta) => {
     store.applyDelta(delta);
+    noteAnchor(delta);
+    maybeHarvest();
   });
   // GAP / re-snapshot (data-layer.md): the worker is re-SUBSCRIBING after a gap → arm the store for an
   // atomic epoch swap; the swap commits on the following SUBSCRIBED echo. This drops the chart's old
@@ -190,25 +212,91 @@ export function mountChartView(
   };
   let rangeOptions: ChartRangeOption[] = rangeOptionsFor(config);
   let rangeSelect: ((span: number | null) => void) | undefined;
-  let activeRange: number | null = null;
+  // Seeded from the declared default so the chart's first report usually matches and costs no
+  // re-render; the chart corrects it if persisted view state overrode the default.
+  let activeRange: number | null = config.xAxis.rangeSpan ?? null;
   const rangeBridge: ChartRangeBridge = {
     bind: (select) => {
       rangeSelect = select;
     },
     report: (active) => {
-      if (active !== activeRange) {
-        activeRange = active;
-        renderChart(); // the control is React chrome; the chart's data plane is untouched
+      if (active === activeRange) {
+        return;
       }
+      activeRange = active;
+      // Only the CONTROL is visual; with no ranges on offer there is nothing to repaint, and
+      // re-rendering from inside the chart's mount commit would be a nested render for nothing.
+      if (rangeOptions.length > 0) {
+        renderChart();
+      }
+      maybeHarvest();
     },
   };
   // The view the mount is currently rendering — successive readopts compare against this, not the
   // one the panel first mounted with.
   let adoptedView = view;
+  /**
+   * The window this chart wants from the server, in the history column's WIRE units (T25). Undefined
+   * when there is nothing to window by: no active range, no anchor yet, or — the subtle one — an
+   * aggregate that orders by a column the chart does not plot, where filtering `orderBy` would window
+   * by something the user cannot see.
+   */
+  const historyWindow = (): { from: number; to: number; span: number } | undefined => {
+    const binding = view.chartHistory;
+    if (binding === undefined || activeRange === null || anchorWireX === undefined) {
+      return undefined;
+    }
+    if (binding.orderColumn !== binding.xColumn) {
+      return undefined;
+    }
+    // The axis span is in the AXIS's units; the filter must be in the COLUMN's. A wire `timestamp`
+    // carries epoch MICROS and the store pump divides by 1000, so a millis span multiplies back up.
+    const wireSpan = activeRange * (liveConfig.xAxis.microsToMillis === true ? 1000 : 1);
+    return { from: anchorWireX - wireSpan, to: anchorWireX, span: activeRange };
+  };
+
+  /** True while the first read is deliberately deferred, waiting for an anchor (T25). */
+  let awaitingAnchor = false;
+
+  /**
+   * Read history if there is something new to ask for. Called on SUBSCRIBED, on each delta (so a
+   * deferred first read fires as soon as an anchor exists), and on a range change. Re-reads only on
+   * a WIDENING: narrowing is already served by the chart's clip, and re-reading would blank the
+   * chart for a round-trip.
+   */
+  const maybeHarvest = (invalidate = false): void => {
+    if (historyHarvest === undefined) {
+      return;
+    }
+    const window = historyWindow();
+    if (awaitingAnchor && window === undefined) {
+      return; // still no anchor — the next delta will bring one
+    }
+    const previous = historyHarvest.requestedSpan();
+    const widening = window !== undefined && (previous === undefined || window.span > previous);
+    if (!invalidate && !awaitingAnchor && !widening) {
+      return;
+    }
+    awaitingAnchor = false;
+    historyHarvest.start({
+      filter: liveFilter,
+      ...(window === undefined ? {} : { window }),
+      ...(invalidate ? { invalidate: true } : {}),
+    });
+  };
+
   const offSubscribed = channel.onSubscribed((info) => {
     store.commitResnapshot();
     resolveAxisUnitsFromSchema(info);
-    historyHarvest?.start(liveFilter);
+    // SUBSCRIBED arrives BEFORE the first delta, so a ranged chart has no anchor yet. Defer rather
+    // than reading unwindowed and then immediately re-reading: the deferral costs one frame, the
+    // double read costs a round-trip and a visible re-seed.
+    awaitingAnchor = view.chartHistory !== undefined && activeRange !== null;
+    if (awaitingAnchor) {
+      maybeHarvest(true);
+    } else {
+      historyHarvest?.start({ filter: liveFilter, invalidate: true });
+    }
   });
   // Panel linking `resubscribe` (ADR-0016): a link filter overlay re-scopes the chart's subscription to
   // the linked instrument (e.g. symbol = AAPL); an empty/null overlay (unlink) restores the unscoped
@@ -230,9 +318,10 @@ export function mountChartView(
           }
           liveFilter = serializeFilter(clauses && clauses.length > 0 ? { clauses } : undefined);
           channel.updateFilter(liveFilter);
-          // Re-read history for the new scope: `start` drops the previous scope's rows first, so a
-          // re-pointed chart cannot keep seeding the old instrument's past.
-          historyHarvest?.start(liveFilter);
+          // Re-read history for the new SCOPE — an invalidating start, so the previous instrument's
+          // past is dropped rather than kept alongside the new one's.
+          anchorWireX = undefined;
+          maybeHarvest(true);
         });
   const root = createRoot(container);
   // Time-axis unit resolution, runtime fallback (#111): the interpreter resolves
@@ -298,7 +387,11 @@ export function mountChartView(
         visibility={visibility}
         regionLabel={regionLabel}
         history={historyHarvest?.source}
-        rangeBridge={rangeOptions.length > 0 ? rangeBridge : undefined}
+        // The bridge is the STATE channel, not the control's: it is needed whenever there is a
+        // control to drive OR a history read whose window follows the active range.
+        rangeBridge={
+          rangeOptions.length > 0 || view.chartHistory !== undefined ? rangeBridge : undefined
+        }
         raf={paintFrame.raf}
       />
     );
@@ -384,7 +477,7 @@ export function mountChartView(
           nextHistory,
           backfillRowCount(nextConfig, DEFAULT_SERIES_CAP)
         );
-        historyHarvest.start(liveFilter);
+        maybeHarvest(true);
       }
       adoptedView = nextView;
       // Through renderChart, NOT a bare root.render: rendering SolisChart alone would drop the

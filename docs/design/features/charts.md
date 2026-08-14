@@ -28,7 +28,7 @@ lives in the issues). This doc owns the SHARED behavior plus the catalog. T3/T4/
 A per-type doc may opt out explicitly — gauge and pie opt out of T5/T6/T9–T14 (no history,
 no fan-out, no cartesian chrome, their own binding rules; gauge.md T16 and its dial-label
 geometry T19–T20, pie.md T18). New T-numbers are
-allocated HERE (globally scoped anchors; allocated: T1–T24, next free: T25):
+allocated HERE (globally scoped anchors; allocated: T1–T25, next free: T26):
 
 - T2. The catalog grows **one type per tracked feature** (#122 umbrella): each type is its own
   binding design + validator rules + registry builder + tests + per-type doc, and the
@@ -160,6 +160,36 @@ allocated HERE (globally scoped anchors; allocated: T1–T24, next free: T25):
   clears it and where view state is persisted — and the shell drives it through a stable bridge, the
   same shape as the region-label and history seams. Not rendered for `gauge`/`pie`/unsupported types,
   which skip the cartesian machinery entirely.
+
+- T25. **The window rides the SUBSCRIPTION.** A range is not only a client-side clip: the history read
+  (#136) states the window it wants, and changing the range on the client changes what is asked of
+  the server. Concretely the transient history subscription carries a **filter** on the history
+  table's own time column — `{"col": <orderColumn>, "op": "gte", "values": ["<cutoff>"]}` ANDed with
+  an `lte <anchor>`, in the column's WIRE units (epoch micros for a `timestamp`, so an axis span is
+  multiplied by 1000 when `microsToMillis` is in force) — rather than relying on "the newest N rows"
+  to happen to cover it.
+
+  Five things this has to get right, four of them non-obvious:
+  - **The anchor is the newest LIVE x, never the client clock.** The chart is already subscribed to
+    the current-value table, so the server's own latest sample is available and no clock-skew
+    assumption is needed. That means the first harvest must WAIT for a live row when a range is
+    active — `SUBSCRIBED` arrives before the first delta, so harvesting there would have no anchor
+    and would silently fall back to an unwindowed read.
+  - **The window is FROZEN for the read** (`gte cutoff` *and* `lte anchor`), because it is then
+    paged, and a window whose end kept moving would make pages overlap or skip.
+  - **Paging is by VIEWPORT OFFSET, not by time slice.** `maxViewportRows` bounds one read
+    (`ResumableSession.mapViewport` clamps rather than rejects), so a window wider than the cap needs
+    several reads. Slicing by time would lose rows: sort ties break by record key, so samples sharing
+    a timestamp across series can be split across a boundary and dropped. The effective page size is
+    **detected** from the first page rather than assumed — the client does not know the server's cap,
+    and asking for more than it allows would make every subsequent offset skip the difference.
+  - **Only a WIDENING re-reads.** Narrowing is already satisfied by the clip, and re-reading would
+    blank the chart for a round-trip (a harvest drops its retained rows on restart). A widen keeps the
+    rows it has while the deeper read is in flight — unlike a scope or epoch change, which must drop
+    them, because those rows are no longer about the same thing.
+  - **It applies only when the aggregate orders by the column the chart plots.** `orderBy` and the x
+    column are separate in the binding; filtering the one while the chart draws the other would window
+    by something the user cannot see.
 
 ### Theming
 

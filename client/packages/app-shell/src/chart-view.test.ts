@@ -836,3 +836,113 @@ describe('mountChartView — the range control (T24, #137)', () => {
     mounted.dispose();
   });
 });
+
+describe('mountChartView — the window rides the subscription (T25, #137)', () => {
+  let container: HTMLDivElement;
+  beforeEach(() => {
+    container = document.createElement('div');
+  });
+
+  const HISTORY = {
+    table: 'prices-history',
+    orderColumn: 'ts',
+    xColumn: 'ts',
+    seriesKeyColumn: 'symbol',
+    columnFor: { price: 'price' },
+  };
+  const windowed = (overrides: Partial<ViewModel> = {}): ViewModel =>
+    chartView({
+      chartConfig: chartConfig({
+        seriesKey: 'symbol',
+        seriesCap: 8,
+        xAxis: { column: 'ts', type: 'time', microsToMillis: true, rangeSpan: 60_000 },
+      }),
+      chartHistory: HISTORY,
+      ...overrides,
+    });
+
+  const priceRow = (ts: number) => ({ index: 0, key: 'k', fields: { symbol: 'A', ts, price: 1 } });
+
+  it('DEFERS the first read until a live row anchors the window', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      container,
+      windowed(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+
+    // SUBSCRIBED arrives before the first delta, so there is no anchor yet. Reading here would
+    // silently fall back to an unwindowed request and then need a second round-trip.
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    expect(h.subscribeSpecs).toHaveLength(1);
+
+    h.emitDelta({
+      upserts: [priceRow(9_000_000)],
+      patches: [],
+      deletes: [],
+      moves: [],
+      totalRows: 1,
+    });
+    expect(h.subscribeSpecs).toHaveLength(2);
+    // 60s of a millis axis is 60_000_000 micros back from the server's own newest sample.
+    expect(JSON.parse(h.subscribeSpecs[1]?.filter ?? '{}')).toEqual({
+      v: 1,
+      all: [
+        { col: 'ts', op: 'gte', values: ['-51000000'] },
+        { col: 'ts', op: 'lte', values: ['9000000'] },
+      ],
+    });
+    mounted.dispose();
+  });
+
+  it('does not window when the aggregate orders by a column the chart does not plot', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      container,
+      windowed({ chartHistory: { ...HISTORY, orderColumn: 'seq' } }),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    h.emitDelta({
+      upserts: [priceRow(9_000_000)],
+      patches: [],
+      deletes: [],
+      moves: [],
+      totalRows: 1,
+    });
+
+    // Filtering `seq` while the chart draws `ts` would window by something the user cannot see.
+    expect(h.subscribeSpecs[1]?.filter).toBeUndefined();
+    mounted.dispose();
+  });
+
+  it('reads once, not on every delta, while the window is unchanged', () => {
+    const h = makeHarness();
+    const mounted = mountChartView(
+      container,
+      windowed(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    const delta = { patches: [], deletes: [], moves: [], totalRows: 1 };
+    h.emitDelta({ ...delta, upserts: [priceRow(9_000_000)] });
+    h.emitDelta({ ...delta, upserts: [priceRow(9_100_000)] });
+    h.emitDelta({ ...delta, upserts: [priceRow(9_200_000)] });
+
+    // Only the deferred first read: a live stream must not re-read history on every tick.
+    expect(h.subscribeSpecs).toHaveLength(2);
+    mounted.dispose();
+  });
+});

@@ -36,9 +36,13 @@ interface Harness {
   emitSubscribed: (info: SubscribedInfo) => void;
   emitDelta: (delta: DecodedDelta) => void;
   emitReject: (rejection: SubscribeRejection) => void;
-  /** Run the pending harvest timeout (the harness schedules rather than using real timers). */
+  /** Fire the HARVEST timeout (the long one) — the "server never finished" path. */
   fireTimeout: () => void;
+  /** Fire the soonest-due timer: the page-settle debounce. Never the harvest timeout. */
+  fireNext: () => void;
   timeoutCancelled: () => boolean;
+  /** The viewports the harvest paged through, after the initial subscribe. */
+  viewports: [number, number][];
   /** The injected timer seam, so a test drives the timeout deterministically. */
   schedule: (cb: () => void, ms: number) => unknown;
   cancel: (handle: unknown) => void;
@@ -50,7 +54,11 @@ function harness(): Harness {
   let onSubscribed: ((info: SubscribedInfo) => void) | undefined;
   let onDelta: ((delta: DecodedDelta) => void) | undefined;
   let onReject: ((rejection: SubscribeRejection) => void) | undefined;
-  let timeout: (() => void) | undefined;
+  // Keyed by id, carrying the DELAY: firing must follow delay order, not scheduling order, or the
+  // 5s harvest timeout would beat the 100ms page-settle and no page would ever advance.
+  const timers = new Map<number, { cb: () => void; ms: number }>();
+  let nextTimer = 1;
+  const viewports: [number, number][] = [];
   let cancelled = false;
 
   const channel = {
@@ -73,6 +81,9 @@ function harness(): Harness {
         onReject = undefined;
       };
     },
+    setViewport: (first: number, last: number) => {
+      viewports.push([first, last]);
+    },
     unsubscribe,
   } as unknown as SubscriptionChannel;
 
@@ -88,14 +99,25 @@ function harness(): Harness {
     emitSubscribed: (info) => onSubscribed?.(info),
     emitDelta: (delta) => onDelta?.(delta),
     emitReject: (rejection) => onReject?.(rejection),
-    fireTimeout: () => timeout?.(),
-    timeoutCancelled: () => cancelled,
-    schedule: (cb: () => void) => {
-      timeout = cb;
-      return 1;
+    fireTimeout: () => {
+      // The LONGEST-delay pending timer is the harvest timeout — the "server never finished" path.
+      [...timers.entries()].sort((a, b) => b[1].ms - a[1].ms)[0]?.[1].cb();
     },
-    cancel: () => {
+    fireNext: () => {
+      // The soonest-due one: the page-settle debounce. Firing every timer instead would let the 5s
+      // harvest timeout settle the read after the first page and no second page would ever go out.
+      [...timers.entries()].sort((a, b) => a[1].ms - b[1].ms || a[0] - b[0])[0]?.[1].cb();
+    },
+    timeoutCancelled: () => cancelled,
+    viewports,
+    schedule: (cb: () => void, ms: number) => {
+      const id = nextTimer++;
+      timers.set(id, { cb, ms });
+      return id;
+    },
+    cancel: (handle: unknown) => {
       cancelled = true;
+      timers.delete(handle as number);
     },
   };
 }
@@ -184,7 +206,7 @@ describe('createChartHistoryHarvest (#136)', () => {
     const seen = vi.fn();
     harvest.source.onChange(seen);
 
-    harvest.start();
+    harvest.start({ invalidate: true });
     expect(seen).toHaveBeenCalledTimes(1); // the invalidation — consumers must drop the old rows
     h.emitSubscribed({ schema: [], totalRows: 1 });
     expect(seen).toHaveBeenCalledTimes(1); // nothing to report until rows land
@@ -277,7 +299,7 @@ describe('createChartHistoryHarvest (#136)', () => {
     // SeriesBuffer.seed merges, so those points could never be taken back.
     const seen = vi.fn();
     harvest.source.onChange(seen);
-    harvest.start();
+    harvest.start({ invalidate: true });
 
     expect(harvest.source.get().size).toBe(0);
     expect(seen).toHaveBeenCalled();
@@ -287,16 +309,16 @@ describe('createChartHistoryHarvest (#136)', () => {
     const h = harness();
     const harvest = makeHarvest(h);
 
-    harvest.start('{"all":[{"column":"core","op":"eq","values":["cpu0"]}]}');
+    harvest.start({ filter: '{"all":[{"col":"core","op":"eq","values":["cpu0"]}]}' });
 
     // An unfiltered history read would seed a re-pointed chart with every other scope's past under
     // the same seriesKey values.
-    expect(h.specs[0]?.filter).toBe('{"all":[{"column":"core","op":"eq","values":["cpu0"]}]}');
+    expect(h.specs[0]?.filter).toBe('{"all":[{"col":"core","op":"eq","values":["cpu0"]}]}');
   });
 
   it('omits the filter entirely when the chart has no scope', () => {
     const h = harness();
-    makeHarvest(h).start('');
+    makeHarvest(h).start({ filter: '' });
     expect(h.specs[0]).not.toHaveProperty('filter');
   });
 
@@ -309,5 +331,101 @@ describe('createChartHistoryHarvest (#136)', () => {
 
     expect(h.unsubscribe).not.toHaveBeenCalled();
     expect(harvest.source.get().size).toBe(0);
+  });
+});
+
+describe('createChartHistoryHarvest — the window rides the subscription (T25, #137)', () => {
+  const WINDOW = { from: 700_000, to: 1_000_000, span: 300 };
+
+  it('ANDs the window onto the subscription as gte/lte clauses in WIRE units', () => {
+    const h = harness();
+    makeHarvest(h).start({ window: WINDOW });
+
+    // `col` (not `column`) and STRING values are what FilterCodec accepts; a timestamp literal is
+    // decimal epoch micros, never an ISO instant.
+    expect(JSON.parse(h.specs[0]?.filter ?? '{}')).toEqual({
+      v: 1,
+      all: [
+        { col: 'sampleTime', op: 'gte', values: ['700000'] },
+        { col: 'sampleTime', op: 'lte', values: ['1000000'] },
+      ],
+    });
+  });
+
+  it('MERGES the window into the scope rather than replacing it', () => {
+    const h = harness();
+    makeHarvest(h).start({
+      filter: '{"v":1,"all":[{"col":"core","op":"eq","values":["cpu0"]}]}',
+      window: WINDOW,
+    });
+
+    // A link-overlaid chart must read its instrument AND its window — not whichever was written last.
+    const parsed = JSON.parse(h.specs[0]?.filter ?? '{}') as { all: unknown[] };
+    expect(parsed.all).toHaveLength(3);
+    expect(parsed.all[0]).toEqual({ col: 'core', op: 'eq', values: ['cpu0'] });
+  });
+
+  it('reports the requested span so the caller can re-read only on a WIDENING', () => {
+    const h = harness();
+    const harvest = makeHarvest(h);
+    expect(harvest.requestedSpan()).toBeUndefined();
+    harvest.start({ window: WINDOW });
+    expect(harvest.requestedSpan()).toBe(300);
+    harvest.start({});
+    expect(harvest.requestedSpan()).toBeUndefined();
+  });
+
+  it('KEEPS the rows it has on a widening, and drops them only on an invalidating start', () => {
+    const h = harness();
+    const harvest = makeHarvest(h);
+    harvest.start({ window: WINDOW });
+    h.emitSubscribed({ schema: [], totalRows: 1 });
+    h.emitDelta({ ...EMPTY, upserts: [row('cpu0', 100, 1)], totalRows: 1 });
+    expect(harvest.source.get().size).toBe(1);
+
+    // Widening: the rows it has are still correct, just fewer than wanted — blanking the chart for
+    // the round-trip would be a worse answer than showing less history for a moment.
+    harvest.start({ window: { from: 0, to: 1_000_000, span: 1000 } });
+    expect(harvest.source.get().size).toBe(1);
+
+    // A scope/epoch change is different: those rows are no longer about the same thing.
+    harvest.start({ window: WINDOW, invalidate: true });
+    expect(harvest.source.get().size).toBe(0);
+  });
+
+  it('pages by RANK once a page settles, sized by what the server actually served', () => {
+    const h = harness();
+    const harvest = makeHarvest(h, 5000);
+    harvest.start({ window: WINDOW });
+    h.emitSubscribed({ schema: [], totalRows: 7 });
+
+    // The server clamped the 5000-row ask to 3: page 0 is ranks 0..2, delivered across TWO batches
+    // (which is why page completion is debounced rather than read off one batch).
+    h.emitDelta({ ...EMPTY, upserts: [row('a', 300, 1, 0), row('a', 290, 1, 1)], totalRows: 7 });
+    h.emitDelta({ ...EMPTY, upserts: [row('a', 280, 1, 2)], totalRows: 7 });
+    expect(h.viewports).toHaveLength(0); // nothing paged until the page settles
+
+    h.fireNext();
+    expect(h.viewports[0]).toEqual([3, 5]);
+
+    h.emitDelta({
+      ...EMPTY,
+      upserts: [row('a', 270, 1, 3), row('a', 260, 1, 4), row('a', 250, 1, 5)],
+      totalRows: 7,
+    });
+    h.fireNext();
+    expect(h.viewports[1]).toEqual([6, 8]);
+  });
+
+  it('stops paging the moment the window is covered', () => {
+    const h = harness();
+    const harvest = makeHarvest(h, 5000);
+    harvest.start({ window: WINDOW });
+    h.emitSubscribed({ schema: [], totalRows: 2 });
+    h.emitDelta({ ...EMPTY, upserts: [row('a', 300, 1, 0), row('a', 290, 1, 1)], totalRows: 2 });
+
+    expect(h.viewports).toHaveLength(0);
+    expect(h.unsubscribe).toHaveBeenCalledTimes(1);
+    expect(harvest.source.get().get('a')).toHaveLength(2);
   });
 });
