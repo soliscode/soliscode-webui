@@ -948,10 +948,17 @@ public final class MetadataValidator {
                 }
                 return null;
             }
+            // The pattern admits any digit count, so an absurd but syntactically valid duration
+            // ("9999999999999999999s") would overflow a long — parsed leniently to a double so an
+            // over-large range is a validation ERROR below, never an exception escaping the
+            // validator.
             if (node.isTextual() && RANGE_DURATION.matcher(node.asText()).matches()) {
                 final String text = node.asText();
-                final long count = Long.parseLong(text.substring(0, text.length() - 1));
-                return (double) count * RANGE_UNIT_MS.get(text.charAt(text.length() - 1));
+                final double count = Double.parseDouble(text.substring(0, text.length() - 1));
+                final double span = count * RANGE_UNIT_MS.get(text.charAt(text.length() - 1));
+                if (Double.isFinite(span)) {
+                    return span;
+                }
             }
             if (errPath != null) {
                 err(errPath, "a 'time' axis range must be a duration like '5m' "

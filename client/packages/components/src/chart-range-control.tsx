@@ -93,7 +93,9 @@ export function ChartRangeControl({
         return;
       }
       event.preventDefault();
-      const index = options.findIndex((o) => o.span === active);
+      // From an unselected state, move relative to the entry that holds focus rather than from -1.
+      const from = options.findIndex((o) => o.span === active);
+      const index = from >= 0 ? from : 0;
       const next = options[(index + delta + options.length) % options.length];
       if (next !== undefined) {
         onSelect(next.span);
@@ -105,6 +107,14 @@ export function ChartRangeControl({
     [options, active, onSelect]
   );
 
+  // Which entry owns the group's single tab stop. Normally the selected one — but when `active` is
+  // not on offer (a persisted selection the metadata no longer lists) NOTHING is selected, and
+  // giving every radio `tabIndex={-1}` would make the whole control unreachable by keyboard. The
+  // first entry takes the stop instead; it is still `aria-checked=false`, so focus is reachable
+  // without inventing a selection.
+  const selectedIndex = options.findIndex((o) => o.span === active);
+  const tabStop = selectedIndex >= 0 ? selectedIndex : 0;
+
   return (
     <div
       ref={rowRef}
@@ -113,7 +123,7 @@ export function ChartRangeControl({
       aria-label={label === undefined ? 'Chart range' : `${label} range`}
       style={ROW_STYLE}
     >
-      {options.map((option) => {
+      {options.map((option, index) => {
         const selected = option.span === active;
         return (
           <button
@@ -122,7 +132,7 @@ export function ChartRangeControl({
             role="radio"
             aria-checked={selected}
             // Roving tabindex: the group is ONE tab stop, and arrows move within it.
-            tabIndex={selected ? 0 : -1}
+            tabIndex={index === tabStop ? 0 : -1}
             data-sc-range={option.span === null ? 'all' : String(option.span)}
             style={buttonStyle(selected)}
             onKeyDown={onKeyDown}

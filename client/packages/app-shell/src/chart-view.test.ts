@@ -734,3 +734,105 @@ describe('mountChartView — history backfill (#136)', () => {
     mounted.dispose();
   });
 });
+
+describe('mountChartView — the range control (T24, #137)', () => {
+  let container: HTMLDivElement;
+  beforeEach(() => {
+    container = document.createElement('div');
+  });
+
+  const ranged = (overrides: Partial<ChartViewConfig> = {}): ViewModel =>
+    chartView({
+      chartConfig: chartConfig({
+        seriesKey: 'symbol',
+        seriesCap: 8,
+        xAxis: { column: 'lastUpdate', type: 'time', rangeSpans: [60_000, 300_000] },
+        ...overrides,
+      }),
+    });
+
+  /** The props of the LAST render — the chart is wrapped once a control is present. */
+  const renderedChartProps = (call: number): Record<string, unknown> => {
+    const element = renderedElement(h.root, call);
+    const props = element.props as { children?: unknown };
+    // With a control the tree is <div><ChartRangeControl/><div>{chart}</div></div>.
+    const kids = props.children;
+    if (Array.isArray(kids)) {
+      const wrapper = kids[1] as { props?: { children?: { props?: Record<string, unknown> } } };
+      return wrapper.props?.children?.props ?? {};
+    }
+    return element.props as Record<string, unknown>;
+  };
+
+  let h: ReturnType<typeof makeHarness>;
+  beforeEach(() => {
+    h = makeHarness();
+  });
+
+  it('passes a range bridge and keeps it across a readopt', () => {
+    const mounted = mountChartView(
+      container,
+      ranged(),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+    const first = renderedChartProps(0)['rangeBridge'];
+    expect(first).toBeDefined();
+
+    // A bare re-render on readopt would drop the wrapper, the control AND the bridge — the fresh
+    // chart would then have nothing to bind its setter into, so the control would go dead.
+    expect(mounted.readopt?.(ranged({ historyDepth: 200 }))).toBe('adopted');
+    expect(renderedChartProps(1)['rangeBridge']).toBe(first);
+    mounted.dispose();
+  });
+
+  it('does not offer a range control on a gauge or a pie', () => {
+    // A gauge/pie config replaces xAxis entirely, so the publish validator never reaches the axis
+    // rules — such a document can legally carry `xAxis.ranges`, and a range control over a dial
+    // would do nothing.
+    for (const chartType of ['gauge', 'pie'] as const) {
+      const local = makeHarness();
+      const mounted = mountChartView(
+        container,
+        chartView({
+          chartConfig: chartConfig({
+            chartType,
+            xAxis: { column: 'lastUpdate', type: 'time', rangeSpans: [60_000] },
+            ...(chartType === 'gauge'
+              ? { gauge: { keyColumn: 'symbol', keyValue: 'A', column: 'price', min: 0, max: 1 } }
+              : { pie: { category: 'symbol', value: 'price', limit: 5 } }),
+          }),
+        }),
+        local.connection,
+        theme,
+        createFrameScheduler(),
+        panelHost(),
+        undefined
+      );
+      // Assert on the rendered TYPE: with a control the root renders a wrapper div, and reading
+      // `rangeBridge` off that wrapper would be undefined either way — a vacuous test.
+      expect(renderedElement(local.root, 0).type).toBe(SolisChart);
+      mounted.dispose();
+    }
+  });
+
+  it('renders no control, and no bridge, when the metadata offers no ranges', () => {
+    const mounted = mountChartView(
+      container,
+      chartView({ chartConfig: chartConfig({ seriesKey: 'symbol', seriesCap: 8 }) }),
+      h.connection,
+      theme,
+      createFrameScheduler(),
+      panelHost(),
+      undefined
+    );
+    expect(renderedElement(h.root, 0).type).toBe(SolisChart);
+    expect(
+      (renderedElement(h.root, 0).props as { rangeBridge?: unknown }).rangeBridge
+    ).toBeUndefined();
+    mounted.dispose();
+  });
+});

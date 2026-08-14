@@ -172,18 +172,23 @@ export function mountChartView(
   // The T24 range control (#137). The chart owns the range state; this is the stable two-way bridge
   // it binds into. `select` is undefined until the chart mounts (and again after it tears down), so
   // a click that races either edge is a no-op rather than a call into a disposed ECharts instance.
-  const rangeOptions: ChartRangeOption[] =
-    config.xAxis.rangeSpans === undefined
-      ? []
-      : [
-          ...config.xAxis.rangeSpans.map((span: number) => ({
-            span,
-            label: formatRangeLabel(span),
-          })),
-          // "All" is what makes a range a CHOICE: without it, picking one leaves no way back to the
-          // whole retained series except a zoom, which means something else entirely (T23).
-          { span: null, label: 'All' },
-        ];
+  //
+  // Gated on the chart being CARTESIAN, not merely on the spans parsing: the publish validator
+  // returns before the axis rules for gauge/pie (they replace `xAxis` entirely), so such a document
+  // can legally carry `xAxis.ranges` — and a range control over a dial or a pie would do nothing.
+  const rangeOptionsFor = (viewConfig: ChartViewConfig): ChartRangeOption[] => {
+    const spans = viewConfig.xAxis.rangeSpans;
+    if (spans === undefined || viewConfig.chartType === 'gauge' || viewConfig.chartType === 'pie') {
+      return [];
+    }
+    return [
+      ...spans.map((span) => ({ span, label: formatRangeLabel(span) })),
+      // "All" is what makes a range a CHOICE: without it, picking one leaves no way back to the
+      // whole retained series except a zoom, which means something else entirely (T23).
+      { span: null, label: 'All' },
+    ];
+  };
+  let rangeOptions: ChartRangeOption[] = rangeOptionsFor(config);
   let rangeSelect: ((span: number | null) => void) | undefined;
   let activeRange: number | null = null;
   const rangeBridge: ChartRangeBridge = {
@@ -369,18 +374,12 @@ export function mountChartView(
         historyHarvest.start(liveFilter);
       }
       adoptedView = nextView;
-      root.render(
-        <SolisChart
-          store={store}
-          config={nextConfig}
-          theme={theme}
-          host={host}
-          visibility={visibility}
-          regionLabel={regionLabel}
-          history={historyHarvest?.source}
-          raf={paintFrame.raf}
-        />
-      );
+      // Through renderChart, NOT a bare root.render: rendering SolisChart alone would drop the
+      // wrapper, the range control and the bridge, so an adopted config change would silently
+      // remove the control and leave the fresh chart with nothing bound to select into.
+      liveConfig = nextConfig;
+      rangeOptions = rangeOptionsFor(nextConfig);
+      renderChart();
       return 'adopted';
     },
   };

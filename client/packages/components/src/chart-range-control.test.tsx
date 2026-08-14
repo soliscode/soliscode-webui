@@ -96,11 +96,18 @@ describe('ChartRangeControl (T24, #137)', () => {
     expect(onSelect).not.toHaveBeenCalled();
   });
 
-  it('selects nothing when the active span is not on offer', () => {
-    // A persisted selection the metadata no longer offers: the control must not invent a selection.
-    render(<ChartRangeControl options={OPTIONS} active={999} onSelect={() => undefined} />);
-    expect(
-      screen.getAllByRole('radio').every((r) => r.getAttribute('aria-checked') === 'false')
-    ).toBe(true);
+  it('selects nothing when the active span is not on offer, but stays keyboard-reachable', () => {
+    // A persisted selection the metadata no longer offers: the control must not invent a selection —
+    // and must not become a keyboard dead zone either, which is what `tabIndex={-1}` on EVERY radio
+    // would make it.
+    const onSelect = vi.fn();
+    render(<ChartRangeControl options={OPTIONS} active={999} onSelect={onSelect} />);
+    const radios = screen.getAllByRole('radio');
+    expect(radios.every((r) => r.getAttribute('aria-checked') === 'false')).toBe(true);
+    expect(radios.map((r) => r.getAttribute('tabindex'))).toEqual(['0', '-1', '-1']);
+
+    // …and an arrow from there moves relative to the focused entry rather than wrapping from -1.
+    fireEvent.keyDown(focused(), { key: 'ArrowRight' });
+    expect(onSelect).toHaveBeenLastCalledWith(300_000);
   });
 });
