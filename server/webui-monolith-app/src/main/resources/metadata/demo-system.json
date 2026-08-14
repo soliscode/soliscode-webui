@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.7",
+  "metadataVersion": "1.8",
   "app": {
     "id": "demo-system",
     "version": "1.0.0",
@@ -315,7 +315,8 @@
           "xAxis": {
             "column": "sampleTime",
             "type": "time",
-            "range": "1m"
+            "range": "1m",
+            "ranges": ["30s", "1m", "5m"]
           },
           "seriesKey": "id",
           "seriesCap": 2,

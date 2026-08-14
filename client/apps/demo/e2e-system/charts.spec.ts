@@ -163,3 +163,49 @@ test('a declared x-axis range clips the chart to its trailing window', async ({ 
   expect(await spanOf('panel.memory', 'physical')).toBeLessThanOrEqual(65_000);
   await expect(page.locator('.sc-chart-error')).toHaveCount(0);
 });
+
+// #137 T24 acceptance: the memory panel offers 30s/1m/5m plus All, and CHOOSING one re-clips the
+// chart. Driven through the real control — a unit test can assert the callback fires, but only this
+// proves the click reaches the chart's data plane and the canvas re-renders on the new window.
+test('the range control re-clips the chart, and All restores the full retained series', async ({
+  page,
+}) => {
+  test.setTimeout(180_000);
+  await boot(page);
+  const memory = page.locator('[data-sc-panel="panel.memory"]');
+  await expect(memory.locator('.sc-chart canvas').first()).toBeVisible({ timeout: 15_000 });
+
+  const spanOf = async (panel: string, series: string): Promise<number> => {
+    const s = (await readSeries(page, panel))?.find((x) => x.name === series);
+    return s === undefined ? 0 : s.lastX - s.firstX;
+  };
+
+  // The declared default is 1m, so that is the entry that opens selected.
+  const group = memory.locator('.sc-chart-range');
+  // A SINGLE-view panel declares no view title and gets no region label (both are the multi-view
+  // captioning mechanism, #131), so the group falls back to the generic name. A view that declares
+  // one — where disambiguation actually matters — is named after it.
+  await expect(group).toHaveAttribute('aria-label', 'Chart range');
+  await expect(group.locator('[data-sc-range="60000"]')).toHaveAttribute('aria-checked', 'true');
+
+  // Wait until there is more history than the widest offered range, so every step below is a real
+  // clip rather than "there isn't much data yet".
+  await expect
+    .poll(async () => spanOf('panel.cpu', 'total'), { timeout: 150_000, intervals: [2_000] })
+    .toBeGreaterThan(65_000);
+
+  await group.locator('[data-sc-range="30000"]').click();
+  await expect
+    .poll(async () => spanOf('panel.memory', 'physical'), { timeout: 15_000 })
+    .toBeLessThanOrEqual(35_000);
+
+  // All removes the range entirely: the chart goes back to everything it retains, which is more
+  // than any offered window.
+  await group.locator('[data-sc-range="all"]').click();
+  await expect(group.locator('[data-sc-range="all"]')).toHaveAttribute('aria-checked', 'true');
+  await expect
+    .poll(async () => spanOf('panel.memory', 'physical'), { timeout: 15_000 })
+    .toBeGreaterThan(65_000);
+
+  await expect(page.locator('.sc-chart-error')).toHaveCount(0);
+});

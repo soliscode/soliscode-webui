@@ -8,8 +8,12 @@
  * the table's *keys* (rows), not the point history — a bounded viewport regardless of `historyDepth`.
  */
 import {
+  ChartRangeControl,
   SolisChart,
+  formatRangeLabel,
   serializeFilter,
+  type ChartRangeBridge,
+  type ChartRangeOption,
   type ChartThemeSource,
   type ChartViewConfig,
   type ChartVisibility,
@@ -165,6 +169,39 @@ export function mountChartView(
   // use the same one, or a link-overlaid chart seeds every other scope's past under its own
   // seriesKey values.
   let liveFilter = subscribeSpec.filter;
+  // The T24 range control (#137). The chart owns the range state; this is the stable two-way bridge
+  // it binds into. `select` is undefined until the chart mounts (and again after it tears down), so
+  // a click that races either edge is a no-op rather than a call into a disposed ECharts instance.
+  //
+  // Gated on the chart being CARTESIAN, not merely on the spans parsing: the publish validator
+  // returns before the axis rules for gauge/pie (they replace `xAxis` entirely), so such a document
+  // can legally carry `xAxis.ranges` — and a range control over a dial or a pie would do nothing.
+  const rangeOptionsFor = (viewConfig: ChartViewConfig): ChartRangeOption[] => {
+    const spans = viewConfig.xAxis.rangeSpans;
+    if (spans === undefined || viewConfig.chartType === 'gauge' || viewConfig.chartType === 'pie') {
+      return [];
+    }
+    return [
+      ...spans.map((span) => ({ span, label: formatRangeLabel(span) })),
+      // "All" is what makes a range a CHOICE: without it, picking one leaves no way back to the
+      // whole retained series except a zoom, which means something else entirely (T23).
+      { span: null, label: 'All' },
+    ];
+  };
+  let rangeOptions: ChartRangeOption[] = rangeOptionsFor(config);
+  let rangeSelect: ((span: number | null) => void) | undefined;
+  let activeRange: number | null = null;
+  const rangeBridge: ChartRangeBridge = {
+    bind: (select) => {
+      rangeSelect = select;
+    },
+    report: (active) => {
+      if (active !== activeRange) {
+        activeRange = active;
+        renderChart(); // the control is React chrome; the chart's data plane is untouched
+      }
+    },
+  };
   // The view the mount is currently rendering — successive readopts compare against this, not the
   // one the panel first mounted with.
   let adoptedView = view;
@@ -207,13 +244,26 @@ export function mountChartView(
   // in the first moments are rebuilt; rows are retained by the store). Never overrides an
   // interpreter-resolved value, and flips at most once.
   let liveConfig = config;
-  const resolveAxisUnitsFromSchema = (info: SubscribedInfo): void => {
+  // The last SUBSCRIBED schema, retained so a READOPT can re-derive the axis units from it. A
+  // readopt replaces `liveConfig` wholesale and is not followed by a new SUBSCRIBED, so without
+  // this an amended `microsToMillis` would be lost and a virtual-table timestamp chart would go
+  // back to plotting raw micros — 1000× off — until something else re-subscribed.
+  let lastSchema: SubscribedInfo | undefined;
+  /** Amend `liveConfig` from the runtime schema; returns true when it changed something. */
+  const amendAxisUnits = (info: SubscribedInfo): boolean => {
     if (liveConfig.xAxis.type !== 'time' || liveConfig.xAxis.microsToMillis !== undefined) {
-      return;
+      return false;
     }
     const column = info.schema.find((c) => c.id === liveConfig.xAxis.column);
-    if (column?.type === TIMESTAMP_COLUMN_TYPE) {
-      liveConfig = { ...liveConfig, xAxis: { ...liveConfig.xAxis, microsToMillis: true } };
+    if (column?.type !== TIMESTAMP_COLUMN_TYPE) {
+      return false;
+    }
+    liveConfig = { ...liveConfig, xAxis: { ...liveConfig.xAxis, microsToMillis: true } };
+    return true;
+  };
+  const resolveAxisUnitsFromSchema = (info: SubscribedInfo): void => {
+    lastSchema = info;
+    if (amendAxisUnits(info)) {
       renderChart();
     }
   };
@@ -239,7 +289,7 @@ export function mountChartView(
     }
   });
   const renderChart = (): void => {
-    root.render(
+    const chart = (
       <SolisChart
         store={store}
         config={liveConfig}
@@ -248,8 +298,32 @@ export function mountChartView(
         visibility={visibility}
         regionLabel={regionLabel}
         history={historyHarvest?.source}
+        rangeBridge={rangeOptions.length > 0 ? rangeBridge : undefined}
         raf={paintFrame.raf}
       />
+    );
+    if (rangeOptions.length === 0) {
+      root.render(chart);
+      return;
+    }
+    // A flex COLUMN with the chart as the growing child: the control shrinks the box ECharts
+    // measures, so the chart's own band stack (#112/#117) re-derives nothing. `minHeight: 0` is
+    // load-bearing — a flex child's default `min-height: auto` refuses to shrink below its content
+    // and the chart would overflow the panel instead of fitting it.
+    root.render(
+      <div style={{ display: 'flex', flexDirection: 'column', width: '100%', height: '100%' }}>
+        <ChartRangeControl
+          options={rangeOptions}
+          active={activeRange}
+          onSelect={(span) => {
+            rangeSelect?.(span);
+          }}
+          // The region's LIVE name (#131/#132) where the shell knows one — a single-view panel
+          // declares no view title, so `view.title` alone would leave every control anonymous.
+          label={regionLabel?.get() ?? view.title}
+        />
+        <div style={{ flex: '1 1 auto', minHeight: 0 }}>{chart}</div>
+      </div>
     );
   };
   renderChart();
@@ -313,18 +387,17 @@ export function mountChartView(
         historyHarvest.start(liveFilter);
       }
       adoptedView = nextView;
-      root.render(
-        <SolisChart
-          store={store}
-          config={nextConfig}
-          theme={theme}
-          host={host}
-          visibility={visibility}
-          regionLabel={regionLabel}
-          history={historyHarvest?.source}
-          raf={paintFrame.raf}
-        />
-      );
+      // Through renderChart, NOT a bare root.render: rendering SolisChart alone would drop the
+      // wrapper, the range control and the bridge, so an adopted config change would silently
+      // remove the control and leave the fresh chart with nothing bound to select into.
+      liveConfig = nextConfig;
+      // Re-derive the runtime axis units against the retained schema BEFORE rendering: the new
+      // config carries only what the metadata declared, and no fresh SUBSCRIBED is coming.
+      if (lastSchema !== undefined) {
+        amendAxisUnits(lastSchema);
+      }
+      rangeOptions = rangeOptionsFor(liveConfig);
+      renderChart();
       return 'adopted';
     },
   };

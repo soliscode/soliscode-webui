@@ -188,8 +188,27 @@ export interface SolisChartProps {
    * after mount seeds the feeds already built.
    */
   history?: ChartHistorySource;
+  /**
+   * The shell's range control (features/charts.md T24, #137). The CHART owns the range state — it is
+   * where a zoom clears it and where view state is persisted — so this is a bridge, not a value: the
+   * chart binds its setter on mount and reports the active span whenever it changes. Give it a
+   * STABLE identity (it sits in the mount effect's dependencies); a fresh object per render would
+   * re-init the chart on every paint.
+   */
+  rangeBridge?: ChartRangeBridge;
   /** Injected in tests; defaults to `requestAnimationFrame`. */
   raf?: Raf;
+}
+
+/**
+ * The two-way seam between a chart and the shell-rendered range control (T24/#137). The chart calls
+ * {@link bind} on mount (and with `undefined` on unmount, so a click on a torn-down chart is a
+ * no-op) and {@link report} whenever the active span changes — on selection, and when a user zoom
+ * clears the range. `null` means "no active range" (the control's "All").
+ */
+export interface ChartRangeBridge {
+  bind(select: ((span: number | null) => void) | undefined): void;
+  report(active: number | null): void;
 }
 
 /** The live history backfill a chart reads (#136); see {@link SolisChartProps.history}. */
@@ -327,6 +346,7 @@ export function SolisChart({
   className,
   regionLabel,
   history,
+  rangeBridge,
   raf,
 }: SolisChartProps): ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -430,10 +450,16 @@ export function SolisChart({
 
     // The active range (T22/T23): the user's choice if they made one, else the metadata default.
     // `null` is a choice — "I zoomed away from the range" — so it must not fall back to the default.
-    let activeSpan: number | undefined = activeRangeSpan(
-      viewState.rangeSpan,
-      config.xAxis.rangeSpan
-    );
+    // A persisted selection the metadata no longer offers is IGNORED (T24): `ranges` can be
+    // republished, and a saved span the control cannot show would strand it on an invisible state.
+    const offered = config.xAxis.rangeSpans;
+    const savedSpan =
+      typeof viewState.rangeSpan === 'number' &&
+      offered !== undefined &&
+      !offered.includes(viewState.rangeSpan)
+        ? undefined
+        : viewState.rangeSpan;
+    let activeSpan: number | undefined = activeRangeSpan(savedSpan, config.xAxis.rangeSpan);
 
     /**
      * Push the active range onto every feed as an absolute clip, anchored CHART-WIDE at the newest x
@@ -456,6 +482,34 @@ export function SolisChart({
     // range — the feature would work exactly once per panel (T23).
     let programmaticZoom = false;
 
+    /**
+     * Select a range (or `null` for "All") from the shell's control (T24). Zoom and range are
+     * mutually exclusive, so this RESETS the live dataZoom as well as dropping the persisted one —
+     * without that the chart stays visibly zoomed inside its new window. The reset rides the same
+     * programmatic guard, or it would immediately look like a user zoom and clear the range again.
+     */
+    const selectRange = (span: number | null): void => {
+      activeSpan = span ?? undefined;
+      // setViewState REPLACES the stored object, so carry the rest of it across rather than
+      // silently un-hiding every series the user turned off — while DROPPING the zoom, which a
+      // range supersedes (T23).
+      const next: ChartViewState = { ...viewState, rangeSpan: span };
+      delete next.zoom;
+      viewState = next;
+      if (chart !== null && !isNonCartesian) {
+        programmaticZoom = true;
+        try {
+          chart.dispatchAction({ type: 'dataZoom', start: 0, end: 100 });
+        } finally {
+          programmaticZoom = false;
+        }
+      }
+      applyRange();
+      rangeBridge?.report(span);
+      requestPaintRef();
+      persist();
+    };
+
     const onZoom = (): void => {
       if (chart === null || programmaticZoom) {
         return;
@@ -467,6 +521,7 @@ export function SolisChart({
         activeSpan = undefined;
         viewState = { ...viewState, zoom, rangeSpan: null };
         applyRange();
+        rangeBridge?.report(null);
         requestPaintRef();
         persist();
       }
@@ -727,6 +782,10 @@ export function SolisChart({
     // source) never enters `seedFromHistory` at all, so without this its already-loaded rows paint
     // UNCLIPPED until some later store notify happens to re-anchor them.
     applyRange();
+    // Bind AFTER the range is resolved so the control's first paint shows the state the chart is
+    // actually in, not the metadata default it may have overridden.
+    rangeBridge?.bind(selectRange);
+    rangeBridge?.report(activeSpan ?? null);
 
     const offData = store.onChange(() => {
       const visible = isVisible();
@@ -807,6 +866,9 @@ export function SolisChart({
 
     return () => {
       observer.disconnect();
+      // Unbind first: a click on a torn-down chart must be a no-op, not a call into a disposed
+      // ECharts instance.
+      rangeBridge?.bind(undefined);
       offData();
       if (offHistory !== undefined) {
         offHistory();
@@ -837,7 +899,7 @@ export function SolisChart({
       // onChange). The caller must give the chart a dedicated store and owns the subscription itself.
       store.dispose();
     };
-  }, [store, config, theme, host, visibility, regionLabel, history, raf]);
+  }, [store, config, theme, host, visibility, regionLabel, history, rangeBridge, raf]);
 
   return (
     <div

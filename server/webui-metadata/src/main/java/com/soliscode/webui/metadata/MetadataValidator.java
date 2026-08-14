@@ -7,6 +7,7 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.util.Iterator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -49,6 +50,9 @@ public final class MetadataValidator {
             Set.of("line", "area", "bar", "candlestick", "gauge", "pie");
     /** The x-axis kinds a cartesian chart may declare (features/charts.md T21, #137). */
     private static final Set<String> X_AXIS_TYPES = Set.of("time", "value", "category");
+    /** Duration suffix → milliseconds, for comparing declared ranges by SPAN (T24). */
+    private static final Map<Character, Long> RANGE_UNIT_MS =
+            Map.of('s', 1_000L, 'm', 60_000L, 'h', 3_600_000L, 'd', 86_400_000L);
     /** A `time` axis range: a positive integer with a unit suffix (features/charts.md T22). */
     private static final Pattern RANGE_DURATION = Pattern.compile("^[1-9]\\d*[smhd]$");
     /** Column types a gauge may bind (features/charts/gauge.md T16). */
@@ -71,7 +75,7 @@ public final class MetadataValidator {
     // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
     private static final Set<String> KNOWN_METADATA_VERSIONS =
-            Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7");
+            Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -214,6 +218,7 @@ public final class MetadataValidator {
         private boolean schema15;
         private boolean schema16;
         private boolean schema17;
+        private boolean schema18;
 
         private Context(final JsonNode document) {
             this.root = document;
@@ -238,6 +243,7 @@ public final class MetadataValidator {
             this.schema15 = this.schema14 && !"1.4".equals(version);
             this.schema16 = this.schema15 && !"1.5".equals(version);
             this.schema17 = this.schema16 && !"1.6".equals(version);
+            this.schema18 = this.schema17 && !"1.7".equals(version);
             validateApp();
             collectIds();
             validateDataSources();
@@ -849,6 +855,7 @@ public final class MetadataValidator {
                         + " (known: " + new TreeSet<>(X_AXIS_TYPES) + ")");
                 return;
             }
+            validateRangeList(xAxis, base, type);
             final JsonNode range = xAxis.path("range");
             if (range.isMissingNode() || range.isNull()) {
                 return;
@@ -857,26 +864,95 @@ public final class MetadataValidator {
                 err(base + "/range", "xAxis.range requires metadataVersion 1.7+");
                 return;
             }
-            switch (type) {
-                case "category" -> err(base + "/range",
-                        "xAxis.range is not supported on a 'category' axis");
-                case "value" -> {
-                    // FINITE, not merely positive: an out-of-double-range literal parses to
-                    // Infinity here while the client's own numeric parse rejects it — a grammar the
-                    // two sides disagree about is worse than a strict one.
-                    if (!range.isNumber() || !Double.isFinite(range.asDouble())
-                            || range.asDouble() <= 0) {
-                        err(base + "/range", "a 'value' axis range must be a positive number: "
-                                + range.asText());
-                    }
-                }
-                default -> {
-                    if (!range.isTextual() || !RANGE_DURATION.matcher(range.asText()).matches()) {
-                        err(base + "/range", "a 'time' axis range must be a duration like '5m' "
-                                + "(<positive integer><s|m|h|d>): " + range.asText());
-                    }
+            if ("category".equals(type)) {
+                err(base + "/range", "xAxis.range is not supported on a 'category' axis");
+                return;
+            }
+            // Through the SAME parse the list uses (rather than a second copy of the grammar): the
+            // two drifted the first time they were written separately — the single range accepted an
+            // absurd duration the list rejected as non-finite.
+            rangeSpan(range, type, base + "/range");
+        }
+
+        /**
+         * The selectable range list (features/charts.md T24, #137, metadataVersion 1.8). Same
+         * per-kind grammar as {@code range}, and three rules the control depends on:
+         *
+         * <ul>
+         * <li>no DUPLICATE spans — the control carries a resolved span, so {@code ["60s", "1m"]}
+         * cannot round-trip through one; collapsing them silently would drop an entry the author
+         * wrote, so it is an error;</li>
+         * <li>a declared {@code range} must be a MEMBER of the list, or the control opens unable to
+         * represent the state the chart is in;</li>
+         * <li>a non-empty array — an empty one declares a control with nothing to choose.</li>
+         * </ul>
+         */
+        private void validateRangeList(final JsonNode xAxis, final String base, final String type) {
+            final JsonNode ranges = xAxis.path("ranges");
+            if (ranges.isMissingNode() || ranges.isNull()) {
+                return;
+            }
+            if (!schema18) {
+                err(base + "/ranges", "xAxis.ranges requires metadataVersion 1.8+");
+                return;
+            }
+            if (!ranges.isArray() || ranges.isEmpty()) {
+                err(base + "/ranges", "xAxis.ranges must be a non-empty array");
+                return;
+            }
+            if ("category".equals(type)) {
+                err(base + "/ranges", "xAxis.ranges is not supported on a 'category' axis");
+                return;
+            }
+            final Set<Double> spans = new LinkedHashSet<>();
+            for (int i = 0; i < ranges.size(); i++) {
+                final Double span = rangeSpan(ranges.get(i), type, base + "/ranges/" + i);
+                if (span != null && !spans.add(span)) {
+                    err(base + "/ranges/" + i, "duplicate range: " + ranges.get(i).asText());
                 }
             }
+            final JsonNode range = xAxis.path("range");
+            if (!range.isMissingNode() && !range.isNull()) {
+                final Double declared = rangeSpan(range, type, null);
+                if (declared != null && !spans.contains(declared)) {
+                    err(base + "/range", "the default xAxis.range must be one of xAxis.ranges: "
+                            + range.asText());
+                }
+            }
+        }
+
+        /**
+         * One range's span in the axis kind's own units, or null when it does not parse. Reports the
+         * grammar error at {@code errPath} when given one (the list checks each entry); a null path
+         * means "just tell me the span" — the caller has already reported, or is cross-checking.
+         */
+        private Double rangeSpan(final JsonNode node, final String type, final String errPath) {
+            if ("value".equals(type)) {
+                if (node.isNumber() && Double.isFinite(node.asDouble()) && node.asDouble() > 0) {
+                    return node.asDouble();
+                }
+                if (errPath != null) {
+                    err(errPath, "a 'value' axis range must be a positive number: " + node.asText());
+                }
+                return null;
+            }
+            // The pattern admits any digit count, so an absurd but syntactically valid duration
+            // ("9999999999999999999s") would overflow a long — parsed leniently to a double so an
+            // over-large range is a validation ERROR below, never an exception escaping the
+            // validator.
+            if (node.isTextual() && RANGE_DURATION.matcher(node.asText()).matches()) {
+                final String text = node.asText();
+                final double count = Double.parseDouble(text.substring(0, text.length() - 1));
+                final double span = count * RANGE_UNIT_MS.get(text.charAt(text.length() - 1));
+                if (Double.isFinite(span)) {
+                    return span;
+                }
+            }
+            if (errPath != null) {
+                err(errPath, "a 'time' axis range must be a duration like '5m' "
+                        + "(<positive integer><s|m|h|d>): " + node.asText());
+            }
+            return null;
         }
 
         /** legendPosition (charts.md T13, #117): optional; when present it must be the enum. */

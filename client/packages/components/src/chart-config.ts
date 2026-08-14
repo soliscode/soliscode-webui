@@ -101,6 +101,13 @@ export interface ChartXAxis {
    * everything it retains, as it always did.
    */
   rangeSpan?: number;
+  /**
+   * The SELECTABLE ranges (features/charts.md T24, metadata 1.8) in the same units as
+   * {@link rangeSpan}, normalized and de-duplicated by span, in the author's order. Present ⇒ the
+   * shell renders a range control offering these plus "All"; absent ⇒ no control, and
+   * {@link rangeSpan} is simply the window the chart opens on.
+   */
+  rangeSpans?: number[];
 }
 
 /** The normalized `type: "chart"` view configuration (doc 07; features/charts.md §Metadata). */
