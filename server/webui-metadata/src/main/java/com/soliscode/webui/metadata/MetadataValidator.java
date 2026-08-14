@@ -50,7 +50,7 @@ public final class MetadataValidator {
     /** The x-axis kinds a cartesian chart may declare (features/charts.md T21, #137). */
     private static final Set<String> X_AXIS_TYPES = Set.of("time", "value", "category");
     /** A `time` axis range: a positive integer with a unit suffix (features/charts.md T22). */
-    private static final Pattern RANGE_DURATION = Pattern.compile("^\\d+[smhd]$");
+    private static final Pattern RANGE_DURATION = Pattern.compile("^[1-9]\\d*[smhd]$");
     /** Column types a gauge may bind (features/charts/gauge.md T16). */
     private static final Set<String> NUMERIC_COLUMN_TYPES = Set.of("int64", "float64", "decimal");
     /** The aggregate functions doc 06 defines; the indexed three are fenced at metadataVersion 1.6. */

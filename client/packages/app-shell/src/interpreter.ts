@@ -853,7 +853,7 @@ function rangeSpanOf(raw: unknown, axisType: ChartXAxis['type']): { rangeSpan?: 
     const span = num(raw);
     return span !== undefined && span > 0 ? { rangeSpan: span } : {};
   }
-  const match = /^(\d+)([smhd])$/.exec(typeof raw === 'string' ? raw.trim() : '');
+  const match = /^([1-9]\d*)([smhd])$/.exec(typeof raw === 'string' ? raw.trim() : '');
   const count = Number(match?.[1] ?? '0');
   const unit = RANGE_UNITS_MS[match?.[2] ?? ''];
   return unit !== undefined && count > 0 ? { rangeSpan: count * unit } : {};
@@ -1705,21 +1705,27 @@ function interpretChartConfig(
     });
 
   const ax = obj(config['xAxis']);
-  // FAIL-CLOSED on the declared kind (T21/#137): this used to read anything that was not `category`
-  // as `time`, so a typo produced a silently wrong time axis over numbers. An UNDECLARED kind still
-  // defaults to `time` (the shipped default for a bare axis); an unknown one does too, but only
-  // because the client stays lenient where the server rejects at publish (ADR-0015 N±1 skew) — the
-  // charts vectors pin that divergence.
+  // The declared kind. RENDERING stays lenient — an unknown kind draws as `time`, because the client
+  // tolerates a newer minor declaring a kind this bundle has not learned (ADR-0015 N±1 skew; the
+  // server rejects it at publish, and the charts vectors pin that divergence).
+  //
+  // The RANGE does not (T21/#137). A range is interpreted in the axis kind's own units, so applying
+  // one against a guessed kind is how a typo turns into a chart that is confidently wrong: `type:
+  // "tim"` + `range: "5m"` would clip numeric data to a 300-second window. An UNRECOGNIZED kind
+  // therefore takes no range at all — the chart draws everything, which is the honest fallback.
   const declaredType = str(ax['type']);
+  const recognized =
+    declaredType === '' ||
+    declaredType === 'category' ||
+    declaredType === 'value' ||
+    declaredType === 'time';
   const xType: ChartXAxis['type'] =
-    declaredType === 'category' || declaredType === 'value' || declaredType === 'time'
-      ? declaredType
-      : 'time';
+    declaredType === 'category' || declaredType === 'value' ? declaredType : 'time';
   const xAxis: ChartXAxis = {
     column: str(ax['column']),
     type: xType,
     format: str(ax['format']) || undefined,
-    ...(gates.v17 ? rangeSpanOf(ax['range'], xType) : {}),
+    ...(gates.v17 && recognized ? rangeSpanOf(ax['range'], xType) : {}),
   };
 
   // The T18 pie binding (#124), honored only from 1.4 (the pins precedent). The client is

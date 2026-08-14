@@ -2763,6 +2763,150 @@
         "chartType": "line",
         "xAxisType": "time"
       }
+    },
+    {
+      "name": "a ZERO duration is rejected on both sides — the grammar says a POSITIVE integer",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "time",
+                  "range": "0s"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a duration like '5m'"]
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "time",
+        "xAxisRangeSpanAbsent": true
+      }
+    },
+    {
+      "name": "an unrecognized axis kind takes NO range: rendering falls back to time, the range does not",
+      "metadata": {
+        "metadataVersion": "1.7",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dataSources": [
+          {
+            "id": "s1",
+            "plugin": "p",
+            "adapterGroup": "g"
+          }
+        ],
+        "tables": [
+          {
+            "id": "cpu",
+            "type": "source",
+            "source": "s1",
+            "key": ["core"],
+            "columns": [
+              {
+                "id": "core",
+                "type": "string"
+              },
+              {
+                "id": "percent",
+                "type": "float64"
+              },
+              {
+                "id": "sampleTime",
+                "type": "timestamp"
+              }
+            ]
+          }
+        ],
+        "panels": [
+          {
+            "id": "p",
+            "title": "T",
+            "view": {
+              "type": "chart",
+              "table": "cpu",
+              "config": {
+                "chartType": "line",
+                "xAxis": {
+                  "column": "sampleTime",
+                  "type": "tim",
+                  "range": "5m"
+                },
+                "series": [
+                  {
+                    "id": "s",
+                    "column": "percent"
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown x-axis type: tim"]
+      },
+      "client": {
+        "chartType": "line",
+        "xAxisType": "time",
+        "xAxisRangeSpanAbsent": true
+      }
     }
   ]
 }

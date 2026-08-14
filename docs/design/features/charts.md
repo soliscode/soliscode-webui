@@ -95,8 +95,12 @@ allocated HERE (globally scoped anchors; allocated: T1–T23, next free: T24):
 
 - T21. **Three x-axis kinds, and the third is new.** `time` (epoch values) and `category` (discrete)
   were the only two the option builder could produce; a numeric x now maps to ECharts' **`value`**
-  axis. The interpreter resolves the declared kind **fail-closed** — it previously coerced anything
-  that was not `category` to `time`, so a typo silently produced a time axis over numbers.
+  axis. RENDERING an unknown kind stays lenient — it draws as `time`, because a newer minor may
+  declare a kind this bundle has not learned (ADR-0015 N±1 skew; the server rejects it at publish,
+  and the charts vectors pin that divergence). The **range** does not inherit that leniency: it is
+  interpreted in the axis kind's own units, so applying one against a *guessed* kind is how a typo
+  becomes a chart that is confidently wrong (`type: "tim"` + `range: "5m"` clipping numeric data to a
+  300-second window). An unrecognized kind therefore takes **no range at all**.
   A `category` x remains declarable but is NOT plottable today, and that is a data-plane fact rather
   than an axis one: `PanelStore.series` coerces every x through `toNum` before buffering, so a
   string category never reaches a buffer at all. Slice 1 therefore does not claim category range

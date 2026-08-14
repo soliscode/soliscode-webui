@@ -503,3 +503,21 @@ describe('buildVolumeSeries', () => {
     ).toBeNull();
   });
 });
+
+describe('buildChartOption — x-axis kinds (T21, #137)', () => {
+  const cfg = (type: 'time' | 'value' | 'category'): ChartViewConfig => ({
+    chartType: 'line',
+    series: [{ id: 's', column: 'y' }],
+    xAxis: { column: 'x', type },
+    historyDepth: 100,
+  });
+
+  it('passes each declared kind straight through to ECharts', () => {
+    // Previously anything that was not `time` became `category`, so a numeric x silently got a
+    // discrete axis and its points were laid out by index rather than by value.
+    for (const type of ['time', 'value', 'category'] as const) {
+      const option = buildChartOption(cfg(type)) as { xAxis?: { type?: string } };
+      expect(option.xAxis?.type).toBe(type);
+    }
+  });
+});

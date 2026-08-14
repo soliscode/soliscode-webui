@@ -715,16 +715,23 @@ export function SolisChart({
         return;
       }
       controller.seedHistory(history.get());
+      // Seeding moves the series' extent, so the range's anchor moves with it. Without this a
+      // harvest that lands AFTER mount (the normal case — it is a round-trip) would paint
+      // unclipped until some unrelated store change happened to re-anchor it.
+      applyRange();
       requestPaintRef();
     };
     seedFromHistory();
     const offHistory = history?.onChange(seedFromHistory);
-    applyRange(); // the backfill may already have supplied the points a range clips
 
     const offData = store.onChange(() => {
       const visible = isVisible();
       if (controller !== null && chart !== null) {
         const { added, evicted } = controller.reconcile();
+        // Re-anchor BEFORE anything reads render data (T23). `syncLiveSeries` re-supplies the
+        // survivors immediately rather than waiting for the scheduled flush, so anchoring after it
+        // would paint one frame against the PREVIOUS newest-x and then correct itself.
+        applyRange();
         if (visible) {
           if (evicted.length > 0) {
             syncLiveSeries(chart); // remove the evicted series (and re-supply the survivors)
@@ -732,9 +739,9 @@ export function SolisChart({
             registerSeries(chart, added); // incremental add (the common growth path)
           }
         }
+      } else {
+        applyRange();
       }
-      // Re-anchor the trailing range on the new newest-x before the flush reads render data (T23).
-      applyRange();
       if (visible) {
         requestPaint();
       }
