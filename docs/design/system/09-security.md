@@ -79,6 +79,13 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
 - **Headers/CSP**: app shell served with strict CSP (no `unsafe-inline` scripts; `connect-src`
   pinned to the UI server + IdP), `frame-ancestors` policy, HSTS. Subresource integrity for any
   CDN-hosted assets (default: self-hosted only).
+  **Implemented in #140 / ADR-0025**, and owned by whoever serves the shell — which is not this
+  server. The policy is built once in [`tools/csp`](../../../tools/csp/csp.mjs) and emitted by the
+  Vite dev/preview servers locally and by the reverse proxy in production (doc 11 §Security headers).
+  This server emits only the headers it genuinely owns — `X-Content-Type-Options`, `Referrer-Policy`,
+  `X-Frame-Options`, and HSTS when TLS terminates here — via `SecurityHeadersFilter`, deliberately
+  with **no** CSP of its own: it serves a readiness page, not the shell, and a second policy here
+  would be a second implementation to drift.
 
 ## Browser-side considerations
 
@@ -172,11 +179,13 @@ replaced.
 
 ### Known gaps, in rough priority order
 
-1. **The CSP specified in §Server-side hardening is not implemented** (#140). No
-   `Content-Security-Policy` header is emitted anywhere in the server, and neither app shell carries
-   a `<meta http-equiv>` fallback. Until it exists, every sink above is a single analysis escape away
-   from being exploitable, and metadata-supplied asset URLs are unbounded in where they may point.
-2. Metadata-supplied icon `asset` URLs are unvalidated (#141) — the one live finding above.
+1. ~~The CSP specified in §Server-side hardening is not implemented~~ — **done** (#140,
+   ADR-0025). It is the layer that bounds what the two static gates miss; the directive set and
+   who emits it are in §Server-side hardening above and in ADR-0025.
+   Remaining: it is enforced on the surfaces this repo serves, so a production deployment must
+   configure it at its proxy (doc 11 §Security headers) — the repo cannot enforce that for you.
+2. Metadata-supplied icon `asset` URLs are unvalidated (#141) — the one live finding above. Now
+   *bounded* by `img-src 'self'` (a hostile URL cannot be loaded), but still worth closing at source.
 3. Dev-dependency CVEs — `audit:client` runs `--prod`, so the build chain (vite, vitest, playwright,
    eslint, buf) is unaudited.
 4. Secret scanning is registry-pack-only (`p/secrets` over `client/`); there is no repo-wide

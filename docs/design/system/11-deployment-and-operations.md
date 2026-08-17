@@ -87,3 +87,49 @@ load tests run here) → `prod`. Same images everywhere; behavior differences ar
 Application Definitions promote through the same pipeline as code (version-controlled JSON,
 published via the Metadata Service API) with environment-specific source configs resolved by
 placeholders (doc 07).
+
+## Security headers (the reverse proxy's job)
+
+doc 09 §Server-side hardening requires the app shell to be served with a strict CSP. **In the
+two-tier topology nothing in this repo serves the shell**, so the reverse proxy / ingress in front
+of it must emit the policy. Locally the Vite dev and preview servers do it, from the same builder,
+so what you develop against is what production should carry.
+
+Generate the exact header rather than transcribing it — the source of truth is
+[`tools/csp/csp.mjs`](../../../tools/csp/csp.mjs), and the deployment-specific parts are the SWP
+WebSocket origin(s) and the IdP origin(s):
+
+```sh
+node -e "import('./tools/csp/csp.mjs').then(m => console.log(m.buildCsp({
+  wsOrigins: ['wss://swp.example.com'],
+  idpOrigins: ['https://idp.example.com'],
+})))"
+```
+
+Which yields, for that example:
+
+```
+default-src 'none'; script-src 'self'; script-src-attr 'none'; style-src 'self' 'unsafe-inline';
+img-src 'self'; font-src 'self'; media-src 'self';
+connect-src 'self' wss://swp.example.com https://idp.example.com;
+worker-src 'self'; manifest-src 'self'; frame-src 'none'; child-src 'none'; base-uri 'none';
+object-src 'none'; form-action 'none'; frame-ancestors 'none'
+```
+
+Three things the proxy owns that the builder deliberately does not:
+
+- **`upgrade-insecure-requests`** — add it in production. It is excluded from the shared policy
+  because locally it rewrites the plain `ws://localhost:8080` SWP connection and breaks dev and e2e.
+- **HSTS** — `Strict-Transport-Security` belongs wherever TLS terminates. The monolith emits it only
+  when TLS terminates at the app itself (`request.isSecure()`); behind a proxy, the proxy emits it.
+- **`report-to` / `report-uri`** — wire to your collector if you want violation telemetry.
+
+Also set `X-Content-Type-Options: nosniff`, `Referrer-Policy: no-referrer` and
+`X-Frame-Options: DENY` at the proxy. The monolith already sets these on its own responses
+(`SecurityHeadersFilter`), but the proxy serves the shell.
+
+**Load-balancer note**: `connect-src` names the *origin* the browser opens the socket to, so it must
+match the public WebSocket URL clients actually use — not the backend address behind the LB.
+
+When the `with-client` profile eventually packages the shell into the server (doc 12), the CSP moves
+to whatever serves it and this section shrinks to the proxy-only directives above.
