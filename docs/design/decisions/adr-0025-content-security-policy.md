@@ -154,8 +154,25 @@ builds its socket URL at runtime from `location.hostname`, so a policy baked at 
 name `localhost` and then block the socket for anyone using `vite --host`, `127.0.0.1`, or a LAN
 address. Deriving the SWP origin from the request's `Host` header makes the policy track exactly what
 the app will dial — and is *tighter* than the alternative, since it names one host rather than every
-host someone might use. `SWP_WS_ORIGINS` overrides for deployments where the socket is elsewhere. A checked-in JSON plus a Java cross-language fixture is ceremony for
-behaviour Java does not own: the monolith does not serve the shell.
+host someone might use. `SWP_WS_ORIGINS` overrides for deployments where the socket is elsewhere.
+
+A checked-in JSON plus a Java cross-language fixture is ceremony for behaviour Java does not own:
+the monolith does not serve the shell.
+
+**The `Host` header is client-controlled, so it is parsed, not trusted.** Taking request input into
+a security header is the part of this design that has to be total, and two review rounds went into
+getting it there. `parseAuthority` requires the *whole* value to be an authority — anchored at both
+ends, so `evil.com:bad:4444` and an unbracketed `2001:db8::1` are rejected rather than read as their
+first token — range-checks the port, caps the length, and then puts the host through the *same
+parser* that will later build the origin, falling back to `localhost` if it will not take it. That
+last step is the one worth keeping: a character class is not a validator, and values made entirely
+of legal hostname characters (`4294967296`, `256.256.256.256`) are the ones that threw a 500 from
+inside the middleware. The property — no `Host` can throw, and every `connect-src` source is
+`'self'` or a bare `ws`/`wss` origin — is asserted over a generated corpus rather than a list of
+hostile strings, because the list only ever proves itself.
+
+Reflecting a *legitimate* foreign host stays deliberate: the response reaches only the client that
+asked for it, and browsers set `Host` from the URL they were given.
 
 The monolith emits only headers it genuinely owns today — `X-Content-Type-Options: nosniff`,
 `Referrer-Policy`, and HSTS **only when TLS-terminated at the app** — via a plain servlet `Filter`
@@ -191,6 +208,12 @@ the demo — the thing people actually look at — exercises a policy nothing te
 `'unsafe-inline'`/`'unsafe-eval'` in `script-src` ever; `default-src` is `'none'`;
 env-specific `connect-src` contains exactly the expected origins; and the dev delta is exactly
 `connect-src`+HMR and `worker-src`+`blob:` — nothing else, and never a script relaxation.
+
+The `Host` parsing is pinned twice over, because a list of hostile strings is what let a broken
+validator pass review once already: named cases for each *reason* the previous check was wrong, and
+a **property test over a generated corpus** (hostnames × ports × modes) asserting that no `Host` can
+throw and that every `connect-src` source is `'self'` or a bare `ws`/`wss` origin. The property test
+was mutation-checked against the previous implementation, which it fails on 156 cases.
 
 **E2E** (Playwright): parse the actual response header; attach the `securitypolicyviolation`
 listener **before** navigation; and assert **functional** state (connected, authenticated, rows

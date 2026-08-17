@@ -29,42 +29,67 @@ function wsOriginsFor(host, env) {
       .map((s) => s.trim())
       .filter(Boolean);
   }
-  return [
-    `ws://${hostnameOf(host)}:${String(SWP_PORT)}`,
-    `wss://${hostnameOf(host)}:${String(SWP_PORT)}`,
-  ];
+  const { hostname } = parseAuthority(host);
+  return [`ws://${hostname}:${String(SWP_PORT)}`, `wss://${hostname}:${String(SWP_PORT)}`];
 }
+
+/** Longest legal DNS name. A Host longer than this is not a host; it is a way to inflate the header. */
+const MAX_HOSTNAME = 253;
+
+/** What a Host header may be, in full: a reg-name/IPv4, or a bracketed IPv6 literal, plus a port. */
+const AUTHORITY = /^(\[[0-9a-fA-F:.]+\]|[a-zA-Z0-9.-]+)(?::(\d{1,5}))?$/;
 
 /**
- * `hostname[:port]` → `hostname`, leaving a bracketed IPv6 literal intact.
+ * The Host header, parsed into validated pieces — `{ hostname, port }`, falling back to `localhost`.
  *
- * The Host header is client-controlled, so this validates rather than trusts. Two things it must
- * not do:
+ * Host is client-controlled, so this validates rather than trusts. Three properties must hold for
+ * *every* value, and an earlier version of this got two of them wrong by checking a prefix token
+ * against a character class:
  *
- *  - **Let anything into the policy string.** A `Host: localhost:4173;script-src *` must not become
- *    a `script-src *` directive. Splitting on `:` already defuses that (the port half is dropped),
- *    and the allowlist below means only hostname characters can survive regardless.
- *  - **Throw.** This runs in a request middleware; a malformed or empty Host would otherwise turn a
- *    weird request into a 500 rather than a served page. Anything unrecognisable falls back to
- *    `localhost`, which yields the ordinary local policy.
+ *  - **Nothing but a hostname reaches the policy string.** `Host: localhost:4173;script-src *` must
+ *    not become a `script-src *` directive.
+ *  - **The whole value is an authority, not just its first token.** Matching a prefix accepted
+ *    `evil.com:bad:4444` (reflected as `ws://evil.com:4444` in dev) and read a bare, unbracketed
+ *    `2001:db8::1:4173` as the host `2001`. The pattern is anchored at BOTH ends for that reason.
+ *  - **Nothing throws.** This runs in request middleware, so an exception is a 500 rather than a
+ *    served page. Character-validity is not host-validity and this is where the character class
+ *    failed hardest: `4294967296` and `256.256.256.256` are entirely legal hostname characters that
+ *    WHATWG rejects as malformed IPv4, and `:65536` is a legal-looking port no URL will accept. So
+ *    the value is put through the *same parser* `toOrigin` will use, and anything it will not take
+ *    is rejected here instead of thrown from inside the middleware.
+ *
+ * The canonical hostname is returned rather than the raw one: it is exactly what the browser's own
+ * `location.hostname` will be, and the policy has to name what the app will actually dial.
  *
  * Reflecting the requester's own host is safe — the response only reaches them, and browsers set
- * Host from the URL they were given — but there is no reason to reflect one that is not a hostname.
+ * Host from the URL they were given — but there is no reason to reflect one that is not a host.
  */
-function hostnameOf(host) {
-  const ipv6 = /^\[[0-9a-fA-F:.]+\]/.exec(host);
-  if (ipv6) {
-    return ipv6[0];
+function parseAuthority(host) {
+  const FALLBACK = { hostname: 'localhost', port: undefined };
+  const m = AUTHORITY.exec(host);
+  if (!m) {
+    return FALLBACK;
   }
-  const name = host.split(':')[0] ?? '';
-  return /^[a-zA-Z0-9.-]+$/.test(name) ? name : 'localhost';
+  const [, raw, port] = m;
+  if (raw === undefined || raw.length > MAX_HOSTNAME) {
+    return FALLBACK;
+  }
+  if (port !== undefined && (Number(port) < 1 || Number(port) > 65535)) {
+    return FALLBACK;
+  }
+  let url;
+  try {
+    url = new URL(`ws://${raw}`);
+  } catch {
+    return FALLBACK;
+  }
+  return { hostname: url.hostname, port };
 }
 
-/** `hostname[:port]` with both halves validated — the safe form of the Host header. */
+/** `hostname[:port]`, validated — the safe form of the Host header. */
 function authorityOf(host) {
-  const name = hostnameOf(host);
-  const port = /:(\d{1,5})$/.exec(host)?.[1];
-  return port === undefined ? name : `${name}:${port}`;
+  const { hostname, port } = parseAuthority(host);
+  return port === undefined ? hostname : `${hostname}:${port}`;
 }
 
 /**
