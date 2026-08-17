@@ -897,6 +897,9 @@ function MainShell({
         if (win.location.href === 'about:blank') {
           const url = new URL(window.location.href);
           url.hash = dialogDirectiveHash(id);
+          // Same-origin by construction: `url` is this document's own href with only the hash
+          // replaced, so it can never carry a foreign scheme or origin.
+          // nosemgrep: swp-unvalidated-navigation-sink
           win.location.href = url.toString();
         }
         win.focus();
@@ -2046,6 +2049,9 @@ function MainShell({
       // beat it. Popup blocked ⇒ abort with the panel untouched.
       const pending: { capture: MoveCapture; timer?: ReturnType<typeof setTimeout> } = { capture };
       pendingMovesRef.current.set(adoptId, pending);
+      // Same-origin by construction: `url` is this document's own href with only the hash
+      // replaced (see above), so it can never carry a foreign scheme or origin.
+      // nosemgrep: swp-unvalidated-navigation-sink
       const opened = window.open(url.toString(), '_blank');
       if (opened === null) {
         pendingMovesRef.current.delete(adoptId);
@@ -2375,6 +2381,9 @@ function MainShell({
     }
     const url = new URL(window.location.href);
     url.hash = restoreDirectiveHash(key);
+    // Same-origin by construction: `url` is this document's own href with only the hash
+    // replaced, so it can never carry a foreign scheme or origin.
+    // nosemgrep: swp-unvalidated-navigation-sink
     window.open(url.toString(), '_blank');
     setReopening((prev) => new Set(prev).add(key));
     setTimeout(() => {

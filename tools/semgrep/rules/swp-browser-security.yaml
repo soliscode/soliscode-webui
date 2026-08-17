@@ -40,10 +40,10 @@ rules:
           - pattern: globalThis.onmessage = $H
     paths:
       exclude:
-        - '*.test.ts'
-        - '*.test.tsx'
-        - 'e2e/**'
-        - 'e2e-system/**'
+        - '**/*.test.ts'
+        - '**/*.test.tsx'
+        - '**/e2e/**'
+        - '**/e2e-system/**'
 
   # The companion to the above: even when the listener is legitimate, a wildcard target origin
   # publishes the payload to whatever document happens to occupy the target window.
@@ -54,13 +54,20 @@ rules:
       `postMessage` with a `"*"` targetOrigin delivers to whatever document currently occupies the
       target window — including one that navigated there after you captured the handle. Name the
       origin, or use a MessagePort (which is bound to its peer and needs no origin at all).
-    pattern: $W.postMessage($MSG, "*", ...)
+    patterns:
+      - pattern-either:
+          - pattern: $W.postMessage($MSG, "*", ...)
+          # No receiver — the same call on the global.
+          - pattern: postMessage($MSG, "*", ...)
+          # The options-object overload carries the same wildcard by another spelling.
+          - pattern: '$W.postMessage($MSG, {..., targetOrigin: "*", ...})'
+          - pattern: 'postMessage($MSG, {..., targetOrigin: "*", ...})'
     paths:
       exclude:
-        - '*.test.ts'
-        - '*.test.tsx'
-        - 'e2e/**'
-        - 'e2e-system/**'
+        - '**/*.test.ts'
+        - '**/*.test.tsx'
+        - '**/e2e/**'
+        - '**/e2e-system/**'
 
   # doc 09 §Principles: "The framework never stores credentials". Tokens live in the SharedWorker
   # for the session; web storage is readable by any script on the origin and survives logout.
@@ -74,14 +81,17 @@ rules:
     patterns:
       - pattern-either:
           - pattern: $STORE.setItem($K, ...)
-          # Index assignment is the same store write wearing a different hat.
+          # Index and property assignment are the same store write wearing a different hat. The $K
+          # regex leaves the quotes OPTIONAL so one expression covers `store['authToken']` and
+          # `store.authToken` alike.
           - pattern: $STORE[$K] = $V
+          - pattern: $STORE.$K = $V
       - metavariable-regex:
           metavariable: $STORE
           regex: ^((window|globalThis|self)\.)?(localStorage|sessionStorage)$
       - metavariable-regex:
           metavariable: $K
-          regex: (?i)^["'].*(token|secret|credential|password|passwd|jwt|bearer|api[_-]?key|auth).*["']$
+          regex: (?i)^["'`]?.*(token|secret|credential|password|passwd|jwt|bearer|api[_-]?key|auth).*["'`]?$
 
   # The gap eslint cannot reach: `react/jsx-no-script-url` only sees LITERAL `javascript:` URLs, so
   # a URL arriving through a variable is unchecked. Metadata is server-validated but not
@@ -107,10 +117,52 @@ rules:
       - pattern-not: <$EL href="..." ... />
     paths:
       exclude:
-        - '*.test.ts'
-        - '*.test.tsx'
-        - 'e2e/**'
-        - 'e2e-system/**'
+        - '**/*.test.ts'
+        - '**/*.test.tsx'
+        - '**/e2e/**'
+        - '**/e2e-system/**'
+
+  # The imperative counterpart of the rule above. `swp-unvalidated-url-sink` is JSX-only by
+  # construction — it matches elements — so navigation done through the DOM API is invisible to it.
+  # Same invariant, different syntax: a non-literal URL deciding where the browser goes.
+  # `fetch()` is deliberately NOT here: it is not a navigation sink, and the app calls its own
+  # endpoints constantly, so including it would be pure noise.
+  - id: swp-unvalidated-navigation-sink
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >-
+      A non-literal URL deciding where the browser navigates. Same requirement as
+      `swp-unvalidated-url-sink`: if the value can reach here from published metadata or a URL
+      fragment, scheme-check it — `javascript:` in a navigation sink DOES execute, unlike in an
+      `<img src>`. If it is same-origin by construction, say so at the call site and suppress.
+    patterns:
+      - pattern-either:
+          - pattern: $X.location.href = $URL
+          - pattern: location.href = $URL
+          - pattern: $X.location = $URL
+          - pattern: $X.location.assign($URL)
+          - pattern: $X.location.replace($URL)
+          - pattern: location.assign($URL)
+          - pattern: location.replace($URL)
+          # Receivers enumerated, NOT `$X.open(...)`: this codebase has dialogService.open(),
+          # windowOpener.open() and antd's notification.open(), and the generic form matched all
+          # three. A rule that cries wolf on the notification centre gets switched off.
+          - pattern: window.open($URL, ...)
+          - pattern: self.open($URL, ...)
+          - pattern: globalThis.open($URL, ...)
+          - pattern: top.open($URL, ...)
+          - pattern: parent.open($URL, ...)
+      # Anything whose source text starts with a quote or backtick is author-written, not
+      # attacker-supplied. This is a source-text test, which is exactly why the fixture pins it.
+      - metavariable-regex:
+          metavariable: $URL
+          regex: ^[^"'`].*
+    paths:
+      exclude:
+        - '**/*.test.ts'
+        - '**/*.test.tsx'
+        - '**/e2e/**'
+        - '**/e2e-system/**'
 
   # doc 09 §Browser-side, the sinks a property/method blacklist structurally cannot see: the sink
   # named as a STRING. eslint's no-unsanitized and no-restricted-properties both key on the
@@ -129,4 +181,4 @@ rules:
           - pattern: $EL.setAttributeNS($NS, $ATTR, ...)
       - metavariable-regex:
           metavariable: $ATTR
-          regex: (?i)^["'](srcdoc|innerhtml|outerhtml|href|xlink:href|formaction|action)["']$
+          regex: (?i)^["'](srcdoc|innerhtml|outerhtml|href|xlink:href|src|srcset|formaction|action)["']$

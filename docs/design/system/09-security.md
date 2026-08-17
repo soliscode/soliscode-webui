@@ -142,17 +142,32 @@ previously enforced:
 | `swp-window-message-listener` | "Multi-window trust" above — cross-window traffic goes through the link bus; a `window`-level `message` listener takes frames from any origin |
 | `swp-wildcard-post-message` | no `postMessage(msg, "*")` — it delivers to whatever document now occupies the target window |
 | `swp-credentials-in-web-storage` | §Principles, "the framework never stores credentials" |
-| `swp-html-sink-via-set-attribute` | the sink named as a **string**: `setAttribute('srcdoc'\|'href'\|'formaction', …)` evades every property-keyed rule in the table above |
-| `swp-unvalidated-url-sink` | a non-literal URL reaching `img`/`a`/`iframe`/`script`; `react/jsx-no-script-url` only sees *literal* `javascript:` URLs |
+| `swp-html-sink-via-set-attribute` | the sink named as a **string**: `setAttribute`/`setAttributeNS` with `srcdoc`, `innerHTML`, `outerHTML`, `href`, `xlink:href`, `src`, `srcset`, `formaction`, `action` — all invisible to every property-keyed rule in the table above |
+| `swp-unvalidated-url-sink` | a non-literal URL in JSX `img`/`a`/`iframe`/`script`; `react/jsx-no-script-url` only sees *literal* `javascript:` URLs |
+| `swp-unvalidated-navigation-sink` | the imperative counterpart: `location.href`/`assign`/`replace` and `window.open` with a non-literal URL |
 
 Alongside them run the registry packs `p/typescript`, `p/react`, `p/xss`, `p/secrets` (~110 rules,
-0 findings when introduced). Four of the five project rules find nothing today — they encode
-invariants that currently hold — so each is pinned in both directions by a fixture
-(`pnpm sast:test`): a rule matching nothing is otherwise indistinguishable from a rule that is
-broken. Details and the two semgrep-test gotchas: [`tools/semgrep/README.md`](../../../tools/semgrep/README.md).
+0 findings when introduced).
 
-One suppression exists, at `icon-registry.tsx` — a real finding tracked as #141, annotated with the
-condition for removing it.
+**These are exact-shape matchers, not taint analysis.** They catch the dangerous construct written
+the way people write it; they do not survive a value being aliased through a local
+(`const w = window; w.addEventListener('message', …)`, or a const-extracted storage key). Those
+escapes are enumerated and pinned as `todoruleid:` in the fixture rather than left as folklore, and
+the honest framing is in [`tools/semgrep/README.md`](../../../tools/semgrep/README.md#what-these-rules-do-not-catch):
+they are tripwires against writing the construct by accident in a codebase where every invariant
+above currently holds, and the defence against someone who evades them deliberately is review plus a
+CSP (#140) — not a syntactic matcher. `fetch()` is deliberately out of scope: it is not a navigation
+sink, and the app calls its own endpoints constantly.
+
+Most of the project rules find nothing today, by design. That makes them indistinguishable from
+rules that are broken, so every rule is pinned in **both** directions by a fixture (`pnpm sast:test`)
+— including `ok:` cases, which are what stopped `swp-unvalidated-navigation-sink` from flagging every
+`dialogService.open()` and antd `notification.open()` in the app.
+
+Four suppressions exist, each annotated at the call site with its argument: one real finding at
+`icon-registry.tsx` (#141, with the condition for removing it), and three navigation sinks in
+`app-shell.tsx` that are same-origin by construction — the document's own `href` with only the hash
+replaced.
 
 ### Known gaps, in rough priority order
 

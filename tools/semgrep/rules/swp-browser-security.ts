@@ -23,6 +23,9 @@ declare const aliasedStore: Storage;
 const EVENT_NAME = 'message';
 const CREDENTIAL_KEY = 'authToken';
 const ATTR_NAME = 'srcdoc';
+const WILDCARD = '*';
+declare const dialogService: { open: (id: string) => void };
+declare const notification: { open: (cfg: { message: string }) => void };
 
 // --- swp-window-message-listener -------------------------------------------------------------
 // ruleid: swp-window-message-listener
@@ -36,6 +39,8 @@ window.onmessage = handler;
 self.addEventListener('message', handler);
 // ruleid: swp-window-message-listener
 self.onmessage = handler;
+// ruleid: swp-window-message-listener
+globalThis.onmessage = handler;
 // No receiver: the global listener, which in worker scope is `self`'s.
 // ruleid: swp-window-message-listener
 addEventListener('message', handler);
@@ -72,13 +77,56 @@ window['addEventListener']('message', handler);
 // --- swp-wildcard-post-message ---------------------------------------------------------------
 // ruleid: swp-wildcard-post-message
 win.postMessage(msg, '*');
+// No receiver — the same call on the global.
+// ruleid: swp-wildcard-post-message
+postMessage(msg, '*');
+// The options-object overload spells the same wildcard a different way.
+// ruleid: swp-wildcard-post-message
+win.postMessage(msg, { targetOrigin: '*' });
+// ruleid: swp-wildcard-post-message
+win.postMessage(msg, { targetOrigin: '*', transfer: [] });
+// The origin reaching the pattern through a const — semgrep propagates this one.
+// ruleid: swp-wildcard-post-message
+win.postMessage(msg, WILDCARD);
+
 // ok: swp-wildcard-post-message
 win.postMessage(msg, 'https://app.example.com');
 // ok: swp-wildcard-post-message
 win.postMessage(msg, window.location.origin);
+// ok: swp-wildcard-post-message
+win.postMessage(msg, { targetOrigin: 'https://app.example.com' });
 // A MessagePort's postMessage takes transferables, not a target origin — the `*` form cannot occur.
 // ok: swp-wildcard-post-message
 port.postMessage(msg);
+
+// --- swp-unvalidated-navigation-sink ---------------------------------------------------------
+// ruleid: swp-unvalidated-navigation-sink
+window.location.href = untrusted;
+// ruleid: swp-unvalidated-navigation-sink
+location.href = untrusted;
+// ruleid: swp-unvalidated-navigation-sink
+win.location.assign(untrusted);
+// ruleid: swp-unvalidated-navigation-sink
+win.location.replace(untrusted);
+// ruleid: swp-unvalidated-navigation-sink
+window.open(untrusted, '_blank');
+// ruleid: swp-unvalidated-navigation-sink
+self.open(untrusted);
+
+// A literal destination is author-written. The $URL regex is a SOURCE-TEXT test (does it start
+// with a quote), so these cases are what keep it from inverting.
+// ok: swp-unvalidated-navigation-sink
+window.location.href = '/dashboard';
+// ok: swp-unvalidated-navigation-sink
+window.open('/panel', '_blank');
+// ok: swp-unvalidated-navigation-sink
+window.open('', 'named-target');
+// Receivers that merely have an `open` method. The generic `$X.open(...)` form matched all of
+// these — antd's notification centre included — which is how a rule earns being switched off.
+// ok: swp-unvalidated-navigation-sink
+dialogService.open(untrusted);
+// ok: swp-unvalidated-navigation-sink
+notification.open({ message: untrusted });
 
 // --- swp-credentials-in-web-storage ----------------------------------------------------------
 // ruleid: swp-credentials-in-web-storage
@@ -98,6 +146,11 @@ window.sessionStorage.setItem('id_token', untrusted);
 localStorage['authToken'] = untrusted;
 // ruleid: swp-credentials-in-web-storage
 sessionStorage['oauth-secret'] = untrusted;
+// Dot-property assignment — the $K regex leaves the quotes optional so one expression covers both.
+// ruleid: swp-credentials-in-web-storage
+localStorage.authToken = untrusted;
+// ruleid: swp-credentials-in-web-storage
+window.sessionStorage.jwtBearer = untrusted;
 
 // What the client legitimately persists today: a theme axis and a leader epoch.
 // ok: swp-credentials-in-web-storage
@@ -118,6 +171,8 @@ tokenCache.setItem('authToken', untrusted);
 localStorage.setItem(CREDENTIAL_KEY, untrusted);
 // todoruleid: swp-credentials-in-web-storage
 aliasedStore.setItem('authToken', untrusted);
+// todoruleid: swp-credentials-in-web-storage
+Object.assign(localStorage, { authToken: untrusted });
 
 // --- swp-html-sink-via-set-attribute ---------------------------------------------------------
 // ruleid: swp-html-sink-via-set-attribute
@@ -129,6 +184,19 @@ el.setAttribute('formaction', untrusted);
 // Case-insensitive: the DOM does not care, so neither does the rule.
 // ruleid: swp-html-sink-via-set-attribute
 el.setAttribute('SrcDoc', untrusted);
+// Every attribute the regex names gets a case, or a typo in the alternation is invisible.
+// ruleid: swp-html-sink-via-set-attribute
+el.setAttribute('src', untrusted);
+// ruleid: swp-html-sink-via-set-attribute
+el.setAttribute('srcset', untrusted);
+// ruleid: swp-html-sink-via-set-attribute
+el.setAttribute('innerHTML', untrusted);
+// ruleid: swp-html-sink-via-set-attribute
+el.setAttribute('outerHTML', untrusted);
+// ruleid: swp-html-sink-via-set-attribute
+el.setAttribute('action', untrusted);
+// ruleid: swp-html-sink-via-set-attribute
+el.setAttribute('xlink:href', untrusted);
 // setAttributeNS puts the namespace first, so the attribute name is the SECOND argument — an
 // off-by-one in the pattern here would silently match nothing.
 // ruleid: swp-html-sink-via-set-attribute

@@ -18,6 +18,8 @@ const dynamicImg = <img src={url} alt="" />;
 const dynamicLink = <a href={url}>link</a>;
 // ruleid: swp-unvalidated-url-sink
 const dynamicFrame = <iframe src={url} />;
+// ruleid: swp-unvalidated-url-sink
+const dynamicScript = <script src={url} />;
 
 // A literal is author-written, not attacker-supplied, and eslint's react/jsx-no-script-url already
 // covers a literal `javascript:`. semgrep normalises `src="x"` into the same shape as `src={x}`,
@@ -27,4 +29,4 @@ const staticImg = <img src="/assets/logo.svg" alt="" />;
 // ok: swp-unvalidated-url-sink
 const staticLink = <a href="/docs">docs</a>;
 
-export { dynamicImg, dynamicLink, dynamicFrame, staticImg, staticLink };
+export { dynamicImg, dynamicLink, dynamicFrame, dynamicScript, staticImg, staticLink };

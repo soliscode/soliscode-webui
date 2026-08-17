@@ -85,5 +85,13 @@ line immediately above it; for a multi-line JSX return that is the `return (`, n
 - Rules in `rules/` are ours, under the repo's licence — no third-party rule text is vendored, so
   there is nothing here for `tools/license-check` to arbitrate.
 - The registry packs are fetched at scan time and cached under `~/.semgrep`. **First run needs
-  network**, like `pnpm audit`. Note that the registry also serves Semgrep Pro rules, which the OSS
-  engine skips — the counts above are the OSS-available subset.
+  network**, like `pnpm audit`. The registry also serves Semgrep Pro rules, which the OSS engine
+  skips — the counts above are the OSS-available subset.
+
+**What "pinned" does and does not mean here.** The engine is pinned and the project rules are
+in-repo, so both change only through an MR. The `p/*` packs are **not** pinned — semgrep offers no
+version handle for a registry alias — so their corpus can change under us, and `pnpm sast` can
+start or stop failing with no commit behind it. That is the accepted price for not vendoring ~110
+rules and maintaining them by hand, and it is the reason the invariants this project actually
+depends on live in `rules/` rather than being delegated to a pack. If a pack ever starts producing
+noise, the fix is to drop that pack from `pnpm sast`, not to weaken a project rule.

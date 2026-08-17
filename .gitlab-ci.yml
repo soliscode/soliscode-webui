@@ -116,10 +116,17 @@ quality:client:
     - pnpm knip
     - pnpm audit:client
 
-# Client dataflow SAST (#139 slice 2). Pinned image, not `latest` — the rule corpus is part of the
-# gate's behaviour, so it moves on a deliberate bump like the buf plugin versions (doc 12). Runs the
-# rules' own unit tests BEFORE the scan: four of the five project rules find nothing on a healthy
-# tree, so without the fixture a silently-broken rule is indistinguishable from a clean result.
+# Client dataflow SAST (#139 slice 2).
+#
+# Reproducibility, stated precisely: the ENGINE is pinned (image tag, not `latest`) and the PROJECT
+# rules are in-repo, so both move only on an MR. The `p/*` registry packs are NOT pinned — semgrep
+# has no version handle for a registry alias — so their corpus can change under us and this job can
+# start or stop failing without a commit. That is the accepted price for not vendoring ~110 rules
+# and hand-maintaining them; it is why the project rules, not the packs, carry the invariants we
+# actually depend on.
+#
+# Runs the rules' own unit tests BEFORE the scan: most project rules find nothing on a healthy tree,
+# so without the fixture a silently-broken rule is indistinguishable from a clean result.
 quality:sast:
   stage: quality
   image: semgrep/semgrep:1.173.0
