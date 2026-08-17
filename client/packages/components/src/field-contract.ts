@@ -54,6 +54,12 @@ export interface FieldContract {
 const INT64_MIN = -9223372036854775808n;
 const INT64_MAX = 9223372036854775807n;
 const INT_RE = /^-?\d+$/;
+// Not ReDoS-able, despite what `safe-regex` reports: it flags the star height 2 (`\d+` nested in
+// `(...)?`) without checking for ambiguity, and there is none here — `\d` and `\.` are disjoint, so
+// no input has two ways to match a prefix. Backtracking is linear: `\d+` gives back one digit per
+// step and `\.` fails in O(1) against a digit. Measured on '9'.repeat(n) + 'x' (the input that
+// maximises backtracking): 100k -> 0.7ms, 1M -> 5.8ms.
+// eslint-disable-next-line security/detect-unsafe-regex
 const DECIMAL_RE = /^-?\d+(\.\d+)?$/;
 
 /** Absence = null/undefined only — an empty string is a present value (matches the server, which treats

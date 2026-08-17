@@ -90,6 +90,62 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
 - Multi-window trust: MessagePort/BroadcastChannel are same-origin by construction; the worker
   additionally tags windows with session-scoped ids.
 
+### Client static analysis (the gate behind the claims above)
+
+The XSS bullet above is enforced, not merely asserted. `pnpm lint` (CI `build:client`) carries:
+
+| Rule set | Covers |
+|---|---|
+| `eslint-plugin-no-unsanitized` | HTML-injection sinks with taint tracking through local variables, assignment **and** method form: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`/`writeln`, `Range.createContextualFragment` |
+| `no-restricted-properties` | stricter where it overlaps (bans `innerHTML`/`outerHTML`/`document.write` outright, including the literal-string writes no-unsanitized permits) **and** wider by one: `srcdoc`, which is not in no-unsanitized's default sink list |
+| `eslint-plugin-security` | `eval`, non-literal `RegExp`, ReDoS, bidi-character (Trojan Source) smuggling |
+| `eslint-plugin-react` (security subset) | `no-danger`, `no-danger-with-children`, `jsx-no-script-url`, `jsx-no-target-blank` |
+
+The rest of the `security` pack runs too, but it is Node-surface (`child_process`, `Buffer`,
+non-literal `fs`/`require`) and no browser code reaches it; only the four above are claimed.
+
+All are **errors** — the pack ships at `warn`, and `pnpm lint` does not fail on warnings. Two
+subtractions and one scope limit, with the reasoning in `eslint.config.mjs` beside each:
+
+- `security/detect-object-injection` and `security/detect-possible-timing-attacks` are **off
+  everywhere** — the first is unusable under `noUncheckedIndexedAccess`, the second is an
+  identifier-name heuristic matching only staleness counters here.
+- In **tests, e2e/e2e-system specs and build config** — repo-controlled input, not an attack
+  surface — the Node-surface rules (`detect-non-literal-fs-filename`, `detect-non-literal-require`,
+  `detect-child-process`) are off, **and so are `detect-non-literal-regexp` and
+  `detect-unsafe-regex`**, both of which the table above claims. Those two are therefore claimed for
+  *source* only; `detect-eval-with-expression` is deliberately left on everywhere, so this is a
+  narrow carve-out rather than a blanket test exemption. Both suites are pinned in the self-test.
+
+`pnpm lint:selftest` (`tools/eslint-security/selftest.mjs`) guards both ways a lint gate fails
+silently:
+
+- **policy** — the resolved severity per file path, since a mis-scoped flat-config block leaves
+  `pnpm lint` green while checking nothing;
+- **coverage** — a **canary fixture** carrying a violation of *every sink named in the table above*,
+  linted for real, asserting each expected rule fires on the expected line. Expectations stack, so a
+  sink covered by two rules asserts both and neither can quietly stop covering it; only `severity 2`
+  messages count, so downgrading a rule to `warn` fails the canary rather than passing it.
+
+**Every row of that table is pinned by the canary. Adding a claim here means adding a canary line** —
+this table said `srcdoc` was covered when it was not, and the canary is what now makes that
+impossible.
+
+Known gaps, in rough priority order:
+
+1. **The CSP specified in §Server-side hardening is not implemented.** No `Content-Security-Policy`
+   header is emitted anywhere in the server, and neither app shell carries a `<meta http-equiv>`
+   fallback. Until it exists, every sink above is a single lint escape away from being exploitable,
+   and metadata-supplied asset URLs are unbounded in where they may point.
+2. Attribute-name sinks are unreachable by these rules: `setAttribute('srcdoc'|'href'|'src', …)` and
+   dynamic `href`/`src` JSX bindings are not covered by a property/method blacklist. Dataflow
+   analysis (Semgrep) is #139 slice 2.
+3. Dev-dependency CVEs — `audit:client` runs `--prod`, so the build chain (vite, vitest, playwright,
+   eslint, buf) is unaudited.
+4. No secret scanning.
+
+Dynamic analysis (ZAP baseline, fuzzing) remains M8 (#28).
+
 ## Audit (security view)
 
 Security-relevant events — login/logout, auth failures, authorization denials, command
