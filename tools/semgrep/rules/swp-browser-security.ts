@@ -228,6 +228,34 @@ location.assign('/safe');
 location.replace('/safe');
 // ok: swp-unvalidated-navigation-sink
 win.location.assign('/safe');
+// ok: swp-unvalidated-navigation-sink
+win.location.replace('/safe');
+// ok: swp-unvalidated-navigation-sink
+location.href = '/safe';
+// One per enumerated `.location =` receiver: the branch list and the literal-twin list have to stay
+// the same length, and only a case per receiver proves it.
+// ok: swp-unvalidated-navigation-sink
+window.location = '/safe';
+// ok: swp-unvalidated-navigation-sink
+self.location = '/safe';
+// ok: swp-unvalidated-navigation-sink
+top.location = '/safe';
+// ok: swp-unvalidated-navigation-sink
+parent.location = '/safe';
+// ok: swp-unvalidated-navigation-sink
+opener.location = '/safe';
+// ok: swp-unvalidated-navigation-sink
+globalThis.location = '/safe';
+// ok: swp-unvalidated-navigation-sink
+globalThis.open('/safe');
+// ok: swp-unvalidated-navigation-sink
+top.open('/safe');
+// ok: swp-unvalidated-navigation-sink
+parent.open('/safe');
+// ok: swp-unvalidated-navigation-sink
+opener.open('/safe');
+// ok: swp-unvalidated-navigation-sink
+self.open('/safe');
 // Receivers that merely have an `open` method. The generic `$X.open(...)` form matched all of
 // these — antd's notification centre included — which is how a rule earns being switched off.
 // ok: swp-unvalidated-navigation-sink

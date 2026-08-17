@@ -50,8 +50,13 @@ Two structural gotchas encoded there, both of which cost a debugging round:
 ## What these rules do NOT catch
 
 Deliberate, and pinned in the fixture with `todoruleid:` (semgrep's "should match, does not yet"),
-so the gaps are machine-readable rather than folklore — and so they flip to passing on their own if
-semgrep ever gains the capability:
+so the gaps are machine-readable rather than folklore.
+
+**What `todoruleid:` does not do:** alert you when the gap closes. The harness subtracts those lines
+from *both* the expected and the reported set, so a `todoruleid:` line passes whether or not the rule
+matches it — verified against semgrep 1.173.0. They are documentation with a check available on
+demand: promote one to `ruleid:` and the run tells you the truth (that is how the vacuous
+`CREDENTIAL_KEY` pin was caught). The same applies to `todook:` in the other direction.
 
 | Escape | Why |
 |---|---|
