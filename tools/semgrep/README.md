@@ -47,6 +47,30 @@ Two structural gotchas encoded there, both of which cost a debugging round:
   and a perfectly good rule reports as failing. Bind JSX elements to a `const` so the annotation can
   sit at statement level.
 
+## What these rules do NOT catch
+
+Deliberate, and pinned in the fixture with `todoruleid:` (semgrep's "should match, does not yet"),
+so the gaps are machine-readable rather than folklore — and so they flip to passing on their own if
+semgrep ever gains the capability:
+
+| Escape | Why |
+|---|---|
+| `const w = window; w.addEventListener('message', …)` | semgrep OSS does not track object identity through a local alias |
+| `window['addEventListener']('message', …)` | computed member access |
+| `const k = 'authToken'; localStorage.setItem(k, …)` | `metavariable-regex` matches the literal text bound to the metavariable; it does not see a propagated constant |
+| `el.setAttribute(ATTR, …)` with a const `ATTR` | same |
+
+That is an acceptable ceiling because of what these rules are **for**: they are tripwires against
+writing a dangerous construct *by accident*, in a codebase where the invariant currently holds
+everywhere. Nobody aliases `window` to a local by accident. A determined author can evade any
+syntactic matcher, and no linter in any language claims otherwise — the defence against that is
+review and, for the URL/HTML sinks specifically, a CSP (#140).
+
+The rules enumerate the *dangerous* receivers (`window`, `self`, `globalThis`, `top`, `parent`,
+`opener`, and the bare global call) rather than allowlisting safe ones, because a port or channel
+handler is legitimate and common: an allowlist would have to name every safe local variable in the
+codebase and would fail open on the first one it did not know.
+
 ## Suppressions
 
 One, at `client/packages/components/src/icon-registry.tsx` — a real finding (#141), suppressed

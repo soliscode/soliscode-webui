@@ -22,11 +22,21 @@ rules:
       listener receives frames from ANY origin holding a handle to this window, so it must validate
       `event.origin` and `event.source` itself. If you genuinely need one, that check is the design
       review, not this lint.
+    # Enumerates the DANGEROUS receivers rather than allowlisting the safe ones: a port/channel
+    # handler is fine and common, so an allowlist would have to name every safe local variable.
+    # `self` matters here specifically — it is the global inside the SharedWorker.
     patterns:
       - pattern-either:
           - pattern: window.addEventListener("message", ...)
+          - pattern: self.addEventListener("message", ...)
           - pattern: globalThis.addEventListener("message", ...)
+          - pattern: top.addEventListener("message", ...)
+          - pattern: parent.addEventListener("message", ...)
+          - pattern: opener.addEventListener("message", ...)
+          # No receiver at all: the global one, which in a worker is `self`.
+          - pattern: addEventListener("message", ...)
           - pattern: window.onmessage = $H
+          - pattern: self.onmessage = $H
           - pattern: globalThis.onmessage = $H
     paths:
       exclude:
@@ -63,13 +73,15 @@ rules:
       (see @soliscode/connection), never here.
     patterns:
       - pattern-either:
-          - pattern: localStorage.setItem($K, ...)
-          - pattern: sessionStorage.setItem($K, ...)
-          - pattern: globalThis.localStorage.setItem($K, ...)
-          - pattern: globalThis.sessionStorage.setItem($K, ...)
+          - pattern: $STORE.setItem($K, ...)
+          # Index assignment is the same store write wearing a different hat.
+          - pattern: $STORE[$K] = $V
+      - metavariable-regex:
+          metavariable: $STORE
+          regex: ^((window|globalThis|self)\.)?(localStorage|sessionStorage)$
       - metavariable-regex:
           metavariable: $K
-          regex: (?i).*(token|secret|credential|password|passwd|jwt|bearer|api[_-]?key|auth).*
+          regex: (?i)^["'].*(token|secret|credential|password|passwd|jwt|bearer|api[_-]?key|auth).*["']$
 
   # The gap eslint cannot reach: `react/jsx-no-script-url` only sees LITERAL `javascript:` URLs, so
   # a URL arriving through a variable is unchecked. Metadata is server-validated but not
@@ -111,7 +123,10 @@ rules:
       property being written rather than the string naming it. Assign the property directly (so the
       lint gate can see it) or, for markup, use React/`textContent` as doc 09 §Browser-side requires.
     patterns:
-      - pattern: $EL.setAttribute($ATTR, ...)
+      - pattern-either:
+          - pattern: $EL.setAttribute($ATTR, ...)
+          # setAttributeNS takes the namespace first, so the attribute name is the SECOND argument.
+          - pattern: $EL.setAttributeNS($NS, $ATTR, ...)
       - metavariable-regex:
           metavariable: $ATTR
           regex: (?i)^["'](srcdoc|innerhtml|outerhtml|href|xlink:href|formaction|action)["']$
