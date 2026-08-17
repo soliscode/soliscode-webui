@@ -93,6 +93,40 @@ describe('securityHeadersForHost', () => {
     assert.deepEqual(c['connect-src'], ["'self'", 'wss://swp.prod.example.com']);
   });
 
+  // The Host header is CLIENT-CONTROLLED. Two properties must hold for every value: nothing can
+  // reach the policy string that is not a hostname, and nothing throws (this runs in a request
+  // middleware, so a throw is a 500 rather than a served page).
+  describe('a hostile or malformed Host header', () => {
+    const HOSTILE = [
+      'localhost:4173;script-src *',
+      "localhost'; script-src *; '",
+      'a b c',
+      '',
+      '$(whoami)',
+      '../../etc/passwd',
+    ];
+
+    for (const mode of ['dev', 'preview']) {
+      for (const host of HOSTILE) {
+        test(`${mode}: ${JSON.stringify(host)} degrades to localhost without throwing`, () => {
+          const policy = securityHeadersForHost({ mode, host, env: {} })['Content-Security-Policy'];
+          // Directive count is the injection canary: a smuggled `;script-src *` would add one.
+          assert.equal(policy.split(';').length, 16, `directive count changed: ${policy}`);
+          assert.deepEqual(parse(policy)['script-src'], ["'self'"]);
+          assert.ok(
+            parse(policy)['connect-src'].includes('ws://localhost:8080'),
+            'expected the safe localhost fallback'
+          );
+        });
+      }
+    }
+
+    test('a legitimate but foreign Host is reflected — safe, since the response only reaches it', () => {
+      const c = cspFor({ mode: 'preview', host: 'app.internal.example', env: {} });
+      assert.ok(c['connect-src'].includes('ws://app.internal.example:8080'));
+    });
+  });
+
   test('companion headers ride along', () => {
     const h = securityHeadersForHost({ mode: 'preview', host: 'localhost:4173', env: {} });
     assert.equal(h['X-Content-Type-Options'], 'nosniff');

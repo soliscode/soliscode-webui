@@ -35,10 +35,36 @@ function wsOriginsFor(host, env) {
   ];
 }
 
-/** `hostname[:port]` → `hostname`, leaving a bracketed IPv6 literal intact. */
+/**
+ * `hostname[:port]` → `hostname`, leaving a bracketed IPv6 literal intact.
+ *
+ * The Host header is client-controlled, so this validates rather than trusts. Two things it must
+ * not do:
+ *
+ *  - **Let anything into the policy string.** A `Host: localhost:4173;script-src *` must not become
+ *    a `script-src *` directive. Splitting on `:` already defuses that (the port half is dropped),
+ *    and the allowlist below means only hostname characters can survive regardless.
+ *  - **Throw.** This runs in a request middleware; a malformed or empty Host would otherwise turn a
+ *    weird request into a 500 rather than a served page. Anything unrecognisable falls back to
+ *    `localhost`, which yields the ordinary local policy.
+ *
+ * Reflecting the requester's own host is safe — the response only reaches them, and browsers set
+ * Host from the URL they were given — but there is no reason to reflect one that is not a hostname.
+ */
 function hostnameOf(host) {
-  const ipv6 = /^\[[^\]]*\]/.exec(host);
-  return ipv6 ? ipv6[0] : (host.split(':')[0] ?? host);
+  const ipv6 = /^\[[0-9a-fA-F:.]+\]/.exec(host);
+  if (ipv6) {
+    return ipv6[0];
+  }
+  const name = host.split(':')[0] ?? '';
+  return /^[a-zA-Z0-9.-]+$/.test(name) ? name : 'localhost';
+}
+
+/** `hostname[:port]` with both halves validated — the safe form of the Host header. */
+function authorityOf(host) {
+  const name = hostnameOf(host);
+  const port = /:(\d{1,5})$/.exec(host)?.[1];
+  return port === undefined ? name : `${name}:${port}`;
 }
 
 /**
@@ -78,8 +104,10 @@ export function securityHeadersForHost({ mode, host, env }) {
       mode,
       wsOrigins: wsOriginsFor(host, env),
       idpOrigins: idpOriginsFrom(env),
-      // Vite serves HMR over a websocket on the dev server's own host:port — i.e. this one.
-      hmrOrigins: mode === 'dev' ? [`ws://${host}`] : [],
+      // Vite serves HMR over a websocket on the dev server's own host:port — i.e. this one. Built
+      // from the VALIDATED parts rather than the raw header: the unvalidated form threw on a
+      // malformed Host, which would turn a weird request into a 500 instead of a served page.
+      hmrOrigins: mode === 'dev' ? [`ws://${authorityOf(host)}`] : [],
     }),
   };
 }
