@@ -98,8 +98,11 @@ The XSS bullet above is enforced, not merely asserted. `pnpm lint` (CI `build:cl
 |---|---|
 | `eslint-plugin-no-unsanitized` | HTML-injection sinks with taint tracking through local variables, assignment **and** method form: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`/`writeln`, `Range.createContextualFragment` |
 | `no-restricted-properties` | stricter where it overlaps (bans `innerHTML`/`outerHTML`/`document.write` outright, including the literal-string writes no-unsanitized permits) **and** wider by one: `srcdoc`, which is not in no-unsanitized's default sink list |
-| `eslint-plugin-security` | `eval`, non-literal `RegExp`/`require`, ReDoS, bidi-character (Trojan Source) smuggling |
+| `eslint-plugin-security` | `eval`, non-literal `RegExp`, ReDoS, bidi-character (Trojan Source) smuggling |
 | `eslint-plugin-react` (security subset) | `no-danger`, `no-danger-with-children`, `jsx-no-script-url`, `jsx-no-target-blank` |
+
+The rest of the `security` pack runs too, but it is Node-surface (`child_process`, `Buffer`,
+non-literal `fs`/`require`) and no browser code reaches it; only the four above are claimed.
 
 Two `security/*` rules are subtracted with cause, and the Node-surface rules are scoped off for
 tests/e2e/build config (repo-controlled input, not an attack surface); the reasoning is in
@@ -107,10 +110,18 @@ tests/e2e/build config (repo-controlled input, not an attack surface); the reaso
 does not fail on warnings.
 
 `pnpm lint:selftest` (`tools/eslint-security/selftest.mjs`) guards both ways a lint gate fails
-silently: it pins the resolved severity per file path (a mis-scoped flat-config block leaves
-`pnpm lint` green while checking nothing), and it lints a **canary fixture** carrying one violation
-per sink named in the table above, so a sink this doc claims is blocked cannot be quietly unchecked.
-Anything added to that table belongs in the canary.
+silently:
+
+- **policy** — the resolved severity per file path, since a mis-scoped flat-config block leaves
+  `pnpm lint` green while checking nothing;
+- **coverage** — a **canary fixture** carrying a violation of *every sink named in the table above*,
+  linted for real, asserting each expected rule fires on the expected line. Expectations stack, so a
+  sink covered by two rules asserts both and neither can quietly stop covering it; only `severity 2`
+  messages count, so downgrading a rule to `warn` fails the canary rather than passing it.
+
+**Every row of that table is pinned by the canary. Adding a claim here means adding a canary line** —
+this table said `srcdoc` was covered when it was not, and the canary is what now makes that
+impossible.
 
 Known gaps, in rough priority order:
 

@@ -36,3 +36,6 @@ client/packages/protocol/src/gen/
 
 # Playwright run artifacts
 test-results/
+
+# Transient fixture written by tools/eslint-security/selftest.mjs (removed on the way in and out).
+__security-canary.tmp.tsx

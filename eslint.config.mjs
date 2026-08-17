@@ -107,9 +107,11 @@ export default tseslint.config(
     files: [
       '**/*.test.{ts,tsx}',
       '**/*.bench.ts',
-      // `e2e*` not `e2e`: the demo app also has an `e2e-system/` suite (see its `e2e:system` script
-      // and turbo's lint inputs), which a bare `e2e/**` glob silently misses.
-      '**/e2e*/**/*.ts',
+      // Both suites named explicitly. A bare `e2e/**` misses the demo app's `e2e-system/` (see its
+      // `e2e:system` script and turbo's lint inputs); a wildcard `e2e*/**` would silently adopt any
+      // future `e2e-helpers/`-style directory holding real code. Add new suites here deliberately.
+      '**/e2e/**/*.ts',
+      '**/e2e-system/**/*.ts',
       '**/*.config.{ts,mts,js,mjs,cjs}',
     ],
     rules: {
