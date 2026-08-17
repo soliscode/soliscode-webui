@@ -38,6 +38,10 @@ rules:
           - pattern: window.onmessage = $H
           - pattern: self.onmessage = $H
           - pattern: globalThis.onmessage = $H
+          # The handles above get the property form too — the two lists must stay in step.
+          - pattern: top.onmessage = $H
+          - pattern: parent.onmessage = $H
+          - pattern: opener.onmessage = $H
     paths:
       exclude:
         - '**/*.test.ts'
@@ -91,7 +95,7 @@ rules:
           regex: ^((window|globalThis|self)\.)?(localStorage|sessionStorage)$
       - metavariable-regex:
           metavariable: $K
-          regex: (?i)^["'`]?.*(token|secret|credential|password|passwd|jwt|bearer|api[_-]?key|auth).*["'`]?$
+          regex: (?i)^["'`]?.*(token|secret|credential|password|passwd|jwt|bearer|api[_-]?key|authorization).*["'`]?$
 
   # The gap eslint cannot reach: `react/jsx-no-script-url` only sees LITERAL `javascript:` URLs, so
   # a URL arriving through a variable is unchecked. Metadata is server-validated but not
@@ -159,6 +163,9 @@ rules:
           - pattern: globalThis.open($URL, ...)
           - pattern: top.open($URL, ...)
           - pattern: parent.open($URL, ...)
+          - pattern: opener.open($URL, ...)
+          # No receiver: the global `open`, which is `window.open`.
+          - pattern: open($URL, ...)
       # Exclude author-written LITERAL destinations, by shape rather than by source text. An earlier
       # revision used `metavariable-regex: ^[^"'`]` ("does not start with a quote") and it was wrong
       # in both directions — it let `` `/x/${dirty}` `` and `'a' + dirty` through because they START

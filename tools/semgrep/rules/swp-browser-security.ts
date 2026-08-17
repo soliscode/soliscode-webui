@@ -21,7 +21,7 @@ declare const tokenCache: Storage;
 declare const aliasedWindow: Window;
 declare const aliasedStore: Storage;
 const EVENT_NAME = 'message';
-const CREDENTIAL_KEY = 'authToken';
+const STORAGE_KEY = 'authToken';
 const ATTR_NAME = 'srcdoc';
 const WILDCARD = '*';
 const SAFE_PATH = '/dashboard';
@@ -51,6 +51,15 @@ addEventListener('message', handler);
 parent.addEventListener('message', handler);
 // ruleid: swp-window-message-listener
 opener.addEventListener('message', handler);
+// ruleid: swp-window-message-listener
+top.addEventListener('message', handler);
+// The property form of the same three handles — the two pattern lists must stay in step.
+// ruleid: swp-window-message-listener
+top.onmessage = handler;
+// ruleid: swp-window-message-listener
+parent.onmessage = handler;
+// ruleid: swp-window-message-listener
+opener.onmessage = handler;
 // The event name reaching the pattern through a const — semgrep propagates this one.
 // ruleid: swp-window-message-listener
 window.addEventListener(EVENT_NAME, handler);
@@ -90,6 +99,8 @@ win.postMessage(msg, { targetOrigin: '*', transfer: [] });
 // The origin reaching the pattern through a const — semgrep propagates this one.
 // ruleid: swp-wildcard-post-message
 win.postMessage(msg, WILDCARD);
+// ruleid: swp-wildcard-post-message
+postMessage(msg, { targetOrigin: '*' });
 
 // ok: swp-wildcard-post-message
 win.postMessage(msg, 'https://app.example.com');
@@ -114,6 +125,11 @@ win.location.replace(untrusted);
 window.open(untrusted, '_blank');
 // ruleid: swp-unvalidated-navigation-sink
 self.open(untrusted);
+// ruleid: swp-unvalidated-navigation-sink
+opener.open(untrusted);
+// No receiver: the global `open` is `window.open`.
+// ruleid: swp-unvalidated-navigation-sink
+open(untrusted, '_blank');
 
 // Interpolation and concatenation are attacker-influenced even though the expression BEGINS with a
 // quote. An earlier revision excluded literals with a source-text regex ("does not start with a
@@ -183,6 +199,15 @@ sessionStorage['oauth-secret'] = untrusted;
 localStorage.authToken = untrusted;
 // ruleid: swp-credentials-in-web-storage
 window.sessionStorage.jwtBearer = untrusted;
+// Every alternative in the key regex gets a case, or a typo in it is invisible.
+// ruleid: swp-credentials-in-web-storage
+localStorage.setItem('password', untrusted);
+// ruleid: swp-credentials-in-web-storage
+localStorage.setItem('passwd', untrusted);
+// ruleid: swp-credentials-in-web-storage
+localStorage.setItem('Authorization', untrusted);
+// ruleid: swp-credentials-in-web-storage
+self.localStorage.setItem('id_token', untrusted);
 
 // What the client legitimately persists today: a theme axis and a leader epoch.
 // ok: swp-credentials-in-web-storage
@@ -191,6 +216,12 @@ localStorage.setItem('sc.theme.mode', 'dark');
 localStorage.setItem('sc.leader.epoch', '7');
 // ok: swp-credentials-in-web-storage
 localStorage['sc.theme.mode'] = 'dark';
+// A bare `auth` alternative in the key regex flagged both of these. `authToken` is still caught,
+// via `token` — which is why `auth` was droppable and `authorization` named explicitly instead.
+// ok: swp-credentials-in-web-storage
+localStorage.author = untrusted;
+// ok: swp-credentials-in-web-storage
+localStorage.authPreference = untrusted;
 // A store that is not web storage. Without the $STORE regex this rule would flag every cache,
 // registry and Map-alike in the codebase that happens to hold something called a token.
 // ok: swp-credentials-in-web-storage
@@ -199,8 +230,10 @@ tokenCache.setItem('authToken', untrusted);
 // KNOWN GAPS — the key or the store arriving through a local alias. `metavariable-regex` matches
 // the literal text bound to the metavariable and does not see a propagated constant, so a
 // const-extracted key escapes. Accepted for the same reason as above.
+// An INNOCUOUSLY-named const is the real gap. A const whose own name contains a trigger word
+// (CREDENTIAL_KEY) matches on source text and fires, so pinning that one proved nothing.
 // todoruleid: swp-credentials-in-web-storage
-localStorage.setItem(CREDENTIAL_KEY, untrusted);
+localStorage.setItem(STORAGE_KEY, untrusted);
 // todoruleid: swp-credentials-in-web-storage
 aliasedStore.setItem('authToken', untrusted);
 // todoruleid: swp-credentials-in-web-storage

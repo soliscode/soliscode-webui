@@ -28,5 +28,9 @@ const dynamicScript = <script src={url} />;
 const staticImg = <img src="/assets/logo.svg" alt="" />;
 // ok: swp-unvalidated-url-sink
 const staticLink = <a href="/docs">docs</a>;
+// ok: swp-unvalidated-url-sink
+const staticFrame = <iframe src="/embed" />;
+// ok: swp-unvalidated-url-sink
+const staticScript = <script src="/boot.js" />;
 
-export { dynamicImg, dynamicLink, dynamicFrame, dynamicScript, staticImg, staticLink };
+export { dynamicImg, dynamicLink, dynamicFrame, dynamicScript, staticImg, staticLink, staticFrame, staticScript };

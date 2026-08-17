@@ -154,8 +154,9 @@ the way people write it; they do not survive a value being aliased through a loc
 (`const w = window; w.addEventListener('message', …)`, or a const-extracted storage key). Those
 escapes are enumerated and pinned as `todoruleid:` in the fixture rather than left as folklore, and
 the honest framing is in [`tools/semgrep/README.md`](../../../tools/semgrep/README.md#what-these-rules-do-not-catch):
-they are tripwires against writing the construct by accident in a codebase where every invariant
-above currently holds, and the defence against someone who evades them deliberately is review plus a
+they are tripwires against writing the construct by accident in a codebase where the multi-window
+and credential-storage invariants above hold with no exceptions (the URL-sink ones have one live
+exception, #141), and the defence against someone who evades them deliberately is review plus a
 CSP (#140) — not a syntactic matcher. `fetch()` is deliberately out of scope: it is not a navigation
 sink, and the app calls its own endpoints constantly.
 

@@ -12,7 +12,7 @@ pnpm sast:test   # the rules' own unit tests — run this when you touch a rule
 
 | Source | Rules | Why |
 |---|---|---|
-| `rules/` (in this repo) | 5 | invariants specific to **this** app that no off-the-shelf pack can know |
+| `rules/` (in this repo) | 6 | invariants specific to **this** app that no off-the-shelf pack can know |
 | `p/typescript`, `p/react`, `p/xss`, `p/secrets` (registry) | ~110 | the general JS/TS security corpus, maintained upstream |
 
 The registry packs measured **0 findings** across 338 client files when introduced, so they cost
@@ -33,9 +33,9 @@ pointed at the design decision rather than at a rule id.
 ## The fixture is not optional
 
 `rules/swp-browser-security.{ts,tsx}` pins every rule in both directions: `ruleid:` lines MUST
-match, `ok:` lines MUST NOT. Four of the five rules currently find **nothing** on the tree — which is
-the point, since they encode invariants that currently hold — and a rule that matches nothing is
-indistinguishable from a rule that is silently broken. The fixture is the only thing that tells
+match, `ok:` lines MUST NOT. Every rule finds **nothing** on the tree once the four documented
+suppressions are in place — which is the point, since they encode invariants that hold — and a rule
+that matches nothing is indistinguishable from a rule that is silently broken. The fixture is the only thing that tells
 those two apart. `pnpm sast:test` runs it; CI runs it before the scan.
 
 Two structural gotchas encoded there, both of which cost a debugging round:
@@ -57,16 +57,9 @@ semgrep ever gains the capability:
 |---|---|
 | `const w = window; w.addEventListener('message', …)` | semgrep OSS does not track object identity through a local alias |
 | `window['addEventListener']('message', …)` | computed member access |
-| `const k = 'authToken'; localStorage.setItem(k, …)` | `metavariable-regex` matches the literal text bound to the metavariable; it does not see a propagated constant |
-| `el.setAttribute(ATTR, …)` with a const `ATTR` | same |
+| `const STORAGE_KEY = 'authToken'; localStorage.setItem(STORAGE_KEY, …)` | `metavariable-regex` matches the literal *text* bound to the metavariable, not a propagated constant. Note the const's own **name** decides it: `CREDENTIAL_KEY` would be caught, because the identifier itself matches the pattern. The fixture deliberately uses an innocuous name — pinning the other kind proves nothing |
+| `el.setAttribute(ATTR, …)` with a const `ATTR` | same, with the same naming caveat |
 | `win.location = url` on a **local** window handle | the bare `.location =` form enumerates receivers, because the generic `$X.location = $URL` over-matched any object with a `location` property. The `.location.href` chain on the same handle *is* caught — it is only ever a `Location`, and it is the form app-shell actually uses |
-
-One trap worth naming, because it is easy to reinvent: **do not filter literals with a source-text
-regex.** An earlier revision excluded "URLs whose source text starts with a quote". It was wrong in
-both directions — `` `/x/${dirty}` `` and `'a' + dirty` escaped because they begin with a quote,
-while a parenthesised literal and any const-extracted safe URL were flagged. Excluding the literal
-by AST shape (`pattern-not: … = "..."`) is right on all five, because semgrep resolves propagated
-constants for pattern matching. All five are pinned in the fixture.
 
 That is an acceptable ceiling because of what these rules are **for**: they are tripwires against
 writing a dangerous construct *by accident*, in a codebase where the invariant currently holds
@@ -79,12 +72,26 @@ The rules enumerate the *dangerous* receivers (`window`, `self`, `globalThis`, `
 handler is legitimate and common: an allowlist would have to name every safe local variable in the
 codebase and would fail open on the first one it did not know.
 
+One trap worth naming, because it is easy to reinvent: **do not filter literals with a source-text
+regex.** An earlier revision excluded "URLs whose source text starts with a quote". It was wrong in
+both directions — `` `/x/${dirty}` `` and `'a' + dirty` escaped because they begin with a quote,
+while a parenthesised literal and any const-extracted safe URL were flagged. Excluding the literal
+by AST shape (`pattern-not: … = "..."`) is right on all five, because semgrep resolves propagated
+constants for pattern matching. All five are pinned in the fixture.
+
 ## Suppressions
 
-One, at `client/packages/components/src/icon-registry.tsx` — a real finding (#141), suppressed
-because its fix is a design choice that issue has to make first. It is annotated with why and with
-the condition for removing it. A `nosemgrep` directive must sit on the match's **start** line or the
-line immediately above it; for a multi-line JSX return that is the `return (`, not the `<img`.
+Four, each annotated at the call site with its argument:
+
+- `client/packages/components/src/icon-registry.tsx` — a **real finding** (#141), suppressed because
+  its fix is a design choice that issue has to make first, with the condition for removing it.
+- three navigation sinks in `client/packages/app-shell/src/app-shell.tsx` — same-origin by
+  construction: each `url` is `new URL(window.location.href)` with only `.hash` replaced, so no
+  foreign scheme or origin can enter.
+
+A `nosemgrep` directive must sit on the match's **start** line or the line immediately above it. For
+a multi-line JSX return that is the `return (`, not the `<img` — putting it on the element does
+nothing, silently.
 
 ## Versions and licensing
 
