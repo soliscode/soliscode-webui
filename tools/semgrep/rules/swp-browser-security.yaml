@@ -57,10 +57,19 @@ rules:
           # bind an indexed-access type like `HostPort['onmessage']`.)
           - patterns:
               - pattern: onmessage = $H
-              - pattern-not-inside: |
-                  class $C {
-                    ...
-                  }
+              # Exclude the FIELD DECLARATION only — matched text beginning `onmessage:` is an
+              # annotated member, which is never an assignment to the global. Two rejected
+              # alternatives, both of which cost a review round:
+              #   `pattern-not: 'onmessage: $T = $H'` — $T will not bind an indexed-access type
+              #      like `HostPort['onmessage']`, so it never fires.
+              #   `pattern-not-inside: class $C {...}` — suppresses the branch anywhere in a class
+              #      body, so a bare `onmessage = handler` inside a class METHOD is missed. The
+              #      SharedWorker core is class-based, which is exactly where that would be written.
+              # UNANCHORED deliberately: semgrep's `pattern-not-regex` is not anchored at the
+              # match start, so `^onmessage\s*:` never fires. Safe unanchored — the matched text is
+              # an `onmessage = …` assignment, which can only contain `onmessage:` when it is the
+              # annotated declaration. Both directions are fixture cases.
+              - pattern-not-regex: 'onmessage\s*:'
     paths:
       exclude:
         - '**/*.test.ts'

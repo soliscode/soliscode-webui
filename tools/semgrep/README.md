@@ -80,14 +80,25 @@ codebase and would fail open on the first one it did not know.
 
 Two traps worth naming, because both are easy to reinvent.
 
-**Scope a `pattern-not-inside` to the branch that needs it.** The bare `onmessage = $H` branch needs
-a class exclusion (`onmessage: HostPort['onmessage'] = null` on a MessagePort shim is the sanctioned
-path). Written at the rule's top-level `patterns:`, that exclusion applies to *every* branch and
-silently blinds the whole rule inside any class body — including a genuinely dangerous
-`window.addEventListener('message', …)` in a class method. Most of this client is class-based, so
-that is far worse than the false positive it fixes. It belongs nested inside its own branch, and the
-fixture pins both directions: the shim field is `ok:`, and three dangerous-in-class cases are
-`ruleid:`. Hoisting the exclusion fails the run with `missed lines: [96, 100, 104]`.
+**Exclude the shape, not the surroundings.** The bare `onmessage = $H` branch has to skip one thing:
+`onmessage: HostPort['onmessage'] = null`, a field on a MessagePort shim, which is the sanctioned
+path. Getting that exclusion right took three attempts, and the two wrong ones are instructive:
+
+- `pattern-not: 'onmessage: $T = $H'` — never fires. `$T` will not bind an indexed-access type like
+  `HostPort['onmessage']`.
+- `pattern-not-inside: class $C { ... }` — suppresses far too much. At the rule's top-level
+  `patterns:` it blinds *every* branch inside any class body, including a dangerous
+  `window.addEventListener('message', …)` in a method. Even nested inside its own branch it still
+  drops a bare `onmessage = handler` in a class *method*, which is an assignment to the worker global
+  — and the SharedWorker core is class-based, so that is precisely where it would be written.
+- `pattern-not-regex: 'onmessage\s*:'` — correct. It excludes the *declaration shape* wherever it
+  appears and nothing else. Note it must be **unanchored**: semgrep's `pattern-not-regex` is not
+  anchored at the match start, so `^onmessage\s*:` silently never fires.
+
+The general lesson: an exclusion written in terms of *where the code is* will over-suppress; write it
+in terms of *what the code is*. The fixture pins all of it — the shim field as `ok:`, three dangerous
+receiver forms in class methods and the bare form in a class method as `ruleid:` — so reverting to
+either wrong version fails the run.
 
 **Do not filter literals with a source-text regex.** An earlier revision excluded "URLs whose source text starts with a quote". It was wrong in
 both directions — `` `/x/${dirty}` `` and `'a' + dirty` escaped because they begin with a quote,

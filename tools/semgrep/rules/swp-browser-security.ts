@@ -103,6 +103,14 @@ class DangerousInsideAClass {
     // ruleid: swp-window-message-listener
     self.addEventListener('message', handler);
   }
+  // The receiverless form inside a class METHOD — an assignment to the worker global, not a field.
+  // A `pattern-not-inside: class` exclusion suppressed exactly this, and the SharedWorker core is
+  // class-based, so this is the case that distinguishes "exclude the declaration" from "exclude
+  // anything in a class".
+  wireBareGlobal(): void {
+    // ruleid: swp-window-message-listener
+    onmessage = handler;
+  }
 }
 
 // KNOWN GAPS (todoruleid = "should match, does not yet"). Both need the receiver to be tracked
