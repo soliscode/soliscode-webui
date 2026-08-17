@@ -1,0 +1,248 @@
+# Project rules for the SolisCode WebUI client (#139 slice 2).
+#
+# These encode invariants doc 09 §Browser-side asserts in prose and nothing enforced. They are NOT a
+# substitute for the registry packs (p/typescript, p/react, p/xss, p/secrets) that `pnpm sast` also
+# runs — those carry the general JS/TS security corpus. What is here is the part no off-the-shelf
+# pack can know: how THIS app is allowed to move data between windows, where its URLs may come from,
+# and what it may persist.
+#
+# Every rule has cases in swp-browser-security.ts, run by `pnpm sast:test`. A rule matching nothing
+# on the tree is indistinguishable from a rule that is broken; the fixture is what tells them apart.
+rules:
+  # doc 09 §Browser-side: "Multi-window trust: MessagePort/BroadcastChannel are same-origin by
+  # construction". That holds today by construction, not by enforcement — every cross-window path
+  # goes through the link bus. A window-level `message` listener is the one construct that breaks
+  # it, because `window` receives frames from any origin that has a handle to it.
+  - id: swp-window-message-listener
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Cross-window traffic goes through the link bus (@soliscode/connection), which is same-origin
+      by construction — see doc 09 §Browser-side "Multi-window trust". A window-level `message`
+      listener receives frames from ANY origin holding a handle to this window, so it must validate
+      `event.origin` and `event.source` itself. If you genuinely need one, that check is the design
+      review, not this lint.
+    # Enumerates the DANGEROUS receivers rather than allowlisting the safe ones: a port/channel
+    # handler is fine and common, so an allowlist would have to name every safe local variable.
+    # `self` matters here specifically — it is the global inside the SharedWorker.
+    patterns:
+      - pattern-either:
+          - pattern: window.addEventListener("message", ...)
+          - pattern: self.addEventListener("message", ...)
+          - pattern: globalThis.addEventListener("message", ...)
+          - pattern: top.addEventListener("message", ...)
+          - pattern: parent.addEventListener("message", ...)
+          - pattern: opener.addEventListener("message", ...)
+          # No receiver at all: the global one, which in a worker is `self`.
+          - pattern: addEventListener("message", ...)
+          - pattern: window.onmessage = $H
+          - pattern: self.onmessage = $H
+          - pattern: globalThis.onmessage = $H
+          # The handles above get the property form too — the two lists must stay in step.
+          - pattern: top.onmessage = $H
+          - pattern: parent.onmessage = $H
+          - pattern: opener.onmessage = $H
+          # No receiver, sibling of the bare addEventListener branch above — but NOT a class
+          # field. `onmessage: HostPort['onmessage'] = null` in the MessagePort shims
+          # (host-port.ts) is the SANCTIONED path, and the receiverless pattern matched it.
+          #
+          # The class exclusion is nested INSIDE this branch and must stay there. Hoisted to the
+          # rule's top-level `patterns:` it applies to every branch, which silently blinds the
+          # whole rule inside any class body — including a genuinely dangerous
+          # `window.addEventListener('message', …)` in a class method. Most of this client is
+          # class-based, so that is far worse than the false positive it fixes. Both directions are
+          # pinned in the fixture.
+          #
+          # (Matching the annotation instead with `onmessage: $T = $H` does NOT work — $T will not
+          # bind an indexed-access type like `HostPort['onmessage']`.)
+          - patterns:
+              - pattern: onmessage = $H
+              # Exclude the FIELD DECLARATION only — matched text beginning `onmessage:` is an
+              # annotated member, which is never an assignment to the global. Two rejected
+              # alternatives, both of which cost a review round:
+              #   `pattern-not: 'onmessage: $T = $H'` — $T will not bind an indexed-access type
+              #      like `HostPort['onmessage']`, so it never fires.
+              #   `pattern-not-inside: class $C {...}` — suppresses the branch anywhere in a class
+              #      body, so a bare `onmessage = handler` inside a class METHOD is missed. The
+              #      SharedWorker core is class-based, which is exactly where that would be written.
+              # UNANCHORED deliberately: semgrep's `pattern-not-regex` is not anchored at the
+              # match start, so `^onmessage\s*:` never fires. Safe unanchored — the matched text is
+              # an `onmessage = …` assignment, which can only contain `onmessage:` when it is the
+              # annotated declaration. Both directions are fixture cases.
+              - pattern-not-regex: 'onmessage\s*:'
+    paths:
+      exclude:
+        - '**/*.test.ts'
+        - '**/*.test.tsx'
+        - '**/e2e/**'
+        - '**/e2e-system/**'
+
+  # The companion to the above: even when the listener is legitimate, a wildcard target origin
+  # publishes the payload to whatever document happens to occupy the target window.
+  - id: swp-wildcard-post-message
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      `postMessage` with a `"*"` targetOrigin delivers to whatever document currently occupies the
+      target window — including one that navigated there after you captured the handle. Name the
+      origin, or use a MessagePort (which is bound to its peer and needs no origin at all).
+    patterns:
+      - pattern-either:
+          - pattern: $W.postMessage($MSG, "*", ...)
+          # No receiver — the same call on the global.
+          - pattern: postMessage($MSG, "*", ...)
+          # The options-object overload carries the same wildcard by another spelling.
+          - pattern: '$W.postMessage($MSG, {..., targetOrigin: "*", ...})'
+          - pattern: 'postMessage($MSG, {..., targetOrigin: "*", ...})'
+    paths:
+      exclude:
+        - '**/*.test.ts'
+        - '**/*.test.tsx'
+        - '**/e2e/**'
+        - '**/e2e-system/**'
+
+  # doc 09 §Principles: "The framework never stores credentials". Tokens live in the SharedWorker
+  # for the session; web storage is readable by any script on the origin and survives logout.
+  - id: swp-credentials-in-web-storage
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      doc 09 §Principles — the framework never stores credentials. Web storage is readable by any
+      script on this origin and outlives the session, so tokens belong in the SharedWorker's memory
+      (see @soliscode/connection), never here.
+    patterns:
+      - pattern-either:
+          - pattern: $STORE.setItem($K, ...)
+          # Index and property assignment are the same store write wearing a different hat. The $K
+          # regex leaves the quotes OPTIONAL so one expression covers `store['authToken']` and
+          # `store.authToken` alike.
+          - pattern: $STORE[$K] = $V
+          - pattern: $STORE.$K = $V
+      - metavariable-regex:
+          metavariable: $STORE
+          regex: ^((window|globalThis|self)\.)?(localStorage|sessionStorage)$
+      # Substring matching, deliberately biased toward over-matching: a false positive costs one
+      # annotated suppression, a false negative is a bearer token sitting in localStorage past
+      # logout. So `tokenizeCache` and `passwordless` would flag, and that is the intended side to
+      # err on. What is NOT acceptable is a fragment short enough to collide with ordinary words —
+      # a bare `auth` alternative flagged `localStorage.author` and `.authPreference`, so it was
+      # dropped in favour of naming `authorization`; `authToken` is still caught via `token`.
+      - metavariable-regex:
+          metavariable: $K
+          regex: (?i)^["'`]?.*(token|secret|credential|password|passwd|jwt|bearer|api[_-]?key|authorization).*["'`]?$
+
+  # The gap eslint cannot reach: `react/jsx-no-script-url` only sees LITERAL `javascript:` URLs, so
+  # a URL arriving through a variable is unchecked. Metadata is server-validated but not
+  # origin-bound, and there is no CSP yet (#140) to bound where a request may go.
+  - id: swp-unvalidated-url-sink
+    languages: [typescript]
+    severity: WARNING
+    message: >-
+      A non-literal URL reaching a navigation/fetch sink. If it can come from published metadata,
+      scheme-check it first — metadata is server-validated but not origin-bound, and with no CSP
+      (#140) nothing bounds where the browser is sent. Known instance: #141.
+    patterns:
+      - pattern-either:
+          - pattern: <img src={$X} ... />
+          - pattern: <iframe src={$X} ... />
+          - pattern: <a href={$X} ... />
+          - pattern: <script src={$X} ... />
+      # semgrep normalises `src="x"` to the same shape as `src={x}`, so `{$X}` binds string
+      # literals too. A literal is author-written, not attacker-supplied — and eslint's
+      # `react/jsx-no-script-url` already covers a literal `javascript:`. Excluded explicitly, and
+      # the fixture pins both directions so this cannot silently invert.
+      - pattern-not: <$EL src="..." ... />
+      - pattern-not: <$EL href="..." ... />
+    paths:
+      exclude:
+        - '**/*.test.ts'
+        - '**/*.test.tsx'
+        - '**/e2e/**'
+        - '**/e2e-system/**'
+
+  # The imperative counterpart of the rule above. `swp-unvalidated-url-sink` is JSX-only by
+  # construction — it matches elements — so navigation done through the DOM API is invisible to it.
+  # Same invariant, different syntax: a non-literal URL deciding where the browser goes.
+  # `fetch()` is deliberately NOT here: it is not a navigation sink, and the app calls its own
+  # endpoints constantly, so including it would be pure noise.
+  - id: swp-unvalidated-navigation-sink
+    languages: [typescript, javascript]
+    severity: WARNING
+    message: >-
+      A non-literal URL deciding where the browser navigates. Same requirement as
+      `swp-unvalidated-url-sink`: if the value can reach here from published metadata or a URL
+      fragment, scheme-check it — `javascript:` in a navigation sink DOES execute, unlike in an
+      `<img src>`. If it is same-origin by construction, say so at the call site and suppress.
+    patterns:
+      - pattern-either:
+          - pattern: $X.location.href = $URL
+          - pattern: location.href = $URL
+          # Receivers enumerated for the bare `.location =` form. `$X.location = $URL` matched any
+          # object with a `location` property, which is a plain over-match; the `.location.href`
+          # chain above is safe to leave generic because it is only ever a Location.
+          - pattern: window.location = $URL
+          - pattern: self.location = $URL
+          - pattern: top.location = $URL
+          - pattern: parent.location = $URL
+          - pattern: opener.location = $URL
+          - pattern: globalThis.location = $URL
+          - pattern: location = $URL
+          - pattern: $X.location.assign($URL)
+          - pattern: $X.location.replace($URL)
+          - pattern: location.assign($URL)
+          - pattern: location.replace($URL)
+          # Receivers enumerated, NOT `$X.open(...)`: this codebase has dialogService.open(),
+          # windowOpener.open() and antd's notification.open(), and the generic form matched all
+          # three. A rule that cries wolf on the notification centre gets switched off.
+          - pattern: window.open($URL, ...)
+          - pattern: self.open($URL, ...)
+          - pattern: globalThis.open($URL, ...)
+          - pattern: top.open($URL, ...)
+          - pattern: parent.open($URL, ...)
+          - pattern: opener.open($URL, ...)
+          # No receiver: the global `open`, which is `window.open`.
+          - pattern: open($URL, ...)
+      # Exclude author-written LITERAL destinations, by shape rather than by source text. An earlier
+      # revision used `metavariable-regex: ^[^"'`]` ("does not start with a quote") and it was wrong
+      # in both directions — it let `` `/x/${dirty}` `` and `'a' + dirty` through because they START
+      # with a quote, while flagging a parenthesised literal and any const-extracted safe URL.
+      # `"..."` matches the literal as an AST node, so interpolation and concatenation stay caught
+      # and constant propagation resolves the const case. Every one of those five is in the fixture.
+      - pattern-not: $ANY.location.href = "..."
+      - pattern-not: location.href = "..."
+      - pattern-not: $ANY.location = "..."
+      - pattern-not: $ANY.location.assign("...")
+      - pattern-not: $ANY.location.replace("...")
+      - pattern-not: location.assign("...")
+      - pattern-not: location.replace("...")
+      - pattern-not: $ANY.open("...", ...)
+      - pattern-not: open("...", ...)
+      - pattern-not: location = "..."
+
+    paths:
+      exclude:
+        - '**/*.test.ts'
+        - '**/*.test.tsx'
+        - '**/e2e/**'
+        - '**/e2e-system/**'
+
+  # doc 09 §Browser-side, the sinks a property/method blacklist structurally cannot see: the sink
+  # named as a STRING. eslint's no-unsanitized and no-restricted-properties both key on the
+  # property being written, so `setAttribute('srcdoc', dirty)` walks straight past them.
+  - id: swp-html-sink-via-set-attribute
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Setting an HTML/URL-bearing attribute by name evades the eslint sink rules, which key on the
+      property being written rather than the string naming it. Assign the property directly (so the
+      lint gate can see it) or, for markup, use React/`textContent` as doc 09 §Browser-side requires.
+    patterns:
+      - pattern-either:
+          - pattern: $EL.setAttribute($ATTR, ...)
+          # setAttributeNS takes the namespace first, so the attribute name is the SECOND argument.
+          - pattern: $EL.setAttributeNS($NS, $ATTR, ...)
+      - metavariable-regex:
+          metavariable: $ATTR
+          # The closing quote is OPTIONAL because semgrep binds a backtick literal as `` `srcdoc ``
+          # — leading tick, no trailing one. Assuming symmetry here silently dropped that shape.
+          regex: (?i)^["'`](srcdoc|innerhtml|outerhtml|href|xlink:href|src|srcset|formaction|action)["'`]?$

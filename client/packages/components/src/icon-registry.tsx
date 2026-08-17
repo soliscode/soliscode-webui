@@ -52,6 +52,11 @@ export function resolveIcon(ref: IconRef | undefined): ReactElement | undefined 
     return undefined;
   }
   if (typeof ref === 'object') {
+    // `asset` is metadata-supplied and unvalidated — tracked as #141, and the one true finding this
+    // rule has. Suppressed rather than fixed here because the fix is a choice #141 has to make first
+    // (client-side scheme allowlist vs server-side publish validation vs a CSP `img-src`), and
+    // picking one in passing would be picking it by accident. Remove the directive when #141 lands.
+    // nosemgrep: swp-unvalidated-url-sink
     return (
       <img
         src={ref.asset}

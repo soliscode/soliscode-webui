@@ -10,3 +10,8 @@ docs/
 # Codec vectors are tool-maintained fixtures (PIN_VECTORS writes JSON.stringify form);
 # keep prettier off them so pinning and format:check don't fight.
 protocol/swp/vectors/
+# Semgrep rule fixtures: prettier normalises away the exact syntax under test (it strips the parens
+# from the parenthesised-literal case), and semgrep's `ruleid:`/`ok:` annotations bind to the NEXT
+# line, so any reflow silently rebinds an expectation. Same reason as the codec vectors above.
+tools/semgrep/rules/*.ts
+tools/semgrep/rules/*.tsx
