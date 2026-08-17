@@ -99,22 +99,36 @@ test('runtime-injected stylesheets are not blocked by the policy', async ({ page
   // document.head at runtime (the dock theme, the grid, the dialog reduced-motion block, and AntD's
   // cssinjs). Assert on the INJECTED SHEET rather than on a rendered panel, so the test proves the
   // directive works without depending on which views happen to be open.
+  // WAIT for the sheet rather than snapshotting: the dock mounts asynchronously after `connected`,
+  // so reading the style list immediately is a race — it made this test flaky exactly once before
+  // this poll was added, which is precisely how an e2e flake gets normalised (#130).
+  await expect
+    .poll(
+      () => page.evaluate(() => document.getElementById('sc-dock-theme')?.textContent.length ?? 0),
+      { timeout: 20_000 }
+    )
+    .toBeGreaterThan(0);
+
+  // More than one injector should have run by now; the dock theme is just the one with a stable id.
   const injected = await page.evaluate(() =>
     [...document.querySelectorAll('style')]
       .map((el) => ({ id: el.id, length: el.textContent.length }))
-      .filter((s) => s.length > 0)
+      .filter((entry) => entry.length > 0)
   );
   expect(injected.length, 'no runtime <style> survived the policy').toBeGreaterThan(0);
-  // The dock theme is injected unconditionally by the shell, so it is the stable one to name.
-  expect(injected.map((s) => s.id)).toContain('sc-dock-theme');
 
-  // Present is not the same as applied: a blocked sheet can still be in the DOM. Assert a value that
-  // only exists if the CSS actually took effect.
-  const dockStyled = await page.evaluate(() => {
-    const el = document.querySelector('.dv-dockview, .sc-dock, [class*="dockview"]');
-    return el !== null && getComputedStyle(el).display !== '';
-  });
-  expect(dockStyled, 'dock styles did not apply').toBe(true);
+  // Present is not the same as applied: a blocked sheet can still sit in the DOM. The dock theme
+  // styles `.dv-*` elements, so read a property it actually sets.
+  await expect
+    .poll(
+      async () =>
+        await page.evaluate(() => {
+          const el = document.querySelector('.dv-dockview');
+          return el === null ? null : getComputedStyle(el).backgroundColor;
+        }),
+      { timeout: 20_000 }
+    )
+    .not.toBeNull();
 
   expect(await violations()).toEqual([]);
 });

@@ -56,7 +56,11 @@ function idpOriginsFrom(env) {
  * @param {object} opts
  * @param {'dev'|'preview'} opts.mode
  * @param {number} opts.port the app's own port — dev's HMR websocket rides it
- * @param {Record<string,string|undefined>} [opts.env] defaults to `process.env`
+ * @param {Record<string,string|undefined>} [opts.env] Vite's `loadEnv(mode, cwd, '')` result, NOT
+ *   `process.env` — the apps read their OIDC endpoints through `import.meta.env`, which Vite fills
+ *   from `.env` files too. Reading `process.env` would omit the IdP origin from `connect-src`
+ *   exactly when OIDC is configured the normal way, blocking the token exchange in production while
+ *   dev (no OIDC) looked fine. Defaults to `process.env` only so a bare call still works in tests.
  */
 export function viteSecurityHeaders({ mode, port, env = process.env }) {
   return securityHeaders({
