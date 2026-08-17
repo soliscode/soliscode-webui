@@ -47,6 +47,11 @@ Run these before opening or merging an MR; **all must be green.**
   not a duplicate of `pnpm lint` — it catches a rule that is *configured but not covering*).
   `pnpm sast` runs Semgrep, `pnpm sast:test` its rule fixtures. Semgrep must be on `PATH`
   (`brew install semgrep`); its first run fetches the registry packs, so it needs network once.
+  `pnpm csp:test` covers the CSP builder (`tools/csp`, ADR-0025) — the shell's policy is emitted by
+  the Vite dev/preview servers, so **after changing the policy, kill any running preview**
+  (`lsof -ti:4173 | xargs kill`): `vite preview` reads its config once at startup and
+  `reuseExistingServer` will otherwise serve the old header and turn `csp.spec.ts` green against a
+  policy you just broke.
 - ESLint uses `typescript-eslint` **strictTypeChecked** (root `eslint.config.mjs`). Common gotchas:
   `no-confusing-void-expression` (brace arrows that call a `void` function), `no-unnecessary-condition`,
   `restrict-template-expressions` (wrap numbers with `String(...)`), `no-floating-promises`, and

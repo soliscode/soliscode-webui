@@ -13,6 +13,7 @@
     "demo": "bash tools/run-demo.sh",
     "lint": "turbo run lint",
     "lint:selftest": "node tools/eslint-security/selftest.mjs",
+    "csp:test": "node --test tools/csp/csp.test.mjs tools/csp/vite.test.mjs",
     "sast": "semgrep --config tools/semgrep/rules --config p/typescript --config p/react --config p/xss --config p/secrets client/ --error --metrics=off",
     "sast:test": "semgrep --test --config tools/semgrep/rules tools/semgrep/rules --metrics=off",
     "typecheck": "turbo run typecheck",
