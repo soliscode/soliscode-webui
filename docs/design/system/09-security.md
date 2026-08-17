@@ -104,10 +104,18 @@ The XSS bullet above is enforced, not merely asserted. `pnpm lint` (CI `build:cl
 The rest of the `security` pack runs too, but it is Node-surface (`child_process`, `Buffer`,
 non-literal `fs`/`require`) and no browser code reaches it; only the four above are claimed.
 
-Two `security/*` rules are subtracted with cause, and the Node-surface rules are scoped off for
-tests/e2e/build config (repo-controlled input, not an attack surface); the reasoning is in
-`eslint.config.mjs` beside each. All are **errors** — the pack ships at `warn`, and `pnpm lint`
-does not fail on warnings.
+All are **errors** — the pack ships at `warn`, and `pnpm lint` does not fail on warnings. Two
+subtractions and one scope limit, with the reasoning in `eslint.config.mjs` beside each:
+
+- `security/detect-object-injection` and `security/detect-possible-timing-attacks` are **off
+  everywhere** — the first is unusable under `noUncheckedIndexedAccess`, the second is an
+  identifier-name heuristic matching only staleness counters here.
+- In **tests, e2e/e2e-system specs and build config** — repo-controlled input, not an attack
+  surface — the Node-surface rules (`detect-non-literal-fs-filename`, `detect-non-literal-require`,
+  `detect-child-process`) are off, **and so are `detect-non-literal-regexp` and
+  `detect-unsafe-regex`**, both of which the table above claims. Those two are therefore claimed for
+  *source* only; `detect-eval-with-expression` is deliberately left on everywhere, so this is a
+  narrow carve-out rather than a blanket test exemption. Both suites are pinned in the self-test.
 
 `pnpm lint:selftest` (`tools/eslint-security/selftest.mjs`) guards both ways a lint gate fails
 silently:
