@@ -139,7 +139,14 @@ rules:
       - pattern-either:
           - pattern: $X.location.href = $URL
           - pattern: location.href = $URL
-          - pattern: $X.location = $URL
+          # Receivers enumerated for the bare `.location =` form. `$X.location = $URL` matched any
+          # object with a `location` property, which is a plain over-match; the `.location.href`
+          # chain above is safe to leave generic because it is only ever a Location.
+          - pattern: window.location = $URL
+          - pattern: self.location = $URL
+          - pattern: top.location = $URL
+          - pattern: parent.location = $URL
+          - pattern: opener.location = $URL
           - pattern: $X.location.assign($URL)
           - pattern: $X.location.replace($URL)
           - pattern: location.assign($URL)
@@ -152,11 +159,20 @@ rules:
           - pattern: globalThis.open($URL, ...)
           - pattern: top.open($URL, ...)
           - pattern: parent.open($URL, ...)
-      # Anything whose source text starts with a quote or backtick is author-written, not
-      # attacker-supplied. This is a source-text test, which is exactly why the fixture pins it.
-      - metavariable-regex:
-          metavariable: $URL
-          regex: ^[^"'`].*
+      # Exclude author-written LITERAL destinations, by shape rather than by source text. An earlier
+      # revision used `metavariable-regex: ^[^"'`]` ("does not start with a quote") and it was wrong
+      # in both directions — it let `` `/x/${dirty}` `` and `'a' + dirty` through because they START
+      # with a quote, while flagging a parenthesised literal and any const-extracted safe URL.
+      # `"..."` matches the literal as an AST node, so interpolation and concatenation stay caught
+      # and constant propagation resolves the const case. Every one of those five is in the fixture.
+      - pattern-not: $ANY.location.href = "..."
+      - pattern-not: location.href = "..."
+      - pattern-not: $ANY.location = "..."
+      - pattern-not: $ANY.location.assign("...")
+      - pattern-not: $ANY.location.replace("...")
+      - pattern-not: location.assign("...")
+      - pattern-not: location.replace("...")
+      - pattern-not: $ANY.open("...", ...)
     paths:
       exclude:
         - '**/*.test.ts'

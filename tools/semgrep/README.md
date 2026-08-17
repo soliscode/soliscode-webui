@@ -59,6 +59,14 @@ semgrep ever gains the capability:
 | `window['addEventListener']('message', …)` | computed member access |
 | `const k = 'authToken'; localStorage.setItem(k, …)` | `metavariable-regex` matches the literal text bound to the metavariable; it does not see a propagated constant |
 | `el.setAttribute(ATTR, …)` with a const `ATTR` | same |
+| `win.location = url` on a **local** window handle | the bare `.location =` form enumerates receivers, because the generic `$X.location = $URL` over-matched any object with a `location` property. The `.location.href` chain on the same handle *is* caught — it is only ever a `Location`, and it is the form app-shell actually uses |
+
+One trap worth naming, because it is easy to reinvent: **do not filter literals with a source-text
+regex.** An earlier revision excluded "URLs whose source text starts with a quote". It was wrong in
+both directions — `` `/x/${dirty}` `` and `'a' + dirty` escaped because they begin with a quote,
+while a parenthesised literal and any const-extracted safe URL were flagged. Excluding the literal
+by AST shape (`pattern-not: … = "..."`) is right on all five, because semgrep resolves propagated
+constants for pattern matching. All five are pinned in the fixture.
 
 That is an acceptable ceiling because of what these rules are **for**: they are tripwires against
 writing a dangerous construct *by accident*, in a codebase where the invariant currently holds

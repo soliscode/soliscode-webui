@@ -24,6 +24,8 @@ const EVENT_NAME = 'message';
 const CREDENTIAL_KEY = 'authToken';
 const ATTR_NAME = 'srcdoc';
 const WILDCARD = '*';
+const SAFE_PATH = '/dashboard';
+declare const plainObject: { location: string };
 declare const dialogService: { open: (id: string) => void };
 declare const notification: { open: (cfg: { message: string }) => void };
 
@@ -113,20 +115,50 @@ window.open(untrusted, '_blank');
 // ruleid: swp-unvalidated-navigation-sink
 self.open(untrusted);
 
-// A literal destination is author-written. The $URL regex is a SOURCE-TEXT test (does it start
-// with a quote), so these cases are what keep it from inverting.
+// Interpolation and concatenation are attacker-influenced even though the expression BEGINS with a
+// quote. An earlier revision excluded literals with a source-text regex ("does not start with a
+// quote") and let both of these through — these two cases exist to keep that mistake from returning.
+// ruleid: swp-unvalidated-navigation-sink
+window.location.href = `/x/${untrusted}`;
+// ruleid: swp-unvalidated-navigation-sink
+window.location.href = 'a' + untrusted;
+// ruleid: swp-unvalidated-navigation-sink
+window.location.href = untrusted as string;
+// ruleid: swp-unvalidated-navigation-sink
+window.location.replace(String(untrusted));
+
+// Author-written literal destinations, in the shapes that same source-text regex got wrong: a
+// template with no interpolation, a parenthesised literal, and a const-extracted one (which only
+// resolves because semgrep propagates constants into pattern matching).
 // ok: swp-unvalidated-navigation-sink
 window.location.href = '/dashboard';
+// ok: swp-unvalidated-navigation-sink
+window.location.href = `/dashboard`;
+// ok: swp-unvalidated-navigation-sink
+window.location.href = ('/parenthesised');
+// ok: swp-unvalidated-navigation-sink
+window.location.href = SAFE_PATH;
 // ok: swp-unvalidated-navigation-sink
 window.open('/panel', '_blank');
 // ok: swp-unvalidated-navigation-sink
 window.open('', 'named-target');
+// A plain object that happens to have a `location` property. The generic `$X.location = $URL` form
+// matched this, which is why the bare-assignment receivers are enumerated.
+// ok: swp-unvalidated-navigation-sink
+plainObject.location = untrusted;
 // Receivers that merely have an `open` method. The generic `$X.open(...)` form matched all of
 // these — antd's notification centre included — which is how a rule earns being switched off.
 // ok: swp-unvalidated-navigation-sink
 dialogService.open(untrusted);
 // ok: swp-unvalidated-navigation-sink
 notification.open({ message: untrusted });
+
+// KNOWN GAP — the bare `.location =` form on a LOCAL window handle. Enumerating receivers there is
+// what stopped `plainObject.location` over-matching; the cost is this shape. The `.location.href`
+// chain on the same handle IS caught (it is only ever a Location), which is the form app-shell
+// actually uses.
+// todoruleid: swp-unvalidated-navigation-sink
+win.location = untrusted;
 
 // --- swp-credentials-in-web-storage ----------------------------------------------------------
 // ruleid: swp-credentials-in-web-storage
