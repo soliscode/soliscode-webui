@@ -42,17 +42,25 @@ rules:
           - pattern: top.onmessage = $H
           - pattern: parent.onmessage = $H
           - pattern: opener.onmessage = $H
-          # No receiver, sibling of the bare addEventListener branch above.
-          - pattern: onmessage = $H
-      # ...but NOT a class field. `onmessage: HostPort['onmessage'] = null` in the MessagePort
-      # shims (host-port.ts) is the SANCTIONED path, and the receiverless pattern matched it. A
-      # declaration inside a class body is a member, never an assignment to the global.
-      # (Matching the annotation with `onmessage: $T = $H` does NOT work — $T will not bind an
-      # indexed-access type like `HostPort['onmessage']`.)
-      - pattern-not-inside: |
-          class $C {
-            ...
-          }
+          # No receiver, sibling of the bare addEventListener branch above — but NOT a class
+          # field. `onmessage: HostPort['onmessage'] = null` in the MessagePort shims
+          # (host-port.ts) is the SANCTIONED path, and the receiverless pattern matched it.
+          #
+          # The class exclusion is nested INSIDE this branch and must stay there. Hoisted to the
+          # rule's top-level `patterns:` it applies to every branch, which silently blinds the
+          # whole rule inside any class body — including a genuinely dangerous
+          # `window.addEventListener('message', …)` in a class method. Most of this client is
+          # class-based, so that is far worse than the false positive it fixes. Both directions are
+          # pinned in the fixture.
+          #
+          # (Matching the annotation instead with `onmessage: $T = $H` does NOT work — $T will not
+          # bind an indexed-access type like `HostPort['onmessage']`.)
+          - patterns:
+              - pattern: onmessage = $H
+              - pattern-not-inside: |
+                  class $C {
+                    ...
+                  }
     paths:
       exclude:
         - '**/*.test.ts'

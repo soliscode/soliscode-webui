@@ -73,8 +73,18 @@ The rules enumerate the *dangerous* receivers (`window`, `self`, `globalThis`, `
 handler is legitimate and common: an allowlist would have to name every safe local variable in the
 codebase and would fail open on the first one it did not know.
 
-One trap worth naming, because it is easy to reinvent: **do not filter literals with a source-text
-regex.** An earlier revision excluded "URLs whose source text starts with a quote". It was wrong in
+Two traps worth naming, because both are easy to reinvent.
+
+**Scope a `pattern-not-inside` to the branch that needs it.** The bare `onmessage = $H` branch needs
+a class exclusion (`onmessage: HostPort['onmessage'] = null` on a MessagePort shim is the sanctioned
+path). Written at the rule's top-level `patterns:`, that exclusion applies to *every* branch and
+silently blinds the whole rule inside any class body — including a genuinely dangerous
+`window.addEventListener('message', …)` in a class method. Most of this client is class-based, so
+that is far worse than the false positive it fixes. It belongs nested inside its own branch, and the
+fixture pins both directions: the shim field is `ok:`, and three dangerous-in-class cases are
+`ruleid:`. Hoisting the exclusion fails the run with `missed lines: [96, 100, 104]`.
+
+**Do not filter literals with a source-text regex.** An earlier revision excluded "URLs whose source text starts with a quote". It was wrong in
 both directions — `` `/x/${dirty}` `` and `'a' + dirty` escaped because they begin with a quote,
 while a parenthesised literal and any const-extracted safe URL were flagged. Excluding the literal
 by AST shape (`pattern-not: … = "..."`) is right on all five, because semgrep resolves propagated

@@ -86,6 +86,25 @@ class PortShim {
   onmessage: ((e: MessageEvent) => void) | null = null;
 }
 
+// ...and the other half of that fix, which matters MORE. The class exclusion above must stay nested
+// inside its own branch. Hoisted to the rule's top-level `patterns:` it applied to every branch and
+// silently blinded the whole rule inside any class body — and most of this client is class-based.
+// These three are the difference between a scoped exclusion and a blind rule.
+class DangerousInsideAClass {
+  wire(): void {
+    // ruleid: swp-window-message-listener
+    window.addEventListener('message', handler);
+  }
+  wireProperty(): void {
+    // ruleid: swp-window-message-listener
+    window.onmessage = handler;
+  }
+  wireWorkerGlobal(): void {
+    // ruleid: swp-window-message-listener
+    self.addEventListener('message', handler);
+  }
+}
+
 // KNOWN GAPS (todoruleid = "should match, does not yet"). Both need the receiver to be tracked
 // through a local alias, which semgrep OSS does not do for object identity. Accepted: these rules
 // are tripwires against writing the construct by accident, and nobody aliases `window` by accident.
