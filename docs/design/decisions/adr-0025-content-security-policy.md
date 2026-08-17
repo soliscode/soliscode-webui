@@ -124,7 +124,7 @@ Styles get `'unsafe-inline'`, and the first draft dismissed the alternatives too
 them properly:
 
 - **Hashing the static `<style>` blocks is viable** and would be worth doing on its own. It is not
-  sufficient, because of the three *runtime* injectors (§Constraints 2).
+  sufficient, because of the four *runtime* injectors (§Constraints 2).
 - **AntD/cssinjs runtime injection cannot be hash-whitelisted** in practice — the emitted CSS varies
   with theme tokens, mounted components and portals.
 - **Nonces require a per-response nonce.** A statically-served shell cannot generate one, and a
@@ -146,8 +146,15 @@ for progress on the underlying constraint.
 ### 3. One builder; the monolith owns only what it serves
 
 **Option (b) from the first draft.** The CSP is built by a single `buildCsp({ wsOrigins,
-idpOrigins, mode })` function in the client workspace, consumed by the Vite `server.headers` and
-`preview.headers` config. A checked-in JSON plus a Java cross-language fixture is ceremony for
+idpOrigins, mode })` function in `tools/csp`, emitted by a small Vite plugin (`cspPlugin`) that both
+apps install.
+
+**Per request, not via static `headers` config** — a correction made during implementation. The app
+builds its socket URL at runtime from `location.hostname`, so a policy baked at config time would
+name `localhost` and then block the socket for anyone using `vite --host`, `127.0.0.1`, or a LAN
+address. Deriving the SWP origin from the request's `Host` header makes the policy track exactly what
+the app will dial — and is *tighter* than the alternative, since it names one host rather than every
+host someone might use. `SWP_WS_ORIGINS` overrides for deployments where the socket is elsewhere. A checked-in JSON plus a Java cross-language fixture is ceremony for
 behaviour Java does not own: the monolith does not serve the shell.
 
 The monolith emits only headers it genuinely owns today — `X-Content-Type-Options: nosniff`,
@@ -188,8 +195,14 @@ env-specific `connect-src` contains exactly the expected origins; and the dev de
 **E2E** (Playwright): parse the actual response header; attach the `securitypolicyviolation`
 listener **before** navigation; and assert **functional** state (connected, authenticated, rows
 flowing) rather than trusting the violation stream — violation events can miss parse-time failures
-and anything happening in the worker realm. Cover the shell, `?fallback` (leader mode), `#swpDialog`,
-a multi-window open, and an icon + sound asset.
+and anything happening in the worker realm.
+
+**As implemented**, the e2e covers: the shell booting connected under the policy, `?fallback` (leader
+mode — the same `connect-src` has to hold in the window realm), a second window, every served
+document carrying the header, and a runtime-injected `<style>` sentinel proving `style-src` allows
+what the four injectors do. It does **not** cover `#swpDialog`, live rows, or an icon/sound asset —
+those paths were reviewed as compatible (same-origin code, already-allowed styles, the existing
+socket) but are not exercised by a test. Adding them is worthwhile; claiming them is not.
 
 ## Consequences
 

@@ -8,7 +8,7 @@
 // these files. They caught a `*/` inside a block comment closing it early.
 import { test, describe } from 'node:test';
 import assert from 'node:assert/strict';
-import { viteSecurityHeaders } from './vite.mjs';
+import { securityHeadersForHost } from './vite.mjs';
 
 const parse = (p) =>
   Object.fromEntries(
@@ -18,49 +18,84 @@ const parse = (p) =>
     })
   );
 
-describe('viteSecurityHeaders', () => {
-  test('preview names both local spellings of the SWP socket, no HMR', () => {
-    const c = parse(
-      viteSecurityHeaders({ mode: 'preview', port: 4173, env: {} })['Content-Security-Policy']
-    );
+const cspFor = (opts) => parse(securityHeadersForHost(opts)['Content-Security-Policy']);
+
+describe('securityHeadersForHost', () => {
+  test('the SWP origin follows the PAGE host, which is what the app dials', () => {
+    // The app builds its socket URL from location.hostname, so a baked-in `localhost` would block
+    // the socket for anyone using `vite --host` or a LAN address. This is that coupling, pinned.
+    const c = cspFor({ mode: 'preview', host: '192.168.1.50:4173', env: {} });
     assert.deepEqual(c['connect-src'], [
       "'self'",
-      'ws://localhost:8080',
-      'wss://localhost:8080',
-      'ws://127.0.0.1:8080',
-      'wss://127.0.0.1:8080',
+      'ws://192.168.1.50:8080',
+      'wss://192.168.1.50:8080',
     ]);
-    assert.deepEqual(c['worker-src'], ["'self'"]);
   });
-  test('dev adds HMR + blob:, nothing else', () => {
-    const c = parse(
-      viteSecurityHeaders({ mode: 'dev', port: 4174, env: {} })['Content-Security-Policy']
+
+  test('127.0.0.1 and localhost each get their own origin — they are not the same to CSP', () => {
+    assert.ok(
+      cspFor({ mode: 'preview', host: '127.0.0.1:4173', env: {} })['connect-src'].includes(
+        'ws://127.0.0.1:8080'
+      )
     );
-    assert.ok(c['connect-src'].includes('ws://localhost:4174'));
-    assert.deepEqual(c['worker-src'], ["'self'", 'blob:']);
-    assert.deepEqual(c['script-src'], ["'self'"]);
+    assert.ok(
+      cspFor({ mode: 'preview', host: 'localhost:4173', env: {} })['connect-src'].includes(
+        'ws://localhost:8080'
+      )
+    );
   });
-  test('OIDC env flows into connect-src as origins', () => {
-    const c = parse(
-      viteSecurityHeaders({
-        mode: 'preview',
-        port: 4173,
-        env: {
-          VITE_OIDC_TOKEN_ENDPOINT: 'https://idp.example.com/realms/x/token',
-          VITE_OIDC_AUTH_ENDPOINT: 'https://idp.example.com/realms/x/auth',
-        },
-      })['Content-Security-Policy']
+
+  test('a bracketed IPv6 host survives the port strip', () => {
+    assert.ok(
+      cspFor({ mode: 'preview', host: '[::1]:4173', env: {} })['connect-src'].includes(
+        'ws://[::1]:8080'
+      )
     );
+  });
+
+  test('a host with no port still works', () => {
+    assert.ok(
+      cspFor({ mode: 'preview', host: 'app.example.com', env: {} })['connect-src'].includes(
+        'wss://app.example.com:8080'
+      )
+    );
+  });
+
+  test('dev adds the HMR socket on the page host, plus blob: workers — and nothing else', () => {
+    const dev = cspFor({ mode: 'dev', host: 'localhost:4174', env: {} });
+    const preview = cspFor({ mode: 'preview', host: 'localhost:4174', env: {} });
+    assert.ok(dev['connect-src'].includes('ws://localhost:4174'));
+    assert.deepEqual(dev['worker-src'], ["'self'", 'blob:']);
+    assert.deepEqual(preview['worker-src'], ["'self'"]);
+    assert.deepEqual(dev['script-src'], ["'self'"]);
+    const differing = Object.keys(preview).filter((k) => dev[k].join(' ') !== preview[k].join(' '));
+    assert.deepEqual(differing.sort(), ['connect-src', 'worker-src']);
+  });
+
+  test('OIDC env flows into connect-src as origins, deduped', () => {
+    const c = cspFor({
+      mode: 'preview',
+      host: 'localhost:4173',
+      env: {
+        VITE_OIDC_TOKEN_ENDPOINT: 'https://idp.example.com/realms/x/token',
+        VITE_OIDC_AUTH_ENDPOINT: 'https://idp.example.com/realms/x/auth',
+      },
+    });
     assert.equal(c['connect-src'].filter((s) => s === 'https://idp.example.com').length, 1);
   });
-  test('SWP_WS_ORIGINS overrides the local defaults', () => {
-    const c = parse(
-      viteSecurityHeaders({
-        mode: 'preview',
-        port: 4173,
-        env: { SWP_WS_ORIGINS: 'wss://api.prod.example.com' },
-      })['Content-Security-Policy']
-    );
-    assert.deepEqual(c['connect-src'], ["'self'", 'wss://api.prod.example.com']);
+
+  test('SWP_WS_ORIGINS overrides the host-derived default entirely', () => {
+    const c = cspFor({
+      mode: 'preview',
+      host: 'localhost:4173',
+      env: { SWP_WS_ORIGINS: 'wss://swp.prod.example.com' },
+    });
+    assert.deepEqual(c['connect-src'], ["'self'", 'wss://swp.prod.example.com']);
+  });
+
+  test('companion headers ride along', () => {
+    const h = securityHeadersForHost({ mode: 'preview', host: 'localhost:4173', env: {} });
+    assert.equal(h['X-Content-Type-Options'], 'nosniff');
+    assert.equal(h['X-Frame-Options'], 'DENY');
   });
 });

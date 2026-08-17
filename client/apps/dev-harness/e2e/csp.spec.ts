@@ -117,18 +117,24 @@ test('runtime-injected stylesheets are not blocked by the policy', async ({ page
   );
   expect(injected.length, 'no runtime <style> survived the policy').toBeGreaterThan(0);
 
-  // Present is not the same as applied: a blocked sheet can still sit in the DOM. The dock theme
-  // styles `.dv-*` elements, so read a property it actually sets.
-  await expect
-    .poll(
-      async () =>
-        await page.evaluate(() => {
-          const el = document.querySelector('.dv-dockview');
-          return el === null ? null : getComputedStyle(el).backgroundColor;
-        }),
-      { timeout: 20_000 }
-    )
-    .not.toBeNull();
+  // Present is not the same as APPLIED — a blocked <style> still sits in the DOM, and reading a
+  // computed property off a dock element mostly proves the element exists. So inject a sentinel
+  // sheet the same way the app's injectors do and read back a value only that rule can produce.
+  // This is the direct test of `style-src 'unsafe-inline'` for runtime injection, independent of
+  // any dock/AntD internals.
+  const sentinel = await page.evaluate(() => {
+    const style = document.createElement('style');
+    style.textContent = '#sc-csp-sentinel { outline-width: 7px; }';
+    document.head.appendChild(style);
+    const probe = document.createElement('div');
+    probe.id = 'sc-csp-sentinel';
+    document.body.appendChild(probe);
+    const applied = getComputedStyle(probe).outlineWidth;
+    probe.remove();
+    style.remove();
+    return applied;
+  });
+  expect(sentinel, 'a runtime-injected <style> did not take effect').toBe('7px');
 
   expect(await violations()).toEqual([]);
 });

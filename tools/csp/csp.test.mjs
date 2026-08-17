@@ -254,6 +254,22 @@ describe('toOrigin', () => {
   test('accepts a bare origin unchanged', () => {
     assert.equal(toOrigin('wss://api.example.com'), 'wss://api.example.com');
   });
+
+  // The shapes a real deployment actually produces. Each of these silently emitting the WRONG
+  // source would present as "the socket/IdP is blocked for no reason", so pin the normalisation.
+  test('keeps IPv6 hosts bracketed', () => {
+    assert.equal(toOrigin('ws://[::1]:8080/swp'), 'ws://[::1]:8080');
+  });
+  test('drops an explicit DEFAULT port — CSP treats it as equivalent', () => {
+    assert.equal(toOrigin('https://idp.example.com:443/token'), 'https://idp.example.com');
+    assert.equal(toOrigin('wss://api.example.com:443/swp'), 'wss://api.example.com');
+  });
+  test('lowercases scheme and host', () => {
+    assert.equal(toOrigin('HTTPS://Example.COM'), 'https://example.com');
+  });
+  test('strips userinfo — credentials in a CSP source would be nonsense', () => {
+    assert.equal(toOrigin('https://user:secret@idp.example.com/token'), 'https://idp.example.com');
+  });
 });
 
 describe('securityHeaders', () => {

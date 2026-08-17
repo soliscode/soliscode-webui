@@ -1,9 +1,7 @@
 import { defineConfig, loadEnv } from 'vite';
 // The client CSP (ADR-0025, #140). One builder, shared with dev-harness — a policy copied per app
 // would drift, and the drift would be invisible until it broke in exactly one of them.
-import { viteSecurityHeaders } from '../../../tools/csp/vite.mjs';
-
-const PORT = 4174;
+import { cspPlugin } from '../../../tools/csp/vite.mjs';
 
 // Two pages: a static landing/intro (index.html) and the metadata-driven app shell (shell.html).
 export default defineConfig(({ mode }) => {
@@ -21,10 +19,12 @@ export default defineConfig(({ mode }) => {
       rollupOptions: { input: { index: 'index.html', shell: 'shell.html' } },
     },
     worker: { format: 'es' },
-    // `pnpm demo` runs DEV, not preview (tools/run-demo.sh) — so dev carries the same policy as the
-    // tested one, differing only by the two documented Vite deltas. If the demo ran a
-    // loosely-relaxed policy, the thing people actually look at would be the thing nothing tests.
-    server: { headers: viteSecurityHeaders({ mode: 'dev', port: PORT, env }) },
-    preview: { headers: viteSecurityHeaders({ mode: 'preview', port: PORT, env }) },
+    // `pnpm demo` runs DEV, not preview (tools/run-demo.sh), so dev carries the same policy as the
+    // tested one, differing only by the two documented Vite deltas — otherwise the thing people
+    // actually look at would be the thing nothing tests.
+    // Per REQUEST, not static headers: the SWP origin follows the page's own host, so a
+    // baked-in `localhost` would block the socket for anyone using `vite --host`, `127.0.0.1`, or
+    // a LAN address. Covers dev and preview from one plugin, so they cannot drift apart.
+    plugins: [cspPlugin({ env })],
   };
 });

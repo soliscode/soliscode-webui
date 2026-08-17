@@ -180,7 +180,8 @@ replaced.
 ### Known gaps, in rough priority order
 
 1. ~~The CSP specified in §Server-side hardening is not implemented~~ — **done** (#140,
-   ADR-0025). It is the layer that bounds what the two static gates miss; see §Client CSP below.
+   ADR-0025). It is the layer that bounds what the two static gates miss; the directive set and
+   who emits it are in §Server-side hardening above and in ADR-0025.
    Remaining: it is enforced on the surfaces this repo serves, so a production deployment must
    configure it at its proxy (doc 11 §Security headers) — the repo cannot enforce that for you.
 2. Metadata-supplied icon `asset` URLs are unvalidated (#141) — the one live finding above. Now

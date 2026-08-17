@@ -1,8 +1,6 @@
 import { defineConfig, loadEnv } from 'vite';
 // The client CSP (ADR-0025, #140). Same builder as the demo app — see the note there.
-import { viteSecurityHeaders } from '../../../tools/csp/vite.mjs';
-
-const PORT = 4173;
+import { cspPlugin } from '../../../tools/csp/vite.mjs';
 
 // Two pages: the original vanilla walking skeleton (index.html) and the React app shell (shell.html).
 export default defineConfig(({ mode }) => {
@@ -16,8 +14,9 @@ export default defineConfig(({ mode }) => {
       rollupOptions: { input: { index: 'index.html', shell: 'shell.html' } },
     },
     worker: { format: 'es' },
-    server: { headers: viteSecurityHeaders({ mode: 'dev', port: PORT, env }) },
-    // What `pnpm e2e` serves, and therefore the policy the e2e suite actually exercises.
-    preview: { headers: viteSecurityHeaders({ mode: 'preview', port: PORT, env }) },
+    // Per REQUEST, not static headers: the SWP origin follows the page's own host, so a
+    // baked-in `localhost` would block the socket for anyone using `vite --host`, `127.0.0.1`, or
+    // a LAN address. Covers dev and preview from one plugin, so they cannot drift apart.
+    plugins: [cspPlugin({ env })],
   };
 });

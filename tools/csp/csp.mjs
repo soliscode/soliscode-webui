@@ -104,6 +104,12 @@ export function toOrigin(value) {
   // a source that matches nothing and fails as "the socket mysteriously stopped working". Require a
   // real host and one of the schemes this policy can meaningfully name.
   const ALLOWED = new Set(['http:', 'https:', 'ws:', 'wss:']);
+  // `new URL('https://*.example.com')` parses happily, and a wildcard reaching connect-src would
+  // quietly undo the whole point of naming origins. Reject it here rather than trusting callers —
+  // the "no wildcards" unit test can only prove it for the inputs it happens to try.
+  if (url.hostname.includes('*')) {
+    throw new Error(`CSP: wildcard hosts are not allowed: ${JSON.stringify(value)}`);
+  }
   if (!url.hostname) {
     throw new Error(
       `CSP: not a valid URL or origin (no host — a scheme-less value like "localhost:8080" parses as a scheme): ${JSON.stringify(value)}`
