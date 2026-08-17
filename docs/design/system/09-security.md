@@ -92,12 +92,12 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
 
 ### Client static analysis (the gate behind the claims above)
 
-The bullets above are enforced, not merely asserted. `pnpm lint` (CI `build:client`) carries:
+The XSS bullet above is enforced, not merely asserted. `pnpm lint` (CI `build:client`) carries:
 
 | Rule set | Covers |
 |---|---|
-| `eslint-plugin-no-unsanitized` | every HTML-injection sink, assignment **and** method form — `innerHTML`, `insertAdjacentHTML`, `Range.createContextualFragment`, `srcdoc`, `document.write` |
-| `no-restricted-properties` | layered *under* the above: bans `innerHTML`/`outerHTML`/`document.write` outright, including the literal-string writes no-unsanitized permits |
+| `eslint-plugin-no-unsanitized` | HTML-injection sinks with taint tracking through local variables, assignment **and** method form: `innerHTML`, `outerHTML`, `insertAdjacentHTML`, `document.write`/`writeln`, `Range.createContextualFragment` |
+| `no-restricted-properties` | stricter where it overlaps (bans `innerHTML`/`outerHTML`/`document.write` outright, including the literal-string writes no-unsanitized permits) **and** wider by one: `srcdoc`, which is not in no-unsanitized's default sink list |
 | `eslint-plugin-security` | `eval`, non-literal `RegExp`/`require`, ReDoS, bidi-character (Trojan Source) smuggling |
 | `eslint-plugin-react` (security subset) | `no-danger`, `no-danger-with-children`, `jsx-no-script-url`, `jsx-no-target-blank` |
 
@@ -106,12 +106,26 @@ tests/e2e/build config (repo-controlled input, not an attack surface); the reaso
 `eslint.config.mjs` beside each. All are **errors** — the pack ships at `warn`, and `pnpm lint`
 does not fail on warnings.
 
-`pnpm lint:selftest` (`tools/eslint-security/selftest.mjs`) pins the resolved severity per file
-path, because a mis-scoped flat-config block leaves `pnpm lint` green while checking nothing.
+`pnpm lint:selftest` (`tools/eslint-security/selftest.mjs`) guards both ways a lint gate fails
+silently: it pins the resolved severity per file path (a mis-scoped flat-config block leaves
+`pnpm lint` green while checking nothing), and it lints a **canary fixture** carrying one violation
+per sink named in the table above, so a sink this doc claims is blocked cannot be quietly unchecked.
+Anything added to that table belongs in the canary.
 
-Not yet covered — tracked, not done: dev-dependency CVEs (`audit:client` is `--prod`), secret
-scanning, and a Content-Security-Policy (absent repo-wide). Dynamic analysis (ZAP, fuzzing) is
-M8 (#28).
+Known gaps, in rough priority order:
+
+1. **The CSP specified in §Server-side hardening is not implemented.** No `Content-Security-Policy`
+   header is emitted anywhere in the server, and neither app shell carries a `<meta http-equiv>`
+   fallback. Until it exists, every sink above is a single lint escape away from being exploitable,
+   and metadata-supplied asset URLs are unbounded in where they may point.
+2. Attribute-name sinks are unreachable by these rules: `setAttribute('srcdoc'|'href'|'src', …)` and
+   dynamic `href`/`src` JSX bindings are not covered by a property/method blacklist. Dataflow
+   analysis (Semgrep) is #139 slice 2.
+3. Dev-dependency CVEs — `audit:client` runs `--prod`, so the build chain (vite, vitest, playwright,
+   eslint, buf) is unaudited.
+4. No secret scanning.
+
+Dynamic analysis (ZAP baseline, fuzzing) remains M8 (#28).
 
 ## Audit (security view)
 

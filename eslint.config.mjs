@@ -31,10 +31,15 @@ export default tseslint.config(
     },
     rules: {
       // doc 09 §Browser-side: XSS — rendering goes through React/textContent, never innerHTML.
-      // Deliberately NESTED with no-unsanitized below, not duplicated: no-unsanitized permits a
-      // literal-string sink write, this bans the three sinks outright (doc 09 makes it categorical
-      // for the grid's imperative cell writers). The strict rule can never pass where the loose one
-      // fails, so the pair cannot drift into disagreeing about what is legal.
+      // This list is NOT redundant with no-unsanitized below, in two distinct ways:
+      //   1. it is stricter where they overlap — no-unsanitized permits a literal-string sink write,
+      //      this bans innerHTML/outerHTML/document.write outright (doc 09 makes it categorical for
+      //      the grid's imperative cell writers);
+      //   2. it covers `srcdoc`, which no-unsanitized's default sink list does NOT check.
+      // (2) is why this is a list to maintain rather than a superset argument: no-unsanitized's
+      // coverage is whatever upstream's defaults are, so anything we claim beyond them is ours to
+      // enforce. The canary in tools/eslint-security/selftest.mjs pins every sink named here and in
+      // doc 09 by actually linting it — that is what caught `srcdoc` being an overclaim.
       'no-restricted-properties': [
         'error',
         {
@@ -45,6 +50,10 @@ export default tseslint.config(
           property: 'outerHTML',
           message: 'XSS surface (doc 09): use textContent or React rendering.',
         },
+        {
+          property: 'srcdoc',
+          message: 'XSS surface (doc 09): an iframe srcdoc is parsed as HTML in this origin.',
+        },
         { object: 'document', property: 'write', message: 'XSS surface (doc 09).' },
       ],
       // Streaming code is promise-heavy; a floating promise in the connection layer is a bug.
@@ -53,12 +62,14 @@ export default tseslint.config(
   },
 
   // --- Security lint (#139 slice 1) -------------------------------------------------------
-  // The static half of the client security gate; Semgrep (tools/semgrep) carries the dataflow
-  // half. Both run under `pnpm lint` / `pnpm sast` — see doc 09 §Browser-side.
+  // The lint half of the client security gate, run by `pnpm lint`. Dataflow analysis (Semgrep) is
+  // slice 2 of #139 and is NOT in the tree yet — nothing below depends on it. See doc 09
+  // §Browser-side for what is and is not covered today.
 
-  // HTML-injection sinks, dataflow-aware: covers the assignment AND method forms of every sink
-  // (insertAdjacentHTML, Range.createContextualFragment, srcdoc, document.write/writeln), which the
-  // hand-rolled property blacklist above cannot see.
+  // HTML-injection sinks, with taint tracking through local variables: catches the assignment form
+  // (`el.innerHTML = dirty`) AND the method form (`insertAdjacentHTML`, `document.write/writeln`,
+  // `Range.createContextualFragment`), which the property blacklist above cannot see. Its default
+  // sink list does NOT include `srcdoc` — that one is banned categorically above.
   noUnsanitized.configs.recommended,
 
   // eval / new Function / non-literal require / ReDoS / bidi-character (Trojan Source) smuggling.
@@ -76,8 +87,9 @@ export default tseslint.config(
       ),
 
       // Unusable under `noUncheckedIndexedAccess`: fires on every `obj[key]` read, and this codebase
-      // is built on keyed row/column maps. Real object-injection risk is covered by the expr
-      // evaluator's own prototype-safety tests (packages/expr) and by the Semgrep rules.
+      // is built on keyed row/column maps. The real object-injection risk here — a hostile key
+      // reaching the expression evaluator — is covered by packages/expr's own prototype-safety
+      // tests (`row["constructor"]` resolves to undefined).
       'security/detect-object-injection': 'off',
 
       // Pure identifier-name heuristic (/token|secret|password|hash|key/i on a comparison). Every
@@ -95,7 +107,9 @@ export default tseslint.config(
     files: [
       '**/*.test.{ts,tsx}',
       '**/*.bench.ts',
-      '**/e2e/**/*.ts',
+      // `e2e*` not `e2e`: the demo app also has an `e2e-system/` suite (see its `e2e:system` script
+      // and turbo's lint inputs), which a bare `e2e/**` glob silently misses.
+      '**/e2e*/**/*.ts',
       '**/*.config.{ts,mts,js,mjs,cjs}',
     ],
     rules: {
