@@ -43,6 +43,10 @@ Run these before opening or merging an MR; **all must be green.**
 **Client** — from the repo root (Turbo orchestrates the workspace):
 - `pnpm typecheck` · `pnpm lint` · `pnpm test` · `pnpm build` · `pnpm format:check`
 - `pnpm arch` (dependency-cruiser layering) · `pnpm knip` (unused exports/deps)
+- **Security** (doc 09 §Browser-side): `pnpm lint:selftest` proves the security lint is live (it is
+  not a duplicate of `pnpm lint` — it catches a rule that is *configured but not covering*).
+  `pnpm sast` runs Semgrep, `pnpm sast:test` its rule fixtures. Semgrep must be on `PATH`
+  (`brew install semgrep`); its first run fetches the registry packs, so it needs network once.
 - ESLint uses `typescript-eslint` **strictTypeChecked** (root `eslint.config.mjs`). Common gotchas:
   `no-confusing-void-expression` (brace arrows that call a `void` function), `no-unnecessary-condition`,
   `restrict-template-expressions` (wrap numbers with `String(...)`), `no-floating-promises`, and

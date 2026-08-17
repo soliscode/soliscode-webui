@@ -1,0 +1,117 @@
+# Project rules for the SolisCode WebUI client (#139 slice 2).
+#
+# These encode invariants doc 09 §Browser-side asserts in prose and nothing enforced. They are NOT a
+# substitute for the registry packs (p/typescript, p/react, p/xss, p/secrets) that `pnpm sast` also
+# runs — those carry the general JS/TS security corpus. What is here is the part no off-the-shelf
+# pack can know: how THIS app is allowed to move data between windows, where its URLs may come from,
+# and what it may persist.
+#
+# Every rule has cases in swp-browser-security.ts, run by `pnpm sast:test`. A rule matching nothing
+# on the tree is indistinguishable from a rule that is broken; the fixture is what tells them apart.
+rules:
+  # doc 09 §Browser-side: "Multi-window trust: MessagePort/BroadcastChannel are same-origin by
+  # construction". That holds today by construction, not by enforcement — every cross-window path
+  # goes through the link bus. A window-level `message` listener is the one construct that breaks
+  # it, because `window` receives frames from any origin that has a handle to it.
+  - id: swp-window-message-listener
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Cross-window traffic goes through the link bus (@soliscode/connection), which is same-origin
+      by construction — see doc 09 §Browser-side "Multi-window trust". A window-level `message`
+      listener receives frames from ANY origin holding a handle to this window, so it must validate
+      `event.origin` and `event.source` itself. If you genuinely need one, that check is the design
+      review, not this lint.
+    patterns:
+      - pattern-either:
+          - pattern: window.addEventListener("message", ...)
+          - pattern: globalThis.addEventListener("message", ...)
+          - pattern: window.onmessage = $H
+          - pattern: globalThis.onmessage = $H
+    paths:
+      exclude:
+        - '*.test.ts'
+        - '*.test.tsx'
+        - 'e2e/**'
+        - 'e2e-system/**'
+
+  # The companion to the above: even when the listener is legitimate, a wildcard target origin
+  # publishes the payload to whatever document happens to occupy the target window.
+  - id: swp-wildcard-post-message
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      `postMessage` with a `"*"` targetOrigin delivers to whatever document currently occupies the
+      target window — including one that navigated there after you captured the handle. Name the
+      origin, or use a MessagePort (which is bound to its peer and needs no origin at all).
+    pattern: $W.postMessage($MSG, "*", ...)
+    paths:
+      exclude:
+        - '*.test.ts'
+        - '*.test.tsx'
+        - 'e2e/**'
+        - 'e2e-system/**'
+
+  # doc 09 §Principles: "The framework never stores credentials". Tokens live in the SharedWorker
+  # for the session; web storage is readable by any script on the origin and survives logout.
+  - id: swp-credentials-in-web-storage
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      doc 09 §Principles — the framework never stores credentials. Web storage is readable by any
+      script on this origin and outlives the session, so tokens belong in the SharedWorker's memory
+      (see @soliscode/connection), never here.
+    patterns:
+      - pattern-either:
+          - pattern: localStorage.setItem($K, ...)
+          - pattern: sessionStorage.setItem($K, ...)
+          - pattern: globalThis.localStorage.setItem($K, ...)
+          - pattern: globalThis.sessionStorage.setItem($K, ...)
+      - metavariable-regex:
+          metavariable: $K
+          regex: (?i).*(token|secret|credential|password|passwd|jwt|bearer|api[_-]?key|auth).*
+
+  # The gap eslint cannot reach: `react/jsx-no-script-url` only sees LITERAL `javascript:` URLs, so
+  # a URL arriving through a variable is unchecked. Metadata is server-validated but not
+  # origin-bound, and there is no CSP yet (#140) to bound where a request may go.
+  - id: swp-unvalidated-url-sink
+    languages: [typescript]
+    severity: WARNING
+    message: >-
+      A non-literal URL reaching a navigation/fetch sink. If it can come from published metadata,
+      scheme-check it first — metadata is server-validated but not origin-bound, and with no CSP
+      (#140) nothing bounds where the browser is sent. Known instance: #141.
+    patterns:
+      - pattern-either:
+          - pattern: <img src={$X} ... />
+          - pattern: <iframe src={$X} ... />
+          - pattern: <a href={$X} ... />
+          - pattern: <script src={$X} ... />
+      # semgrep normalises `src="x"` to the same shape as `src={x}`, so `{$X}` binds string
+      # literals too. A literal is author-written, not attacker-supplied — and eslint's
+      # `react/jsx-no-script-url` already covers a literal `javascript:`. Excluded explicitly, and
+      # the fixture pins both directions so this cannot silently invert.
+      - pattern-not: <$EL src="..." ... />
+      - pattern-not: <$EL href="..." ... />
+    paths:
+      exclude:
+        - '*.test.ts'
+        - '*.test.tsx'
+        - 'e2e/**'
+        - 'e2e-system/**'
+
+  # doc 09 §Browser-side, the sinks a property/method blacklist structurally cannot see: the sink
+  # named as a STRING. eslint's no-unsanitized and no-restricted-properties both key on the
+  # property being written, so `setAttribute('srcdoc', dirty)` walks straight past them.
+  - id: swp-html-sink-via-set-attribute
+    languages: [typescript, javascript]
+    severity: ERROR
+    message: >-
+      Setting an HTML/URL-bearing attribute by name evades the eslint sink rules, which key on the
+      property being written rather than the string naming it. Assign the property directly (so the
+      lint gate can see it) or, for markup, use React/`textContent` as doc 09 §Browser-side requires.
+    patterns:
+      - pattern: $EL.setAttribute($ATTR, ...)
+      - metavariable-regex:
+          metavariable: $ATTR
+          regex: (?i)^["'](srcdoc|innerhtml|outerhtml|href|xlink:href|formaction|action)["']$

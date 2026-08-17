@@ -131,18 +131,40 @@ silently:
 this table said `srcdoc` was covered when it was not, and the canary is what now makes that
 impossible.
 
-Known gaps, in rough priority order:
+### Client dataflow analysis
 
-1. **The CSP specified in §Server-side hardening is not implemented.** No `Content-Security-Policy`
-   header is emitted anywhere in the server, and neither app shell carries a `<meta http-equiv>`
-   fallback. Until it exists, every sink above is a single lint escape away from being exploitable,
-   and metadata-supplied asset URLs are unbounded in where they may point.
-2. Attribute-name sinks are unreachable by these rules: `setAttribute('srcdoc'|'href'|'src', …)` and
-   dynamic `href`/`src` JSX bindings are not covered by a property/method blacklist. Dataflow
-   analysis (Semgrep) is #139 slice 2.
+`pnpm sast` (CI `quality:sast`, Semgrep OSS pinned at 1.173.0) covers what a lint rule keyed on a
+*property name* structurally cannot see, plus the doc-09 invariants stated on this page that nothing
+previously enforced:
+
+| Rule | Enforces |
+|---|---|
+| `swp-window-message-listener` | "Multi-window trust" above — cross-window traffic goes through the link bus; a `window`-level `message` listener takes frames from any origin |
+| `swp-wildcard-post-message` | no `postMessage(msg, "*")` — it delivers to whatever document now occupies the target window |
+| `swp-credentials-in-web-storage` | §Principles, "the framework never stores credentials" |
+| `swp-html-sink-via-set-attribute` | the sink named as a **string**: `setAttribute('srcdoc'\|'href'\|'formaction', …)` evades every property-keyed rule in the table above |
+| `swp-unvalidated-url-sink` | a non-literal URL reaching `img`/`a`/`iframe`/`script`; `react/jsx-no-script-url` only sees *literal* `javascript:` URLs |
+
+Alongside them run the registry packs `p/typescript`, `p/react`, `p/xss`, `p/secrets` (~110 rules,
+0 findings when introduced). Four of the five project rules find nothing today — they encode
+invariants that currently hold — so each is pinned in both directions by a fixture
+(`pnpm sast:test`): a rule matching nothing is otherwise indistinguishable from a rule that is
+broken. Details and the two semgrep-test gotchas: [`tools/semgrep/README.md`](../../../tools/semgrep/README.md).
+
+One suppression exists, at `icon-registry.tsx` — a real finding tracked as #141, annotated with the
+condition for removing it.
+
+### Known gaps, in rough priority order
+
+1. **The CSP specified in §Server-side hardening is not implemented** (#140). No
+   `Content-Security-Policy` header is emitted anywhere in the server, and neither app shell carries
+   a `<meta http-equiv>` fallback. Until it exists, every sink above is a single analysis escape away
+   from being exploitable, and metadata-supplied asset URLs are unbounded in where they may point.
+2. Metadata-supplied icon `asset` URLs are unvalidated (#141) — the one live finding above.
 3. Dev-dependency CVEs — `audit:client` runs `--prod`, so the build chain (vite, vitest, playwright,
    eslint, buf) is unaudited.
-4. No secret scanning.
+4. Secret scanning is registry-pack-only (`p/secrets` over `client/`); there is no repo-wide
+   scan and no history scan.
 
 Dynamic analysis (ZAP baseline, fuzzing) remains M8 (#28).
 

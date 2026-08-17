@@ -1,0 +1,65 @@
+# Semgrep — client dataflow SAST (#139 slice 2)
+
+The dataflow half of the client security gate. The lint half (ESLint security plugins) is slice 1;
+see [doc 09 §Browser-side](../../docs/design/system/09-security.md).
+
+```sh
+pnpm sast        # the gate: project rules + registry packs over client/
+pnpm sast:test   # the rules' own unit tests — run this when you touch a rule
+```
+
+## What runs
+
+| Source | Rules | Why |
+|---|---|---|
+| `rules/` (in this repo) | 5 | invariants specific to **this** app that no off-the-shelf pack can know |
+| `p/typescript`, `p/react`, `p/xss`, `p/secrets` (registry) | ~110 | the general JS/TS security corpus, maintained upstream |
+
+The registry packs measured **0 findings** across 338 client files when introduced, so they cost
+nothing to keep green and are pure regression insurance. The project rules carry the load for what
+is actually unusual here: how cross-window traffic is allowed to move, where URLs may come from, and
+what may be persisted.
+
+## Why hand-written rules at all
+
+`eslint-plugin-*` keys on the *property being written*. That is structurally blind to a sink named
+as a string — `el.setAttribute('srcdoc', dirty)` walks straight past every rule in slice 1 — and it
+cannot express a rule about which module a construct is allowed to appear in. Both of those are
+things doc 09 asserts in prose, and prose does not fail a build.
+
+Each rule names the doc 09 clause it enforces in its `message`, so a developer who trips one is
+pointed at the design decision rather than at a rule id.
+
+## The fixture is not optional
+
+`rules/swp-browser-security.{ts,tsx}` pins every rule in both directions: `ruleid:` lines MUST
+match, `ok:` lines MUST NOT. Four of the five rules currently find **nothing** on the tree — which is
+the point, since they encode invariants that currently hold — and a rule that matches nothing is
+indistinguishable from a rule that is silently broken. The fixture is the only thing that tells
+those two apart. `pnpm sast:test` runs it; CI runs it before the scan.
+
+Two structural gotchas encoded there, both of which cost a debugging round:
+
+- **Split by extension.** semgrep parses `.ts` without JSX. A JSX parse error in the `.ts` fixture
+  fails the whole rule file's test run, not just the cases that could not parse.
+- **`//` comments only.** semgrep's test harness does not read `{/* ruleid: ... */}` in JSX child
+  position. Annotations there are invisible, so expected matches silently become *unexpected* ones
+  and a perfectly good rule reports as failing. Bind JSX elements to a `const` so the annotation can
+  sit at statement level.
+
+## Suppressions
+
+One, at `client/packages/components/src/icon-registry.tsx` — a real finding (#141), suppressed
+because its fix is a design choice that issue has to make first. It is annotated with why and with
+the condition for removing it. A `nosemgrep` directive must sit on the match's **start** line or the
+line immediately above it; for a multi-line JSX return that is the `return (`, not the `<img`.
+
+## Versions and licensing
+
+- Semgrep OSS engine: **LGPL-2.1**. CI pins `semgrep/semgrep:1.173.0`; bump it deliberately, the way
+  `buf.gen.yaml` plugin versions are pinned (doc 12).
+- Rules in `rules/` are ours, under the repo's licence — no third-party rule text is vendored, so
+  there is nothing here for `tools/license-check` to arbitrate.
+- The registry packs are fetched at scan time and cached under `~/.semgrep`. **First run needs
+  network**, like `pnpm audit`. Note that the registry also serves Semgrep Pro rules, which the OSS
+  engine skips — the counts above are the OSS-available subset.

@@ -116,6 +116,18 @@ quality:client:
     - pnpm knip
     - pnpm audit:client
 
+# Client dataflow SAST (#139 slice 2). Pinned image, not `latest` — the rule corpus is part of the
+# gate's behaviour, so it moves on a deliberate bump like the buf plugin versions (doc 12). Runs the
+# rules' own unit tests BEFORE the scan: four of the five project rules find nothing on a healthy
+# tree, so without the fixture a silently-broken rule is indistinguishable from a clean result.
+quality:sast:
+  stage: quality
+  image: semgrep/semgrep:1.173.0
+  script:
+    - semgrep --test --config tools/semgrep/rules tools/semgrep/rules --metrics=off
+    - semgrep --config tools/semgrep/rules --config p/typescript --config p/react --config p/xss
+      --config p/secrets client/ --error --metrics=off
+
 # CVE audit (doc 12 quality stage). Set NVD_API_KEY as a masked CI/CD variable —
 # without it the NVD data download is throttled to uselessness.
 quality:dependency-audit:
