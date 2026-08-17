@@ -256,6 +256,9 @@ function toNumeric(value: FieldVal | undefined): number {
   if (typeof value === 'number') {
     return value;
   }
+  // Not ReDoS-able; see the DECIMAL_RE note in field-contract.ts for the disjoint-class argument
+  // and the measurements.
+  // eslint-disable-next-line security/detect-unsafe-regex
   if (typeof value === 'string' && /^-?\d+(\.\d+)?$/.test(value)) {
     return Number(value);
   }

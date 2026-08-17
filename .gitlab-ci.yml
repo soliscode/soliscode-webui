@@ -71,6 +71,9 @@ build:client:
     - pnpm build
     - pnpm typecheck
     - pnpm lint
+    # Proves the security lint (#139) is live — a mis-scoped flat-config block leaves `pnpm lint`
+    # green while silently checking nothing.
+    - pnpm lint:selftest
     - pnpm format:check
     - pnpm arch
     - pnpm test

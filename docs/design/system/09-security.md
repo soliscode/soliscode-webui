@@ -90,6 +90,29 @@ Sessions also end on idle timeout (policy-configurable) and on IdP backchannel l
 - Multi-window trust: MessagePort/BroadcastChannel are same-origin by construction; the worker
   additionally tags windows with session-scoped ids.
 
+### Client static analysis (the gate behind the claims above)
+
+The bullets above are enforced, not merely asserted. `pnpm lint` (CI `build:client`) carries:
+
+| Rule set | Covers |
+|---|---|
+| `eslint-plugin-no-unsanitized` | every HTML-injection sink, assignment **and** method form — `innerHTML`, `insertAdjacentHTML`, `Range.createContextualFragment`, `srcdoc`, `document.write` |
+| `no-restricted-properties` | layered *under* the above: bans `innerHTML`/`outerHTML`/`document.write` outright, including the literal-string writes no-unsanitized permits |
+| `eslint-plugin-security` | `eval`, non-literal `RegExp`/`require`, ReDoS, bidi-character (Trojan Source) smuggling |
+| `eslint-plugin-react` (security subset) | `no-danger`, `no-danger-with-children`, `jsx-no-script-url`, `jsx-no-target-blank` |
+
+Two `security/*` rules are subtracted with cause, and the Node-surface rules are scoped off for
+tests/e2e/build config (repo-controlled input, not an attack surface); the reasoning is in
+`eslint.config.mjs` beside each. All are **errors** — the pack ships at `warn`, and `pnpm lint`
+does not fail on warnings.
+
+`pnpm lint:selftest` (`tools/eslint-security/selftest.mjs`) pins the resolved severity per file
+path, because a mis-scoped flat-config block leaves `pnpm lint` green while checking nothing.
+
+Not yet covered — tracked, not done: dev-dependency CVEs (`audit:client` is `--prod`), secret
+scanning, and a Content-Security-Policy (absent repo-wide). Dynamic analysis (ZAP, fuzzing) is
+M8 (#28).
+
 ## Audit (security view)
 
 Security-relevant events — login/logout, auth failures, authorization denials, command
