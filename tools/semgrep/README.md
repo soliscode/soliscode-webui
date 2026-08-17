@@ -62,8 +62,9 @@ semgrep ever gains the capability:
 | `win.location = url` on a **local** window handle | the bare `.location =` form enumerates receivers, because the generic `$X.location = $URL` over-matched any object with a `location` property. The `.location.href` chain on the same handle *is* caught — it is only ever a `Location`, and it is the form app-shell actually uses |
 
 That is an acceptable ceiling because of what these rules are **for**: they are tripwires against
-writing a dangerous construct *by accident*, in a codebase where the invariant currently holds
-everywhere. Nobody aliases `window` to a local by accident. A determined author can evade any
+writing a dangerous construct *by accident*. The multi-window and credential-storage invariants hold
+with no exceptions today; the URL-sink ones have one live exception (#141, suppressed and tracked).
+Nobody aliases `window` to a local by accident. A determined author can evade any
 syntactic matcher, and no linter in any language claims otherwise — the defence against that is
 review and, for the URL/HTML sinks specifically, a CSP (#140).
 
@@ -78,6 +79,21 @@ both directions — `` `/x/${dirty}` `` and `'a' + dirty` escaped because they b
 while a parenthesised literal and any const-extracted safe URL were flagged. Excluding the literal
 by AST shape (`pattern-not: … = "..."`) is right on all five, because semgrep resolves propagated
 constants for pattern matching. All five are pinned in the fixture.
+
+Accepted false positives are pinned the same way, with `todook:` ("should be ok, currently flags")
+— see below. Both directions of imprecision are in the fixture rather than in anyone's memory.
+
+## Deliberate bias in the storage rule
+
+`swp-credentials-in-web-storage` matches key names by substring, and errs toward over-matching: a
+false positive costs one annotated suppression, a false negative is a bearer token sitting in
+`localStorage` past logout. So a key like `tokenizeCache` or `passwordless` will flag. That is the
+intended side to be wrong on.
+
+The line that is *not* acceptable is a fragment short enough to collide with ordinary words. A bare
+`auth` alternative flagged `localStorage.author` and `localStorage.authPreference`; it was dropped in
+favour of naming `authorization` explicitly, and `authToken` is still caught via `token`. Both former
+false positives are pinned as `ok:` cases.
 
 ## Suppressions
 

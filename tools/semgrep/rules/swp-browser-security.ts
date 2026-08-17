@@ -60,6 +60,9 @@ top.onmessage = handler;
 parent.onmessage = handler;
 // ruleid: swp-window-message-listener
 opener.onmessage = handler;
+// No receiver, sibling of the bare addEventListener branch.
+// ruleid: swp-window-message-listener
+onmessage = handler;
 // The event name reaching the pattern through a const — semgrep propagates this one.
 // ruleid: swp-window-message-listener
 window.addEventListener(EVENT_NAME, handler);
@@ -75,6 +78,13 @@ port.onmessage = handler;
 // A different window event is not this rule's business.
 // ok: swp-window-message-listener
 window.addEventListener('resize', handler);
+// A class FIELD named onmessage is a MessagePort shim — the sanctioned path, and exactly what
+// host-port.ts declares. The receiverless assignment pattern matched it until a
+// `pattern-not-inside: class` was added, so this case is load-bearing.
+class PortShim {
+  // ok: swp-window-message-listener
+  onmessage: ((e: MessageEvent) => void) | null = null;
+}
 
 // KNOWN GAPS (todoruleid = "should match, does not yet"). Both need the receiver to be tracked
 // through a local alias, which semgrep OSS does not do for object identity. Accepted: these rules
@@ -130,6 +140,31 @@ opener.open(untrusted);
 // No receiver: the global `open` is `window.open`.
 // ruleid: swp-unvalidated-navigation-sink
 open(untrusted, '_blank');
+// ruleid: swp-unvalidated-navigation-sink
+globalThis.open(untrusted);
+// ruleid: swp-unvalidated-navigation-sink
+top.open(untrusted);
+// ruleid: swp-unvalidated-navigation-sink
+parent.open(untrusted);
+// The bare `.location =` receivers, each enumerated in the rule and so each pinned here.
+// ruleid: swp-unvalidated-navigation-sink
+window.location = untrusted;
+// ruleid: swp-unvalidated-navigation-sink
+self.location = untrusted;
+// ruleid: swp-unvalidated-navigation-sink
+top.location = untrusted;
+// ruleid: swp-unvalidated-navigation-sink
+parent.location = untrusted;
+// ruleid: swp-unvalidated-navigation-sink
+opener.location = untrusted;
+// ruleid: swp-unvalidated-navigation-sink
+globalThis.location = untrusted;
+// ruleid: swp-unvalidated-navigation-sink
+location = untrusted;
+// ruleid: swp-unvalidated-navigation-sink
+location.assign(untrusted);
+// ruleid: swp-unvalidated-navigation-sink
+location.replace(untrusted);
 
 // Interpolation and concatenation are attacker-influenced even though the expression BEGINS with a
 // quote. An earlier revision excluded literals with a source-text regex ("does not start with a
@@ -162,6 +197,18 @@ window.open('', 'named-target');
 // matched this, which is why the bare-assignment receivers are enumerated.
 // ok: swp-unvalidated-navigation-sink
 plainObject.location = untrusted;
+// A literal twin for EVERY sink branch. The bare `open(...)` branch shipped without one and
+// flagged `open('/safe')` — a false positive on ordinary code.
+// ok: swp-unvalidated-navigation-sink
+open('/safe', '_blank');
+// ok: swp-unvalidated-navigation-sink
+location = '/safe';
+// ok: swp-unvalidated-navigation-sink
+location.assign('/safe');
+// ok: swp-unvalidated-navigation-sink
+location.replace('/safe');
+// ok: swp-unvalidated-navigation-sink
+win.location.assign('/safe');
 // Receivers that merely have an `open` method. The generic `$X.open(...)` form matched all of
 // these — antd's notification centre included — which is how a rule earns being switched off.
 // ok: swp-unvalidated-navigation-sink
@@ -239,6 +286,17 @@ aliasedStore.setItem('authToken', untrusted);
 // todoruleid: swp-credentials-in-web-storage
 Object.assign(localStorage, { authToken: untrusted });
 
+// ACCEPTED FALSE POSITIVES (todook = "should be ok, currently flags"). The key match is substring
+// and deliberately errs toward over-matching: one annotated suppression costs less than a bearer
+// token surviving logout in localStorage. Pinned so the bias is visible and measured rather than
+// discovered by whoever trips it.
+// todook: swp-credentials-in-web-storage
+localStorage.setItem('tokenizeCache', untrusted);
+// todook: swp-credentials-in-web-storage
+localStorage.setItem('passwordless', untrusted);
+// todook: swp-credentials-in-web-storage
+localStorage.setItem('secretary', untrusted);
+
 // --- swp-html-sink-via-set-attribute ---------------------------------------------------------
 // ruleid: swp-html-sink-via-set-attribute
 el.setAttribute('srcdoc', untrusted);
@@ -262,6 +320,10 @@ el.setAttribute('outerHTML', untrusted);
 el.setAttribute('action', untrusted);
 // ruleid: swp-html-sink-via-set-attribute
 el.setAttribute('xlink:href', untrusted);
+// A backtick literal binds as `` `srcdoc `` — leading tick, NO trailing one — so the regex's
+// closing quote has to be optional. Assuming symmetry silently dropped this shape.
+// ruleid: swp-html-sink-via-set-attribute
+el.setAttribute(`srcdoc`, untrusted);
 // setAttributeNS puts the namespace first, so the attribute name is the SECOND argument — an
 // off-by-one in the pattern here would silently match nothing.
 // ruleid: swp-html-sink-via-set-attribute

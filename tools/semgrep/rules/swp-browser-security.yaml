@@ -42,6 +42,17 @@ rules:
           - pattern: top.onmessage = $H
           - pattern: parent.onmessage = $H
           - pattern: opener.onmessage = $H
+          # No receiver, sibling of the bare addEventListener branch above.
+          - pattern: onmessage = $H
+      # ...but NOT a class field. `onmessage: HostPort['onmessage'] = null` in the MessagePort
+      # shims (host-port.ts) is the SANCTIONED path, and the receiverless pattern matched it. A
+      # declaration inside a class body is a member, never an assignment to the global.
+      # (Matching the annotation with `onmessage: $T = $H` does NOT work — $T will not bind an
+      # indexed-access type like `HostPort['onmessage']`.)
+      - pattern-not-inside: |
+          class $C {
+            ...
+          }
     paths:
       exclude:
         - '**/*.test.ts'
@@ -93,6 +104,12 @@ rules:
       - metavariable-regex:
           metavariable: $STORE
           regex: ^((window|globalThis|self)\.)?(localStorage|sessionStorage)$
+      # Substring matching, deliberately biased toward over-matching: a false positive costs one
+      # annotated suppression, a false negative is a bearer token sitting in localStorage past
+      # logout. So `tokenizeCache` and `passwordless` would flag, and that is the intended side to
+      # err on. What is NOT acceptable is a fragment short enough to collide with ordinary words —
+      # a bare `auth` alternative flagged `localStorage.author` and `.authPreference`, so it was
+      # dropped in favour of naming `authorization`; `authToken` is still caught via `token`.
       - metavariable-regex:
           metavariable: $K
           regex: (?i)^["'`]?.*(token|secret|credential|password|passwd|jwt|bearer|api[_-]?key|authorization).*["'`]?$
@@ -151,6 +168,8 @@ rules:
           - pattern: top.location = $URL
           - pattern: parent.location = $URL
           - pattern: opener.location = $URL
+          - pattern: globalThis.location = $URL
+          - pattern: location = $URL
           - pattern: $X.location.assign($URL)
           - pattern: $X.location.replace($URL)
           - pattern: location.assign($URL)
@@ -180,6 +199,9 @@ rules:
       - pattern-not: location.assign("...")
       - pattern-not: location.replace("...")
       - pattern-not: $ANY.open("...", ...)
+      - pattern-not: open("...", ...)
+      - pattern-not: location = "..."
+
     paths:
       exclude:
         - '**/*.test.ts'
@@ -204,4 +226,6 @@ rules:
           - pattern: $EL.setAttributeNS($NS, $ATTR, ...)
       - metavariable-regex:
           metavariable: $ATTR
-          regex: (?i)^["'](srcdoc|innerhtml|outerhtml|href|xlink:href|src|srcset|formaction|action)["']$
+          # The closing quote is OPTIONAL because semgrep binds a backtick literal as `` `srcdoc ``
+          # — leading tick, no trailing one. Assuming symmetry here silently dropped that shape.
+          regex: (?i)^["'`](srcdoc|innerhtml|outerhtml|href|xlink:href|src|srcset|formaction|action)["'`]?$
