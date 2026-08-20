@@ -35,18 +35,22 @@ const DEL = 0x7f;
 /**
  * Whether `ref` may be used as an asset URL.
  *
+ * Nullish is accepted as an input and answered `false`, matching Java's `isSafe(null)`. The metadata
+ * call sites are typed `string`, so this is about the two implementations being the same TOTAL
+ * function rather than about a reachable path — a parity gap the JSON fixture cannot express.
+ *
  * @param ref the raw metadata value
  * @returns true when the ref is a same-origin relative path
  */
-export function isSafeAssetRef(ref: string): boolean {
-  if (ref === '') {
+export function isSafeAssetRef(ref: string | null | undefined): boolean {
+  if (ref === null || ref === undefined || ref === '') {
     return false;
   }
   // `//host` is the trap this rule exists for: it looks relative and resolves cross-origin.
   if (ref.startsWith('//')) {
     return false;
   }
-  let sawSlash = false;
+  let schemeOver = false;
   for (let i = 0; i < ref.length; i++) {
     const c = ref.charCodeAt(i);
     if (c <= MAX_REJECTED_LOW || c === DEL) {
@@ -57,10 +61,13 @@ export function isSafeAssetRef(ref: string): boolean {
     if (c === 0x5c /* backslash */) {
       return false;
     }
-    if (c === 0x2f /* / */) {
-      sawSlash = true;
-    } else if (c === 0x3a /* : */ && !sawSlash) {
-      // A colon before any slash is a scheme delimiter — including in `foo:bar`, which has no slash
+    if (c === 0x2f /* / */ || c === 0x3f /* ? */ || c === 0x23 /* # */) {
+      // The scheme, if there is one, is over by here. A colon later is ordinary data: a timestamp in
+      // a query (`x.svg?t=2026-08-20T12:00:00Z`) or a sprite id in a fragment. `?` and `#` terminate
+      // the scan as surely as `/` does — a scheme cannot contain either.
+      schemeOver = true;
+    } else if (c === 0x3a /* : */ && !schemeOver) {
+      // A colon before any of them IS a scheme delimiter — including in `foo:bar`, which has no slash
       // at all and is parsed as a scheme rather than the relative path it resembles.
       return false;
     }

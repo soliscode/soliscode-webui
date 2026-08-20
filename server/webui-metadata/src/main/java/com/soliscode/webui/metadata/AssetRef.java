@@ -66,7 +66,7 @@ public final class AssetRef {
         if (ref.startsWith("//")) {
             return false;
         }
-        boolean sawSlash = false;
+        boolean schemeOver = false;
         for (int i = 0; i < ref.length(); i++) {
             final char c = ref.charAt(i);
             if (c <= MAX_REJECTED_LOW || c == DEL) {
@@ -77,11 +77,14 @@ public final class AssetRef {
             if (c == '\\') {
                 return false;
             }
-            if (c == '/') {
-                sawSlash = true;
-            } else if (c == ':' && !sawSlash) {
-                // A colon before any slash is a scheme delimiter — including in `foo:bar`, which has
-                // no slash at all and is parsed as a scheme rather than as the relative path it resembles.
+            if (c == '/' || c == '?' || c == '#') {
+                // The scheme, if there is one, is over by here. A colon later is ordinary data: a
+                // timestamp in a query (`x.svg?t=2026-08-20T12:00:00Z`) or a sprite id in a fragment.
+                // `?` and `#` terminate the scan as surely as `/` does — a scheme cannot contain either.
+                schemeOver = true;
+            } else if (c == ':' && !schemeOver) {
+                // A colon before any of them IS a scheme delimiter — including in `foo:bar`, which has
+                // no slash at all and is parsed as a scheme rather than the relative path it resembles.
                 return false;
             }
         }

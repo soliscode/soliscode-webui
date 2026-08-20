@@ -1,7 +1,7 @@
 {
   "description": "Asset-ref vectors (ADR-0026, #141). Pins the ONE rule deciding whether a metadata-supplied asset URL (an icon {asset}, sounds[].default, or a soundRef setting's default) may be published. The rule is deliberately SYNTACTIC so the Java MetadataValidator and the TypeScript client can be proven identical rather than merely intended to be: every case here is run by BOTH AssetRefVectorTest (Java) and asset-ref.vectors.test.ts (TS). `accept` is the whole contract - error wording is not pinned, so diagnostics can improve on either side independently.",
   "rule": {
-    "summary": "non-empty; no codepoint in U+0000-U+0020 or U+007F; no backslash; no ':' before the first '/'; does not start with '//'",
+    "summary": "non-empty; no codepoint in U+0000-U+0020 or U+007F; no backslash; no ':' before the first '/', '?' or '#'; does not start with '//'",
     "rejectedCodepoints": "U+0000-U+0020 inclusive (the C0 controls and SPACE), and U+007F",
     "note": "Stated as a codepoint RANGE, never as 'whitespace': JS /\\s/ matches U+00A0, U+2028 and U+FEFF while Java \\s matches none of them, so 'reject whitespace' implemented faithfully in both languages yields two DIFFERENT rules. The DRIFT CANARY cases fail any implementation that makes that mistake."
   },
@@ -245,6 +245,48 @@
       "ref": "icons/my icon.svg",
       "accept": false,
       "why": "must be written percent-encoded; the loud rejection is the point"
+    },
+    {
+      "name": "colon inside a query string",
+      "ref": "icons.svg?v=1:2",
+      "accept": true,
+      "why": "the scheme is over at '?' - this is same-origin"
+    },
+    {
+      "name": "ISO timestamp in a query string",
+      "ref": "x.svg?t=2026-08-20T12:00:00Z",
+      "accept": true,
+      "why": "the ref an author would actually write for cache-busting; rejecting it was over-strict"
+    },
+    {
+      "name": "colon inside a fragment",
+      "ref": "#sprite:foo",
+      "accept": true,
+      "why": "the scheme is over at '#'"
+    },
+    {
+      "name": "colon in a fragment after a path",
+      "ref": "icons.svg#a:b",
+      "accept": true,
+      "why": "same"
+    },
+    {
+      "name": "query-only ref with a colon",
+      "ref": "?q=a:b",
+      "accept": true,
+      "why": "same-origin, no scheme"
+    },
+    {
+      "name": "scheme followed by a query",
+      "ref": "javascript:alert(1)?x",
+      "accept": false,
+      "why": "SECURITY: the colon precedes the '?', so it is still a scheme"
+    },
+    {
+      "name": "data url with a query",
+      "ref": "data:x?y",
+      "accept": false,
+      "why": "SECURITY: same"
     }
   ]
 }

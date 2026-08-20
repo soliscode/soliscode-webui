@@ -106,8 +106,11 @@ The rule is an allowlist of **shapes**, not a URL parse:
 - must not contain any codepoint in **`U+0000`–`U+0020`** (the C0 controls **and** space) or
   **`U+007F`** — stated as an explicit range, for the reason below;
 - must not contain a backslash (`U+005C`);
-- must not contain a `:` before the first `/` (that is a scheme — `javascript:`, `data:`, `blob:`,
-  `https:`, and their mixed-case spellings);
+- must not contain a `:` before the first `/`, `?` or `#` (that is a scheme — `javascript:`,
+  `data:`, `blob:`, `https:`, and their mixed-case spellings). The `?` and `#` terminators were
+  added in review: a scheme cannot contain either, so a colon after one is ordinary data, and
+  stopping only at `/` wrongly rejected `x.svg?t=2026-08-20T12:00:00Z` — an ISO-timestamp
+  cache-buster, which is a ref an author would actually write;
 - must not begin with `//` (**protocol-relative**: the trap that looks relative and is not);
 - may otherwise be a rooted path (`/icons/x.svg`) or a relative one (`icons/x.svg`).
 
@@ -151,6 +154,12 @@ is still bounded by `img-src`/`media-src 'self'`. The asymmetry is the right way
 
 ### 3. Three layers, one rule — and a fixture that proves it
 
+One parity gap the fixture structurally cannot express: it is JSON, so every case is a string, and
+"what does the rule do with `null`?" has no case. Java's `isSafe(null)` is `false`, so the TS
+predicate takes `string | null | undefined` and answers `false` too. Nothing reaches either with a
+non-string today — the point is that the two are the same *total* function, not that the path is
+live. Where a fixture cannot reach, the parity has to be asserted deliberately.
+
 #138's lesson is that a rule enforced in two places drifts. The answer is not to enforce it in one
 place; it is to give it **one definition** and pin the implementations against each other, which is
 the mechanism this repo already uses (`metadata/vectors/expr/` pins accept/reject parity between the
@@ -168,6 +177,20 @@ drops malformed metadata. But `resolveIcon` is *exported API*: an app can call i
 never passed through the interpreter, and the interpreter is not the last line before the browser
 acts. Guarding the sink covers both, and it is the placement that lets the Semgrep suppression say
 something true.
+
+**…except where the sink cannot see the rule**, which MR review found is exactly one place. A
+`soundRef` declaration's `default` is returned by `SettingsService` as the effective value when no
+scope holds an override, and the settings widget plays it with `new Audio()` — but
+`@soliscode/settings` does not depend on `@soliscode/components`, so that sink can only import the
+rule by adding a package dependency or keeping a second copy of it. Both are worse than the
+alternative, so this one is checked at the **parse boundary** in `interpreter.ts` instead, where the
+value is still metadata and the rule is already in scope.
+
+So the boundary is: **guard at the sink where the sink can see the rule; guard at the parse boundary
+where it cannot.** Filtering there rather than in the widget is also what keeps the user-override
+carve-out intact — the widget still previews whatever a *user* typed, which is the deferred case.
+The default is dropped rather than the declaration: the setting stays renderable and simply unset,
+which is what a declaration with no `default` already means.
 
 The client dropping a bad ref is not a second definition of the rule — it is the same rule, from the
 same fixture, at the altitude the interpreter already works at (it drops malformed metadata rather
