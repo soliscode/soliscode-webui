@@ -1446,4 +1446,123 @@ class MetadataValidatorTest {
                     "tokens": { "semantic": { "--sc-color-bg": "var(--sc-table-header-bg)" } } } ] }
                 """, "cycle in theme token references");
     }
+
+    // --- ADR-0026 / #141: metadata-supplied asset URLs ------------------------------------------
+    //
+    // AssetRefVectorTest pins the RULE against the client; these pin that the validator actually
+    // APPLIES it, at each of the five sites a metadata document can carry an asset URL. That split
+    // matters: a rule with no call site is a green unit test over a feature nobody reaches.
+
+    @Test
+    void aHostileIconAssetOnAnActionIsRejected() {
+        // actions[].icon is the case ADR-0019 introduced and the server checked NOWHERE before #141.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "intents": ["navigate"],
+                    "view": { "type": "custom" } } ],
+                  "actions": [ { "name": "go", "icon": { "asset": "https://evil.example/px.gif" },
+                    "target": { "intent": "navigate" } } ] }
+                """, "icon asset must be a same-origin relative path");
+    }
+
+    @Test
+    void aHostileIconAssetOnAPanelIsRejected() {
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "icon": { "asset": "//evil.example/px.gif" },
+                    "view": { "type": "custom" } } ] }
+                """, "icon asset must be a same-origin relative path");
+    }
+
+    @Test
+    void aHostileIconAssetOnAMenuItemIsRejected() {
+        // A menu item is lowered into an action client-side, icon and all, so it is the same sink.
+        assertRejected("""
+                { "metadataVersion": "1.1", "app": { "id": "a", "version": "1" },
+                  "menus": [ { "id": "m", "items": [ { "type": "builtin", "action": "settings",
+                    "icon": { "asset": "javascript:alert(1)" } } ] } ] }
+                """, "icon asset must be a same-origin relative path");
+    }
+
+    @Test
+    void aHostileSoundAssetIsRejected() {
+        // sounds[] had NO server-side validation of any kind before #141 - not even shape.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "sounds": [ { "event": "notification.info", "default": "https://evil.example/a.mp3" } ] }
+                """, "sound asset must be a same-origin relative path");
+    }
+
+    @Test
+    void aHostileSoundRefSettingDefaultIsRejected() {
+        // The path the design gate caught: a soundRef declaration's `default` is METADATA-supplied and
+        // reaches new Audio() through SettingsService whenever no scope holds an override.
+        assertRejected("""
+                { "metadataVersion": "1.1", "app": { "id": "a", "version": "1" },
+                  "settings": [ { "id": "app.ping", "title": "Ping", "type": "soundRef",
+                    "default": "https://evil.example/a.mp3", "scopes": ["global"] } ] }
+                """, "sound asset must be a same-origin relative path");
+    }
+
+    @Test
+    void aSoundEntryMissingItsEventIsRejected() {
+        // Shape mirrors the interpreter, which drops an entry with no event - so publishing one would
+        // mean a document that validates and a sound that never plays.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "sounds": [ { "default": "sounds/ping.mp3" } ] }
+                """, "sound requires a non-empty string 'event'");
+    }
+
+    @Test
+    void relativeAssetRefsAtEverySitePublishCleanly() {
+        // The other half of the gate: the rule must not cost legitimate metadata. If this ever fails,
+        // the rule got stricter than the fixture says and authors are the ones who find out.
+        assertValid("""
+                { "metadataVersion": "1.1", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "intents": ["navigate"],
+                    "icon": { "asset": "icons/panel.svg" }, "view": { "type": "custom" } } ],
+                  "actions": [ { "name": "go", "icon": { "asset": "/icons/go.svg" },
+                    "target": { "intent": "navigate" } } ],
+                  "menus": [ { "id": "m", "items": [ { "type": "builtin", "action": "settings",
+                    "icon": { "asset": "./icons/gear.svg" } } ] } ],
+                  "settings": [ { "id": "app.ping", "title": "Ping", "type": "soundRef",
+                    "default": "sounds/ping.mp3", "scopes": ["global"] } ],
+                  "sounds": [ { "event": "notification.info", "default": "../sounds/info.mp3" } ] }
+                """);
+    }
+
+    @Test
+    void anIconStringTokenIsStillFine() {
+        // Named registry tokens are the common case and are not asset URLs at all.
+        assertValid("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "panels": [ { "id": "p", "title": "T", "intents": ["navigate"],
+                    "view": { "type": "custom" } } ],
+                  "actions": [ { "name": "go", "icon": "table", "target": { "intent": "navigate" } } ] }
+                """);
+    }
+
+    @Test
+    void aHostileSoundRefDefaultIsRejectedAtEveryMetadataVersion() {
+        // validateSettings() is otherwise gated on metadataVersion >= 1.1, but interpreter.ts reads
+        // root['settings'] at EVERY version — so gating the asset check too would have left a
+        // publishable bypass: declare the setting at 1.0 and the hostile default sails through.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "settings": [ { "id": "app.ping", "title": "Ping", "type": "soundRef",
+                    "default": "https://evil.example/a.mp3", "scopes": ["global"] } ] }
+                """, "sound asset must be a same-origin relative path");
+    }
+
+    @Test
+    void theOtherSettingsRulesStayVersionGated() {
+        // ...and the fix must not accidentally un-gate them: a reserved id namespace is a 1.1+ rule,
+        // so a 1.0 document declaring one is still accepted.
+        assertValid("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "settings": [ { "id": "theme.custom", "title": "T", "type": "string",
+                    "scopes": ["global"] } ] }
+                """);
+    }
 }

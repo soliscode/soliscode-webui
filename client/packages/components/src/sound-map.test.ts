@@ -73,3 +73,43 @@ describe('sound map (metadata defaults + user overrides)', () => {
     expect(map.resolve('client.update')).toBeNull(); // dropped by the new declarations
   });
 });
+
+describe('sound map: an unsafe declaration asset is dropped (ADR-0026, #141)', () => {
+  // A declaration's asset is METADATA-supplied and ends up in fetch() and new Audio(), so it is
+  // bounded by the same rule as an icon {asset}. The vectors pin the rule; this pins that the map
+  // applies it — and that a dropped declaration reads as "unmapped", not as a broken sound.
+  it.each([
+    ['cross-origin', 'https://evil.example/a.mp3'],
+    ['protocol-relative', '//evil.example/a.mp3'],
+    ['javascript scheme', 'javascript:alert(1)'],
+    ['data url', 'data:audio/mp3,AAAA'],
+    ['tab-smuggled protocol-relative', '/\t/evil.example/a.mp3'],
+  ])('drops %s', (_why: string, asset: string) => {
+    const map = createSoundMap({ declarations: [{ eventClass: 'notification.fill', asset }] });
+    expect(map.resolve('notification.fill')).toBeNull();
+  });
+
+  it('drops an unsafe asset arriving through configure(), not just the constructor', () => {
+    // configure() is the metadata-update path, so it is the one that runs in a live session.
+    const map = createSoundMap({ declarations: DECLARATIONS });
+    expect(map.resolve('notification.fill')).toBe('fill.mp3');
+    map.configure([{ eventClass: 'notification.fill', asset: 'https://evil.example/a.mp3' }]);
+    expect(map.resolve('notification.fill')).toBeNull();
+  });
+
+  it('a safe relative asset is unaffected', () => {
+    const map = createSoundMap({
+      declarations: [{ eventClass: 'notification.fill', asset: '../sounds/fill.mp3' }],
+    });
+    expect(map.resolve('notification.fill')).toBe('../sounds/fill.mp3');
+  });
+
+  it('an unsafe declaration cannot be revived by a user override', () => {
+    // The override path only reaches DECLARED classes, so dropping the declaration closes it too.
+    const map = createSoundMap({
+      declarations: [{ eventClass: 'notification.fill', asset: 'https://evil.example/a.mp3' }],
+      overrides: { 'notification.fill': 'sounds/ok.mp3' },
+    });
+    expect(map.resolve('notification.fill')).toBeNull();
+  });
+});

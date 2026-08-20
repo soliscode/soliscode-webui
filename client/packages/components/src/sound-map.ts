@@ -9,6 +9,8 @@
  * it; `'default'`/absent falls back to the metadata declaration (or silent if none).
  */
 
+import { isSafeAssetRef } from './asset-ref.js';
+
 /** A metadata `sounds[]` entry: the default asset for an event class, and whether users may override it. */
 export interface SoundDeclaration {
   eventClass: string;
@@ -52,7 +54,11 @@ export function createSoundMap(options: SoundMapOptions = {}): SoundMap {
   const loadDeclarations = (declarations: SoundDeclaration[]): void => {
     declared.clear();
     for (const declaration of declarations) {
-      if (declaration.eventClass && declaration.asset) {
+      // ADR-0026 (#141): a declaration's asset is metadata-supplied and ends up in `fetch()` and
+      // `new Audio()`, so it is bounded by the same rule as an icon `{asset}`. An unsafe ref is
+      // dropped here rather than at the player: a dropped declaration means the event class is
+      // simply unmapped (silence), which is already what this map does for anything undeclared.
+      if (declaration.eventClass && declaration.asset && isSafeAssetRef(declaration.asset)) {
         // userCustomizable defaults to true; a declaration locks a sound with `userCustomizable: false`.
         declared.set(declaration.eventClass, {
           asset: declaration.asset,

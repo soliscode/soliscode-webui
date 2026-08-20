@@ -159,8 +159,15 @@ TS parser and the Java `webui-expr` port, per CLAUDE.md §Cross-language drift f
 | Layer | Role | Behaviour |
 |---|---|---|
 | `MetadataValidator` (Java) | **the gate** | publish **fails** with a field-pathed error |
-| `interpreter.ts` (TS) | **the fail-safe** | ref is **dropped** — icon falls back to the glyph, sound to silence |
+| `resolveIcon` / `createSoundMap` (TS) | **the fail-safe** | ref is **dropped** — icon falls back to the glyph, sound to silence |
 | CSP `img-src`/`media-src` (ADR-0025) | **the backstop** | already shipped; blocks the load regardless |
+
+**The fail-safe sits at the sinks, not in the interpreter** — a correction made during
+implementation. The draft put it in `interpreter.ts`, on the reasoning that the interpreter already
+drops malformed metadata. But `resolveIcon` is *exported API*: an app can call it with a ref that
+never passed through the interpreter, and the interpreter is not the last line before the browser
+acts. Guarding the sink covers both, and it is the placement that lets the Semgrep suppression say
+something true.
 
 The client dropping a bad ref is not a second definition of the rule — it is the same rule, from the
 same fixture, at the altitude the interpreter already works at (it drops malformed metadata rather
@@ -195,6 +202,13 @@ closer to publishing and deserves the same predicate, but it lands on the settin
 MR two. Follow-up issue, with the residual risk stated here rather than discovered later; the
 fixture is reusable there verbatim, which is most of the work.
 
+**Not version-gated.** `validateSettings()` is otherwise gated on `metadataVersion >= 1.1`, and
+scoping the asset check the same way looked natural — it would also have been a publishable bypass.
+`interpreter.ts` reads `root['settings']` at *every* version, so declaring the setting in a 1.0
+document would have sent a hostile `soundRef` default straight to `new Audio()` with the server
+raising nothing. Found by probing the version boundary rather than by reading the code, which is the
+only way this kind of gap shows up: the check was present, correct, and unreachable.
+
 **Out**: **validating the asset actually exists.** The rule bounds *where* a ref may point, not
 whether anything is there. A 404 icon falls back to the glyph, a 404 sound to silence.
 
@@ -204,9 +218,17 @@ a deployment actually needs a CDN-hosted icon, as one change spanning both.
 
 ## Consequences
 
-- The `nosemgrep: swp-unvalidated-url-sink` directive in `icon-registry.tsx` is removed, and that
-  rule returns to **zero findings** on the tree — restoring it as a canary rather than a known-noise
-  rule.
+- The `nosemgrep: swp-unvalidated-url-sink` directive in `icon-registry.tsx` **stays, and says
+  something different**. The draft claimed it would be removed; that was wrong, and implementation is
+  where it showed. `swp-unvalidated-url-sink` is an exact-shape matcher with no taint analysis — it
+  says so in its own description — so it flags *any* non-literal `src` and cannot see a guard on the
+  line above. The suppression now asserts "validated here" rather than #139's "unfixed, tracked as
+  #141", which is what a suppression is actually for. The rule stays at **zero findings**, and a new
+  unguarded sink still trips it.
+
+  The alternative — a `pattern-not` carve-out for a `src={safeAssetSrc(...)}` shape — was considered
+  and rejected: it would force the guard to be written inline at every sink to satisfy a matcher,
+  letting the lint dictate the code's shape rather than the other way round.
 - The four "safe `{asset}`" promises (doc 07:155, doc 07:399, ADR-0019:17,
   `actions-framework.md:32`) get a definition to point at; doc 09 §Known gaps item 2 closes.
 - `sounds[]` and `actions[].icon` gain server-side validation they have never had. That is a scope

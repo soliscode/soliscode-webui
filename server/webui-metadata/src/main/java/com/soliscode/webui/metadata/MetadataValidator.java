@@ -256,6 +256,7 @@ public final class MetadataValidator {
             validateChrome();
             validateDialogs();
             validateSettings();
+            AssetRef.checkSounds(root.path("sounds"), this::err);
             validateThemes();
             detectVirtualTableCycles();
             return List.copyOf(errors);
@@ -527,11 +528,7 @@ public final class MetadataValidator {
                 requireString(base + "/title", node.path("title"));
                 // Optional catalog presentation (ADR-0022): icon is a registry token or a safe
                 // {asset} ref (the action-icon shape); description is hover text.
-                final JsonNode icon = node.path("icon");
-                if (!icon.isMissingNode() && !icon.isNull() && !icon.isTextual()
-                        && !(icon.isObject() && icon.path("asset").isTextual())) {
-                    err(base + "/icon", "icon must be a string token or { \"asset\": \"...\" }");
-                }
+                AssetRef.checkIcon(node.path("icon"), base + "/icon", this::err);
                 final JsonNode description = node.path("description");
                 if (!description.isMissingNode() && !description.isTextual()) {
                     err(base + "/description", "description must be a string");
@@ -1239,6 +1236,7 @@ public final class MetadataValidator {
                     final JsonNode item = items.get(j);
                     final String type = item.path("type").asText("");
                     final String ibase = base + "/items/" + j;
+                    AssetRef.checkIcon(item.path("icon"), ibase + "/icon", this::err);
                     if (schema11) {
                         if ("open-panel".equals(type)) {
                             err(ibase + "/type",
@@ -1329,10 +1327,15 @@ public final class MetadataValidator {
          * always silently filtered them; 1.1 makes the collision visible to the author (ADR-0022).
          */
         private void validateSettings() {
-            if (!schema11) {
-                return;
-            }
             forEach("settings", (i, node, base) -> {
+                // ADR-0026: the asset check is deliberately NOT version-gated, because the CLIENT is
+                // not — interpreter.ts reads root['settings'] at every metadataVersion, so a 1.0
+                // document's soundRef default reaches new Audio() exactly like a 1.1 one. Gating it
+                // with the rules below would leave a publishable bypass at the older version.
+                AssetRef.checkSettingDeclaration(node, base, this::err);
+                if (!schema11) {
+                    return;
+                }
                 final String id = node.path("id").asText("");
                 for (final String prefix : RESERVED_SETTING_PREFIXES) {
                     if (id.startsWith(prefix)) {
@@ -1395,6 +1398,7 @@ public final class MetadataValidator {
                         err(abase + "/name", "duplicate action name: " + name);
                     }
                 }
+                AssetRef.checkIcon(node.path("icon"), abase + "/icon", this::err);
                 validateActionGuard(node, "enabledWhen", abase);
                 validateActionGuard(node, "visibleWhen", abase);
                 validateActionTarget(node.path("target"), abase + "/target");

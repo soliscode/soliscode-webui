@@ -1,0 +1,250 @@
+{
+  "description": "Asset-ref vectors (ADR-0026, #141). Pins the ONE rule deciding whether a metadata-supplied asset URL (an icon {asset}, sounds[].default, or a soundRef setting's default) may be published. The rule is deliberately SYNTACTIC so the Java MetadataValidator and the TypeScript client can be proven identical rather than merely intended to be: every case here is run by BOTH AssetRefVectorTest (Java) and asset-ref.vectors.test.ts (TS). `accept` is the whole contract - error wording is not pinned, so diagnostics can improve on either side independently.",
+  "rule": {
+    "summary": "non-empty; no codepoint in U+0000-U+0020 or U+007F; no backslash; no ':' before the first '/'; does not start with '//'",
+    "rejectedCodepoints": "U+0000-U+0020 inclusive (the C0 controls and SPACE), and U+007F",
+    "note": "Stated as a codepoint RANGE, never as 'whitespace': JS /\\s/ matches U+00A0, U+2028 and U+FEFF while Java \\s matches none of them, so 'reject whitespace' implemented faithfully in both languages yields two DIFFERENT rules. The DRIFT CANARY cases fail any implementation that makes that mistake."
+  },
+  "cases": [
+    {
+      "name": "plain relative path",
+      "ref": "icons/x.svg",
+      "accept": true,
+      "why": "the doc 07 example shape"
+    },
+    {
+      "name": "rooted path",
+      "ref": "/icons/x.svg",
+      "accept": true,
+      "why": "absolute-path, still same-origin"
+    },
+    {
+      "name": "dot-relative",
+      "ref": "./icons/x.svg",
+      "accept": true,
+      "why": "resolves against the document"
+    },
+    {
+      "name": "parent-relative",
+      "ref": "../icons/x.svg",
+      "accept": true,
+      "why": "same-origin: cannot escape the origin, only the directory"
+    },
+    {
+      "name": "single segment",
+      "ref": "x",
+      "accept": true,
+      "why": "shortest legal ref"
+    },
+    {
+      "name": "deep path",
+      "ref": "a/b/c/d/e/icon-32.svg",
+      "accept": true,
+      "why": "nesting is irrelevant to the rule"
+    },
+    {
+      "name": "colon AFTER the first slash",
+      "ref": "icons/a:b.svg",
+      "accept": true,
+      "why": "a colon is only a scheme delimiter before the first slash"
+    },
+    {
+      "name": "query string",
+      "ref": "/icons/x.svg?v=2",
+      "accept": true,
+      "why": "cache-busting is normal and harmless"
+    },
+    {
+      "name": "fragment",
+      "ref": "/icons/x.svg#sprite",
+      "accept": true,
+      "why": "SVG sprite references"
+    },
+    {
+      "name": "percent-encoded space",
+      "ref": "/icons/%20space.svg",
+      "accept": true,
+      "why": "already-encoded paths pass through"
+    },
+    {
+      "name": "percent-encoded slashes",
+      "ref": "%2f%2fevil.com",
+      "accept": true,
+      "why": "SECURITY: %2f is NOT a path separator - this stays same-origin, so rejecting it would be superstition rather than defence"
+    },
+    {
+      "name": "non-ASCII path",
+      "ref": "/icons/\u00fcn\u00ef.svg",
+      "accept": true,
+      "why": "the browser percent-encodes it; same origin"
+    },
+    {
+      "name": "NBSP inside the path",
+      "ref": "/icons/\u00a0nbsp.svg",
+      "accept": true,
+      "why": "DRIFT CANARY: JS /\\s/ matches U+00A0, Java \\s does not - it is a path character, accept"
+    },
+    {
+      "name": "U+2028 LINE SEPARATOR inside the path",
+      "ref": "/icons/\u2028ls.svg",
+      "accept": true,
+      "why": "DRIFT CANARY: JS /\\s/ matches U+2028, Java \\s does not - it is a path character, accept"
+    },
+    {
+      "name": "U+FEFF BOM inside the path",
+      "ref": "/icons/\ufeffbom.svg",
+      "accept": true,
+      "why": "DRIFT CANARY: JS /\\s/ matches U+FEFF, Java \\s does not - it is a path character, accept"
+    },
+    {
+      "name": "ideographic space inside the path",
+      "ref": "/icons/\u3000ideo.svg",
+      "accept": true,
+      "why": "DRIFT CANARY: Unicode space, outside the rejected range - accept"
+    },
+    {
+      "name": "empty",
+      "ref": "",
+      "accept": false,
+      "why": "an empty ref is not a path"
+    },
+    {
+      "name": "absolute https",
+      "ref": "https://evil.com/x.svg",
+      "accept": false,
+      "why": "cross-origin; also blocked by img-src 'self' (ADR-0025)"
+    },
+    {
+      "name": "absolute https, uppercase scheme",
+      "ref": "HTTPS://evil.com/x.svg",
+      "accept": false,
+      "why": "schemes are case-insensitive; the check must not be"
+    },
+    {
+      "name": "javascript scheme",
+      "ref": "javascript:alert(1)",
+      "accept": false,
+      "why": "inert in <img src> in current browsers, but never valid as an asset"
+    },
+    {
+      "name": "javascript scheme, mixed case",
+      "ref": "JavaScript:alert(1)",
+      "accept": false,
+      "why": "same, case-shifted"
+    },
+    {
+      "name": "data url",
+      "ref": "data:image/svg+xml,<svg/>",
+      "accept": false,
+      "why": "bypasses any origin expectation for rendered content"
+    },
+    {
+      "name": "blob url",
+      "ref": "blob:https://evil.com/abc",
+      "accept": false,
+      "why": "not an origin-bound asset path"
+    },
+    {
+      "name": "mailto",
+      "ref": "mailto:a@b",
+      "accept": false,
+      "why": "a scheme is a scheme"
+    },
+    {
+      "name": "bare scheme-like, no slash at all",
+      "ref": "foo:bar",
+      "accept": false,
+      "why": "SECURITY: browsers parse this as scheme 'foo' - a relative-LOOKING string that is not relative"
+    },
+    {
+      "name": "protocol-relative",
+      "ref": "//evil.com/x.svg",
+      "accept": false,
+      "why": "SECURITY: the trap - looks relative, resolves cross-origin"
+    },
+    {
+      "name": "triple slash",
+      "ref": "///evil.com/x.svg",
+      "accept": false,
+      "why": "still protocol-relative after normalisation"
+    },
+    {
+      "name": "backslash authority",
+      "ref": "\\\\evil.com/x.svg",
+      "accept": false,
+      "why": "SECURITY: browsers treat backslash as slash in special schemes"
+    },
+    {
+      "name": "slash-backslash",
+      "ref": "/\\evil.com/x.svg",
+      "accept": false,
+      "why": "SECURITY: normalises to //evil.com"
+    },
+    {
+      "name": "backslash-slash",
+      "ref": "\\/evil.com/x.svg",
+      "accept": false,
+      "why": "SECURITY: normalises to //evil.com"
+    },
+    {
+      "name": "backslash anywhere in the path",
+      "ref": "icons\\x.svg",
+      "accept": false,
+      "why": "rejected wholesale rather than positionally - simpler to state, simpler to port"
+    },
+    {
+      "name": "TAB makes it protocol-relative",
+      "ref": "/\t/evil.com/x.svg",
+      "accept": false,
+      "why": "SECURITY: the browser strips TAB, leaving //evil.com/x.svg"
+    },
+    {
+      "name": "LF makes it protocol-relative",
+      "ref": "/\n/evil.com/x.svg",
+      "accept": false,
+      "why": "SECURITY: the browser strips LF, leaving //evil.com/x.svg"
+    },
+    {
+      "name": "CR makes it protocol-relative",
+      "ref": "/\r/evil.com/x.svg",
+      "accept": false,
+      "why": "SECURITY: the browser strips CR, leaving //evil.com/x.svg"
+    },
+    {
+      "name": "TAB inside a scheme",
+      "ref": "java\tscript:alert(1)",
+      "accept": false,
+      "why": "SECURITY: stripping TAB reassembles 'javascript:'"
+    },
+    {
+      "name": "leading space then protocol-relative",
+      "ref": " //evil.com/x.svg",
+      "accept": false,
+      "why": "SECURITY: leading whitespace is stripped before parsing"
+    },
+    {
+      "name": "NUL then protocol-relative",
+      "ref": "\u0000//evil.com/x.svg",
+      "accept": false,
+      "why": "SECURITY: C0 control"
+    },
+    {
+      "name": "DEL inside the path",
+      "ref": "/icons/x\u007f.svg",
+      "accept": false,
+      "why": "U+007F is in the rejected set"
+    },
+    {
+      "name": "trailing space",
+      "ref": "icons/x.svg ",
+      "accept": false,
+      "why": "trailing space is stripped before parsing"
+    },
+    {
+      "name": "a space in the middle",
+      "ref": "icons/my icon.svg",
+      "accept": false,
+      "why": "must be written percent-encoded; the loud rejection is the point"
+    }
+  ]
+}
