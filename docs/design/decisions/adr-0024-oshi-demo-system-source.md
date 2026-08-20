@@ -27,8 +27,21 @@ Adopt OSHI, confined as follows:
    `webui-common` only) and the full plugin-module contract (TCK, `META-INF/services`,
    shaded `-plugin` jar, packaging IT).
 2. **Mechanical guard**: a maven-enforcer `bannedDependencies` rule bans `com.github.oshi:*`
-   and `net.java.dev.jna:*` repo-wide, overridden only in `webui-datasource-system` and
-   `webui-monolith-app`.
+   and `net.java.dev.jna:*` repo-wide **in compile/runtime scope**, overridden only in
+   `webui-datasource-system` and `webui-monolith-app`.
+
+   **Test scope is exempt** (#129, amended 2026-08-20). The original rule had no scope filter,
+   which read as strictly safer and was not: Testcontainers pulls JNA at every version for its
+   Docker transport, so the ban made all six Testcontainers-using modules unbuildable — a
+   repo-root `mvn verify` could not go green — while protecting nothing, because a test-scope
+   dependency is not in the product. The ban exists to keep native code out of *shipped
+   artifacts*; that is the line it now draws, and it is the same one the `license-check` profile
+   already drew with `<excludedScopes>test,provided</excludedScopes>`.
+
+   The narrowing is itself guarded: `tools/enforcer-selftest/selftest.sh` asserts that
+   compile-scope OSHI/JNA is still rejected and test-scope accepted, so widening the exception
+   back to all scopes — or flipping `ban-native-deps.skip` repo-wide — fails loudly instead of
+   leaving a green build with the gate switched off.
 3. **Bundled in the monolith only**: `webui-monolith-app` compiles the module in (like the
    market simulator) so the demo runs from one jar. Consequence accepted and recorded: the
    `webui-monolith` image (dev, CI, small deployments — ADR-0002) carries OSHI + JNA. The
