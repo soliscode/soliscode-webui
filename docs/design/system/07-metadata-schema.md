@@ -152,7 +152,8 @@ declarative operator.
 A **panel** is a dockable unit of the workspace (a Dockview tab/window). A panel lays out one or
 more **views**; the application controls that arrangement, while the user docks and resizes
 *panels* but cannot rearrange the views *within* a panel. A panel may declare optional `icon`
-(icon-registry token or safe `{asset}` ref) and `description` — shown by the panel-catalog
+(icon-registry token or safe `{asset}` ref — a same-origin relative path, ADR-0026) and
+`description` — shown by the panel-catalog
 dialog (ADR-0022); absent, the catalog shows the title alone. A **view** binds one view type
 (`table | chart | form | editor | custom`; `custom` names a registered component) to a
 table/command set with configuration and contributed settings. A `custom` view names a registered
@@ -397,6 +398,10 @@ unknown container is ignored, forward-compatibly) — and **emits a
 **user-setting → this app default → framework default**. `chrome.*` setting ids are reserved (app
 `settings[]` may not declare them). Icons resolve through the built-in inline-SVG registry (no
 `@ant-design/icons` dependency) or a safe `{ "asset": "icons/x.svg" }` ref, with a fallback glyph.
+**Safe** means a **same-origin relative path** (ADR-0026): absolute URLs, scheme URLs
+(`javascript:`, `data:`, `blob:`) and protocol-relative `//host` refs are refused at publish, and
+the asset must be served from the origin serving the shell. The same rule governs `sounds[].default`
+and the `default` of a `soundRef` setting.
 
 ## Menus, dialogs, themes, settings, sounds
 

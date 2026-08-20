@@ -95,6 +95,14 @@ two-tier topology nothing in this repo serves the shell**, so the reverse proxy 
 of it must emit the policy. Locally the Vite dev and preview servers do it, from the same builder,
 so what you develop against is what production should carry.
 
+**App-supplied assets must be served from the shell's origin.** Metadata asset refs — icon
+`{asset}`, `sounds[].default`, a `soundRef` setting's `default` — are same-origin relative paths
+(ADR-0026) and resolve against whatever origin served the page, which under `img-src 'self'` was
+already the only origin they could load from. So publishing metadata that references
+`icons/x.svg` has a second step: deploy `icons/x.svg` alongside the client bundle. If the bundle is
+CDN-hosted, the assets belong on the CDN with it. A cross-origin ref is refused at publish rather
+than failing silently in the browser.
+
 Generate the exact header rather than transcribing it — the source of truth is
 [`tools/csp/csp.mjs`](../../../tools/csp/csp.mjs), and the deployment-specific parts are the SWP
 WebSocket origin(s) and the IdP origin(s):

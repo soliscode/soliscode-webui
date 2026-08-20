@@ -1,5 +1,7 @@
 import type { ReactElement } from 'react';
 
+import { isSafeAssetRef } from './asset-ref.js';
+
 /**
  * An icon reference (actions-framework.md): a **named** token resolved through the built-in inline-SVG
  * registry (or one added via {@link registerIcon}), or a `{ asset }` URL rendered as an image. There is
@@ -52,10 +54,21 @@ export function resolveIcon(ref: IconRef | undefined): ReactElement | undefined 
     return undefined;
   }
   if (typeof ref === 'object') {
-    // `asset` is metadata-supplied and unvalidated — tracked as #141, and the one true finding this
-    // rule has. Suppressed rather than fixed here because the fix is a choice #141 has to make first
-    // (client-side scheme allowlist vs server-side publish validation vs a CSP `img-src`), and
-    // picking one in passing would be picking it by accident. Remove the directive when #141 lands.
+    // ADR-0026 (#141): `asset` is metadata-supplied, so it is checked before it can become a request.
+    // This is the CLIENT half of one rule — the server refuses to publish an unsafe ref, this refuses
+    // to render one, and CSP `img-src 'self'` bounds whatever both miss. The two halves are pinned
+    // against each other by `metadata/vectors/assets/asset-refs.json`.
+    //
+    // An unsafe ref falls back to the GLYPH rather than to nothing: it is a metadata mistake, and the
+    // glyph is already this registry's "you referenced an icon that doesn't exist" signal. Returning
+    // undefined would show text instead, silently, which is the harder failure to notice.
+    if (!isSafeAssetRef(ref.asset)) {
+      return registry.get(FALLBACK) ?? glyph(FALLBACK_PATH);
+    }
+    // Still suppressed, and the reason has changed: `swp-unvalidated-url-sink` is an exact-shape
+    // matcher with no taint analysis (it says so itself), so it cannot see the guard above — it flags
+    // any non-literal `src`. The suppression now asserts "validated on the line above" rather than
+    // #141's "unfixed, tracked". Removing the guard reintroduces the finding it was written for.
     // nosemgrep: swp-unvalidated-url-sink
     return (
       <img

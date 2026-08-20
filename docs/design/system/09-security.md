@@ -184,8 +184,13 @@ replaced.
    who emits it are in §Server-side hardening above and in ADR-0025.
    Remaining: it is enforced on the surfaces this repo serves, so a production deployment must
    configure it at its proxy (doc 11 §Security headers) — the repo cannot enforce that for you.
-2. Metadata-supplied icon `asset` URLs are unvalidated (#141) — the one live finding above. Now
-   *bounded* by `img-src 'self'` (a hostile URL cannot be loaded), but still worth closing at source.
+2. ~~Metadata-supplied icon `asset` URLs are unvalidated~~ — **done** (#141, ADR-0026). A
+   metadata-supplied asset URL — an icon `{asset}`, a `sounds[].default`, or a `soundRef` setting's
+   `default` — must now be a **same-origin relative path**, refused at publish by `MetadataValidator`
+   and dropped at the sink by the client, with `img-src`/`media-src 'self'` still the backstop. One
+   rule, pinned across both languages by `metadata/vectors/assets/asset-refs.json`.
+   Remaining: a `soundRef` value **written by a user** is out of scope by decision (ADR-0026 §4) —
+   it reaches only its author's browser and stays bounded by CSP.
 3. Dev-dependency CVEs — `audit:client` runs `--prod`, so the build chain (vite, vitest, playwright,
    eslint, buf) is unaudited.
 4. Secret scanning is registry-pack-only (`p/secrets` over `client/`); there is no repo-wide

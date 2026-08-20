@@ -1733,3 +1733,76 @@ describe('interpreter — time-axis units through a `last` aggregate (#136)', ()
     expect(firstView(interpret(doc), 'p.cpu')?.chartConfig?.xAxis.microsToMillis).toBeUndefined();
   });
 });
+
+describe('interpret — soundRef defaults are asset-checked (ADR-0026, #141)', () => {
+  const withDefault = (dflt: string): unknown =>
+    interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        settings: [
+          { id: 'app.ping', title: 'Ping', type: 'soundRef', default: dflt, scopes: ['global'] },
+        ],
+      })
+    ).settings.find((d) => d.id === 'app.ping')?.default;
+
+  // This default is the ONE metadata asset that does not reach its sink through a guarded seam:
+  // SettingsService returns it as the effective value and the settings widget plays it with
+  // new Audio(), and @soliscode/settings cannot import the rule. So it is checked here instead.
+  it.each([
+    ['cross-origin', 'https://evil.example/a.mp3'],
+    ['protocol-relative', '//evil.example/a.mp3'],
+    ['javascript scheme', 'javascript:alert(1)'],
+    ['data url', 'data:audio/mp3,AAAA'],
+    ['tab-smuggled protocol-relative', '/\t/evil.example/a.mp3'],
+  ])('drops an unsafe default: %s', (_why: string, dflt: string) => {
+    expect(withDefault(dflt)).toBeUndefined();
+  });
+
+  it('keeps a safe relative default', () => {
+    expect(withDefault('sounds/ping.mp3')).toBe('sounds/ping.mp3');
+    expect(withDefault('/sounds/ping.mp3')).toBe('/sounds/ping.mp3');
+  });
+
+  it('leaves the setting itself renderable — only the default is dropped', () => {
+    // Dropping the whole declaration would remove a control the user can still legitimately set.
+    const model = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        settings: [
+          {
+            id: 'app.ping',
+            title: 'Ping',
+            type: 'soundRef',
+            default: 'https://evil.example/a.mp3',
+            scopes: ['global'],
+          },
+        ],
+      })
+    );
+    const decl = model.settings.find((d) => d.id === 'app.ping');
+    expect(decl).toBeDefined();
+    expect(decl?.type).toBe('soundRef');
+    expect(decl?.default).toBeUndefined();
+  });
+
+  it('does not touch defaults of other setting types', () => {
+    // The check is scoped to soundRef; a string setting may hold anything.
+    const model = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        settings: [
+          {
+            id: 'app.url',
+            title: 'URL',
+            type: 'string',
+            default: 'https://example.com/docs',
+            scopes: ['global'],
+          },
+        ],
+      })
+    );
+    expect(model.settings.find((d) => d.id === 'app.url')?.default).toBe(
+      'https://example.com/docs'
+    );
+  });
+});

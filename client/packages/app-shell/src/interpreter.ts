@@ -22,6 +22,7 @@ import type {
   TableColumnConfig,
   TableViewConfig,
 } from '@soliscode/components';
+import { isSafeAssetRef } from '@soliscode/components';
 import { compile, type CompiledExpr } from '@soliscode/expr';
 import type { Scope, SettingDeclaration, SettingType } from '@soliscode/settings';
 import { DEFAULT_COLOR_LIGHT, DEFAULT_DENSITY, type ThemeDefinition } from '@soliscode/theme';
@@ -498,7 +499,7 @@ function interpretSettingDecl(s: Json): SettingDeclaration | null {
     id,
     title: str(s['title'], id),
     type: type as SettingType,
-    default: s['default'],
+    default: settingDefault(type, s['default']),
     values: Array.isArray(s['values']) ? s['values'] : undefined,
     minimum: num(s['minimum']),
     maximum: num(s['maximum']),
@@ -506,6 +507,31 @@ function interpretSettingDecl(s: Json): SettingDeclaration | null {
     sensitive: s['sensitive'] === true ? true : undefined,
     ui,
   };
+}
+
+/**
+ * A declaration's `default`, with a `soundRef` asset ref checked (ADR-0026, #141).
+ *
+ * This is the one metadata-supplied asset that does NOT reach its sink through a guarded seam. An icon
+ * goes through `resolveIcon` and a declared sound through `createSoundMap`, both of which apply the rule
+ * themselves; but a `soundRef` DEFAULT is returned by `SettingsService` as the effective value when no
+ * scope holds an override, and the settings widget plays it with `new Audio()` — and `@soliscode/settings`
+ * does not depend on `@soliscode/components`, so the sink cannot import the rule without a new package
+ * dependency or a second copy of it. Both are worse than checking here.
+ *
+ * So the boundary is: guard at the sink where the sink can see the rule; guard at the parse boundary
+ * where it cannot. Dropping the default leaves the setting renderable and simply unset, which is what a
+ * declaration with no `default` already means.
+ *
+ * A user's own override VALUE stays deliberately unchecked (ADR-0026 §4): it is user-supplied rather
+ * than metadata-supplied, reaches only its author's browser, and is bounded by `media-src 'self'`.
+ * Filtering here rather than in the widget is what keeps that carve-out intact.
+ */
+function settingDefault(type: string, value: unknown): unknown {
+  if (type !== 'soundRef' || value === undefined) {
+    return value;
+  }
+  return typeof value === 'string' && isSafeAssetRef(value) ? value : undefined;
 }
 
 /** The optional UI hints on a setting declaration; undefined when none are set. */
