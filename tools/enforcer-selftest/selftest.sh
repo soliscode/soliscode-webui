@@ -88,15 +88,23 @@ if ! grep -qF "$MARKER" "$WORK/effective.xml"; then
 fi
 pass "the rule under test is the one in the working tree"
 
-# --- 1. Compile scope is banned — the property that actually protects the product -----------------
-for dep in "net.java.dev.jna:jna:5.13.0" "com.github.oshi:oshi-core:6.8.0"; do
-  IFS=: read -r g a v <<< "$dep"
-  write_pom "$g" "$a" "$v" ''
-  if run_rule; then
-    fail "compile-scope $g:$a was ACCEPTED — the ban is not protecting shipped artifacts"
-  else
-    pass "compile-scope $g:$a is banned"
-  fi
+# --- 1. Every SHIPPING scope is banned — the property that protects the product -------------------
+# Not just the default scope: the exception is written `:test`, and the way this gets loosened by
+# accident is someone adding `:runtime` (or dropping the scope segment) to fix a build break. Each
+# shipping scope is asserted separately so the failure names which one opened up.
+for scope in "" "compile" "runtime" "provided"; do
+  scope_xml=""
+  [ -n "$scope" ] && scope_xml="
+      <scope>$scope</scope>"
+  for dep in "net.java.dev.jna:jna:5.13.0" "com.github.oshi:oshi-core:6.8.0"; do
+    IFS=: read -r g a v <<< "$dep"
+    write_pom "$g" "$a" "$v" "$scope_xml"
+    if run_rule; then
+      fail "${scope:-default}-scope $g:$a was ACCEPTED — the ban is not protecting shipped artifacts"
+    else
+      pass "${scope:-default}-scope $g:$a is banned"
+    fi
+  done
 done
 
 # --- 2. Test scope is allowed — the #129 narrowing, so the six Testcontainers modules build -------
@@ -110,6 +118,29 @@ for dep in "net.java.dev.jna:jna:5.13.0" "com.github.oshi:oshi-core:6.8.0"; do
     fail "test-scope $g:$a was REJECTED — #129 has regressed and Testcontainers modules will not build"
   fi
 done
+
+# --- 3. TRANSITIVE reach, in both directions ------------------------------------------------------
+# Everything above is a DIRECT dependency, and #129 was never about those — the JNA that broke six
+# builds arrived three levels down. A rule with searchTransitive disabled, or an exception that
+# somehow stopped applying transitively, would sail through section 1 and 2 while missing every case
+# that actually occurs. So probe the real chain: testcontainers core -> zerodep -> jna.
+TC_CORE="org.testcontainers:testcontainers:2.0.5"
+IFS=: read -r g a v <<< "$TC_CORE"
+
+write_pom "$g" "$a" "$v" ''
+if run_rule; then
+  fail "compile-scope $g:$a was ACCEPTED — transitive JNA is not being seen (searchTransitive off?)"
+else
+  pass "TRANSITIVE compile-scope JNA (via $a) is banned"
+fi
+
+write_pom "$g" "$a" "$v" '
+      <scope>test</scope>'
+if run_rule; then
+  pass "TRANSITIVE test-scope JNA (via $a) is allowed — the exact #129 shape"
+else
+  fail "TRANSITIVE test-scope JNA (via $a) was REJECTED — this is #129 itself, unfixed"
+fi
 
 # --- 3. The skip property still exists as the documented escape hatch ------------------------------
 if grep -qF '<ban-native-deps.skip>' "$ROOT/pom.xml"; then

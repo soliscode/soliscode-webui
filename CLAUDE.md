@@ -38,7 +38,7 @@ Run these before opening or merging an MR; **all must be green.**
   `webui-protocol`, `webui-conflation`, `webui-view-engine`. The check sees only the tests that ran, so
   running a single test class can trip the gate — run the whole module suite (`mvn verify -pl <module>`).
 - **maven-enforcer** — dependency convergence (part of `mvn verify`). A second execution
-  (`ban-native-deps`) keeps OSHI/JNA out of compile/runtime scope (ADR-0024); test scope is exempt,
+  (`ban-native-deps`) keeps OSHI/JNA out of every scope but `test` (ADR-0024);
   and `tools/enforcer-selftest/selftest.sh` proves the ban is still live and correctly scoped (the
   server-side counterpart of `pnpm lint:selftest` — run it after touching the rule). The OSI-approved-license policy
   (`tools/license-check`) is a separate profile: `mvn -P license-check verify`.
