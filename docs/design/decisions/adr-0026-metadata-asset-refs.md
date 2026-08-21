@@ -2,8 +2,9 @@
 
 - **Status**: Accepted (Codex design gate 2026-08-17: approve-with-changes; the four findings —
   `soundRef` metadata defaults, exact codepoints, the icon-validation table, and a miscited "safe"
-  promise — are folded in below)
-- **Issue**: #141
+  promise — are folded in below). **Amended 2026-08-21** by §6 for #143, itself through the design
+  gate (approve-with-changes: the forbidden package edge, two composition roots, widget draft state)
+- **Issue**: #141; §6 is #143
 - **Defines**: the "**safe** `{asset}` ref" that doc 07, ADR-0019 and the actions-framework spec
   already promise in four places and have never specified
 - **Relates**: ADR-0025 / #140 (`img-src`/`media-src 'self'` — the runtime backstop that already
@@ -238,6 +239,88 @@ whether anything is there. A 404 icon falls back to the glyph, a 404 sound to si
 **Out**: a configurable cross-origin allowlist. It cannot be built alone — it would have to move in
 lockstep with a CSP `img-src` change, or metadata would bless what the browser blocks. Revisit when
 a deployment actually needs a CDN-hosted icon, as one change spanning both.
+
+### 6. The deferred case, resolved — `soundRef` values (#143, 2026-08-21)
+
+§4 deferred `soundRef` values written by a user, on the reasoning that a user-scope override is
+self-harm while "a scope-level override written by an admin is closer to publishing". **Checking
+that reasoning is what this section is for, and half of it was wrong.**
+
+**There is no admin-writes-a-shared-setting path.** Every persisted setting is per-principal:
+`SettingsService` (Java) takes the authenticated session's subject on every call, and its own comment
+states the invariant — *"a user only ever touches their own settings — the `(subject)` tenancy is
+enforced structurally by the repository"*. The `global`/`app`/`panel`/`view` scopes are specificity
+**within one user's settings**, not sharing across users. So the case §4 called "closer to
+publishing" does not exist.
+
+**And the value reaches almost nothing.** `SoundMap.setOverride` is never called anywhere outside the
+sound modules themselves — the per-user override that `notifications-and-sounds.md` T10/T11 specifies
+is **not wired**. `app-shell.tsx` seeds the runtime with `model.sounds` and calls
+`map.configure(...)`, never `setOverride`. So a `soundRef` value reaches exactly one sink today: the
+**preview button in the settings widget**, which the user themselves clicks.
+
+**Therefore this is not a security fix, and the ADR should stop implying it is.** Per-principal, one
+self-triggered sink, and `media-src 'self'` blocks a cross-origin sound regardless. Checked against
+the surfaces that could carry one user's value to another and found nothing: multi-window sync is
+same-user/same-session, notification history carries `event_class` rather than asset refs, and
+settings-profile import/export and workspace sharing do not exist yet.
+
+**This conclusion is scoped to the system as it is, and is not durable.** It rests on two things that
+are expected to change: that sound overrides are unwired (#145), and that nothing shares settings
+between principals. **Recheck this section when either lands** — a wired override moves the value
+from a preview button to the notification path, and any profile/workspace sharing reintroduces
+exactly the cross-user case §4 wrongly thought already existed. What is left is a
+real but ordinary defect: a user who types a cross-origin URL gets **silence and a console CSP
+violation**, with nothing telling them why. The fix is worth doing for legibility, not exposure —
+and sizing it as a security control would over-build it.
+
+**The seam.** `valueMatchesDeclaration` in `@soliscode/settings` already type-validates every setting
+value, and already gates both `set()` and the load-time `revalidateStoredValues()` — so one predicate
+there covers new writes *and* values already stored. It is the same shape as every other type's rule.
+
+**The obstacle is layering, again**: `@soliscode/settings` does not depend on `@soliscode/components`,
+where `isSafeAssetRef` lives. Three ways out, and the choice is the whole decision:
+
+| | |
+|---|---|
+| **(a) `settings` → `components`** | **Forbidden by the module graph**, not merely heavy: `modules/README.md` lists `settings --> theme & connection` under "anything not listed is forbidden". A draft of this section called it allowable because no *dependency-cruiser* rule catches it — which is true and beside the point. Taking (a) means amending the package contract first, deliberately. |
+| **(b) Inject the validator** | `SettingsServiceOptions` already carries an optional `store`; add an optional per-type value validator that the composition roots wire to `isSafeAssetRef`. Layering stays clean. Cost: the rule becomes **configuration**, so a host that forgets it has no check. |
+| **(c) A third copy of the predicate** | Rejected outright. Two implementations exist only because they are in two *languages*, reconciled by a fixture; a third in the same language is the duplication #138 is about. |
+| **(d) Extract to a leaf package** | A tiny package both `components` and `settings` may depend on buys an unconditional rule with no feature-package edge. Genuinely clean, and the right answer if this rule ever grows a third consumer — but a new workspace package, its build, and a module-graph amendment is more structure than one predicate for one preview button earns today. |
+
+**Recommendation: (b)**, with the two tightenings below. Not because it is safer — (a) and (d) are
+strictly safer — but because the guarantee being *configuration rather than an invariant* costs
+little when the thing guarded is a preview button the user clicks on their own machine, while (a)
+requires amending the package contract and (d) adds a package. If this were a security control the
+answer would be (d); it is not, so the cheaper structure wins.
+
+**Tightening 1 — wire BOTH composition roots, and fail closed when unwired.** There are two in
+production, not one: `app-shell.tsx:954` and `dialog-window-shell.tsx:112` each construct a
+`SettingsService`. "The composition root wires it" was written as if there were a single place to
+forget. So: both are wired and both are asserted by tests, **and** an unwired service fails closed
+rather than open — if a `soundRef` declaration is registered and no validator was supplied, the
+service treats its values as invalid and warns once. That converts "silently unchecked" into a loud
+developer-visible error at the moment the gap becomes real, which is the only thing that makes
+option (b)'s weakness tolerable.
+
+**Tightening 2 — the widget needs draft state, or the fix breaks typing.** `SoundRefWidget` currently
+calls `commit(e.target.value)` on **every keystroke** against a controlled `value` from the service.
+Validation in `set()` alone would therefore reject intermediate states and snap the input back
+mid-word: typing `https://…` dies at the colon. So the widget holds a local draft, and:
+
+- a **valid** draft commits (and enables Preview);
+- an **invalid** draft stays visible with an inline error, commits nothing, and disables Preview;
+- **blank** means reset, committing the cleared value rather than an error.
+
+The failure is then legible exactly where the user is typing, which is the entire point of a fix
+framed as legibility rather than exposure.
+
+Either way the rule comes from the existing `metadata/vectors/assets/asset-refs.json` — the fixture
+is reused, never forked.
+
+**Found while establishing the above, and filed as #145**: the per-user sound override is specified
+(T10/T11) and never wired, so setting one has no effect at all today. That is a larger functional gap
+than the one #143 names, and it is the reason the sink surface here is currently so small.
 
 ## Consequences
 

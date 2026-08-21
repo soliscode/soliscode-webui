@@ -189,8 +189,11 @@ replaced.
    `default` — must now be a **same-origin relative path**, refused at publish by `MetadataValidator`
    and dropped at the sink by the client, with `img-src`/`media-src 'self'` still the backstop. One
    rule, pinned across both languages by `metadata/vectors/assets/asset-refs.json`.
-   Remaining: a `soundRef` value **written by a user** is out of scope by decision (ADR-0026 §4) —
-   it reaches only its author's browser and stays bounded by CSP.
+   `soundRef` values **written by a user** were deferred at §4 and closed by §6 (#143): the same
+   rule reaches `@soliscode/settings` by injection, since the module graph does not permit it to
+   import the predicate. Not a security control — settings are per-principal and the value reaches
+   one self-triggered sink — but it is checked, and the framing is recorded in §6 so it is rechecked
+   if sound overrides (#145) or any settings/workspace sharing ever land.
 3. Dev-dependency CVEs — `audit:client` runs `--prod`, so the build chain (vite, vitest, playwright,
    eslint, buf) is unaudited.
 4. Secret scanning is registry-pack-only (`p/secrets` over `client/`); there is no repo-wide

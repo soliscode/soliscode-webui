@@ -67,6 +67,15 @@ export interface SettingsAccessor {
   /* eslint-disable @typescript-eslint/no-unnecessary-type-parameters */
   get<T>(id: string): T;
   set(id: string, value: unknown, scope: Scope): Promise<void>;
+  /**
+   * Whether {@link set} would accept `value` for `id`, WITHOUT writing it (ADR-0026 §6).
+   *
+   * Widgets need this to hold an invalid draft on screen instead of committing it: the controls are
+   * value-controlled by the cascade, so a rejected write snaps the input back to the previous
+   * effective value — which makes a field like `soundRef` untypeable, since `https:` is invalid on
+   * the way to a valid ref. Same predicate `set` uses, so the two cannot disagree.
+   */
+  validates(id: string, value: unknown): boolean;
   reset(id: string, scope: Scope): Promise<void>;
   /** Fires whenever the *effective* value for this context changes. */
   watch<T>(id: string, cb: (value: T) => void): Unsubscribe;

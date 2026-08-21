@@ -16,10 +16,11 @@ import {
 } from '@soliscode/layout';
 import {
   CommandForm,
+  LabeledAction,
   createAntdToastNotifier,
   createAudioContextPlayer,
   createNotificationRuntime,
-  LabeledAction,
+  isSafeAssetRef,
   type CommandDefinition,
   type LabelStyle,
   type NotificationRuntime,
@@ -951,7 +952,15 @@ function MainShell({
     };
   }, []);
   const [settingsService] = useState(
-    () => new SettingsService({ store: createConnectionSettingsStore(connection) })
+    () =>
+      new SettingsService({
+        store: createConnectionSettingsStore(connection),
+        // ADR-0026 §6 (#143): the sound-asset rule lives in @soliscode/components, which the module
+        // graph does not let @soliscode/settings depend on, so the composition root supplies it.
+        // BOTH roots must — an unwired service rejects soundRef values outright and warns once,
+        // which is loud but still a regression, so this pairing is asserted by a test.
+        valueValidators: { soundRef: (v) => typeof v === 'string' && isSafeAssetRef(v) },
+      })
   );
   // Flipped true once settingsService.load() resolves — gates the theme apply-effects so the not-yet-loaded
   // DEFAULT can't clobber the localStorage-seeded engine before the persisted value arrives (#89).
