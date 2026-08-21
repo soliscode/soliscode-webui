@@ -128,8 +128,8 @@ export function TopbarPins({
                   );
                 }
               },
-              'compact',
-              (next) => globalAccessor.validates(id, next)
+              (next) => globalAccessor.validates(id, next),
+              'compact'
             )}
           </span>
         );

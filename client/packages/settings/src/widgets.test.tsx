@@ -5,6 +5,9 @@ import { describe, expect, it, vi } from 'vitest';
 import type { SettingDeclaration } from './types.js';
 import { registerSettingWidget, renderWidget, type SettingWidget } from './widgets.js';
 
+/** Isolated renders do not constrain values, and now have to say so. */
+const anyValue = (): boolean => true;
+
 const decl = (over: Partial<SettingDeclaration>): SettingDeclaration => ({
   id: 's',
   title: 'S',
@@ -16,32 +19,32 @@ const decl = (over: Partial<SettingDeclaration>): SettingDeclaration => ({
 
 describe('renderWidget registry', () => {
   it('renders a text input for a string declaration', () => {
-    render(renderWidget(decl({ type: 'string' }), 'abc', vi.fn()));
+    render(renderWidget(decl({ type: 'string' }), 'abc', vi.fn(), anyValue));
     expect(screen.getByRole('textbox')).toHaveValue('abc');
   });
 
   it('renders a color picker for a color declaration', () => {
-    render(renderWidget(decl({ type: 'color', default: '#ffffff' }), '#ff0000', vi.fn()));
+    render(renderWidget(decl({ type: 'color', default: '#ffffff' }), '#ff0000', vi.fn(), anyValue));
     // The color widget was selected — AntD renders its trigger swatch.
     expect(document.querySelector('.ant-color-picker-trigger')).not.toBeNull();
   });
 
   it('renders a soundRef picker: Preview disabled until a ref is set; typing commits the ref', () => {
     const commit = vi.fn();
-    const { rerender } = render(renderWidget(decl({ type: 'soundRef' }), '', commit));
+    const { rerender } = render(renderWidget(decl({ type: 'soundRef' }), '', commit, anyValue));
     expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled();
 
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'ding.mp3' } });
     expect(commit).toHaveBeenCalledWith('ding.mp3');
 
-    rerender(renderWidget(decl({ type: 'soundRef' }), 'ding.mp3', commit));
+    rerender(renderWidget(decl({ type: 'soundRef' }), 'ding.mp3', commit, anyValue));
     expect(screen.getByRole('button', { name: 'Preview' })).toBeEnabled();
   });
 
   it('uses a registered custom widget selected by ui.widget (overriding the type default)', () => {
     const custom: SettingWidget = ({ value }) => <span data-testid="custom">{String(value)}</span>;
     registerSettingWidget('stars', custom);
-    render(renderWidget(decl({ type: 'integer', ui: { widget: 'stars' } }), 3, vi.fn()));
+    render(renderWidget(decl({ type: 'integer', ui: { widget: 'stars' } }), 3, vi.fn(), anyValue));
     expect(screen.getByTestId('custom')).toHaveTextContent('3');
   });
 
@@ -62,7 +65,7 @@ describe('renderWidget registry', () => {
       );
     };
     registerSettingWidget('hooky', Stateful);
-    render(renderWidget(decl({ ui: { widget: 'hooky' } }), 'v', vi.fn()));
+    render(renderWidget(decl({ ui: { widget: 'hooky' } }), 'v', vi.fn(), anyValue));
     const btn = screen.getByTestId('hooky');
     expect(btn).toHaveTextContent('v:0');
     fireEvent.click(btn);
@@ -75,7 +78,7 @@ describe('soundRef draft state (ADR-0026 §6, #143)', () => {
   const validate = (v: unknown): boolean =>
     typeof v === 'string' && v !== '' && !v.startsWith('//') && !/^[^/?#]*:/.test(v);
   const sound = (value: unknown, commit: (n: unknown) => void) =>
-    renderWidget(decl({ type: 'soundRef' }), value, commit, 'row', validate);
+    renderWidget(decl({ type: 'soundRef' }), value, commit, validate);
 
   it('a field that rejects mid-word stays typeable', () => {
     // The bug this exists for: the control is value-controlled by the cascade, so committing every
@@ -138,7 +141,7 @@ describe('soundRef draft state (ADR-0026 §6, #143)', () => {
   it('without a validator, behaves as it always did', () => {
     // Isolated renders (and any host that does not pass one) must not become uneditable.
     const commit = vi.fn();
-    render(renderWidget(decl({ type: 'soundRef' }), '', commit));
+    render(renderWidget(decl({ type: 'soundRef' }), '', commit, anyValue));
     fireEvent.change(screen.getByRole('textbox'), { target: { value: 'https://x/a.mp3' } });
     expect(commit).toHaveBeenCalledWith('https://x/a.mp3');
     expect(screen.queryByRole('alert')).toBeNull();

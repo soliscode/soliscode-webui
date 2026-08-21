@@ -14,10 +14,15 @@ export interface SettingWidgetProps {
   commit: (next: unknown) => void;
   variant?: 'row' | 'compact';
   /**
-   * Whether a candidate value would be accepted, without writing it (ADR-0026 §6). Supplied by the
-   * form from the accessor; absent in isolated renders, where a widget must behave as it always did.
+   * Whether a candidate value would be accepted, without writing it (ADR-0026 §6).
+   *
+   * REQUIRED, and that is the point. It began optional so isolated renders could omit it, and the
+   * fallback — treat everything as acceptable — meant a render site that forgot it silently stopped
+   * enforcing, with no type error and no failing test. Two of the three production sites were
+   * forgotten exactly that way. Required moves the guarantee from a source-grep test to the
+   * compiler; renders that genuinely do not care pass `() => true` and say so.
    */
-  validate?: (next: unknown) => boolean;
+  validate: (next: unknown) => boolean;
 }
 
 export type SettingWidget = (props: SettingWidgetProps) => ReactElement;
@@ -68,8 +73,9 @@ export function renderWidget(
   decl: SettingDeclaration,
   value: unknown,
   commit: (next: unknown) => void,
-  variant: 'row' | 'compact' = 'row',
-  validate?: (next: unknown) => boolean
+  /** See {@link SettingWidgetProps.validate} — required so it cannot be forgotten. */
+  validate: (next: unknown) => boolean,
+  variant: 'row' | 'compact' = 'row'
 ): ReactElement {
   // Render as a COMPONENT boundary (not `widget(props)`) so a registered widget may legitimately use
   // hooks — `registerSettingWidget(name, component)` takes a component, per settings-framework.md.
@@ -203,7 +209,7 @@ function SoundRefWidget({ value, commit, validate }: SettingWidgetProps): ReactE
   // Per-instance, because a dialog can render several soundRef fields at once and a hard-coded id
   // would make `aria-errormessage` ambiguous across them.
   const errorId = useId();
-  const accepted = draft === '' || (validate?.(draft) ?? true);
+  const accepted = draft === '' || validate(draft);
   // The error sits OUTSIDE Space.Compact: Compact clones its children to join their borders and
   // mangles anything that is not a control, so an error node inside it never renders.
   return (
@@ -221,7 +227,7 @@ function SoundRefWidget({ value, commit, validate }: SettingWidgetProps): ReactE
             setDraft(next);
             if (next === '') {
               commit(null); // clear the override; the form maps null to reset
-            } else if (validate?.(next) ?? true) {
+            } else if (validate(next)) {
               commit(next);
             }
             // ...otherwise hold it on screen unwritten, with the error below.

@@ -35,7 +35,7 @@ function Field({
   };
   return (
     <Form.Item label={decl.title} help={decl.ui?.help} data-setting={decl.id}>
-      {renderWidget(decl, value, commit, 'row', (next) => accessor.validates(decl.id, next))}
+      {renderWidget(decl, value, commit, (next) => accessor.validates(decl.id, next))}
     </Form.Item>
   );
 }

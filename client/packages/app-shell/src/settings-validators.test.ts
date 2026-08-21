@@ -45,6 +45,12 @@ describe('settings composition roots', () => {
     // Swept across the WHOLE client tree, not just this package: a first draft searched only
     // app-shell/src, which happens to hold both roots today and would have missed a third added in
     // `apps/` — precisely the case the sweep exists for.
+    //
+    // What this does NOT cover, stated so nobody mistakes it for a proof: it matches the literal
+    // text `new SettingsService(`, so a service built by a factory, a helper, or an aliased import
+    // is invisible to it. It is a cheap check on the common shape, not the guarantee. The guarantee
+    // is that `SettingsService` FAILS CLOSED — an unwired service rejects soundRef values and warns
+    // — so a missed root is a loud, self-announcing bug rather than a silent hole.
     const { glob } = await import('node:fs/promises').then((fs) => ({
       glob: (fs as unknown as { glob: (p: string, o: object) => AsyncIterable<string> }).glob,
     }));
@@ -58,38 +64,5 @@ describe('settings composition roots', () => {
       }
     }
     expect(found.sort()).toEqual([...ROOTS].sort());
-  });
-});
-
-describe('settings widget render sites', () => {
-  // The companion to the composition-root sweep, and it exists because the same mistake happened
-  // twice: `renderWidget`'s `validate` is optional, and a call site that omits it silently falls
-  // back to "everything is acceptable" — no type error, no test failure, just a control that stops
-  // enforcing. A first pass wired SettingsForm and missed BOTH SettingsDialog (the actual global
-  // settings surface) and topbar-pins. An optional argument that must always be passed needs a
-  // check that it always is.
-  it('every production renderWidget call passes a validate argument', async () => {
-    const { glob } = await import('node:fs/promises').then((fs) => ({
-      glob: (fs as unknown as { glob: (p: string, o: object) => AsyncIterable<string> }).glob,
-    }));
-    const missing: string[] = [];
-    for await (const entry of glob('{packages,apps}/*/src/**/*.{ts,tsx}', { cwd: CLIENT })) {
-      if (entry.includes('.test.') || entry.includes('/dist/')) {
-        continue;
-      }
-      const src = readFileSync(join(CLIENT, entry), 'utf8');
-      if (!src.includes('renderWidget(') || src.includes('export function renderWidget')) {
-        continue;
-      }
-      // Each call spans lines; take the text from the call to its closing `)}` in JSX and require
-      // the rule to appear in it.
-      for (const call of src.split('renderWidget(').slice(1)) {
-        const body = call.slice(0, call.indexOf(')}'));
-        if (!body.includes('validates(')) {
-          missing.push(entry);
-        }
-      }
-    }
-    expect(missing).toEqual([]);
   });
 });
