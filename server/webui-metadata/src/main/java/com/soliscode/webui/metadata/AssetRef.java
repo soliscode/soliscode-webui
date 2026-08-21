@@ -1,5 +1,7 @@
 package com.soliscode.webui.metadata;
 
+import java.util.HashSet;
+import java.util.Set;
 import java.util.function.BiConsumer;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -156,12 +158,27 @@ public final class AssetRef {
             err.accept("/sounds", "must be an array");
             return;
         }
+        final Set<String> seen = new HashSet<>();
         for (int i = 0; i < sounds.size(); i++) {
             final JsonNode entry = sounds.get(i);
             final String base = "/sounds/" + i;
             final JsonNode event = entry.path("event");
             if (!event.isTextual() || event.asText().isBlank()) {
                 err.accept(base + "/event", "sound requires a non-empty string 'event'");
+            } else {
+                // ADR-0027: an event class is no longer only a map key — the framework emits a
+                // `sound.<event>` SETTING from it, so it has to be a well-formed setting id.
+                final String event0 = event.asText();
+                if (!MetadataValidator.ID.matcher(event0).matches()) {
+                    err.accept(base + "/event", "sound event class must be a valid id (it becomes the "
+                            + "'sound." + event0 + "' setting id): " + event0);
+                }
+                // Duplicates matter more than they look. SoundMap is last-declaration-wins, so the same
+                // class declared twice — once locked, once customizable — could emit a user control that
+                // silently does nothing, depending on which declaration won.
+                if (!seen.add(event0)) {
+                    err.accept(base + "/event", "duplicate sound event class: " + event0);
+                }
             }
             checkAsset(entry.path("default"), base + "/default", "sound", err);
         }

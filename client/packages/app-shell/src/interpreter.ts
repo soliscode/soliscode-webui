@@ -24,6 +24,7 @@ import type {
 } from '@soliscode/components';
 import { isSafeAssetRef } from '@soliscode/components';
 import { compile, type CompiledExpr } from '@soliscode/expr';
+import { SOUND_OVERRIDE_WIDGET } from '@soliscode/settings';
 import type { Scope, SettingDeclaration, SettingType } from '@soliscode/settings';
 import { DEFAULT_COLOR_LIGHT, DEFAULT_DENSITY, type ThemeDefinition } from '@soliscode/theme';
 
@@ -535,6 +536,39 @@ function settingDefault(type: string, value: unknown): unknown {
   return typeof value === 'string' && isSafeAssetRef(value) ? value : undefined;
 }
 
+/**
+ * The framework-emitted per-event-class sound overrides (ADR-0027, #145).
+ *
+ * One `sound.<eventClass>` per DECLARED and customizable sound, derived from `sounds[]` rather than
+ * declared by apps, so the controls cannot drift from the event classes that exist — the same shape
+ * as `chrome.<container>.labelStyle` and `dialog.<id>.presentation`.
+ *
+ * A `userCustomizable: false` declaration emits NOTHING: `SoundMap` ignores an override for a locked
+ * class, so a control there would be a switch wired to nothing, which is worse than no switch.
+ *
+ * `default` is the declaration's own asset, so the control shows what is actually playing before the
+ * user touches it. The value is already asset-checked — the server rejects an unsafe
+ * `sounds[].default` at publish and `createSoundMap` drops one that arrives anyway (#141) — and the
+ * settings service checks whatever the user types (#143).
+ *
+ * The type is `soundRef` because there is no published asset list to enumerate (ADR-0027 §2), and
+ * `ui.widget` selects the tri-state control: Default resets, Silent stores `'none'`, Custom keeps the
+ * path input. The stock soundRef control would render `default` as a file path and try to fetch
+ * `/none` on preview.
+ */
+function soundOverrideSettings(sounds: SoundDeclaration[]): SettingDeclaration[] {
+  return sounds
+    .filter((s) => s.userCustomizable !== false)
+    .map((s) => ({
+      id: `${SOUND_SETTING_PREFIX}${s.eventClass}`,
+      title: s.eventClass,
+      type: 'soundRef' as const,
+      default: s.asset,
+      scopes: ['global', 'app'] as Scope[],
+      ui: { group: 'Sounds', widget: SOUND_OVERRIDE_WIDGET },
+    }));
+}
+
 /** The optional UI hints on a setting declaration; undefined when none are set. */
 function interpretSettingUi(value: unknown): SettingDeclaration['ui'] {
   const u = obj(value);
@@ -558,6 +592,25 @@ const CHROME_SETTING_PREFIX = 'chrome.';
 const THEME_SETTING_PREFIX = 'theme.';
 /** Reserved prefix for the framework-emitted dialog presentation settings (ADR-0022). */
 const DIALOG_SETTING_PREFIX = 'dialog.';
+/** Reserved prefix for the framework-emitted per-event-class sound overrides (ADR-0027, #145). */
+const SOUND_SETTING_PREFIX = 'sound.';
+/**
+ * The setting-id grammar, mirroring the Java `MetadataValidator.ID`
+ * (`^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$`) — alphanumeric segments joined by single `.`, `_`
+ * or `-`, the first starting with a letter.
+ *
+ * Written as a split rather than that regex on purpose: transcribed directly it trips
+ * `security/detect-unsafe-regex` (#139) for its nested quantifiers. Splitting on the separators makes
+ * the check linear by construction, and each segment is then matched by a single character class.
+ */
+function isSettingId(value: string): boolean {
+  const segments = value.split(/[._-]/);
+  return (
+    segments.length > 0 &&
+    segments.every((segment) => segment !== '' && /^[A-Za-z0-9]+$/.test(segment)) &&
+    /^[A-Za-z]/.test(segments[0] ?? '')
+  );
+}
 
 // ── Dialog framework (ADR-0022) ────────────────────────────────────────────────────────────────
 /** Dialog presentations in CANONICAL order — default resolution + fallbacks walk this order. */
@@ -1014,6 +1067,7 @@ export function interpret(json: string): AppModel {
 
   // sounds[] (doc 07): { event, default, userCustomizable } → SoundDeclaration. userCustomizable is true
   // unless explicitly false (the sound map treats absent as customizable).
+  const seenEventClasses = new Set<string>();
   const sounds: SoundDeclaration[] = arr(root['sounds'])
     .map(obj)
     .map((s) => ({
@@ -1021,7 +1075,22 @@ export function interpret(json: string): AppModel {
       asset: str(s['default']),
       userCustomizable: s['userCustomizable'] !== false,
     }))
-    .filter((s) => s.eventClass !== '' && s.asset !== '');
+    .filter((s) => s.eventClass !== '' && s.asset !== '')
+    // ADR-0027: an event class becomes a `sound.<event>` SETTING id, so one that is not a well-formed
+    // id would emit an unusable control. Duplicates are dropped rather than last-wins because the map
+    // IS last-wins: keeping both would let a locked declaration and a customizable one disagree about
+    // whether the emitted control does anything. Both are publish-rejected server-side; these are the
+    // defensive drops for a document that reached a client anyway.
+    .filter((s) => {
+      if (!isSettingId(s.eventClass)) {
+        return false;
+      }
+      if (seenEventClasses.has(s.eventClass)) {
+        return false;
+      }
+      seenEventClasses.add(s.eventClass);
+      return true;
+    });
 
   const themes = interpretThemes(root);
   const dt = obj(root['defaultThemes']);
@@ -1044,10 +1113,12 @@ export function interpret(json: string): AppModel {
       (d) =>
         !d.id.startsWith(CHROME_SETTING_PREFIX) &&
         !d.id.startsWith(THEME_SETTING_PREFIX) &&
-        !d.id.startsWith(DIALOG_SETTING_PREFIX)
+        !d.id.startsWith(DIALOG_SETTING_PREFIX) &&
+        !d.id.startsWith(SOUND_SETTING_PREFIX)
     );
   const settings: SettingDeclaration[] = [
     ...appSettings,
+    ...soundOverrideSettings(sounds),
     ...chromeLabelStyleSettings(root),
     ...dialogPresentationSettings(root),
     ...themeAxisSettings(defaultThemes),

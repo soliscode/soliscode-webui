@@ -177,6 +177,54 @@ function previewSound(ref: string): void {
   }
 }
 
+/** `SoundMap`'s existing sentinels — silence, and "fall back to the metadata declaration". */
+const SOUND_SILENT = 'none';
+
+/**
+ * The widget name the framework's emitted `sound.<eventClass>` settings select via `ui.widget`
+ * (ADR-0027). Exported so the interpreter names it rather than restating the string.
+ */
+export const SOUND_OVERRIDE_WIDGET = 'sound-override';
+
+/**
+ * The tri-state control for a framework-emitted sound override (ADR-0027, #145).
+ *
+ * The stock {@link SoundRefWidget} is an input plus a Preview that calls `new Audio(ref)`, which is
+ * dishonest for these rows: `default` would render as though it were a file path, and previewing
+ * `none` genuinely tries to fetch `/none`. T12's three choices are modes, so they are shown as modes.
+ *
+ * "Default" RESETS the override rather than storing a string, so the setting falls through the
+ * cascade to the declaration — which is what `default` means, expressed the way this framework
+ * already expresses it (the form maps a null commit to a reset).
+ */
+function SoundOverrideWidget(props: SettingWidgetProps): ReactElement {
+  const { value, commit } = props;
+  const current = typeof value === 'string' ? value : '';
+  const mode = current === SOUND_SILENT ? 'silent' : current === '' ? 'default' : 'custom';
+  return (
+    <Space orientation="vertical" size={4}>
+      <Segmented
+        value={mode}
+        options={[
+          { label: 'Default', value: 'default' },
+          { label: 'Silent', value: 'silent' },
+          { label: 'Custom', value: 'custom' },
+        ]}
+        onChange={(next) => {
+          if (next === 'default') {
+            commit(null); // reset the override; the cascade falls back to the declaration
+          } else if (next === 'silent') {
+            commit(SOUND_SILENT);
+          } else {
+            commit(''); // enter custom mode empty; nothing is written until a valid path is typed
+          }
+        }}
+      />
+      {mode === 'custom' ? <SoundRefWidget {...props} /> : null}
+    </Space>
+  );
+}
+
 /**
  * A sound asset ref, with a local DRAFT (ADR-0026 §6).
  *
@@ -263,3 +311,4 @@ registry.set('duration', { widget: NumberWidget, compact: false });
 registry.set('string', { widget: TextWidget, compact: false });
 registry.set('color', { widget: ColorWidget, compact: false });
 registry.set('soundRef', { widget: SoundRefWidget, compact: false });
+registerSettingWidget(SOUND_OVERRIDE_WIDGET, SoundOverrideWidget);

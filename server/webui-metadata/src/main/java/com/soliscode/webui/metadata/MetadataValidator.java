@@ -31,8 +31,10 @@ import com.soliscode.webui.expr.ExprParser;
  */
 public final class MetadataValidator {
 
+    // Package-private (so it precedes the private fields) so AssetRef can hold a sounds event class to
+    // the SAME grammar rather than restating it: an event class becomes a setting id (ADR-0027).
+    static final Pattern ID = Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
     private static final ObjectMapper MAPPER = new ObjectMapper();
-    private static final Pattern ID = Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
     // Upper bound on any declared id. Matches the narrowest persisted column an id can reach
     // (audit_event.app_id VARCHAR(128)), so a document that publishes can always be audited.
     private static final int MAX_ID_LENGTH = 128;
@@ -103,7 +105,8 @@ public final class MetadataValidator {
             "dialog.sc-themes", DIALOG_PRESENTATIONS);
     // Reserved setting-id namespaces (framework-emitted declarations); app settings[] may not declare
     // them — rejected at publish from metadataVersion 1.1 (client-side they are filtered regardless).
-    private static final List<String> RESERVED_SETTING_PREFIXES = List.of("chrome.", "theme.", "dialog.");
+    private static final List<String> RESERVED_SETTING_PREFIXES =
+            List.of("chrome.", "theme.", "dialog.", "sound.");
     // Reserved id namespace for the actions the framework lowers from `menus[]`; a metadata `name` may not use it.
     private static final String LEGACY_MENU_PREFIX = "legacy-menu:";
     // Per-container chrome label styles (ADR-0019).

@@ -3,12 +3,13 @@ export { useSetting } from './use-setting.js';
 export { SettingsForm, type SettingsFormProps } from './settings-form.js';
 export { SettingsDialog, type SettingsDialogProps } from './settings-dialog.js';
 export {
-  renderWidget,
+  SOUND_OVERRIDE_WIDGET,
   registerSettingWidget,
-  widgetSupportsCompact,
+  renderWidget,
   type SettingWidget,
   type SettingWidgetDescriptor,
   type SettingWidgetProps,
+  widgetSupportsCompact,
 } from './widgets.js';
 export { createConnectionThemeStore } from './theme-store.js';
 export {

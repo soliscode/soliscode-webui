@@ -1343,6 +1343,45 @@ function MainShell({
     soundsRef.current = model.sounds;
     notificationRef.current?.sound.map.configure(model.sounds);
   }, [model]);
+
+  // Apply the framework-emitted `sound.<eventClass>` overrides to the sound map (ADR-0027, #145).
+  //
+  // Two things this has to get right, both of which fail silently:
+  //
+  //  - An EXPLICIT initial apply. `SettingsService.onChange` fires on change, not on subscribe, so a
+  //    subscription alone would leave every stored override unapplied until the user next touched
+  //    one — the feature would look wired and do nothing, which is the bug #145 is about.
+  //  - Re-applying on runtime RECREATION. The effect above is keyed on the connection, so a
+  //    reconnect builds a brand-new SoundMap seeded from declarations only and every override is
+  //    gone. (`map.configure()` is safe by contrast: it clears only the declarations, leaving the
+  //    override map untouched — verified against sound-map.ts rather than assumed.)
+  //
+  // Keyed on the SAME dependencies as the runtime effect above, so it re-runs whenever the runtime is
+  // rebuilt — effects run in declaration order, and this one is declared after it, so it always sees
+  // the new map. Plus `model.sounds`, so a newly-declared class picks up an override set earlier.
+  useEffect(() => {
+    const apply = (): void => {
+      const map = notificationRef.current?.sound.map;
+      if (map === undefined) {
+        return;
+      }
+      for (const declaration of soundsRef.current) {
+        const id = `sound.${declaration.eventClass}`;
+        const stored = globalSettingsAccessor.get<unknown>(id);
+        // Undefined means no override at any scope — the declaration stands.
+        map.setOverride(declaration.eventClass, typeof stored === 'string' ? stored : undefined);
+      }
+    };
+    apply();
+    return settingsService.onChange(apply);
+  }, [
+    settingsService,
+    globalSettingsAccessor,
+    model.sounds,
+    connection,
+    toastNotifier,
+    injectedPlayer,
+  ]);
   const controllerRef = useRef<LayoutController | undefined>(undefined);
   // The chrome is clickable before Dockview's onReady wires the controller; queue views requested in
   // that window and flush them once it is ready, so an eager first click is never silently dropped.

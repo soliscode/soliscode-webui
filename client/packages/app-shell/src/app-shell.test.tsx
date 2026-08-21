@@ -218,6 +218,8 @@ function makeConnection(
   pendingMetadata: () => number;
   /** Injects a cross-window message as the worker would deliver it (host-stamped sender; #104). */
   emitWindowMessage: (fromWindowId: string, payload: unknown) => void;
+  /** Preseed a stored resource document, so a mount LOADS it (ADR-0027: the startup-apply path). */
+  seedResource: (kind: string, id: string, document: string) => void;
 } {
   const subscribeSpecs: SubscribeSpec[] = [];
   const linkJoins: [string, string][] = [];
@@ -418,6 +420,14 @@ function makeConnection(
       for (const cb of windowMessageCbs) {
         cb(fromWindowId, payload);
       }
+    },
+    seedResource: (kind, id, document) => {
+      let store = resourceStores.get(kind);
+      if (store === undefined) {
+        store = new Map();
+        resourceStores.set(kind, store);
+      }
+      store.set(id, { id, name: id, document, revision: 1, modifiedMs: 0 });
     },
     emitResourceChange: (id, document) => {
       for (const cb of resourceChangeCbs.get('settings') ?? []) {
@@ -2167,5 +2177,222 @@ describe('AppShell — view captions (#131)', () => {
     expect(gained?.getAttribute('aria-labelledby')).toBe('sc-view-caption:panel.split/v0');
     expect(lost?.getAttribute('role')).toBeNull();
     expect(lost?.getAttribute('aria-labelledby')).toBeNull();
+  });
+});
+
+describe('sound overrides are applied to the sound map (ADR-0027, #145)', () => {
+  // `SoundMap.setOverride` had no callers before #145: a user could set a sound and nothing
+  // happened. These are behavioural — set the setting, fire the event, assert WHICH asset played —
+  // because the previous state of the world passed every unit test the sound map had.
+  const soundModel = (): ReturnType<typeof interpret> =>
+    interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        sounds: [{ event: 'notification.fill', default: 'fill.ogg' }],
+      })
+    );
+  const notifier: ToastNotifier = {
+    show: () => undefined,
+    showOverflow: () => undefined,
+    dismissOverflow: () => undefined,
+  };
+  /** The sound engine throttles a class to one play per second off `performance.now()`. */
+  const advanceSoundClock = (): { restore: () => void; tick: () => void } => {
+    let now = 0;
+    const spy = vi.spyOn(performance, 'now').mockImplementation(() => now);
+    return {
+      restore: () => {
+        spy.mockRestore();
+      },
+      tick: () => {
+        now += 5_000;
+      },
+    };
+  };
+  const fill = {
+    kind: 'notification' as const,
+    id: 's1',
+    severity: 'info' as const,
+    title: 'Filled',
+    body: '',
+    eventClass: 'notification.fill',
+    actions: [],
+    ts: 0,
+  };
+
+  it('an override committed in another window takes effect live', async () => {
+    // The external cross-window path (#99), and the one that proves the subscription is wired.
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const conn = makeConnection();
+    const played: string[] = [];
+    render(
+      <AppShell
+        model={soundModel()}
+        connection={conn.client}
+        notificationBackends={{ notifier, player: { play: (ref) => played.push(ref) } }}
+      />
+    );
+    const clock = advanceSoundClock();
+    conn.emitNotification(fill);
+    await waitFor(() => {
+      expect(played).toEqual(['fill.ogg']); // the declaration, before any override
+    });
+
+    act(() => {
+      conn.emitResourceChange(
+        'global',
+        JSON.stringify({ 'sound.notification.fill': 'custom.ogg' })
+      );
+    });
+    clock.tick(); // past the per-class throttle, or the second play is dropped as a storm
+    conn.emitNotification({ ...fill, id: 's2' });
+    await waitFor(() => {
+      expect(played).toEqual(['fill.ogg', 'custom.ogg']);
+    });
+    clock.restore();
+    hasFocus.mockRestore();
+  });
+
+  it("'none' silences the class rather than playing a file called none", async () => {
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const conn = makeConnection();
+    const played: string[] = [];
+    render(
+      <AppShell
+        model={soundModel()}
+        connection={conn.client}
+        notificationBackends={{ notifier, player: { play: (ref) => played.push(ref) } }}
+      />
+    );
+    act(() => {
+      conn.emitResourceChange('global', JSON.stringify({ 'sound.notification.fill': 'none' }));
+    });
+    conn.emitNotification(fill);
+    // Nothing to wait FOR, so let the notification path settle and assert silence.
+    await waitFor(() => {
+      expect(document.body).toBeTruthy();
+    });
+    expect(played).toEqual([]);
+    hasFocus.mockRestore();
+  });
+
+  it('a metadata update does not lose the override', async () => {
+    // `map.configure()` replaces declarations; the overrides live in a separate map and must survive.
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const conn = makeConnection();
+    const played: string[] = [];
+    render(
+      <AppShell
+        model={soundModel()}
+        connection={conn.client}
+        notificationBackends={{ notifier, player: { play: (ref) => played.push(ref) } }}
+      />
+    );
+    const clock = advanceSoundClock();
+    act(() => {
+      conn.emitResourceChange(
+        'global',
+        JSON.stringify({ 'sound.notification.fill': 'custom.ogg' })
+      );
+    });
+    conn.emitNotification(fill);
+    await waitFor(() => {
+      expect(played).toEqual(['custom.ogg']);
+    });
+
+    conn.setDefinition(
+      JSON.stringify({
+        app: { id: 'a' },
+        sounds: [{ event: 'notification.fill', default: 'fill-v2.ogg' }],
+      })
+    );
+    act(() => {
+      conn.emitMetadataUpdate();
+    });
+    clock.tick();
+    conn.emitNotification({ ...fill, id: 's3' });
+    await waitFor(() => {
+      expect(played).toEqual(['custom.ogg', 'custom.ogg']); // still the override, not fill-v2
+    });
+    clock.restore();
+    hasFocus.mockRestore();
+  });
+
+  it('a rebuilt runtime keeps the override — the case a subscription alone misses', async () => {
+    // The runtime effect is keyed on the connection and the injected backends, so a reconnect builds
+    // a BRAND-NEW SoundMap seeded from declarations only. Nothing "changes" in settings at that
+    // moment, so a subscription alone would never re-apply: this is why the effect applies
+    // explicitly as well as subscribing. (Removing that explicit apply fails only this test.)
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const conn = makeConnection();
+    const before: string[] = [];
+    const after: string[] = [];
+    const model = soundModel();
+    const { rerender } = render(
+      <AppShell
+        model={model}
+        connection={conn.client}
+        notificationBackends={{ notifier, player: { play: (ref) => before.push(ref) } }}
+      />
+    );
+    const clock = advanceSoundClock();
+    act(() => {
+      conn.emitResourceChange(
+        'global',
+        JSON.stringify({ 'sound.notification.fill': 'custom.ogg' })
+      );
+    });
+    conn.emitNotification(fill);
+    await waitFor(() => {
+      expect(before).toEqual(['custom.ogg']);
+    });
+
+    // A new player identity rebuilds the runtime, exactly as a reconnect would.
+    rerender(
+      <AppShell
+        model={model}
+        connection={conn.client}
+        notificationBackends={{ notifier, player: { play: (ref) => after.push(ref) } }}
+      />
+    );
+    clock.tick();
+    conn.emitNotification({ ...fill, id: 's5' });
+    await waitFor(() => {
+      expect(after).toEqual(['custom.ogg']); // NOT fill.ogg — the fresh map got the override back
+    });
+    clock.restore();
+    hasFocus.mockRestore();
+  });
+
+  it('the override survives a reload — applied at startup, not only on change', async () => {
+    // The path a subscription alone would miss: SettingsService.onChange does not fire on subscribe,
+    // so without an explicit initial apply the feature looks wired and does nothing until touched.
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const conn = makeConnection();
+    // A value already persisted before this window ever ran — nothing will "change" to trigger a
+    // listener, so only an explicit startup apply can pick it up.
+    conn.seedResource(
+      'settings',
+      'global',
+      JSON.stringify({ 'sound.notification.fill': 'custom.ogg' })
+    );
+    const played: string[] = [];
+    render(
+      <AppShell
+        model={soundModel()}
+        connection={conn.client}
+        notificationBackends={{ notifier, player: { play: (ref) => played.push(ref) } }}
+      />
+    );
+    // Wait for boot to finish before firing: a sound plays once, so a notification racing the
+    // settings load would play the declaration and the assertion could never recover.
+    await waitFor(() => {
+      expect(screen.getByLabelText('Color theme')).toBeEnabled();
+    });
+    conn.emitNotification(fill);
+    await waitFor(() => {
+      expect(played).toEqual(['custom.ogg']); // NOT fill.ogg — applied without anyone touching it
+    });
+    hasFocus.mockRestore();
   });
 });
