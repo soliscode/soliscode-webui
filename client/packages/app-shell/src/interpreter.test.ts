@@ -1806,3 +1806,102 @@ describe('interpret — soundRef defaults are asset-checked (ADR-0026, #141)', (
     );
   });
 });
+
+describe('interpret — framework-emitted sound overrides (ADR-0027, #145)', () => {
+  const withSounds = (sounds: unknown[]): ReturnType<typeof interpret> =>
+    interpret(JSON.stringify({ app: { id: 'a' }, sounds }));
+
+  it('emits one sound.<eventClass> setting per customizable declaration', () => {
+    const model = withSounds([
+      { event: 'notification.fill', default: 'sounds/fill.mp3' },
+      { event: 'client.update', default: 'sounds/update.mp3', userCustomizable: true },
+    ]);
+    const ids = model.settings.filter((d) => d.id.startsWith('sound.')).map((d) => d.id);
+    expect(ids).toEqual(['sound.notification.fill', 'sound.client.update']);
+  });
+
+  it('emits NOTHING for a locked declaration', () => {
+    // SoundMap ignores an override for a non-customizable class, so a control would be a switch
+    // wired to nothing — worse than no switch.
+    const model = withSounds([
+      { event: 'notification.fill', default: 'sounds/fill.mp3', userCustomizable: false },
+    ]);
+    expect(model.settings.filter((d) => d.id.startsWith('sound.'))).toEqual([]);
+  });
+
+  it("defaults to the 'default' SENTINEL, not the declaration's asset", () => {
+    // Defaulting to the asset would make "no override" indistinguishable from "an override that
+    // happens to equal the declaration", so a fresh setting would render as Custom rather than
+    // Default. SoundMap already reads 'default' as "fall back to the declaration".
+    const model = withSounds([{ event: 'notification.fill', default: 'sounds/fill.mp3' }]);
+    const decl = model.settings.find((d) => d.id === 'sound.notification.fill');
+    expect(decl?.default).toBe('default');
+    expect(decl?.type).toBe('soundRef');
+    expect(decl?.scopes).toEqual(['global', 'app']);
+    expect(decl?.ui?.widget).toBe('sound-override'); // the tri-state control, not the raw input
+    // ...and the asset itself still reaches the sound map, which is what actually plays.
+    expect(model.sounds[0]?.asset).toBe('sounds/fill.mp3');
+  });
+
+  it('drops an event class that could not be a setting id', () => {
+    // It becomes `sound.<event>`, so a class with a space would emit an unusable control.
+    const model = withSounds([
+      { event: 'not a valid id', default: 'sounds/x.mp3' },
+      { event: 'notification.ok', default: 'sounds/ok.mp3' },
+    ]);
+    expect(model.sounds.map((s) => s.eventClass)).toEqual(['notification.ok']);
+    expect(model.settings.filter((d) => d.id.startsWith('sound.')).map((d) => d.id)).toEqual([
+      'sound.notification.ok',
+    ]);
+  });
+
+  it('drops a duplicate event class rather than letting last-wins decide', () => {
+    // SoundMap is last-declaration-wins, so keeping both would let a locked declaration and a
+    // customizable one disagree about whether the emitted control does anything.
+    const model = withSounds([
+      { event: 'notification.fill', default: 'sounds/a.mp3' },
+      { event: 'notification.fill', default: 'sounds/b.mp3', userCustomizable: false },
+    ]);
+    expect(model.sounds).toHaveLength(1);
+    expect(model.sounds[0]?.asset).toBe('sounds/a.mp3');
+    expect(model.settings.filter((d) => d.id.startsWith('sound.'))).toHaveLength(1);
+  });
+
+  it('an app settings[] entry may not squat the sound. namespace', () => {
+    const model = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        sounds: [{ event: 'notification.fill', default: 'sounds/fill.mp3' }],
+        settings: [
+          { id: 'sound.notification.fill', title: 'Squat', type: 'string', scopes: ['global'] },
+        ],
+      })
+    );
+    const emitted = model.settings.filter((d) => d.id === 'sound.notification.fill');
+    expect(emitted).toHaveLength(1);
+    expect(emitted[0]?.type).toBe('soundRef'); // the framework's, not the app's
+  });
+
+  it('drops a declaration whose asset is unsafe, so it cannot become a setting default', () => {
+    // The declaration now has a SECOND consumer — the emitted setting's `default` — and a default is
+    // not a stored value, so nothing downstream would check it (#141 guards the map and stored
+    // values only).
+    const model = withSounds([
+      { event: 'notification.bad', default: 'https://evil.example/a.mp3' },
+      { event: 'notification.ok', default: 'sounds/ok.mp3' },
+    ]);
+    expect(model.sounds.map((s) => s.eventClass)).toEqual(['notification.ok']);
+    // No declaration, so no emitted setting — the unsafe ref reaches neither the map nor settings.
+    expect(model.settings.filter((d) => d.id.startsWith('sound.')).map((d) => d.id)).toEqual([
+      'sound.notification.ok',
+    ]);
+  });
+
+  it('emits nothing when the app declares no sounds', () => {
+    expect(
+      interpret(JSON.stringify({ app: { id: 'a' } })).settings.filter((d) =>
+        d.id.startsWith('sound.')
+      )
+    ).toEqual([]);
+  });
+});

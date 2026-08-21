@@ -177,6 +177,88 @@ function previewSound(ref: string): void {
   }
 }
 
+/** `SoundMap`'s existing sentinels — silence, and "fall back to the metadata declaration". */
+const SOUND_SILENT = 'none';
+/** Exported so the interpreter can use it as the emitted setting's default rather than restating it. */
+export const SOUND_DEFAULT_SENTINEL = 'default';
+
+/**
+ * The widget name the framework's emitted `sound.<eventClass>` settings select via `ui.widget`
+ * (ADR-0027). Exported so the interpreter names it rather than restating the string.
+ */
+export const SOUND_OVERRIDE_WIDGET = 'sound-override';
+
+/**
+ * The tri-state control for a framework-emitted sound override (ADR-0027, #145).
+ *
+ * The stock {@link SoundRefWidget} is an input plus a Preview that calls `new Audio(ref)`, which is
+ * dishonest for these rows: `default` would render as though it were a file path, and previewing
+ * `none` genuinely tries to fetch `/none`. T12's three choices are modes, so they are shown as modes.
+ *
+ * "Default" stores the `'default'` SENTINEL rather than resetting. Resetting reads better, and makes
+ * "no override" indistinguishable from "an override equal to the declaration's asset" — so the
+ * control could not render its own state and a fresh setting opened as Custom. `SoundMap` already
+ * reads `'default'` as "fall back to the declaration", so this is its existing vocabulary.
+ */
+function SoundOverrideWidget(props: SettingWidgetProps): ReactElement {
+  const { value, commit } = props;
+  const stored = typeof value === 'string' ? value : SOUND_DEFAULT_SENTINEL;
+  const storedMode =
+    stored === SOUND_SILENT ? 'silent' : stored === SOUND_DEFAULT_SENTINEL ? 'default' : 'custom';
+
+  // Mode is LOCAL, not derived on every render. Choosing Custom must show the path input before
+  // anything is stored — the empty string it would otherwise commit is not a valid ref and would be
+  // rejected, snapping the control back to Silent and leaving the input unreachable. Adjusted during
+  // render (not in an effect) when the stored value changes underneath, e.g. another window.
+  const [mode, setMode] = useState(storedMode);
+  const [seenMode, setSeenMode] = useState(storedMode);
+  if (storedMode !== seenMode) {
+    setSeenMode(storedMode);
+    setMode(storedMode);
+  }
+
+  return (
+    <Space orientation="vertical" size={4}>
+      <Segmented
+        value={mode}
+        options={[
+          { label: 'Default', value: 'default' },
+          { label: 'Silent', value: 'silent' },
+          { label: 'Custom', value: 'custom' },
+        ]}
+        onChange={(next) => {
+          setMode(next);
+          if (next === 'default') {
+            commit(SOUND_DEFAULT_SENTINEL);
+          } else if (next === 'silent') {
+            commit(SOUND_SILENT);
+          }
+          // Custom stores nothing yet — the path input below writes when it holds a valid ref.
+        }}
+      />
+      {mode === 'custom' ? (
+        // A sentinel is not a path, so the input starts empty rather than showing `none`/`default`.
+        //
+        // The commit is wrapped to swallow the inner input's blank-means-RESET. In a bare soundRef
+        // field, clearing the box sensibly resets the override; here it is destructive and silent:
+        // select Custom over a stored Silent, type something invalid, delete it — and the blank
+        // resets a real override. At app scope that uncovers an inherited global value; at global
+        // scope it unsilences a muted class. Here blank means "no path chosen yet"; resetting is
+        // what the Default mode is for.
+        <SoundRefWidget
+          {...props}
+          value={storedMode === 'custom' ? stored : ''}
+          commit={(next) => {
+            if (next !== null) {
+              commit(next);
+            }
+          }}
+        />
+      ) : null}
+    </Space>
+  );
+}
+
 /**
  * A sound asset ref, with a local DRAFT (ADR-0026 §6).
  *
@@ -263,3 +345,4 @@ registry.set('duration', { widget: NumberWidget, compact: false });
 registry.set('string', { widget: TextWidget, compact: false });
 registry.set('color', { widget: ColorWidget, compact: false });
 registry.set('soundRef', { widget: SoundRefWidget, compact: false });
+registerSettingWidget(SOUND_OVERRIDE_WIDGET, SoundOverrideWidget);

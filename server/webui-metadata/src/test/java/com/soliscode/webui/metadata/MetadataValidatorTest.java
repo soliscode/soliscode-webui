@@ -1565,4 +1565,48 @@ class MetadataValidatorTest {
                     "scopes": ["global"] } ] }
                 """);
     }
+
+    // --- ADR-0027 / #145: an event class becomes a `sound.<event>` setting id -----------------------
+
+    @Test
+    void aSoundEventClassThatCouldNotBeASettingIdIsRejected() {
+        // It was only ever a map key before; now the framework emits a setting from it, so a class
+        // with a space would publish and then render an unusable control.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "sounds": [ { "event": "not a valid id", "default": "sounds/x.mp3" } ] }
+                """, "sound event class must be a valid id");
+    }
+
+    @Test
+    void aDuplicateSoundEventClassIsRejected() {
+        // SoundMap is last-declaration-wins, so the same class declared twice - once locked, once
+        // customizable - could emit a user control that silently does nothing.
+        assertRejected("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "sounds": [ { "event": "notification.fill", "default": "sounds/a.mp3" },
+                              { "event": "notification.fill", "default": "sounds/b.mp3",
+                                "userCustomizable": false } ] }
+                """, "duplicate sound event class: notification.fill");
+    }
+
+    @Test
+    void anAppMayNotSquatTheReservedSoundNamespace() {
+        assertRejected("""
+                { "metadataVersion": "1.1", "app": { "id": "a", "version": "1" },
+                  "settings": [ { "id": "sound.notification.fill", "title": "S", "type": "string",
+                    "scopes": ["global"] } ] }
+                """, "setting id namespace 'sound.*' is reserved");
+    }
+
+    @Test
+    void ordinarySoundDeclarationsStillPublish() {
+        // The other half of the gate: dotted event classes are the normal shape and must stay legal.
+        assertValid("""
+                { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
+                  "sounds": [ { "event": "notification.fill", "default": "sounds/fill.mp3" },
+                              { "event": "notification.error", "default": "/sounds/err.mp3",
+                                "userCustomizable": false } ] }
+                """);
+    }
 }
