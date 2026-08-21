@@ -24,7 +24,7 @@ import type {
 } from '@soliscode/components';
 import { isSafeAssetRef } from '@soliscode/components';
 import { compile, type CompiledExpr } from '@soliscode/expr';
-import { SOUND_OVERRIDE_WIDGET } from '@soliscode/settings';
+import { SOUND_DEFAULT_SENTINEL, SOUND_OVERRIDE_WIDGET } from '@soliscode/settings';
 import type { Scope, SettingDeclaration, SettingType } from '@soliscode/settings';
 import { DEFAULT_COLOR_LIGHT, DEFAULT_DENSITY, type ThemeDefinition } from '@soliscode/theme';
 
@@ -563,7 +563,11 @@ function soundOverrideSettings(sounds: SoundDeclaration[]): SettingDeclaration[]
       id: `${SOUND_SETTING_PREFIX}${s.eventClass}`,
       title: s.eventClass,
       type: 'soundRef' as const,
-      default: s.asset,
+      // The `'default'` SENTINEL, not the declaration's asset. Defaulting to the asset made "no
+      // override" indistinguishable from "an override that happens to equal the declaration", so the
+      // control could not render its own state: a fresh setting showed as Custom. `SoundMap` already
+      // reads `'default'` as "fall back to the declaration", so this is its existing vocabulary.
+      default: SOUND_DEFAULT_SENTINEL,
       scopes: ['global', 'app'] as Scope[],
       ui: { group: 'Sounds', widget: SOUND_OVERRIDE_WIDGET },
     }));
@@ -1076,6 +1080,12 @@ export function interpret(json: string): AppModel {
       userCustomizable: s['userCustomizable'] !== false,
     }))
     .filter((s) => s.eventClass !== '' && s.asset !== '')
+    // The asset must be checked HERE, not only where the sound map loads declarations (#141). Since
+    // ADR-0027 the declaration has a SECOND consumer: it becomes the emitted `sound.<event>` setting's
+    // `default`, and a declaration default is not a stored value, so nothing downstream validates it.
+    // Left unchecked, an unsafe ref from a server that never validated it would reach the settings
+    // dialog and its preview — around both of #141's guards.
+    .filter((s) => isSafeAssetRef(s.asset))
     // ADR-0027: an event class becomes a `sound.<event>` SETTING id, so one that is not a well-formed
     // id would emit an unusable control. Duplicates are dropped rather than last-wins because the map
     // IS last-wins: keeping both would let a locked declaration and a customizable one disagree about

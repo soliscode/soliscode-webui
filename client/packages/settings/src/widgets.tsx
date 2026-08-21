@@ -179,6 +179,8 @@ function previewSound(ref: string): void {
 
 /** `SoundMap`'s existing sentinels — silence, and "fall back to the metadata declaration". */
 const SOUND_SILENT = 'none';
+/** Exported so the interpreter can use it as the emitted setting's default rather than restating it. */
+export const SOUND_DEFAULT_SENTINEL = 'default';
 
 /**
  * The widget name the framework's emitted `sound.<eventClass>` settings select via `ui.widget`
@@ -199,8 +201,21 @@ export const SOUND_OVERRIDE_WIDGET = 'sound-override';
  */
 function SoundOverrideWidget(props: SettingWidgetProps): ReactElement {
   const { value, commit } = props;
-  const current = typeof value === 'string' ? value : '';
-  const mode = current === SOUND_SILENT ? 'silent' : current === '' ? 'default' : 'custom';
+  const stored = typeof value === 'string' ? value : SOUND_DEFAULT_SENTINEL;
+  const storedMode =
+    stored === SOUND_SILENT ? 'silent' : stored === SOUND_DEFAULT_SENTINEL ? 'default' : 'custom';
+
+  // Mode is LOCAL, not derived on every render. Choosing Custom must show the path input before
+  // anything is stored — the empty string it would otherwise commit is not a valid ref and would be
+  // rejected, snapping the control back to Silent and leaving the input unreachable. Adjusted during
+  // render (not in an effect) when the stored value changes underneath, e.g. another window.
+  const [mode, setMode] = useState(storedMode);
+  const [seenMode, setSeenMode] = useState(storedMode);
+  if (storedMode !== seenMode) {
+    setSeenMode(storedMode);
+    setMode(storedMode);
+  }
+
   return (
     <Space orientation="vertical" size={4}>
       <Segmented
@@ -211,16 +226,19 @@ function SoundOverrideWidget(props: SettingWidgetProps): ReactElement {
           { label: 'Custom', value: 'custom' },
         ]}
         onChange={(next) => {
+          setMode(next);
           if (next === 'default') {
-            commit(null); // reset the override; the cascade falls back to the declaration
+            commit(SOUND_DEFAULT_SENTINEL);
           } else if (next === 'silent') {
             commit(SOUND_SILENT);
-          } else {
-            commit(''); // enter custom mode empty; nothing is written until a valid path is typed
           }
+          // Custom stores nothing yet — the path input below writes when it holds a valid ref.
         }}
       />
-      {mode === 'custom' ? <SoundRefWidget {...props} /> : null}
+      {mode === 'custom' ? (
+        // A sentinel is not a path, so the input starts empty rather than showing `none`/`default`.
+        <SoundRefWidget {...props} value={storedMode === 'custom' ? stored : ''} />
+      ) : null}
     </Space>
   );
 }

@@ -84,12 +84,23 @@ presenting the three choices T12 actually names:
 
 | choice | stored | |
 |---|---|---|
-| **Default** | the override is *reset*, not set to a string | falls through to the declaration |
+| **Default** | the `'default'` sentinel | `SoundMap` falls back to the declaration |
 | **Silent** | `'none'` | `SoundMap`'s existing sentinel |
 | **Custom** | the path | the existing input + Preview, enabled only in this mode |
 
 `type` stays `soundRef`, so #143's validation still applies to the custom path; only the *presentation*
 is specialised, through the `ui.widget` seam that already exists for exactly this.
+
+**Default stores the sentinel rather than resetting the override** — corrected during implementation.
+Resetting reads better in the abstract, but it makes "no override" indistinguishable from "an
+override that happens to equal the declaration's asset", so the control cannot render its own state:
+a freshly-emitted setting would open showing **Custom**. The emitted setting therefore *defaults* to
+`'default'` too, which is `SoundMap`'s existing vocabulary and unambiguous in both directions.
+
+**The mode is local state, not derived per render.** Choosing Custom has to reveal the path input
+*before* anything is stored, and the empty string it would otherwise commit is not a valid ref — so
+the write is rejected, the control snaps back to Silent, and the input is unreachable. Selecting
+Custom stores nothing; the path input writes when it holds a valid ref.
 
 ### 3. `'none'` and `'default'` are values of that setting, and one collides
 
@@ -114,6 +125,10 @@ app-shell is the composition root that already holds the `SettingsService` and t
 runtime — and it is the only one that does; the detached `dialog-window-shell` has no runtime, so
 sounds play in exactly one place. It:
 
+- reads through an **app-scoped** accessor. These settings declare `['global', 'app']`, and an
+  accessor built with an empty context skips the app scope outright — a value saved on the App tab
+  would persist, display in the dialog, and never play. Found in MR review, and invisible to any test
+  that only exercised the global scope;
 - **applies every current `sound.*` effective value explicitly when the runtime is created.** Not a
   detail: `SettingsAccessor.watch()` does not fire on subscribe, so a subscription alone leaves every
   override unapplied until the user next changes one — the feature would look wired and do nothing
@@ -135,7 +150,10 @@ load, a local change, an external cross-window change, and a metadata update.
 ## Scope
 
 **In**: emitting the settings, wiring them to `setOverride`, both change paths, and the reserved
-prefix on both sides.
+prefix on both sides. Also — found while implementing — the interpreter now drops a declaration whose
+asset fails the #141 rule: the declaration gained a *second* consumer in the emitted setting's
+`default`, and a declaration default is not a stored value, so nothing downstream would have checked
+it.
 
 **Out, deliberately**: T12's *"master sounds-enabled toggle and volume"* — so **T12 is not complete
 after this**, and the ADR should not be read as claiming it is. `SoundMap` has `setMuted` already, so

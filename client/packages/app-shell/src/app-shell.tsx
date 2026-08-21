@@ -1366,22 +1366,18 @@ function MainShell({
         return;
       }
       for (const declaration of soundsRef.current) {
+        // Read through the APP-scoped accessor, not the global one: these settings declare
+        // `['global','app']`, and an accessor with an empty context skips the app scope entirely — a
+        // value saved on the App tab would persist, display, and never play.
         const id = `sound.${declaration.eventClass}`;
-        const stored = globalSettingsAccessor.get<unknown>(id);
+        const stored = chromeAccessor.get<unknown>(id);
         // Undefined means no override at any scope — the declaration stands.
         map.setOverride(declaration.eventClass, typeof stored === 'string' ? stored : undefined);
       }
     };
     apply();
     return settingsService.onChange(apply);
-  }, [
-    settingsService,
-    globalSettingsAccessor,
-    model.sounds,
-    connection,
-    toastNotifier,
-    injectedPlayer,
-  ]);
+  }, [settingsService, chromeAccessor, model.sounds, connection, toastNotifier, injectedPlayer]);
   const controllerRef = useRef<LayoutController | undefined>(undefined);
   // The chrome is clickable before Dockview's onReady wires the controller; queue views requested in
   // that window and flush them once it is ready, so an eager first click is never silently dropped.

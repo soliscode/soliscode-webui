@@ -147,3 +147,70 @@ describe('soundRef draft state (ADR-0026 §6, #143)', () => {
     expect(screen.queryByRole('alert')).toBeNull();
   });
 });
+
+describe('sound-override tri-state widget (ADR-0027, #145)', () => {
+  // The rule the emitted settings run under: sentinels and same-origin paths pass, absolute URLs do
+  // not — matching isSafeAssetRef closely enough to exercise the interaction.
+  const validate = (v: unknown): boolean =>
+    typeof v === 'string' && v !== '' && !v.startsWith('//') && !/^[^/?#]*:/.test(v);
+  const sound = (value: unknown, commit: (n: unknown) => void) =>
+    renderWidget(
+      decl({ type: 'soundRef', ui: { widget: 'sound-override' } }),
+      value,
+      commit,
+      validate
+    );
+  const mode = (name: string): HTMLElement => screen.getByRole('radio', { name });
+
+  it('renders Default for the default sentinel, not Custom', () => {
+    // Defaulting the setting to the declaration's ASSET would land here as Custom on first open.
+    render(sound('default', vi.fn()));
+    expect(mode('Default')).toBeChecked();
+    expect(screen.queryByRole('textbox')).toBeNull();
+  });
+
+  it('renders Silent for none, and Custom for a path', () => {
+    const { unmount } = render(sound('none', vi.fn()));
+    expect(mode('Silent')).toBeChecked();
+    unmount();
+    render(sound('sounds/ping.mp3', vi.fn()));
+    expect(mode('Custom')).toBeChecked();
+    expect(screen.getByRole('textbox')).toHaveValue('sounds/ping.mp3');
+  });
+
+  it('choosing Custom reveals the input WITHOUT writing an invalid empty ref', () => {
+    // The bug this is for: committing '' on the mode switch is rejected by the soundRef rule, so the
+    // control would snap back to Silent and the input would be unreachable.
+    const commit = vi.fn();
+    render(sound('none', commit));
+    fireEvent.click(mode('Custom'));
+    expect(mode('Custom')).toBeChecked();
+    expect(screen.getByRole('textbox')).toHaveValue('');
+    expect(commit).not.toHaveBeenCalled(); // nothing stored until a valid path is typed
+  });
+
+  it('typing a valid path in Custom commits it', () => {
+    const commit = vi.fn();
+    render(sound('none', commit));
+    fireEvent.click(mode('Custom'));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'sounds/ping.mp3' } });
+    expect(commit).toHaveBeenCalledWith('sounds/ping.mp3');
+  });
+
+  it('Default and Silent commit their sentinels', () => {
+    const commit = vi.fn();
+    render(sound('sounds/ping.mp3', commit));
+    fireEvent.click(mode('Silent'));
+    expect(commit).toHaveBeenCalledWith('none');
+    fireEvent.click(mode('Default'));
+    expect(commit).toHaveBeenCalledWith('default');
+  });
+
+  it('adopts a mode change made in another window', () => {
+    const commit = vi.fn();
+    const { rerender } = render(sound('sounds/ping.mp3', commit));
+    expect(mode('Custom')).toBeChecked();
+    rerender(sound('none', commit));
+    expect(mode('Silent')).toBeChecked();
+  });
+});

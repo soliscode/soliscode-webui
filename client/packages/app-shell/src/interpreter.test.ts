@@ -1829,13 +1829,18 @@ describe('interpret — framework-emitted sound overrides (ADR-0027, #145)', () 
     expect(model.settings.filter((d) => d.id.startsWith('sound.'))).toEqual([]);
   });
 
-  it('defaults to the declaration asset, so the control shows what is actually playing', () => {
+  it("defaults to the 'default' SENTINEL, not the declaration's asset", () => {
+    // Defaulting to the asset would make "no override" indistinguishable from "an override that
+    // happens to equal the declaration", so a fresh setting would render as Custom rather than
+    // Default. SoundMap already reads 'default' as "fall back to the declaration".
     const model = withSounds([{ event: 'notification.fill', default: 'sounds/fill.mp3' }]);
     const decl = model.settings.find((d) => d.id === 'sound.notification.fill');
-    expect(decl?.default).toBe('sounds/fill.mp3');
+    expect(decl?.default).toBe('default');
     expect(decl?.type).toBe('soundRef');
     expect(decl?.scopes).toEqual(['global', 'app']);
     expect(decl?.ui?.widget).toBe('sound-override'); // the tri-state control, not the raw input
+    // ...and the asset itself still reaches the sound map, which is what actually plays.
+    expect(model.sounds[0]?.asset).toBe('sounds/fill.mp3');
   });
 
   it('drops an event class that could not be a setting id', () => {
@@ -1875,6 +1880,21 @@ describe('interpret — framework-emitted sound overrides (ADR-0027, #145)', () 
     const emitted = model.settings.filter((d) => d.id === 'sound.notification.fill');
     expect(emitted).toHaveLength(1);
     expect(emitted[0]?.type).toBe('soundRef'); // the framework's, not the app's
+  });
+
+  it('drops a declaration whose asset is unsafe, so it cannot become a setting default', () => {
+    // The declaration now has a SECOND consumer — the emitted setting's `default` — and a default is
+    // not a stored value, so nothing downstream would check it (#141 guards the map and stored
+    // values only).
+    const model = withSounds([
+      { event: 'notification.bad', default: 'https://evil.example/a.mp3' },
+      { event: 'notification.ok', default: 'sounds/ok.mp3' },
+    ]);
+    expect(model.sounds.map((s) => s.eventClass)).toEqual(['notification.ok']);
+    // No declaration, so no emitted setting — the unsafe ref reaches neither the map nor settings.
+    expect(model.settings.filter((d) => d.id.startsWith('sound.')).map((d) => d.id)).toEqual([
+      'sound.notification.ok',
+    ]);
   });
 
   it('emits nothing when the app declares no sounds', () => {

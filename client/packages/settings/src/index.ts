@@ -3,6 +3,7 @@ export { useSetting } from './use-setting.js';
 export { SettingsForm, type SettingsFormProps } from './settings-form.js';
 export { SettingsDialog, type SettingsDialogProps } from './settings-dialog.js';
 export {
+  SOUND_DEFAULT_SENTINEL,
   SOUND_OVERRIDE_WIDGET,
   registerSettingWidget,
   renderWidget,

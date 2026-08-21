@@ -2364,6 +2364,55 @@ describe('sound overrides are applied to the sound map (ADR-0027, #145)', () => 
     hasFocus.mockRestore();
   });
 
+  it('an APP-scoped override plays, not just a global one', async () => {
+    // These settings declare ['global','app'], and an accessor with an empty context skips the app
+    // scope entirely — a value saved on the App tab would persist, display, and never play.
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const conn = makeConnection();
+    conn.seedResource(
+      'settings',
+      'app:a',
+      JSON.stringify({ 'sound.notification.fill': 'app-scoped.ogg' })
+    );
+    const played: string[] = [];
+    render(
+      <AppShell
+        model={soundModel()}
+        connection={conn.client}
+        notificationBackends={{ notifier, player: { play: (ref) => played.push(ref) } }}
+      />
+    );
+    await waitFor(() => {
+      expect(screen.getByLabelText('Color theme')).toBeEnabled();
+    });
+    conn.emitNotification(fill);
+    await waitFor(() => {
+      expect(played).toEqual(['app-scoped.ogg']);
+    });
+    hasFocus.mockRestore();
+  });
+
+  it("the 'default' sentinel plays the declaration, so Default is a real choice", async () => {
+    const hasFocus = vi.spyOn(document, 'hasFocus').mockReturnValue(true);
+    const conn = makeConnection();
+    const played: string[] = [];
+    render(
+      <AppShell
+        model={soundModel()}
+        connection={conn.client}
+        notificationBackends={{ notifier, player: { play: (ref) => played.push(ref) } }}
+      />
+    );
+    act(() => {
+      conn.emitResourceChange('global', JSON.stringify({ 'sound.notification.fill': 'default' }));
+    });
+    conn.emitNotification(fill);
+    await waitFor(() => {
+      expect(played).toEqual(['fill.ogg']); // the declaration, not a file called `default`
+    });
+    hasFocus.mockRestore();
+  });
+
   it('the override survives a reload — applied at startup, not only on change', async () => {
     // The path a subscription alone would miss: SettingsService.onChange does not fire on subscribe,
     // so without an explicit initial apply the feature looks wired and does nothing until touched.
