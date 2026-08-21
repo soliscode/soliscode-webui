@@ -29,12 +29,27 @@ const ROOTS = [
 
 describe('settings composition roots', () => {
   it.each(ROOTS)('%s wires the soundRef validator', (file: string) => {
+    // Read the constructor's ARGUMENTS, not the file: whole-file containment would be satisfied by
+    // the words appearing anywhere — a comment, an unrelated helper — which is a claim about the
+    // file rather than about the wiring.
     const src = readFileSync(join(CLIENT, file), 'utf8');
-    expect(src).toContain('new SettingsService(');
-    expect(src, `${file} constructs a SettingsService without valueValidators`).toContain(
+    const at = src.indexOf('new SettingsService(');
+    expect(at, `${file} constructs no SettingsService`).toBeGreaterThan(-1);
+    const rest = src.slice(at + 'new SettingsService('.length);
+    let depth = 1;
+    let end = 0;
+    while (end < rest.length && depth > 0) {
+      const c = rest[end];
+      if (c === '(') depth++;
+      else if (c === ')') depth--;
+      if (depth > 0) end++;
+    }
+    expect(depth, `${file}: could not find the end of the constructor call`).toBe(0);
+    const args = rest.slice(0, end);
+    expect(args, `${file} constructs a SettingsService without valueValidators`).toContain(
       'valueValidators'
     );
-    expect(src, `${file} does not use the shared isSafeAssetRef rule`).toContain('isSafeAssetRef');
+    expect(args, `${file} does not use the shared isSafeAssetRef rule`).toContain('isSafeAssetRef');
   });
 
   it('no OTHER production file constructs a SettingsService unwired', async () => {

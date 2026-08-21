@@ -523,9 +523,10 @@ function interpretSettingDecl(s: Json): SettingDeclaration | null {
  * where it cannot. Dropping the default leaves the setting renderable and simply unset, which is what a
  * declaration with no `default` already means.
  *
- * A user's own override VALUE stays deliberately unchecked (ADR-0026 §4): it is user-supplied rather
- * than metadata-supplied, reaches only its author's browser, and is bounded by `media-src 'self'`.
- * Filtering here rather than in the widget is what keeps that carve-out intact.
+ * §4 deferred a user's own override VALUE; §6 (#143) closed it, so both are now checked — the value
+ * through an injected validator on `SettingsService`, the default here. They stay separate on
+ * purpose: this one is metadata, arriving before any user exists, and is dropped silently as
+ * malformed metadata; a user's own value is rejected at the write with the widget showing why.
  */
 function settingDefault(type: string, value: unknown): unknown {
   if (type !== 'soundRef' || value === undefined) {
