@@ -40,7 +40,8 @@ Run these before opening or merging an MR; **all must be green.**
 - **maven-enforcer** — dependency convergence (part of `mvn verify`). A second execution
   (`ban-native-deps`) keeps OSHI/JNA out of every scope but `test` (ADR-0024);
   and `tools/enforcer-selftest/selftest.sh` proves the ban is still live and correctly scoped (the
-  server-side counterpart of `pnpm lint:selftest` — run it after touching the rule). The OSI-approved-license policy
+  server-side counterpart of `pnpm lint:selftest` — run it after touching the rule, and after at
+  least one `mvn verify`, since it resolves offline). The OSI-approved-license policy
   (`tools/license-check`) is a separate profile: `mvn -P license-check verify`.
 
 **Client** — from the repo root (Turbo orchestrates the workspace):

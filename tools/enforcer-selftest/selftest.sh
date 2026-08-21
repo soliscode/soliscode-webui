@@ -21,6 +21,13 @@
 # matches the one in the working tree's pom.xml, so a stale-parent resolution fails loudly rather
 # than producing a confident verdict about the wrong config.
 #
+# Precondition: a warmed local repository. The script runs Maven with `-o`, and uses
+# `help:effective-pom` and `dependency:list`, whose plugins are not guaranteed to be cached on a
+# COLD ~/.m2 — so run it after at least one `mvn verify`, which is the normal case for a gate. If
+# the local repo is cold it fails loudly ("could not resolve the effective pom" / "the transitive
+# probe no longer brings JNA") rather than reporting a false green, which is the property that
+# matters for a script guarding a security rule.
+#
 # Run: tools/enforcer-selftest/selftest.sh
 set -uo pipefail
 
