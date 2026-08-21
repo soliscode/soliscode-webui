@@ -206,6 +206,27 @@ describe('sound-override tri-state widget (ADR-0027, #145)', () => {
     expect(commit).toHaveBeenCalledWith('default');
   });
 
+  it('clearing the Custom input does NOT reset a stored Silent override', () => {
+    // The destructive sequence: select Custom over a stored Silent, type something invalid, delete
+    // it. In a bare soundRef field blank means RESET; here that would destroy a real override —
+    // uncovering an inherited global value at app scope, or unsilencing a muted class at global.
+    const commit = vi.fn();
+    render(sound('none', commit));
+    fireEvent.click(mode('Custom'));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'https://x' } }); // invalid, holds as a draft
+    fireEvent.change(input, { target: { value: '' } }); // ...and cleared
+    expect(commit).not.toHaveBeenCalled();
+    expect(commit).not.toHaveBeenCalledWith(null); // resetting is what Default is for
+  });
+
+  it('clearing the input does not drop a stored custom path either', () => {
+    const commit = vi.fn();
+    render(sound('sounds/ping.mp3', commit));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } });
+    expect(commit).not.toHaveBeenCalledWith(null);
+  });
+
   it('adopts a mode change made in another window', () => {
     const commit = vi.fn();
     const { rerender } = render(sound('sounds/ping.mp3', commit));

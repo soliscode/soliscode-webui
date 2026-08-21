@@ -546,10 +546,11 @@ function settingDefault(type: string, value: unknown): unknown {
  * A `userCustomizable: false` declaration emits NOTHING: `SoundMap` ignores an override for a locked
  * class, so a control there would be a switch wired to nothing, which is worse than no switch.
  *
- * `default` is the declaration's own asset, so the control shows what is actually playing before the
- * user touches it. The value is already asset-checked — the server rejects an unsafe
- * `sounds[].default` at publish and `createSoundMap` drops one that arrives anyway (#141) — and the
- * settings service checks whatever the user types (#143).
+ * The setting's `default` is the `'default'` SENTINEL, not the declaration's asset: defaulting to the
+ * asset made "no override" indistinguishable from "an override equal to it", so the control could not
+ * render its own state. Declarations whose asset fails the #141 rule are dropped above, so an unsafe
+ * ref reaches neither the sound map nor a setting; whatever the user types is checked by the settings
+ * service (#143).
  *
  * The type is `soundRef` because there is no published asset list to enumerate (ADR-0027 §2), and
  * `ui.widget` selects the tri-state control: Default resets, Silent stores `'none'`, Custom keeps the

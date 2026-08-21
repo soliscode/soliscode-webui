@@ -195,9 +195,10 @@ export const SOUND_OVERRIDE_WIDGET = 'sound-override';
  * dishonest for these rows: `default` would render as though it were a file path, and previewing
  * `none` genuinely tries to fetch `/none`. T12's three choices are modes, so they are shown as modes.
  *
- * "Default" RESETS the override rather than storing a string, so the setting falls through the
- * cascade to the declaration — which is what `default` means, expressed the way this framework
- * already expresses it (the form maps a null commit to a reset).
+ * "Default" stores the `'default'` SENTINEL rather than resetting. Resetting reads better, and makes
+ * "no override" indistinguishable from "an override equal to the declaration's asset" — so the
+ * control could not render its own state and a fresh setting opened as Custom. `SoundMap` already
+ * reads `'default'` as "fall back to the declaration", so this is its existing vocabulary.
  */
 function SoundOverrideWidget(props: SettingWidgetProps): ReactElement {
   const { value, commit } = props;
@@ -237,7 +238,22 @@ function SoundOverrideWidget(props: SettingWidgetProps): ReactElement {
       />
       {mode === 'custom' ? (
         // A sentinel is not a path, so the input starts empty rather than showing `none`/`default`.
-        <SoundRefWidget {...props} value={storedMode === 'custom' ? stored : ''} />
+        //
+        // The commit is wrapped to swallow the inner input's blank-means-RESET. In a bare soundRef
+        // field, clearing the box sensibly resets the override; here it is destructive and silent:
+        // select Custom over a stored Silent, type something invalid, delete it — and the blank
+        // resets a real override. At app scope that uncovers an inherited global value; at global
+        // scope it unsilences a muted class. Here blank means "no path chosen yet"; resetting is
+        // what the Default mode is for.
+        <SoundRefWidget
+          {...props}
+          value={storedMode === 'custom' ? stored : ''}
+          commit={(next) => {
+            if (next !== null) {
+              commit(next);
+            }
+          }}
+        />
       ) : null}
     </Space>
   );

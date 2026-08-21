@@ -107,8 +107,10 @@ Custom stores nothing; the path input writes when it holds a valid ref.
 `SoundMap` already reads them as sentinels. They therefore have to survive the `soundRef` validation
 #143 added — and both do, because both are legal relative paths.
 
-**That is also the flaw**: `isSafeAssetRef('none')` is true, so a user cannot select a file literally
-named `none` in the app root. **Deliberately accepted, and named here so it is not rediscovered as a
+**That is also the flaw, and it applies to BOTH**: `isSafeAssetRef` accepts `'none'` and `'default'`
+alike, so a user cannot select a file literally named either one in the app root. A draft of this
+section named only `none`; the sentinel-as-default correction below makes `default` collide the same
+way, and it is the same trade. **Deliberately accepted, and named here so it is not rediscovered as a
 bug** — with the reasoning corrected, because a draft of this section offered "a sentinel no path can
 spell (a leading `!`, say)" as the alternative and **there is no such string**: `isSafeAssetRef`
 accepts any non-empty relative path without controls, backslashes or scheme syntax, so `!none` is
