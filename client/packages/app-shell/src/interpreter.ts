@@ -553,8 +553,8 @@ function settingDefault(type: string, value: unknown): unknown {
  * service (#143).
  *
  * The type is `soundRef` because there is no published asset list to enumerate (ADR-0027 §2), and
- * `ui.widget` selects the tri-state control: Default resets, Silent stores `'none'`, Custom keeps the
- * path input. The stock soundRef control would render `default` as a file path and try to fetch
+ * `ui.widget` selects the tri-state control: Default stores the `'default'` sentinel, Silent stores
+ * `'none'`, Custom keeps the path input. The stock soundRef control would render `default` as a file path and try to fetch
  * `/none` on preview.
  */
 function soundOverrideSettings(sounds: SoundDeclaration[]): SettingDeclaration[] {

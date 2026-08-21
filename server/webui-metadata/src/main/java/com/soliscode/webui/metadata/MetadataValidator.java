@@ -1326,8 +1326,8 @@ public final class MetadataValidator {
 
         /**
          * App {@code settings[]}: from metadataVersion 1.1 the framework-emitted namespaces
-         * ({@code chrome.*}, {@code theme.*}, {@code dialog.*}) are rejected at publish — the client has
-         * always silently filtered them; 1.1 makes the collision visible to the author (ADR-0022).
+         * ({@code chrome.*}, {@code theme.*}, {@code dialog.*}, {@code sound.*}) are rejected at publish —
+         * the client has always silently filtered them; 1.1 makes the collision visible to the author (ADR-0022).
          */
         private void validateSettings() {
             forEach("settings", (i, node, base) -> {

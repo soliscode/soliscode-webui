@@ -97,12 +97,18 @@ override that happens to equal the declaration's asset", so the control cannot r
 a freshly-emitted setting would open showing **Custom**. The emitted setting therefore *defaults* to
 `'default'` too, which is `SoundMap`'s existing vocabulary and unambiguous in both directions.
 
+**Known and accepted**: clearing the Custom input leaves the box empty while the stored path stays
+active — blank is "no path chosen yet", not a reset, so nothing is destroyed and the source badge and
+Reset button still show the override. Confusing in a small way, safe in a large one; a remount or any
+external change restores the stored value. The alternative — blank resets — is exactly the
+destructive sequence MR review caught.
+
 **The mode is local state, not derived per render.** Choosing Custom has to reveal the path input
 *before* anything is stored, and the empty string it would otherwise commit is not a valid ref — so
 the write is rejected, the control snaps back to Silent, and the input is unreachable. Selecting
 Custom stores nothing; the path input writes when it holds a valid ref.
 
-### 3. `'none'` and `'default'` are values of that setting, and one collides
+### 3. `'none'` and `'default'` are values of that setting, and both collide
 
 `SoundMap` already reads them as sentinels. They therefore have to survive the `soundRef` validation
 #143 added — and both do, because both are legal relative paths.
