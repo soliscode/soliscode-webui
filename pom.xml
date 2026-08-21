@@ -407,8 +407,24 @@
                     <exclude>com.github.oshi:*</exclude>
                     <exclude>net.java.dev.jna:*</exclude>
                   </excludes>
+                  <!-- ...but only where it SHIPS. The 5th pattern segment is the scope, and an
+                       <include> is an exception to the <excludes> above. Testcontainers pulls JNA at
+                       every version for its Docker transport, so a test-scope ban makes every module
+                       that uses Testcontainers unbuildable while protecting nothing: test deps are
+                       not in the product.
+                       EXACTLY test is exempted — not "compile/runtime are banned". `provided` and
+                       `system` stay banned too, which is deliberate: `provided` can still land on a
+                       classpath at runtime, so it is not a safe thing to wave through. (This is
+                       narrower than the license-check profile, which excludes test AND provided.)
+                       tools/enforcer-selftest/selftest.sh asserts each shipping scope separately. -->
+                  <includes>
+                    <include>net.java.dev.jna:*:*:*:test</include>
+                    <include>com.github.oshi:*:*:*:test</include>
+                  </includes>
                   <message>OSHI/JNA are confined to webui-datasource-system (ADR-0024); do not add
-                    them elsewhere. A module that must carry them transitively sets
+                    them elsewhere in any scope but test. TEST-scope JNA is allowed (Testcontainers
+                    pulls it at every version) because it is not in the product; compile, runtime,
+                    provided and system are all still banned. A module that must SHIP them sets
                     ban-native-deps.skip=true with an ADR-0024 justification.</message>
                 </bannedDependencies>
               </rules>

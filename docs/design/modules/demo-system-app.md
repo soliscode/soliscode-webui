@@ -27,7 +27,9 @@ OSHI (and its JNA native-code transitives) is a demo dependency, not a framework
   follows `webui-datasource-simulator` (compiled-in-capable source modules) rather than
   `webui-plugin-*` (external-integration plugins).
 - **Mechanical guard**: a maven-enforcer `bannedDependencies` rule in the parent POM bans
-  `com.github.oshi:*` and `net.java.dev.jna:*` repo-wide, in **its own enforcer execution**
+  `com.github.oshi:*` and `net.java.dev.jna:*` repo-wide **in every scope but `test`** (test scope
+  is exempt since #129 — Testcontainers pulls JNA at every version, and a test dependency is not
+  in the product; ADR-0024 §2), in **its own enforcer execution**
   (`ban-native-deps`) — separate from the existing `enforce` execution — so the two exempt
   modules (`webui-datasource-system`; `webui-monolith-app`, which hits the ban only
   *transitively* via its dependency on the module) override just that execution with
