@@ -78,7 +78,11 @@ Run these before opening or merging an MR; **all must be green.**
   contract on one side: `metadata/vectors/expr/` pins accept/reject parity for both the TS parser and the
   Java `webui-expr` port, but its `value`/`bool` expectations are client-only (the server parse-checks and
   never evaluates).
-- **Kafka tests** use Testcontainers `apache/kafka:4.2.1`.
+- **Kafka tests** use Testcontainers `apache/kafka:4.2.1`. The `testcontainers-bom` import in the root
+  POM sits **before** `spring-boot-dependencies` on purpose (#144): first-declaration-wins for
+  `dependencyManagement` imports, and Boot manages `org.testcontainers:testcontainers` at a 2.x it
+  does not have our per-technology modules for. Do not reorder them — a `requireSameVersions`
+  enforcer rule fails the build if the group ever splits again.
 - **Stale local repo**: after changing a module that a downstream module/test depends on, reinstall it
   first: `mvn -o install -pl <module> -DskipTests` (add `-Djacoco.skip=true` if no tests run).
 

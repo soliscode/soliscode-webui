@@ -108,17 +108,25 @@
 
   <dependencyManagement>
     <dependencies>
-      <dependency>
-        <groupId>org.springframework.boot</groupId>
-        <artifactId>spring-boot-dependencies</artifactId>
-        <version>${spring-boot.version}</version>
-        <type>pom</type>
-        <scope>import</scope>
-      </dependency>
+      <!-- BEFORE spring-boot-dependencies, deliberately (#144). For dependencyManagement imports
+           the FIRST declaration wins, and Boot 4.1's BOM manages org.testcontainers:testcontainers at
+           2.0.5 — while every per-technology module we actually use (kafka, postgresql, junit-jupiter,
+           jdbc, database-commons) is a 404 at 2.0.5, because Testcontainers 2.x moved them off these
+           coordinates. Imported after Boot, the result was a cross-major split: our modules at 1.21.3
+           against Boot's core at 2.0.5, in all six Testcontainers-using modules. Ordering this first
+           makes ${testcontainers.version} authoritative for the whole group, which is the only
+           self-consistent option until 2.x is adopted deliberately. Held by requireSameVersions below. -->
       <dependency>
         <groupId>org.testcontainers</groupId>
         <artifactId>testcontainers-bom</artifactId>
         <version>${testcontainers.version}</version>
+        <type>pom</type>
+        <scope>import</scope>
+      </dependency>
+      <dependency>
+        <groupId>org.springframework.boot</groupId>
+        <artifactId>spring-boot-dependencies</artifactId>
+        <version>${spring-boot.version}</version>
         <type>pom</type>
         <scope>import</scope>
       </dependency>
@@ -387,6 +395,15 @@
                 </requireMavenVersion>
                 <dependencyConvergence/>
                 <banDuplicatePomDependencyVersions/>
+                <!-- #144: dependencyConvergence is per-ARTIFACT, so it cannot see a whole library
+                     resolving at two different majors at once — org.testcontainers:kafka at 1.21.3
+                     against org.testcontainers:testcontainers at 2.0.5 converged perfectly well and
+                     was still an unsupported combination. This is the rule that does see it. -->
+                <requireSameVersions>
+                  <dependencies>
+                    <dependency>org.testcontainers:*</dependency>
+                  </dependencies>
+                </requireSameVersions>
               </rules>
             </configuration>
           </execution>
