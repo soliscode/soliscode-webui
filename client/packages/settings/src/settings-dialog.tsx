@@ -201,7 +201,7 @@ function SettingRow({
           <SourceTag source={source} scope={scope} />
         </Space>
         <Space>
-          {renderWidget(decl, value, commit)}
+          {renderWidget(decl, value, commit, 'row', (next) => accessor.validates(decl.id, next))}
           <Button size="small" disabled={!overridden} data-reset={decl.id} onClick={resetInherited}>
             Reset
           </Button>

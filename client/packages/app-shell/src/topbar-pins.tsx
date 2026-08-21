@@ -128,7 +128,8 @@ export function TopbarPins({
                   );
                 }
               },
-              'compact'
+              'compact',
+              (next) => globalAccessor.validates(id, next)
             )}
           </span>
         );

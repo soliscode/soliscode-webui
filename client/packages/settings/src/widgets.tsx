@@ -1,6 +1,6 @@
 import { Button, ColorPicker, Input, InputNumber, Segmented, Select, Space, Switch } from 'antd';
 import type { ColorPickerProps } from 'antd';
-import { useState, type ReactElement } from 'react';
+import { useId, useState, type ReactElement } from 'react';
 
 import type { SettingDeclaration } from './types.js';
 
@@ -188,7 +188,10 @@ function SoundRefWidget({ value, commit, validate }: SettingWidgetProps): ReactE
   const ref = typeof value === 'string' ? value : '';
   const [draft, setDraft] = useState(ref);
   // Adopt the effective value when it changes underneath us (another window, a scope reset, a
-  // metadata update) WITHOUT clobbering an in-progress draft on unrelated re-renders. Adjusted
+  // metadata update) WITHOUT clobbering an in-progress draft on unrelated re-renders. An ACTUAL
+  // external change does replace a dirty draft, deliberately: the rest of the settings framework is
+  // last-writer-wins across windows, and a control that quietly kept showing a superseded value
+  // would be lying about what is stored. Adjusted
   // during render rather than in an effect: an effect would render once with the stale draft and
   // then again with the new one, which is the cascading render `react-hooks` flags.
   const [seenRef, setSeenRef] = useState(ref);
@@ -197,6 +200,9 @@ function SoundRefWidget({ value, commit, validate }: SettingWidgetProps): ReactE
     setDraft(ref);
   }
 
+  // Per-instance, because a dialog can render several soundRef fields at once and a hard-coded id
+  // would make `aria-errormessage` ambiguous across them.
+  const errorId = useId();
   const accepted = draft === '' || (validate?.(draft) ?? true);
   // The error sits OUTSIDE Space.Compact: Compact clones its children to join their borders and
   // mangles anything that is not a control, so an error node inside it never renders.
@@ -208,7 +214,7 @@ function SoundRefWidget({ value, commit, validate }: SettingWidgetProps): ReactE
           placeholder="sound asset URL"
           status={accepted ? undefined : 'error'}
           aria-invalid={accepted ? undefined : true}
-          aria-errormessage={accepted ? undefined : 'sc-soundref-error'}
+          aria-errormessage={accepted ? undefined : errorId}
           style={{ minWidth: 200 }}
           onChange={(e) => {
             const next = e.target.value;
@@ -232,7 +238,7 @@ function SoundRefWidget({ value, commit, validate }: SettingWidgetProps): ReactE
         </Button>
       </Space.Compact>
       {accepted ? null : (
-        <div id="sc-soundref-error" role="alert" className="sc-setting-error">
+        <div id={errorId} role="alert" className="sc-setting-error">
           must be a same-origin path, such as sounds/ping.mp3
         </div>
       )}
