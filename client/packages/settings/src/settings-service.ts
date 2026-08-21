@@ -8,6 +8,7 @@
 import type {
   Scope,
   SettingDeclaration,
+  SettingType,
   SettingsAccessor,
   SettingsContext,
   SettingsStore,
@@ -95,9 +96,25 @@ interface Watcher {
   last: unknown;
 }
 
+/**
+ * Extra per-type value rules, supplied by the composition root (ADR-0026 §6).
+ *
+ * They exist because some value rules live in packages this one may not import. `soundRef` is the
+ * case that forced it: a sound asset URL must satisfy the same same-origin-relative-path rule as a
+ * metadata asset ref, and that predicate lives in `@soliscode/components`, which
+ * `modules/README.md` does not permit `settings` to depend on. Injecting it keeps ONE
+ * implementation of the rule (#138) without inventing a package edge for one function.
+ */
+export type SettingValueValidators = Partial<Record<SettingType, (value: unknown) => boolean>>;
+
 export interface SettingsServiceOptions {
   /** Injected persistence; omit for in-memory only. */
   store?: SettingsStore;
+  /**
+   * Extra per-type value rules. Types in {@link SettingsService.VALIDATOR_REQUIRED} FAIL CLOSED
+   * when absent — see the note there for why an optional rule is nonetheless not optional.
+   */
+  valueValidators?: SettingValueValidators;
 }
 
 export class SettingsService {
@@ -121,9 +138,25 @@ export class SettingsService {
   private readonly metadataIds = new Set<string>();
   /** Ids registered from framework/code (via {@link register}) — metadata must never clobber or drop these. */
   private readonly codeIds = new Set<string>();
+  private readonly valueValidators: SettingValueValidators;
+  /** Types already warned-about for a missing injected validator (log once, not per write). */
+  private readonly unwiredWarned = new Set<SettingType>();
+
+  /**
+   * Types whose values are meaningless — and unchecked — without an injected rule, so an unwired
+   * service rejects them rather than accepting anything (ADR-0026 §6).
+   *
+   * The design gate is the reason this exists. Injection was chosen over a package edge on the
+   * grounds that "the composition root wires it", and the review pointed out there are TWO
+   * composition roots in production, not one; a rule that is configuration can be forgotten in a
+   * place nobody is looking. Failing closed converts "silently unchecked" into a visible, one-time
+   * developer warning at the moment the gap becomes real.
+   */
+  static readonly VALIDATOR_REQUIRED: ReadonlySet<SettingType> = new Set<SettingType>(['soundRef']);
 
   constructor(opts: SettingsServiceOptions = {}) {
     this.store = opts.store;
+    this.valueValidators = opts.valueValidators ?? {};
   }
 
   /**
@@ -206,7 +239,7 @@ export class SettingsService {
     for (const vk of [...this.values.keys()]) {
       const id = vk.slice(vk.lastIndexOf(VALUE_KEY_SEP) + 1);
       const decl = this.decls.get(id);
-      if (decl !== undefined && !valueMatchesDeclaration(decl, this.values.get(vk))) {
+      if (decl !== undefined && !this.valueMatches(decl, this.values.get(vk))) {
         this.values.delete(vk);
         this.warnDiscardedOnce(id);
       }
@@ -230,13 +263,45 @@ export class SettingsService {
       // the next cascade level — never applied — and logged once (settings-framework.md failure modes). A
       // value with NO declaration is retained but not rendered (an unknown/removed setting, retained per
       // T13); it simply sits in the map until a declaration for it appears.
-      if (decl !== undefined && !valueMatchesDeclaration(decl, sv.value)) {
+      if (decl !== undefined && !this.valueMatches(decl, sv.value)) {
         this.warnDiscardedOnce(sv.id);
         continue;
       }
       this.values.set(valueKey(sv.scope, sv.key, sv.id), sv.value);
     }
     this.notify();
+  }
+
+  /**
+   * The full value rule: the declaration's own shape (type/enum/bounds) AND any injected per-type
+   * rule. Every place that previously called {@link valueMatchesDeclaration} directly goes through
+   * here, so the write path, the load path, the external-sync path and load-time revalidation
+   * cannot diverge on what a valid value is.
+   */
+  private valueMatches(decl: SettingDeclaration, value: unknown): boolean {
+    if (!valueMatchesDeclaration(decl, value)) {
+      return false;
+    }
+    const extra = this.valueValidators[decl.type];
+    if (extra !== undefined) {
+      return extra(value);
+    }
+    if (SettingsService.VALIDATOR_REQUIRED.has(decl.type)) {
+      this.warnUnwiredOnce(decl.type);
+      return false; // fail closed — see VALIDATOR_REQUIRED
+    }
+    return true;
+  }
+
+  private warnUnwiredOnce(type: SettingType): void {
+    if (this.unwiredWarned.has(type)) {
+      return;
+    }
+    this.unwiredWarned.add(type);
+    console.warn(
+      `settings: no value validator wired for type "${type}" — its values are rejected. ` +
+        'Pass valueValidators to SettingsService (ADR-0026 §6).'
+    );
   }
 
   private warnDiscardedOnce(id: string): void {
@@ -261,7 +326,7 @@ export class SettingsService {
     const keep = new Set<string>();
     for (const { id, value } of entries) {
       const decl = this.decls.get(id);
-      if (decl !== undefined && !valueMatchesDeclaration(decl, value)) {
+      if (decl !== undefined && !this.valueMatches(decl, value)) {
         this.warnDiscardedOnce(id); // falls through to the next cascade level, never applied
         continue;
       }
@@ -286,6 +351,12 @@ export class SettingsService {
     return {
       get: <T>(id: string): T => this.resolve(id, ctx) as T,
       set: (id, value, scope) => this.write(id, value, scope, ctx),
+      validates: (id, value) => {
+        const decl = this.decls.get(id);
+        // An undeclared id is accepted by `write` (declarations may register later), so it is
+        // accepted here too — the two answers have to match or the widget lies about the outcome.
+        return decl === undefined || this.valueMatches(decl, value);
+      },
       reset: (id, scope) => this.clear(id, scope, ctx),
       watch: <T>(id: string, cb: (value: T) => void): Unsubscribe =>
         this.addWatcher(id, ctx, cb as (value: unknown) => void),
@@ -342,7 +413,7 @@ export class SettingsService {
     // rule load applies); an `action` has NO value, so every write rejects (ADR-0023). Values
     // for not-yet-declared ids pass (declarations can register after a persisted write arrives).
     const decl = this.decls.get(id);
-    if (decl !== undefined && !valueMatchesDeclaration(decl, value)) {
+    if (decl !== undefined && !this.valueMatches(decl, value)) {
       throw new Error(
         decl.type === 'action'
           ? `setting "${id}" is an action item and holds no value`

@@ -30,7 +30,7 @@ import {
   ThemeEditor,
 } from '@soliscode/settings';
 import { ThemeEngine } from '@soliscode/theme';
-import { resolveIcon } from '@soliscode/components';
+import { isSafeAssetRef, resolveIcon } from '@soliscode/components';
 import type { ConnectionClient } from '@soliscode/connection';
 
 import { deriveAntdTheme } from './antd-theme.js';
@@ -109,7 +109,15 @@ export function DialogWindowShell({
   // Settings: declarations + persisted values + cross-window live sync, so the dialog content
   // (SettingsDialog rows, the theme pickers) behaves identically to its in-page rendition.
   const [settingsService] = useState(
-    () => new SettingsService({ store: createConnectionSettingsStore(connection) })
+    () =>
+      new SettingsService({
+        store: createConnectionSettingsStore(connection),
+        // ADR-0026 §6 (#143): the sound-asset rule lives in @soliscode/components, which the module
+        // graph does not let @soliscode/settings depend on, so the composition root supplies it.
+        // BOTH roots must — an unwired service rejects soundRef values outright and warns once,
+        // which is loud but still a regression, so this pairing is asserted by a test.
+        valueValidators: { soundRef: (v) => typeof v === 'string' && isSafeAssetRef(v) },
+      })
   );
   const [settingsLoaded, setSettingsLoaded] = useState(false);
   useEffect(() => {

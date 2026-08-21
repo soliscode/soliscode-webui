@@ -1,6 +1,6 @@
 import { Button, ColorPicker, Input, InputNumber, Segmented, Select, Space, Switch } from 'antd';
 import type { ColorPickerProps } from 'antd';
-import type { ReactElement } from 'react';
+import { useState, type ReactElement } from 'react';
 
 import type { SettingDeclaration } from './types.js';
 
@@ -13,6 +13,11 @@ export interface SettingWidgetProps {
   value: unknown;
   commit: (next: unknown) => void;
   variant?: 'row' | 'compact';
+  /**
+   * Whether a candidate value would be accepted, without writing it (ADR-0026 §6). Supplied by the
+   * form from the accessor; absent in isolated renders, where a widget must behave as it always did.
+   */
+  validate?: (next: unknown) => boolean;
 }
 
 export type SettingWidget = (props: SettingWidgetProps) => ReactElement;
@@ -63,12 +68,13 @@ export function renderWidget(
   decl: SettingDeclaration,
   value: unknown,
   commit: (next: unknown) => void,
-  variant: 'row' | 'compact' = 'row'
+  variant: 'row' | 'compact' = 'row',
+  validate?: (next: unknown) => boolean
 ): ReactElement {
   // Render as a COMPONENT boundary (not `widget(props)`) so a registered widget may legitimately use
   // hooks — `registerSettingWidget(name, component)` takes a component, per settings-framework.md.
   const { widget: Widget } = resolveDescriptor(decl);
-  return <Widget decl={decl} value={value} commit={commit} variant={variant} />;
+  return <Widget decl={decl} value={value} commit={commit} variant={variant} validate={validate} />;
 }
 
 function BooleanWidget({ value, commit }: SettingWidgetProps): ReactElement {
@@ -165,28 +171,72 @@ function previewSound(ref: string): void {
   }
 }
 
-function SoundRefWidget({ value, commit }: SettingWidgetProps): ReactElement {
+/**
+ * A sound asset ref, with a local DRAFT (ADR-0026 §6).
+ *
+ * The draft is the whole point. A sound ref must be a same-origin relative path, and this control is
+ * value-controlled by the settings cascade — so committing every keystroke against a rule that
+ * rejects `https:` means the input snaps back the moment someone types the colon, and the field
+ * cannot be typed into at all. The draft holds what the user is writing; only a value the service
+ * would actually accept is committed.
+ *
+ * Blank commits `null` rather than `''`, which the form reads as "reset this scope's override" —
+ * clearing the box falls back through the cascade instead of storing an empty ref that no rule would
+ * accept anyway.
+ */
+function SoundRefWidget({ value, commit, validate }: SettingWidgetProps): ReactElement {
   const ref = typeof value === 'string' ? value : '';
+  const [draft, setDraft] = useState(ref);
+  // Adopt the effective value when it changes underneath us (another window, a scope reset, a
+  // metadata update) WITHOUT clobbering an in-progress draft on unrelated re-renders. Adjusted
+  // during render rather than in an effect: an effect would render once with the stale draft and
+  // then again with the new one, which is the cascading render `react-hooks` flags.
+  const [seenRef, setSeenRef] = useState(ref);
+  if (ref !== seenRef) {
+    setSeenRef(ref);
+    setDraft(ref);
+  }
+
+  const accepted = draft === '' || (validate?.(draft) ?? true);
+  // The error sits OUTSIDE Space.Compact: Compact clones its children to join their borders and
+  // mangles anything that is not a control, so an error node inside it never renders.
   return (
-    <Space.Compact>
-      <Input
-        value={ref}
-        placeholder="sound asset URL"
-        style={{ minWidth: 200 }}
-        onChange={(e) => {
-          commit(e.target.value);
-        }}
-      />
-      <Button
-        disabled={ref === ''}
-        data-sound-preview=""
-        onClick={() => {
-          previewSound(ref);
-        }}
-      >
-        Preview
-      </Button>
-    </Space.Compact>
+    <>
+      <Space.Compact>
+        <Input
+          value={draft}
+          placeholder="sound asset URL"
+          status={accepted ? undefined : 'error'}
+          aria-invalid={accepted ? undefined : true}
+          aria-errormessage={accepted ? undefined : 'sc-soundref-error'}
+          style={{ minWidth: 200 }}
+          onChange={(e) => {
+            const next = e.target.value;
+            setDraft(next);
+            if (next === '') {
+              commit(null); // clear the override; the form maps null to reset
+            } else if (validate?.(next) ?? true) {
+              commit(next);
+            }
+            // ...otherwise hold it on screen unwritten, with the error below.
+          }}
+        />
+        <Button
+          disabled={draft === '' || !accepted}
+          data-sound-preview=""
+          onClick={() => {
+            previewSound(draft);
+          }}
+        >
+          Preview
+        </Button>
+      </Space.Compact>
+      {accepted ? null : (
+        <div id="sc-soundref-error" role="alert" className="sc-setting-error">
+          must be a same-origin path, such as sounds/ping.mp3
+        </div>
+      )}
+    </>
   );
 }
 

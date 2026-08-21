@@ -69,3 +69,78 @@ describe('renderWidget registry', () => {
     expect(btn).toHaveTextContent('v:1'); // state persisted across re-render → real component boundary
   });
 });
+
+describe('soundRef draft state (ADR-0026 §6, #143)', () => {
+  // A same-origin-relative-path rule, standing in for the injected isSafeAssetRef.
+  const validate = (v: unknown): boolean =>
+    typeof v === 'string' && v !== '' && !v.startsWith('//') && !/^[^/?#]*:/.test(v);
+  const sound = (value: unknown, commit: (n: unknown) => void) =>
+    renderWidget(decl({ type: 'soundRef' }), value, commit, 'row', validate);
+
+  it('a field that rejects mid-word stays typeable', () => {
+    // The bug this exists for: the control is value-controlled by the cascade, so committing every
+    // keystroke against a rule that rejects `https:` snaps the input back at the colon and the
+    // field cannot be typed into at all. The draft holds the text; only valid refs commit.
+    const commit = vi.fn();
+    render(sound('', commit));
+    const input = screen.getByRole('textbox');
+
+    for (const step of ['h', 'ht', 'htt', 'http', 'https', 'https:']) {
+      fireEvent.change(input, { target: { value: step } });
+      expect(input).toHaveValue(step); // never snaps back
+    }
+    // ...and nothing invalid was written.
+    expect(commit).not.toHaveBeenCalledWith('https:');
+  });
+
+  it('shows an inline error and disables Preview for an invalid draft', () => {
+    const commit = vi.fn();
+    render(sound('', commit));
+    fireEvent.change(screen.getByRole('textbox'), {
+      target: { value: 'https://evil.example/a.mp3' },
+    });
+    expect(screen.getByRole('alert')).toHaveTextContent('same-origin');
+    expect(screen.getByRole('textbox')).toHaveAttribute('aria-invalid', 'true');
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeDisabled();
+    expect(commit).not.toHaveBeenCalled();
+  });
+
+  it('commits a valid ref and clears the error', () => {
+    const commit = vi.fn();
+    render(sound('', commit));
+    const input = screen.getByRole('textbox');
+    fireEvent.change(input, { target: { value: 'https://x' } });
+    expect(screen.queryByRole('alert')).not.toBeNull();
+
+    fireEvent.change(input, { target: { value: 'sounds/ping.mp3' } });
+    expect(commit).toHaveBeenCalledWith('sounds/ping.mp3');
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Preview' })).toBeEnabled();
+  });
+
+  it('blank commits null, so the form resets the override rather than storing an empty ref', () => {
+    const commit = vi.fn();
+    render(sound('sounds/ping.mp3', commit));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: '' } });
+    expect(commit).toHaveBeenCalledWith(null);
+    expect(screen.queryByRole('alert')).toBeNull(); // blank is a reset, not an error
+  });
+
+  it('adopts a value that changes underneath it', () => {
+    // Another window, a scope reset, a metadata update — the draft must not pin a stale value.
+    const commit = vi.fn();
+    const { rerender } = render(sound('a.mp3', commit));
+    expect(screen.getByRole('textbox')).toHaveValue('a.mp3');
+    rerender(sound('b.mp3', commit));
+    expect(screen.getByRole('textbox')).toHaveValue('b.mp3');
+  });
+
+  it('without a validator, behaves as it always did', () => {
+    // Isolated renders (and any host that does not pass one) must not become uneditable.
+    const commit = vi.fn();
+    render(renderWidget(decl({ type: 'soundRef' }), '', commit));
+    fireEvent.change(screen.getByRole('textbox'), { target: { value: 'https://x/a.mp3' } });
+    expect(commit).toHaveBeenCalledWith('https://x/a.mp3');
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

@@ -1,7 +1,13 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import { SettingsService } from './settings-service.js';
-import type { Scope, ScopedValue, SettingDeclaration, SettingsStore } from './types.js';
+import type {
+  Scope,
+  ScopedValue,
+  SettingDeclaration,
+  SettingsContext,
+  SettingsStore,
+} from './types.js';
 
 // Restore any console.warn spy between tests so a discarded-value warning in one test can't inflate
 // another's `toHaveBeenCalledOnce` (vitest doesn't auto-reset spies).
@@ -544,5 +550,93 @@ describe('action items (ADR-0023)', () => {
     });
     await service.load();
     expect(service.accessor({}).get('chrome.themes')).toBeUndefined();
+  });
+});
+
+describe('injected per-type value validators (ADR-0026 §6, #143)', () => {
+  const soundDecl: SettingDeclaration = {
+    id: 'app.ping',
+    title: 'Ping',
+    type: 'soundRef',
+    default: undefined,
+    scopes: ['global'],
+  };
+  const ctx: SettingsContext = { appId: 'x' };
+  const safe = (v: unknown): boolean =>
+    typeof v === 'string' && v !== '' && !v.startsWith('//') && !/^[^/?#]*:/.test(v);
+
+  it('applies the injected rule on write', async () => {
+    const svc = new SettingsService({ valueValidators: { soundRef: safe } });
+    svc.register(soundDecl);
+    const acc = svc.accessor(ctx);
+    await acc.set('app.ping', 'sounds/ping.mp3', 'global');
+    expect(acc.get('app.ping')).toBe('sounds/ping.mp3');
+    await expect(acc.set('app.ping', 'https://evil.example/a.mp3', 'global')).rejects.toThrow();
+    expect(acc.get('app.ping')).toBe('sounds/ping.mp3'); // the rejected write left nothing behind
+  });
+
+  it('FAILS CLOSED when no validator is wired, and warns once', async () => {
+    // The design gate's objection to injection was that a rule which is configuration can be
+    // forgotten — and there are two composition roots to forget it in. So an unwired service
+    // rejects rather than accepting anything.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const svc = new SettingsService();
+    svc.register(soundDecl);
+    const acc = svc.accessor(ctx);
+    await expect(acc.set('app.ping', 'sounds/ping.mp3', 'global')).rejects.toThrow();
+    await expect(acc.set('app.ping', 'sounds/other.mp3', 'global')).rejects.toThrow();
+    expect(warn).toHaveBeenCalledTimes(1); // once per type, not per write
+    expect(warn.mock.calls[0]?.[0]).toContain('soundRef');
+    warn.mockRestore();
+  });
+
+  it('leaves types outside VALIDATOR_REQUIRED accepting values with no validator', () => {
+    // Failing closed applies only where a rule is REQUIRED; a plain string setting is unaffected.
+    expect(SettingsService.VALIDATOR_REQUIRED.has('soundRef')).toBe(true);
+    expect(SettingsService.VALIDATOR_REQUIRED.has('string')).toBe(false);
+  });
+
+  it('accepts a plain string setting with no validator wired', async () => {
+    const svc = new SettingsService();
+    svc.register({ id: 'app.s', title: 'S', type: 'string', default: '', scopes: ['global'] });
+    const acc = svc.accessor(ctx);
+    await acc.set('app.s', 'anything://at all', 'global');
+    expect(acc.get('app.s')).toBe('anything://at all');
+  });
+
+  it('discards a stored value the injected rule rejects, at load', async () => {
+    // The rule must gate the load path too, or a value written before the rule existed survives.
+    const stored = new Map<string, unknown>();
+    const svc = new SettingsService({
+      valueValidators: { soundRef: safe },
+      store: {
+        load: () =>
+          Promise.resolve([
+            {
+              scope: 'global' as const,
+              key: '',
+              id: 'app.ping',
+              value: 'https://evil.example/a.mp3',
+            },
+          ]),
+        save: () => Promise.resolve(),
+        remove: () => Promise.resolve(),
+      },
+    });
+    svc.register(soundDecl);
+    await svc.load();
+    expect(svc.accessor(ctx).get('app.ping')).toBeUndefined();
+    expect(stored.size).toBe(0);
+  });
+
+  it('accessor.validates answers without writing', () => {
+    const svc = new SettingsService({ valueValidators: { soundRef: safe } });
+    svc.register(soundDecl);
+    const acc = svc.accessor(ctx);
+    expect(acc.validates('app.ping', 'sounds/ping.mp3')).toBe(true);
+    expect(acc.validates('app.ping', 'https://evil.example/a.mp3')).toBe(false);
+    expect(acc.get('app.ping')).toBeUndefined(); // asking did not write
+    // An undeclared id is accepted by set(), so validates() must agree or the widget would lie.
+    expect(acc.validates('app.unknown', 'whatever')).toBe(true);
   });
 });
