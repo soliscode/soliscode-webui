@@ -32,12 +32,24 @@ note() { printf '%s\n' "$*"; }
 fail() { printf '  FAIL  %s\n' "$*"; FAILURES=$((FAILURES + 1)); }
 pass() { printf '  ok    %s\n' "$*"; }
 
+# Strips JNA from a probe dependency so an OSHI assertion cannot be satisfied by the JNA exclude.
+# The artifactId wildcard is load-bearing: oshi-core pulls `jna` AND `jna-platform`, so excluding
+# only `jna` left `jna-platform` matching `net.java.dev.jna:*` — the OSHI probe was still being
+# rejected by the JNA rule and still proved nothing. Caught by mutation, not by reading.
+JNA_EXCLUSION='
+      <exclusions>
+        <exclusion>
+          <groupId>net.java.dev.jna</groupId>
+          <artifactId>*</artifactId>
+        </exclusion>
+      </exclusions>'
+
 mkdir -p "$WORK"
 trap 'rm -rf "$WORK"' EXIT
 
 # A scratch module inheriting the REAL root pom (relativePath stays inside the repo — see above).
 write_pom() {
-  local group="$1" artifact="$2" version="$3" scope_xml="$4"
+  local group="$1" artifact="$2" version="$3" scope_xml="$4" exclusions_xml="${5:-}"
   cat > "$WORK/pom.xml" <<POMEOF
 <?xml version="1.0" encoding="UTF-8"?>
 <project xmlns="http://maven.apache.org/POM/4.0.0">
@@ -53,14 +65,40 @@ write_pom() {
     <dependency>
       <groupId>${group}</groupId>
       <artifactId>${artifact}</artifactId>
-      <version>${version}</version>${scope_xml}
+${version:+      <version>${version}</version>}${scope_xml}${exclusions_xml}
     </dependency>
   </dependencies>
 </project>
 POMEOF
 }
 
-run_rule() { mvn -o -q enforcer:enforce@ban-native-deps -f "$WORK/pom.xml" > "$WORK/out.log" 2>&1; }
+# Returns: 0 = the rule ACCEPTED the module, 1 = the rule REJECTED it, 2 = Maven failed for some
+# other reason. That third case matters more than it looks: a non-zero exit read as "the ban worked"
+# means an unresolvable dependency — an empty ~/.m2 under `-o`, a network-less CI box — makes every
+# "is banned" assertion pass without the rule doing anything at all. The verdict is therefore taken
+# from the rule's own output, not from the exit code alone.
+run_rule() {
+  if mvn -o -q enforcer:enforce@ban-native-deps -f "$WORK/pom.xml" > "$WORK/out.log" 2>&1; then
+    return 0
+  fi
+  if grep -qF 'BannedDependencies failed' "$WORK/out.log"; then
+    return 1
+  fi
+  return 2
+}
+
+# Assert a verdict, treating "Maven broke" as a hard error rather than as evidence either way.
+expect() {
+  local want="$1" label="$2"
+  run_rule
+  case "$?:$want" in
+    2:*)       fail "$label — MAVEN FAILED, so this proves nothing"; sed -n '1,15p' "$WORK/out.log" ;;
+    1:banned)  pass "$label is banned" ;;
+    0:allowed) pass "$label is allowed" ;;
+    0:banned)  fail "$label was ACCEPTED — the ban is not protecting shipped artifacts" ;;
+    1:allowed) fail "$label was REJECTED — #129 has regressed and Testcontainers modules will not build" ;;
+  esac
+}
 
 # --- 0. Freshness: are we even testing the rule in the working tree? -----------------------------
 # Resolved from the EFFECTIVE POM, not from a rule failure message. An earlier version of this
@@ -98,25 +136,25 @@ for scope in "" "compile" "runtime" "provided"; do
       <scope>$scope</scope>"
   for dep in "net.java.dev.jna:jna:5.13.0" "com.github.oshi:oshi-core:6.8.0"; do
     IFS=: read -r g a v <<< "$dep"
-    write_pom "$g" "$a" "$v" "$scope_xml"
-    if run_rule; then
-      fail "${scope:-default}-scope $g:$a was ACCEPTED — the ban is not protecting shipped artifacts"
-    else
-      pass "${scope:-default}-scope $g:$a is banned"
-    fi
+    # oshi-core pulls JNA itself, so an OSHI probe would still be rejected by the JNA exclude even if
+    # the `com.github.oshi:*` exclude were deleted — the assertion would pass while proving nothing
+    # about the exclude it names. Excluding JNA from the probe leaves only OSHI to trip the rule, so
+    # each exclude is proven on its own.
+    excl=""
+    [ "$g" = "com.github.oshi" ] && excl="$JNA_EXCLUSION"
+    write_pom "$g" "$a" "$v" "$scope_xml" "$excl"
+    expect banned "${scope:-default}-scope $g:$a"
   done
 done
 
 # --- 2. Test scope is allowed — the #129 narrowing, so the six Testcontainers modules build -------
 for dep in "net.java.dev.jna:jna:5.13.0" "com.github.oshi:oshi-core:6.8.0"; do
   IFS=: read -r g a v <<< "$dep"
+  excl=""
+  [ "$g" = "com.github.oshi" ] && excl="$JNA_EXCLUSION"
   write_pom "$g" "$a" "$v" '
-      <scope>test</scope>'
-  if run_rule; then
-    pass "test-scope $g:$a is allowed"
-  else
-    fail "test-scope $g:$a was REJECTED — #129 has regressed and Testcontainers modules will not build"
-  fi
+      <scope>test</scope>' "$excl"
+  expect allowed "test-scope $g:$a"
 done
 
 # --- 3. TRANSITIVE reach, in both directions ------------------------------------------------------
@@ -124,23 +162,31 @@ done
 # builds arrived three levels down. A rule with searchTransitive disabled, or an exception that
 # somehow stopped applying transitively, would sail through section 1 and 2 while missing every case
 # that actually occurs. So probe the real chain: testcontainers core -> zerodep -> jna.
-TC_CORE="org.testcontainers:testcontainers:2.0.5"
-IFS=: read -r g a v <<< "$TC_CORE"
+# No version: whatever the parent's dependencyManagement resolves is what every module in the repo
+# resolves, so it is guaranteed to be in the local repository after any build — which a hard-coded
+# 2.0.5 is not, on a clean checkout running `mvn -o`.
+g="org.testcontainers" a="testcontainers" v=""
 
 write_pom "$g" "$a" "$v" ''
-if run_rule; then
-  fail "compile-scope $g:$a was ACCEPTED — transitive JNA is not being seen (searchTransitive off?)"
+
+# The probe has a PREMISE — that this artifact still drags JNA in transitively — and a probe whose
+# premise has quietly stopped holding tests nothing while looking healthy. Two ways it can rot: the
+# artifact fails to resolve (empty ~/.m2 under `-o`), or Testcontainers changes its Docker transport
+# in some future version and stops pulling JNA at all. Both would leave the assertions below passing
+# for no reason, so the premise is checked rather than assumed.
+if ! mvn -o -q dependency:list -f "$WORK/pom.xml" -DoutputFile="$WORK/deps.txt" > "$WORK/out.log" 2>&1 \
+   || ! grep -qF 'net.java.dev.jna:jna' "$WORK/deps.txt"; then
+  fail "the transitive probe ($a) no longer brings JNA — resolve it, or pick a chain that does"
+  sed -n '1,10p' "$WORK/out.log"
 else
-  pass "TRANSITIVE compile-scope JNA (via $a) is banned"
+  pass "the transitive probe still reaches JNA (premise holds)"
 fi
+
+expect banned "TRANSITIVE compile-scope JNA (via $a; searchTransitive off?)"
 
 write_pom "$g" "$a" "$v" '
       <scope>test</scope>'
-if run_rule; then
-  pass "TRANSITIVE test-scope JNA (via $a) is allowed — the exact #129 shape"
-else
-  fail "TRANSITIVE test-scope JNA (via $a) was REJECTED — this is #129 itself, unfixed"
-fi
+expect allowed "TRANSITIVE test-scope JNA (via $a) — the exact #129 shape"
 
 # --- 3. The skip property still exists as the documented escape hatch ------------------------------
 if grep -qF '<ban-native-deps.skip>' "$ROOT/pom.xml"; then
