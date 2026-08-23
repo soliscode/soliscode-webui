@@ -189,3 +189,71 @@ describe('a panel write schedules a workspace save (the ordering that lost it)',
     expect(scheduled).not.toHaveBeenCalled();
   });
 });
+
+describe('a suppressed save is retried, not consumed (the boot window)', () => {
+  // `scheduleSave` is suppressed during restore, before the initial load settles, and while a move
+  // is pending. A subscription that advanced its signature regardless would CONSUME the change: the
+  // override stays live in memory and is never written, with no dirty bit to replay. So the shell
+  // advances only when the save really landed, and re-runs the check when the gate opens.
+  const wire = () => {
+    const framework = new Map<string, PanelFramework>();
+    const svc = new SettingsService({ store: withPanelScope(delegate(), { framework }) });
+    svc.register({
+      id: 'chrome.panel-header.labelStyle',
+      title: 'Panel header label style',
+      type: 'enum' as const,
+      default: 'both',
+      values: ['icon', 'text', 'both'],
+      scopes: ['global' as const, 'app' as const, 'panel' as const],
+    });
+    let signature = panelSignature(framework);
+    let gateOpen = false;
+    const saved = vi.fn();
+    const scheduleSave = (): boolean => {
+      if (!gateOpen) {
+        return false;
+      }
+      saved();
+      return true;
+    };
+    const sync = (): void => {
+      const next = panelSignature(framework);
+      if (next === signature) {
+        return;
+      }
+      if (scheduleSave()) {
+        signature = next;
+      }
+    };
+    svc.onChange(() => {
+      queueMicrotask(sync);
+    });
+    return {
+      svc,
+      saved,
+      openGate: () => {
+        gateOpen = true;
+        sync();
+      },
+    };
+  };
+
+  it('writes the override once the gate opens, having written nothing before', async () => {
+    const { svc, saved, openGate } = wire();
+    await svc
+      .accessor({ appId: 'a', panelId: 'panel.p' })
+      .set('chrome.panel-header.labelStyle', 'icon', 'panel');
+    await Promise.resolve();
+    expect(saved).not.toHaveBeenCalled(); // suppressed, as designed
+
+    openGate();
+    expect(saved).toHaveBeenCalled(); // ...and not forgotten
+  });
+
+  it('does not re-save an unchanged signature when the gate opens', async () => {
+    const { saved, openGate } = wire();
+    await Promise.resolve();
+    openGate();
+    expect(saved).not.toHaveBeenCalled();
+  });
+});

@@ -962,7 +962,7 @@ function MainShell({
   const hydratePanelSettingsRef = useRef<(framework: Map<string, PanelFramework>) => void>(
     () => undefined
   );
-  const scheduleSaveRef = useRef<() => void>(() => undefined);
+  const scheduleSaveRef = useRef<() => boolean>(() => false);
   const [settingsService] = useState(
     () =>
       new SettingsService({
@@ -1670,21 +1670,26 @@ function MainShell({
   // live registry (debounced); the saver-lock holder ADDITIONALLY writes the merged document.
   // Suppressed while restoring (saving the restore back over itself), before the initial role/
   // load settles, and while a cross-window move is pending (removal commits only on ack).
-  const scheduleSave = useCallback((): void => {
+  // Returns whether a save was actually scheduled. Callers that must not LOSE the change they are
+  // reacting to need that answer: a suppressed call is not a deferred one, and there is no dirty bit
+  // to replay (ADR-0028 — a panel setting written during the boot window was consumed and never
+  // written).
+  const scheduleSave = useCallback((): boolean => {
     if (restoringRef.current || !loadSettledRef.current || pendingMovesRef.current.size > 0) {
-      return;
+      return false;
     }
     if (publishTimerRef.current !== undefined) {
       clearTimeout(publishTimerRef.current);
     }
     publishTimerRef.current = setTimeout(publishFragment, AUTOSAVE_DEBOUNCE_MS);
     if (!saverRef.current) {
-      return;
+      return true; // published to the registry; the merged write belongs to the lock holder
     }
     if (saveTimerRef.current !== undefined) {
       clearTimeout(saveTimerRef.current);
     }
     saveTimerRef.current = setTimeout(saveWorkspace, AUTOSAVE_DEBOUNCE_MS);
+    return true;
   }, [saveWorkspace, publishFragment]);
   useEffect(() => {
     scheduleSaveRef.current = scheduleSave;
@@ -1702,16 +1707,27 @@ function MainShell({
   // to schedule a save inside the debounce window.) The microtask runs after the store's synchronous
   // mutation, so the signature it reads is the one that matters.
   const panelSignatureRef = useRef<string>('');
+  const syncPanelSettingsSaveRef = useRef<() => void>(() => undefined);
   useEffect(() => {
     panelSignatureRef.current = panelSignature(panelFramework);
+    const sync = (): void => {
+      const next = panelSignature(panelFramework);
+      if (next === panelSignatureRef.current) {
+        return;
+      }
+      // Advance ONLY when the save was really scheduled. `scheduleSave` is suppressed during
+      // restore, before the initial load settles, and while a move is pending — and a suppressed
+      // call is not a deferred one. Advancing regardless would consume the change and leave the
+      // override live in memory but never written.
+      if (scheduleSaveRef.current()) {
+        panelSignatureRef.current = next;
+      }
+    };
+    syncPanelSettingsSaveRef.current = sync;
+    // On a MICROTASK: `SettingsService.write()` notifies listeners BEFORE awaiting `store.save()`,
+    // so reading the map synchronously here sees the state from before the store wrote.
     return settingsService.onChange(() => {
-      queueMicrotask(() => {
-        const next = panelSignature(panelFramework);
-        if (next !== panelSignatureRef.current) {
-          panelSignatureRef.current = next;
-          scheduleSaveRef.current();
-        }
-      });
+      queueMicrotask(sync);
     });
   }, [settingsService, panelFramework]);
 
@@ -1734,6 +1750,9 @@ function MainShell({
   // Flip loadSettled and drain any merge input queued while the boot was unsettled.
   const settleLoad = useCallback((): void => {
     loadSettledRef.current = true;
+    // A panel setting written while saves were suppressed left its signature stale on purpose; now
+    // that the gate is open, write it (ADR-0028).
+    syncPanelSettingsSaveRef.current();
     if (mergePendingRef.current) {
       mergePendingRef.current = false;
       scheduleMergeSaveRef.current();
