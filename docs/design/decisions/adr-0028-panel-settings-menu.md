@@ -270,6 +270,34 @@ Deliberately not extended to chart panels: the chart's live-updatable surface is
 clipping, already driven by the range control, so a user-meaningful chart setting would be a new
 feature rather than a new declaration.
 
+#### As built
+
+Four things the implementation settled that the design above left open, recorded so they are not
+rediscovered:
+
+- **The applicability rule is one module, `app-shell/view-settings.ts`** — `hostedViewTypes(panel)`
+  (leaf `ViewModel.type`s, from the mounted definition) and `panelSettingApplies(id, types)`. It lives
+  beside the shell rather than in the view modules so `PanelHeaderBar` can ask the question without
+  importing `table-view` — and with it the whole grid — into the React chrome.
+- **The framework rule matches `chrome.panel-header.` specifically, not a bare `chrome.` prefix.**
+  `chrome.topbar.pins` (ADR-0023) is a global/app setting, and a bare prefix would have made every
+  future topbar setting appear in every panel's popover.
+- **The gear predicate and the popover list come from one call.** `visiblePanelSettings` gained an
+  injected `applies` predicate (injected, because which ids a panel consumes is app-shell knowledge,
+  not the settings package's), and the header passes the same predicate to both. Worth stating because
+  the shell-level test could not catch a half-filtered header: `chrome.panel-header.labelStyle` always
+  applies, so the gear renders either way. That case is pinned at the `PanelHeaderBar` unit level with
+  a service registering *only* a grid setting — the one configuration where an unfiltered gear opens
+  an empty popover.
+- **An app that declares neither id keeps the grid's own defaults.** `SettingsAccessor.get` on an
+  unregistered id resolves `undefined`, which the view passes through: `flashDurationMs` stays the
+  grid's 400 ms and the quick-search bar stays on (tables.md T9 makes it available on every table
+  grid). So the wiring is invisible until a declaration exists.
+
+One consequence beyond the demo: the dev-harness has declared `grid.flashDurationMs` at
+`['global', 'app']` all along, and it was inert for the same reason. It starts working here too — the
+plumbing is the fix, not the panel scope.
+
 ## Consequences
 
 - A panel-scoped declaration becomes reachable, editable, and workspace-persisted (best effort, per

@@ -1,3 +1,4 @@
+import { SettingsService } from '@soliscode/settings';
 import type { ChartViewConfig } from '@soliscode/components';
 import { SolisChart, serializeFilter } from '@soliscode/components';
 import { PanelStore, createFrameScheduler } from '@soliscode/connection';
@@ -145,6 +146,14 @@ function panelHost(overrides: Partial<PanelHost> = {}): PanelHost {
     selection: createPanelSelection(),
     link: createPanelLinkOverlay(),
     requestReload: vi.fn(),
+    // A REAL service with nothing registered, which is the shape a view meets in an app that declares
+    // none of these settings: every `get` resolves `undefined` and the view must keep its built-in
+    // default. A stub accessor would have made that path untestable here.
+    settings: new SettingsService().accessor({
+      appId: 'app',
+      panelId: 'panel.p',
+      viewId: 'chart0',
+    }),
     ...overrides,
   };
 }

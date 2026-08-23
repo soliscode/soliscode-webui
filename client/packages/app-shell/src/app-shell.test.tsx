@@ -2522,6 +2522,131 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
     );
   });
 
+  // The applicability rule (ADR-0028 §5, #147): a panel-scoped declaration is app-wide, so without a
+  // filter every panel offers every panel-scoped setting — including the ones it cannot consume.
+  // Driven through the real shell rather than through `panelSettingApplies` directly: the unit test
+  // pins the predicate, this pins that the header is actually WIRED to it.
+  describe('panel settings applicability', () => {
+    const APPLICABILITY_METADATA = JSON.stringify({
+      metadataVersion: '1.0',
+      app: { id: 'dev-harness', version: '0.1.0', title: 'Dev Harness' },
+      tables: [
+        {
+          id: 'prices',
+          type: 'source',
+          key: ['symbol'],
+          columns: [
+            { id: 'symbol', type: 'string' },
+            { id: 'price', type: 'decimal' },
+          ],
+        },
+      ],
+      panels: [
+        {
+          id: 'panel.prices',
+          title: 'Prices',
+          view: {
+            type: 'table',
+            table: 'prices',
+            config: {
+              columns: [{ ref: 'symbol' }, { ref: 'price' }],
+              defaultSort: [{ column: 'symbol', dir: 'asc' }],
+            },
+          },
+        },
+        {
+          id: 'panel.priceChart',
+          title: 'Price Chart',
+          view: {
+            type: 'chart',
+            table: 'prices',
+            config: {
+              chartType: 'gauge',
+              gauge: { keyValue: 'AAPL', column: 'price', min: 0, max: 100 },
+            },
+          },
+        },
+      ],
+      settings: [
+        {
+          id: 'grid.quickSearch',
+          title: 'Quick search bar',
+          type: 'boolean',
+          default: true,
+          scopes: ['global', 'app', 'panel'],
+        },
+      ],
+      menus: [{ id: 'menu.main', title: 'Market', items: [] }],
+    });
+
+    const openGear = async (panelId: string): Promise<void> => {
+      const trigger = await waitFor(() => {
+        const el = document.querySelector(`[data-panel-settings-trigger="${panelId}"]`);
+        expect(el, `the gear for ${panelId} should be present`).not.toBeNull();
+        return el as Element;
+      });
+      fireEvent.click(trigger);
+    };
+    // Scoped to the PANEL's own popover: antd keeps a closed popover mounted, so an unscoped query
+    // returns the previous panel's rows too — and would have reported the chart panel offering the
+    // grid setting whether the filter worked or not.
+    const popoverRowIds = (panelId: string): string[] =>
+      [...document.querySelectorAll(`[data-panel-settings="${panelId}"] [data-setting-row]`)].map(
+        (el) => el.getAttribute('data-setting-row') ?? ''
+      );
+
+    it('offers a grid setting on a TABLE panel and withholds it from a chart panel', async () => {
+      const conn = makeConnection();
+      conn.setDefinition(APPLICABILITY_METADATA);
+      render(<AppShell model={interpret(APPLICABILITY_METADATA)} connection={conn.client} />);
+
+      await openViaCatalog('Prices');
+      await openGear('panel.prices');
+      await waitFor(() => {
+        expect(popoverRowIds('panel.prices')).toContain('grid.quickSearch');
+      });
+      // The chrome setting is there too — it always applies, whatever the panel hosts.
+      expect(popoverRowIds('panel.prices')).toContain('chrome.panel-header.labelStyle');
+
+      await openViaCatalog('Price Chart');
+      await openGear('panel.priceChart');
+      await waitFor(() => {
+        // The gear survives (the chrome setting still applies) — but the grid one is gone.
+        expect(popoverRowIds('panel.priceChart')).toContain('chrome.panel-header.labelStyle');
+      });
+      expect(popoverRowIds('panel.priceChart')).not.toContain('grid.quickSearch');
+    });
+
+    it('gives the builtin notifications panel no panel settings at all', async () => {
+      // Its synthetic catalog entry carries a placeholder leaf with `type: 'table'`, which must NOT be
+      // read as "this panel hosts a grid" — it never goes through mountPanel/PanelHeaderBar, so it has
+      // no header, no gear, and nothing to consume a grid setting with.
+      const conn = makeConnection();
+      conn.setDefinition(APPLICABILITY_METADATA);
+      render(
+        <AppShell
+          model={interpret(APPLICABILITY_METADATA)}
+          connection={conn.client}
+          notificationBackends={{
+            notifier: {
+              show: () => undefined,
+              showOverflow: () => undefined,
+              dismissOverflow: () => undefined,
+            },
+            player: { play: () => undefined },
+          }}
+        />
+      );
+      await openViaCatalog('Notifications');
+      await waitFor(() => {
+        expect(screen.getByLabelText('Severity filter')).toBeInTheDocument();
+      });
+      expect(
+        document.querySelector('[data-panel-settings-trigger="panel.sc-notifications"]')
+      ).toBeNull();
+    });
+  });
+
   it('two panels keep independent overrides', () => {
     // The property the (window, panelId) identity exists for, at the service level.
     const svc = new SettingsService();

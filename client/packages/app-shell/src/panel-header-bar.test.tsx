@@ -279,6 +279,46 @@ describe('panel settings gear (ADR-0028, #146)', () => {
     );
   });
 
+  it('hides the gear when the only panel-scoped declaration is one this panel cannot consume', () => {
+    // The gear predicate and the popover list MUST be the same filtered set (ADR-0028 §5): a gear that
+    // opens an empty popover is the same defect as a popover with no gear. Asserted with a service
+    // that registers ONLY a grid setting, because the framework's own `chrome.panel-header.*` always
+    // applies — so with it present the gear shows either way and the filter is unobservable here.
+    const svc = new SettingsService();
+    svc.register(
+      decl({ id: 'grid.quickSearch', title: 'Quick search', type: 'boolean', default: true })
+    );
+    render(
+      <PanelHeaderBar
+        actions={[]}
+        appId="a"
+        panelId="panel.p"
+        hostedViewTypes={new Set(['chart'])}
+        settingsService={svc}
+        invoke={() => undefined}
+      />
+    );
+    expect(document.querySelector('[data-panel-settings-trigger="panel.p"]')).toBeNull();
+  });
+
+  it('shows it for the same declaration when the panel hosts a table', () => {
+    const svc = new SettingsService();
+    svc.register(
+      decl({ id: 'grid.quickSearch', title: 'Quick search', type: 'boolean', default: true })
+    );
+    render(
+      <PanelHeaderBar
+        actions={[]}
+        appId="a"
+        panelId="panel.p"
+        hostedViewTypes={new Set(['table'])}
+        settingsService={svc}
+        invoke={() => undefined}
+      />
+    );
+    expect(document.querySelector('[data-panel-settings-trigger="panel.p"]')).not.toBeNull();
+  });
+
   it('a panel override does not leak to another panel', async () => {
     const svc = new SettingsService();
     svc.register(decl());

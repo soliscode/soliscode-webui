@@ -522,7 +522,7 @@ export class SolisGrid {
   // True when the caller passed an explicit rowHeight (a test/chart override); then density doesn't apply.
   private readonly fixedRowHeight: boolean;
   private readonly overscan: number;
-  private readonly flashDurationMs: number;
+  private flashDurationMs: number;
   private readonly onViewport?: (first: number, last: number) => void;
   private readonly onSort?: (column: string, dir: 'asc' | 'desc') => void;
   private readonly onColumnResize?: (id: string, width: number) => void;
@@ -574,7 +574,7 @@ export class SolisGrid {
   private searchDebounce: ReturnType<typeof setTimeout> | undefined;
   // Quick search (client-only find within loaded rows). Match state is fully derived from the loaded
   // rows + the query; cell classes are reconciled in render() and cleared on rebind, never persisted.
-  private readonly quickSearchEnabled: boolean;
+  private quickSearchEnabled: boolean;
   private quickSearchBarEl?: HTMLElement;
   private quickSearchInputEl?: HTMLInputElement;
   private quickSearchCountEl?: HTMLElement;
@@ -2935,6 +2935,60 @@ export class SolisGrid {
    * unchanged — only the glyph flips). Called by the table view right after a toggle, so the caret
    * responds immediately while the membership delta (children entering/leaving) streams in.
    */
+  /**
+   * Change the row-flash duration live (ADR-0028 §5): a panel-scope setting the table view watches.
+   *
+   * Applies to the NEXT flash batch, not one already in flight — {@link scheduleFlashClear} captures
+   * the duration when it arms its timer. Re-arming a running timer would make a slider drag fight the
+   * animation it is adjusting, and the next batch is a tick away on any live table.
+   */
+  setFlashDurationMs(ms: number): void {
+    this.flashDurationMs = ms;
+  }
+
+  /**
+   * Show or hide the quick-search bar live (ADR-0028 §5): a panel-scope setting the table view watches.
+   *
+   * Structural, unlike the flash duration. The bar is built once into the root's child stack and is
+   * deliberately always present at a FIXED height so opening it never changes the body height — which
+   * means adding or removing it does, so the server viewport window has to be re-emitted (
+   * {@link emitViewport} measures `clientHeight` live).
+   *
+   * Disabling clears any active find first: leaving a query filtering + highlighting rows with the
+   * only control for it gone is worse than not offering the toggle. It does NOT call
+   * {@link closeQuickSearch}, which focuses the grid root — this toggle comes from a control in the
+   * panel settings popover, and stealing focus from the switch the user just flipped is its own bug.
+   *
+   * The Cmd/Ctrl+F handler needs no change: it re-reads the flag at event time.
+   */
+  setQuickSearch(enabled: boolean): void {
+    if (enabled === this.quickSearchEnabled) {
+      return;
+    }
+    this.quickSearchEnabled = enabled;
+    if (enabled) {
+      const bar = this.buildQuickSearchBar();
+      if (bar) {
+        this.root.prepend(bar); // first in the stack, as at construction
+      }
+    } else {
+      this.quickSearchOpen = false;
+      this.quickSearchQuery = '';
+      this.quickCurrent = undefined;
+      this.quickMatches = [];
+      this.clearQuickHighlights();
+      this.quickSearchBarEl?.remove();
+      this.quickSearchBarEl = undefined;
+      this.quickSearchInputEl = undefined;
+      this.quickSearchCountEl = undefined;
+      this.quickSearchPrevBtn = undefined;
+      this.quickSearchNextBtn = undefined;
+    }
+    // The body just grew or shrank by the bar's height: re-measure so the server window matches what
+    // is actually visible.
+    this.emitViewport();
+  }
+
   setExpandedKeys(keys: string[]): void {
     this.expandedKeys = new Set(keys);
     if (!this.hierarchical) {
