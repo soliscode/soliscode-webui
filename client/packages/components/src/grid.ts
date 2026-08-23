@@ -378,6 +378,14 @@ function treeMeta(row: PanelRow): { depth: number; hasChildren: boolean } {
 
 /** Pointer travel (px) before a header mousedown is treated as a reorder drag rather than a sort click. */
 const REORDER_THRESHOLD_PX = 4;
+
+/**
+ * How long a changed cell stays flashed when nothing overrides it (tables.md T5). ONE home: the
+ * constructor and {@link SolisGrid.setFlashDurationMs} both fall back to it, so an app that never
+ * declares `grid.flashDurationMs` — or one whose declaration is dropped by a live metadata update —
+ * lands on the same value from either direction.
+ */
+const DEFAULT_FLASH_DURATION_MS = 400;
 /** Type-ahead resets its accumulated prefix after this idle gap (the standard list type-ahead cadence). */
 const TYPEAHEAD_RESET_MS = 1000;
 
@@ -575,6 +583,12 @@ export class SolisGrid {
   // Quick search (client-only find within loaded rows). Match state is fully derived from the loaded
   // rows + the query; cell classes are reconciled in render() and cleared on rebind, never persisted.
   private quickSearchEnabled: boolean;
+  /**
+   * Whether the root's keydown listener — which carries the Cmd/Ctrl+F chord — is bound. Set at
+   * construction only when quick search, keyboard nav or selection was enabled there; {@link
+   * setQuickSearch} binds it late for a grid that had none of the three and is switched on afterwards.
+   */
+  private rootKeysBound = false;
   private quickSearchBarEl?: HTMLElement;
   private quickSearchInputEl?: HTMLInputElement;
   private quickSearchCountEl?: HTMLElement;
@@ -684,7 +698,7 @@ export class SolisGrid {
     this.fixedRowHeight = options.rowHeight !== undefined;
     this.rowHeight = options.rowHeight ?? readDensityRowHeight(container) ?? 24;
     this.overscan = options.overscan ?? 8;
-    this.flashDurationMs = options.flashDurationMs ?? 400;
+    this.flashDurationMs = options.flashDurationMs ?? DEFAULT_FLASH_DURATION_MS;
     this.onViewport = options.onViewport;
     this.onSort = options.onSort;
     this.onColumnResize = options.onColumnResize;
@@ -728,13 +742,9 @@ export class SolisGrid {
       // virtual focus via aria-activedescendant, selection can receive a copy event, and closing quick
       // search can return focus to the grid.
       root.tabIndex = 0;
+      this.rootKeysBound = true;
       root.addEventListener('keydown', (event) => {
-        if (
-          this.quickSearchEnabled &&
-          (event.metaKey || event.ctrlKey) &&
-          (event.key === 'f' || event.key === 'F') &&
-          !event.defaultPrevented
-        ) {
+        if (this.isFindChord(event)) {
           event.preventDefault();
           this.openQuickSearch();
           return;
@@ -1165,6 +1175,39 @@ export class SolisGrid {
       this.stepQuickMatch(dir);
     });
     return btn;
+  }
+
+  /** The find chord, in ONE place: the construction-time listener and the late-bound one share it. */
+  private isFindChord(event: KeyboardEvent): boolean {
+    return (
+      this.quickSearchEnabled &&
+      (event.metaKey || event.ctrlKey) &&
+      (event.key === 'f' || event.key === 'F') &&
+      !event.defaultPrevented
+    );
+  }
+
+  /**
+   * Make Cmd/Ctrl+F reachable on a grid that was built with quick search, keyboard nav AND selection
+   * all off and is switched on through {@link setQuickSearch}: the root's tabIndex and keydown listener
+   * are installed at construction only when one of those three was on, so the bar would otherwise
+   * render with its documented keyboard entry point dead. Idempotent.
+   *
+   * `mountTableView` always enables keyboard nav, so this is the guard for other hosts — but a setter
+   * that produces a half-working control is exactly the defect this whole change is about.
+   */
+  private ensureFindChord(): void {
+    if (this.rootKeysBound) {
+      return;
+    }
+    this.rootKeysBound = true;
+    this.root.tabIndex = 0;
+    this.root.addEventListener('keydown', (event) => {
+      if (this.isFindChord(event)) {
+        event.preventDefault();
+        this.openQuickSearch();
+      }
+    });
   }
 
   /** Open quick search (Cmd/Ctrl+F or the trigger), focusing the input. No-op when disabled. */
@@ -2942,8 +2985,12 @@ export class SolisGrid {
    * the duration when it arms its timer. Re-arming a running timer would make a slider drag fight the
    * animation it is adjusting, and the next batch is a tick away on any live table.
    */
-  setFlashDurationMs(ms: number): void {
-    this.flashDurationMs = ms;
+  setFlashDurationMs(ms: number | undefined): void {
+    // `undefined` restores the built-in default rather than being stored: the setter is driven by a
+    // settings watcher, and a live metadata update that REMOVES the declaration resolves the id to
+    // `undefined`. Passing that through would leave `setTimeout(…, undefined)` — a 0 ms flash — and the
+    // default belongs here, next to the constructor's, rather than duplicated in every caller.
+    this.flashDurationMs = ms ?? DEFAULT_FLASH_DURATION_MS;
   }
 
   /**
@@ -2967,6 +3014,7 @@ export class SolisGrid {
     }
     this.quickSearchEnabled = enabled;
     if (enabled) {
+      this.ensureFindChord();
       const bar = this.buildQuickSearchBar();
       if (bar) {
         this.root.prepend(bar); // first in the stack, as at construction

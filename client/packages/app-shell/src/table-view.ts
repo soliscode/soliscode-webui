@@ -190,14 +190,22 @@ export function mountTableView(
   // always-on default for the same reason (tables.md T9 makes it available on every table grid).
   let flashDurationMs = settings?.get<number | undefined>(SETTING_FLASH_DURATION_MS);
   let quickSearchEnabled = settings?.get<boolean | undefined>(SETTING_QUICK_SEARCH) ?? true;
-  const offFlashSetting = settings?.watch<number>(SETTING_FLASH_DURATION_MS, (ms) => {
+  // Both callbacks normalise exactly as the initial reads above do, and for the same reason: a live
+  // metadata update that REMOVES a declaration deletes it from the service and notifies watchers, and
+  // an undeclared id resolves to `undefined`. Passing that straight through would disable quick search
+  // (undefined is not `true`) and hand the flash timer `setTimeout(…, undefined)` — a 0 ms flash — for
+  // a document that simply stopped offering the setting. Found in MR review.
+  const offFlashSetting = settings?.watch<number | undefined>(SETTING_FLASH_DURATION_MS, (ms) => {
     flashDurationMs = ms;
-    grid?.setFlashDurationMs(ms);
+    grid?.setFlashDurationMs(ms); // `undefined` restores the grid's own default
   });
-  const offQuickSearchSetting = settings?.watch<boolean>(SETTING_QUICK_SEARCH, (enabled) => {
-    quickSearchEnabled = enabled;
-    grid?.setQuickSearch(enabled);
-  });
+  const offQuickSearchSetting = settings?.watch<boolean | undefined>(
+    SETTING_QUICK_SEARCH,
+    (enabled) => {
+      quickSearchEnabled = enabled ?? true;
+      grid?.setQuickSearch(quickSearchEnabled);
+    }
+  );
   // Panel linking (ADR-0016): a link-origin selection from a consume reaction selects + scrolls the row
   // without re-broadcasting. Registered once; the grid is created lazily on SUBSCRIBED (null-checked).
   const offApply = host?.selection.onApply((sel) => {

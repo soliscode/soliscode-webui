@@ -2652,6 +2652,102 @@ describe('SolisGrid quick search (loaded rows)', () => {
       }
     });
 
+    it('makes Cmd/Ctrl+F work on a grid that had no keyboard entry point at construction', () => {
+      // The root's tabIndex + keydown listener are installed at construction only when quick search,
+      // keyboard nav or selection was on. Switching quick search on afterwards would otherwise render
+      // a bar whose documented chord is dead. (`mountTableView` always enables keyboard nav, so this
+      // covers other hosts — but a setter that half-works is the defect this change is about.)
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const ctl = controllable(ROWS);
+      const grid = new SolisGrid(container, ctl.source, {
+        columns: [{ id: 'symbol', title: 'Symbol' }],
+        quickSearch: false,
+        keyboardNavigation: false,
+        selectionMode: 'none',
+      });
+      grid.setQuickSearch(true);
+      const root = container.querySelector<HTMLElement>('.sc-grid');
+      expect(root?.tabIndex).toBe(0);
+      root?.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }));
+      expect(container.querySelector('.sc-quick-input')).not.toBeNull();
+      grid.destroy();
+      container.remove();
+    });
+
+    // Counts keydown REGISTRATIONS on the grid root, because behaviour cannot tell one binding from
+    // two here: both listeners call `openQuickSearch()`, and the second sees the bar already open and
+    // just refocuses. A first version of this test asserted the bar count and passed against a
+    // deliberately double-binding build.
+    const countRootKeydownBindings = (
+      build: () => { container: HTMLElement; grid: SolisGrid }
+    ): number => {
+      // `vi.spyOn` calls through, so the listeners really are installed — this only observes them.
+      const spy = vi.spyOn(HTMLElement.prototype, 'addEventListener');
+      let bindings = 0;
+      try {
+        const { container, grid } = build();
+        // Counted BEFORE mockRestore: restoring also clears the recorded calls, so reading them
+        // afterwards yields zero — which is a passing "0 bindings" for a test that asserts a count.
+        bindings = spy.mock.calls.filter((args, i) => {
+          const target = spy.mock.contexts[i];
+          return (
+            args[0] === 'keydown' &&
+            target instanceof HTMLElement &&
+            target.classList.contains('sc-grid')
+          );
+        }).length;
+        grid.destroy();
+        container.remove();
+      } finally {
+        spy.mockRestore();
+      }
+      return bindings;
+    };
+
+    const bare = (): { container: HTMLElement; grid: SolisGrid } => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const grid = new SolisGrid(container, controllable(ROWS).source, {
+        columns: [{ id: 'symbol', title: 'Symbol' }],
+        quickSearch: false,
+        keyboardNavigation: false,
+        selectionMode: 'none',
+      });
+      return { container, grid };
+    };
+
+    it('binds the fallback once, however many times quick search is toggled', () => {
+      expect(
+        countRootKeydownBindings(() => {
+          const built = bare();
+          built.grid.setQuickSearch(true);
+          built.grid.setQuickSearch(false);
+          built.grid.setQuickSearch(true);
+          return built;
+        })
+      ).toBe(1);
+    });
+
+    it('does not bind a SECOND listener on a grid that already had one', () => {
+      // The table view's real configuration: keyboard nav on, so the construction-time listener is
+      // already there and the fallback must stand down.
+      expect(
+        countRootKeydownBindings(() => {
+          const container = document.createElement('div');
+          document.body.appendChild(container);
+          const grid = new SolisGrid(container, controllable(ROWS).source, {
+            columns: [{ id: 'symbol', title: 'Symbol' }],
+            quickSearch: false,
+            keyboardNavigation: true,
+            selectionMode: 'multiple',
+          });
+          grid.setQuickSearch(true);
+          return { container, grid };
+        })
+      ).toBe(1);
+    });
+
     it('is a no-op when the value is unchanged (no duplicate bars)', () => {
       const { container, grid } = mount();
       grid.setQuickSearch(true);

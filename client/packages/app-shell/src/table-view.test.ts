@@ -794,6 +794,71 @@ describe('mountTableView — panel-scoped grid settings (ADR-0028 §5, #147)', (
     dispose();
   });
 
+  it('falls back to the built-in defaults when a live metadata update REMOVES the declarations', () => {
+    // Found in MR review (#147). `setMetadataDeclarations` drops a declaration the new document no
+    // longer carries and notifies watchers — and `effective()` on an undeclared id resolves
+    // `undefined`. A watcher that passes that straight through disables quick search (undefined is
+    // not `true`) and hands the flash timer `setTimeout(…, undefined)`, i.e. a 0 ms flash. Both must
+    // land back on the built-in defaults instead, which is where a table with no declaration starts.
+    const svc = new SettingsService();
+    svc.setMetadataDeclarations([
+      {
+        id: 'grid.flashDurationMs',
+        title: 'Flash',
+        type: 'integer',
+        default: 50,
+        scopes: ['global', 'app', 'panel'],
+      },
+      {
+        id: 'grid.quickSearch',
+        title: 'Quick search',
+        type: 'boolean',
+        default: false,
+        scopes: ['global', 'app', 'panel'],
+      },
+    ]);
+    const h = makeHarness();
+    const frames = createFrameScheduler({
+      raf: (cb) => {
+        cb();
+      },
+    });
+    const { dispose } = mountTableView(
+      container,
+      {
+        ...view({ ...tableConfig(), columns: [{ ref: 'price', flashOnChange: true }] }),
+        columns: [{ ref: 'price', flashOnChange: true }],
+      },
+      h.connection,
+      frames,
+      hostWith(svc)
+    );
+    h.emitSubscribed({ schema: [{ id: 'price', type: 1 }], totalRows: 1 });
+    expect(quickBar()).toBeNull(); // declared default: off
+
+    svc.setMetadataDeclarations([]); // the app republished without them
+
+    expect(quickBar()).not.toBeNull(); // back to T9's always-available bar, not stuck off
+    const upsert = (price: number): void => {
+      h.emitDelta({
+        upserts: [{ index: 0, key: 'k1', fields: { price } }],
+        patches: [],
+        deletes: [],
+        moves: [],
+        totalRows: 1,
+      });
+    };
+    upsert(10);
+    upsert(11);
+    expect(container.querySelectorAll('.sc-flash-up')).toHaveLength(1);
+    vi.advanceTimersByTime(399);
+    // The grid's own 400 ms default, not `setTimeout(…, undefined)` — which would already have fired.
+    expect(container.querySelectorAll('.sc-flash-up')).toHaveLength(1);
+    vi.advanceTimersByTime(1);
+    expect(container.querySelectorAll('.sc-flash-up')).toHaveLength(0);
+    dispose();
+  });
+
   it('releases EVERY watch it installed on dispose (the service outlives the panel)', () => {
     const svc = gridSettings();
     const h = makeHarness();
