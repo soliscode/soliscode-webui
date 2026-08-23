@@ -183,6 +183,93 @@ either policy. The shell clears the scope explicitly on prune, through the same
 corrected that only where §1 states it. Two statements of one rule is how a document disagrees with
 itself; the rule is stated in §1 and referred to here.)
 
+### 5. Views read their panel's settings through `PanelHost` (#147, 2026-08-22)
+
+§2–§4 gave a panel's settings a home, a surface and a resolver — for settings the **shell** consumes.
+A mounted view could not read one at all: `PanelHost` carries `initialViewState`, `setViewState`,
+`selection`, `link` and `requestReload`, and nothing else. So the only consumed panel setting was
+`chrome.panel-header.labelStyle`, which the shell resolves for its own chrome.
+
+That is why the popover in a real app showed exactly one row, and why adding more is not a metadata
+edit. **A declaration nothing consumes is a control that appears to work and changes nothing** —
+`grid.flashDurationMs` has been exactly that since it was declared: `SolisGrid` supports the option
+and `mountTableView` never passes it.
+
+**`PanelHost` gains `settings`**: a `SettingsAccessor` bound to the full leaf context
+`{ appId, panelId, viewId }`, plus the accessor's existing `watch` for live changes. The full context,
+not `{ appId, panelId }`: a `PanelHost` is built per VIEW (`createPanelHost(viewKey)`, where the key is
+`panelId/viewId`), so binding only the panel would make `view` scope permanently unreachable from the
+one place that could ever consume it. Panel-scope resolution is unaffected either way.
+
+Every `watch` a view installs must be released in `MountedView.dispose`, or a panel reopened enough
+times accumulates live subscriptions against a service that outlives all of them.
+
+### An applicability rule, or this recreates the bug it is fixing
+
+A panel-scoped declaration is **app-wide**: declare `grid.flashDurationMs` in `demo-system.json` and
+every panel's popover offers it — including the CPU chart, the gauges and the pie, none of which
+consume it. That is the same "control that appears to work and changes nothing" this section opens by
+condemning, reintroduced four panels wide. The naive version of this change is worse than not making
+it.
+
+So the popover shows a panel-scoped declaration only where the panel can actually **consume** it:
+
+- a view type declares the setting ids it reads (the table view: `grid.flashDurationMs`,
+  `grid.quickSearch`);
+- the shell intersects that with the view types **the panel is currently mounted from** — a panel with
+  a split showing a table and a chart offers the table's settings, because one of its views does
+  consume them;
+- framework panel-chrome settings (`chrome.panel-header.*`) always apply to any panel that renders a
+  header, since the shell consumes them there.
+
+Two edges the obvious reading gets wrong:
+
+- **The MOUNTED definition, not the latest model.** A breaking metadata update badges a panel while it
+  keeps running its existing view tree, so filtering from the new model would hide the grid settings
+  from a table that is still on screen — or offer settings for a view that has not been mounted yet.
+  The hosted types come from the `PanelModel` the panel was mounted from, and move on a successful
+  remount.
+- **Framework panels are not metadata panels.** `panel.sc-notifications` is special-cased and never
+  goes through `mountPanel`/`PanelHeaderBar`, so it has no panel settings at all; and its synthetic
+  catalog entry carries `type: 'table'`, which must not be read as "this panel hosts a grid".
+
+The predicate stays where §3's already is — the trigger is hidden when a panel has no applicable
+declaration — so a chart panel keeps its gear for the chrome setting and simply does not offer the
+grid ones.
+
+**Live, not on remount.** A setting whose effect appears only after a reload reads as broken, so the
+two settings wired here update in place:
+
+- `SolisGrid.setFlashDurationMs` — and its mid-flash semantics are stated rather than left to be
+  discovered: the flash timer captures the duration when it is scheduled, so a live change applies to
+  the next batch, not the one already in flight. Re-arming a running timer would make a slider drag
+  fight the animation it is adjusting; the next batch is a tick away.
+- `SolisGrid.setQuickSearch` — genuinely structural, and worth stating rather than discovering. The
+  quick-search bar is built once into the root's child stack, and its own comment explains why it is
+  *always present at a fixed height*: "toggling it never changes the body height (and so never churns
+  the server viewport window)". Adding or removing it therefore **does** change the body height. So
+  the setter re-emits the viewport after the toggle — `emitViewport` reads `clientHeight` live, so the
+  server window follows — and disabling first **clears** the query and highlights, because leaving an
+  active find filtering rows with no visible way to clear it is a worse outcome than not offering the
+  toggle.
+
+  It must not reuse `closeQuickSearch()` verbatim, which focuses the grid root: this toggle is driven
+  from a control in the popover, and yanking focus out of the switch the user just flipped is its own
+  small bug. The `Cmd/Ctrl+F` handler needs no change — it already re-reads the flag at event time.
+
+**Declared panel-scoped in `demo-system.json`**, where the processes table updates constantly and the
+effect of both is immediate.
+
+**The grid is built lazily**, after the first `SUBSCRIBED` — so a watcher installed at mount cannot
+simply call `grid?.setX()` and be done. A change arriving before the grid exists would be dropped and
+the grid then built from stale values, which is the same lost-write shape as #146's suppressed save.
+The watcher updates the captured values the constructor reads AND calls the setter when a grid is
+already there.
+
+Deliberately not extended to chart panels: the chart's live-updatable surface is windowing and
+clipping, already driven by the range control, so a user-meaningful chart setting would be a new
+feature rather than a new declaration.
+
 ## Consequences
 
 - A panel-scoped declaration becomes reachable, editable, and workspace-persisted (best effort, per
