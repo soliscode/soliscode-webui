@@ -80,7 +80,13 @@ structure sections. The same renderer serves both surfaces; custom widgets regis
 action): tabs per scope — Global, per-App — each rendering its registered
 declarations; shows the effective value, the scope it came from, and "reset to inherited".
 (2) **Panel header menu**: declarations whose `scopes` include `panel`, rendered inline in a
-popover, bound to that panel's context.
+popover, bound to that panel's context — and filtered to the ones that panel can actually
+**consume** (ADR-0028 §5): a panel-scoped declaration is app-wide, so without the filter every panel
+offers every panel-scoped setting, including the ones none of its views read. A view type declares
+the ids it reads; the shell intersects that with the view types the panel was *mounted from*.
+Framework panel-chrome settings (`chrome.panel-header.*`) always apply. The gear is hidden when
+nothing applies, and the same filtered set drives both the gear and the popover — a trigger that
+opens an empty popover is the same defect as a popover with no trigger.
 
 **Live propagation.** A settings event bus (per window, bridged across windows through the
 worker like the window registry) publishes `{id, scope, contextKey}` on every committed change;
