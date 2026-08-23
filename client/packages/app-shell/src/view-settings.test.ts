@@ -1,7 +1,12 @@
 import { describe, expect, it } from 'vitest';
 
 import type { LayoutNode, PanelModel, ViewModel } from './interpreter.js';
-import { hostedViewTypes, panelSettingApplies } from './view-settings.js';
+import {
+  asFlashDuration,
+  asQuickSearchEnabled,
+  hostedViewTypes,
+  panelSettingApplies,
+} from './view-settings.js';
 
 const view = (id: string, type: string): ViewModel => ({
   id,
@@ -70,5 +75,43 @@ describe('panelSettingApplies', () => {
     // `chrome.topbar.pins` is a global/app setting; matching on a bare `chrome.` prefix would let a
     // future topbar setting appear in every panel popover.
     expect(panelSettingApplies('chrome.topbar.pins', TABLE)).toBe(false);
+  });
+});
+
+// These two ids are APP-declared, so nothing guarantees the stored value's type: `get<T>` is an
+// assertion, not a check, and a document may declare `grid.flashDurationMs` as a string. Raised in MR
+// re-review. The rule is the same as for a missing declaration — fall back to the built-in.
+describe('asFlashDuration', () => {
+  it('keeps a finite non-negative number, including 0 (which disables the flash)', () => {
+    expect(asFlashDuration(250)).toBe(250);
+    expect(asFlashDuration(0)).toBe(0);
+  });
+
+  it('rejects a mis-declared value rather than handing it to setTimeout', () => {
+    // `setTimeout(…, 'fast')` and `setTimeout(…, NaN)` both fire immediately — a 0 ms flash for a
+    // value that was never a duration.
+    expect(asFlashDuration('fast')).toBeUndefined();
+    expect(asFlashDuration(Number.NaN)).toBeUndefined();
+    expect(asFlashDuration(Number.POSITIVE_INFINITY)).toBeUndefined();
+    expect(asFlashDuration(-1)).toBeUndefined();
+    expect(asFlashDuration(undefined)).toBeUndefined();
+    expect(asFlashDuration(null)).toBeUndefined();
+    expect(asFlashDuration(true)).toBeUndefined();
+  });
+});
+
+describe('asQuickSearchEnabled', () => {
+  it('passes a real boolean through', () => {
+    expect(asQuickSearchEnabled(true)).toBe(true);
+    expect(asQuickSearchEnabled(false)).toBe(false);
+  });
+
+  it('is not truthiness — a mis-declared "no" must not turn the bar ON', () => {
+    // The failure that makes this worth a function: a user asking to hide the bar would get it shown,
+    // and the grid's boolean field would then hold a string.
+    expect(asQuickSearchEnabled('no')).toBe(true); // the DEFAULT, not the truthy string
+    expect(asQuickSearchEnabled('')).toBe(true);
+    expect(asQuickSearchEnabled(0)).toBe(true);
+    expect(asQuickSearchEnabled(undefined)).toBe(true);
   });
 });

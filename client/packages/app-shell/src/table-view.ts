@@ -47,7 +47,12 @@ import type { ThemeEngine } from '@soliscode/theme';
 import type { ViewModel } from './interpreter.js';
 import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
 import type { SelectionStore } from './selection-store.js';
-import { SETTING_FLASH_DURATION_MS, SETTING_QUICK_SEARCH } from './view-settings.js';
+import {
+  asFlashDuration,
+  asQuickSearchEnabled,
+  SETTING_FLASH_DURATION_MS,
+  SETTING_QUICK_SEARCH,
+} from './view-settings.js';
 
 /**
  * Server-side services the editable table needs, supplied by the shell as accessors (not captured
@@ -185,27 +190,23 @@ export function mountTableView(
   // watcher therefore updates the captured value the CONSTRUCTOR reads *and* calls the setter when a
   // grid is already there. Both offs are released in `dispose`; the service outlives every panel.
   const settings = host?.settings;
-  // `undefined` when the app declares neither id — an app that doesn't opt in keeps the grid's own
-  // defaults, so the wiring is invisible until a declaration exists. `quickSearch` keeps its
-  // always-on default for the same reason (tables.md T9 makes it available on every table grid).
-  let flashDurationMs = settings?.get<number | undefined>(SETTING_FLASH_DURATION_MS);
-  let quickSearchEnabled = settings?.get<boolean | undefined>(SETTING_QUICK_SEARCH) ?? true;
-  // Both callbacks normalise exactly as the initial reads above do, and for the same reason: a live
-  // metadata update that REMOVES a declaration deletes it from the service and notifies watchers, and
-  // an undeclared id resolves to `undefined`. Passing that straight through would disable quick search
-  // (undefined is not `true`) and hand the flash timer `setTimeout(…, undefined)` — a 0 ms flash — for
-  // a document that simply stopped offering the setting. Found in MR review.
-  const offFlashSetting = settings?.watch<number | undefined>(SETTING_FLASH_DURATION_MS, (ms) => {
-    flashDurationMs = ms;
-    grid?.setFlashDurationMs(ms); // `undefined` restores the grid's own default
+  // Every read goes through the coercions, on BOTH paths and for the same two reasons (both found in
+  // MR review):
+  //  - a live metadata update that REMOVES a declaration deletes it from the service and notifies
+  //    watchers, and an undeclared id resolves to `undefined`;
+  //  - these ids are app-DECLARED, and `get<T>` is a type assertion rather than a check, so a document
+  //    declaring `grid.flashDurationMs` as a string would put `'fast'` in the flash timer.
+  // Either way the answer is the built-in default, which is where a table with no declaration starts.
+  let flashDurationMs = asFlashDuration(settings?.get(SETTING_FLASH_DURATION_MS));
+  let quickSearchEnabled = asQuickSearchEnabled(settings?.get(SETTING_QUICK_SEARCH));
+  const offFlashSetting = settings?.watch(SETTING_FLASH_DURATION_MS, (value: unknown) => {
+    flashDurationMs = asFlashDuration(value);
+    grid?.setFlashDurationMs(flashDurationMs); // `undefined` restores the grid's own default
   });
-  const offQuickSearchSetting = settings?.watch<boolean | undefined>(
-    SETTING_QUICK_SEARCH,
-    (enabled) => {
-      quickSearchEnabled = enabled ?? true;
-      grid?.setQuickSearch(quickSearchEnabled);
-    }
-  );
+  const offQuickSearchSetting = settings?.watch(SETTING_QUICK_SEARCH, (value: unknown) => {
+    quickSearchEnabled = asQuickSearchEnabled(value);
+    grid?.setQuickSearch(quickSearchEnabled);
+  });
   // Panel linking (ADR-0016): a link-origin selection from a consume reaction selects + scrolls the row
   // without re-broadcasting. Registered once; the grid is created lazily on SUBSCRIBED (null-checked).
   const offApply = host?.selection.onApply((sel) => {

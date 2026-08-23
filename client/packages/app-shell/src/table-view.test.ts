@@ -859,6 +859,106 @@ describe('mountTableView — panel-scoped grid settings (ADR-0028 §5, #147)', (
     dispose();
   });
 
+  it('does not let a MIS-DECLARED value reach the grid', () => {
+    // These ids are app-declared and `get<T>` is an assertion, not a check (MR re-review). The
+    // declaration here is a string, so the resolved value is a string on BOTH paths — and a string
+    // reaching the grid's boolean option decides the bar by truthiness, which is wrong in both
+    // directions: `''` hides a bar nothing asked to hide, `'no'` shows one the user asked to hide.
+    // The empty default is deliberate: `'no'` alone cannot tell a coerced build from an uncoerced one.
+    const svc = new SettingsService();
+    svc.setMetadataDeclarations([
+      {
+        id: 'grid.quickSearch',
+        title: 'Quick search',
+        type: 'string',
+        default: '',
+        scopes: ['global', 'app', 'panel'],
+      },
+    ]);
+    const h = makeHarness();
+    const { dispose } = mountTableView(
+      container,
+      view(tableConfig()),
+      h.connection,
+      createFrameScheduler(),
+      hostWith(svc)
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 100 });
+    expect(quickBar()).not.toBeNull(); // the built-in default, not the falsy ''
+
+    // And the live path agrees with the mount path. Asserted by COUNT, not presence: an uncoerced
+    // truthy string re-enters the enable branch on an already-enabled grid and prepends a SECOND bar,
+    // which a `not.toBeNull()` assertion reads as success.
+    const acc = svc.accessor({ appId: 'app', panelId: 'panel.p' });
+    void acc.set('grid.quickSearch', 'no', 'panel');
+    expect(container.querySelectorAll('.sc-quick')).toHaveLength(1);
+    // ...and an uncoerced FALSY string takes the disable branch and removes the bar outright.
+    void acc.set('grid.quickSearch', '', 'panel');
+    expect(container.querySelectorAll('.sc-quick')).toHaveLength(1);
+    dispose();
+  });
+
+  it('does not let a MIS-DECLARED flash duration reach the timer, on either path', () => {
+    const svc = new SettingsService();
+    svc.setMetadataDeclarations([
+      {
+        id: 'grid.flashDurationMs',
+        title: 'Flash',
+        type: 'string', // wrong on purpose — nothing stops an app declaring it this way
+        default: 'slow',
+        scopes: ['global', 'app', 'panel'],
+      },
+    ]);
+    const h = makeHarness();
+    const frames = createFrameScheduler({
+      raf: (cb) => {
+        cb();
+      },
+    });
+    const { dispose } = mountTableView(
+      container,
+      {
+        ...view({ ...tableConfig(), columns: [{ ref: 'price', flashOnChange: true }] }),
+        columns: [{ ref: 'price', flashOnChange: true }],
+      },
+      h.connection,
+      frames,
+      hostWith(svc)
+    );
+    h.emitSubscribed({ schema: [{ id: 'price', type: 1 }], totalRows: 1 });
+
+    let price = 10;
+    const bump = (): void => {
+      price += 1;
+      h.emitDelta({
+        upserts: [{ index: 0, key: 'k1', fields: { price } }],
+        patches: [],
+        deletes: [],
+        moves: [],
+        totalRows: 1,
+      });
+    };
+    // `setTimeout(…, 'slow')` fires immediately, so an uncoerced build has already cleared the flash
+    // by the time the clock moves at all.
+    const expectFullDefaultFlash = (): void => {
+      bump();
+      bump();
+      expect(container.querySelectorAll('.sc-flash-up')).toHaveLength(1);
+      vi.advanceTimersByTime(399);
+      expect(container.querySelectorAll('.sc-flash-up')).toHaveLength(1);
+      vi.advanceTimersByTime(1);
+      expect(container.querySelectorAll('.sc-flash-up')).toHaveLength(0); // the grid's own 400 ms
+    };
+
+    expectFullDefaultFlash(); // the MOUNT path, before any write can mask it
+    // ...and the live path, which is as capable of putting a string in the timer as the default is.
+    void svc
+      .accessor({ appId: 'app', panelId: 'panel.p' })
+      .set('grid.flashDurationMs', 'fast', 'panel');
+    expectFullDefaultFlash();
+    dispose();
+  });
+
   it('releases EVERY watch it installed on dispose (the service outlives the panel)', () => {
     const svc = gridSettings();
     const h = makeHarness();

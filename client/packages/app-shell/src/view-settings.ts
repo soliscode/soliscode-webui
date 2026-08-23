@@ -18,6 +18,30 @@ export const SETTING_FLASH_DURATION_MS = 'grid.flashDurationMs';
 export const SETTING_QUICK_SEARCH = 'grid.quickSearch';
 
 /**
+ * Coerce a stored `grid.flashDurationMs` to a usable duration, or `undefined` for "use the built-in".
+ *
+ * These two ids are **app-declared**, not framework-emitted — an app may declare `grid.flashDurationMs`
+ * as a `string` and the service will happily store and resolve `'fast'`, which reaches
+ * `setTimeout(…, 'fast')` as a 0 ms flash. `SettingsAccessor.get<T>` is an assertion, not a check, so
+ * the view has to do the checking. Non-finite values are rejected for the same reason (`NaN` is also a
+ * 0 ms timeout); `0` is kept, because "disable the flash" is a meaningful setting.
+ */
+export function asFlashDuration(value: unknown): number | undefined {
+  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value : undefined;
+}
+
+/**
+ * Coerce a stored `grid.quickSearch` to a boolean, defaulting to ON (tables.md T9).
+ *
+ * Truthiness would be actively wrong here: a `'no'` from a mis-declared `string` setting is truthy, so
+ * a user asking for the bar to be hidden would get it shown — and the grid's own boolean field would
+ * then hold a string.
+ */
+export function asQuickSearchEnabled(value: unknown): boolean {
+  return typeof value === 'boolean' ? value : true;
+}
+
+/**
  * View type → the panel-scoped setting ids a view of that type reads.
  *
  * Keyed by `ViewModel.type`, which is exactly what `mountViewContent` switches on, so a view type that
