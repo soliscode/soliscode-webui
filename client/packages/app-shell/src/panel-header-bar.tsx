@@ -12,9 +12,15 @@
  * views through a split, so there is no single selection to read. A guard that reaches for `selection.*`
  * therefore fails closed (hidden/disabled), as does a `selection` requirement declared at panel scope.
  */
-import { LabeledAction, type LabelStyle } from '@soliscode/components';
+import { Button, Popover } from 'antd';
+import { LabeledAction, resolveIcon, type LabelStyle } from '@soliscode/components';
 import type { ExprContext } from '@soliscode/expr';
-import { useSetting, type SettingsService } from '@soliscode/settings';
+import {
+  PanelSettings,
+  useSetting,
+  visiblePanelSettings,
+  type SettingsService,
+} from '@soliscode/settings';
 import { useMemo, type ReactElement } from 'react';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
@@ -48,7 +54,13 @@ export function PanelHeaderBar({
   settingsService,
   invoke,
 }: PanelHeaderBarProps): ReactElement | null {
-  const accessor = useMemo(() => settingsService.accessor({ appId }), [settingsService, appId]);
+  // ADR-0028: bound to the PANEL, not just the app. Without `panelId` the cascade skips panel scope
+  // entirely, so every panel override would resolve to nothing — the same defect as #145's app-scope
+  // bug, and equally silent.
+  const accessor = useMemo(
+    () => settingsService.accessor({ appId, panelId }),
+    [settingsService, appId, panelId]
+  );
   const labelStyle =
     useSetting<LabelStyle | undefined>(accessor, 'chrome.panel-header.labelStyle') ?? 'both';
 
@@ -91,12 +103,40 @@ export function PanelHeaderBar({
     }
   }
 
-  if (inline.length === 0 && overflow.length === 0) {
-    return null; // no visible panel actions → no strip
+  // The panel settings gear (ADR-0028 / #146): the same `settings` icon the topbar builtin uses, so
+  // the two read as one control at two scopes — this one bound to THIS panel.
+  //
+  // Hidden when the app declares no visible panel-scoped settings, per ADR-0027: a control that opens
+  // an empty popover is worse than no control. In practice the framework's own
+  // `chrome.panel-header.labelStyle` is panel-scopeable, so it is present for every app that renders
+  // a header at all.
+  const panelSettings = visiblePanelSettings(settingsService);
+  const settingsGear =
+    panelSettings.length === 0 ? null : (
+      <Popover
+        trigger="click"
+        placement="bottomRight"
+        content={<PanelSettings service={settingsService} appId={appId} panelId={panelId} />}
+      >
+        <Button
+          type="text"
+          size="small"
+          data-panel-settings-trigger={panelId}
+          aria-label="Panel settings"
+          icon={resolveIcon('settings')}
+        />
+      </Popover>
+    );
+
+  // A panel may have settings and no actions; the strip still has to render, or the gear has nowhere
+  // to live. Before ADR-0028 "no visible actions" was the whole emptiness test.
+  if (inline.length === 0 && overflow.length === 0 && settingsGear === null) {
+    return null; // nothing to put in the strip
   }
   return (
     <div className="sc-panel-header" data-panel-header={panelId} style={HEADER_STYLE}>
       {inline}
+      {settingsGear}
       <ActionOverflowMenu
         items={overflow}
         labelStyle={labelStyle}

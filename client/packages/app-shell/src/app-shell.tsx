@@ -141,6 +141,7 @@ import {
   type LinkCoordinator,
 } from './link-coordinator.js';
 import { coalesceReconcile, createLinkMembership } from './link-membership.js';
+import { panelSignature, withPanelScope } from './panel-settings-store.js';
 import {
   MAIN_WINDOW_KEY,
   parseWorkspace,
@@ -951,10 +952,26 @@ function MainShell({
       windows.clear();
     };
   }, []);
+  // Framework-owned per-panel state (ADR-0016 link channel + ADR-0028 panel-scope settings), keyed by
+  // panelId. A stable, never-reassigned map so serialize/restore, link membership and the settings
+  // store all share one instance. Declared HERE, above the settings service, because that service's
+  // panel-scope store arm reads it.
+  const [panelFramework] = useState<Map<string, PanelFramework>>(() => new Map());
+  // Late-bound: the hydrate helper is defined further down while the service is constructed once,
+  // here. (`scheduleSaveRef` already exists below for the same reason and is reused.)
+  const hydratePanelSettingsRef = useRef<(framework: Map<string, PanelFramework>) => void>(
+    () => undefined
+  );
+  const scheduleSaveRef = useRef<() => void>(() => undefined);
   const [settingsService] = useState(
     () =>
       new SettingsService({
-        store: createConnectionSettingsStore(connection),
+        // ADR-0028: `panel` scope is served from the workspace's per-window panel state, everything
+        // else from the connection resource. The backend reads the live map through refs because
+        // this runs once, at construction, while both change over the shell's life.
+        store: withPanelScope(createConnectionSettingsStore(connection), {
+          framework: panelFramework,
+        }),
         // ADR-0026 §6 (#143): the sound-asset rule lives in @soliscode/components, which the module
         // graph does not let @soliscode/settings depend on, so the composition root supplies it.
         // BOTH roots must — an unwired service rejects soundRef values outright and warns once,
@@ -1406,7 +1423,6 @@ function MainShell({
   // A stable (never-reassigned) map held via useState so it's readable during render without a ref —
   // it's not reactive UI state (tabs observe it through the membership's own subscribers), just a
   // mutable container the membership + serialize/restore share. Keyed by panelId.
-  const [panelFramework] = useState<Map<string, string>>(() => new Map());
   // Cross-window move v1 (layout-manager.md; #58 item 1). `adoption` is non-null when THIS window
   // was opened to adopt a moved panel (#swpWindow…): it then skips the entire boot layout path
   // (restore AND default seeding) and suppresses autosave — the persisted document is still
@@ -1448,7 +1464,6 @@ function MainShell({
   // lock must be requested exactly once; re-running the effect would abandon + re-queue it).
   const publishFragmentRef = useRef<() => void>(() => undefined);
   const scheduleMergeSaveRef = useRef<() => void>(() => undefined);
-  const scheduleSaveRef = useRef<() => void>(() => undefined);
   const beginPanelDragRef = useRef<
     (panelId: string, nativeEvent: DragEvent | PointerEvent) => void
   >(() => undefined);
@@ -1530,10 +1545,11 @@ function MainShell({
     const viewState = Object.fromEntries(
       [...viewStateRef.current].filter(([stateKey]) => live.has(stateKey.split('/')[0] ?? stateKey))
     );
+    // The in-memory entry IS the document shape since ADR-0028 (channel + panel-scope settings), so
+    // this filters to live panels and no longer reshapes. Pruning to `live` is what discards a closed
+    // panel's overrides along with its channel.
     const frameworkDoc: Record<string, PanelFramework> = Object.fromEntries(
-      [...panelFramework]
-        .filter(([panelId]) => live.has(panelId))
-        .map(([panelId, linkChannel]) => [panelId, { linkChannel }])
+      [...panelFramework].filter(([panelId]) => live.has(panelId))
     );
     const own: WorkspaceWindow = {
       key,
@@ -1670,6 +1686,25 @@ function MainShell({
     }
     saveTimerRef.current = setTimeout(saveWorkspace, AUTOSAVE_DEBOUNCE_MS);
   }, [saveWorkspace, publishFragment]);
+  useEffect(() => {
+    scheduleSaveRef.current = scheduleSave;
+  }, [scheduleSave]);
+
+  // Persist a panel-scope settings write (ADR-0028). The store only mutates the framework map — it
+  // deliberately knows nothing about React — so the save is scheduled here, the same way a link
+  // change is. Gated on a signature so a global/app write, which fires this too, does not rewrite an
+  // unchanged workspace document on every keystroke.
+  const panelSignatureRef = useRef<string>('');
+  useEffect(() => {
+    panelSignatureRef.current = panelSignature(panelFramework);
+    return settingsService.onChange(() => {
+      const next = panelSignature(panelFramework);
+      if (next !== panelSignatureRef.current) {
+        panelSignatureRef.current = next;
+        scheduleSaveRef.current();
+      }
+    });
+  }, [settingsService, panelFramework]);
 
   // The saver's merge-only schedule (no fragment re-publish): used when OTHER windows' registry
   // traffic changes what the merged document would contain.
@@ -1703,6 +1738,26 @@ function MainShell({
     () => createLinkMembership(connection, panelFramework),
     [connection, panelFramework]
   );
+
+  // Hand the settings service the panel-scope overrides currently in the framework map (ADR-0028).
+  // `applyExternal` is the right door: it replaces a scope key's subset and re-notifies watchers,
+  // which is exactly "these are the values for this panel now" — and it is what a cross-window
+  // change already uses. Passing `[]` for a panel is therefore also how a prune clears it.
+  const hydratePanelSettings = useCallback(
+    (framework: Map<string, PanelFramework>): void => {
+      for (const [panelId, entry] of framework) {
+        settingsService.applyExternal(
+          'panel',
+          panelId,
+          Object.entries(entry.settings ?? {}).map(([id, value]) => ({ id, value }))
+        );
+      }
+    },
+    [settingsService]
+  );
+  useEffect(() => {
+    hydratePanelSettingsRef.current = hydratePanelSettings;
+  }, [hydratePanelSettings]);
   // Persist on every link change: the picker's set() / a reconcile leaves no layout change to trigger
   // the autosave, so subscribe here (deferred — not during render) and schedule the workspace save.
   useEffect(
@@ -2059,6 +2114,15 @@ function MainShell({
         // seed (not set): re-establishing state, not a user action — no audit (link-membership.ts).
         linkMembership.seed(capture.panelId, capture.linkChannel);
       }
+      // Panel-scope overrides travel with the panel (ADR-0028). Merged into the entry rather than
+      // replacing it, so a seeded channel above survives.
+      if (capture.panelSettings !== undefined) {
+        panelFramework.set(capture.panelId, {
+          ...panelFramework.get(capture.panelId),
+          settings: capture.panelSettings,
+        });
+        hydratePanelSettingsRef.current(panelFramework);
+      }
       openWith(controller, capture.panelId);
     },
     [linkMembership, openWith]
@@ -2087,7 +2151,8 @@ function MainShell({
         viewState: Object.fromEntries(
           [...viewStateRef.current].filter(([key]) => (key.split('/')[0] ?? key) === panelId)
         ),
-        linkChannel: panelFramework.get(panelId),
+        linkChannel: panelFramework.get(panelId)?.linkChannel,
+        panelSettings: panelFramework.get(panelId)?.settings,
       };
       // Pending state exists BEFORE window.open (design gate): the target's adoptReady can never
       // beat it. Popup blocked ⇒ abort with the panel untouched.
@@ -2212,7 +2277,8 @@ function MainShell({
         viewState: Object.fromEntries(
           [...viewStateRef.current].filter(([key]) => (key.split('/')[0] ?? key) === panelId)
         ),
-        linkChannel: panelFramework.get(panelId),
+        linkChannel: panelFramework.get(panelId)?.linkChannel,
+        panelSettings: panelFramework.get(panelId)?.settings,
       };
       const pending: { capture: MoveCapture; timer?: ReturnType<typeof setTimeout> } = { capture };
       pendingMovesRef.current.set(adoptId, pending);
@@ -2686,15 +2752,31 @@ function MainShell({
         viewStateRef.current = new Map(Object.entries(fragment.viewState));
         panelFramework.clear();
         for (const [panelId, framework] of Object.entries(fragment.panelFramework)) {
-          if (typeof framework.linkChannel === 'string' && framework.linkChannel !== CHANNEL_NONE) {
-            panelFramework.set(panelId, framework.linkChannel);
+          const channel =
+            typeof framework.linkChannel === 'string' && framework.linkChannel !== CHANNEL_NONE
+              ? framework.linkChannel
+              : undefined;
+          const settings = framework.settings;
+          // A settings-only entry is kept: before ADR-0028 an entry without a channel was dropped
+          // here, which would have discarded a panel whose only framework state is its overrides.
+          if (channel !== undefined || settings !== undefined) {
+            panelFramework.set(panelId, {
+              ...(channel !== undefined && { linkChannel: channel }),
+              ...(settings !== undefined && { settings }),
+            });
           }
         }
         controller.restore(fragment.layout, resolveMount);
         // Rejoin each restored panel's channel on the worker bus so it re-syncs from retained context.
-        for (const [panelId, channel] of panelFramework) {
-          connection.linkBus.join(panelId, channel);
+        for (const [panelId, entry] of panelFramework) {
+          if (entry.linkChannel !== undefined) {
+            connection.linkBus.join(panelId, entry.linkChannel);
+          }
         }
+        // Hand the restored panel-scope overrides to the settings service (ADR-0028). NOT part of
+        // `SettingsService.load()`: that runs off the connection status effect and applies once, long
+        // before the workspace fragment exists, so panel values would never land.
+        hydratePanelSettingsRef.current(panelFramework);
       } catch {
         // Structurally-valid-but-bad layout — restore rolls the dock tree back; roll the state
         // maps back too so they can't outlive a layout that was never installed.
@@ -2723,7 +2805,17 @@ function MainShell({
       // remove→add doesn't transiently forget the moved panel's channel (issue #58 item 1); it reads the
       // live set only after the burst settles. A genuine close still forgets, one tick later.
       const scheduleReconcile = coalesceReconcile(() => {
+        // Reconcile drops a closed panel's whole framework entry — channel AND panel-scope settings
+        // (ADR-0028). The settings service keeps its OWN value map keyed by panelId, so the document
+        // and the live service would otherwise disagree within a session: reopen the panel and it
+        // still resolves overrides the workspace has already discarded. Clear what was pruned.
+        const before = new Set(panelFramework.keys());
         linkMembership.reconcile(new Set(controller.panels().map((panel) => panel.id)));
+        for (const panelId of before) {
+          if (!panelFramework.has(panelId)) {
+            settingsService.applyExternal('panel', panelId, []);
+          }
+        }
       });
       // Wire autosave FIRST so no layout change is missed — including the pending views flushed just
       // below and any view the user opens while the saved workspace is still loading. The restore

@@ -34,6 +34,15 @@ export interface SettingsDialogProps {
 }
 
 /**
+ * One declaration as a row: label, help, source badge, widget, Reset and (optionally) a pin toggle.
+ *
+ * Exported since ADR-0028 so the panel settings popover renders the SAME row rather than a second,
+ * thinner one. It carries a contract with it: the row reads `source` and `hasOverride` fresh on every
+ * render and relies on its PARENT subscribing to `service.onChange` to re-render on mutations that do
+ * not change this row's effective value. A host that skips that subscription gets a stale source badge
+ * and a Reset button that does not enable.
+ */
+/**
  * The global settings dialog (settings-framework.md §Surfaces): tabs per scope — **Global** and the
  * current **App** — each rendering the declarations overridable at that scope, with the effective value +
  * the scope it came from, a "reset to inherited" affordance when this scope holds an override, and inline
@@ -137,7 +146,7 @@ export function SettingsDialog({
   );
 }
 
-function SettingRow({
+export function SettingRow({
   service,
   decl,
   scope,

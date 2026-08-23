@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { SettingsService } from '@soliscode/settings';
 import type {
   ConnectionClient,
   MetadataUpdateMessage,
@@ -2443,5 +2444,60 @@ describe('sound overrides are applied to the sound map (ADR-0027, #145)', () => 
       expect(played).toEqual(['custom.ogg']); // NOT fill.ogg — applied without anyone touching it
     });
     hasFocus.mockRestore();
+  });
+});
+
+describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
+  // The service resolves panel values from its OWN map keyed by panelId, so pruning the workspace
+  // document is not enough: without clearing the service too, a panel closed and reopened in the same
+  // session still resolves overrides the document has already discarded — persisted and live state
+  // disagreeing, which is worse than either policy on its own.
+  it('clearing a panel scope through applyExternal makes the override stop resolving', () => {
+    const svc = new SettingsService();
+    svc.register({
+      id: 'chrome.panel-header.labelStyle',
+      title: 'Panel header label style',
+      type: 'enum',
+      default: 'both',
+      values: ['icon', 'text', 'both'],
+      scopes: ['global', 'app', 'panel'],
+    });
+    svc.applyExternal('panel', 'panel.p', [
+      { id: 'chrome.panel-header.labelStyle', value: 'icon' },
+    ]);
+    const acc = svc.accessor({ appId: 'a', panelId: 'panel.p' });
+    expect(acc.get('chrome.panel-header.labelStyle')).toBe('icon');
+
+    // What the shell does when reconcile prunes a closed panel.
+    svc.applyExternal('panel', 'panel.p', []);
+    expect(acc.get('chrome.panel-header.labelStyle')).toBe('both'); // back to the inherited value
+  });
+
+  it('two panels keep independent overrides', () => {
+    // The property the (window, panelId) identity exists for, at the service level.
+    const svc = new SettingsService();
+    svc.register({
+      id: 'chrome.panel-header.labelStyle',
+      title: 'Panel header label style',
+      type: 'enum',
+      default: 'both',
+      values: ['icon', 'text', 'both'],
+      scopes: ['global', 'app', 'panel'],
+    });
+    svc.applyExternal('panel', 'panel.a', [
+      { id: 'chrome.panel-header.labelStyle', value: 'icon' },
+    ]);
+    svc.applyExternal('panel', 'panel.b', [
+      { id: 'chrome.panel-header.labelStyle', value: 'text' },
+    ]);
+    expect(
+      svc.accessor({ appId: 'a', panelId: 'panel.a' }).get('chrome.panel-header.labelStyle')
+    ).toBe('icon');
+    expect(
+      svc.accessor({ appId: 'a', panelId: 'panel.b' }).get('chrome.panel-header.labelStyle')
+    ).toBe('text');
+    expect(
+      svc.accessor({ appId: 'a', panelId: 'panel.c' }).get('chrome.panel-header.labelStyle')
+    ).toBe('both');
   });
 });

@@ -5,6 +5,7 @@ import {
   parseWorkspace,
   serializeWorkspace,
   WORKSPACE_DOCUMENT_VERSION,
+  type PanelFramework,
   type WorkspaceWindow,
 } from './workspace-document.js';
 
@@ -104,5 +105,49 @@ describe('workspace-document (multi-window v2; #34)', () => {
     ).toBeNull();
     expect(parseWorkspace(JSON.stringify({ version: 2, windows: [{ key: 'w-1' }] }))).toBeNull();
     expect(parseWorkspace(JSON.stringify({ version: 2, windows: 'nope' }))).toBeNull();
+  });
+});
+
+describe('panelFramework carries panel-scope settings (ADR-0028, #146)', () => {
+  const round = (framework: Record<string, unknown>): Record<string, PanelFramework> =>
+    parseWorkspace(
+      JSON.stringify({
+        version: 2,
+        windows: [{ key: MAIN_WINDOW_KEY, layout: {}, viewState: {}, panelFramework: framework }],
+      })
+    )?.windows[0]?.panelFramework ?? {};
+
+  it('preserves a settings map alongside a channel', () => {
+    expect(round({ 'panel.a': { linkChannel: 'red', settings: { 'x.y': 3 } } })).toEqual({
+      'panel.a': { linkChannel: 'red', settings: { 'x.y': 3 } },
+    });
+  });
+
+  it('keeps a SETTINGS-ONLY entry', () => {
+    // The pre-ADR reader kept an entry only if it had a string linkChannel, so a panel whose only
+    // framework state is its overrides would have been dropped on every reload — silently.
+    expect(round({ 'panel.a': { settings: { 'x.y': 3 } } })).toEqual({
+      'panel.a': { settings: { 'x.y': 3 } },
+    });
+  });
+
+  it('keeps a valid channel when the settings map is malformed, and vice versa', () => {
+    // Field-wise, not entry-wise: one bad field must not take the other down with it.
+    expect(round({ 'panel.a': { linkChannel: 'red', settings: 'nope' } })).toEqual({
+      'panel.a': { linkChannel: 'red' },
+    });
+    expect(round({ 'panel.b': { linkChannel: 7, settings: { 'x.y': 1 } } })).toEqual({
+      'panel.b': { settings: { 'x.y': 1 } },
+    });
+  });
+
+  it('drops an entry with neither field, and an array masquerading as a settings map', () => {
+    expect(round({ 'panel.a': { settings: ['x'] }, 'panel.b': {}, 'panel.c': null })).toEqual({});
+  });
+
+  it('drops an empty settings map rather than persisting noise', () => {
+    expect(round({ 'panel.a': { linkChannel: 'red', settings: {} } })).toEqual({
+      'panel.a': { linkChannel: 'red' },
+    });
   });
 });

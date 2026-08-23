@@ -14,6 +14,12 @@ export interface MoveCapture {
   viewState: Record<string, unknown>;
   /** Framework-owned link membership (ADR-0016) — the channel the target re-joins (the #58 AC). */
   linkChannel?: string;
+  /**
+   * Panel-scope setting overrides (ADR-0028). Carried explicitly: this capture is three NAMED fields,
+   * not the panel's framework fragment, so settings do not ride along unless listed here. Optional and
+   * therefore backward-compatible — a capture from a window running older code simply omits it.
+   */
+  panelSettings?: Record<string, unknown>;
 }
 
 /**
@@ -48,11 +54,18 @@ export function parseMovePayload(payload: unknown): MovePayload | null {
     }
     const capture = captureValue as Partial<MoveCapture>;
     const viewStateValue: unknown = capture.viewState;
+    // As with viewState: widened to `unknown` first, because the declared type would otherwise erase
+    // the null/array checks a cross-window message genuinely needs.
+    const panelSettingsValue: unknown = capture.panelSettings;
     if (
       typeof capture.panelId !== 'string' ||
       typeof viewStateValue !== 'object' ||
       viewStateValue === null ||
-      (capture.linkChannel !== undefined && typeof capture.linkChannel !== 'string')
+      (capture.linkChannel !== undefined && typeof capture.linkChannel !== 'string') ||
+      (panelSettingsValue !== undefined &&
+        (typeof panelSettingsValue !== 'object' ||
+          panelSettingsValue === null ||
+          Array.isArray(panelSettingsValue)))
     ) {
       return null;
     }
@@ -63,6 +76,7 @@ export function parseMovePayload(payload: unknown): MovePayload | null {
         panelId: capture.panelId,
         viewState: viewStateValue as Record<string, unknown>,
         linkChannel: capture.linkChannel,
+        panelSettings: panelSettingsValue as Record<string, unknown> | undefined,
       },
     };
   }

@@ -14,6 +14,8 @@
 import type { ConnectionClient } from '@soliscode/connection';
 import { CHANNEL_NONE, DEFAULT_CHANNELS, type LinkMembership } from '@soliscode/layout';
 
+import type { PanelFramework } from './workspace-document.js';
+
 /** A {@link LinkMembership} plus the host-only `reconcile` (closed panels) + `seed` (first-run defaults). */
 export interface HostLinkMembership extends LinkMembership {
   /** Leave + forget the channel of any panel not in `livePanelIds` (e.g. closed/torn-off). */
@@ -52,10 +54,45 @@ export function coalesceReconcile(
   };
 }
 
+/** Set the channel, preserving any panel-scope settings already in the entry (ADR-0028). */
+function setChannel(
+  framework: Map<string, PanelFramework>,
+  panelId: string,
+  channel: string
+): void {
+  framework.set(panelId, { ...framework.get(panelId), linkChannel: channel });
+}
+
+/**
+ * Clear the channel WITHOUT discarding the entry's settings. Deleting the entry here — as this did
+ * before ADR-0028, when a channel was all an entry held — would silently drop a panel's settings the
+ * moment a user unlinked it.
+ */
+function clearChannel(framework: Map<string, PanelFramework>, panelId: string): void {
+  const entry = framework.get(panelId);
+  if (entry === undefined) {
+    return;
+  }
+  const rest: PanelFramework = { ...entry };
+  delete rest.linkChannel;
+  if (Object.keys(rest).length === 0) {
+    framework.delete(panelId);
+  } else {
+    framework.set(panelId, rest);
+  }
+}
+
 export function createLinkMembership(
   connection: ConnectionClient,
-  /** The `panelId → channel` map; mutated in place (shared with the shell's serialize/restore). */
-  framework: Map<string, string>
+  /**
+   * The `panelId → PanelFramework` map; mutated in place (shared with the shell's serialize/restore).
+   *
+   * Since ADR-0028 an entry holds panel-scope SETTINGS as well as the link channel, so every mutation
+   * here is field-level: unlinking clears `linkChannel` and leaves `settings` alone. Deleting a whole
+   * entry is reserved for {@link HostLinkMembership.reconcile} — a panel that has closed — because
+   * that is the one case where all of its framework state is genuinely gone.
+   */
+  framework: Map<string, PanelFramework>
 ): HostLinkMembership {
   const subscribers = new Set<(panelId: string, channel: string) => void>();
   const notify = (panelId: string, channel: string): void => {
@@ -65,13 +102,13 @@ export function createLinkMembership(
   };
   return {
     channels: DEFAULT_CHANNELS,
-    get: (panelId) => framework.get(panelId) ?? CHANNEL_NONE,
+    get: (panelId) => framework.get(panelId)?.linkChannel ?? CHANNEL_NONE,
     set: (panelId, channel) => {
       if (channel === CHANNEL_NONE) {
-        framework.delete(panelId);
+        clearChannel(framework, panelId);
         connection.linkBus.leave(panelId);
       } else {
-        framework.set(panelId, channel);
+        setChannel(framework, panelId, channel);
         connection.linkBus.join(panelId, channel);
       }
       notify(panelId, channel);
@@ -85,7 +122,7 @@ export function createLinkMembership(
       if (channel === CHANNEL_NONE) {
         return;
       }
-      framework.set(panelId, channel);
+      setChannel(framework, panelId, channel);
       connection.linkBus.join(panelId, channel);
       notify(panelId, channel);
     },
@@ -97,6 +134,8 @@ export function createLinkMembership(
       for (const panelId of [...framework.keys()]) {
         if (!livePanelIds.has(panelId)) {
           connection.linkBus.leave(panelId);
+          // The whole entry, settings included: the panel is gone, and ADR-0028 adopts that pruning
+          // rather than letting a closed panel's overrides outlive it.
           framework.delete(panelId);
           notify(panelId, CHANNEL_NONE);
         }
