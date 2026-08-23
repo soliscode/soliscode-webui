@@ -113,6 +113,22 @@ describe('panelSignature', () => {
     expect(panelSignature(changed)).not.toBe(panelSignature(a));
   });
 
+  it('ignores a link-only entry, so linking a panel is not a settings change', () => {
+    // Mapping a settings-free entry to `{}` put link-only panels in the signature, so linking or
+    // unlinking one changed it — and the next unrelated global write scheduled a workspace save for
+    // a panel-scope change that never happened.
+    const none = new Map<string, PanelFramework>();
+    const linked = new Map<string, PanelFramework>([['panel.a', { linkChannel: 'red' }]]);
+    const alsoLinked = new Map<string, PanelFramework>([
+      ['panel.a', { linkChannel: 'red' }],
+      ['panel.b', { linkChannel: 'blue' }],
+    ]);
+    expect(panelSignature(linked)).toBe(panelSignature(none));
+    expect(panelSignature(alsoLinked)).toBe(panelSignature(none));
+    // ...and an empty settings map is the same as none at all.
+    expect(panelSignature(new Map([['panel.a', { settings: {} }]]))).toBe(panelSignature(none));
+  });
+
   it('is order-independent, so map iteration order cannot cause a spurious save', () => {
     const one = new Map([
       ['panel.b', { settings: { 'x.y': 2 } }],

@@ -109,7 +109,12 @@ export function withPanelScope(
 export function panelSignature(framework: Map<string, PanelFramework>): string {
   return JSON.stringify(
     [...framework]
-      .map(([panelId, entry]) => [panelId, entry.settings ?? {}] as const)
+      // Entries with no settings are skipped entirely rather than mapped to `{}`: a link-only panel
+      // would otherwise appear in the signature, so linking or unlinking one changed it — and the
+      // next unrelated global write would then schedule a workspace save for a panel-scope change
+      // that never happened.
+      .filter(([, entry]) => entry.settings !== undefined && Object.keys(entry.settings).length > 0)
+      .map(([panelId, entry]) => [panelId, entry.settings] as const)
       .sort(([a], [b]) => a.localeCompare(b))
   );
 }
