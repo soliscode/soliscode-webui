@@ -2563,6 +2563,254 @@ describe('SolisGrid quick search (loaded rows)', () => {
     grid.destroy();
     container.remove();
   });
+
+  // setQuickSearch (ADR-0028 §5, #147): the bar is a live panel setting, so it has to appear and
+  // disappear on an already-rendered grid rather than only at construction.
+  describe('setQuickSearch', () => {
+    it('adds the bar on enable and removes it on disable', () => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const ctl = controllable(ROWS);
+      const grid = new SolisGrid(container, ctl.source, {
+        columns: [{ id: 'symbol', title: 'Symbol' }],
+        quickSearch: false,
+      });
+      expect(container.querySelector('.sc-quick')).toBeNull();
+      grid.setQuickSearch(true);
+      expect(container.querySelector('.sc-quick-trigger')).not.toBeNull();
+      grid.setQuickSearch(false);
+      expect(container.querySelector('.sc-quick')).toBeNull();
+      grid.destroy();
+      container.remove();
+    });
+
+    it('clears an ACTIVE find on disable — highlights and all', () => {
+      // The bar is the only way to clear a query, so disabling with a live query would otherwise leave
+      // rows highlighted with no visible control to undo it.
+      const { container, grid } = mount();
+      grid.openQuickSearch();
+      type(container, 'aa');
+      expect(container.querySelectorAll('.sc-cell.sc-qs-match')).toHaveLength(2);
+      grid.setQuickSearch(false);
+      expect(container.querySelectorAll('.sc-qs-match')).toHaveLength(0);
+      expect(container.querySelectorAll('.sc-qs-current')).toHaveLength(0);
+      // Re-enabling opens a CLEAN bar, not the old query: the query was cleared, not just hidden.
+      grid.setQuickSearch(true);
+      grid.openQuickSearch();
+      expect(container.querySelector<HTMLInputElement>('.sc-quick-input')?.value).toBe('');
+      grid.destroy();
+      container.remove();
+    });
+
+    it('does not steal focus from the control that toggled it', () => {
+      // Driven from a switch in the panel-settings popover — reusing closeQuickSearch() would yank
+      // focus to the grid root mid-flip.
+      const { container, grid } = mount();
+      const outside = document.createElement('button');
+      document.body.appendChild(outside);
+      outside.focus();
+      grid.setQuickSearch(false);
+      expect(document.activeElement).toBe(outside);
+      grid.destroy();
+      outside.remove();
+      container.remove();
+    });
+
+    it('re-emits the viewport, because adding/removing the bar changes the body height', () => {
+      // The bar's own comment explains it is always present at a fixed height precisely so *toggling*
+      // it never churns the server window — which is exactly what adding and removing it now does. So
+      // the setter re-measures. jsdom does no layout, so the height is stubbed: the assertion is that
+      // the toggle re-reads it, not that jsdom computed it.
+      let bodyHeight = 500;
+      const proto = Object.getOwnPropertyDescriptor(HTMLElement.prototype, 'clientHeight');
+      Object.defineProperty(HTMLElement.prototype, 'clientHeight', {
+        configurable: true,
+        get: () => bodyHeight,
+      });
+      try {
+        const container = document.createElement('div');
+        document.body.appendChild(container);
+        const ctl = controllable(ROWS);
+        const viewports: Array<[number, number]> = [];
+        const grid = new SolisGrid(container, ctl.source, {
+          columns: [{ id: 'symbol', title: 'Symbol' }],
+          rowHeight: 20,
+          overscan: 0,
+          quickSearch: true,
+          onViewport: (first, last) => viewports.push([first, last]),
+        });
+        viewports.length = 0;
+        bodyHeight = 40; // the bar came out; the body is shorter
+        grid.setQuickSearch(false);
+        expect(viewports).not.toHaveLength(0);
+        grid.destroy();
+        container.remove();
+      } finally {
+        if (proto) {
+          Object.defineProperty(HTMLElement.prototype, 'clientHeight', proto);
+        }
+      }
+    });
+
+    it('makes Cmd/Ctrl+F work on a grid that had no keyboard entry point at construction', () => {
+      // The root's tabIndex + keydown listener are installed at construction only when quick search,
+      // keyboard nav or selection was on. Switching quick search on afterwards would otherwise render
+      // a bar whose documented chord is dead. (`mountTableView` always enables keyboard nav, so this
+      // covers other hosts — but a setter that half-works is the defect this change is about.)
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const ctl = controllable(ROWS);
+      const grid = new SolisGrid(container, ctl.source, {
+        columns: [{ id: 'symbol', title: 'Symbol' }],
+        quickSearch: false,
+        keyboardNavigation: false,
+        selectionMode: 'none',
+      });
+      grid.setQuickSearch(true);
+      const root = container.querySelector<HTMLElement>('.sc-grid');
+      expect(root?.tabIndex).toBe(0);
+      root?.dispatchEvent(new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, bubbles: true }));
+      expect(container.querySelector('.sc-quick-input')).not.toBeNull();
+      grid.destroy();
+      container.remove();
+    });
+
+    // Counts keydown REGISTRATIONS on the grid root, because behaviour cannot tell one binding from
+    // two here: both listeners call `openQuickSearch()`, and the second sees the bar already open and
+    // just refocuses. A first version of this test asserted the bar count and passed against a
+    // deliberately double-binding build.
+    const countRootKeydownBindings = (
+      build: () => { container: HTMLElement; grid: SolisGrid }
+    ): number => {
+      // `vi.spyOn` calls through, so the listeners really are installed — this only observes them.
+      const spy = vi.spyOn(HTMLElement.prototype, 'addEventListener');
+      let bindings = 0;
+      try {
+        const { container, grid } = build();
+        // Counted BEFORE mockRestore: restoring also clears the recorded calls, so reading them
+        // afterwards yields zero — which is a passing "0 bindings" for a test that asserts a count.
+        bindings = spy.mock.calls.filter((args, i) => {
+          const target = spy.mock.contexts[i];
+          return (
+            args[0] === 'keydown' &&
+            target instanceof HTMLElement &&
+            target.classList.contains('sc-grid')
+          );
+        }).length;
+        grid.destroy();
+        container.remove();
+      } finally {
+        spy.mockRestore();
+      }
+      return bindings;
+    };
+
+    const bare = (): { container: HTMLElement; grid: SolisGrid } => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const grid = new SolisGrid(container, controllable(ROWS).source, {
+        columns: [{ id: 'symbol', title: 'Symbol' }],
+        quickSearch: false,
+        keyboardNavigation: false,
+        selectionMode: 'none',
+      });
+      return { container, grid };
+    };
+
+    it('binds the fallback once, however many times quick search is toggled', () => {
+      expect(
+        countRootKeydownBindings(() => {
+          const built = bare();
+          built.grid.setQuickSearch(true);
+          built.grid.setQuickSearch(false);
+          built.grid.setQuickSearch(true);
+          return built;
+        })
+      ).toBe(1);
+    });
+
+    it('does not bind a SECOND listener on a grid that already had one', () => {
+      // The table view's real configuration: keyboard nav on, so the construction-time listener is
+      // already there and the fallback must stand down.
+      expect(
+        countRootKeydownBindings(() => {
+          const container = document.createElement('div');
+          document.body.appendChild(container);
+          const grid = new SolisGrid(container, controllable(ROWS).source, {
+            columns: [{ id: 'symbol', title: 'Symbol' }],
+            quickSearch: false,
+            keyboardNavigation: true,
+            selectionMode: 'multiple',
+          });
+          grid.setQuickSearch(true);
+          return { container, grid };
+        })
+      ).toBe(1);
+    });
+
+    it('is a no-op when the value is unchanged (no duplicate bars)', () => {
+      const { container, grid } = mount();
+      grid.setQuickSearch(true);
+      expect(container.querySelectorAll('.sc-quick')).toHaveLength(1);
+      grid.destroy();
+      container.remove();
+    });
+  });
+
+  // setFlashDurationMs (ADR-0028 §5, #147). Uses this describe's controllable source: a field change
+  // through it drives the same render path a DELTA does, which is where the flash is applied.
+  describe('setFlashDurationMs', () => {
+    const flashMount = (durationMs?: number) => {
+      const container = document.createElement('div');
+      document.body.appendChild(container);
+      const ctl = controllable([{ key: 'A', index: 0, fields: { symbol: '1' } }]);
+      const grid = new SolisGrid(container, ctl.source, {
+        columns: [{ id: 'symbol', title: 'Symbol', flashOnChange: true }],
+        ...(durationMs === undefined ? {} : { flashDurationMs: durationMs }),
+      });
+      const bump = (value: string): void => {
+        ctl.setRows([{ key: 'A', index: 0, fields: { symbol: value } }]);
+      };
+      const flashing = (): number => container.querySelectorAll('.sc-flash-up').length;
+      return { container, grid, bump, flashing };
+    };
+
+    it('honours the constructor value', () => {
+      vi.useFakeTimers();
+      const { container, grid, bump, flashing } = flashMount(50);
+      bump('2');
+      expect(flashing()).toBe(1);
+      vi.advanceTimersByTime(49);
+      expect(flashing()).toBe(1);
+      vi.advanceTimersByTime(1);
+      expect(flashing()).toBe(0);
+      grid.destroy();
+      container.remove();
+      vi.useRealTimers();
+    });
+
+    it('applies a live change to the NEXT batch, not the flash already in flight', () => {
+      // The shared clear timer captures the duration when it is scheduled, so re-arming it mid-flash
+      // would make a slider drag fight the animation it is adjusting. Stated in ADR-0028 §5 and pinned
+      // here so the semantics are a decision rather than an accident.
+      vi.useFakeTimers();
+      const { container, grid, bump, flashing } = flashMount(400);
+      bump('2'); // schedules the clear at 400 ms
+      grid.setFlashDurationMs(20);
+      vi.advanceTimersByTime(20);
+      expect(flashing()).toBe(1); // the in-flight batch still runs to its original 400 ms
+      vi.advanceTimersByTime(380);
+      expect(flashing()).toBe(0);
+
+      bump('3'); // the NEXT batch picks up the new duration
+      expect(flashing()).toBe(1);
+      vi.advanceTimersByTime(20);
+      expect(flashing()).toBe(0);
+      grid.destroy();
+      container.remove();
+      vi.useRealTimers();
+    });
+  });
 });
 
 describe('SolisGrid keyboard navigation (T23)', () => {

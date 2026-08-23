@@ -19,6 +19,7 @@ import {
   PanelSettings,
   useSetting,
   visiblePanelSettings,
+  type SettingDeclaration,
   type SettingsService,
 } from '@soliscode/settings';
 import { useMemo, type ReactElement } from 'react';
@@ -27,12 +28,23 @@ import { buildScopeContext, evaluateAction } from './action-context.js';
 import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
 import type { ActionModel } from './interpreter.js';
+import { panelSettingApplies } from './view-settings.js';
+
+/** Shared empty set — a fresh one per render would be pure allocation for a constant. */
+const EMPTY_VIEW_TYPES: ReadonlySet<string> = new Set();
 
 export interface PanelHeaderBarProps {
   /** The panel's inherited-union actions, tagged with their declaring scope (`resolveWithScope({panel})`). */
   actions: ScopedAction[];
   appId: string;
   panelId: string;
+  /**
+   * The view types this panel is MOUNTED from (ADR-0028 §5) — the applicability filter for its
+   * panel-scoped settings. Omitted means "no view types known", which offers only the framework's own
+   * `chrome.panel-header.*`: the safe end, since offering a setting no view reads is the bug this
+   * filter exists to prevent.
+   */
+  hostedViewTypes?: ReadonlySet<string>;
   settingsService: SettingsService;
   /** Invoke an action against the header's context (the shell routes openPanel/builtin/command). */
   invoke: (action: ActionModel, ctx: ExprContext) => void;
@@ -57,6 +69,7 @@ export function PanelHeaderBar({
   actions,
   appId,
   panelId,
+  hostedViewTypes,
   settingsService,
   invoke,
   onSettingAction,
@@ -117,7 +130,12 @@ export function PanelHeaderBar({
   // an empty popover is worse than no control. In practice the framework's own
   // `chrome.panel-header.labelStyle` is panel-scopeable, so it is present for every app that renders
   // a header at all.
-  const panelSettings = visiblePanelSettings(settingsService);
+  //
+  // Filtered to what THIS panel can consume: a panel-scoped declaration is app-wide, so an app that
+  // declares `grid.*` would otherwise offer grid settings on its chart and gauge panels too.
+  const applies = (decl: SettingDeclaration): boolean =>
+    panelSettingApplies(decl.id, hostedViewTypes ?? EMPTY_VIEW_TYPES);
+  const panelSettings = visiblePanelSettings(settingsService, applies);
   const settingsGear =
     panelSettings.length === 0 ? null : (
       <Popover
@@ -128,6 +146,7 @@ export function PanelHeaderBar({
             service={settingsService}
             appId={appId}
             panelId={panelId}
+            applies={applies}
             onAction={onSettingAction}
           />
         }

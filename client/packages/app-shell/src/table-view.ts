@@ -47,6 +47,12 @@ import type { ThemeEngine } from '@soliscode/theme';
 import type { ViewModel } from './interpreter.js';
 import type { MountedView, PanelHost, ViewAdoptResult } from './panel-host.js';
 import type { SelectionStore } from './selection-store.js';
+import {
+  asFlashDuration,
+  asQuickSearchEnabled,
+  SETTING_FLASH_DURATION_MS,
+  SETTING_QUICK_SEARCH,
+} from './view-settings.js';
 
 /**
  * Server-side services the editable table needs, supplied by the shell as accessors (not captured
@@ -178,6 +184,29 @@ export function mountTableView(
   // The live SUBSCRIBED schema's column ids, captured on the echo — the set the grid can actually render.
   // A re-adopted config that references a column not in this set needs a re-subscribe (→ reload).
   let liveSchemaIds: string[] | undefined;
+  // Panel-scoped grid settings (ADR-0028 §5, #147). The grid is built lazily on the first SUBSCRIBED,
+  // so a watcher cannot just call the setter and be done: a change landing before the grid exists would
+  // be dropped and the grid then born from a stale value — the same lost-write shape as #146. Each
+  // watcher therefore updates the captured value the CONSTRUCTOR reads *and* calls the setter when a
+  // grid is already there. Both offs are released in `dispose`; the service outlives every panel.
+  const settings = host?.settings;
+  // Every read goes through the coercions, on BOTH paths and for the same two reasons (both found in
+  // MR review):
+  //  - a live metadata update that REMOVES a declaration deletes it from the service and notifies
+  //    watchers, and an undeclared id resolves to `undefined`;
+  //  - these ids are app-DECLARED, and `get<T>` is a type assertion rather than a check, so a document
+  //    declaring `grid.flashDurationMs` as a string would put `'fast'` in the flash timer.
+  // Either way the answer is the built-in default, which is where a table with no declaration starts.
+  let flashDurationMs = asFlashDuration(settings?.get(SETTING_FLASH_DURATION_MS));
+  let quickSearchEnabled = asQuickSearchEnabled(settings?.get(SETTING_QUICK_SEARCH));
+  const offFlashSetting = settings?.watch(SETTING_FLASH_DURATION_MS, (value: unknown) => {
+    flashDurationMs = asFlashDuration(value);
+    grid?.setFlashDurationMs(flashDurationMs); // `undefined` restores the grid's own default
+  });
+  const offQuickSearchSetting = settings?.watch(SETTING_QUICK_SEARCH, (value: unknown) => {
+    quickSearchEnabled = asQuickSearchEnabled(value);
+    grid?.setQuickSearch(quickSearchEnabled);
+  });
   // Panel linking (ADR-0016): a link-origin selection from a consume reaction selects + scrolls the row
   // without re-broadcasting. Registered once; the grid is created lazily on SUBSCRIBED (null-checked).
   const offApply = host?.selection.onApply((sel) => {
@@ -553,8 +582,12 @@ export function mountTableView(
       searchable: searchEnabled,
       onSearchChange: searchEnabled ? onSearch : undefined,
       // Client-only find-in-loaded-rows (tables.md T9), available on every table grid (incl. trees);
-      // independent of the server-side `search`, purely local, never persisted.
-      quickSearch: true,
+      // independent of the server-side `search`, purely local, never persisted. Default-on, and
+      // switchable per panel where the app declares `grid.quickSearch` (ADR-0028 §5).
+      quickSearch: quickSearchEnabled,
+      // Row flash highlight duration (#147). `undefined` leaves the grid's own 400 ms default, which is
+      // what an app that declares no `grid.flashDurationMs` gets.
+      flashDurationMs,
       // Keyboard navigation + a single focused cell (tables.md T23) and multi-row selection + clipboard
       // (T20). Selection is keyed by rowKey (survives re-sort) but viewport-scoped for the MVP.
       keyboardNavigation: true,
@@ -736,6 +769,8 @@ export function mountTableView(
       offApply?.();
       offLinkFilter?.();
       offVisibility?.();
+      offFlashSetting?.();
+      offQuickSearchSetting?.();
       // Reset the per-view selection store so a closed/remounting view never leaves a stale selection
       // that a B3 action surface could act on before the new grid reports (ADR-0019 Phase B).
       selectionStore?.clear();

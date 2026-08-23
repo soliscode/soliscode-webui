@@ -139,7 +139,10 @@ from the rendered display string across visible columns; highlight classes are f
 (cleared on row rebind, reconciled after each render, never persisted). The counter labels results
 "loaded rows"; a passive delta re-derives matches but never auto-scrolls — only explicit next/prev
 navigation scrolls, and only the grid body (never page/dock ancestors). The current match is tracked
-by `(rowKey, columnId)` and cleared (not clamped) if it leaves the loaded window.
+by `(rowKey, columnId)` and cleared (not clamped) if it leaves the loaded window. The toolbar is
+present by default and can be turned off per panel (`grid.quickSearch`, ADR-0028 §5) via
+`setQuickSearch`, which adds/removes the bar in place; because that changes the body height it
+re-emits the viewport, and it clears any active find rather than leaving one with no way to clear it.
 
 **Accessibility (Q5).** `role=grid` with `aria-rowcount`/`aria-rowindex` reflecting virtual
 positions; full keyboard operability of grid, header menus, and editors is MVP; WCAG 2.1 AA
@@ -151,7 +154,10 @@ a focused-cell live region announces the focused cell's value on change as the p
 
 - [data-layer](data-layer.md): `ViewportBinding`, `CommandTracker`, status strip from `status()`.
 - [connection](connection.md) (indirect): `SUBSCRIBE_UPDATE`, `VIEWPORT` from state changes.
-- [settings-framework](settings-framework.md): `flashDurationMs` etc. via the settings accessor.
+- [settings-framework](settings-framework.md): `flashDurationMs` and `quickSearch` via the panel
+  host's settings accessor (ADR-0028 §5), applied live through `setFlashDurationMs`/`setQuickSearch`.
+  A flash duration change lands on the next batch — the shared clear timer captures its duration when
+  it is scheduled, so a live edit never re-arms the animation it is adjusting.
 - [theme-engine](theme-engine.md): row height, paddings, flash colors from CSS custom properties.
 - [layout-manager](layout-manager.md): mounted via the panel host contract; view-state get/set.
 

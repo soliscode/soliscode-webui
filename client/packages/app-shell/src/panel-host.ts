@@ -6,6 +6,8 @@
  * panel-linking contract (ADR-0016) a view uses to report user selection and receive link-origin
  * selection.
  */
+import type { SettingsAccessor } from '@soliscode/settings';
+
 import type { ViewModel } from './interpreter.js';
 import { createPanelLinkOverlay, type PanelLinkOverlay } from './panel-link-overlay.js';
 import { createPanelSelection, type PanelSelection } from './panel-selection.js';
@@ -42,6 +44,20 @@ export interface PanelHost {
    * SUBSCRIBE_REJECT, the table's output schema changed (#45).
    */
   requestReload(): void;
+  /**
+   * This view's effective settings, bound to `{ appId, panelId, viewId }` (ADR-0028 §5).
+   *
+   * The seam a mounted view needs to consume a panel-scope setting — before it existed, the only
+   * consumed panel setting was one the SHELL resolved for its own chrome, and a declaration a view
+   * could not read was a control that appeared to work and changed nothing.
+   *
+   * The FULL leaf context, not just the panel: a host is built per view, so binding only the panel
+   * would make `view` scope permanently unreachable from the one place that could consume it.
+   *
+   * Watches installed through this MUST be released in {@link MountedView.dispose} — the service
+   * outlives every panel that subscribes to it.
+   */
+  readonly settings: SettingsAccessor;
 }
 
 /**
@@ -54,7 +70,9 @@ export function createPanelHost(
   viewKey: string,
   viewState: Map<string, unknown>,
   onChange: () => void,
-  reload: () => void
+  reload: () => void,
+  /** This view's settings accessor, already bound to `{ appId, panelId, viewId }` (ADR-0028 §5). */
+  settings: SettingsAccessor
 ): PanelHost {
   return {
     initialViewState: viewState.get(viewKey),
@@ -64,6 +82,7 @@ export function createPanelHost(
     },
     selection: createPanelSelection(),
     link: createPanelLinkOverlay(),
+    settings,
     requestReload: reload,
   };
 }

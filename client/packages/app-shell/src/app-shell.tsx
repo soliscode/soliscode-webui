@@ -142,6 +142,7 @@ import {
 } from './link-coordinator.js';
 import { coalesceReconcile, createLinkMembership } from './link-membership.js';
 import { panelSignature, withPanelScope } from './panel-settings-store.js';
+import { hostedViewTypes } from './view-settings.js';
 import {
   MAIN_WINDOW_KEY,
   parseWorkspace,
@@ -443,6 +444,19 @@ function mountViewCaption(
     // Leave no aria-labelledby pointing at an id that no longer exists, for anyone reusing the element.
     unlabel();
   };
+}
+
+/**
+ * The view id inside a `${panelId}/${viewId}` view key (the key `mountPanel` builds per leaf), for
+ * binding that leaf's settings accessor to the full context (ADR-0028 §5).
+ *
+ * Sliced by the KNOWN panel id rather than split on the first `/`: were a panel id ever to contain a
+ * separator, splitting would hand `view` scope a truncated id that still looked plausible, and a
+ * settings key that is quietly wrong is worse than one that is absent.
+ */
+function viewIdOf(viewKey: string, panelId: string): string | undefined {
+  const prefix = `${panelId}/`;
+  return viewKey.startsWith(prefix) ? viewKey.slice(prefix.length) : undefined;
 }
 
 /**
@@ -1839,6 +1853,10 @@ function MainShell({
   const mountPanelHeader = useCallback(
     (panel: PanelModel, host: HTMLElement): { dispose: () => void } => {
       const panelId = panel.id;
+      // From the panel this header was MOUNTED with, not `modelRef.current` (ADR-0028 §5): a badged
+      // panel keeps running its existing view tree, so its settings must follow the views on screen.
+      // Computed once per mount and reused by every re-render — the types change only on a remount.
+      const viewTypes = hostedViewTypes(panel);
       const portal = mountPortal(`${panelId}:panel-header`, host);
       const render = (): void => {
         const current = modelRef.current;
@@ -1850,6 +1868,7 @@ function MainShell({
             actions={current.actions.resolveWithScope({ kind: 'panel', panelId })}
             appId={current.app.id}
             panelId={panelId}
+            hostedViewTypes={viewTypes}
             settingsService={settingsService}
             invoke={(action, ctx) => {
               invokeActionRef.current(action, ctx);
@@ -2041,9 +2060,21 @@ function MainShell({
             // reloadPanelRef (not reloadPanel) so a mounted view's requestReload routes to the latest
             // reloadPanel without adding it to this closure's deps (which would churn the mount closures).
             (viewKey) =>
-              createPanelHost(viewKey, viewStateRef.current, scheduleSave, () => {
-                reloadPanelRef.current(panelId);
-              }),
+              createPanelHost(
+                viewKey,
+                viewStateRef.current,
+                scheduleSave,
+                () => {
+                  reloadPanelRef.current(panelId);
+                },
+                // ADR-0028 §5: the leaf context, so a view can read its panel's settings (and, when
+                // a view-scope surface exists, its own).
+                settingsService.accessor({
+                  appId: model.app.id,
+                  panelId,
+                  viewId: viewIdOf(viewKey, panelId),
+                })
+              ),
             editingServices,
             engine,
             frames,
@@ -2074,6 +2105,9 @@ function MainShell({
       mountViewToolbar,
       openRowMenu,
       captionSeam,
+      // Stable (useState), so this never re-churns the mount closures — listed because they now build
+      // each view's settings accessor from it (ADR-0028 §5).
+      settingsService,
     ]
   );
 
@@ -2098,9 +2132,20 @@ function MainShell({
               // reloadPanelRef so a mounted view's requestReload reloads its panel via the latest
               // reloadPanel without churning this closure's deps (see openWith).
               (viewKey) =>
-                createPanelHost(viewKey, viewStateRef.current, scheduleSave, () => {
-                  reloadPanelRef.current(contentId);
-                }),
+                createPanelHost(
+                  viewKey,
+                  viewStateRef.current,
+                  scheduleSave,
+                  () => {
+                    reloadPanelRef.current(contentId);
+                  },
+                  // ADR-0028 §5 — the leaf context, same as the openWith path above.
+                  settingsService.accessor({
+                    appId: model.app.id,
+                    panelId: contentId,
+                    viewId: viewIdOf(viewKey, contentId),
+                  })
+                ),
               editingServices,
               engine,
               frames,
@@ -2131,6 +2176,9 @@ function MainShell({
       mountViewToolbar,
       openRowMenu,
       captionSeam,
+      // Stable (useState), so this never re-churns the mount closures — listed because they now build
+      // each view's settings accessor from it (ADR-0028 §5).
+      settingsService,
     ]
   );
 

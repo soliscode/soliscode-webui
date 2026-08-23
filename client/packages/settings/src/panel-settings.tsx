@@ -22,23 +22,42 @@ export interface PanelSettingsProps {
   service: SettingsService;
   appId: string;
   panelId: string;
+  /**
+   * Applicability filter (ADR-0028 §5): keep only declarations THIS panel can actually consume.
+   *
+   * Injected rather than decided here: which ids a panel consumes depends on the view types it hosts,
+   * which is app-shell knowledge. Omitted means "every visible panel-scope declaration", which is what
+   * a host with no view model (the settings package's own tests) wants.
+   */
+  applies?: (decl: SettingDeclaration) => boolean;
   /** Audit hook, as the dialog's — `setting.changed` / `setting.reset`. */
   onAction?: (action: string, detail: Record<string, unknown>) => void;
 }
 
-/** The visible panel-scope declarations — the predicate the header uses to decide on the gear. */
-export function visiblePanelSettings(service: SettingsService): SettingDeclaration[] {
-  return service.declarations('panel').filter((d) => d.ui?.hidden !== true);
+/**
+ * The visible panel-scope declarations for one panel — the predicate the header uses to decide on the
+ * gear, and the list the popover renders. The two MUST come from this one function: a trigger that
+ * opens an empty popover is the same defect as a popover with no trigger.
+ */
+export function visiblePanelSettings(
+  service: SettingsService,
+  applies?: (decl: SettingDeclaration) => boolean
+): SettingDeclaration[] {
+  return service
+    .declarations('panel')
+    .filter((d) => d.ui?.hidden !== true)
+    .filter((d) => applies?.(d) ?? true);
 }
 
 export function PanelSettings({
   service,
   appId,
   panelId,
+  applies,
   onAction,
 }: PanelSettingsProps): ReactElement {
   const ctx = useMemo(() => ({ appId, panelId }), [appId, panelId]);
-  const decls = visiblePanelSettings(service);
+  const decls = visiblePanelSettings(service, applies);
 
   // The row's contract (see SettingRow): re-render on ANY committed mutation, not just ones that
   // change an effective value, or the source badge and Reset go stale the moment they are used.
