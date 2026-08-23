@@ -1,5 +1,5 @@
 import { compile, type ExprContext } from '@soliscode/expr';
-import { SettingsService } from '@soliscode/settings';
+import { SettingsService, type SettingDeclaration } from '@soliscode/settings';
 import { fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -213,5 +213,90 @@ describe('PanelHeaderBar — invocation', () => {
     expect(ctx['panel']).toEqual({ id: 'panel.x' });
     expect(ctx['app']).toEqual({ id: 'app' });
     expect(ctx['selection']).toBeUndefined();
+  });
+});
+
+describe('panel settings gear (ADR-0028, #146)', () => {
+  const decl = (over: Partial<SettingDeclaration> = {}): SettingDeclaration => ({
+    id: 'chrome.panel-header.labelStyle',
+    title: 'Panel header label style',
+    type: 'enum',
+    default: 'both',
+    values: ['icon', 'text', 'both'],
+    scopes: ['global', 'app', 'panel'],
+    ...over,
+  });
+
+  const renderHeader = (svc: SettingsService, actions: ScopedAction[] = []) =>
+    render(
+      <PanelHeaderBar
+        actions={actions}
+        appId="a"
+        panelId="panel.p"
+        settingsService={svc}
+        invoke={() => undefined}
+      />
+    );
+
+  it('renders the strip for a panel with settings and NO actions', () => {
+    // The header used to return null on "no visible actions"; the gear would have had nowhere to live.
+    const svc = new SettingsService();
+    svc.register(decl());
+    renderHeader(svc);
+    expect(document.querySelector('[data-panel-settings-trigger="panel.p"]')).not.toBeNull();
+  });
+
+  it('hides the gear when no panel-scoped declaration is visible', () => {
+    const svc = new SettingsService();
+    svc.register(decl({ scopes: ['global', 'app'] })); // not panel-scopeable
+    renderHeader(svc);
+    expect(document.querySelector('[data-panel-settings-trigger="panel.p"]')).toBeNull();
+  });
+
+  it('hides the gear for a panel-scoped declaration marked hidden', () => {
+    const svc = new SettingsService();
+    svc.register(decl({ ui: { hidden: true } }));
+    renderHeader(svc);
+    expect(document.querySelector('[data-panel-settings-trigger="panel.p"]')).toBeNull();
+  });
+
+  it('the HEADER honours a panel override — its accessor is bound to the panel', async () => {
+    // Asserted through the rendered header, not through an accessor built in the test: without
+    // `panelId` in the header's OWN accessor context the cascade skips panel scope and every override
+    // is dead on arrival — and a test that builds its own accessor passes right through that bug.
+    const svc = new SettingsService();
+    svc.register(decl());
+    await svc
+      .accessor({ appId: 'a', panelId: 'panel.p' })
+      .set('chrome.panel-header.labelStyle', 'icon', 'panel');
+
+    renderHeader(svc, [{ action: model({ id: 'p', label: 'Panel' }), scope: 'panel' }]);
+    // `data-label-style` is the resolved style the header actually applied. Asserted instead of the
+    // accessible name because icon mode deliberately keeps `aria-label = label`, and an icon-less
+    // action falls back to text anyway — so the name could never distinguish the two.
+    expect(document.querySelector('[data-action="p"]')?.getAttribute('data-label-style')).toBe(
+      'icon'
+    );
+  });
+
+  it('a panel override does not leak to another panel', async () => {
+    const svc = new SettingsService();
+    svc.register(decl());
+    await svc
+      .accessor({ appId: 'a', panelId: 'panel.p' })
+      .set('chrome.panel-header.labelStyle', 'icon', 'panel');
+
+    render(
+      <PanelHeaderBar
+        actions={[{ action: model({ id: 'p', label: 'Panel' }), scope: 'panel' }]}
+        appId="a"
+        panelId="panel.other"
+        settingsService={svc}
+        invoke={() => undefined}
+      />
+    );
+    expect(document.querySelector('[data-action="p"]')?.getAttribute('data-label-style')).toBe(
+      'both'
+    ); // the other panel keeps the inherited style
   });
 });

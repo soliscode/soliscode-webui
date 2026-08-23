@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { SettingsService } from '@soliscode/settings';
 import type {
   ConnectionClient,
   MetadataUpdateMessage,
@@ -2443,5 +2444,109 @@ describe('sound overrides are applied to the sound map (ADR-0027, #145)', () => 
       expect(played).toEqual(['custom.ogg']); // NOT fill.ogg — applied without anyone touching it
     });
     hasFocus.mockRestore();
+  });
+});
+
+describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
+  // The service resolves panel values from its OWN map keyed by panelId, so pruning the workspace
+  // document is not enough: without clearing the service too, a panel closed and reopened in the same
+  // session still resolves overrides the document has already discarded — persisted and live state
+  // disagreeing, which is worse than either policy on its own.
+  it('clearing a panel scope through applyExternal makes the override stop resolving', () => {
+    const svc = new SettingsService();
+    svc.register({
+      id: 'chrome.panel-header.labelStyle',
+      title: 'Panel header label style',
+      type: 'enum',
+      default: 'both',
+      values: ['icon', 'text', 'both'],
+      scopes: ['global', 'app', 'panel'],
+    });
+    svc.applyExternal('panel', 'panel.p', [
+      { id: 'chrome.panel-header.labelStyle', value: 'icon' },
+    ]);
+    const acc = svc.accessor({ appId: 'a', panelId: 'panel.p' });
+    expect(acc.get('chrome.panel-header.labelStyle')).toBe('icon');
+
+    // What the shell does when reconcile prunes a closed panel.
+    svc.applyExternal('panel', 'panel.p', []);
+    expect(acc.get('chrome.panel-header.labelStyle')).toBe('both'); // back to the inherited value
+  });
+
+  it('a panel-scope write through the SHELL reaches the workspace document', async () => {
+    // The store test pins the ordering PATTERN; this pins that the shell actually follows it.
+    // `SettingsService.write()` notifies before awaiting `store.save()`, so a subscription that
+    // samples the framework map synchronously sees pre-write state, schedules nothing, and the
+    // override is lost on reload. Mutating the shell back to a synchronous sample fails HERE and
+    // nowhere else — which is why this exists alongside the pattern test.
+    const conn = makeConnection();
+    render(<AppShell model={interpret(METADATA)} connection={conn.client} />);
+    await waitFor(() => {
+      expect(conn.loadCount()).toBe(2);
+    });
+    await flushMicrotasks();
+    await openViaCatalog('Prices');
+    await waitFor(() => {
+      expect(conn.saves.length).toBeGreaterThan(0);
+    });
+
+    // The gear is on the opened panel's header.
+    const trigger = await waitFor(() => {
+      const el = document.querySelector('[data-panel-settings-trigger]');
+      expect(el, 'the panel gear should be present').not.toBeNull();
+      return el as Element;
+    });
+    fireEvent.click(trigger);
+    const row = await waitFor(() => {
+      const el = document.querySelector('[data-panel-settings] [data-setting-row] .ant-select');
+      expect(el, 'the panel settings row should render').not.toBeNull();
+      return el as Element;
+    });
+
+    // Pick a non-default label style, the way a user would.
+    fireEvent.mouseDown(row);
+    const option = await waitFor(() => {
+      const el = document.querySelector('.ant-select-item-option[title="icon"]');
+      expect(el).not.toBeNull();
+      return el as Element;
+    });
+    fireEvent.click(option);
+
+    // The workspace document must gain the override — which only happens if the write scheduled a
+    // save AND the serializer carries the new field.
+    await waitFor(
+      () => {
+        expect(conn.saves.at(-1)?.document ?? '').toContain('chrome.panel-header.labelStyle');
+      },
+      { timeout: 5000 }
+    );
+  });
+
+  it('two panels keep independent overrides', () => {
+    // The property the (window, panelId) identity exists for, at the service level.
+    const svc = new SettingsService();
+    svc.register({
+      id: 'chrome.panel-header.labelStyle',
+      title: 'Panel header label style',
+      type: 'enum',
+      default: 'both',
+      values: ['icon', 'text', 'both'],
+      scopes: ['global', 'app', 'panel'],
+    });
+    svc.applyExternal('panel', 'panel.a', [
+      { id: 'chrome.panel-header.labelStyle', value: 'icon' },
+    ]);
+    svc.applyExternal('panel', 'panel.b', [
+      { id: 'chrome.panel-header.labelStyle', value: 'text' },
+    ]);
+    expect(
+      svc.accessor({ appId: 'a', panelId: 'panel.a' }).get('chrome.panel-header.labelStyle')
+    ).toBe('icon');
+    expect(
+      svc.accessor({ appId: 'a', panelId: 'panel.b' }).get('chrome.panel-header.labelStyle')
+    ).toBe('text');
+    expect(
+      svc.accessor({ appId: 'a', panelId: 'panel.c' }).get('chrome.panel-header.labelStyle')
+    ).toBe('both');
   });
 });

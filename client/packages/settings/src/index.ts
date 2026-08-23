@@ -29,3 +29,4 @@ export type {
   SettingsStore,
   Unsubscribe,
 } from './types.js';
+export { PanelSettings, visiblePanelSettings } from './panel-settings.js';

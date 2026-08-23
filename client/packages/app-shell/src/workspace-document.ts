@@ -21,9 +21,18 @@ export const WORKSPACE_DOCUMENT_VERSION = 2;
 /** The main window's stable saved-window key (layout-manager.md §Multi-window v2). */
 export const MAIN_WINDOW_KEY = 'w-main';
 
-/** Framework-owned per-panel state (ADR-0016): the panel's link channel, separate from view state. */
+/**
+ * Framework-owned per-panel state (ADR-0016): the panel's link channel and its panel-scope setting
+ * overrides, separate from view state.
+ *
+ * `settings` is the durable home of `panel`-scope settings (ADR-0028). It lives HERE, per window,
+ * because panel ids are deliberately not unique workspace-wide — the identity of "this panel" is
+ * `(window key, panelId)`, and the settings resource is not addressable at panel scope anyway.
+ */
 export interface PanelFramework {
   linkChannel?: string;
+  /** Panel-scope setting overrides for THIS window's instance of this panel (ADR-0028). */
+  settings?: Record<string, unknown>;
 }
 
 /** Advisory window placement (best-effort — browsers may ignore it; never promised). */
@@ -162,13 +171,34 @@ function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {};
 }
 
-/** Read the per-panel framework map, keeping only well-formed `{ linkChannel }` string entries. */
+/**
+ * Read the per-panel framework map, keeping only well-formed fields.
+ *
+ * Field-wise rather than entry-wise (ADR-0028): the previous version kept an entry only if it had a
+ * string `linkChannel`, which would have silently dropped a settings-only panel on every reload —
+ * and dropped a valid `settings` map alongside a malformed channel. An entry survives if EITHER
+ * field is well-formed; a panel with neither contributes nothing, as before.
+ */
 function asPanelFramework(value: unknown): Record<string, PanelFramework> {
   const out: Record<string, PanelFramework> = {};
   for (const [panelId, entry] of Object.entries(asRecord(value))) {
-    const channel = (entry as { linkChannel?: unknown } | null)?.linkChannel;
+    const raw = entry as { linkChannel?: unknown; settings?: unknown } | null;
+    const channel = raw?.linkChannel;
+    // Values are opaque (any JSON a declaration allows), so only the MAP shape is checked here; the
+    // settings service discards a value its declaration rejects at load, as it does for any scope.
+    const settings =
+      typeof raw?.settings === 'object' && raw.settings !== null && !Array.isArray(raw.settings)
+        ? (raw.settings as Record<string, unknown>)
+        : undefined;
+    const kept: PanelFramework = {};
     if (typeof channel === 'string') {
-      out[panelId] = { linkChannel: channel };
+      kept.linkChannel = channel;
+    }
+    if (settings !== undefined && Object.keys(settings).length > 0) {
+      kept.settings = settings;
+    }
+    if (kept.linkChannel !== undefined || kept.settings !== undefined) {
+      out[panelId] = kept;
     }
   }
   return out;

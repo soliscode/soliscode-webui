@@ -1,4 +1,5 @@
 import type { ConnectionClient } from '@soliscode/connection';
+import type { PanelFramework } from './workspace-document.js';
 import { describe, expect, it, vi } from 'vitest';
 
 import { coalesceReconcile, createLinkMembership } from './link-membership.js';
@@ -17,7 +18,7 @@ function fakeConnection() {
 describe('createLinkMembership', () => {
   it('set(channel) joins the bus, records framework state, audits link, and notifies subscribers', () => {
     const { connection, join, recordAction } = fakeConnection();
-    const framework = new Map<string, string>();
+    const framework = new Map<string, PanelFramework>();
     const membership = createLinkMembership(connection, framework);
     const changed = vi.fn();
     membership.subscribe(changed);
@@ -25,7 +26,7 @@ describe('createLinkMembership', () => {
     membership.set('panel.prices', 'red');
 
     expect(join).toHaveBeenCalledWith('panel.prices', 'red');
-    expect(framework.get('panel.prices')).toBe('red');
+    expect(framework.get('panel.prices')?.linkChannel).toBe('red');
     expect(membership.get('panel.prices')).toBe('red');
     expect(recordAction).toHaveBeenCalledWith(
       'panel.link',
@@ -37,7 +38,7 @@ describe('createLinkMembership', () => {
 
   it('set(none) leaves the bus, clears the framework state, and audits unlink', () => {
     const { connection, leave, recordAction } = fakeConnection();
-    const framework = new Map([['p', 'red']]);
+    const framework = new Map([['p', { linkChannel: 'red' }]]);
     const membership = createLinkMembership(connection, framework);
 
     membership.set('p', 'none');
@@ -70,8 +71,8 @@ describe('createLinkMembership', () => {
   it('reconcile leaves + forgets panels that are no longer live, keeps the rest', () => {
     const { connection, leave } = fakeConnection();
     const framework = new Map([
-      ['open', 'red'],
-      ['closed', 'blue'],
+      ['open', { linkChannel: 'red' }],
+      ['closed', { linkChannel: 'blue' }],
     ]);
     const membership = createLinkMembership(connection, framework);
     const cb = vi.fn();
@@ -82,7 +83,7 @@ describe('createLinkMembership', () => {
     expect(leave).toHaveBeenCalledWith('closed');
     expect(leave).not.toHaveBeenCalledWith('open');
     expect(framework.has('closed')).toBe(false);
-    expect(framework.get('open')).toBe('red');
+    expect(framework.get('open')?.linkChannel).toBe('red');
     expect(cb).toHaveBeenCalledWith('closed', 'none'); // tab notified it's now unlinked
   });
 });
@@ -90,7 +91,7 @@ describe('createLinkMembership', () => {
 describe('coalesceReconcile (within-window move guard, issue #58 item 1)', () => {
   it('a synchronous remove→add (an in-place move) keeps the panel’s channel; a real close forgets it', () => {
     const { connection, leave } = fakeConnection();
-    const framework = new Map([['A', 'red']]);
+    const framework = new Map([['A', { linkChannel: 'red' }]]);
     const membership = createLinkMembership(connection, framework);
 
     // Drive the microtask flush deterministically — collect scheduled tasks instead of queueMicrotask.
@@ -115,7 +116,7 @@ describe('coalesceReconcile (within-window move guard, issue #58 item 1)', () =>
       t();
     });
     expect(leave).not.toHaveBeenCalled(); // 'A' was live again by flush time — channel kept
-    expect(framework.get('A')).toBe('red');
+    expect(framework.get('A')?.linkChannel).toBe('red');
 
     // A genuine close (panel stays absent through the flush) still forgets the channel, one tick later.
     live = new Set<string>();
@@ -129,7 +130,7 @@ describe('coalesceReconcile (within-window move guard, issue #58 item 1)', () =>
 
   it('defaults to queueMicrotask: reconcile runs once after the current synchronous burst', async () => {
     const { connection, leave } = fakeConnection();
-    const membership = createLinkMembership(connection, new Map([['A', 'red']]));
+    const membership = createLinkMembership(connection, new Map([['A', { linkChannel: 'red' }]]));
     let live = new Set(['A']);
     const schedule = coalesceReconcile(() => {
       membership.reconcile(live);
@@ -143,5 +144,45 @@ describe('coalesceReconcile (within-window move guard, issue #58 item 1)', () =>
 
     await Promise.resolve(); // flush the microtask queue
     expect(leave).not.toHaveBeenCalled(); // 'A' live again by flush → kept
+  });
+});
+
+describe('field-level framework mutations (ADR-0028, #146)', () => {
+  it('unlinking clears only the channel, keeping panel settings', () => {
+    // Before ADR-0028 an entry held only a channel, so unlink deleted the whole entry. With settings
+    // living there too, that would have discarded a panel's overrides as a side effect of unlinking.
+    const { connection } = fakeConnection();
+    const framework = new Map<string, PanelFramework>([
+      ['p', { linkChannel: 'red', settings: { 'x.y': 3 } }],
+    ]);
+    createLinkMembership(connection, framework).set('p', 'none');
+    expect(framework.get('p')).toEqual({ settings: { 'x.y': 3 } });
+  });
+
+  it('unlinking a settings-free panel still removes the entry', () => {
+    const { connection } = fakeConnection();
+    const framework = new Map<string, PanelFramework>([['p', { linkChannel: 'red' }]]);
+    createLinkMembership(connection, framework).set('p', 'none');
+    expect(framework.has('p')).toBe(false);
+  });
+
+  it('linking preserves settings already on the entry', () => {
+    const { connection } = fakeConnection();
+    const framework = new Map<string, PanelFramework>([['p', { settings: { 'x.y': 3 } }]]);
+    createLinkMembership(connection, framework).set('p', 'red');
+    expect(framework.get('p')).toEqual({ settings: { 'x.y': 3 }, linkChannel: 'red' });
+  });
+
+  it('reconcile removes the WHOLE entry for a closed panel, settings included', () => {
+    // The one case where deleting everything is right: the panel is gone, and ADR-0028 adopts that
+    // pruning rather than letting a closed panel's overrides outlive it.
+    const { connection } = fakeConnection();
+    const framework = new Map<string, PanelFramework>([
+      ['closed', { linkChannel: 'red', settings: { 'x.y': 3 } }],
+      ['open', { settings: { 'x.y': 4 } }],
+    ]);
+    createLinkMembership(connection, framework).reconcile(new Set(['open']));
+    expect(framework.has('closed')).toBe(false);
+    expect(framework.get('open')).toEqual({ settings: { 'x.y': 4 } });
   });
 });

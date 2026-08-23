@@ -830,7 +830,12 @@ function chromeLabelStyleSettings(root: Json): SettingDeclaration[] {
       type: 'enum',
       default: fallback,
       values: [...LABEL_STYLES],
-      scopes: ['global', 'app'],
+      scopes:
+        // ADR-0028: the panel-header container is per-PANEL chrome, so its label style is the one
+        // framework setting a panel may override for itself — and the only genuinely consumed
+        // setting that makes the panel settings menu demonstrable. The other containers are window
+        // chrome and stay global/app.
+        container.id === 'panel-header' ? ['global', 'app', 'panel'] : ['global', 'app'],
       ui: { group: 'Chrome' },
     };
   });
