@@ -1,6 +1,7 @@
 /**
  * The panel-scope store arm (ADR-0028, #146) — the half that decides where a panel override lives.
  */
+import { SettingsService } from '@soliscode/settings';
 import { describe, expect, it, vi } from 'vitest';
 
 import { panelScopedValues, panelSignature, withPanelScope } from './panel-settings-store.js';
@@ -122,5 +123,69 @@ describe('panelSignature', () => {
       ['panel.b', { settings: { 'x.y': 2 } }],
     ]);
     expect(panelSignature(one)).toBe(panelSignature(other));
+  });
+});
+
+describe('a panel write schedules a workspace save (the ordering that lost it)', () => {
+  // The bug this pins: `SettingsService.write()` notifies listeners BEFORE awaiting `store.save()`,
+  // so a listener that samples the framework map synchronously sees the state from before the store
+  // wrote — an unchanged signature, no save scheduled, and the override gone on the next reload. It
+  // survived a manual round-trip check because an unrelated event happened to schedule a save inside
+  // the debounce window, which is exactly why this is a test and not an eyeball.
+  const declaration = {
+    id: 'chrome.panel-header.labelStyle',
+    title: 'Panel header label style',
+    type: 'enum' as const,
+    default: 'both',
+    values: ['icon', 'text', 'both'],
+    scopes: ['global' as const, 'app' as const, 'panel' as const],
+  };
+
+  const wire = () => {
+    const framework = new Map<string, PanelFramework>();
+    const svc = new SettingsService({ store: withPanelScope(delegate(), { framework }) });
+    svc.register(declaration);
+    let signature = panelSignature(framework);
+    const scheduled = vi.fn();
+    // The shell's subscription, verbatim in shape: sample on a MICROTASK, after the store's write.
+    svc.onChange(() => {
+      queueMicrotask(() => {
+        const next = panelSignature(framework);
+        if (next !== signature) {
+          signature = next;
+          scheduled();
+        }
+      });
+    });
+    return { svc, framework, scheduled };
+  };
+
+  it('schedules a save for a panel write', async () => {
+    const { svc, scheduled } = wire();
+    await svc
+      .accessor({ appId: 'a', panelId: 'panel.p' })
+      .set('chrome.panel-header.labelStyle', 'icon', 'panel');
+    await Promise.resolve();
+    expect(scheduled).toHaveBeenCalled();
+  });
+
+  it('schedules a save for a panel RESET, which is the same ordering', async () => {
+    const { svc, scheduled } = wire();
+    const acc = svc.accessor({ appId: 'a', panelId: 'panel.p' });
+    await acc.set('chrome.panel-header.labelStyle', 'icon', 'panel');
+    await Promise.resolve();
+    scheduled.mockClear();
+    await acc.reset('chrome.panel-header.labelStyle', 'panel');
+    await Promise.resolve();
+    expect(scheduled).toHaveBeenCalled();
+  });
+
+  it('does NOT schedule a save for a global write', async () => {
+    // The gate's whole purpose: the change feed carries global/app writes too, and rewriting an
+    // unchanged workspace document on each of those is pure noise.
+    const { svc, scheduled } = wire();
+    await svc.accessor({}).set('chrome.panel-header.labelStyle', 'icon', 'global');
+    await Promise.resolve();
+    expect(scheduled).not.toHaveBeenCalled();
   });
 });

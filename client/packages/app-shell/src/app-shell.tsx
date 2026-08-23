@@ -1694,15 +1694,24 @@ function MainShell({
   // deliberately knows nothing about React — so the save is scheduled here, the same way a link
   // change is. Gated on a signature so a global/app write, which fires this too, does not rewrite an
   // unchanged workspace document on every keystroke.
+  //
+  // Sampled on a MICROTASK, not inline: `SettingsService.write()` notifies listeners BEFORE awaiting
+  // `store.save()`, so reading the map here synchronously sees the state from before the store wrote
+  // — an unchanged signature, no save scheduled, and the override lost on the next reload. (This is
+  // not theoretical: it survived a manual round-trip check only because some unrelated event happened
+  // to schedule a save inside the debounce window.) The microtask runs after the store's synchronous
+  // mutation, so the signature it reads is the one that matters.
   const panelSignatureRef = useRef<string>('');
   useEffect(() => {
     panelSignatureRef.current = panelSignature(panelFramework);
     return settingsService.onChange(() => {
-      const next = panelSignature(panelFramework);
-      if (next !== panelSignatureRef.current) {
-        panelSignatureRef.current = next;
-        scheduleSaveRef.current();
-      }
+      queueMicrotask(() => {
+        const next = panelSignature(panelFramework);
+        if (next !== panelSignatureRef.current) {
+          panelSignatureRef.current = next;
+          scheduleSaveRef.current();
+        }
+      });
     });
   }, [settingsService, panelFramework]);
 
@@ -1816,6 +1825,9 @@ function MainShell({
         const current = modelRef.current;
         portal.render(
           <PanelHeaderBar
+            onSettingAction={(action, detail) => {
+              connection.recordAction(action, { detail });
+            }}
             actions={current.actions.resolveWithScope({ kind: 'panel', panelId })}
             appId={current.app.id}
             panelId={panelId}

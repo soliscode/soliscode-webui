@@ -36,6 +36,12 @@ export interface PanelHeaderBarProps {
   settingsService: SettingsService;
   /** Invoke an action against the header's context (the shell routes openPanel/builtin/command). */
   invoke: (action: ActionModel, ctx: ExprContext) => void;
+  /**
+   * Audit hook for panel-scope settings edits (`setting.changed` / `setting.reset`), as the settings
+   * dialog has. Without it a panel-scope edit is the only settings change that leaves no ACTION_LOG
+   * trail — the row emits the event, and dropping it here would silently lose it.
+   */
+  onSettingAction?: (action: string, detail: Record<string, unknown>) => void;
 }
 
 const HEADER_STYLE = {
@@ -53,6 +59,7 @@ export function PanelHeaderBar({
   panelId,
   settingsService,
   invoke,
+  onSettingAction,
 }: PanelHeaderBarProps): ReactElement | null {
   // ADR-0028: bound to the PANEL, not just the app. Without `panelId` the cascade skips panel scope
   // entirely, so every panel override would resolve to nothing — the same defect as #145's app-scope
@@ -116,7 +123,14 @@ export function PanelHeaderBar({
       <Popover
         trigger="click"
         placement="bottomRight"
-        content={<PanelSettings service={settingsService} appId={appId} panelId={panelId} />}
+        content={
+          <PanelSettings
+            service={settingsService}
+            appId={appId}
+            panelId={panelId}
+            onAction={onSettingAction}
+          />
+        }
       >
         <Button
           type="text"
