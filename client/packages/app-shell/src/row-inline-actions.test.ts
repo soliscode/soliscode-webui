@@ -205,6 +205,17 @@ describe('guard memoization — keeping evaluation off the hot path (ADR-0019 L3
     handle.dispose();
   });
 
+  it('re-evaluates when a watched value changes TYPE but not its text', () => {
+    // `String(1)` and `String('1')` are the same string; the evaluator compares strictly, so the
+    // guard's verdict flips across exactly that pair. An untyped key said nothing had moved.
+    const { handle, button } = counting('row.qty == 1');
+    handle.update(row({ qty: 1 }));
+    expect(button()?.disabled).toBe(false);
+    handle.update(row({ qty: '1' })); // same text, different type ⇒ `== 1` is now false
+    expect(button()?.disabled).toBe(true);
+    handle.dispose();
+  });
+
   it('re-evaluates unconditionally when the guard reads the row in a way it cannot analyse', () => {
     // `row[expr]` names a property only known at runtime. The fail direction has to be
     // "re-evaluate", never "assume nothing changed".

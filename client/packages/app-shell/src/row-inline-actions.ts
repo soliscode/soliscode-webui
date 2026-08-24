@@ -235,7 +235,10 @@ function memoKey(row: PanelRow, watched: Set<string> | undefined): string | unde
       // per row than the guard evaluations this is avoiding, so such a field simply is not memoized.
       return undefined;
     }
-    parts.push(`${field}\u0000${String(value)}`);
+    // The TYPE is part of the key. `String(1)` and `String('1')` are the same string, and so are
+    // `true` and `'true'` — but the expression evaluator compares strictly, so a guard's verdict can
+    // change across exactly that pair while an untyped key says nothing moved. Found in MR review.
+    parts.push(`${field}\u0000${typeof value}\u0000${String(value)}`);
   }
   return parts.join('\u0001');
 }
