@@ -7,7 +7,7 @@
  * catalog dialog (ADR-0022 slice 3; catalog-dialog.tsx).
  */
 import { LabeledAction, type LabelStyle } from '@soliscode/components';
-import type { SettingsAccessor, SettingsService } from '@soliscode/settings';
+import type { SettingsService } from '@soliscode/settings';
 import { useMemo, type ReactElement } from 'react';
 
 import { presentAction, useSettingsRefresh } from './action-presentation.js';
@@ -63,7 +63,7 @@ function renderAction(
   action: ActionModel,
   labelStyle: LabelStyle,
   invoke: (action: ActionModel) => void,
-  settings: SettingsAccessor | undefined
+  settings: { service: SettingsService; appId: string; ctx: Record<string, unknown> } | undefined
 ): ReactElement {
   return (
     <LabeledAction
@@ -92,9 +92,13 @@ export function MenuBar({
   settingsService,
   appId,
 }: MenuBarProps): ReactElement | null {
+  // The menu bar's context is the app — no panel, no view — so every toggle here resolves to `app`
+  // scope, which is exactly what `settingScopeForAction('global')` gives them.
   const settings = useMemo(
     () =>
-      settingsService && appId !== undefined ? settingsService.accessor({ appId }) : undefined,
+      settingsService && appId !== undefined
+        ? { service: settingsService, appId, ctx: {} }
+        : undefined,
     [settingsService, appId]
   );
   useSettingsRefresh(settingsService);

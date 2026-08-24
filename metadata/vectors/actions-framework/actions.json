@@ -2874,7 +2874,7 @@
       },
       "server": {
         "valid": false,
-        "errorsContain": ["not valid at row scope"]
+        "errorsContain": ["not supported at row scope"]
       },
       "client": {
         "actionIds": [],
@@ -3721,6 +3721,432 @@
                   "setting": "grid.quickSearch"
                 },
                 "icon": null
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["qs"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "slice 1a: a VIEW-scope settings toggle is rejected and dropped \u2014 no store routes view scope",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "QS",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel", "view"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              },
+              "actions": [
+                {
+                  "name": "qs",
+                  "label": "Quick search",
+                  "control": "toggle",
+                  "icons": {
+                    "on": "eye",
+                    "off": "eye-off"
+                  },
+                  "state": {
+                    "setting": "grid.quickSearch"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["not supported at view scope"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "view",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a72: a toggle over a framework-RESERVED setting id is rejected at publish",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "theme.someFlag",
+            "title": "T",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "qs",
+                "label": "Quick search",
+                "control": "toggle",
+                "icons": {
+                  "on": "eye",
+                  "off": "eye-off"
+                },
+                "state": {
+                  "setting": "theme.someFlag"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["framework-reserved id"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["qs"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "parity: `control: null` is ABSENT on both sides (the button default)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "QS",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel", "view"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "b",
+                "label": "B",
+                "control": null,
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["b"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "parity: `state: null` on a button is ABSENT on both sides",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "QS",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel", "view"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "b",
+                "label": "B",
+                "state": null,
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["b"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "parity: `target: null` on a settings toggle is ABSENT \u2014 the toggle stays valid",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "QS",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel", "view"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "qs",
+                "label": "Quick search",
+                "control": "toggle",
+                "icons": {
+                  "on": "eye",
+                  "off": "eye-off"
+                },
+                "state": {
+                  "setting": "grid.quickSearch"
+                },
+                "target": null
               }
             ]
           }

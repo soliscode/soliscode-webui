@@ -35,7 +35,11 @@ function service(value?: unknown): SettingsService {
   }
   return svc;
 }
-const accessor = (svc: SettingsService) => svc.accessor({ appId: 'a', panelId: 'p' });
+const binding = (svc: SettingsService, ctx: Record<string, unknown> = { panel: { id: 'p' } }) => ({
+  service: svc,
+  appId: 'a',
+  ctx,
+});
 
 describe('presentAction (ADR-0029 §1/§4)', () => {
   const opts = { enabled: true, onInvoke: vi.fn() };
@@ -45,17 +49,15 @@ describe('presentAction (ADR-0029 §1/§4)', () => {
   });
 
   it('reads a settings-backed toggle through the surface accessor', () => {
-    const on = presentAction(toggle(), { ...opts, settings: accessor(service(true)) });
-    const off = presentAction(toggle(), { ...opts, settings: accessor(service(false)) });
+    const on = presentAction(toggle(), { ...opts, settings: binding(service(true)) });
+    const off = presentAction(toggle(), { ...opts, settings: binding(service(false)) });
     expect(on.pressed).toBe(true);
     expect(off.pressed).toBe(false);
   });
 
   it('picks the glyph from `icons` by state — the glyph IS the state', () => {
-    expect(presentAction(toggle(), { ...opts, settings: accessor(service(true)) }).icon).toBe(
-      'eye'
-    );
-    expect(presentAction(toggle(), { ...opts, settings: accessor(service(false)) }).icon).toBe(
+    expect(presentAction(toggle(), { ...opts, settings: binding(service(true)) }).icon).toBe('eye');
+    expect(presentAction(toggle(), { ...opts, settings: binding(service(false)) }).icon).toBe(
       'eye-off'
     );
   });
@@ -81,7 +83,7 @@ describe('presentAction (ADR-0029 §1/§4)', () => {
         scopes: ['global', 'app', 'panel'],
       },
     ]);
-    expect(presentAction(toggle(), { ...opts, settings: accessor(svc) }).pressed).toBe(false);
+    expect(presentAction(toggle(), { ...opts, settings: binding(svc) }).pressed).toBe(false);
   });
 
   it('carries the button fields through unchanged', () => {
@@ -95,5 +97,74 @@ describe('presentAction (ADR-0029 §1/§4)', () => {
       description: 'Save it',
       disabled: true,
     });
+  });
+});
+
+describe('toggleAccessor — the read must use the scope the write uses (MR review round 2)', () => {
+  const opts = { enabled: true, onInvoke: vi.fn() };
+
+  it('a panel-scope toggle ignores a narrower VIEW override', () => {
+    // The defect this exists for: a surface binds `{appId, panelId, viewId}`, so `accessor.get`
+    // returns the cascade-EFFECTIVE value while the write goes to `target.scope`. An inherited
+    // panel-scope toggle rendered over a view carrying a view override would read `true` and write
+    // `false` one scope up — the effective value never changes and the control visibly does not move.
+    const svc = new SettingsService();
+    svc.register({
+      id: 'grid.quickSearch',
+      title: 'Quick search',
+      type: 'boolean',
+      default: false,
+      scopes: ['global', 'app', 'panel', 'view'],
+    });
+    void svc
+      .accessor({ appId: 'a', panelId: 'p', viewId: 'v' })
+      .set('grid.quickSearch', true, 'view');
+
+    const presented = presentAction(toggle(), {
+      ...opts,
+      settings: { service: svc, appId: 'a', ctx: { panel: { id: 'p' }, view: { id: 'v' } } },
+    });
+    // The view says true; the PANEL scope this action writes says nothing, so it is off.
+    expect(presented.pressed).toBe(false);
+  });
+
+  it('an app-scope toggle ignores a panel override', () => {
+    const svc = new SettingsService();
+    svc.register({
+      id: 'grid.quickSearch',
+      title: 'Quick search',
+      type: 'boolean',
+      default: false,
+      scopes: ['global', 'app', 'panel'],
+    });
+    void svc.accessor({ appId: 'a', panelId: 'p' }).set('grid.quickSearch', true, 'panel');
+
+    const appToggle = toggle({
+      target: { kind: 'setting', setting: 'grid.quickSearch', scope: 'app' },
+    });
+    expect(
+      presentAction(appToggle, {
+        ...opts,
+        settings: { service: svc, appId: 'a', ctx: { panel: { id: 'p' } } },
+      }).pressed
+    ).toBe(false);
+  });
+
+  it('still sees an override AT its own scope', () => {
+    const svc = new SettingsService();
+    svc.register({
+      id: 'grid.quickSearch',
+      title: 'Quick search',
+      type: 'boolean',
+      default: false,
+      scopes: ['global', 'app', 'panel'],
+    });
+    void svc.accessor({ appId: 'a', panelId: 'p' }).set('grid.quickSearch', true, 'panel');
+    expect(
+      presentAction(toggle(), {
+        ...opts,
+        settings: { service: svc, appId: 'a', ctx: { panel: { id: 'p' }, view: { id: 'v' } } },
+      }).pressed
+    ).toBe(true);
   });
 });

@@ -142,7 +142,7 @@ import {
 } from './link-coordinator.js';
 import { coalesceReconcile, createLinkMembership } from './link-membership.js';
 import { panelSignature, withPanelScope } from './panel-settings-store.js';
-import { settingsContextFrom } from './action-presentation.js';
+import { toggleAccessor } from './action-presentation.js';
 import { hostedViewTypes } from './view-settings.js';
 import {
   MAIN_WINDOW_KEY,
@@ -3354,7 +3354,10 @@ function MainShell({
         // changes that panel), and the accessor is bound to the invocation context so the panel/view
         // keys resolve. `set` rejects a value the declaration does not permit, which is the same guard
         // the settings dialog already relies on.
-        const accessor = settingsService.accessor(settingsContextFrom(model.app.id, ctx));
+        // The SAME derivation `presentAction` reads through (`toggleAccessor`), bound to the action's
+        // write scope — not the surface's leaf context. Otherwise the control reads the cascade and
+        // writes one scope up, so a narrower override makes the click a visible no-op.
+        const accessor = toggleAccessor(settingsService, model.app.id, ctx, target.scope);
         // Awaited, and audited on the OUTCOME. `set` rejects a value the declaration does not permit
         // and a scope it does not declare — so a fire-and-forget write logged `setting.toggled` for a
         // toggle that visibly sprang back, which is an audit trail that says the opposite of what

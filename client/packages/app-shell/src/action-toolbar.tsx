@@ -94,7 +94,7 @@ export function ActionToolbar({
           labelStyle={labelStyle}
           action={presentAction(action, {
             enabled,
-            settings: accessor,
+            settings: { service: settingsService, appId, ctx },
             onInvoke: () => {
               invoke(action, ctx);
             },
@@ -117,7 +117,7 @@ export function ActionToolbar({
     >
       {inline}
       <ActionOverflowMenu
-        settings={accessor}
+        settings={{ service: settingsService, appId, ctx }}
         items={overflow}
         labelStyle={labelStyle}
         triggerName="view-toolbar-overflow"

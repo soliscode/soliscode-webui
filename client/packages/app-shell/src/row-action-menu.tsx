@@ -124,7 +124,7 @@ export function RowActionMenu({
         labelStyle={labelStyle}
         action={presentAction(action, {
           enabled,
-          settings: accessor,
+          settings: { service: settingsService, appId, ctx },
           onInvoke: () => {
             onInvoke(action, ctx);
             onDismiss();

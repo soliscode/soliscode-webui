@@ -14,7 +14,7 @@
  * after an invoke.
  */
 import { LabeledAction, resolveIcon, type LabelStyle } from '@soliscode/components';
-import type { SettingsAccessor } from '@soliscode/settings';
+import type { SettingsService } from '@soliscode/settings';
 import { Button, Tooltip } from 'antd';
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
@@ -37,11 +37,11 @@ export interface ActionOverflowMenuProps {
   /** `data-action` id for the kebab trigger (tests/e2e). */
   triggerName?: string;
   /**
-   * The hosting surface's settings accessor, so a settings-backed toggle in the overflow reflects its
-   * state (ADR-0029 §2). The surface owns the binding — the overflow is shared by the panel header and
-   * the view toolbar, which bind different contexts — so it is passed in rather than rebuilt here.
+   * What a settings-backed toggle in the overflow needs to read its state (see `presentAction`). The
+   * hosting surface supplies it — the overflow is shared by the panel header and the view toolbar,
+   * which carry different contexts — and `presentAction` narrows it to each action's write scope.
    */
-  settings?: SettingsAccessor;
+  settings?: { service: SettingsService; appId: string; ctx: Record<string, unknown> };
 }
 
 const POPUP_STYLE = {

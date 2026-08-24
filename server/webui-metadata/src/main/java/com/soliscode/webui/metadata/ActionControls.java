@@ -1,5 +1,7 @@
 package com.soliscode.webui.metadata;
 
+import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BiConsumer;
@@ -25,6 +27,10 @@ public final class ActionControls {
 
     /** The control types an action may render as (ADR-0029 §1); mirrors the client's ACTION_CONTROLS. */
     private static final Set<String> CONTROLS = Set.of("button", "toggle", "dropdown");
+
+    /** Framework-reserved settings prefixes; mirrors MetadataValidator's list and the client's drop. */
+    private static final List<String> RESERVED_SETTING_PREFIXES =
+            List.of("chrome.", "theme.", "dialog.", "sound.");
 
     /** Where an actions[] was declared — the scope rules of ADR-0029 §2 depend on it. */
     public enum Scope { GLOBAL, PANEL, VIEW, ROW }
@@ -143,10 +149,13 @@ public final class ActionControls {
             // Flipping the setting IS the action; a target would be a second, unreachable effect.
             err.accept(base + "/target", "a settings-backed toggle declares no 'target'");
         }
-        if (scope == Scope.ROW) {
-            // The settings cascade is global/app/panel/view — a row-scope toggle has no scope to
-            // write to, so the write would have to land somewhere the author did not ask for.
-            err.accept(base + "/state", "a settings-backed toggle is not valid at row scope");
+        if (scope == Scope.ROW || scope == Scope.VIEW) {
+            // No client store routes these: `withPanelScope` (#146) handles `panel` only, and view/row
+            // fall through to the connection store, whose `scopePathId` throws. A toggle that publishes
+            // and cannot write is the "moves and springs back" failure this rule exists to prevent.
+            // `view` persistence is its own slice; `row` has no settings scope at all.
+            err.accept(base + "/state", "a settings-backed toggle is not supported at "
+                    + scope.name().toLowerCase(Locale.ROOT) + " scope yet");
         } else if (settings != null) {
             checkSettingBinding(state.path("setting").asText(), scope, base, err, settings);
         }
@@ -171,7 +180,6 @@ public final class ActionControls {
     private static String settingScopeFor(final Scope scope) {
         return switch (scope) {
             case PANEL -> "panel";
-            case VIEW -> "view";
             default -> "app";
         };
     }
@@ -179,6 +187,16 @@ public final class ActionControls {
     /** Cross-check a settings-backed toggle against the document's {@code settings[]} (see above). */
     private static void checkSettingBinding(final String id, final Scope scope, final String base,
             final BiConsumer<String, String> err, final JsonNode settings) {
+        for (final String reserved : RESERVED_SETTING_PREFIXES) {
+            if (id.startsWith(reserved)) {
+                // The client DROPS an app settings[] entry under a framework-reserved prefix, so a
+                // toggle over one would pass a raw settings[] lookup here and then find no declaration
+                // at runtime — publishable, and unable to write. Found in MR review round 2.
+                err.accept(base + "/state",
+                        "toggle references the framework-reserved id '" + id + "'");
+                return;
+            }
+        }
         JsonNode decl = null;
         for (final JsonNode candidate : settings) {
             if (id.equals(candidate.path("id").asText(null))) {

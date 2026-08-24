@@ -1450,8 +1450,12 @@ function settingScopeForAction(scope: ActionScope['kind']): Scope | null {
     case 'panel':
       return 'panel';
     case 'view':
-      return 'view';
     case 'row':
+      // No store routes these. `withPanelScope` (#146) handles `panel` only, and `view`/`row` fall
+      // through to the connection store, whose `scopePathId` throws — so a view-scope toggle would
+      // publish, render, and be unable to write: the exact "moves and springs back" failure this
+      // slice exists to prevent. Found in MR review. `view` persistence is its own slice; `row` has
+      // no settings scope at all.
       return null;
     default:
       return 'app'; // global, and the internal `menu` bucket
@@ -1463,8 +1467,8 @@ function settingScopeForAction(scope: ActionScope['kind']): Scope | null {
  * the action — never a guess at a surface, matching how `placement` already fails closed.
  */
 function actionControl(value: unknown): ActionControl | null | undefined {
-  if (value === undefined) {
-    return undefined; // absent — the button default, and no `control` field on the model
+  if (value == null) {
+    return undefined; // absent (undefined OR null) — the button default, no `control` on the model
   }
   const control = str(value);
   return ACTION_CONTROLS.has(control as ActionControl) ? (control as ActionControl) : null;
@@ -1528,7 +1532,7 @@ function interpretAction(raw: Json, scope: ActionScope['kind']): ActionModel | n
   if (isToggle ? icons === undefined || iconRef(raw['icon']) !== undefined : icons !== undefined) {
     return null;
   }
-  if (!isToggle && raw['state'] !== undefined) {
+  if (!isToggle && raw['state'] !== undefined && raw['state'] !== null) {
     return null; // `state` belongs to a toggle; on anything else it is dead metadata, and the server
     // rejects it for the same reason — the two sides must agree on what publishes.
   }
@@ -1538,7 +1542,9 @@ function interpretAction(raw: Json, scope: ActionScope['kind']): ActionModel | n
   }
   // §2: flipping a setting IS the action, so a settings-backed toggle declares no `target` — and a
   // data-backed one must declare one, or the click reaches nothing.
-  if (isToggle && (state?.kind === 'setting') !== (raw['target'] === undefined)) {
+  // `== null` covers undefined AND null: a null target is absent on both sides, not a declared-but-
+  // empty one (the same null-as-absent rule the icon check needed).
+  if (isToggle && (state?.kind === 'setting') !== (raw['target'] == null)) {
     return null;
   }
   // Slice 1a ships the `setting` form only. A `when`/`table` toggle parses but is dropped, so a

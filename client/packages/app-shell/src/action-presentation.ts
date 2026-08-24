@@ -12,7 +12,7 @@
  * and per context.
  */
 import type { LabeledActionModel } from '@soliscode/components';
-import type { SettingsAccessor, SettingsService } from '@soliscode/settings';
+import type { Scope, SettingsAccessor, SettingsService } from '@soliscode/settings';
 import { useEffect, useReducer } from 'react';
 
 import type { ActionModel } from './interpreter.js';
@@ -39,11 +39,15 @@ export interface PresentOptions {
   enabled: boolean;
   onInvoke: () => void;
   /**
-   * The accessor a settings-backed toggle reads its state through, bound to the surface's context.
-   * Omitted by a surface that has none — such a toggle then renders **off** rather than throwing, and
-   * the surface simply cannot host one correctly, which is a wiring bug the tests pin per surface.
+   * What a settings-backed toggle needs to read its state: the service, the app id, and the surface's
+   * evaluation context. NOT a ready-made accessor — the binding depends on the ACTION's write scope,
+   * not the surface's (see {@link toggleAccessor}), so building it here is the only way the read and
+   * the write cannot drift apart.
+   *
+   * Omitted by a surface that has no service; such a toggle then renders **off** rather than throwing,
+   * and the tests pin per surface that no real surface is in that state.
    */
-  settings?: SettingsAccessor;
+  settings?: { service: SettingsService; appId: string; ctx: Record<string, unknown> };
 }
 
 /**
@@ -67,6 +71,34 @@ function toggleState(
     return settings?.get(action.target.setting) === true;
   }
   return false; // data-backed toggles arrive in slice 1b; until then nothing reports a state
+}
+
+/**
+ * The accessor a settings-backed toggle must both READ and WRITE through — bound to the scope the
+ * action writes, not to the surface's full leaf context.
+ *
+ * The distinction is the whole finding (MR review round 2). A surface binds `{appId, panelId, viewId}`
+ * so everything on it resolves correctly, but `accessor.get` then returns the **cascade-effective**
+ * value while the write goes to `target.scope`. An inherited panel-scope toggle rendered in a row menu
+ * over a view carrying a view-level override therefore reads the view's value and writes the panel's:
+ * the control shows `true`, the click writes `false` one scope up, the effective value is unchanged,
+ * and the toggle visibly does not move. Reading at the write scope makes a click always change what
+ * the control displays.
+ */
+export function toggleAccessor(
+  service: SettingsService,
+  appId: string,
+  ctx: Record<string, unknown>,
+  scope: Scope
+): SettingsAccessor {
+  const leaf = settingsContextFrom(appId, ctx);
+  // Narrowed to what the write scope can address: an `app`-scope toggle must not see a panel override,
+  // and neither may see a view one.
+  return service.accessor(
+    scope === 'panel' && leaf.panelId !== undefined
+      ? { appId: leaf.appId, panelId: leaf.panelId }
+      : { appId: leaf.appId }
+  );
 }
 
 /**
@@ -97,7 +129,16 @@ export function settingsContextFrom(
 
 /** Map an action + its surface context onto the shape {@link LabeledActionModel} renders. */
 export function presentAction(action: ActionModel, opts: PresentOptions): LabeledActionModel {
-  const pressed = toggleState(action, opts.settings);
+  const binding =
+    opts.settings !== undefined && action.target.kind === 'setting'
+      ? toggleAccessor(
+          opts.settings.service,
+          opts.settings.appId,
+          opts.settings.ctx,
+          action.target.scope
+        )
+      : undefined;
+  const pressed = toggleState(action, binding);
   return {
     label: action.label,
     // A toggle's glyph IS its state, so it comes from `icons`; a button's from `icon`. The interpreter

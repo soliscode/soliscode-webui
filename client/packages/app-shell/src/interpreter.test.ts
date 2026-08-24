@@ -2076,7 +2076,15 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
     it('resolves the scope from where the action is DECLARED', () => {
       // A toggle in a panel header changes that panel; one in the app menu changes the app.
       expect(actionAt('global', settingToggle())?.target).toMatchObject({ scope: 'app' });
-      expect(actionAt('view', settingToggle())?.target).toMatchObject({ scope: 'view' });
+      expect(actionAt('panel', settingToggle())?.target).toMatchObject({ scope: 'panel' });
+    });
+
+    it('drops a settings toggle at VIEW scope — no store routes view scope yet', () => {
+      // Found in MR review round 2: `withPanelScope` (#146) routes `panel` only, so a view-scope
+      // write falls through to the connection store and throws. The toggle would have published,
+      // rendered, and been unable to write — the failure this slice exists to prevent. View-scope
+      // settings persistence is its own slice.
+      expect(actionAt('view', settingToggle())).toBeUndefined();
     });
   });
 });
