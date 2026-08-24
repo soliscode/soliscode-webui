@@ -1,0 +1,107 @@
+/**
+ * The imperative twin of {@link LabeledAction} — one affordance rendered as DOM, for hosts that are not
+ * React trees (ADR-0029 §2 amendment, #148 slice 1b-1a).
+ *
+ * The grid renders inline row affordances into pooled cells it updates in place, per frame. React
+ * portals were rejected for exactly that reason, so the control has to be built and updated
+ * imperatively — but it must not become a *second* opinion about what an action looks like.
+ *
+ * So the **model is shared and only the rendering differs**: both consume a `LabeledActionModel`, which
+ * is what `presentAction` already produces, and both resolve the icon from the same path data. The two
+ * can still differ in markup, and do; what they cannot do is disagree about which glyph a toggle shows,
+ * whether a disabled action is disabled, or what its accessible name is.
+ */
+import { iconElement } from './icon-registry.js';
+import type { LabeledActionModel, LabelStyle } from './labeled-action.js';
+
+/** A rendered affordance, updated in place for the lifetime of its pooled cell. */
+export interface InlineAffordance {
+  readonly el: HTMLButtonElement;
+  /** Re-render from a new model. The element identity never changes — the cell is never rebuilt. */
+  update(model: LabeledActionModel, labelStyle: LabelStyle): void;
+  dispose(): void;
+}
+
+/**
+ * Build an affordance button. The caller owns placement; this owns the button's content and state.
+ *
+ * `tabIndex = -1` from birth: the grid is a single tab stop and owns focus entirely (grid.md, *Inline
+ * row affordances, and how focus works*). A control that arrived tabbable would put every affordance of
+ * every visible row into the page tab sequence, which is the failure that contract exists to prevent.
+ */
+export function createInlineAffordance(): InlineAffordance {
+  const el = document.createElement('button');
+  el.type = 'button';
+  el.className = 'sc-inline-affordance';
+  el.tabIndex = -1;
+  let onInvoke: (() => void) | undefined;
+  const handleClick = (): void => onInvoke?.();
+  el.addEventListener('click', handleClick);
+
+  const iconHost = document.createElement('span');
+  iconHost.className = 'sc-inline-affordance-icon';
+  const textHost = document.createElement('span');
+  textHost.className = 'sc-inline-affordance-label';
+  el.append(iconHost, textHost);
+
+  let renderedIcon: string | undefined;
+
+  return {
+    el,
+    update(model, labelStyle) {
+      onInvoke = model.onInvoke;
+      el.disabled = model.disabled === true;
+
+      // `pressed` present ⇒ a toggle. Absent must stay ABSENT: a button reporting aria-pressed="false"
+      // tells a screen reader it is an unpressed toggle, which is a different control (labeled-action.tsx
+      // makes the same distinction, for the same reason).
+      if (model.pressed === undefined) {
+        el.removeAttribute('aria-pressed');
+        el.removeAttribute('data-pressed');
+      } else {
+        el.setAttribute('aria-pressed', String(model.pressed));
+        el.setAttribute('data-pressed', String(model.pressed));
+      }
+      // NB: the in-flight `pending` state belongs to data-backed toggles (slice 1b-1b). It is absent
+      // from `LabeledActionModel` today, and when it lands it lands in the model and BOTH renderers
+      // together — a state one renderer knows about and the other does not is the drift this shared
+      // model exists to prevent.
+
+      const wantIcon = labelStyle === 'icon' || labelStyle === 'both';
+      // Keyed on the ref so a per-frame update does not rebuild an unchanged SVG — the cell is hot.
+      const iconKey = wantIcon ? refKey(model.icon) : undefined;
+      if (iconKey !== renderedIcon) {
+        iconHost.replaceChildren();
+        const icon = wantIcon ? iconElement(model.icon) : undefined;
+        if (icon) {
+          iconHost.appendChild(icon);
+        }
+        renderedIcon = iconKey;
+      }
+      const showText =
+        labelStyle === 'text' || labelStyle === 'both' || iconHost.firstChild === null;
+      textHost.textContent = showText ? model.label : '';
+      // The accessible name is the label either way; the tooltip falls back to it only when the text is
+      // hidden, so an icon-only affordance stays discoverable — the same rule LabeledAction applies.
+      el.setAttribute('aria-label', model.label);
+      const tooltip = model.description ?? (showText ? undefined : model.label);
+      if (tooltip === undefined) {
+        el.removeAttribute('title');
+      } else {
+        el.title = tooltip;
+      }
+    },
+    dispose() {
+      el.removeEventListener('click', handleClick);
+      el.remove();
+    },
+  };
+}
+
+/** A stable key for an icon ref, so an unchanged icon is not rebuilt on every frame. */
+function refKey(ref: LabeledActionModel['icon']): string | undefined {
+  if (ref === undefined) {
+    return undefined;
+  }
+  return typeof ref === 'string' ? `n:${ref}` : `a:${ref.asset}`;
+}

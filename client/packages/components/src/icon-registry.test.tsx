@@ -8,7 +8,7 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { resolveIcon } from './icon-registry.js';
+import { iconElement, resolveIcon } from './icon-registry.js';
 
 const imgSrc = (ref: Parameters<typeof resolveIcon>[0]): string | null => {
   const el = resolveIcon(ref);
@@ -61,5 +61,35 @@ describe('resolveIcon: the existing contract is unchanged', () => {
 
   it('an absent ref still resolves to nothing, so the affordance shows text', () => {
     expect(resolveIcon(undefined)).toBeUndefined();
+  });
+});
+
+describe('iconElement — the DOM twin of resolveIcon (grid.md, inline row affordances)', () => {
+  it('builds the SAME glyph as the React renderer, from the same path', () => {
+    // One source of truth: the built-in set is drawn once, as path data, and each renderer builds from
+    // it. Two hand-maintained icon sets would drift on the first addition.
+    const { container } = render(<div>{resolveIcon('eye')}</div>);
+    const reactPath = container.querySelector('svg path')?.getAttribute('d');
+    const domPath = iconElement('eye')?.querySelector('path')?.getAttribute('d');
+    expect(domPath).toBeTruthy();
+    expect(domPath).toBe(reactPath);
+  });
+
+  it('falls back to the placeholder glyph for an unknown name, and to nothing for an absent ref', () => {
+    expect(iconElement('nope')?.querySelector('path')).not.toBeNull();
+    expect(iconElement(undefined)).toBeUndefined();
+  });
+
+  it('renders an asset ref as an img, never as markup', () => {
+    const el = iconElement({ asset: 'icons/x.svg' });
+    expect(el?.tagName.toLowerCase()).toBe('img');
+    expect(el?.getAttribute('src')).toBe('icons/x.svg');
+  });
+
+  it('applies the SAME asset-safety rule as the React renderer', () => {
+    // Two renderers disagreeing about which refs are safe is a hole in whichever is laxer — so an
+    // unsafe ref degrades to the glyph here exactly as it does there (ADR-0026 / #141).
+    const el = iconElement({ asset: 'https://evil.example/x.svg' });
+    expect(el?.tagName.toLowerCase()).toBe('svg');
   });
 });
