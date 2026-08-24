@@ -115,6 +115,10 @@ their own invocation model, and it produces publish-time checks rather than runt
 
 - a **toggle** or **dropdown** whose target command has an unbound required param is **invalid**;
 - a **dropdown** must leave exactly **one** param unbound, and that param must be **enum**-typed.
+  "Unbound" is computed against the target's `bind` map: params the bind resolves are bound, the rest
+  are not. Enum-*typed* is the param's declared type and is required whether or not options come from
+  the server (§3) — the declared value set is what publish-time `bind` validation and the server check
+  against; `optionsFromServer` replaces the value set shown to the user at open time, not the type.
 
 ### 2. Toggle state — three declarable sources, one of which has no target
 
@@ -182,26 +186,73 @@ Groups sort lexicographically (so a numeric prefix orders them), members sort by
 declaration order, and a separator is drawn between groups. Absent group/order is legal and sorts last
 within its parent — the field is required, the *structure* is not.
 
+### 5b. `menus[]` is demoted to layout data for lowered items only
+
+ADR-0019 kept `menus[]` alive and said explicitly that it is "not demoted to hint-only **until the
+action schema grows explicit ordering/grouping**". §5 grows exactly that, so the condition ADR-0019
+named is now met and leaving `menus[]` untouched would ship two menu-authoring vocabularies whose
+ordering rules disagree.
+
+From 1.9, `menus[]` carries **only** the `builtin` and `separator` items it lowers into
+`legacy-menu:*` actions, and those generated actions are exempt from §5's required `menuLocation`
+because their position comes from the menu's own item order — they are internal-scope, menu-bar-only,
+and never authored. An app is expected to move to `actions[]` + `menuLocation`; `menus[]` is not
+removed here (that is a later major), but it gains no new capability and cannot express grouping or
+ordering.
+
 ### 6. Pins replace toolbar placement entirely
 
 `placement` keeps only `menu | context | row-inline`. **Toolbar presence is purely the pin model.**
 
-- `pinnable: boolean` — may the user pin this action. Default **false**: an app opts an action into the
-  toolbar, so a user cannot promote an arbitrary action into chrome.
-- `pinnedByDefault: boolean` — the app's default pin state, honoured only when `pinnable`.
+**Toolbar membership is declared per container, not as a boolean.** A first draft used
+`pinnable` + `pinnedByDefault`, and the design review found the same defect twice: with no container
+dimension, (a) there is no way to say *which* toolbar an action defaults into, and (b) the capability
+`toolbarSlot()` has today — an **inherited** broader-scope action opting into a subordinate surface via
+`placement: "toolbar"` — is silently lost. Concretely: a panel-scope "Export selected" that should
+appear in every view toolbar beneath it would have had to be duplicated at view scope. So:
+
+```jsonc
+"toolbars": { "view-toolbar": "pinned", "panel-header": "available" }
+```
+
+- keys are toolbar containers — `topbar`, `panel-header`, `view-toolbar`;
+- `"pinned"` = the user may pin it **and** it is pinned by default; `"available"` = the user may pin it,
+  off by default; **absent = not pinnable in that container**, which is the default for every action;
+- naming a container **at or below** the action's own scope is how an inherited action reaches a
+  subordinate toolbar — the replacement for the inherited `placement: "toolbar"` opt-in;
+- naming a container **above** the action's scope (a row action asking for the topbar) is a publish
+  error: an action cannot surface where its context does not exist.
 - `primary` and `placement: "toolbar"` / `"overflow"` are **publish errors** at 1.9, with the error
-  naming the replacement field.
+  naming `toolbars`.
 
-**Storage generalises ADR-0023.** `chrome.topbar.pins` becomes `chrome.<container>.pins` for the three
-containers that have a toolbar — `topbar`, `panel-header`, `view-toolbar`. Row scope has no toolbar and
-is not pinnable. Each is a hidden `string` setting holding a JSON array, `[global, app]` scoped,
-normalised by the existing `pin-policy.ts` (first-wins dedupe, 32-entry cap, invalid-value fallback),
-with the emitted declaration's default = the actions marked `pinnedByDefault`.
+**Storage generalises ADR-0023.** `chrome.topbar.pins` becomes `chrome.<container>.pins` for those
+three containers. Row scope has no toolbar and is not pinnable. Each is a hidden `string` setting
+holding a JSON array, `[global, app]` scoped, normalised by the existing `pin-policy.ts` (first-wins
+dedupe, 32-entry cap), with the emitted declaration's default = the actions marked `"pinned"` for that
+container.
 
-Entries are **scope-qualified action ids** (`panel.blotter/cancel-order`), because a panel action's
-identity is `(panelId, name)` and the list is app-scoped. Consequence, stated plainly: pinning in one
-Blotter instance pins in **every** Blotter instance. That is what "per user, per app" means, and it is
-the Office QAT model.
+**One list per container, holding two kinds of entry.** `chrome.topbar.pins` already pins *settings
+items* (ADR-0023). Rather than a second parallel list — which would leave the ordering between a pinned
+setting and a pinned action undefined — actions join the same ordered list under an `action:` prefix:
+
+```jsonc
+["theme.color", "action:save-ws", "action:panel.blotter/cancel-order"]
+```
+
+Bare ids stay settings ids, so **every list stored by ADR-0023 keeps its meaning unchanged** and the
+two namespaces cannot collide. An action entry is **scope-qualified** (`panel.blotter/cancel-order`),
+because a panel action's identity is `(panelId, name)` and the list is app-scoped. Consequence, stated
+plainly: pinning in one Blotter instance pins in **every** Blotter instance — that is what "per user,
+per app" means, and it is the Office QAT model.
+
+**Stale entries prune; they never invalidate the list.** A `METADATA_UPDATE` can delete, rename or
+re-scope a pinned action, and a rename is indistinguishable from a delete plus a new action, so pins do
+**not** migrate. `pin-policy.ts` already separates the two failure modes and this ADR keeps them
+separate: a **structurally** invalid stored value (not a JSON array of strings) falls back to the
+emitted default, while an entry that no longer resolves is **dropped on read, preserving the order of
+the rest**. A user who has arranged nine actions and loses one to a republish must not lose the other
+eight. Correspondingly, §10's "pin names an unknown or non-pinnable action" is a **publish-time** check
+on the app's declared defaults only — never a runtime invalidation of a user's stored list.
 
 The list is **ordered and user-reorderable**, and reset-to-app-default is the settings row's existing
 reset-to-inherited.
@@ -251,9 +302,18 @@ Every rule above is a `MetadataValidator` check mirrored by an interpreter drop,
 fixtures under `metadata/vectors/actions-framework/` — the existing corpus. New vectors cover: unknown
 `control`; toggle with zero or multiple `state` sources; settings-backed toggle with a target;
 data-backed toggle without one; wrong icon shape for the control type; dropdown with zero or ≥2 unbound
-params; dropdown whose unbound param is not enum-typed; missing `menuLocation`; `primary` /
-`placement: "toolbar"` at 1.9; `pinnedByDefault` without `pinnable`; a pin entry naming an unknown or
-non-pinnable action.
+params; dropdown whose unbound param is not enum-typed; missing `menuLocation`; a malformed
+group/order suffix; `primary` / `placement: "toolbar"` at 1.9; a `toolbars` key naming an unknown
+container; a `toolbars` key naming a container **above** the action's own scope.
+
+Two rules that are deliberately **not** symmetric between the two sides, because conflating them is
+what would destroy a user's toolbar:
+
+- **publish-time** validates the app's *declared* defaults — a `toolbars` entry must name a real
+  container at or below the action's scope;
+- **runtime** never invalidates a *user's* stored pin list over an unresolvable entry. It prunes that
+  entry and keeps the order of the rest (§6). Only a structurally malformed value falls back to the
+  default, which is `pin-policy.ts`'s existing behaviour.
 
 ## Slicing
 
@@ -315,6 +375,11 @@ within a known major, so a 1.9 publish mid-rollout does not error-wall an older 
   (`toolbarSlot`, `showsInRowMenu`, the panel-header and view-toolbar surfaces). Data-backed toggles at
   global or panel scope each cost a subscription. Dropdown option lists fetched at open are a
   point-in-time snapshot — accepted, and the reason the fetch is at open rather than at mount.
+- **Two defects the design gate caught, recorded so they are not re-proposed.** A boolean
+  `pinnable`/`pinnedByDefault` pair looks sufficient and is not: with no container dimension it cannot
+  say which toolbar an action defaults into, and it silently drops `toolbarSlot()`'s inherited-opt-in
+  (§6). And treating an unresolvable pin entry as an invalid list would make one republished action
+  cost a user their whole arranged toolbar (§6, §10).
 - **Reversals recorded.** ADR-0019's "the user does not re-author placement" is reversed for toolbar
   presence only — the user chooses *what is on a toolbar and in what order*, never what is in a menu or
   what an action does. ADR-0023's pin list stops being topbar-and-settings-only.
