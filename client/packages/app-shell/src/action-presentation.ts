@@ -15,7 +15,16 @@ import type { LabeledActionModel } from '@soliscode/components';
 import type { Scope, SettingsAccessor, SettingsService } from '@soliscode/settings';
 import { useEffect, useReducer } from 'react';
 
+import type { ExprContext } from '@soliscode/expr';
+
 import type { ActionModel } from './interpreter.js';
+import { resolveToggleState } from './toggle-state.js';
+import {
+  toggleKey,
+  toggleRowKey,
+  toggleViewKey,
+  type TogglePendingStore,
+} from './toggle-pending.js';
 
 /**
  * Re-render the calling surface on ANY committed settings mutation.
@@ -48,6 +57,12 @@ export interface PresentOptions {
    * and the tests pin per surface that no real surface is in that state.
    */
   settings?: { service: SettingsService; appId: string; ctx: Record<string, unknown> };
+  /**
+   * What a DATA-backed toggle needs: the surface's evaluation context, and the store holding its
+   * in-flight state (ADR-0029 §2). Omitted by a surface that cannot host one — `state.when` is
+   * view/row only, so the panel header and the menu bar never do.
+   */
+  toggles?: { ctx: ExprContext; pending: TogglePendingStore };
 }
 
 /**
@@ -138,7 +153,23 @@ export function presentAction(action: ActionModel, opts: PresentOptions): Labele
           action.target.scope
         )
       : undefined;
-  const pressed = toggleState(action, binding);
+  const data =
+    opts.toggles !== undefined && action.state?.kind === 'when'
+      ? resolveToggleState(action, opts.toggles.ctx)
+      : undefined;
+  const pendingNow =
+    data !== undefined && opts.toggles !== undefined
+      ? opts.toggles.pending.isPending(
+          toggleKey(action.id, toggleViewKey(opts.toggles.ctx), toggleRowKey(opts.toggles.ctx)),
+          data.value
+        )
+      : false;
+  // A data-backed toggle shows what the DATA says, never an optimistic flip — including while
+  // pending, where it keeps the old value and is disabled rather than moving early.
+  // `mixed` is ARIA's value for a disagreeing selection — still a toggle, just undecided (and
+  // disabled below, so the ambiguity can never be actioned).
+  const pressed =
+    data !== undefined ? (data.mixed ? 'mixed' : data.value) : toggleState(action, binding);
   return {
     label: action.label,
     // A toggle's glyph IS its state, so it comes from `icons`; a button's from `icon`. The interpreter
@@ -147,8 +178,12 @@ export function presentAction(action: ActionModel, opts: PresentOptions): Labele
     // shows text.
     icon: pressed === undefined ? action.icon : pressed ? action.icons?.on : action.icons?.off,
     ...(action.description !== undefined ? { description: action.description } : {}),
-    disabled: !opts.enabled,
+    // Disabled when the guard says so, while a request is in flight, and whenever the state is not
+    // determinate — a `mixed` selection or an unreadable value. A toggle that cannot say what it is
+    // must not accept a click that would mean something it never showed.
+    disabled: !opts.enabled || pendingNow || (data !== undefined && data.value === undefined),
     ...(pressed === undefined ? {} : { pressed }),
+    ...(pendingNow ? { pending: true } : {}),
     onInvoke: opts.onInvoke,
   };
 }

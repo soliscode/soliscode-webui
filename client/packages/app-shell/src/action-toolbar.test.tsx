@@ -4,6 +4,7 @@ import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import { ActionToolbar, type ScopedAction } from './action-toolbar.js';
+import { TogglePendingStore, toggleKey } from './toggle-pending.js';
 import type { ActionModel } from './interpreter.js';
 import { createSelectionStore, type SelectionStore } from './selection-store.js';
 
@@ -45,6 +46,7 @@ function renderToolbar(
       viewId="grid"
       selectionStore={store}
       settingsService={settings()}
+      togglePending={new TogglePendingStore()}
       invoke={invoke}
     />
   );
@@ -86,6 +88,7 @@ describe('ActionToolbar — placement filtering', () => {
         viewId="grid"
         selectionStore={createSelectionStore()}
         settingsService={settings()}
+        togglePending={new TogglePendingStore()}
         invoke={vi.fn()}
       />
     );
@@ -171,5 +174,99 @@ describe('ActionToolbar — guards + selection reactivity', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Go' }));
     // The toolbar invokes the whole action + its built context (so the shell can route command/bind).
     expect(invoke).toHaveBeenCalledWith(action, expect.objectContaining({ app: { id: 'app' } }));
+  });
+});
+
+describe('ActionToolbar — data-backed toggles (ADR-0029 §2, #148 slice 1b-1)', () => {
+  const dataToggle = (src = "row.status == 'ACTIVE'"): ScopedAction => ({
+    action: {
+      id: 'act',
+      label: 'Active',
+      control: 'toggle',
+      icons: { on: 'check', off: 'close' },
+      state: { kind: 'when', when: compile(src) },
+      target: { kind: 'command', command: 'cmd.setActive' },
+      primary: true,
+    } as unknown as ActionModel,
+    scope: 'view',
+  });
+
+  function renderWithSelection(statuses: string[], pending = new TogglePendingStore()) {
+    const store = createSelectionStore();
+    const invoke = vi.fn();
+    render(
+      <ActionToolbar
+        actions={[dataToggle()]}
+        appId="app"
+        panelId="panel.x"
+        viewId="grid"
+        selectionStore={store}
+        settingsService={settings()}
+        togglePending={pending}
+        invoke={invoke}
+      />
+    );
+    act(() => {
+      // The store maps each grid row's `fields` (plus the reserved `key`) into `selection.rows`, so
+      // the fixture has to be shaped like a grid row, not like the resulting context entry.
+      store.set({
+        keys: statuses.map((_, i) => `r${String(i)}`),
+        rows: statuses.map((status, i) => ({
+          key: `r${String(i)}`,
+          index: i,
+          fields: { status },
+        })),
+      });
+    });
+    return { store, invoke };
+  }
+
+  it('renders pressed from the DATA, per the selected rows', () => {
+    renderWithSelection(['ACTIVE'], new TogglePendingStore());
+    expect(screen.getByRole('button', { pressed: true, name: 'Active' })).toBeInTheDocument();
+  });
+
+  it('renders unpressed when the selected rows say so', () => {
+    renderWithSelection(['DONE'], new TogglePendingStore());
+    expect(screen.getByRole('button', { pressed: false, name: 'Active' })).toBeInTheDocument();
+  });
+
+  it('DISABLES on a mixed selection rather than picking a side', () => {
+    // Determinate-only (ADR-0029 §2): no tri-state, no "turn all on". A click here would mean
+    // something the control never showed.
+    renderWithSelection(['ACTIVE', 'DONE'], new TogglePendingStore());
+    const button = screen.getByRole('button', { name: 'Active' });
+    expect(button).toBeDisabled();
+    expect(button.hasAttribute('aria-pressed')).toBe(true); // still a toggle, just undecided
+  });
+
+  it('shows the OLD state, disabled and aria-busy, while a request is in flight', () => {
+    // Pending, never optimistic: an early flip that silently reverts is indistinguishable from
+    // success until the revert.
+    const pending = new TogglePendingStore();
+    pending.begin(toggleKey('act', 'panel.x/grid'), false, true);
+    renderWithSelection(['ACTIVE'], pending);
+    const button = screen.getByRole('button', { name: 'Active' });
+    expect(button.getAttribute('aria-pressed')).toBe('true'); // NOT flipped early
+    expect(button).toBeDisabled();
+    expect(button.getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('stops being pending once the data agrees with what was asked for', () => {
+    const pending = new TogglePendingStore();
+    pending.begin(toggleKey('act', 'panel.x/grid'), false, true);
+    renderWithSelection(['DONE'], pending); // the data now says false — what was requested
+    const button = screen.getByRole('button', { name: 'Active' });
+    expect(button.getAttribute('aria-pressed')).toBe('false');
+    expect(button).not.toBeDisabled();
+  });
+
+  it('announces a mixed selection as ARIA `mixed`, not as a plain button', () => {
+    // Still a toggle to assistive technology, just undecided — omitting the attribute would announce
+    // it as an ordinary disabled button and lose what the control is.
+    renderWithSelection(['ACTIVE', 'DONE']);
+    expect(screen.getByRole('button', { name: 'Active' }).getAttribute('aria-pressed')).toBe(
+      'mixed'
+    );
   });
 });

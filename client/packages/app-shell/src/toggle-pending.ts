@@ -43,6 +43,34 @@ export function toggleKey(actionId: string, viewKey: string, rowKey?: string): s
     : `${viewKey}${SEP}${actionId}${SEP}${rowKey}`;
 }
 
+/**
+ * The view key inside an evaluation context (`panelId/viewId`), matching the key `mountPanel` builds
+ * per leaf and `viewState` persists under. Falls back to the panel alone, then to a constant, so a
+ * toggle always has *some* stable identity rather than colliding with every other one.
+ */
+export function toggleViewKey(ctx: Record<string, unknown>): string {
+  const idOf = (key: string): string | undefined => {
+    const node = ctx[key];
+    return typeof node === 'object' && node !== null ? (node as { id?: string }).id : undefined;
+  };
+  const panelId = idOf('panel');
+  const viewId = idOf('view');
+  if (panelId !== undefined && viewId !== undefined) {
+    return `${panelId}/${viewId}`;
+  }
+  return panelId ?? '';
+}
+
+/** The acted row's key, when the context carries one — a row toggle is per row, not per view. */
+export function toggleRowKey(ctx: Record<string, unknown>): string | undefined {
+  const row = ctx['row'];
+  if (typeof row !== 'object' || row === null) {
+    return undefined;
+  }
+  const key = (row as { key?: unknown }).key;
+  return typeof key === 'string' ? key : undefined;
+}
+
 export class TogglePendingStore {
   private readonly pending = new Map<string, boolean>();
 
@@ -69,14 +97,27 @@ export class TogglePendingStore {
   }
 
   /**
-   * Report the authoritative value. Clears pending only when it EQUALS what was requested — a
-   * different value means someone else moved it and this request is still outstanding.
+   * Whether this toggle is still awaiting its value, given what the data currently says.
+   *
+   * The equality rule is applied *here*, at read time, rather than through an `observe()` the surfaces
+   * would have to call: the authoritative value arrives as a delta, so the only place that reliably
+   * sees it is the render that reads it. An `observe()` called from render would be a store mutation
+   * during render — and if it notified, a re-render loop.
+   *
+   * It does drop the settled entry, which is safe precisely because it does NOT notify: the answer is
+   * `false` either way, so no subscriber's view of the world changes. The clear is bookkeeping, not a
+   * state transition.
    */
-  observe(key: string, observed: boolean): void {
-    if (this.pending.get(key) === observed) {
-      this.pending.delete(key);
-      this.notify();
+  isPending(key: string, observed: boolean | undefined): boolean {
+    const requested = this.pending.get(key);
+    if (requested === undefined) {
+      return false;
     }
+    if (requested === observed) {
+      this.pending.delete(key);
+      return false;
+    }
+    return true;
   }
 
   /**

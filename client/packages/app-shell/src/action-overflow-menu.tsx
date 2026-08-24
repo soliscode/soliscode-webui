@@ -20,6 +20,7 @@ import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 
 import { presentAction } from './action-presentation.js';
+import type { TogglePendingStore } from './toggle-pending.js';
 import type { ActionModel } from './interpreter.js';
 
 /** A visible overflow action + whether its guard leaves it enabled (a disabled item still shows, greyed). */
@@ -42,6 +43,8 @@ export interface ActionOverflowMenuProps {
    * which carry different contexts — and `presentAction` narrows it to each action's write scope.
    */
   settings?: { service: SettingsService; appId: string; ctx: Record<string, unknown> };
+  /** The shell's data-backed toggle store (ADR-0029 §2), forwarded by the hosting surface. */
+  togglePending?: TogglePendingStore;
 }
 
 const POPUP_STYLE = {
@@ -65,6 +68,7 @@ export function ActionOverflowMenu({
   invoke,
   triggerName = 'overflow-menu',
   settings,
+  togglePending,
 }: ActionOverflowMenuProps): ReactElement | null {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -164,6 +168,9 @@ export function ActionOverflowMenu({
                 action={presentAction(action, {
                   enabled,
                   ...(settings !== undefined ? { settings } : {}),
+                  ...(togglePending !== undefined && settings !== undefined
+                    ? { toggles: { ctx: settings.ctx, pending: togglePending } }
+                    : {}),
                   onInvoke: () => {
                     invoke(action);
                     setOpen(false);

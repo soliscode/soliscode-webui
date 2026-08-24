@@ -17,13 +17,22 @@ describe('TogglePendingStore (ADR-0029 §2)', () => {
     expect(store.requested('k')).toBeUndefined();
   });
 
-  it('clears only when the observed value EQUALS the requested one', () => {
+  it('stays pending until the observed value EQUALS the requested one', () => {
     const store = new TogglePendingStore();
     store.begin('k', true, false);
-    store.observe('k', false); // someone else moved it the other way — still waiting
-    expect(store.requested('k')).toBe(true);
-    store.observe('k', true);
-    expect(store.requested('k')).toBeUndefined();
+    expect(store.isPending('k', false)).toBe(true); // unchanged — still waiting
+    expect(store.isPending('k', undefined)).toBe(true); // unreadable — still waiting
+    expect(store.isPending('k', true)).toBe(false); // arrived
+    expect(store.isPending('k', false)).toBe(false); // and settled: the entry is gone
+  });
+
+  it('isPending does NOT notify — it is read from render, and a notify there would loop', () => {
+    const store = new TogglePendingStore();
+    const seen = vi.fn();
+    store.begin('k', true, false);
+    store.subscribe(seen);
+    expect(store.isPending('k', true)).toBe(false); // settles the entry
+    expect(seen).not.toHaveBeenCalled();
   });
 
   it('a failure clears pending — there is no state to compare against', () => {
@@ -39,9 +48,7 @@ describe('TogglePendingStore (ADR-0029 §2)', () => {
     store.subscribe(seen);
     store.begin('k', true, false);
     expect(seen).toHaveBeenCalledTimes(1);
-    store.observe('k', false); // no change — no notify
-    expect(seen).toHaveBeenCalledTimes(1);
-    store.observe('k', true);
+    store.fail('k');
     expect(seen).toHaveBeenCalledTimes(2);
     store.fail('k'); // already cleared — no notify
     expect(seen).toHaveBeenCalledTimes(2);

@@ -5,6 +5,7 @@ import { describe, expect, it, vi } from 'vitest';
 
 import type { ScopedAction } from './action-toolbar.js';
 import { buildScopeContext } from './action-context.js';
+import { TogglePendingStore } from './toggle-pending.js';
 import type { ActionModel } from './interpreter.js';
 import { RowActionMenu } from './row-action-menu.js';
 
@@ -46,6 +47,7 @@ function renderMenu(
       x={100}
       y={120}
       settingsService={settings()}
+      togglePending={new TogglePendingStore()}
       onInvoke={onInvoke}
       onDismiss={onDismiss}
     />
@@ -77,6 +79,7 @@ describe('RowActionMenu — placement filtering', () => {
         x={0}
         y={0}
         settingsService={settings()}
+        togglePending={new TogglePendingStore()}
         onInvoke={vi.fn()}
         onDismiss={vi.fn()}
       />

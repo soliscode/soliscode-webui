@@ -13,6 +13,7 @@ import { useCallback, useMemo, useSyncExternalStore, type ReactElement } from 'r
 import { buildScopeContext, evaluateAction } from './action-context.js';
 import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
+import type { TogglePendingStore } from './toggle-pending.js';
 import { presentAction, useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
 import type { SelectionStore } from './selection-store.js';
@@ -28,6 +29,13 @@ export interface ActionToolbarProps {
   /** The view's selection snapshot store — the toolbar re-renders + re-evaluates guards on a set change. */
   selectionStore: SelectionStore;
   settingsService: SettingsService;
+  /**
+   * The shell's data-backed toggle store (ADR-0029 §2). REQUIRED, not optional: without it this
+   * surface falls back to the settings-toggle path and renders a data-backed toggle permanently off,
+   * which is a half-configured surface rather than a missing feature. A caller that has no toggles
+   * still passes one; it simply stays empty.
+   */
+  togglePending: TogglePendingStore;
   /** Invoke an action against the toolbar's live context (the shell routes openPanel/builtin/command). */
   invoke: (action: ActionModel, ctx: ExprContext) => void;
 }
@@ -48,6 +56,7 @@ export function ActionToolbar({
   viewId,
   selectionStore,
   settingsService,
+  togglePending,
   invoke,
 }: ActionToolbarProps): ReactElement | null {
   // Stable subscribe/snapshot wrappers (keyed on the store) so useSyncExternalStore doesn't re-subscribe
@@ -95,6 +104,7 @@ export function ActionToolbar({
           action={presentAction(action, {
             enabled,
             settings: { service: settingsService, appId, ctx },
+            toggles: { ctx, pending: togglePending },
             onInvoke: () => {
               invoke(action, ctx);
             },
@@ -118,6 +128,7 @@ export function ActionToolbar({
       {inline}
       <ActionOverflowMenu
         settings={{ service: settingsService, appId, ctx }}
+        togglePending={togglePending}
         items={overflow}
         labelStyle={labelStyle}
         triggerName="view-toolbar-overflow"

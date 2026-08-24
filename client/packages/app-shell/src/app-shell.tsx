@@ -143,6 +143,8 @@ import {
 import { coalesceReconcile, createLinkMembership } from './link-membership.js';
 import { panelSignature, withPanelScope } from './panel-settings-store.js';
 import { toggleAccessor } from './action-presentation.js';
+import { submitToggle } from './toggle-invoke.js';
+import { toggleKey, toggleRowKey, toggleViewKey, TogglePendingStore } from './toggle-pending.js';
 import { hostedViewTypes } from './view-settings.js';
 import {
   MAIN_WINDOW_KEY,
@@ -1410,6 +1412,13 @@ function MainShell({
     apply();
     return settingsService.onChange(apply);
   }, [settingsService, chromeAccessor, model.sounds, connection, toastNotifier, injectedPlayer]);
+  // One pending store for the shell (ADR-0029 §2): a data-backed toggle's in-flight state is keyed by
+  // (view, action, row), so it survives a surface re-render and is shared by every surface that can
+  // host one — the view toolbar, its overflow, and the row menu.
+  // `useState`, not `useRef`: the store is read during render to pass to the surfaces, and the React
+  // compiler lint forbids dereferencing a ref there. Same shape as `settingsService` above — created
+  // once, never reassigned.
+  const [togglePending] = useState(() => new TogglePendingStore());
   const controllerRef = useRef<LayoutController | undefined>(undefined);
   // The chrome is clickable before Dockview's onReady wires the controller; queue views requested in
   // that window and flush them once it is ready, so an eager first click is never silently dropped.
@@ -1904,6 +1913,7 @@ function MainShell({
         const current = modelRef.current;
         portal.render(
           <ActionToolbar
+            togglePending={togglePending}
             actions={current.actions.resolveWithScope({ kind: 'view', panelId, viewId })}
             appId={current.app.id}
             panelId={panelId}
@@ -3441,6 +3451,23 @@ function MainShell({
       if (!command || !tracker) {
         return;
       }
+      // A data-backed toggle SUBMITS; it never opens a form (ADR-0029 §1). Everything it needs is
+      // already bound, and the one value the user is choosing — the next state — is in the context.
+      if (action.state?.kind === 'when') {
+        submitToggle(action, target, command, ctx, {
+          tracker,
+          pending: togglePending,
+          key: toggleKey(action.id, toggleViewKey(ctx), toggleRowKey(ctx)),
+          onFailure: (message) => {
+            notificationRef.current?.center.raise({
+              severity: 'warning',
+              title: `${command.title ?? command.id}: not applied`,
+              body: message,
+            });
+          },
+        });
+        return;
+      }
       const initialValues: Record<string, unknown> = {};
       if (target.bind) {
         for (const [param, expr] of Object.entries(target.bind)) {
@@ -3458,7 +3485,10 @@ function MainShell({
       }
       setCommandModal({ command, initialValues, tracker });
     },
-    [dispatchAction]
+    // `connection`, `model.app.id`, `settingsService` and `togglePending` joined when the settings and
+    // data-backed toggle paths landed here; all are stable for the shell's lifetime (a prop, a
+    // useState value), so listing them satisfies the rule without churning the callback.
+    [dispatchAction, connection, model.app.id, settingsService, togglePending]
   );
 
   // Metadata-declared global actions (not lowered from a menu); rendered as the menu bar's trailing group.
@@ -3848,6 +3878,7 @@ function MainShell({
           {/* The row action menu (ADR-0019 B4b): a single fixed-position overlay opened at a grid row right-click. */}
           {rowMenu !== null && (
             <RowActionMenu
+              togglePending={togglePending}
               actions={rowMenu.actions}
               ctx={rowMenu.ctx}
               appId={model.app.id}

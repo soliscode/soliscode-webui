@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, type ReactElement } from 'react';
 
 import { evaluateAction } from './action-context.js';
 import type { ScopedAction } from './action-toolbar.js';
+import type { TogglePendingStore } from './toggle-pending.js';
 import { presentAction, settingsContextFrom, useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
 
@@ -50,6 +51,13 @@ export interface RowActionMenuProps {
   x: number;
   y: number;
   settingsService: SettingsService;
+  /**
+   * The shell's data-backed toggle store (ADR-0029 §2). REQUIRED, not optional: without it this
+   * surface falls back to the settings-toggle path and renders a data-backed toggle permanently off,
+   * which is a half-configured surface rather than a missing feature. A caller that has no toggles
+   * still passes one; it simply stays empty.
+   */
+  togglePending: TogglePendingStore;
   /** Invoke the chosen action against the menu's context (the shell routes openPanel/builtin/command). */
   onInvoke: (action: ActionModel, ctx: ExprContext) => void;
   onDismiss: () => void;
@@ -75,6 +83,7 @@ export function RowActionMenu({
   x,
   y,
   settingsService,
+  togglePending,
   onInvoke,
   onDismiss,
 }: RowActionMenuProps): ReactElement | null {
@@ -125,6 +134,7 @@ export function RowActionMenu({
         action={presentAction(action, {
           enabled,
           settings: { service: settingsService, appId, ctx },
+          toggles: { ctx, pending: togglePending },
           onInvoke: () => {
             onInvoke(action, ctx);
             onDismiss();
