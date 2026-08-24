@@ -1,0 +1,69 @@
+/**
+ * The ONE mapping from a registry {@link ActionModel} to the presentational {@link LabeledActionModel}
+ * every surface renders (ADR-0029 §1/§4).
+ *
+ * Four surfaces build that shape — the menu bar, the view toolbar, the panel header and the shared
+ * overflow menu — and before this existed each did it inline. That was fine while the mapping was three
+ * fields copied across; a toggle makes it a *rule* (which glyph, whether `pressed` is even present),
+ * and a rule implemented four times is a rule that will disagree with itself. Same reason
+ * `toolbarSlot` is shared between the two toolbar surfaces.
+ *
+ * It deliberately does NOT decide enablement or visibility — those are `evaluateAction`'s, per surface
+ * and per context.
+ */
+import type { LabeledActionModel } from '@soliscode/components';
+import type { SettingsAccessor } from '@soliscode/settings';
+
+import type { ActionModel } from './interpreter.js';
+
+export interface PresentOptions {
+  /** The guard result for this surface's context; a disabled affordance still renders, greyed. */
+  enabled: boolean;
+  onInvoke: () => void;
+  /**
+   * The accessor a settings-backed toggle reads its state through, bound to the surface's context.
+   * Omitted by a surface that has none — such a toggle then renders **off** rather than throwing, and
+   * the surface simply cannot host one correctly, which is a wiring bug the tests pin per surface.
+   */
+  settings?: SettingsAccessor;
+}
+
+/**
+ * Whether this action renders as a toggle, and — when it does — its current state.
+ *
+ * `undefined` for a button or dropdown, so {@link LabeledActionModel.pressed} stays absent and the
+ * affordance keeps plain-button semantics. The distinction matters to assistive technology: a button
+ * reporting `aria-pressed="false"` is an unpressed toggle, which is a different control.
+ */
+function toggleState(
+  action: ActionModel,
+  settings: SettingsAccessor | undefined
+): boolean | undefined {
+  if (action.control !== 'toggle') {
+    return undefined;
+  }
+  if (action.target.kind === 'setting') {
+    // Coerced rather than asserted: `get<T>` is a type assertion, and a mis-declared setting (a string
+    // where a boolean belongs) would otherwise decide the control by truthiness — where `'no'` reads as
+    // ON. Same rule the table view applies to `grid.quickSearch` (#147).
+    return settings?.get(action.target.setting) === true;
+  }
+  return false; // data-backed toggles arrive in slice 1b; until then nothing reports a state
+}
+
+/** Map an action + its surface context onto the shape {@link LabeledActionModel} renders. */
+export function presentAction(action: ActionModel, opts: PresentOptions): LabeledActionModel {
+  const pressed = toggleState(action, opts.settings);
+  return {
+    label: action.label,
+    // A toggle's glyph IS its state, so it comes from `icons`; a button's from `icon`. The interpreter
+    // has already dropped any action that declared the wrong one for its control type, so there is no
+    // fallback to pick here — an absent glyph means the action declared none, and `LabeledAction`
+    // shows text.
+    icon: pressed === undefined ? action.icon : pressed ? action.icons?.on : action.icons?.off,
+    ...(action.description !== undefined ? { description: action.description } : {}),
+    disabled: !opts.enabled,
+    ...(pressed === undefined ? {} : { pressed }),
+    onInvoke: opts.onInvoke,
+  };
+}

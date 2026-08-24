@@ -20,6 +20,7 @@ import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.expr.ExprParseException;
 import com.soliscode.webui.expr.ExprParser;
+import com.soliscode.webui.metadata.ActionControls.Scope;
 
 /**
  * Validates an Application Definition (doc 07) at publish time, returning every precise
@@ -554,7 +555,7 @@ public final class MetadataValidator {
                     err(base, "a panel requires a 'view' or a 'layout'");
                 }
                 // Panel-scope actions[] (ADR-0019 B5b): their own name namespace.
-                validateActionList(node.path("actions"), base + "/actions");
+                validateActionList(node.path("actions"), base + "/actions", Scope.PANEL);
                 // Panel intent handlers (FDC3 `listensFor`, #69): each entry a non-empty string name.
                 final JsonNode intents = node.path("intents");
                 if (!intents.isMissingNode() && !intents.isNull()) {
@@ -652,8 +653,8 @@ public final class MetadataValidator {
             validateViewContent(view, base);
             // View-scope actions[] and a table view's row-scope config.rowActions[] (ADR-0019 B5b): each is
             // its own name namespace.
-            validateActionList(view.path("actions"), base + "/actions");
-            validateActionList(view.path("config").path("rowActions"), base + "/config/rowActions");
+            validateActionList(view.path("actions"), base + "/actions", Scope.VIEW);
+            validateActionList(view.path("config").path("rowActions"), base + "/config/rowActions", Scope.ROW);
         }
 
         /**
@@ -1363,7 +1364,7 @@ public final class MetadataValidator {
          * name namespace (the client registry dedupes per scope, nearest-wins across the inheritance chain).
          */
         private void validateActions() {
-            validateActionList(root.path("actions"), "/actions");
+            validateActionList(root.path("actions"), "/actions", Scope.GLOBAL);
         }
 
         /**
@@ -1375,7 +1376,7 @@ public final class MetadataValidator {
          * document that publishes can't silently drop an action client-side. `selection` and
          * `intent`/`submit` mode are accepted (the client fails closed on what it can't run yet).
          */
-        private void validateActionList(final JsonNode actions, final String base) {
+        private void validateActionList(final JsonNode actions, final String base, final Scope scope) {
             if (actions.isMissingNode() || actions.isNull()) {
                 return;
             }
@@ -1402,50 +1403,18 @@ public final class MetadataValidator {
                     }
                 }
                 AssetRef.checkIcon(node.path("icon"), abase + "/icon", this::err);
-                validateActionGuard(node, "enabledWhen", abase);
-                validateActionGuard(node, "visibleWhen", abase);
-                validateActionTarget(node.path("target"), abase + "/target");
+                final boolean targetRequired = ActionControls.check(node, abase, scope, this::err);
+                ActionControls.checkGuard(node, "enabledWhen", abase, this::err);
+                ActionControls.checkGuard(node, "visibleWhen", abase, this::err);
+                if (targetRequired) {
+                    validateActionTarget(node.path("target"), abase + "/target");
+                }
                 // An action may carry `requiredRoles` (a client-side hide hint; the server entitlement-filters
                 // delivery on it, #68) — validated as an array of role strings, like app/panel/command.
                 requireRoles(abase, node);
             }
         }
 
-        /**
-         * Parse-check an action guard (`enabledWhen`/`visibleWhen`) with the shared action-expression
-         * grammar (ADR-0019 B5b-2), so server-valid metadata can't silently drop an action client-side.
-         *
-         * <p>Mirrors the client's guard semantics EXACTLY (see the interpreter's {@code guard}): an absent
-         * or null guard is fine; a present non-string guard is a hard drop client-side, so it is rejected
-         * here; and a string is TRIMMED, with blank meaning "no guard" rather than a parse error. That last
-         * rule is why a guard and a `bind` value are not checked by the same helper — a blank bind source
-         * IS a parse error client-side (it gets no trim/blank path).
-         */
-        private void validateActionGuard(final JsonNode action, final String field, final String base) {
-            final JsonNode guard = action.path(field);
-            if (guard.isMissingNode() || guard.isNull()) {
-                return;
-            }
-            if (!guard.isTextual()) {
-                err(base + "/" + field, field + " must be an action-expression string");
-                return;
-            }
-            // Mirror the client's `const src = value.trim(); src === '' ? undefined : compile(src)`
-            // EXACTLY. ExprParser.trim, not Java `trim()`/`strip()`: those disagree with JS about
-            // U+001C-U+001F and about NBSP/NNBSP/BOM, in OPPOSITE directions. And the trim must happen
-            // BEFORE the check, not just for the blank test — `check` enforces the source-length cap
-            // before tokenizing, so a padded-but-short expression the client accepts would otherwise be
-            // rejected here for length.
-            final String src = ExprParser.trim(guard.asText());
-            if (src.isEmpty()) {
-                return; // blank ⇒ the client treats the guard as absent, not as an error
-            }
-            try {
-                ExprParser.check(src);
-            } catch (final ExprParseException e) {
-                err(base + "/" + field, field + " is not a valid action expression: " + e.getMessage());
-            }
-        }
 
         private void validateActionTarget(final JsonNode target, final String base) {
             if (!target.isObject()) {

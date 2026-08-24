@@ -22,11 +22,12 @@ import {
   type SettingDeclaration,
   type SettingsService,
 } from '@soliscode/settings';
-import { useMemo, type ReactElement } from 'react';
+import { useEffect, useMemo, useReducer, type ReactElement } from 'react';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
 import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
+import { presentAction } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
 import { panelSettingApplies } from './view-settings.js';
 
@@ -85,6 +86,12 @@ export function PanelHeaderBar({
     useSetting<LabelStyle | undefined>(accessor, 'chrome.panel-header.labelStyle') ?? 'both';
 
   const ctx = useMemo(() => buildScopeContext({ appId, panelId }), [appId, panelId]);
+  // A settings-backed toggle's pressed state lives outside React (ADR-0029 §2), and `useSetting` above
+  // subscribes to ONE id — so without this the gear's own label-style tracks changes and a toggle
+  // beside it does not. Re-render on any committed settings mutation, as the panel-settings popover
+  // does; actions are low-rate, so this fires only on a write.
+  const [, refreshToggles] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => settingsService.onChange(refreshToggles), [settingsService]);
 
   // Split the visible panel actions by slot: `primary`/`placement:"toolbar"` render as inline buttons, the
   // rest fall to the overflow menu (ADR-0019, #70). A non-visible action drops from both.
@@ -107,15 +114,13 @@ export function PanelHeaderBar({
           name={action.id}
           size="small"
           labelStyle={labelStyle}
-          action={{
-            label: action.label,
-            icon: action.icon,
-            description: action.description,
-            disabled: !enabled,
+          action={presentAction(action, {
+            enabled,
+            settings: accessor,
             onInvoke: () => {
               invoke(action, ctx);
             },
-          }}
+          })}
         />
       );
     } else {
@@ -171,6 +176,7 @@ export function PanelHeaderBar({
       {inline}
       {settingsGear}
       <ActionOverflowMenu
+        settings={accessor}
         items={overflow}
         labelStyle={labelStyle}
         triggerName="panel-header-overflow"

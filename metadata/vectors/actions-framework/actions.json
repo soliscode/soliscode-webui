@@ -1,5 +1,5 @@
 {
-  "description": "ADR-0019 Phase A actions[] + chrome — cross-language drift pin. Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`) and the TS app-shell interpreter (asserting `client`). `server.valid`/`server.errorsContain` pin publish-time accept/reject; `client.actionIds` pins the *global* actions (non `legacy-menu:` prefix) the Phase-A interpreter keeps, in order — capturing the intended divergences (the server validates command/intent + refs the client trusts/drops).",
+  "description": "ADR-0019 Phase A actions[] + chrome \u2014 cross-language drift pin. Each case's `metadata` is fed to BOTH the Java MetadataValidator (asserting `server`) and the TS app-shell interpreter (asserting `client`). `server.valid`/`server.errorsContain` pin publish-time accept/reject; `client.actionIds` pins the *global* actions (non `legacy-menu:` prefix) the Phase-A interpreter keeps, in order \u2014 capturing the intended divergences (the server validates command/intent + refs the client trusts/drops).",
   "cases": [
     {
       "name": "openPanel + builtin accepted and kept by both",
@@ -44,7 +44,7 @@
       }
     },
     {
-      "name": "command target: accepted by both — client keeps it (B5a), server accepts",
+      "name": "command target: accepted by both \u2014 client keeps it (B5a), server accepts",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -107,7 +107,7 @@
       }
     },
     {
-      "name": "command target with a submit mode: deferred — client drops (fail-closed)",
+      "name": "command target with a submit mode: deferred \u2014 client drops (fail-closed)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -153,7 +153,7 @@
       }
     },
     {
-      "name": "intent target: a handled intent — server accepts, client keeps (#69)",
+      "name": "intent target: a handled intent \u2014 server accepts, client keeps (#69)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -187,7 +187,7 @@
       }
     },
     {
-      "name": "intent target: no panel handles it — server rejects, client trusts + keeps (#69)",
+      "name": "intent target: no panel handles it \u2014 server rejects, client trusts + keeps (#69)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -212,7 +212,7 @@
       }
     },
     {
-      "name": "intent target with an FDC3 context — server accepts, client keeps (#69)",
+      "name": "intent target with an FDC3 context \u2014 server accepts, client keeps (#69)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -252,7 +252,7 @@
       }
     },
     {
-      "name": "intent target with a context missing `type` — both reject (#69)",
+      "name": "intent target with a context missing `type` \u2014 both reject (#69)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -292,7 +292,7 @@
       }
     },
     {
-      "name": "intent handled by TWO panels — server accepts, client keeps (disambiguation is runtime) (#69)",
+      "name": "intent handled by TWO panels \u2014 server accepts, client keeps (disambiguation is runtime) (#69)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -334,7 +334,7 @@
       }
     },
     {
-      "name": "guard + selection: server accepts, client keeps (compiles the guard) — Phase B",
+      "name": "guard + selection: server accepts, client keeps (compiles the guard) \u2014 Phase B",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -454,7 +454,7 @@
       }
     },
     {
-      "name": "blank guard: treated as ABSENT by both — the client trims to empty, the server accepts",
+      "name": "blank guard: treated as ABSENT by both \u2014 the client trims to empty, the server accepts",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -495,7 +495,7 @@
       }
     },
     {
-      "name": "guard of only JS-whitespace (NBSP): blank to BOTH — the client trims it away, the server accepts",
+      "name": "guard of only JS-whitespace (NBSP): blank to BOTH \u2014 the client trims it away, the server accepts",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -517,7 +517,7 @@
             "target": {
               "openPanel": "p"
             },
-            "enabledWhen": " "
+            "enabledWhen": "\u00a0"
           }
         ]
       },
@@ -529,7 +529,7 @@
       }
     },
     {
-      "name": "guard of only U+001C: NOT blank to either — JS does not trim it, so both reject/drop (Java trim() would have)",
+      "name": "guard of only U+001C: NOT blank to either \u2014 JS does not trim it, so both reject/drop (Java trim() would have)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -806,7 +806,7 @@
       }
     },
     {
-      "name": "menus[] at 1.0: open-panel still publishes, but the CLIENT drops it (ADR-0022) — only the builtin lowers",
+      "name": "menus[] at 1.0: open-panel still publishes, but the CLIENT drops it (ADR-0022) \u2014 only the builtin lowers",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -995,7 +995,7 @@
       }
     },
     {
-      "name": "chrome: invalid labelStyle on the panel-header container — server rejects, client falls back",
+      "name": "chrome: invalid labelStyle on the panel-header container \u2014 server rejects, client falls back",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1020,7 +1020,7 @@
       }
     },
     {
-      "name": "chrome: invalid labelStyle on the view-toolbar container — server rejects, client falls back",
+      "name": "chrome: invalid labelStyle on the view-toolbar container \u2014 server rejects, client falls back",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1045,7 +1045,7 @@
       }
     },
     {
-      "name": "chrome: invalid labelStyle on the row container — server rejects, client falls back",
+      "name": "chrome: invalid labelStyle on the row container \u2014 server rejects, client falls back",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1070,7 +1070,7 @@
       }
     },
     {
-      "name": "chrome: invalid labelStyle on a known container — server rejects, client falls back to both",
+      "name": "chrome: invalid labelStyle on a known container \u2014 server rejects, client falls back to both",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1236,7 +1236,7 @@
       }
     },
     {
-      "name": "scoped: a row action bind naming a non-param — server rejects, client keeps (trusts binds)",
+      "name": "scoped: a row action bind naming a non-param \u2014 server rejects, client keeps (trusts binds)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1321,7 +1321,7 @@
       }
     },
     {
-      "name": "scoped: a duplicate name within a row scope — server rejects, client keeps first-wins",
+      "name": "scoped: a duplicate name within a row scope \u2014 server rejects, client keeps first-wins",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1396,7 +1396,7 @@
       }
     },
     {
-      "name": "scoped: the same name in different scopes is independent — both accept",
+      "name": "scoped: the same name in different scopes is independent \u2014 both accept",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1477,7 +1477,7 @@
       }
     },
     {
-      "name": "command bind must be an object — server rejects, client drops the action",
+      "name": "command bind must be an object \u2014 server rejects, client drops the action",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1524,7 +1524,7 @@
       }
     },
     {
-      "name": "command bind value must be an action-expression string — server rejects, client drops",
+      "name": "command bind value must be an action-expression string \u2014 server rejects, client drops",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1573,7 +1573,7 @@
       }
     },
     {
-      "name": "command bind that will not parse — NOW rejected by the server (B5b-2), client drops the action",
+      "name": "command bind that will not parse \u2014 NOW rejected by the server (B5b-2), client drops the action",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1622,7 +1622,7 @@
       }
     },
     {
-      "name": "blank bind source is a parse error for BOTH — unlike a guard, a bind gets no blank/absent path",
+      "name": "blank bind source is a parse error for BOTH \u2014 unlike a guard, a bind gets no blank/absent path",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1671,7 +1671,7 @@
       }
     },
     {
-      "name": "reserved key column: a table with a row action + a 'key' column — server rejects, client trusts",
+      "name": "reserved key column: a table with a row action + a 'key' column \u2014 server rejects, client trusts",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1742,7 +1742,7 @@
       }
     },
     {
-      "name": "bulk per-row: accepted by both — client keeps the command action (B4a)",
+      "name": "bulk per-row: accepted by both \u2014 client keeps the command action (B4a)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1791,7 +1791,7 @@
       }
     },
     {
-      "name": "bulk array: accepted by both — one command with a selection-bound list param (#67 slice 3)",
+      "name": "bulk array: accepted by both \u2014 one command with a selection-bound list param (#67 slice 3)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1841,7 +1841,7 @@
       }
     },
     {
-      "name": "bulk array without a bound list param — server rejects (client keeps, fails safe at runtime)",
+      "name": "bulk array without a bound list param \u2014 server rejects (client keeps, fails safe at runtime)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1891,7 +1891,7 @@
       }
     },
     {
-      "name": "bulk array with submit mode — both reject (array is form-only until submit lands)",
+      "name": "bulk array with submit mode \u2014 both reject (array is form-only until submit lands)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1968,7 +1968,7 @@
       }
     },
     {
-      "name": "action requiredRoles must be an array of strings — both reject (#68)",
+      "name": "action requiredRoles must be an array of strings \u2014 both reject (#68)",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -2025,6 +2025,1122 @@
       "client": {
         "actionIds": [],
         "menuActionIds": ["legacy-menu:menu.m:1"]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a71: a settings-backed toggle is accepted by both and kept at its scope",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "qs",
+                "label": "Quick search",
+                "control": "toggle",
+                "icons": {
+                  "on": "eye",
+                  "off": "eye-off"
+                },
+                "state": {
+                  "setting": "grid.quickSearch"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["qs"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a71: an unknown control is rejected at publish and dropped by the client",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "b",
+                "label": "B",
+                "control": "slider",
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown action control"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a74: a toggle declaring a single `icon` is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "qs",
+                "label": "Quick search",
+                "control": "toggle",
+                "state": {
+                  "setting": "grid.quickSearch"
+                },
+                "icon": "eye"
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a toggle requires 'icons"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a74: a toggle declaring BOTH icon and icons is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "qs",
+                "label": "Quick search",
+                "control": "toggle",
+                "icons": {
+                  "on": "eye",
+                  "off": "eye-off"
+                },
+                "state": {
+                  "setting": "grid.quickSearch"
+                },
+                "icon": "eye"
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a toggle declares 'icons"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a74: a half-declared icon pair is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "qs",
+                "label": "Quick search",
+                "control": "toggle",
+                "icons": {
+                  "on": "eye"
+                },
+                "state": {
+                  "setting": "grid.quickSearch"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires BOTH 'on' and 'off'"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a74: a BUTTON declaring `icons` is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "b",
+                "label": "B",
+                "icons": {
+                  "on": "eye",
+                  "off": "eye-off"
+                },
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["only valid on a toggle"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a72: a toggle with no state source is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "qs",
+                "label": "Quick search",
+                "control": "toggle",
+                "icons": {
+                  "on": "eye",
+                  "off": "eye-off"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires a 'state' source"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a72: a toggle with SEVERAL state sources is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "qs",
+                "label": "Quick search",
+                "control": "toggle",
+                "icons": {
+                  "on": "eye",
+                  "off": "eye-off"
+                },
+                "state": {
+                  "setting": "grid.quickSearch",
+                  "when": "row.x == 1"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["EXACTLY ONE"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a72: a settings-backed toggle that also declares a target is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "qs",
+                "label": "Quick search",
+                "control": "toggle",
+                "icons": {
+                  "on": "eye",
+                  "off": "eye-off"
+                },
+                "state": {
+                  "setting": "grid.quickSearch"
+                },
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["declares no 'target'"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a72: a settings-backed toggle at ROW scope is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "qs",
+                    "label": "Quick search",
+                    "control": "toggle",
+                    "icons": {
+                      "on": "eye",
+                      "off": "eye-off"
+                    },
+                    "state": {
+                      "setting": "grid.quickSearch"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["not valid at row scope"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "slice 1a: a data-backed toggle is rejected at publish AND dropped \u2014 the two lift together in 1b",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              },
+              "actions": [
+                {
+                  "name": "qs",
+                  "label": "Quick search",
+                  "control": "toggle",
+                  "icons": {
+                    "on": "eye",
+                    "off": "eye-off"
+                  },
+                  "state": {
+                    "when": "row.x == 1"
+                  },
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["not supported yet"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "view",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a72: `state` on a non-toggle is rejected and dropped (dead metadata either way)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "b",
+                "label": "B",
+                "state": {
+                  "setting": "grid.quickSearch"
+                },
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["only valid on a toggle"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a71: a global settings-backed toggle is accepted and kept",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "actions": [
+          {
+            "name": "qs",
+            "label": "Quick search",
+            "control": "toggle",
+            "icons": {
+              "on": "eye",
+              "off": "eye-off"
+            },
+            "state": {
+              "setting": "grid.quickSearch"
+            }
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["qs"]
       }
     }
   ]

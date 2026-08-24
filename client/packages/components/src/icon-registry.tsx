@@ -140,6 +140,23 @@ registry.set(
   glyph('M6 10a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4zm6 0a2 2 0 100 4 2 2 0 000-4z')
 );
 // `plus` — the add affordance (ADR-0022 `add-panel` builtin: the topbar's Add Panel control).
+// Toggle-idiom glyphs (ADR-0029 §1): a toggle declares `icons: { on, off }`, and until these existed
+// the built-in set had no pair that reads as a state — every toggle would have needed an asset ref, which
+// is the "declared but not usable out of the box" shape this framework keeps tripping over.
+registry.set('check', glyph('M9 16.2L4.8 12l-1.4 1.4L9 19 21 7l-1.4-1.4L9 16.2z'));
+registry.set(
+  'eye',
+  glyph(
+    'M12 5c-5 0-9 4.5-9 7s4 7 9 7 9-4.5 9-7-4-7-9-7zm0 12a5 5 0 110-10 5 5 0 010 10zm0-8a3 3 0 100 6 3 3 0 000-6z'
+  )
+);
+registry.set(
+  'eye-off',
+  glyph(
+    'M2.1 3.5L3.5 2.1l18.4 18.4-1.4 1.4-3.3-3.3A10.6 10.6 0 0112 19c-5 0-9-4.5-9-7 0-1.5 1.4-3.6 3.6-5.3L2.1 3.5zm6 6A5 5 0 0012 17c1 0 2-.3 2.8-.9l-1.5-1.5a3 3 0 01-4-4L8.1 9.5zM12 5c5 0 9 4.5 9 7 0 1.1-.8 2.6-2.2 4L15.9 13A5 5 0 0011 8.1L8.9 6c1-.6 2-1 3.1-1z'
+  )
+);
+
 registry.set('plus', glyph('M11 5h2v6h6v2h-6v6h-2v-6H5v-2h6V5z'));
 // Dialog present-as switcher glyphs (ADR-0022 dialogs.md): a centered pane (floating), a pane
 // docked to either edge (the drawers). `dialog-window` joins in slice 4 with the window host.

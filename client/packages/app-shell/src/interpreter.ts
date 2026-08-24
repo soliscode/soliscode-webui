@@ -226,7 +226,24 @@ export type ActionTarget =
       bind?: Record<string, CompiledExpr>;
       bulk?: 'per-row' | 'array';
     }
-  | { kind: 'intent'; intent: string; context?: IntentContext };
+  | { kind: 'intent'; intent: string; context?: IntentContext }
+  /**
+   * A settings-backed toggle (ADR-0029 §2). Metadata declares **no** `target` for one of these —
+   * flipping the setting is the whole action — but the MODEL carries a real target anyway, so every
+   * consumer keeps an exhaustive `target.kind` switch and nothing has to handle a targetless action.
+   * The metadata rule is about authoring; the model is about totality.
+   */
+  | {
+      kind: 'setting';
+      setting: string;
+      /**
+       * The scope the toggle reads and writes, RESOLVED at interpret time from the scope the action was
+       * declared at (see `settingScopeForAction`). Carried on the target so the dispatcher needs neither
+       * the action's scope nor a wider signature — and so a row-scope settings toggle, which has no
+       * scope to resolve to, cannot exist as a model at all.
+       */
+      scope: Scope;
+    };
 
 /**
  * FDC3 Context Data attached to an `intent` target (ADR-0016 Phase 2, #69) — a typed structured-clone-safe
@@ -252,6 +269,22 @@ export interface SelectionSpec {
  * `icon`/`description`) so any surface renders it through the `LabeledAction` primitive. Phase B adds
  * the compiled `enabledWhen`/`visibleWhen` guards (a parse error drops the action) + presentation hints.
  */
+/** The control types an action may render as (ADR-0029 §1). */
+type ActionControl = 'button' | 'toggle' | 'dropdown';
+
+/**
+ * Where a toggle reads its current state (ADR-0029 §2). Exactly one form, and the form determines
+ * whether a `target` is required: flipping a setting **is** the whole action, so a settings-backed
+ * toggle declares no target, while a data-backed one must.
+ *
+ * Slice 1a implements the `setting` form only; `when` and `table` are parsed and their actions dropped
+ * until 1b, so a document declaring them degrades to a missing control rather than a dead one.
+ */
+type ToggleState =
+  | { kind: 'setting'; setting: string }
+  | { kind: 'when'; when: CompiledExpr }
+  | { kind: 'table'; table: string; key: string; column: string };
+
 export interface ActionModel {
   id: string;
   label: string;
@@ -264,6 +297,22 @@ export interface ActionModel {
   visibleWhen?: CompiledExpr;
   /** View/row scope selection requirement. */
   selection?: SelectionSpec;
+  /**
+   * The control this action renders as (ADR-0029 §1). Absent ⇒ `button`, so every action declared
+   * before this existed keeps its meaning.
+   *
+   * **Only a button collects parameters.** A toggle carries its state and a dropdown its selected
+   * value, so neither ever opens a form — which is what keeps each control type from needing its own
+   * invocation model, and turns "this toggle's command has an unfilled required param" into a publish
+   * error rather than a runtime dead end.
+   */
+  control?: ActionControl;
+  /**
+   * A toggle's two glyphs (ADR-0029 §4). Exclusive with {@link icon} **by control type**: a toggle
+   * declares `icons`, a button or dropdown declares `icon`, and using the wrong one drops the action
+   * rather than silently rendering one glyph in both states.
+   */
+  icons?: { on: IconRef; off: IconRef };
   /** Where a surface places the affordance (menu | toolbar | context | row-inline | overflow). */
   placement?: string;
   /** A hierarchical menu path (e.g. `Market/Blotter`) for menu placement. */
@@ -1382,12 +1431,127 @@ function selectionSpec(value: unknown): SelectionSpec | undefined {
  * Phase B target (`command`/`intent`), or a guard that fails to parse (fail-closed — a malformed
  * `enabledWhen`/`visibleWhen` drops the whole action rather than rendering it always-enabled).
  */
-function interpretAction(raw: Json): ActionModel | null {
+const ACTION_CONTROLS = new Set<ActionControl>(['button', 'toggle', 'dropdown']);
+
+/**
+ * The settings scope a settings-backed toggle reads and writes, from the scope the ACTION is declared
+ * at (ADR-0029 §2).
+ *
+ * Derived rather than declared, because the intuitive reading is the only defensible one: a toggle in a
+ * panel header changes *that panel*, and one in the app menu changes the app. A field would let a
+ * document say "a panel toggle that silently changes every panel", which is the class of surprise this
+ * framework keeps having to un-ship.
+ *
+ * `row` returns null — settings have no row scope, so a row-scope settings toggle is a drop (and a
+ * publish error), not a write that lands somewhere unexpected.
+ */
+function settingScopeForAction(scope: ActionScope['kind']): Scope | null {
+  switch (scope) {
+    case 'panel':
+      return 'panel';
+    case 'view':
+      return 'view';
+    case 'row':
+      return null;
+    default:
+      return 'app'; // global, and the internal `menu` bucket
+  }
+}
+
+/**
+ * Parse `control` (ADR-0029 §1). Absent ⇒ `button`; an UNKNOWN value returns null so the caller drops
+ * the action — never a guess at a surface, matching how `placement` already fails closed.
+ */
+function actionControl(value: unknown): ActionControl | null | undefined {
+  if (value === undefined) {
+    return undefined; // absent — the button default, and no `control` field on the model
+  }
+  const control = str(value);
+  return ACTION_CONTROLS.has(control as ActionControl) ? (control as ActionControl) : null;
+}
+
+/**
+ * Parse a toggle's `state` (ADR-0029 §2): exactly ONE of `setting` / `when` / `table`, else null.
+ *
+ * Zero sources and several are both errors for the same reason — a toggle that cannot say what it
+ * reflects renders a state it does not have. `when` additionally requires a scope whose context can
+ * supply the data; that check needs the scope and so lives in {@link interpretAction}.
+ */
+function toggleState(value: unknown): ToggleState | null {
+  const raw = obj(value);
+  const setting = str(raw['setting']);
+  const hasWhen = raw['when'] !== undefined;
+  const table = str(raw['table']);
+  const sources = [setting !== '', hasWhen, table !== ''].filter(Boolean).length;
+  if (sources !== 1) {
+    return null;
+  }
+  if (setting !== '') {
+    return { kind: 'setting', setting };
+  }
+  if (hasWhen) {
+    try {
+      const when = guard(raw['when']);
+      return when ? { kind: 'when', when } : null;
+    } catch {
+      return null; // an unparseable state expression → drop, like any other guard
+    }
+  }
+  const key = str(raw['key']);
+  const column = str(raw['column']);
+  return key !== '' && column !== '' ? { kind: 'table', table, key, column } : null;
+}
+
+function interpretAction(raw: Json, scope: ActionScope['kind']): ActionModel | null {
   const id = str(raw['name']);
   if (id === '' || id.startsWith(LEGACY_MENU_PREFIX)) {
     return null; // unnamed, or squatting the reserved lowered-menu namespace → dropped
   }
-  const target = actionTarget(raw['target']);
+  const control = actionControl(raw['control']);
+  if (control === null) {
+    return null; // an unrecognized control — never render it as something else
+  }
+  const isToggle = control === 'toggle';
+  // Icons are exclusive BY CONTROL TYPE (§4). A toggle declaring a single `icon` would render the same
+  // glyph in both states; a button declaring `icons` would render none. Both are drops, not fallbacks.
+  const icons = toggleIcons(raw['icons']);
+  if (isToggle ? icons === undefined || raw['icon'] !== undefined : icons !== undefined) {
+    return null;
+  }
+  if (!isToggle && raw['state'] !== undefined) {
+    return null; // `state` belongs to a toggle; on anything else it is dead metadata, and the server
+    // rejects it for the same reason — the two sides must agree on what publishes.
+  }
+  const state = isToggle ? toggleState(raw['state']) : undefined;
+  if (isToggle && state === null) {
+    return null; // a toggle with zero or several state sources reflects a state it does not have
+  }
+  // §2: flipping a setting IS the action, so a settings-backed toggle declares no `target` — and a
+  // data-backed one must declare one, or the click reaches nothing.
+  if (isToggle && (state?.kind === 'setting') !== (raw['target'] === undefined)) {
+    return null;
+  }
+  // Slice 1a ships the `setting` form only. A `when`/`table` toggle parses but is dropped, so a
+  // document declaring one degrades to a MISSING control rather than a dead one rendering a state
+  // nothing updates. §2's "`state.when` is invalid at global/panel scope" rule therefore has nothing
+  // left to reject and is deliberately NOT written here — it lands with the data-backed forms in 1b,
+  // where it can be observed. A guard whose outcome another drop already decides looks exactly like a
+  // guard that works.
+  if (state?.kind === 'when' || state?.kind === 'table') {
+    return null;
+  }
+  let target: ActionTarget | null;
+  if (state?.kind === 'setting') {
+    const settingScope = settingScopeForAction(scope);
+    if (settingScope === null) {
+      // Row scope has no settings scope — the cascade is global/app/panel/view. Typed as a drop rather
+      // than a runtime guard beside a `Scope` assertion, so it cannot be deleted without a type error.
+      return null;
+    }
+    target = { kind: 'setting', setting: state.setting, scope: settingScope };
+  } else {
+    target = actionTarget(raw['target']);
+  }
   if (target === null) {
     return null;
   }
@@ -1414,7 +1578,23 @@ function interpretAction(raw: Json): ActionModel | null {
     ...(str(raw['placement']) ? { placement: str(raw['placement']) } : {}),
     ...(str(raw['menuLocation']) ? { menuLocation: str(raw['menuLocation']) } : {}),
     ...(raw['primary'] === true ? { primary: true } : {}),
+    ...(control !== undefined ? { control } : {}),
+    ...(icons !== undefined ? { icons } : {}),
   };
+}
+
+/**
+ * Parse a toggle's `icons: { on, off }` (ADR-0029 §4) — BOTH glyphs or nothing. A half-declared pair is
+ * `undefined` and therefore a drop at the call site, rather than one state silently rendering blank.
+ */
+function toggleIcons(value: unknown): { on: IconRef; off: IconRef } | undefined {
+  if (value === undefined) {
+    return undefined;
+  }
+  const raw = obj(value);
+  const on = iconRef(raw['on']);
+  const off = iconRef(raw['off']);
+  return on !== undefined && off !== undefined ? { on, off } : undefined;
 }
 
 /**
@@ -1429,7 +1609,7 @@ function interpretAction(raw: Json): ActionModel | null {
  */
 function buildActions(root: Json, actions: ActionRegistry): MenuModel[] {
   for (const raw of arr(root['actions']).map(obj)) {
-    const action = interpretAction(raw);
+    const action = interpretAction(raw, 'global');
     if (action && !actions.register({ kind: 'global' }, action)) {
       console.warn(
         `[actions] duplicate action name "${action.id}" — dropping the later declaration`
@@ -1509,7 +1689,10 @@ function menuItemLabel(target: ActionTarget): string {
   if (target.kind === 'openPanel') {
     return target.panel;
   }
-  return target.kind === 'command' ? target.command : target.intent;
+  if (target.kind === 'command') {
+    return target.command;
+  }
+  return target.kind === 'intent' ? target.intent : target.setting;
 }
 
 /** Default icon for a lowered menu item lacking an explicit one: the builtin's glyph. */
@@ -1588,7 +1771,7 @@ function interpretParam(p: Json): FieldDeclaration {
 /** Register a scope's `actions[]` (or a table view's `rowActions[]`), dropping unrenderable entries. */
 function registerActions(actions: ActionRegistry, scope: ActionScope, raw: unknown[]): void {
   for (const entry of raw.map(obj)) {
-    const action = interpretAction(entry);
+    const action = interpretAction(entry, scope.kind);
     if (action) {
       actions.register(scope, action);
     }

@@ -8,11 +8,19 @@
 import { LabeledAction, type LabelStyle } from '@soliscode/components';
 import type { ExprContext } from '@soliscode/expr';
 import { useSetting, type SettingsService } from '@soliscode/settings';
-import { useCallback, useMemo, useSyncExternalStore, type ReactElement } from 'react';
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useReducer,
+  useSyncExternalStore,
+  type ReactElement,
+} from 'react';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
 import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
+import { presentAction } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
 import type { SelectionStore } from './selection-store.js';
 
@@ -54,7 +62,18 @@ export function ActionToolbar({
   const subscribe = useCallback((cb: () => void) => selectionStore.subscribe(cb), [selectionStore]);
   const getSnapshot = useCallback(() => selectionStore.snapshot(), [selectionStore]);
   const selection = useSyncExternalStore(subscribe, getSnapshot);
-  const accessor = useMemo(() => settingsService.accessor({ appId }), [settingsService, appId]);
+  // The LEAF context (ADR-0028 §5), not just the app: a view-scope settings toggle writes at view
+  // scope, and an accessor without the keys would silently skip it. Harmless for `labelStyle`, whose
+  // declaration carries no panel/view scope, so the cascade never looks there.
+  const accessor = useMemo(
+    () => settingsService.accessor({ appId, panelId, viewId }),
+    [settingsService, appId, panelId, viewId]
+  );
+  // A settings-backed toggle's pressed state lives outside React, so re-render on any committed
+  // settings mutation — the same subscription the panel-settings popover uses. Cheap: actions are
+  // low-rate and this fires only on a write.
+  const [, refreshToggles] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => settingsService.onChange(refreshToggles), [settingsService]);
   const labelStyle =
     useSetting<LabelStyle | undefined>(accessor, 'chrome.view-toolbar.labelStyle') ?? 'both';
 
@@ -84,15 +103,13 @@ export function ActionToolbar({
           name={action.id}
           size="small"
           labelStyle={labelStyle}
-          action={{
-            label: action.label,
-            icon: action.icon,
-            description: action.description,
-            disabled: !enabled,
+          action={presentAction(action, {
+            enabled,
+            settings: accessor,
             onInvoke: () => {
               invoke(action, ctx);
             },
-          }}
+          })}
         />
       );
     } else {
@@ -111,6 +128,7 @@ export function ActionToolbar({
     >
       {inline}
       <ActionOverflowMenu
+        settings={accessor}
         items={overflow}
         labelStyle={labelStyle}
         triggerName="view-toolbar-overflow"

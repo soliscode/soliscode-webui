@@ -89,6 +89,81 @@ describe('resolveIcon', () => {
     expect(screen.getByTestId('host').querySelector('svg')).not.toBeNull();
   });
 
+  describe('LabeledAction — toggle state (ADR-0029 §1)', () => {
+    it('an ordinary button carries NO aria-pressed', () => {
+      // The absence is the discriminator: a button that reports aria-pressed="false" tells a screen
+      // reader it is an unpressed toggle, which is a different control from a button.
+      render(<LabeledAction action={action()} labelStyle="text" />);
+      expect(screen.getByRole('button').hasAttribute('aria-pressed')).toBe(false);
+    });
+
+    it('exposes the on state as a pressed toggle', () => {
+      render(<LabeledAction action={action({ pressed: true })} labelStyle="text" />);
+      // Queried BY ROLE with the pressed state — this is the assertion an assistive technology makes,
+      // and it fails if the attribute is present but not a real boolean value.
+      expect(screen.getByRole('button', { pressed: true })).toBeInTheDocument();
+    });
+
+    it('exposes the off state as an unpressed toggle, not as a plain button', () => {
+      render(<LabeledAction action={action({ pressed: false })} labelStyle="text" />);
+      expect(screen.getByRole('button', { pressed: false })).toBeInTheDocument();
+    });
+
+    it('carries a data-pressed hook for the theme in both states', () => {
+      const { rerender } = render(
+        <LabeledAction action={action({ pressed: false })} labelStyle="icon" />
+      );
+      expect(screen.getByRole('button').getAttribute('data-pressed')).toBe('false');
+      rerender(<LabeledAction action={action({ pressed: true })} labelStyle="icon" />);
+      expect(screen.getByRole('button').getAttribute('data-pressed')).toBe('true');
+    });
+
+    it('renders whichever icon the SURFACE resolved — this primitive never sees `icons: {on, off}`', () => {
+      // The registry holds both glyphs; the surface picks one. Asserted by passing a different icon with
+      // each state and checking the rendered glyph follows the icon, not the pressed flag.
+      // Two REGISTERED tokens: an unregistered name resolves to the shared fallback glyph, so a pair of
+      // typos would render identically and this assertion would pass for the wrong reason.
+      const { rerender } = render(
+        <LabeledAction action={action({ pressed: false, icon: 'eye-off' })} labelStyle="icon" />
+      );
+      // The glyph's own path, not innerHTML — it names what actually differs, and innerHTML is banned
+      // by the security lint (doc 09) for the XSS surface it opens elsewhere.
+      const path = () => screen.getByRole('button').querySelector('svg path')?.getAttribute('d');
+      const off = path();
+      expect(off).toBeTruthy();
+      rerender(<LabeledAction action={action({ pressed: true, icon: 'eye' })} labelStyle="icon" />);
+      expect(path()).not.toBe(off);
+    });
+
+    it('still invokes, and a disabled toggle does not', () => {
+      const onInvoke = vi.fn();
+      const { rerender } = render(
+        <LabeledAction action={action({ pressed: false, onInvoke })} labelStyle="text" />
+      );
+      fireEvent.click(screen.getByRole('button'));
+      expect(onInvoke).toHaveBeenCalledTimes(1);
+      rerender(
+        <LabeledAction
+          action={action({ pressed: false, disabled: true, onInvoke })}
+          labelStyle="text"
+        />
+      );
+      fireEvent.click(screen.getByRole('button'));
+      expect(onInvoke).toHaveBeenCalledTimes(1); // unchanged
+    });
+
+    it('a caller-supplied `data` map cannot shadow data-pressed', () => {
+      render(
+        <LabeledAction
+          action={action({ pressed: true })}
+          labelStyle="text"
+          data={{ 'data-pressed': 'false' }}
+        />
+      );
+      expect(screen.getByRole('button').getAttribute('data-pressed')).toBe('true');
+    });
+  });
+
   it('renders an asset ref as an img (never raw HTML)', () => {
     render(<div data-testid="host">{resolveIcon({ asset: 'icons/x.svg' })}</div>);
     const img = screen.getByTestId('host').querySelector('img');

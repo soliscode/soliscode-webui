@@ -3323,6 +3323,9 @@ function MainShell({
       if (target.kind === 'command') {
         return; // command targets need the context + bind — dispatched through invokeAction, not here
       }
+      if (target.kind === 'setting') {
+        return; // a settings-backed toggle needs its scope + context — dispatched through invokeAction
+      }
       if (target.action === 'notifications') {
         openView(NOTIFICATIONS_PANEL_ID);
       } else if (target.action === 'settings') {
@@ -3344,6 +3347,27 @@ function MainShell({
         return;
       }
       const target = action.target;
+      if (target.kind === 'setting') {
+        // A settings-backed toggle (ADR-0029 §2): the write IS the action. Scope comes from where the
+        // action is declared (resolved onto the target at interpret time — a panel-header toggle
+        // changes that panel), and the accessor is bound to the invocation context so the panel/view
+        // keys resolve. `set` rejects a value the declaration does not permit, which is the same guard
+        // the settings dialog already relies on.
+        const accessor = settingsService.accessor({
+          appId: model.app.id,
+          ...(typeof ctx['panel'] === 'object' && ctx['panel'] !== null
+            ? { panelId: (ctx['panel'] as { id?: string }).id }
+            : {}),
+          ...(typeof ctx['view'] === 'object' && ctx['view'] !== null
+            ? { viewId: (ctx['view'] as { id?: string }).id }
+            : {}),
+        });
+        void accessor.set(target.setting, !accessor.get<boolean>(target.setting), target.scope);
+        connection.recordAction('setting.toggled', {
+          detail: { id: target.setting, scope: target.scope, action: action.id },
+        });
+        return;
+      }
       if (target.kind !== 'command') {
         dispatchAction(target);
         return;

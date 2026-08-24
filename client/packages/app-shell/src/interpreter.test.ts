@@ -1905,3 +1905,171 @@ describe('interpret — framework-emitted sound overrides (ADR-0027, #145)', () 
     ).toEqual([]);
   });
 });
+
+describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', () => {
+  /** Interpret one action at a chosen scope and return it, or undefined when it was dropped. */
+  function actionAt(scope: 'global' | 'panel' | 'view' | 'row', action: unknown) {
+    const doc: Record<string, unknown> = { app: { id: 'a' } };
+    const rowActions = scope === 'row' ? [action] : [];
+    const viewActions = scope === 'view' ? [action] : [];
+    if (scope === 'global') {
+      doc['actions'] = [action];
+    }
+    doc['panels'] = [
+      {
+        id: 'panel.x',
+        title: 'X',
+        ...(scope === 'panel' ? { actions: [action] } : {}),
+        view: {
+          id: 'grid',
+          type: 'table',
+          table: 't',
+          actions: viewActions,
+          config: { columns: [{ ref: 'c' }], rowActions },
+        },
+      },
+    ];
+    const model = interpret(JSON.stringify(doc));
+    const key =
+      scope === 'global'
+        ? { kind: 'global' as const }
+        : scope === 'panel'
+          ? { kind: 'panel' as const, panelId: 'panel.x' }
+          : { kind: scope, panelId: 'panel.x', viewId: 'grid' };
+    return model.actions.atScope(key)[0];
+  }
+
+  const settingToggle = (over: Record<string, unknown> = {}) => ({
+    name: 't',
+    label: 'Quick search',
+    control: 'toggle',
+    icons: { on: 'eye', off: 'eye-off' },
+    state: { setting: 'grid.quickSearch' },
+    ...over,
+  });
+
+  it('defaults to a button and carries no `control` field', () => {
+    const action = actionAt('global', { name: 'b', target: { builtin: 'settings' } });
+    expect(action?.control).toBeUndefined(); // absent, not the string 'button' — old documents unchanged
+  });
+
+  it('keeps a declared button/toggle/dropdown', () => {
+    for (const control of ['button', 'dropdown']) {
+      expect(
+        actionAt('global', { name: 'b', control, target: { builtin: 'settings' } })?.control
+      ).toBe(control);
+    }
+    expect(actionAt('panel', settingToggle())?.control).toBe('toggle');
+  });
+
+  it('drops an UNKNOWN control rather than rendering it as a button', () => {
+    // Fail closed, like `placement`: guessing a surface for a metadata typo is how an affordance ends
+    // up somewhere nobody declared.
+    expect(
+      actionAt('global', { name: 'b', control: 'slider', target: { builtin: 'settings' } })
+    ).toBeUndefined();
+  });
+
+  describe('icons are exclusive by control type (§4)', () => {
+    it('drops a toggle that declares a single `icon`', () => {
+      // It would render the SAME glyph in both states — a control that cannot show what it is.
+      expect(
+        actionAt('panel', { ...settingToggle(), icons: undefined, icon: 'eye' })
+      ).toBeUndefined();
+    });
+
+    it('drops a toggle declaring both `icon` and `icons`', () => {
+      expect(actionAt('panel', { ...settingToggle(), icon: 'eye' })).toBeUndefined();
+    });
+
+    it('drops a toggle with a half-declared pair', () => {
+      expect(actionAt('panel', { ...settingToggle(), icons: { on: 'eye' } })).toBeUndefined();
+      expect(actionAt('panel', { ...settingToggle(), icons: { off: 'eye-off' } })).toBeUndefined();
+    });
+
+    it('drops a BUTTON that declares `icons`', () => {
+      expect(
+        actionAt('global', {
+          name: 'b',
+          icons: { on: 'eye', off: 'eye-off' },
+          target: { builtin: 'settings' },
+        })
+      ).toBeUndefined();
+    });
+
+    it('keeps both glyphs on a valid toggle', () => {
+      expect(actionAt('panel', settingToggle())?.icons).toEqual({ on: 'eye', off: 'eye-off' });
+    });
+  });
+
+  describe('toggle state sources (§2)', () => {
+    it('drops a toggle with NO state source', () => {
+      expect(actionAt('panel', { ...settingToggle(), state: undefined })).toBeUndefined();
+    });
+
+    it('drops a toggle declaring SEVERAL state sources', () => {
+      // Zero and several are the same defect: the control cannot say what it reflects.
+      expect(
+        actionAt('view', {
+          ...settingToggle(),
+          state: { setting: 'grid.quickSearch', when: 'row.x == 1' },
+        })
+      ).toBeUndefined();
+    });
+
+    it('drops a settings-backed toggle that ALSO declares a target', () => {
+      // Flipping the setting IS the action; a target would be a second, unreachable effect.
+      expect(
+        actionAt('panel', { ...settingToggle(), target: { builtin: 'settings' } })
+      ).toBeUndefined();
+    });
+
+    it('drops a data-backed toggle with NO target — the click would reach nothing', () => {
+      expect(
+        actionAt('view', { ...settingToggle(), state: { when: 'row.x == 1' } })
+      ).toBeUndefined();
+    });
+
+    it('drops a data-backed toggle at EVERY scope — the forms arrive in slice 1b', () => {
+      // Deliberately not asserted per scope: in 1a the `when`/`table` drop decides the outcome, so a
+      // scope-specific expectation would pass whether or not §2's scope rule existed. That rule lands
+      // with the forms it governs.
+      const whenToggle = {
+        ...settingToggle(),
+        state: { when: 'row.x == 1' },
+        target: { builtin: 'settings' },
+      };
+      for (const scope of ['global', 'panel', 'view', 'row'] as const) {
+        expect(actionAt(scope, whenToggle)).toBeUndefined();
+      }
+      expect(
+        actionAt('view', {
+          ...settingToggle(),
+          state: { table: 'orders', key: 'row.key', column: 'active' },
+          target: { builtin: 'settings' },
+        })
+      ).toBeUndefined();
+    });
+
+    it('drops a settings-backed toggle at ROW scope — settings have no row scope', () => {
+      expect(actionAt('row', settingToggle())).toBeUndefined();
+    });
+  });
+
+  describe('the settings target is normalised, so the model stays total', () => {
+    it('synthesises a `setting` target from the state, with the scope resolved', () => {
+      const panel = actionAt('panel', settingToggle());
+      expect(panel?.target).toEqual({
+        kind: 'setting',
+        setting: 'grid.quickSearch',
+        scope: 'panel',
+      });
+    });
+
+    it('resolves the scope from where the action is DECLARED', () => {
+      // A toggle in a panel header changes that panel; one in the app menu changes the app.
+      expect(actionAt('global', settingToggle())?.target).toMatchObject({ scope: 'app' });
+      expect(actionAt('view', settingToggle())?.target).toMatchObject({ scope: 'view' });
+    });
+  });
+});
