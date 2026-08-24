@@ -105,6 +105,13 @@ export interface RowAffordance {
   /** The action's id — stable across rebinds, unlike the control's position. */
   id: string;
   el: HTMLElement;
+  /**
+   * Whether the control can take focus. A disabled native button cannot, and `presentAction` renders
+   * disabled affordances rather than hiding them — a failing guard, a toggle over a mixed selection,
+   * a toggle mid-flight. Roving skips these, and a remembered id that is present but disabled exits
+   * cell-interaction mode rather than arming a neighbour.
+   */
+  enabled: boolean;
 }
 
 /** One pooled action cell's lifecycle. See {@link RowActionColumn.create}. */
@@ -114,7 +121,7 @@ export interface RowActionCellHandle {
    * invokes**.
    *
    * The GRID owns their `tabIndex` and their focus, not the caller: it normalises them to `-1` after
-   * every `create`/`update`, roves the active one to `0`, and restores focus BY ID (grid.md, *Inline
+   * every `create`/`update`, roves the active ENABLED one to `0`, and restores focus BY ID (grid.md, *Inline
    * row affordances, and how focus works*). Left to the caller, one forgotten `tabIndex` would put
    * every affordance of every visible row back into the page tab sequence — the failure the
    * single-tab-stop grid contract exists to prevent.

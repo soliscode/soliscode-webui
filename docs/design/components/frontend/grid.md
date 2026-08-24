@@ -183,9 +183,17 @@ avoid. So the two exit kinds restore differently:
 
 - **Escape and every forced exit** restore immediately and focus the root; that is the point of them.
 - **Tab / Shift+Tab** must let the browser's default move happen while the root is still untabbable.
-  Restoration therefore hangs off **`focusout` on the grid subtree**, firing once focus has actually
-  landed outside it. That handler is the right home regardless of how focus left, so it also covers a
-  click elsewhere on the page.
+  Restoration therefore hangs off **`focusout`**, and its predicate is *leaving the **action cell***,
+  not leaving the grid: Shift+Tab from an affordance lands in the filter, search or quick-search
+  controls, which are **inside** the grid root — "outside the grid" would never fire and the root would
+  stay untabbable. So the handler restores when `relatedTarget` is outside the active cell, and ignores
+  moves *between affordances of that same cell*, which are the roving mechanism doing its job.
+  `relatedTarget === root` means a forced exit already ran and restored everything, so the handler is a
+  no-op there rather than a second exit.
+
+  **Order matters within a synchronous exit**: clear the mode and restore the root's `tabIndex` and
+  `aria-activedescendant` *before* calling `root.focus()`. Reversed, the `focusout` that `root.focus()`
+  itself provokes re-enters an exit that has not finished.
 
 **The root's focus attributes change with the mode.** Mixing virtual and real focus is the way this
 design fails quietly, so while DOM focus is inside a cell the root **clears `aria-activedescendant`**
@@ -193,17 +201,25 @@ design fails quietly, so while DOM focus is inside a cell the root **clears `ari
 with both the root and the active affordance at `tabIndex = 0`, Shift+Tab lands back on the root instead
 of leaving the grid backwards. Both are restored on every exit.
 
+**Disabled affordances are the case that breaks roving.** `presentAction` renders a disabled control
+rather than hiding it — a guard that fails, a toggle over a mixed selection, a toggle mid-flight — and a
+disabled native button **cannot take focus**. So the contract carries enablement, roving skips disabled
+controls entirely, and a remembered action id that is present but now **disabled exits the mode** rather
+than focusing a neighbour: arming a different action than the one the user left is the same defect as
+restoring by position.
+
 **The grid drives the affordances, so the handle has to expose them.** `RowActionCellHandle` therefore
-returns its focusable controls in visual order, and the grid — not the caller — owns their `tabIndex`:
+returns its controls in visual order with their id and enablement, and the grid — not the caller — owns
+their `tabIndex`:
 it normalises them to `-1` after every `create`/`update`, roves the active one to `0`, and focuses by
-index. Leaving tabbability to the caller would put every affordance of every visible row back in the tab
+action id. Leaving tabbability to the caller would put every affordance of every visible row back in the tab
 sequence the moment a caller forgot, which is precisely the failure this design exists to prevent.
 
 Two properties fall out rather than needing machinery:
 
 - **Nav keys cannot double-fire.** `handleNavKey` is already gated on `event.target === root`; once DOM
   focus is on an affordance the root is no longer the target, so grid navigation stops on its own.
-- **The mode is tracked by `(rowKey, affordance index)`, never by element.** Like `focusCell`, it
+- **The mode is tracked by `(rowKey, action id)`, never by element or position.** Like `focusCell`, it
   therefore survives re-sort and rebind, and a recycled cell cannot inherit it.
 
 **Every path that unbinds a row must exit the mode**, because DOM focus genuinely lives inside a row
