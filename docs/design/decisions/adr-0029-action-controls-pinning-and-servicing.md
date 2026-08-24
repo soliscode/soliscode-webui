@@ -142,10 +142,24 @@ their own invocation model, and it produces publish-time checks rather than runt
 - `state.setting` requires **no** `target`; declaring one is a publish error. The reverse holds for the
   data-backed forms.
 - `state.when` compiles through `@soliscode/expr` like the existing guards, re-evaluating on delta for
-  free. It resolves only where the context carries the data (row and view scope); at global or panel
-  scope it fails closed (unchecked), which is why the bound form exists.
+  free. It resolves only where the context carries the data — row and view scope. **At global or panel
+  scope it is a publish error**, not a runtime fallback: a draft had it fail closed to *unchecked*, and
+  the design gate was right that unchecked means "known false", not "state unavailable" — the control
+  would lie about server state and invite a click based on data it never had. The server already
+  parse-checks guards at every scope (ADR-0019 B5b-2) and knows the declaring scope, so this is
+  catchable at publish. The runtime keeps a defensive **hidden** (never unchecked) for a document that
+  predates the check.
 - **A toggle is disabled while a multi-selection disagrees.** Determinate-only: no tri-state rendering
   and no "turn all on" convention, so a click can never mean something the control did not show.
+- **Pending, never optimistic.** Between the click and the authoritative state, a data-backed toggle
+  shows a **pending** state and is **disabled** — it does not flip early. An optimistic flip that
+  silently reverts is exactly the wrong failure for an operations UI, and it is indistinguishable from
+  a successful change until the revert. The pending state clears when the bound state changes or the
+  command reaches a terminal outcome, whichever comes first; a `COMMAND_TIMEOUT` leaves it in the
+  existing **unknown-outcome** treatment (doc 07 `unknownOutcomeGuidance`) rather than guessing.
+- **The target carries the desired state, not "flip".** The framework binds the *next* value, so the
+  command is a set, and a duplicate or double click is idempotent rather than a second inversion.
+  A settings-backed toggle has no such window — the write is local and immediate.
 
 ### 3. Dropdown — one action, one inline enum parameter
 
@@ -153,6 +167,12 @@ Picking a value invokes the action with that value bound to the named param. Opt
 param's declared `enum`, or — when the action sets `optionsFromServer` — from the round-trip in §7,
 fired **when the dropdown is opened**, not when the toolbar renders. (Opening-time, so a panel with
 four dropdowns does not fire four requests at mount and serve stale lists.)
+
+**An open dropdown is invalidated when its selection changes underneath it.** Options fetched for
+selection A must never be invocable against selection B. The dropdown closes on a selection change, and
+a reply whose selection signature no longer matches is **dropped, not painted** — the same
+`selectionToken` guard the grid already uses for off-window RANGE replies (#53), reused rather than
+reinvented.
 
 ```jsonc
 { "control": "dropdown",
@@ -174,17 +194,25 @@ kebab/overflow, view in the view overflow, row in the row context menu. All four
 Every control type renders in a menu: a **toggle** is a checked menu item, a **dropdown** is a submenu
 of its values.
 
-**Ordering and grouping ship with this slice** (finding A). `menuLocation` gains a group segment and an
-order suffix in the VS Code spelling, because it is the one the survey shows is sufficient and it is
-already familiar:
+**Ordering and grouping ship with this slice** (finding A), as **separate fields** — not as syntax
+inside the path. A first draft spelled it `"Order/1_lifecycle@10/Cancel"`; the design gate was right
+that this is only conventionally parseable, needs an escaping rule for a literal `/` or `@` in a label,
+and would reinterpret `menuLocation` strings existing documents already carry. VS Code keeps `group`
+as its own property for the same reason.
 
 ```jsonc
-"menuLocation": "Order/1_lifecycle@10/Cancel"
+"menuLocation": "Order/Cancel",   // unchanged meaning: a pure `/`-separated path
+"menuGroup": "1_lifecycle",       // optional; groups sort lexicographically, separator between them
+"menuOrder": 10                    // optional; within a group, then declaration order
 ```
 
-Groups sort lexicographically (so a numeric prefix orders them), members sort by `@<n>` then
-declaration order, and a separator is drawn between groups. Absent group/order is legal and sorts last
-within its parent — the field is required, the *structure* is not.
+`menuLocation` therefore keeps **exactly** its ADR-0019 semantics and no existing value changes
+meaning. Group and order are optional; absent, an item sorts after grouped items in declaration order.
+
+**At row scope `menuLocation` is a label, not a hierarchy.** A row context menu is flat, so a
+single-segment path is the norm there; `menuGroup`/`menuOrder` still apply and are how a row menu gets
+its separators. Requiring the field at row scope buys the same thing it buys everywhere else — one
+spelling for "what is this called in a menu" — without implying a row submenu tree.
 
 ### 5b. `menus[]` is demoted to layout data for lowered items only
 
@@ -262,14 +290,27 @@ reset-to-inherited.
 A new request/response pair, additive minor protocol bump, registered in `SwpCodec` (Java) and
 `codec.ts` (TS), with shared vectors under `protocol/swp/vectors/codec/`.
 
-- **Request** carries the **action id and the selection keys** — nothing more. The server already holds
-  the rows; shipping the client's copy back would duplicate data the server owns and can be a tick
-  stale.
+- **Request identity is the scope-qualified action, not a bare name.** A first draft said "action id +
+  selection keys"; the design gate was right that action names are unique only *within* a scope, so a
+  bare name cannot identify a panel/view/row action server-side. The request carries the same
+  **scope-qualified id the pin lists use** — `panel.blotter/view0/cancel-order` — plus the `tableRef`
+  the selection belongs to and the **selection keys**. Keys, not rows: the server already holds the
+  rows, and the client's copy can be a tick stale.
 - **Response** carries param values (defaults) and/or option lists (for a dropdown).
+- **Correlated, with the command lifecycle's existing rules.** Each request carries a correlation id,
+  bounded by the target command's `timeoutMs`. A **newer request for the same surface supersedes an
+  older one**, and a reply whose correlation is no longer current is dropped rather than applied — the
+  same discipline as the dropdown's selection-signature guard (§3). Closing the form or dropdown
+  cancels: the client stops waiting and drops any late reply.
+- **Gated in `WELCOME`**, like every other protocol capability (the LOCATE/RANGE precedent, #53). A
+  server that does not advertise it makes `defaultsFromServer` / `optionsFromServer` inert rather than
+  hanging: the form opens on its static defaults and a dropdown shows its declared enum. This is the
+  one place the fail-closed rule below does **not** apply — a capability the peer never claimed is a
+  deployment fact, not a failure, and must not brick every action that declares it.
 - **One-shot.** Fired when the parameter form opens, or when a dropdown opens. No re-firing on edit, no
   server-authored form schema — defaults and options only.
-- **Fail-closed, per surface.** A form whose defaults request fails **does not open**; the error
-  surfaces. This matches the existing `bind` rule, which aborts rather than opening a
+- **Fail-closed, per surface.** A form whose defaults request *fails or times out* **does not open**;
+  the error surfaces. This matches the existing `bind` rule, which aborts rather than opening a
   partially-prefilled form. A dropdown has no form to withhold, so it renders **disabled with the error
   in its tooltip**.
 
@@ -327,7 +368,7 @@ pair and can land first.
 | 3 | `menuLocation` required + ordering/grouping; every action in its surface's menu | **yes** | 1 |
 | 4 | `mode: "submit"` + `confirm` (ADR-0019, deferred, currently fails closed) | | — |
 | 5 | Parameter form onto `DialogHost` + the ADR-0022 pattern, incl. detached `window` | | 4 |
-| 6 | SWP defaults/options frame pair — protocol minor, both languages, codec vectors | | — |
+| 6 | SWP defaults/options frame pair + `WELCOME` capability — protocol minor, both languages, codec vectors | | — |
 | 7 | `ActionPlugin` SPI + plugin host wiring | | 6 |
 | 8 | Validator rules + cross-language fixtures for all of the above | | 1–7 |
 
@@ -375,7 +416,14 @@ within a known major, so a 1.9 publish mid-rollout does not error-wall an older 
   (`toolbarSlot`, `showsInRowMenu`, the panel-header and view-toolbar surfaces). Data-backed toggles at
   global or panel scope each cost a subscription. Dropdown option lists fetched at open are a
   point-in-time snapshot — accepted, and the reason the fetch is at open rather than at mount.
-- **Two defects the design gate caught, recorded so they are not re-proposed.** A boolean
+- **Six defects the design gate caught, recorded so they are not re-proposed.** Four are the same
+  shape — *a design that reads fine in prose and has no defined behaviour at the moment something
+  changes underneath it*: a toggle between click and confirmation, a dropdown whose selection moves
+  while it is open, a pinned action a republish deleted, and a defaults reply that arrives late. Each
+  now names its rule. The other two are identity and honesty: a bare action name cannot identify a
+  scoped action on the wire, and a toggle that renders *unchecked* when it simply has no access to the
+  state is lying about server data.
+- **Two defects the design gate caught in the pin model, recorded so they are not re-proposed.** A boolean
   `pinnable`/`pinnedByDefault` pair looks sufficient and is not: with no container dimension it cannot
   say which toolbar an action defaults into, and it silently drops `toolbarSlot()`'s inherited-opt-in
   (§6). And treating an unresolvable pin entry as an invalid list would make one republished action
