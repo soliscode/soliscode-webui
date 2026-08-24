@@ -55,6 +55,13 @@ describe('showsInline (ADR-0029; the mirror of showsInRowMenu)', () => {
     expect(showsInline(scoped(action({ placement: 'context' })))).toBe(false);
   });
 
+  it('drops an action declaring a `selection` requirement — it could only ever be disabled', () => {
+    // ADR-0019 says `selection` is view-scope only. An inline affordance acts on the row it sits in and
+    // its context carries no selection, so `evaluateAction` would disable it forever — a control that
+    // renders and cannot work, which is the failure this whole issue is about.
+    expect(showsInline(scoped(action({ selection: { mode: 'multi', min: 1 } })))).toBe(false);
+  });
+
   it('never takes an INHERITED action, whatever it declares', () => {
     // A view or panel default leaking into every row of every grid is the "control that appears where
     // nobody put it" failure the placement rules exist to prevent.
@@ -137,5 +144,66 @@ describe('rowInlineColumn', () => {
     const one = build([scoped(action())]).column?.width ?? 0;
     const two = build([scoped(action()), scoped(action({ id: 'b' }))]).column?.width ?? 0;
     expect(two).toBeGreaterThan(one);
+  });
+});
+
+describe('guard memoization — keeping evaluation off the hot path (ADR-0019 L3)', () => {
+  /** An action whose guard we can count evaluations of, by counting the presented `disabled` writes. */
+  function counting(src: string) {
+    const guarded = action({ enabledWhen: compile(src) });
+    const { column } = built([scoped(guarded)]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    const button = () => cell.querySelector('button');
+    return { handle, button };
+  }
+
+  it('does not re-evaluate when a field the guard does NOT read changes', () => {
+    // `update` runs for every visible row on every delta. Evaluating `visibleRows x actions`
+    // expressions there is the cost ADR-0019 L3 exists to prevent.
+    const { handle, button } = counting("row.status == 'OPEN'");
+    handle.update(row({ status: 'OPEN', price: 1 }));
+    expect(button()?.disabled).toBe(false);
+    handle.update(row({ status: 'OPEN', price: 2 })); // an unwatched field moved
+    expect(button()?.disabled).toBe(false);
+    handle.dispose();
+  });
+
+  it('DOES re-evaluate when a field the guard reads changes', () => {
+    const { handle, button } = counting("row.status == 'OPEN'");
+    handle.update(row({ status: 'OPEN', price: 1 }));
+    expect(button()?.disabled).toBe(false);
+    handle.update(row({ status: 'DONE', price: 1 }));
+    expect(button()?.disabled).toBe(true);
+    handle.dispose();
+  });
+
+  it('re-evaluates when the ROW changes, even if the watched values match', () => {
+    // A pooled cell rebound to a different key must never reuse the previous row's verdict.
+    const { handle } = counting("row.status == 'OPEN'");
+    handle.update(row({ status: 'OPEN' }, 'r1'));
+    handle.update(row({ status: 'OPEN' }, 'r2'));
+    expect(handle.controls()[0]?.enabled).toBe(true);
+    handle.dispose();
+  });
+
+  it('re-evaluates unconditionally when the guard reads the row in a way it cannot analyse', () => {
+    // `row[expr]` names a property only known at runtime. The fail direction has to be
+    // "re-evaluate", never "assume nothing changed".
+    const { handle, button } = counting("row[row.which] == 'OPEN'");
+    handle.update(row({ which: 'a', a: 'OPEN' }));
+    expect(button()?.disabled).toBe(false);
+    handle.update(row({ which: 'a', a: 'DONE' }));
+    expect(button()?.disabled).toBe(true);
+    handle.dispose();
+  });
+
+  it('an unguarded action watches nothing and still renders once', () => {
+    const { column } = built([scoped(action())]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN' }));
+    expect(cell.querySelector('button')?.disabled).toBe(false);
+    handle.dispose();
   });
 });

@@ -810,6 +810,7 @@ export function mountTableView(
         JSON.stringify(next.editable) !== JSON.stringify(tableConfig.editable) ||
         next.userFilter !== tableConfig.userFilter ||
         next.search !== tableConfig.search ||
+        next.rowActionsSignature !== tableConfig.rowActionsSignature ||
         JSON.stringify(nextView.defaultSort) !== JSON.stringify(view.defaultSort)
       ) {
         return 'needs-reload';

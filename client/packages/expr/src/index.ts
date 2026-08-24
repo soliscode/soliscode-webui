@@ -8,7 +8,7 @@
  */
 export type { Node } from './ast.js';
 export { parse, ExprParseError } from './parse.js';
-export { referencesRoot } from './roots.js';
+export { referencesRoot, memberPathsOf } from './roots.js';
 export {
   compile,
   ExprRuntimeError,

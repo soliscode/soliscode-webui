@@ -58,3 +58,55 @@ function collect(node: Node, roots: Set<string>): void {
       return; // literals: num / str / bool / null carry no identifier
   }
 }
+
+/**
+ * The properties an expression reads directly off `root` — `{ status, qty }` for
+ * `row.status == 'OPEN' && row.qty > 0`.
+ *
+ * `undefined` means **"cannot be determined, assume it reads everything"**, and that is the answer for
+ * any access the AST cannot resolve statically: a computed index (`row[col]`), or `row` used as a whole
+ * value (`has(row)`, `size(row)`). Callers memoize on the returned set, so a wrong *narrow* answer would
+ * skip a re-evaluation that was needed — the fail direction has to be "re-evaluate", never "assume
+ * nothing changed".
+ *
+ * Off the hot path by construction: callers resolve this ONCE per compiled expression, not per row.
+ */
+export function memberPathsOf(expr: CompiledExpr, root: string): Set<string> | undefined {
+  try {
+    const paths = new Set<string>();
+    return walk(parse(expr.source), root, paths) ? paths : undefined;
+  } catch {
+    return undefined; // unparseable ⇒ unknown ⇒ re-evaluate always
+  }
+}
+
+/** Collect `root.<prop>` reads; returns false as soon as an unresolvable use of `root` is seen. */
+function walk(node: Node, root: string, paths: Set<string>): boolean {
+  switch (node.kind) {
+    case 'ident':
+      // A bare `root` (not the base of a member access) is the whole object — unknowable.
+      return node.name !== root;
+    case 'member':
+      if (node.object.kind === 'ident' && node.object.name === root) {
+        paths.add(node.property);
+        return true;
+      }
+      return walk(node.object, root, paths);
+    case 'index':
+      // `root[expr]` names a property only known at runtime.
+      if (node.object.kind === 'ident' && node.object.name === root) {
+        return false;
+      }
+      return walk(node.object, root, paths) && walk(node.index, root, paths);
+    case 'call':
+      return node.args.every((arg) => walk(arg, root, paths));
+    case 'list':
+      return node.elements.every((element) => walk(element, root, paths));
+    case 'unary':
+      return walk(node.operand, root, paths);
+    case 'binary':
+      return walk(node.left, root, paths) && walk(node.right, root, paths);
+    default:
+      return true; // a literal reads nothing
+  }
+}

@@ -97,6 +97,22 @@ function domGlyph(path: string): Element {
  */
 export function registerIcon(name: string, icon: ReactElement): void {
   registry.set(name, icon);
+  // Drop any path this name had. Overriding a built-in with a React element leaves DOM hosts (the
+  // grid's inline row affordances) unable to draw it — and continuing to draw the OLD built-in there
+  // would be worse than the fallback glyph, because two surfaces would show different icons for the
+  // same token with nothing to indicate it. The fallback is this registry's existing "you referenced
+  // an icon that isn't available" signal; see `registerIconPath` for one that works in both.
+  paths.delete(name);
+}
+
+/**
+ * Register a named icon by its SVG path — available to both renderers.
+ *
+ * The path-based form is what an app should use for an icon that may appear in a grid row:
+ * {@link registerIcon} takes a React element, which a DOM host cannot render.
+ */
+export function registerIconPath(name: string, path: string): void {
+  builtin(name, path);
 }
 
 /**

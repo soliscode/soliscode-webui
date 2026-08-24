@@ -17,7 +17,7 @@ import {
   type RowAffordance,
 } from '@soliscode/components';
 import type { PanelRow } from '@soliscode/connection';
-import type { ExprContext } from '@soliscode/expr';
+import { memberPathsOf, type ExprContext } from '@soliscode/expr';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
 import type { ScopedAction } from './action-placement.js';
@@ -36,7 +36,19 @@ const AFFORDANCE_WIDTH_PX = 28;
  * prevent, and the row menu's predicate already draws the line in the same place.
  */
 export function showsInline({ action, scope }: ScopedAction): boolean {
-  return scope === 'row' && action.placement === 'row-inline';
+  if (scope !== 'row' || action.placement !== 'row-inline') {
+    return false;
+  }
+  // A `selection` requirement is meaningless here and would render a control that is permanently
+  // disabled. ADR-0019's schema already says `selection` is **view-scope only**; an inline affordance
+  // acts on THE ROW it sits in, and its context carries no selection — so `evaluateAction` would find
+  // no `selection.count` and disable it forever. Dropping it is the same fail-closed treatment an
+  // unknown `placement` gets: never render an affordance that cannot work.
+  //
+  // Deliberately NOT solved by plumbing the selection in: that would need every visible row's
+  // affordances refreshed on every selection change, which is more of exactly the hot-path work the
+  // memoization above exists to remove.
+  return action.selection === undefined;
 }
 
 export interface RowInlineDeps {
@@ -65,6 +77,29 @@ export function rowInlineColumn(deps: RowInlineDeps): RowActionColumn | undefine
   };
 }
 
+/**
+ * The row fields an action's guards read, or `undefined` for "unknowable — always re-evaluate".
+ *
+ * Resolved ONCE per action when the column is built, never per row: this is the key that keeps guard
+ * evaluation off the data-plane hot path (ADR-0019 L3). `update` runs for every visible row on every
+ * delta, so evaluating `visibleRows × actions` expressions there is exactly the cost that rule exists
+ * to prevent.
+ */
+function watchedFields(action: ActionModel): Set<string> | undefined {
+  const guards = [action.enabledWhen, action.visibleWhen].filter((g) => g !== undefined);
+  const fields = new Set<string>();
+  for (const guard of guards) {
+    const read = memberPathsOf(guard, 'row');
+    if (read === undefined) {
+      return undefined; // one unknowable guard makes the whole action unmemoizable
+    }
+    for (const field of read) {
+      fields.add(field);
+    }
+  }
+  return fields;
+}
+
 function createCell(
   cell: HTMLElement,
   actions: ActionModel[],
@@ -72,7 +107,24 @@ function createCell(
 ): RowActionCellHandle {
   // One control per action, built ONCE for the life of the pooled cell and updated in place. The grid
   // rewrites a cell's textContent on every bind, which is why these live in their own column.
-  const built = actions.map((action) => ({ action, control: createInlineAffordance() }));
+  const built = actions.map((action) => ({
+    action,
+    control: createInlineAffordance(),
+    watched: watchedFields(action),
+  }));
+  /**
+   * The union of every action's watched fields, or `undefined` when any is unknowable. A render is
+   * skipped only when the key is unchanged AND the row key is the same — so the fail direction is
+   * always "re-evaluate", never "assume nothing changed".
+   */
+  const watchedAll = built.reduce<Set<string> | undefined>(
+    (acc, entry) =>
+      acc === undefined || entry.watched === undefined
+        ? undefined
+        : new Set([...acc, ...entry.watched]),
+    new Set<string>()
+  );
+  let lastKey: string | undefined;
   for (const { control } of built) {
     cell.appendChild(control.el);
   }
@@ -113,6 +165,13 @@ function createCell(
 
   return {
     update(row) {
+      // Skip the guard work when nothing a guard READS has changed. `update` runs per visible row per
+      // delta, so this is what keeps `visibleRows × actions` expression evaluations off the hot path.
+      const key = memoKey(row, watchedAll);
+      if (key !== undefined && key === lastKey && bound?.row.key === row.key) {
+        return;
+      }
+      lastKey = key;
       bound = {
         row,
         ctx: buildScopeContext({
@@ -125,6 +184,9 @@ function createCell(
       render();
     },
     release() {
+      // Clearing `bound` is enough to defeat the memo: the skip requires the SAME row key, and there
+      // is no bound row after this. A `lastKey = undefined` beside it looked prudent and was dead —
+      // it survived its mutation, which is how a guard that cannot fail announces itself.
       bound = undefined;
       render();
     },
@@ -145,4 +207,28 @@ function createCell(
       }
     },
   };
+}
+
+/**
+ * A comparison key over just the fields the guards read, or `undefined` when they cannot be known —
+ * in which case the caller re-evaluates unconditionally.
+ *
+ * `undefined` also when a watched field holds a `Uint8Array`: comparing bytes per row would cost more
+ * than the guard evaluations this avoids.
+ */
+function memoKey(row: PanelRow, watched: Set<string> | undefined): string | undefined {
+  if (watched === undefined) {
+    return undefined;
+  }
+  const parts: string[] = [];
+  for (const field of watched) {
+    const value = row.fields[field];
+    if (typeof value === 'object') {
+      // A bytes column (`FieldVal` admits `Uint8Array`). Stringifying it to compare would cost more
+      // per row than the guard evaluations this is avoiding, so such a field simply is not memoized.
+      return undefined;
+    }
+    parts.push(`${field}\u0000${String(value)}`);
+  }
+  return parts.join('\u0001');
 }

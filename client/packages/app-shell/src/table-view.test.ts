@@ -1001,3 +1001,49 @@ describe('mountTableView — panel-scoped grid settings (ADR-0028 §5, #147)', (
     expect(quickBar()).not.toBeNull();
   });
 });
+
+describe('mountTableView — a rowActions change cannot be adopted in place (ADR-0029 §2 amendment)', () => {
+  let container: HTMLElement;
+  beforeEach(() => {
+    vi.useFakeTimers();
+    container = document.createElement('div');
+    document.body.appendChild(container);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+    container.remove();
+  });
+
+  const withRowActions = (signature?: string) => ({
+    ...tableConfig(),
+    ...(signature === undefined ? {} : { rowActionsSignature: signature }),
+  });
+
+  it('reloads when the row actions change — the inline controls are built once per pooled cell', () => {
+    // The affordances come from whatever the registry held at MOUNT, so adopting a change in place
+    // would leave the old buttons clickable on a panel whose metadata has moved.
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(withRowActions('[{"name":"cancel"}]')),
+      h.connection,
+      createFrameScheduler()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 1 });
+    expect(mounted.readopt?.(view(withRowActions('[{"name":"amend"}]')))).toBe('needs-reload');
+    mounted.dispose();
+  });
+
+  it('still adopts a change that leaves the row actions alone', () => {
+    const h = makeHarness();
+    const mounted = mountTableView(
+      container,
+      view(withRowActions('[{"name":"cancel"}]')),
+      h.connection,
+      createFrameScheduler()
+    );
+    h.emitSubscribed({ schema: [{ id: 'symbol', type: 1 }], totalRows: 1 });
+    expect(mounted.readopt?.(view(withRowActions('[{"name":"cancel"}]')))).toBe('adopted');
+    mounted.dispose();
+  });
+});

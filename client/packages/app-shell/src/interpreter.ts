@@ -2166,6 +2166,11 @@ function interpretTableConfig(config: Json): TableViewConfig {
     columnGroups,
     hierarchy: parentKey !== '' ? { parentKey } : undefined,
     editable,
+    // ADR-0029 §2 amendment: the row actions themselves register into the ActionRegistry; what the
+    // config carries is a signature, so `readopt` can see a change it cannot adopt in place.
+    ...(config['rowActions'] === undefined
+      ? {}
+      : { rowActionsSignature: JSON.stringify(config['rowActions']) }),
     userFilter: config['userFilter'] === true,
     search: config['search'] === true,
     updateCadenceMs: num(config['updateCadenceMs']),

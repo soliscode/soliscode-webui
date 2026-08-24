@@ -70,6 +70,16 @@ export interface TableViewConfig {
   hierarchy?: HierarchyConfig;
   /** Per-column edit bindings; empty when the table is read-only. */
   editable: EditBinding[];
+  /**
+   * A signature of the view's declared `rowActions[]` (ADR-0029 §2 amendment).
+   *
+   * The actions themselves are registered into the `ActionRegistry`, not carried here — but the inline
+   * affordance column builds its controls ONCE per pooled cell from whatever the registry held at
+   * mount, so a live metadata change to the row actions cannot be adopted in place. `readopt` needs
+   * something comparable to see that, and this is the smallest thing that is: one string per view,
+   * compared like `hierarchy` and `editable` already are.
+   */
+  rowActionsSignature?: string;
   /** Whether the user may apply an ad-hoc row filter (server-evaluated). */
   userFilter: boolean;
   /** Whether the view offers server-side search. */
