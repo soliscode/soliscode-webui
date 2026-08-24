@@ -3262,6 +3262,12 @@ export class SolisGrid {
     // Refresh the inline affordances on every update, not only on bind: a data-backed control reads
     // the row's CURRENT values, and a delta that changes them arrives here.
     entry.actions?.update(row);
+    // ...and the refresh can invalidate the mode itself: a guard may have just hidden or disabled the
+    // very affordance holding focus. Re-roving settles that (or exits), and without it a control that
+    // became hidden keeps `tabIndex = 0` and reappears tabbable.
+    if (this.cellInteraction?.rowKey === row.key) {
+      this.roveCellInteraction(this.cellInteraction.actionId);
+    }
     this.columns.forEach((column, i) => {
       if (column.id === ROW_ACTION_COLUMN_ID) {
         return; // the value path rewrites textContent, which would erase the controls
@@ -3380,6 +3386,26 @@ export class SolisGrid {
             event.stopPropagation();
           });
         }
+        // A click focuses the button natively (mousedown is stopped, not prevented — the focus move is
+        // wanted), and the design says the keyboard then continues from where the mouse left off. That
+        // only holds if the MODE is entered too: without it `cellInteraction` stays unset, the root
+        // keeps its tab stop, and arrows/Escape from the focused button do nothing.
+        cell.addEventListener('focusin', (event) => {
+          // The row element carries the live key; the cell outlives any one row, so it is read here
+          // rather than captured.
+          const key = cell.closest<HTMLElement>('.sc-row')?.dataset['key'];
+          const target = event.target;
+          if (key === undefined || !(target instanceof HTMLElement)) {
+            return;
+          }
+          const affordance = this.bound
+            .get(key)
+            ?.actions?.controls()
+            .find((candidate) => candidate.el === target);
+          if (affordance && this.cellInteraction?.actionId !== affordance.id) {
+            this.enterCellInteraction(key, affordance.id);
+          }
+        });
         actions = this.rowActions.create(cell);
       }
       el.appendChild(cell);
@@ -3493,9 +3519,15 @@ export class SolisGrid {
 
   /** Put the root back in the tab sequence and let it describe the active cell again. */
   private restoreRootTabStop(): void {
+    // Mirrors the construction-time gate exactly: the root is only ever a tab stop when one of these
+    // is on, so restoring unconditionally would make a grid tabbable that never was.
     if (this.keyboardNav || this.quickSearchEnabled || this.selectionMode !== 'none') {
       this.root.tabIndex = 0;
     }
+    // And restore what the root SAYS, not only whether it is reachable. Tabbing back in re-focuses the
+    // root, whose focus handler returns early when a `focusCell` already exists — so a missing
+    // activedescendant would stay missing and the grid would announce nothing.
+    this.applyFocusRing();
   }
 
   /**

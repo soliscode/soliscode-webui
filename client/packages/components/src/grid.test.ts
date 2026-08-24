@@ -3287,17 +3287,87 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
   });
 
   it('stops every row gesture the grid binds, so a button press is not also a row press', () => {
+    // Asserted by LISTENING on the row: the previous version checked `event.bubbles`, which is a
+    // property of the event and not of whether propagation was stopped — it passed with the
+    // `stopPropagation` calls deleted.
     const { container, grid } = mount(ROWS);
-    const cell = container.querySelector<HTMLElement>('.sc-row[data-key="A"] .sc-row-actions');
-    for (const gesture of ['mousedown', 'click', 'dblclick', 'contextmenu']) {
-      const event = new MouseEvent(gesture, { bubbles: true, cancelable: true });
-      cell?.dispatchEvent(event);
-      // `stopPropagation` is observable as the event never reaching the row element.
-      expect(event.bubbles).toBe(true);
+    const rowEl = container.querySelector<HTMLElement>('.sc-row[data-key="A"]');
+    const cell = rowEl?.querySelector<HTMLElement>('.sc-row-actions');
+    const seen: string[] = [];
+    const gestures = ['mousedown', 'click', 'dblclick', 'contextmenu'];
+    for (const gesture of gestures) {
+      rowEl?.addEventListener(gesture, () => {
+        seen.push(gesture);
+      });
     }
-    expect(
-      container.querySelector('.sc-row[data-key="A"]')?.classList.contains('sc-selected')
-    ).toBe(false);
+    for (const gesture of gestures) {
+      cell?.dispatchEvent(new MouseEvent(gesture, { bubbles: true, cancelable: true }));
+    }
+    expect(seen).toEqual([]); // nothing reached the row
+    grid.destroy();
+    container.remove();
+  });
+
+  it('a pointer press into an affordance ENTERS cell interaction, so the keyboard continues', () => {
+    // A click focuses the button natively. Without entering the mode, `cellInteraction` stays unset,
+    // the root keeps its tab stop, and arrows/Escape from the focused button do nothing.
+    const { container, grid } = mount(ROWS);
+    affordance(container, 'A', 'two')?.focus();
+    expect(root(container)?.tabIndex).toBe(-1);
+    press(document.activeElement as HTMLElement, 'ArrowRight');
+    expect(document.activeElement).toBe(affordance(container, 'A', 'one')); // wrapped from 'two'
+    grid.destroy();
+    container.remove();
+  });
+
+  it('EXITS when a guard disables the affordance holding focus — it does not arm a neighbour', () => {
+    // Two rules meeting. The refresh can invalidate the mode itself, so it is re-checked; and the
+    // design is explicit that a remembered action which becomes unavailable exits rather than moving
+    // focus to whatever is beside it — arming a different action than the one the user left is the
+    // same defect as restoring by position. Without the re-check the disabled control also keeps
+    // `tabIndex = 0` and comes back tabbable.
+    const disabled = new Set<string>();
+    const { container, grid, ctl } = mount(ROWS, 40, disabled);
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    expect(document.activeElement).toBe(affordance(container, 'A', 'one'));
+    disabled.add('one');
+    ctl.setRows([...ROWS]); // a delta re-runs update() on the bound row
+    expect(affordance(container, 'A', 'one')?.tabIndex).toBe(-1);
+    expect(document.activeElement).toBe(gridRoot);
+    expect(gridRoot?.tabIndex).toBe(0);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('restores aria-activedescendant when focus leaves, not just the tab stop', () => {
+    // Tabbing back in re-focuses the root, whose focus handler returns early when a focusCell already
+    // exists — so a missing activedescendant would stay missing and the grid would announce nothing.
+    const { container, grid } = mount(ROWS);
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    expect(gridRoot?.hasAttribute('aria-activedescendant')).toBe(false);
+    press(document.activeElement as HTMLElement, 'Escape');
+    expect(gridRoot?.getAttribute('aria-activedescendant')).toBeTruthy();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('restores it on the TAB path too, where nothing else does', () => {
+    // Escape restores it via the exit itself; Tab leaves through `focusout`, and only
+    // `restoreRootTabStop` runs there. Asserting the Escape path alone left that call untested — the
+    // mutation survived and said so.
+    const { container, grid } = mount(ROWS);
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    press(document.activeElement as HTMLElement, 'Tab');
+    affordance(container, 'A', 'one')?.dispatchEvent(
+      new FocusEvent('focusout', { bubbles: true, relatedTarget: outside })
+    );
+    expect(gridRoot?.getAttribute('aria-activedescendant')).toBeTruthy();
+    outside.remove();
     grid.destroy();
     container.remove();
   });
