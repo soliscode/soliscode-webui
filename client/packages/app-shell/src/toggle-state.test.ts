@@ -4,15 +4,14 @@ import { describe, expect, it } from 'vitest';
 import type { ActionModel } from './interpreter.js';
 import { resolveToggleState } from './toggle-state.js';
 
-const toggle = (src = "row.status == 'ACTIVE'"): ActionModel =>
-  ({
-    id: 't',
-    label: 'Active',
-    control: 'toggle',
-    icons: { on: 'check', off: 'close' },
-    state: { kind: 'when', when: compile(src) },
-    target: { kind: 'builtin', action: 'settings' },
-  }) as ActionModel;
+const toggle = (src = "row.status == 'ACTIVE'"): ActionModel => ({
+  id: 't',
+  label: 'Active',
+  control: 'toggle',
+  icons: { on: 'check', off: 'close' },
+  state: { kind: 'when', when: compile(src) },
+  target: { kind: 'builtin', action: 'settings' },
+});
 
 const rowCtx = (status: string) => ({ row: { status } });
 const selectionCtx = (...statuses: string[]) => ({

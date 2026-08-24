@@ -2891,97 +2891,6 @@
       }
     },
     {
-      "name": "slice 1a: a data-backed toggle is rejected at publish AND dropped \u2014 the two lift together in 1b",
-      "metadata": {
-        "metadataVersion": "1.0",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "tables": [
-          {
-            "id": "t",
-            "type": "source",
-            "key": ["c"],
-            "columns": [
-              {
-                "id": "c",
-                "type": "string"
-              }
-            ],
-            "source": "s"
-          }
-        ],
-        "settings": [
-          {
-            "id": "grid.quickSearch",
-            "title": "Quick search",
-            "type": "boolean",
-            "default": false,
-            "scopes": ["global", "app", "panel"]
-          }
-        ],
-        "panels": [
-          {
-            "id": "panel.x",
-            "title": "X",
-            "view": {
-              "id": "grid",
-              "type": "table",
-              "table": "t",
-              "config": {
-                "columns": [
-                  {
-                    "ref": "c"
-                  }
-                ]
-              },
-              "actions": [
-                {
-                  "name": "qs",
-                  "label": "Quick search",
-                  "control": "toggle",
-                  "icons": {
-                    "on": "eye",
-                    "off": "eye-off"
-                  },
-                  "state": {
-                    "when": "row.x == 1"
-                  },
-                  "target": {
-                    "builtin": "settings"
-                  }
-                }
-              ]
-            }
-          }
-        ],
-        "dataSources": [
-          {
-            "id": "s",
-            "plugin": "p"
-          }
-        ]
-      },
-      "server": {
-        "valid": false,
-        "errorsContain": ["not supported yet"]
-      },
-      "client": {
-        "actionIds": [],
-        "scopedActions": [
-          {
-            "scope": {
-              "kind": "view",
-              "panelId": "panel.x",
-              "viewId": "grid"
-            },
-            "ids": []
-          }
-        ]
-      }
-    },
-    {
       "name": "ADR-0029 \u00a72: `state` on a non-toggle is rejected and dropped (dead metadata either way)",
       "metadata": {
         "metadataVersion": "1.0",
@@ -4170,6 +4079,547 @@
               "panelId": "panel.x"
             },
             "ids": ["qs"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a72: a `state.when` toggle is accepted and kept at VIEW scope",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              },
+              "actions": [
+                {
+                  "name": "act",
+                  "label": "Active",
+                  "control": "toggle",
+                  "icons": {
+                    "on": "check",
+                    "off": "close"
+                  },
+                  "state": {
+                    "when": "row.status == 'ACTIVE'"
+                  },
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "view",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": ["act"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a72: a `state.when` toggle is accepted and kept at ROW scope",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "act",
+                    "label": "Active",
+                    "control": "toggle",
+                    "icons": {
+                      "on": "check",
+                      "off": "close"
+                    },
+                    "state": {
+                      "when": "row.status == 'ACTIVE'"
+                    },
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": ["act"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a72: `state.when` is rejected and dropped at PANEL scope",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "act",
+                "label": "Active",
+                "control": "toggle",
+                "icons": {
+                  "on": "check",
+                  "off": "close"
+                },
+                "state": {
+                  "when": "row.status == 'ACTIVE'"
+                },
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["only valid at view or row scope"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a72: `state.when` is rejected and dropped at GLOBAL scope",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "actions": [
+          {
+            "name": "act",
+            "label": "Active",
+            "control": "toggle",
+            "icons": {
+              "on": "check",
+              "off": "close"
+            },
+            "state": {
+              "when": "row.status == 'ACTIVE'"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["only valid at view or row scope"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a72: a data-backed toggle with NO target is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              },
+              "actions": [
+                {
+                  "name": "act",
+                  "label": "Active",
+                  "control": "toggle",
+                  "icons": {
+                    "on": "check",
+                    "off": "close"
+                  },
+                  "state": {
+                    "when": "row.status == 'ACTIVE'"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires a 'target'"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "view",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "slice 1b-2: the bound (`state.table`) form is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              },
+              "actions": [
+                {
+                  "name": "act",
+                  "label": "Active",
+                  "control": "toggle",
+                  "icons": {
+                    "on": "check",
+                    "off": "close"
+                  },
+                  "state": {
+                    "table": "orders",
+                    "key": "row.key",
+                    "column": "active"
+                  },
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["not supported yet"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "view",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
           }
         ]
       }
