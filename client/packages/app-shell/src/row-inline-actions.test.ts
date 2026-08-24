@@ -126,17 +126,35 @@ describe('rowInlineColumn', () => {
     handle.dispose();
   });
 
-  it('EXCLUDES a hidden action from controls() — the grid roves over what this returns', () => {
-    // A `hidden` element cannot take focus any more than a disabled one can, so reporting it as a
-    // disabled affordance would leave the grid roving onto something unfocusable.
+  it('reports a hidden action as DISABLED, not absent — the grid must still clear its tabIndex', () => {
+    // Excluding it looked right (a hidden element cannot take focus) and leaked: the grid iterates
+    // this list to CLEAR `tabIndex`, so a focused affordance that `visibleWhen` hid kept
+    // `tabIndex = 0` and re-entered the page tab order when it came back. Found in MR review round 2.
     const guarded = action({ visibleWhen: compile("row.status == 'OPEN'") });
     const { column } = built([scoped(guarded)]);
     const cell = document.createElement('div');
     const handle = column.create(cell);
     handle.update(row({ status: 'OPEN' }));
-    expect(handle.controls().length).toBe(1);
+    expect(handle.controls()[0]?.enabled).toBe(true);
     handle.update(row({ status: 'DONE' }));
-    expect(handle.controls().length).toBe(0);
+    expect(handle.controls().length).toBe(1); // still reported...
+    expect(handle.controls()[0]?.enabled).toBe(false); // ...and unfocusable
+    expect(cell.querySelector('button')?.hidden).toBe(true);
+    handle.dispose();
+  });
+
+  it('invokes against the CURRENT row even when the memo skipped the re-render', () => {
+    // The binding always refreshes; only the guard work is memoized. A render-time context would go
+    // stale on the very next delta, and an UNGUARDED action watches nothing — so every delta after
+    // the first was skipped and its `bind` resolved against the first snapshot.
+    const { column, invoke } = built([scoped(action())]); // no guard ⇒ watches nothing
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN', price: 1 }));
+    handle.update(row({ status: 'OPEN', price: 2 })); // memo skips the render
+    cell.querySelector('button')?.click();
+    const ctx = invoke.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(ctx['row']).toMatchObject({ price: 2 });
     handle.dispose();
   });
 

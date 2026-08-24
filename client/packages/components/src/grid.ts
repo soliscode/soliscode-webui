@@ -3461,6 +3461,12 @@ export class SolisGrid {
     if (!target) {
       return false;
     }
+    // Virtual focus follows the pointer into the cell: the action cell stops the root's `mousedown`
+    // handler, so without this Escape would restore navigation to whatever cell was active BEFORE the
+    // click — or to the first cell if none was. The mode and the cell it belongs to have to agree.
+    if (this.keyboardNav) {
+      this.setFocusCell({ rowKey, columnId: ROW_ACTION_COLUMN_ID }, { scroll: false });
+    }
     this.cellInteraction = { rowKey, actionId: target.id };
     // The root stops describing where focus is, and stops being a tab stop: with both it and the
     // active affordance at 0, Shift+Tab would land back on the root instead of leaving the grid.

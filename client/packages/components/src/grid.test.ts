@@ -3320,6 +3320,19 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
     container.remove();
   });
 
+  it('a pointer entry moves VIRTUAL focus to the action cell, so Escape lands there', () => {
+    // The action cell stops the root's mousedown handler, so without this Escape would restore
+    // navigation to whatever cell was active before the click — or the first cell if none was.
+    const { container, grid } = mount(ROWS);
+    affordance(container, 'B', 'one')?.focus();
+    press(document.activeElement as HTMLElement, 'Escape');
+    const active = root(container)?.getAttribute('aria-activedescendant');
+    const actionCell = container.querySelector('.sc-row[data-key="B"] .sc-row-actions');
+    expect(active).toBe(actionCell?.id);
+    grid.destroy();
+    container.remove();
+  });
+
   it('EXITS when a guard disables the affordance holding focus — it does not arm a neighbour', () => {
     // Two rules meeting. The refresh can invalidate the mode itself, so it is re-checked; and the
     // design is explicit that a remembered action which becomes unavailable exits rather than moving

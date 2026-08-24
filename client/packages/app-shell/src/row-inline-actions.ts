@@ -131,8 +131,16 @@ function createCell(
   // The row this cell is currently bound to. Cleared on release, because the same DOM is reused for a
   // DIFFERENT key and an affordance that still acts on the old row is the defect this design is most
   // likely to have.
-  let bound: { row: PanelRow; ctx: ExprContext } | undefined;
+  let bound: PanelRow | undefined;
   let enabled = new Map<string, boolean>();
+
+  const contextFor = (row: PanelRow): ExprContext =>
+    buildScopeContext({
+      appId: deps.appId,
+      panelId: deps.panelId,
+      viewId: deps.viewId,
+      row: { key: row.key, columns: row.fields },
+    });
 
   const render = (): void => {
     const current = bound;
@@ -143,18 +151,21 @@ function createCell(
         enabled.set(action.id, false);
         continue;
       }
-      const guard = evaluateAction(action, current.ctx);
+      const guard = evaluateAction(action, contextFor(current));
       control.el.hidden = !guard.visible;
       enabled.set(action.id, guard.visible && guard.enabled);
       control.update(
         presentAction(action, {
           enabled: guard.enabled,
           onInvoke: () => {
-            // Re-read `bound` at INVOKE time, not at render time: a delta between the two would
-            // otherwise act on the row this cell used to hold.
+            // The context is built HERE, from the row bound at this moment — not captured at render.
+            // The memo below skips re-rendering when no guard input changed, so a render-time context
+            // would go stale on the very next delta and the command's `bind` would resolve against the
+            // row as it was when the guards last ran. Found in MR review round 2, and worst for an
+            // UNGUARDED action: it watches nothing, so every delta after the first was skipped.
             const at = bound;
             if (at) {
-              deps.invoke(action, at.ctx);
+              deps.invoke(action, contextFor(at));
             }
           },
         }),
@@ -167,20 +178,15 @@ function createCell(
     update(row) {
       // Skip the guard work when nothing a guard READS has changed. `update` runs per visible row per
       // delta, so this is what keeps `visibleRows × actions` expression evaluations off the hot path.
+      // The BINDING always refreshes — it is what a click resolves against. Only the guard work is
+      // memoized, because that is the part that costs `visibleRows x actions` expression walks.
+      const previous = bound;
+      bound = row;
       const key = memoKey(row, watchedAll);
-      if (key !== undefined && key === lastKey && bound?.row.key === row.key) {
+      if (key !== undefined && key === lastKey && previous?.key === row.key) {
         return;
       }
       lastKey = key;
-      bound = {
-        row,
-        ctx: buildScopeContext({
-          appId: deps.appId,
-          panelId: deps.panelId,
-          viewId: deps.viewId,
-          row: { key: row.key, columns: row.fields },
-        }),
-      };
       render();
     },
     release() {
@@ -191,15 +197,16 @@ function createCell(
       render();
     },
     controls(): RowAffordance[] {
-      // Hidden controls are excluded outright rather than reported disabled: the grid roves over what
-      // this returns, and a `hidden` element cannot take focus any more than a disabled one can.
-      return built
-        .filter(({ control }) => !control.el.hidden)
-        .map(({ action, control }) => ({
-          id: action.id,
-          el: control.el,
-          enabled: enabled.get(action.id) === true,
-        }));
+      // EVERY control, including hidden ones — with `enabled` false for those. Excluding them looked
+      // right (a hidden element cannot take focus) and leaked: the grid iterates this list to CLEAR
+      // `tabIndex`, so a focused affordance that `visibleWhen` hid kept `tabIndex = 0` and re-entered
+      // the page tab order when it came back. The grid already filters on `enabled` for roving, so
+      // reporting them costs nothing there.
+      return built.map(({ action, control }) => ({
+        id: action.id,
+        el: control.el,
+        enabled: enabled.get(action.id) === true,
+      }));
     },
     dispose() {
       for (const { control } of built) {
