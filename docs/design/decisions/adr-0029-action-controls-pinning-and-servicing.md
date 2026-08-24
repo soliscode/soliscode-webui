@@ -30,7 +30,7 @@ Two of these reverse recorded decisions, so this ADR is a gate, not a plan.
 
 ## Comparison with comparable frameworks
 
-The action/command/menu problem is thoroughly solved elsewhere. Six frameworks were examined for
+The action/command/menu problem is thoroughly solved elsewhere. Seven frameworks were examined for
 what they settled on and where they disagree with the design below.
 
 | | Control types | Identity vs placement | Guards | Toggle state | End-user customisation | Server-supplied fields |
@@ -54,7 +54,9 @@ what they settled on and where they disagree with the design below.
 - **Office's Quick Access Toolbar is our pin model**, including the two parts easy to omit: the user
   **reorders**, and there is a **reset to the application default**. Both are in scope below. (The reset
   comes free — the settings row's existing reset-to-inherited clears the user's list.)
-- **Siren's `fields[].value` is our defaults round-trip.** Siren's example is worth reading directly:
+- **Siren's `fields[].value` is precedent for server-described field defaults** — not for a round-trip
+  (Siren describes an action inline in a representation; we fetch on open). Its example is worth
+  reading directly:
   `{"name": "orderNumber", "type": "hidden", "value": "42"}` alongside `{"name": "productCode",
   "type": "text"}` — a bound param carrying a server value, beside one the user supplies. That is
   precisely the `bind` / server-defaults split, arrived at independently.
@@ -79,14 +81,15 @@ what they settled on and where they disagree with the design below.
 **A. Menu ordering and grouping stops being a follow-up and becomes a prerequisite.** ADR-0019 kept
 `menus[]` as layout data explicitly "until the action schema grows explicit ordering/grouping". Making
 `menuLocation` required means *every* action lands in a menu, so a panel with twenty actions gets a
-twenty-item flat menu in declaration order. Every framework in the table solves this — VS Code's
-`group` + `@order`, Eclipse's `locationURI` with `after=`/`before=`, the Office ribbon's groups. This
+twenty-item flat menu in declaration order. The three framework-authoring platforms in the table each
+solve it explicitly — VS Code's `group` + `@order`, Eclipse's `locationURI` with `after=`/`before=`,
+the Office ribbon's groups. This
 ADR therefore folds ordering/grouping into slice 3 rather than deferring it; the requirement is
 otherwise not deliverable in a usable form.
 
-**B. Keyboard bindings are absent from the requirement, and universal in the survey.** VS Code
-(`contributes.keybindings` with `when`), Eclipse (bindings + schemes) and Office (accelerators) all
-bind invocable operations to keys. Once actions are the single invocable layer, this is the next thing
+**B. Keyboard bindings are absent from the requirement, and present in every desktop-shell framework
+surveyed.** VS Code (`contributes.keybindings` with `when`), Eclipse (bindings + schemes) and Office
+(accelerators) all bind invocable operations to keys. Once actions are the single invocable layer, this is the next thing
 users ask for. Named here as an **explicit non-goal** with the note that an action's `name` plus its
 scope is already the stable identifier a binding would reference, so nothing here forecloses it.
 
@@ -154,9 +157,12 @@ their own invocation model, and it produces publish-time checks rather than runt
 - **Pending, never optimistic.** Between the click and the authoritative state, a data-backed toggle
   shows a **pending** state and is **disabled** — it does not flip early. An optimistic flip that
   silently reverts is exactly the wrong failure for an operations UI, and it is indistinguishable from
-  a successful change until the revert. The pending state clears when the bound state changes or the
-  command reaches a terminal outcome, whichever comes first; a `COMMAND_TIMEOUT` leaves it in the
-  existing **unknown-outcome** treatment (doc 07 `unknownOutcomeGuidance`) rather than guessing.
+  a successful change until the revert. **A successful command does not clear pending — only the
+  bound state changing does.** A first draft cleared on either, and the design gate found the race: a
+  command can reach terminal success *before* its delta arrives, which would re-enable a control still
+  showing the old value and admit a duplicate set. Success is an acknowledgement, not the state. A
+  **failure** clears pending with the error, and a `COMMAND_TIMEOUT` lands in the existing
+  **unknown-outcome** treatment (doc 07 `unknownOutcomeGuidance`) rather than guessing.
 - **The target carries the desired state, not "flip".** The framework binds the *next* value, so the
   command is a set, and a duplicate or double click is idempotent rather than a second inversion.
   A settings-backed toggle has no such window — the write is local and immediate.
@@ -268,7 +274,10 @@ setting and a pinned action undefined — actions join the same ordered list und
 ```
 
 Bare ids stay settings ids, so **every list stored by ADR-0023 keeps its meaning unchanged** and the
-two namespaces cannot collide. An action entry is **scope-qualified** (`panel.blotter/cancel-order`),
+two namespaces cannot collide. Settings items remain pinnable **only in `topbar`** — that is the
+surface ADR-0023 built them for and the only one with a compact rendition — so a bare settings id in a
+`panel-header` or `view-toolbar` list is pruned as non-renderable, by the same prune-don't-invalidate
+rule below. An action entry is **scope-qualified** (`panel.blotter/cancel-order`),
 because a panel action's identity is `(panelId, name)` and the list is app-scoped. Consequence, stated
 plainly: pinning in one Blotter instance pins in **every** Blotter instance — that is what "per user,
 per app" means, and it is the Office QAT model.
@@ -317,8 +326,14 @@ A new request/response pair, additive minor protocol bump, registered in `SwpCod
 ### 8. `ActionPlugin` — a new SPI in the same plugin artifact
 
 A plugin jar may implement `ActionPlugin` alongside `DataSourcePlugin`, sharing discovery, shading,
-descriptor and SPI-versioning (#46) — a new interface, not a new artifact kind. It services command
+descriptor and packaging (#46) — a new interface, not a new artifact kind. It services command
 execution for action targets and the §7 request. One plugin services many actions, as today.
+
+**Discovery and SPI versioning are per interface, not per artifact.** A descriptor advertises each
+interface it implements with that interface's own version, so an existing data-source-only plugin stays
+valid untouched, and a plugin implementing both negotiates the two independently — a bump to the
+action SPI must not invalidate a plugin's data-source half. The API types stay parent-loaded exactly as
+`DataSourcePlugin`'s do, so child-first isolation (#46) is unaffected.
 
 ### 9. Parameter collection moves onto `DialogHost`
 
@@ -337,14 +352,30 @@ The detached `window` case is a slice of its own: a dialog window already carrie
 carried across, and the §7 fail-closed rule means the defaults round-trip must resolve **before** the
 window opens rather than opening a window that then closes.
 
+**An open form owns an immutable invocation snapshot.** Invoking captures the selection keys, every
+resolved `bind` value and the server defaults *once*; the form then operates on that snapshot alone.
+The consequences are the point, and they apply identically to all four presentations:
+
+- **A selection change does not touch an open form.** It is not re-prefilled, not closed, not
+  re-validated. A form the user has typed into must not silently change its own values because a row
+  elsewhere got clicked — and a form that quietly re-targeted a different selection is worse than one
+  that is out of date, because the submit button looks the same either way.
+- **An owner panel or view closing does not close an open form.** The snapshot already holds
+  everything the submission needs, and `CommandTracker` rides the connection rather than the panel, so
+  the form stays usable. Discarding a half-typed order ticket because an unrelated panel was closed is
+  a worse failure than an orphaned dialog.
+- **What the user sees names what it will act on.** Because a form can outlive both the selection and
+  the panel, it must state its subject — the row keys or the count it captured — rather than leaving
+  the user to assume it follows the grid.
+
 ### 10. Validation and fixtures
 
 Every rule above is a `MetadataValidator` check mirrored by an interpreter drop, pinned by shared
 fixtures under `metadata/vectors/actions-framework/` — the existing corpus. New vectors cover: unknown
 `control`; toggle with zero or multiple `state` sources; settings-backed toggle with a target;
 data-backed toggle without one; wrong icon shape for the control type; dropdown with zero or ≥2 unbound
-params; dropdown whose unbound param is not enum-typed; missing `menuLocation`; a malformed
-group/order suffix; `primary` / `placement: "toolbar"` at 1.9; a `toolbars` key naming an unknown
+params; dropdown whose unbound param is not enum-typed; missing `menuLocation`; a
+`menuOrder` that is not an integer; `primary` or `placement: "toolbar"` at 1.9; a `toolbars` key naming an unknown
 container; a `toolbars` key naming a container **above** the action's own scope.
 
 Two rules that are deliberately **not** symmetric between the two sides, because conflating them is
@@ -358,26 +389,43 @@ what would destroy a user's toolbar:
 
 ## Slicing
 
-Each slice is its own MR and its own review, in this order. 1, 4 and 7 are independent of the breaking
-pair and can land first.
+Each slice is its own MR and its own review. **Every slice carries its own validator rules and its own
+cross-language fixtures** — there is no trailing validation slice. A first draft had one, and the
+design gate was right to reject it: it would have let the two *breaking* slices land while the publish
+checks that define what "breaking" means were still unwritten, so a 1.9 document could be published
+that no validator rejected and the client silently dropped.
 
 | | Slice | Breaking | Depends on |
 |---|---|---|---|
 | 1 | `control` + `icons` + toggle state sources + dropdown inline enum | | — |
 | 2 | Pin model replacing `primary`/`placement`; per-container ordered lists + reorder UI | **yes** | 1 |
-| 3 | `menuLocation` required + ordering/grouping; every action in its surface's menu | **yes** | 1 |
+| 3 | `menuLocation` required + `menuGroup`/`menuOrder`; every action in its surface's menu; §5b | **yes** | 1 |
 | 4 | `mode: "submit"` + `confirm` (ADR-0019, deferred, currently fails closed) | | — |
-| 5 | Parameter form onto `DialogHost` + the ADR-0022 pattern, incl. detached `window` | | 4 |
+| 5 | Parameter form onto `DialogHost` + the ADR-0022 pattern, incl. detached `window` | | 4, 6 |
 | 6 | SWP defaults/options frame pair + `WELCOME` capability — protocol minor, both languages, codec vectors | | — |
 | 7 | `ActionPlugin` SPI + plugin host wiring | | 6 |
-| 8 | Validator rules + cross-language fixtures for all of the above | | 1–7 |
 
-**Migration.** Slices 2 and 3 land at `metadataVersion` **1.9** (current known set is 1.0–1.8). A
-document declaring ≤1.8 keeps validating under its own rules; **1.9 rejects** `primary`,
-`placement: "toolbar"`, `placement: "overflow"`, and a missing `menuLocation`. `dev-harness.json`,
-`dev-harness-v2.json`, `demo.json` and `demo-system.json` all need editing — they use `primary` and
-most of their actions carry no `menuLocation`. Per ADR-0015 the client tolerates an unknown minor
-within a known major, so a 1.9 publish mid-rollout does not error-wall an older client.
+Slices **1, 4 and 6** are independent and can land first; 5 needs 6 because `defaultsFromServer` is
+part of what the form host must handle, and 7 needs 6 because it services that frame.
+
+**Migration and rollout order.** Slices 2 and 3 land at `metadataVersion` **1.9** (current known set is
+1.0–1.8). A document declaring ≤1.8 keeps validating under its own rules; **1.9 rejects** `primary`,
+`placement: "toolbar"`, `placement: "overflow"`, and a missing `menuLocation`.
+
+ADR-0015's "the client tolerates an unknown minor within a known major" prevents a *version wall*; it
+does **not** by itself make an older client behave correctly against a 1.9 document, which may carry
+`control`, `icons`, `toolbars` and `menuGroup` it has never seen. So the order is fixed and is part of
+the design, not an operational detail:
+
+1. **Clients first** — deploy the interpreter that understands the new fields. An older document is
+   unaffected, since every new field is optional at ≤1.8.
+2. **Server publish gate second** — enable 1.9 validation once clients can read what it permits.
+3. **Bundled app definitions last** — `dev-harness.json`, `dev-harness-v2.json`, `demo.json` and
+   `demo-system.json` move to 1.9 only after both. They all use `primary`, and most of their actions
+   carry no `menuLocation`.
+
+Reversed, step 3 before step 1 publishes a document whose toolbar affordances an older client renders
+from fields it ignores — which is precisely a silent, partial UI rather than a clean failure.
 
 ## Alternatives considered
 
@@ -433,6 +481,24 @@ within a known major, so a 1.9 publish mid-rollout does not error-wall an older 
   what an action does. ADR-0023's pin list stops being topbar-and-settings-only.
 
 ## Follow-ups and explicit non-goals
+
+Three the design gate named that the requirement did not, added here rather than discovered later:
+
+- **Accessibility semantics for the new controls and the customisation UI.** A toggle needs
+  `aria-pressed`/`aria-checked` and a pending state a screen reader can announce; a dropdown needs
+  listbox semantics; the pin-reorder affordance needs a keyboard path, because drag-only reordering is
+  not operable. In scope for slices 1 and 2 — named here because "it renders" is not the bar.
+- **Deterministic ordering when two actions collide.** `menuGroup`/`menuOrder` order *within* a
+  surface, but an inherited action and an own-scope action can declare the same group and order. The
+  tie-break must be stated (nearest scope first, then declaration order) or two documents that differ
+  only in declaration order will render differently for no visible reason.
+- **Server-side authorization at execution time is unchanged and remains authoritative.** A client
+  acting on stale state — a pinned action whose entitlement was revoked, a snapshot whose rows moved —
+  is rejected by the server exactly as today (ADR-0019: `requiredRoles` is a hide hint; doc 09 is
+  authoritative). Nothing in this ADR moves an authorization decision to the client, and the
+  invocation-snapshot rule in §9 deliberately does not create a trusted client-side context.
+
+
 
 - **Keyboard bindings** (finding B) — not in scope; `name` + scope is already the identifier a binding
   would reference.
