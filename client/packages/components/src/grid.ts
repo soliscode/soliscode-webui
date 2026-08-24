@@ -606,6 +606,16 @@ export class SolisGrid {
 
   /** Inline row affordances (ADR-0029 §2 amendment); absent ⇒ no synthetic column at all. */
   private readonly rowActions?: RowActionColumn;
+
+  /**
+   * Cell-interaction mode (grid.md, *Inline row affordances, and how focus works*): the WAI-ARIA grid
+   * pattern's second mode, where grid navigation is disabled and DOM focus lives on an affordance.
+   *
+   * Tracked by `(rowKey, action id)` — never by element or position. Like {@link focusCell} it then
+   * survives a re-sort and a rebind, and a recycled cell cannot inherit it; and an action hidden by a
+   * guard cannot silently shift a remembered position onto a different action.
+   */
+  private cellInteraction?: { rowKey: string; actionId: string };
   // Mutable: density (--sc-row-height) changes re-read it via refreshDensity(). The virtualizer math
   // (row.index * rowHeight) needs a concrete px number, so it can't be a pure CSS var like font/padding.
   private rowHeight: number;
@@ -826,7 +836,18 @@ export class SolisGrid {
       // search can return focus to the grid.
       root.tabIndex = 0;
       this.rootKeysBound = true;
+      root.addEventListener('focusout', (event) => {
+        this.handleGridFocusOut(event);
+      });
       root.addEventListener('keydown', (event) => {
+        if (this.cellInteraction && event.target !== root) {
+          // DOM focus is on an affordance: this is the cell's key handling, not the grid's. (Grid
+          // navigation is already inert here — `handleNavKey` is gated on `event.target === root`.)
+          this.handleCellInteractionKey(event);
+          if (event.defaultPrevented) {
+            return;
+          }
+        }
         if (this.isFindChord(event)) {
           event.preventDefault();
           this.openQuickSearch();
@@ -1036,6 +1057,11 @@ export class SolisGrid {
     this.offVisibility = this.visibility?.onChange((nowVisible) => {
       if (nowVisible) {
         this.render();
+      } else {
+        // A keepMounted panel going hidden would otherwise leave DOM focus inside content the user
+        // can no longer see (grid.md).
+        this.exitCellInteraction({ focusRoot: false });
+        this.restoreRootTabStop();
       }
     });
     if (this.sortable) {
@@ -1298,6 +1324,10 @@ export class SolisGrid {
     if (!this.quickSearchEnabled) {
       return;
     }
+    // The find chord is deliberately NOT gated on `event.target === root`, so it fires from inside an
+    // action cell too — leave the mode before moving focus to the find input (grid.md).
+    this.exitCellInteraction({ focusRoot: false });
+    this.restoreRootTabStop();
     // Moving focus to the find input must not let an open editor blur-commit — cancel FIRST, including
     // when quick search is already open (Cmd/Ctrl+F pressed while editing with the bar already showing).
     this.cancelEdit();
@@ -1488,7 +1518,11 @@ export class SolisGrid {
         }
         // Enter opens the editor on an editable cell (only with a commit handler, like dblclick), else
         // activates the row's default action (T23).
-        if (this.onCellEdit && this.isColumnEditable(fc.columnId)) {
+        if (fc.columnId === ROW_ACTION_COLUMN_ID) {
+          // Ahead of both branches below: the synthetic column is not editable, so without this Enter
+          // would activate the ROW instead of entering the cell (WAI-ARIA grid pattern).
+          this.enterCellInteraction(fc.rowKey);
+        } else if (this.onCellEdit && this.isColumnEditable(fc.columnId)) {
           this.beginEdit(fc.rowKey, fc.columnId);
         } else {
           this.onRowActivate?.(fc.rowKey);
@@ -2813,6 +2847,7 @@ export class SolisGrid {
 
   /** Detaches store/timer listeners (call on panel teardown). */
   destroy(): void {
+    this.exitCellInteraction({ focusRoot: false }); // the DOM the mode points into is going away
     for (const entry of [...this.bound.values(), ...this.pool]) {
       entry.actions?.dispose();
     }
@@ -2899,6 +2934,7 @@ export class SolisGrid {
     // Their action handles go with them: this is a row-unbind path like the recycle in `render()`, and
     // leaving it out leaked every handle a column change had ever built. Found in the focus design's
     // gate, in code that had already merged.
+    this.exitCellInteraction({ focusRoot: true }); // the row holding focus is about to be discarded
     for (const entry of this.bound.values()) {
       entry.actions?.release();
       entry.actions?.dispose();
@@ -3009,6 +3045,13 @@ export class SolisGrid {
         entry.el.classList.remove('sc-selected'); // row-level selection mark — also derived
         // The same DOM is about to be reused for a DIFFERENT key, so every per-row trace has to go —
         // a control that keeps its old state is the likeliest defect in this design.
+        if (this.cellInteraction?.rowKey === key) {
+          // The general case, reached by every store-driven disappearance — a scroll, a filter or sort
+          // change, an ancestor collapsing, a resnapshot, a delete delta. DOM focus is inside a row
+          // about to be re-bound to a different key, so the mode ends here (grid.md), exactly as the
+          // editor cancels for the same reason a few lines above.
+          this.exitCellInteraction({ focusRoot: true });
+        }
         entry.actions?.release();
         this.pool.push(entry);
         this.bound.delete(key);
@@ -3372,6 +3415,151 @@ export class SolisGrid {
         pinned: this.rowActions.pinned ?? 'right',
       },
     ];
+  }
+
+  // ── Cell interaction (inline row affordances) ───────────────────────────────────────────────────
+
+  /** The affordances of the currently bound cell for `rowKey`, or [] when it is not bound. */
+  private affordancesFor(rowKey: string): RowAffordance[] {
+    return this.bound.get(rowKey)?.actions?.controls() ?? [];
+  }
+
+  /**
+   * Enter cell-interaction mode on the action cell of `rowKey`, focusing `actionId` (or the first
+   * ENABLED affordance). Returns whether the mode was entered — a cell whose affordances are all
+   * disabled has nothing to focus, and entering would strand the user in a mode with no way to act.
+   */
+  private enterCellInteraction(rowKey: string, actionId?: string): boolean {
+    const affordances = this.affordancesFor(rowKey).filter((a) => a.enabled);
+    const target = affordances.find((a) => a.id === actionId) ?? affordances[0];
+    if (!target) {
+      return false;
+    }
+    this.cellInteraction = { rowKey, actionId: target.id };
+    // The root stops describing where focus is, and stops being a tab stop: with both it and the
+    // active affordance at 0, Shift+Tab would land back on the root instead of leaving the grid.
+    this.root.removeAttribute('aria-activedescendant');
+    this.root.tabIndex = -1;
+    this.roveCellInteraction(target.id);
+    return true;
+  }
+
+  /** Make `actionId` the cell's single tab stop and focus it. */
+  private roveCellInteraction(actionId: string): void {
+    const mode = this.cellInteraction;
+    if (!mode) {
+      return;
+    }
+    let focused: HTMLElement | undefined;
+    for (const affordance of this.affordancesFor(mode.rowKey)) {
+      const active = affordance.id === actionId && affordance.enabled;
+      affordance.el.tabIndex = active ? 0 : -1;
+      if (active) {
+        focused = affordance.el;
+      }
+    }
+    if (!focused) {
+      this.exitCellInteraction({ focusRoot: true });
+      return;
+    }
+    this.cellInteraction = { rowKey: mode.rowKey, actionId };
+    focused.focus();
+  }
+
+  /**
+   * Leave cell-interaction mode.
+   *
+   * Order matters: the mode is cleared and the root's attributes restored BEFORE `root.focus()`, or
+   * the `focusout` that focus move itself provokes re-enters an exit that has not finished.
+   *
+   * `focusRoot: false` is the **Tab** path — the browser's default move must happen while the root is
+   * still untabbable, so restoration is left to {@link handleGridFocusOut}.
+   */
+  private exitCellInteraction(opts: { focusRoot: boolean }): void {
+    const mode = this.cellInteraction;
+    if (!mode) {
+      return;
+    }
+    for (const affordance of this.affordancesFor(mode.rowKey)) {
+      affordance.el.tabIndex = -1;
+    }
+    this.cellInteraction = undefined;
+    if (opts.focusRoot) {
+      this.restoreRootTabStop();
+      this.root.focus();
+      this.applyFocusRing();
+    }
+  }
+
+  /** Put the root back in the tab sequence and let it describe the active cell again. */
+  private restoreRootTabStop(): void {
+    if (this.keyboardNav || this.quickSearchEnabled || this.selectionMode !== 'none') {
+      this.root.tabIndex = 0;
+    }
+  }
+
+  /**
+   * Restore the root's tab stop once focus has genuinely left the action cell.
+   *
+   * The predicate is leaving the CELL, not the grid: Shift+Tab from an affordance lands in the filter,
+   * search or quick-search controls, which are *inside* the root — "left the grid" would never fire and
+   * the root would stay untabbable. Moves between affordances of the same cell are the roving mechanism
+   * working, and `relatedTarget === root` means a forced exit already restored everything.
+   */
+  private handleGridFocusOut(event: FocusEvent): void {
+    const mode = this.cellInteraction;
+    if (!mode) {
+      return;
+    }
+    const next = event.relatedTarget;
+    const cell = this.cellElement(mode.rowKey, ROW_ACTION_COLUMN_ID);
+    if (next instanceof Node && cell?.contains(next)) {
+      return; // roving within the cell
+    }
+    this.exitCellInteraction({ focusRoot: false });
+    this.restoreRootTabStop();
+  }
+
+  /** Arrow/Enter/Escape handling while DOM focus is on an affordance. */
+  private handleCellInteractionKey(event: KeyboardEvent): void {
+    const mode = this.cellInteraction;
+    if (!mode) {
+      return;
+    }
+    const enabled = this.affordancesFor(mode.rowKey).filter((a) => a.enabled);
+    const at = enabled.findIndex((a) => a.id === mode.actionId);
+    switch (event.key) {
+      case 'ArrowRight':
+      case 'ArrowDown': {
+        event.preventDefault();
+        const next = enabled[(at + 1) % Math.max(1, enabled.length)];
+        if (next) {
+          this.roveCellInteraction(next.id);
+        }
+        break;
+      }
+      case 'ArrowLeft':
+      case 'ArrowUp': {
+        event.preventDefault();
+        const prev = enabled[(at - 1 + enabled.length) % Math.max(1, enabled.length)];
+        if (prev) {
+          this.roveCellInteraction(prev.id);
+        }
+        break;
+      }
+      case 'Escape':
+        event.preventDefault();
+        this.exitCellInteraction({ focusRoot: true });
+        break;
+      case 'Tab':
+        // Deliberately does NOTHING here — not even clearing the mode. The browser's default move is
+        // what takes focus out, it must happen while the root is still untabbable, and `focusout` then
+        // performs the whole exit. Clearing synchronously left `handleGridFocusOut` with no mode to act
+        // on, so the root stayed untabbable forever; the test for this caught it.
+        break;
+      default:
+        break;
+    }
   }
 
   /** The live cell element for (rowKey, columnId), or undefined when the row isn't currently bound. */

@@ -3162,37 +3162,55 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
   }
 
   /** A cell handle that records its whole lifecycle, so recycling is observable. */
-  function recorder() {
+  /**
+   * A cell handle with TWO affordances, so roving is exercised, and a `disabledIds` knob so the
+   * enabled-only rules can be driven.
+   */
+  function recorder(disabledIds: Set<string> = new Set()) {
     const log: string[] = [];
     const create = (cell: HTMLElement) => {
-      const button = document.createElement('button');
-      button.className = 'sc-inline-action';
-      cell.appendChild(button);
+      const make = (id: string): HTMLButtonElement => {
+        const button = document.createElement('button');
+        button.type = 'button';
+        button.className = 'sc-inline-action';
+        button.dataset['id'] = id;
+        button.tabIndex = -1;
+        cell.appendChild(button);
+        return button;
+      };
+      const buttons = { one: make('one'), two: make('two') };
       log.push('create');
       return {
         update: (row: { key: string; fields: Record<string, unknown> }) => {
           log.push(`update:${row.key}`);
-          button.dataset['for'] = row.key;
+          for (const button of Object.values(buttons)) {
+            button.dataset['for'] = row.key;
+          }
           const status = row.fields['status'];
-          button.textContent = typeof status === 'string' ? status : '';
+          buttons.one.textContent = typeof status === 'string' ? status : '';
         },
         release: () => {
           log.push('release');
-          delete button.dataset['for'];
-          button.textContent = '';
+          for (const button of Object.values(buttons)) {
+            delete button.dataset['for'];
+            button.textContent = '';
+          }
         },
-        controls: () => [{ id: 'act', el: button, enabled: true }],
+        controls: () => [
+          { id: 'one', el: buttons.one, enabled: !disabledIds.has('one') },
+          { id: 'two', el: buttons.two, enabled: !disabledIds.has('two') },
+        ],
         dispose: () => log.push('dispose'),
       };
     };
     return { log, create };
   }
 
-  function mount(rows: ARow[], width = 40) {
+  function mount(rows: ARow[], width = 40, disabledIds?: Set<string>) {
     const container = document.createElement('div');
     document.body.appendChild(container);
     const ctl = controllable(rows);
-    const rec = recorder();
+    const rec = recorder(disabledIds);
     const grid = new SolisGrid(container, ctl.source, {
       columns: [{ id: 'symbol', title: 'Symbol' }],
       // `mountTableView` always enables this, and the cell's ARIA identity is gated on it — testing
@@ -3212,7 +3230,7 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
     const { container, grid } = mount(ROWS);
     const cells = container.querySelectorAll('.sc-row .sc-row-actions');
     expect(cells.length).toBe(2);
-    expect(container.querySelectorAll('.sc-inline-action').length).toBe(2);
+    expect(container.querySelectorAll('.sc-inline-action').length).toBe(4); // 2 rows x 2
     grid.destroy();
     container.remove();
   });
@@ -3229,13 +3247,13 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
 
   it('updates the controls in place on a delta — never rewriting the cell', () => {
     const { container, grid, ctl } = mount(ROWS);
-    const first = container.querySelector('.sc-row[data-key="A"] .sc-inline-action');
+    const first = container.querySelector('.sc-row[data-key="A"] [data-id="one"]');
     expect(first?.textContent).toBe('ON');
     const second = ROWS[1];
     ctl.setRows(
       second ? [{ key: 'A', index: 0, fields: { symbol: 'AAA', status: 'OFF' } }, second] : []
     );
-    const after = container.querySelector('.sc-row[data-key="A"] .sc-inline-action');
+    const after = container.querySelector('.sc-row[data-key="A"] [data-id="one"]');
     expect(after).toBe(first); // the SAME element — the value path would have replaced it
     expect(after?.textContent).toBe('OFF');
     grid.destroy();
@@ -3303,6 +3321,160 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
     grid.setColumns([{ id: 'symbol', title: 'Symbol' }]);
     expect(rec.log.filter((e) => e === 'release').length).toBe(2);
     expect(rec.log.filter((e) => e === 'dispose').length).toBe(2);
+    grid.destroy();
+    container.remove();
+  });
+
+  // ── Focus: the two modes (grid.md, "Inline row affordances, and how focus works") ───────────────
+
+  const root = (c: HTMLElement) => c.querySelector<HTMLElement>('.sc-grid');
+  const affordance = (c: HTMLElement, rowKey: string, id: string) =>
+    c.querySelector<HTMLButtonElement>(`.sc-row[data-key="${rowKey}"] [data-id="${id}"]`);
+  const pressEnter = (el: HTMLElement) =>
+    el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+  const press = (el: HTMLElement, key: string) =>
+    el.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true }));
+
+  /**
+   * Put virtual focus on `rowKey`'s action cell the way a user does — click a data cell, then arrow
+   * right onto it. Driven through the real path rather than a test-only seam, so it also proves the
+   * synthetic column is arrow-reachable at all.
+   */
+  function focusActionCell(container: HTMLElement, _grid: SolisGrid, rowKey: string) {
+    const gridRoot = root(container);
+    const cell = container.querySelector<HTMLElement>(
+      `.sc-row[data-key="${rowKey}"] [data-col="symbol"]`
+    );
+    cell?.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, button: 0 }));
+    gridRoot?.focus();
+    press(gridRoot as HTMLElement, 'ArrowRight'); // symbol → the action column (the last one)
+    return gridRoot;
+  }
+
+  it('Enter on the action cell enters cell interaction and focuses the first affordance', () => {
+    // The WAI-ARIA grid pattern: Enter "disables grid navigation and places focus on the first widget".
+    // Ahead of the editor / row-activate branches, or Enter would activate the ROW.
+    const { container, grid } = mount(ROWS);
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    expect(document.activeElement).toBe(affordance(container, 'A', 'one'));
+    grid.destroy();
+    container.remove();
+  });
+
+  it('takes the root OUT of the tab sequence while inside the cell, and clears activedescendant', () => {
+    // With both the root and the affordance at tabIndex 0, Shift+Tab lands back on the root instead of
+    // leaving the grid backwards.
+    const { container, grid } = mount(ROWS);
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    expect(gridRoot?.tabIndex).toBe(-1);
+    expect(gridRoot?.hasAttribute('aria-activedescendant')).toBe(false);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('roves between affordances with the arrows, one tab stop at a time', () => {
+    const { container, grid } = mount(ROWS);
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    press(document.activeElement as HTMLElement, 'ArrowRight');
+    expect(document.activeElement).toBe(affordance(container, 'A', 'two'));
+    expect(affordance(container, 'A', 'one')?.tabIndex).toBe(-1);
+    expect(affordance(container, 'A', 'two')?.tabIndex).toBe(0);
+    press(document.activeElement as HTMLElement, 'ArrowLeft');
+    expect(document.activeElement).toBe(affordance(container, 'A', 'one'));
+    grid.destroy();
+    container.remove();
+  });
+
+  it('Escape exits, restores the root tab stop, and returns focus there', () => {
+    const { container, grid } = mount(ROWS);
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    press(document.activeElement as HTMLElement, 'Escape');
+    expect(document.activeElement).toBe(gridRoot);
+    expect(gridRoot?.tabIndex).toBe(0);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('skips DISABLED affordances — a disabled button cannot take focus', () => {
+    // `presentAction` disables rather than hides (a failing guard, a mixed toggle, one mid-flight), so
+    // roving onto one would strand the mode with nothing focused.
+    const { container, grid } = mount(ROWS, 40, new Set(['one']));
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    expect(document.activeElement).toBe(affordance(container, 'A', 'two')); // skipped 'one'
+    grid.destroy();
+    container.remove();
+  });
+
+  it('does not enter at all when every affordance is disabled', () => {
+    // Entering a mode with nothing to act on strands the user in it.
+    const { container, grid } = mount(ROWS, 40, new Set(['one', 'two']));
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    expect(document.activeElement).toBe(gridRoot);
+    expect(gridRoot?.tabIndex).toBe(0);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('exits and returns focus to the root when the row is recycled away', () => {
+    // The general unbind case: DOM focus is inside a row about to be re-bound to a different key.
+    const { container, grid, ctl } = mount(ROWS);
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    ctl.setRows([{ key: 'C', index: 0, fields: { symbol: 'CCC', status: 'ON' } }]);
+    expect(document.activeElement).toBe(gridRoot);
+    expect(gridRoot?.tabIndex).toBe(0);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('exits when setColumns discards every row', () => {
+    const { container, grid } = mount(ROWS);
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    grid.setColumns([{ id: 'symbol', title: 'Symbol' }]);
+    expect(gridRoot?.tabIndex).toBe(0);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('Tab does NOT restore the tab stop synchronously — the browser must move first', () => {
+    // Restoring during the keydown puts the root back in the sequence BEFORE the move, so Shift+Tab
+    // lands on it — the exact trap tabIndex=-1 was added to avoid.
+    const { container, grid } = mount(ROWS);
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    press(document.activeElement as HTMLElement, 'Tab');
+    expect(gridRoot?.tabIndex).toBe(-1); // still untabbable
+    // ...and restored once focus has actually landed outside the cell.
+    const outside = document.createElement('button');
+    document.body.appendChild(outside);
+    affordance(container, 'A', 'one')?.dispatchEvent(
+      new FocusEvent('focusout', { bubbles: true, relatedTarget: outside })
+    );
+    expect(gridRoot?.tabIndex).toBe(0);
+    outside.remove();
+    grid.destroy();
+    container.remove();
+  });
+
+  it('a focusout BETWEEN affordances of the same cell is not an exit', () => {
+    // That is the roving mechanism working; treating it as an exit would end the mode on every arrow.
+    const { container, grid } = mount(ROWS);
+    const gridRoot = focusActionCell(container, grid, 'A');
+    pressEnter(gridRoot as HTMLElement);
+    affordance(container, 'A', 'one')?.dispatchEvent(
+      new FocusEvent('focusout', {
+        bubbles: true,
+        relatedTarget: affordance(container, 'A', 'two'),
+      })
+    );
+    expect(gridRoot?.tabIndex).toBe(-1); // still in the mode
     grid.destroy();
     container.remove();
   });
