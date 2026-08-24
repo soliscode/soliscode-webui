@@ -2526,6 +2526,117 @@ describe('panel-scope settings lifecycle (ADR-0028, #146)', () => {
   // filter every panel offers every panel-scoped setting — including the ones it cannot consume.
   // Driven through the real shell rather than through `panelSettingApplies` directly: the unit test
   // pins the predicate, this pins that the header is actually WIRED to it.
+  describe('toggle controls (ADR-0029 §1/§2, #148 slice 1a)', () => {
+    // A panel-header toggle bound to a panel-scoped setting, declared the way an app would.
+    const TOGGLE_METADATA = JSON.stringify({
+      metadataVersion: '1.0',
+      app: { id: 'dev-harness', version: '0.1.0', title: 'Dev Harness' },
+      tables: [
+        {
+          id: 'prices',
+          type: 'source',
+          key: ['symbol'],
+          columns: [{ id: 'symbol', type: 'string' }],
+        },
+      ],
+      panels: [
+        {
+          id: 'panel.prices',
+          title: 'Prices',
+          actions: [
+            {
+              name: 'qs',
+              label: 'Quick search',
+              control: 'toggle',
+              icons: { on: 'eye', off: 'eye-off' },
+              state: { setting: 'grid.quickSearch' },
+              primary: true,
+            },
+          ],
+          view: {
+            type: 'table',
+            table: 'prices',
+            config: {
+              columns: [{ ref: 'symbol' }],
+              defaultSort: [{ column: 'symbol', dir: 'asc' }],
+            },
+          },
+        },
+      ],
+      settings: [
+        {
+          id: 'grid.quickSearch',
+          title: 'Quick search bar',
+          type: 'boolean',
+          default: false,
+          scopes: ['global', 'app', 'panel'],
+        },
+      ],
+      menus: [{ id: 'menu.main', title: 'Market', items: [] }],
+    });
+
+    const toggleButton = () => document.querySelector<HTMLButtonElement>('[data-action="qs"]');
+
+    it('clicking the toggle WRITES the setting at panel scope and the control follows', async () => {
+      // The half a component test cannot reach: PanelHeaderBar takes `invoke` as a prop, so only the
+      // real shell proves the click reaches a settings write at all. #145 shipped a feature whose
+      // setter had no callers and looked exactly like this from the outside.
+      const conn = makeConnection();
+      conn.setDefinition(TOGGLE_METADATA);
+      render(<AppShell model={interpret(TOGGLE_METADATA)} connection={conn.client} />);
+      await waitFor(() => {
+        expect(conn.loadCount()).toBe(2);
+      });
+      await flushMicrotasks();
+      await openViaCatalog('Prices');
+
+      const button = await waitFor(() => {
+        const el = toggleButton();
+        expect(el, 'the toggle should render in the panel header').not.toBeNull();
+        return el as HTMLButtonElement;
+      });
+      expect(button.getAttribute('aria-pressed')).toBe('false');
+
+      fireEvent.click(button);
+      await waitFor(() => {
+        expect(toggleButton()?.getAttribute('aria-pressed')).toBe('true');
+      });
+
+      // ...and it is a real PANEL-scope override, not app or global — the scope the interpreter
+      // resolved from where the action was declared.
+      await waitFor(
+        () => {
+          expect(conn.saves.at(-1)?.document ?? '').toContain('grid.quickSearch');
+        },
+        { timeout: 5000 }
+      );
+    });
+
+    it('clicking again writes it back off (the target is a set, not an inversion of a stale read)', async () => {
+      const conn = makeConnection();
+      conn.setDefinition(TOGGLE_METADATA);
+      render(<AppShell model={interpret(TOGGLE_METADATA)} connection={conn.client} />);
+      await waitFor(() => {
+        expect(conn.loadCount()).toBe(2);
+      });
+      await flushMicrotasks();
+      await openViaCatalog('Prices');
+      const button = await waitFor(() => {
+        const el = toggleButton();
+        expect(el).not.toBeNull();
+        return el as HTMLButtonElement;
+      });
+      fireEvent.click(button);
+      await waitFor(() => {
+        expect(toggleButton()?.getAttribute('aria-pressed')).toBe('true');
+      });
+      fireEvent.click(toggleButton() as HTMLButtonElement);
+      await waitFor(() => {
+        expect(toggleButton()?.getAttribute('aria-pressed')).toBe('false');
+      });
+    });
+  });
+
   describe('panel settings applicability', () => {
     const APPLICABILITY_METADATA = JSON.stringify({
       metadataVersion: '1.0',

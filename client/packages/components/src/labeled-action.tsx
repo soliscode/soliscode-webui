@@ -18,6 +18,19 @@ export interface LabeledActionModel {
   /** Hover tooltip; falls back to `label` when the label text is hidden (an icon-only affordance), so it stays discoverable. */
   description?: string;
   disabled?: boolean;
+  /**
+   * Toggle state (ADR-0029 §1). **Present ⇒ this affordance is a toggle**, rendered with
+   * `aria-pressed` and a `data-pressed` hook the theme styles; absent ⇒ an ordinary button.
+   *
+   * The *resolved* state, not the declaration: an action declares `icons: { on, off }` and the surface
+   * hands over whichever one applies, so this primitive stays decoupled from the action registry the
+   * way the rest of its shape already is.
+   *
+   * `aria-pressed` rather than `aria-checked`, on every surface including the overflow menu — that menu
+   * is deliberately a plain button list rather than `role="menu"` (ADR-0019 #70), so `menuitemcheckbox`
+   * semantics would be a lie about the surrounding structure.
+   */
+  pressed?: boolean;
   onInvoke: () => void;
 }
 
@@ -51,7 +64,7 @@ export function LabeledAction({
   name,
   data,
 }: LabeledActionProps): ReactElement {
-  const { label, icon, description, disabled, onInvoke } = action;
+  const { label, icon, description, disabled, pressed, onInvoke } = action;
   const resolvedIcon =
     labelStyle === 'icon' || labelStyle === 'both' ? resolveIcon(icon) : undefined;
   // Text shows when the container asks for it, or whenever there's no icon to carry the affordance —
@@ -65,9 +78,11 @@ export function LabeledAction({
       disabled={disabled}
       icon={resolvedIcon}
       aria-label={showText ? undefined : label}
+      {...(pressed === undefined ? {} : { 'aria-pressed': pressed })}
       {...data}
       data-action={name}
       data-label-style={labelStyle}
+      {...(pressed === undefined ? {} : { 'data-pressed': String(pressed) })}
       onClick={onInvoke}
     >
       {showText ? label : null}

@@ -1,0 +1,267 @@
+package com.soliscode.webui.metadata;
+
+import java.util.List;
+import java.util.Locale;
+import java.util.Set;
+import java.util.TreeSet;
+import java.util.function.BiConsumer;
+
+import com.fasterxml.jackson.databind.JsonNode;
+import com.soliscode.webui.expr.ExprParseException;
+import com.soliscode.webui.expr.ExprParser;
+
+/**
+ * The publish rules for an action's control type, glyphs and toggle state (ADR-0029 §1/§2/§4, #148).
+ *
+ * <p>Its own class rather than more of {@code MetadataValidator} for a mundane reason worth recording:
+ * that file is at its 2,000-line Checkstyle cap, and had been for a while. The split follows
+ * {@link AssetRef} — a cohesive rule, a static entry point, and an {@code err} sink so the caller keeps
+ * ownership of error collection and paths.
+ *
+ * <p><strong>Every rule here is mirrored by an interpreter DROP</strong>, and the pair is pinned by
+ * {@code metadata/vectors/actions-framework/}. Rejecting at publish exactly what the client would drop
+ * is the point: a document that publishes and then renders a missing control is the divergence the
+ * shared vectors exist to prevent.
+ */
+public final class ActionControls {
+
+    /** The control types an action may render as (ADR-0029 §1); mirrors the client's ACTION_CONTROLS. */
+    private static final Set<String> CONTROLS = Set.of("button", "toggle", "dropdown");
+
+    /** Framework-reserved settings prefixes; mirrors MetadataValidator's list and the client's drop. */
+    private static final List<String> RESERVED_SETTING_PREFIXES =
+            List.of("chrome.", "theme.", "dialog.", "sound.");
+
+    /** Where an actions[] was declared — the scope rules of ADR-0029 §2 depend on it. */
+    public enum Scope { GLOBAL, PANEL, VIEW, ROW }
+
+    private ActionControls() {
+    }
+
+    /**
+     * Validate `control`, `icons` and a toggle's `state` (ADR-0029 §1/§2/§4).
+     *
+     * <p>Every rule here is mirrored by an interpreter DROP, and the pair is pinned by
+     * {@code metadata/vectors/actions-framework/}. Rejecting at publish what the client would drop is
+     * the whole point: a document that publishes and then renders a missing control is the failure
+     * this framework keeps having to chase.
+     *
+     * @return whether the action is expected to carry a {@code target}. False only for a well-formed
+     *     settings-backed toggle, which declares none — the caller must then skip its target check, or
+     *     the very action this method just accepted is rejected on the next line. The shared vectors
+     *     caught exactly that, because the client synthesises the target and the server did not know to.
+     */
+    public static boolean check(final JsonNode action, final String base, final Scope scope,
+            final BiConsumer<String, String> err) {
+        return check(action, base, scope, err, null);
+    }
+
+    /**
+     * As {@link #check(JsonNode, String, Scope, BiConsumer)}, additionally cross-checking a
+     * settings-backed toggle against the document's {@code settings[]} when {@code settings} is given.
+     *
+     * <p>Two failures found in MR review that both publish and then do nothing at click time: a toggle
+     * over a <strong>non-boolean</strong> setting, and one whose <strong>resolved scope</strong> the
+     * declaration does not permit (a global toggle resolves to {@code app}, so a setting declared only
+     * {@code ["global"]} rejects the write). {@code SettingsAccessor.set} refuses both, so the user gets
+     * a control that moves and springs back — worse than one that was never published.
+     */
+    public static boolean check(final JsonNode action, final String base, final Scope scope,
+            final BiConsumer<String, String> err, final JsonNode settings) {
+        final JsonNode controlNode = action.path("control");
+        String control = "button";
+        if (!controlNode.isMissingNode() && !controlNode.isNull()) {
+            if (!controlNode.isTextual() || !CONTROLS.contains(controlNode.asText())) {
+                err.accept(base + "/control", "unknown action control (expected one of "
+                        + new TreeSet<>(CONTROLS) + ")");
+                return true; // the remaining rules are control-dependent; one error is enough
+            }
+            control = controlNode.asText();
+        }
+        if ("dropdown".equals(control)) {
+            // ADR-0029 slice 1c. Rejected rather than accepted-and-rendered-as-a-button: the client
+            // drops it today, and metadata that publishes into a control the user did not declare is
+            // the divergence the shared vectors exist to prevent. Both sides lift this together.
+            err.accept(base + "/control", "the 'dropdown' control is not supported yet");
+            return true;
+        }
+        final boolean isToggle = "toggle".equals(control);
+        final JsonNode icons = action.path("icons");
+        final boolean hasIcons = !icons.isMissingNode() && !icons.isNull();
+        final boolean hasIcon = resolvesToIcon(action.path("icon"));
+
+        // Icons are exclusive BY CONTROL TYPE: a toggle's glyph IS its state, so a single `icon`
+        // would render identically in both; a button has no second state for `icons` to describe.
+        if (isToggle) {
+            if (hasIcon) {
+                err.accept(base + "/icon", "a toggle declares 'icons: { on, off }', not 'icon'");
+            }
+            if (!hasIcons) {
+                err.accept(base + "/icons", "a toggle requires 'icons: { on, off }'");
+            } else {
+                AssetRef.checkIcon(icons.path("on"), base + "/icons/on", err);
+                AssetRef.checkIcon(icons.path("off"), base + "/icons/off", err);
+                // Resolvable, not merely present. The client's `iconRef()` turns null, "" and a
+                // non-string alike into `undefined` and drops the toggle, so `isMissingNode()` alone
+                // would accept three shapes the client refuses. MR review found the drift.
+                if (!resolvesToIcon(icons.path("on")) || !resolvesToIcon(icons.path("off"))) {
+                    err.accept(base + "/icons", "'icons' requires BOTH 'on' and 'off'");
+                }
+            }
+        } else if (hasIcons) {
+            err.accept(base + "/icons", "'icons' is only valid on a toggle (use 'icon')");
+        }
+
+        final JsonNode state = action.path("state");
+        final boolean hasState = !state.isMissingNode() && !state.isNull();
+        if (!isToggle) {
+            if (hasState) {
+                err.accept(base + "/state", "'state' is only valid on a toggle");
+            }
+            return true; // an error above; the target check still applies
+        }
+        if (!hasState) {
+            err.accept(base + "/state", "a toggle requires a 'state' source");
+            return true; // an error above; the target check still applies
+        }
+        final boolean bySetting = state.path("setting").isTextual()
+                && !state.path("setting").asText().isBlank();
+        final boolean byWhen = !state.path("when").isMissingNode() && !state.path("when").isNull();
+        final boolean byTable = state.path("table").isTextual()
+                && !state.path("table").asText().isBlank();
+        final int sources = (bySetting ? 1 : 0) + (byWhen ? 1 : 0) + (byTable ? 1 : 0);
+        if (sources != 1) {
+            // Zero and several are the same defect: the control cannot say what it reflects.
+            err.accept(base + "/state", "a toggle requires EXACTLY ONE of 'setting', 'when' or 'table'");
+            return true; // an error above; the target check still applies
+        }
+        if (byWhen || byTable) {
+            // Data-backed toggles are ADR-0029 slice 1b. Rejected rather than accepted-and-dropped:
+            // the interpreter drops them today, and metadata that publishes but renders nothing is
+            // precisely the divergence the shared vectors exist to prevent. Both sides lift this
+            // together in 1b.
+            err.accept(base + "/state", "data-backed toggle state ('when'/'table') is not supported yet");
+            return true; // an error above; the target check still applies
+        }
+        final boolean hasTarget = !action.path("target").isMissingNode()
+                && !action.path("target").isNull();
+        if (hasTarget) {
+            // Flipping the setting IS the action; a target would be a second, unreachable effect.
+            err.accept(base + "/target", "a settings-backed toggle declares no 'target'");
+        }
+        if (scope == Scope.ROW || scope == Scope.VIEW) {
+            // No client store routes these: `withPanelScope` (#146) handles `panel` only, and view/row
+            // fall through to the connection store, whose `scopePathId` throws. A toggle that publishes
+            // and cannot write is the "moves and springs back" failure this rule exists to prevent.
+            // `view` persistence is its own slice; `row` has no settings scope at all.
+            err.accept(base + "/state", "a settings-backed toggle is not supported at "
+                    + scope.name().toLowerCase(Locale.ROOT) + " scope yet");
+        } else if (settings != null) {
+            checkSettingBinding(state.path("setting").asText(), scope, base, err, settings);
+        }
+        // The one path with no target to check: a well-formed settings-backed toggle declares none.
+        return false;
+    }
+
+    /**
+     * Whether an icon node resolves to a glyph the way the client's {@code iconRef()} does: a non-empty
+     * string token, or an object with a non-empty {@code asset}. Null, {@code ""}, a number and a bare
+     * object all resolve to nothing there, so they must not count as present here.
+     */
+    private static boolean resolvesToIcon(final JsonNode node) {
+        if (node.isTextual()) {
+            return !node.asText().isEmpty();
+        }
+        return node.isObject() && node.path("asset").isTextual()
+                && !node.path("asset").asText().isEmpty();
+    }
+
+    /** The settings scope a toggle at {@code scope} reads and writes; mirrors the client's derivation. */
+    private static String settingScopeFor(final Scope scope) {
+        return switch (scope) {
+            case PANEL -> "panel";
+            default -> "app";
+        };
+    }
+
+    /** Cross-check a settings-backed toggle against the document's {@code settings[]} (see above). */
+    private static void checkSettingBinding(final String id, final Scope scope, final String base,
+            final BiConsumer<String, String> err, final JsonNode settings) {
+        for (final String reserved : RESERVED_SETTING_PREFIXES) {
+            if (id.startsWith(reserved)) {
+                // The client DROPS an app settings[] entry under a framework-reserved prefix, so a
+                // toggle over one would pass a raw settings[] lookup here and then find no declaration
+                // at runtime — publishable, and unable to write. Found in MR review round 2.
+                err.accept(base + "/state",
+                        "toggle references the framework-reserved id '" + id + "'");
+                return;
+            }
+        }
+        JsonNode decl = null;
+        for (final JsonNode candidate : settings) {
+            if (id.equals(candidate.path("id").asText(null))) {
+                decl = candidate;
+                break;
+            }
+        }
+        if (decl == null) {
+            // Framework-emitted ids (chrome.*, theme.*, dialog.*, sound.*) never appear in settings[]
+            // and are not app-toggleable, so an unresolved id here is always an author error.
+            err.accept(base + "/state", "toggle references an undeclared setting: " + id);
+            return;
+        }
+        if (!"boolean".equals(decl.path("type").asText(null))) {
+            err.accept(base + "/state", "a toggle requires a boolean setting; '" + id + "' is "
+                    + decl.path("type").asText("untyped"));
+        }
+        final String required = settingScopeFor(scope);
+        boolean permitted = false;
+        for (final JsonNode declared : decl.path("scopes")) {
+            permitted |= required.equals(declared.asText(null));
+        }
+        if (!permitted) {
+            err.accept(base + "/state", "'" + id + "' does not declare the '" + required
+                    + "' scope this action resolves to");
+        }
+    }
+
+    /**
+     * Parse-check an action guard (`enabledWhen`/`visibleWhen`) with the shared action-expression
+     * grammar (ADR-0019 B5b-2), so server-valid metadata can't silently drop an action client-side.
+ *
+ * <p>Here rather than in {@code MetadataValidator} for the same reason as {@link #check}: it is a
+ * per-action publish rule, and that file is at its 2,000-line cap.
+     *
+     * <p>Mirrors the client's guard semantics EXACTLY (see the interpreter's {@code guard}): an absent
+     * or null guard is fine; a present non-string guard is a hard drop client-side, so it is rejected
+     * here; and a string is TRIMMED, with blank meaning "no guard" rather than a parse error. That last
+     * rule is why a guard and a `bind` value are not checked by the same helper — a blank bind source
+     * IS a parse error client-side (it gets no trim/blank path).
+     */
+    public static void checkGuard(final JsonNode action, final String field, final String base,
+        final BiConsumer<String, String> err) {
+        final JsonNode guard = action.path(field);
+        if (guard.isMissingNode() || guard.isNull()) {
+            return;
+        }
+        if (!guard.isTextual()) {
+            err.accept(base + "/" + field, field + " must be an action-expression string");
+            return;
+        }
+        // Mirror the client's `const src = value.trim(); src === '' ? undefined : compile(src)`
+        // EXACTLY. ExprParser.trim, not Java `trim()`/`strip()`: those disagree with JS about
+        // U+001C-U+001F and about NBSP/NNBSP/BOM, in OPPOSITE directions. And the trim must happen
+        // BEFORE the check, not just for the blank test — `check` enforces the source-length cap
+        // before tokenizing, so a padded-but-short expression the client accepts would otherwise be
+        // rejected here for length.
+        final String src = ExprParser.trim(guard.asText());
+        if (src.isEmpty()) {
+            return; // blank ⇒ the client treats the guard as absent, not as an error
+        }
+        try {
+            ExprParser.check(src);
+        } catch (final ExprParseException e) {
+            err.accept(base + "/" + field, field + " is not a valid action expression: " + e.getMessage());
+        }
+    }
+}

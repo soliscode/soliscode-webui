@@ -14,10 +14,12 @@
  * after an invoke.
  */
 import { LabeledAction, resolveIcon, type LabelStyle } from '@soliscode/components';
+import type { SettingsService } from '@soliscode/settings';
 import { Button, Tooltip } from 'antd';
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 
+import { presentAction } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
 
 /** A visible overflow action + whether its guard leaves it enabled (a disabled item still shows, greyed). */
@@ -34,6 +36,12 @@ export interface ActionOverflowMenuProps {
   invoke: (action: ActionModel) => void;
   /** `data-action` id for the kebab trigger (tests/e2e). */
   triggerName?: string;
+  /**
+   * What a settings-backed toggle in the overflow needs to read its state (see `presentAction`). The
+   * hosting surface supplies it — the overflow is shared by the panel header and the view toolbar,
+   * which carry different contexts — and `presentAction` narrows it to each action's write scope.
+   */
+  settings?: { service: SettingsService; appId: string; ctx: Record<string, unknown> };
 }
 
 const POPUP_STYLE = {
@@ -56,6 +64,7 @@ export function ActionOverflowMenu({
   labelStyle,
   invoke,
   triggerName = 'overflow-menu',
+  settings,
 }: ActionOverflowMenuProps): ReactElement | null {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -152,16 +161,14 @@ export function ActionOverflowMenu({
                 size="small"
                 labelStyle={labelStyle}
                 data={{ 'data-overflow-item': '' }}
-                action={{
-                  label: action.label,
-                  icon: action.icon,
-                  description: action.description,
-                  disabled: !enabled,
+                action={presentAction(action, {
+                  enabled,
+                  ...(settings !== undefined ? { settings } : {}),
                   onInvoke: () => {
                     invoke(action);
                     setOpen(false);
                   },
-                }}
+                })}
               />
             ))}
           </div>,

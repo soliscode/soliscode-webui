@@ -27,6 +27,7 @@ import { useMemo, type ReactElement } from 'react';
 import { buildScopeContext, evaluateAction } from './action-context.js';
 import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
+import { presentAction, useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
 import { panelSettingApplies } from './view-settings.js';
 
@@ -85,6 +86,7 @@ export function PanelHeaderBar({
     useSetting<LabelStyle | undefined>(accessor, 'chrome.panel-header.labelStyle') ?? 'both';
 
   const ctx = useMemo(() => buildScopeContext({ appId, panelId }), [appId, panelId]);
+  useSettingsRefresh(settingsService);
 
   // Split the visible panel actions by slot: `primary`/`placement:"toolbar"` render as inline buttons, the
   // rest fall to the overflow menu (ADR-0019, #70). A non-visible action drops from both.
@@ -107,15 +109,13 @@ export function PanelHeaderBar({
           name={action.id}
           size="small"
           labelStyle={labelStyle}
-          action={{
-            label: action.label,
-            icon: action.icon,
-            description: action.description,
-            disabled: !enabled,
+          action={presentAction(action, {
+            enabled,
+            settings: { service: settingsService, appId, ctx },
             onInvoke: () => {
               invoke(action, ctx);
             },
-          }}
+          })}
         />
       );
     } else {
@@ -171,6 +171,7 @@ export function PanelHeaderBar({
       {inline}
       {settingsGear}
       <ActionOverflowMenu
+        settings={{ service: settingsService, appId, ctx }}
         items={overflow}
         labelStyle={labelStyle}
         triggerName="panel-header-overflow"

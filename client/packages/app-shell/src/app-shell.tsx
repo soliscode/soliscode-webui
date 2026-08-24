@@ -142,6 +142,7 @@ import {
 } from './link-coordinator.js';
 import { coalesceReconcile, createLinkMembership } from './link-membership.js';
 import { panelSignature, withPanelScope } from './panel-settings-store.js';
+import { toggleAccessor } from './action-presentation.js';
 import { hostedViewTypes } from './view-settings.js';
 import {
   MAIN_WINDOW_KEY,
@@ -3323,6 +3324,9 @@ function MainShell({
       if (target.kind === 'command') {
         return; // command targets need the context + bind — dispatched through invokeAction, not here
       }
+      if (target.kind === 'setting') {
+        return; // a settings-backed toggle needs its scope + context — dispatched through invokeAction
+      }
       if (target.action === 'notifications') {
         openView(NOTIFICATIONS_PANEL_ID);
       } else if (target.action === 'settings') {
@@ -3344,6 +3348,41 @@ function MainShell({
         return;
       }
       const target = action.target;
+      if (target.kind === 'setting') {
+        // A settings-backed toggle (ADR-0029 §2): the write IS the action. Scope comes from where the
+        // action is declared (resolved onto the target at interpret time — a panel-header toggle
+        // changes that panel), and the accessor is bound to the invocation context so the panel/view
+        // keys resolve. `set` rejects a value the declaration does not permit, which is the same guard
+        // the settings dialog already relies on.
+        // The SAME derivation `presentAction` reads through (`toggleAccessor`), bound to the action's
+        // write scope — not the surface's leaf context. Otherwise the control reads the cascade and
+        // writes one scope up, so a narrower override makes the click a visible no-op.
+        const accessor = toggleAccessor(settingsService, model.app.id, ctx, target.scope);
+        // Awaited, and audited on the OUTCOME. `set` rejects a value the declaration does not permit
+        // and a scope it does not declare — so a fire-and-forget write logged `setting.toggled` for a
+        // toggle that visibly sprang back, which is an audit trail that says the opposite of what
+        // happened. The server now rejects both shapes at publish (ActionControls), but the runtime
+        // must still be honest about a write it did not make.
+        const next = accessor.get(target.setting) !== true;
+        void accessor.set(target.setting, next, target.scope).then(
+          () => {
+            connection.recordAction('setting.toggled', {
+              detail: { id: target.setting, scope: target.scope, action: action.id, value: next },
+            });
+          },
+          (error: unknown) => {
+            connection.recordAction('setting.toggle-failed', {
+              detail: {
+                id: target.setting,
+                scope: target.scope,
+                action: action.id,
+                reason: error instanceof Error ? error.message : String(error),
+              },
+            });
+          }
+        );
+        return;
+      }
       if (target.kind !== 'command') {
         dispatchAction(target);
         return;
@@ -3617,6 +3656,8 @@ function MainShell({
                 actions={model.actions}
                 globalActions={globalActions}
                 labelStyle={menubarLabelStyle}
+                settingsService={settingsService}
+                appId={model.app.id}
                 invoke={(action) => {
                   // The menu bar has only the app/global context (no selection/row) — a global command
                   // action binds from literals or fails closed.

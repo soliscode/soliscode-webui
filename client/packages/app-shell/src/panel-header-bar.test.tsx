@@ -1,6 +1,6 @@
 import { compile, type ExprContext } from '@soliscode/expr';
 import { SettingsService, type SettingDeclaration } from '@soliscode/settings';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ScopedAction } from './action-placement.js';
@@ -338,5 +338,82 @@ describe('panel settings gear (ADR-0028, #146)', () => {
     expect(document.querySelector('[data-action="p"]')?.getAttribute('data-label-style')).toBe(
       'both'
     ); // the other panel keeps the inherited style
+  });
+});
+
+describe('PanelHeaderBar — toggle controls (ADR-0029 §1/§2, #148 slice 1a)', () => {
+  const quickSearch = (): SettingsService => {
+    const svc = new SettingsService();
+    svc.register({
+      id: 'grid.quickSearch',
+      title: 'Quick search',
+      type: 'boolean',
+      default: false,
+      scopes: ['global', 'app', 'panel'],
+    });
+    return svc;
+  };
+
+  const toggleAction: ScopedAction = {
+    action: {
+      id: 'qs',
+      label: 'Quick search',
+      control: 'toggle',
+      icons: { on: 'eye', off: 'eye-off' },
+      target: { kind: 'setting', setting: 'grid.quickSearch', scope: 'panel' },
+      primary: true,
+    } as unknown as ActionModel,
+    scope: 'panel',
+  };
+
+  const renderWith = (svc: SettingsService) =>
+    render(
+      <PanelHeaderBar
+        actions={[toggleAction]}
+        appId="a"
+        panelId="panel.p"
+        settingsService={svc}
+        invoke={() => undefined}
+      />
+    );
+
+  it("renders the toggle from the PANEL-scoped value, through the header's own accessor", () => {
+    // Asserted through the rendered header rather than an accessor built here: without `panelId` in
+    // the header's own context the cascade skips panel scope, and a test that builds its own accessor
+    // passes straight through that bug (the #146 lesson).
+    const svc = quickSearch();
+    void svc.accessor({ appId: 'a', panelId: 'panel.p' }).set('grid.quickSearch', true, 'panel');
+    renderWith(svc);
+    expect(screen.getByRole('button', { pressed: true, name: 'Quick search' })).toBeInTheDocument();
+  });
+
+  it('re-renders when the setting changes underneath it', async () => {
+    // The subscription that makes it live. `useSetting` in this component covers ONE id (labelStyle),
+    // so without a general onChange the gear's label-style would track changes and the toggle beside
+    // it would not — which looks identical to a working control until someone changes the value.
+    const svc = quickSearch();
+    renderWith(svc);
+    expect(
+      screen.getByRole('button', { pressed: false, name: 'Quick search' })
+    ).toBeInTheDocument();
+    await act(async () => {
+      await svc.accessor({ appId: 'a', panelId: 'panel.p' }).set('grid.quickSearch', true, 'panel');
+    });
+    expect(screen.getByRole('button', { pressed: true, name: 'Quick search' })).toBeInTheDocument();
+  });
+
+  it('a panel override does not press the same toggle in another panel', async () => {
+    const svc = quickSearch();
+    await svc.accessor({ appId: 'a', panelId: 'panel.p' }).set('grid.quickSearch', true, 'panel');
+    render(
+      <PanelHeaderBar
+        actions={[toggleAction]}
+        appId="a"
+        panelId="panel.other"
+        settingsService={svc}
+        invoke={() => undefined}
+      />
+    );
+    expect(screen.getAllByRole('button', { pressed: false, name: 'Quick search' }).length).toBe(1);
   });
 });
