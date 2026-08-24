@@ -150,6 +150,52 @@ contrast comes from theme tokens. Full screen-reader support for streaming cells
 (per Q5, not MVP-gating): `aria-live` is **off** for the body (update rates make it useless);
 a focused-cell live region announces the focused cell's value on change as the pragmatic middle.
 
+**Inline row affordances, and how focus works (ADR-0029 §2 amendment, #148 slice 1b-1a).** Row actions
+render as real controls in a framework-owned synthetic column. Focus is the hard part, because the grid
+is a **single tab stop** driving *virtual* focus — the root holds DOM focus and points
+`aria-activedescendant` at the active cell — and real buttons inside virtualised, recycled rows conflict
+with that directly.
+
+The mechanism follows the WAI-ARIA grid pattern, which specifies exactly this case: *"Only one of the
+focusable elements contained by the grid is included in the page tab sequence"*, and, for a cell holding
+widgets, **Enter** *"disables grid navigation and … places focus on the first widget"*, with
+*"Right Arrow or Down Arrow … moves focus to the next widget inside the cell"*. Two modes, and the grid
+already implements this shape once — for the inline editor.
+
+**Grid navigation (default).** The action column is an ordinary column for navigation: Arrow keys reach
+it like any other, `aria-activedescendant` points at the *cell*, and the affordances are **not** in the
+tab sequence (`tabIndex = -1`). A viewport of 50 rows therefore adds zero tab stops, which is the whole
+reason the grid is a single tab stop to begin with.
+
+**Cell interaction, entered explicitly.** On the action cell, **Enter** disables grid navigation and
+moves DOM focus to the first affordance. Inside the cell: Arrow keys move between affordances by roving
+tabindex — the same mechanism the header column menu already uses — Enter/Space activates, **Escape**
+exits back to grid navigation (`returnFocusToRoot`, active cell preserved), and **Tab** exits the mode
+*without* preventing default, so focus leaves the grid naturally and the single-tab-stop contract holds.
+
+Two properties fall out rather than needing machinery:
+
+- **Nav keys cannot double-fire.** `handleNavKey` is already gated on `event.target === root`; once DOM
+  focus is on an affordance the root is no longer the target, so grid navigation stops on its own.
+- **The mode is tracked by `(rowKey, affordance index)`, never by element.** Like `focusCell`, it
+  therefore survives re-sort and rebind, and a recycled cell cannot inherit it.
+
+**Recycling is the failure case, and it has a precedent.** DOM focus genuinely lives inside a row here,
+so a row that scrolls out while its affordance is focused would strand focus on an element about to be
+re-bound to a *different* row. The editor has this exact problem and solves it in `render()` — *"the
+edited row scrolled out of the window — cancel, don't commit"* — so cell-interaction mode exits the same
+way, at the same point, returning focus to the root. If the same row re-binds while the mode is active,
+focus is restored to the same affordance by key.
+
+**Pointer.** A click activates the affordance and leaves DOM focus on it, so the keyboard continues from
+where the mouse left off; the cell's `mousedown` handler stops propagation (no row selection or
+drag-select) but deliberately does **not** `preventDefault`, because the focus move is wanted.
+
+**The cost, stated.** The affordances are unreachable by Tab alone — a user must arrow to the column and
+press Enter. That is the grid contract rather than a shortcut, and it is the same bargain every cell in
+the grid already makes; the alternative, one tab stop per control, puts 50–150 stops between the user
+and whatever follows the grid.
+
 ## Interactions
 
 - [data-layer](data-layer.md): `ViewportBinding`, `CommandTracker`, status strip from `status()`.

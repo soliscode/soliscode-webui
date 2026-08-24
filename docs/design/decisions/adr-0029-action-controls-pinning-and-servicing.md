@@ -277,9 +277,13 @@ delta.
   have in the mousedown guard.
 - **Focus is a real requirement, not a detail.** The grid drives a roving virtual focus from its root
   with `aria-activedescendant`, and real focusable buttons inside a virtualised row conflict with that
-  directly. The slice owes a mechanism (the likely shape: controls reachable only within the focused
-  row, and the row's own key handling yielding to them) — named here so it is designed rather than
-  discovered, because "the mouse works" is not the bar.
+  directly. **Designed and gated before the slice built on it** — see *Inline row affordances, and how
+  focus works* in [grid.md](../components/frontend/grid.md). The shape is the WAI-ARIA grid pattern's
+  own answer for a cell holding widgets, which is **not** the one this ADR guessed at: grid navigation
+  and cell interaction are two modes, Enter enters the cell and moves real DOM focus to the first
+  affordance, Escape exits. The guess — "controls reachable within the focused row" under virtual focus
+  — has no basis in the pattern, and the grid already implements the real one once, for its inline
+  editor.
 - **Recycling is where a stateful control dies.** A pooled row is reused for a different key, so an
   action cell must re-read its state on every bind, and pending must be keyed by **row key** — never
   by row index or DOM identity — so reuse cannot leak one row's in-flight state onto another. This is
