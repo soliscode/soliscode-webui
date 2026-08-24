@@ -67,6 +67,52 @@ export interface GridSelectionSnapshot {
   rows: PanelRow[];
 }
 
+/**
+ * The synthetic action column's id (ADR-0029 §2 amendment). NUL-prefixed so it can never collide with a
+ * data column: metadata column ids follow the id grammar, which admits no control characters. The same
+ * reasoning `SettingsService` uses for its value-key separator — and, unlike the accident in
+ * `toggle-pending.ts`, deliberate and named.
+ */
+export const ROW_ACTION_COLUMN_ID = '\u0000sc-row-actions';
+
+/**
+ * Per-row affordances rendered INLINE in the grid (ADR-0029 §2 amendment, #148 slice 1b-1a).
+ *
+ * A framework-owned synthetic column, not an overlay and not React portals. The grid already has a
+ * column model with widths and pinning, and a cell is the unit it recycles; an overlay would have to
+ * track row geometry independently of the virtualizer, and portals would put React inside a per-frame
+ * imperative render path this grid deliberately is not.
+ *
+ * The grid owns the column so a caller re-resolving its columns cannot drop it, and the column chooser
+ * (built from `columnMenu`) cannot see it: it is chrome, not data — never hideable, reorderable or
+ * resizable.
+ */
+export interface RowActionColumn {
+  /** Fixed column width in px, derived by the caller from how many affordances it renders. */
+  width: number;
+  /** Which edge to pin to. Defaults to `right`. */
+  pinned?: 'left' | 'right';
+  /**
+   * Build the cell's persistent controls, ONCE per pooled cell. The returned handle is then updated in
+   * place — the cell is never rewritten from `textContent`, because the value path does exactly that on
+   * every bind and would erase anything appended here.
+   */
+  create(cell: HTMLElement): RowActionCellHandle;
+}
+
+/** One pooled action cell's lifecycle. See {@link RowActionColumn.create}. */
+export interface RowActionCellHandle {
+  /** Bind or refresh for a row. Called on every (re)bind and on every update that touches the row. */
+  update(row: PanelRow): void;
+  /**
+   * The row left the window and the cell is going back to the pool. Clear every per-row trace: the same
+   * DOM will be reused for a DIFFERENT key, and a control that keeps its old state is the defect this
+   * design is most likely to have.
+   */
+  release(): void;
+  dispose(): void;
+}
+
 export interface SolisGridOptions {
   columns: GridColumn[];
   /**
@@ -95,6 +141,8 @@ export interface SolisGridOptions {
    * re-resolves + {@link SolisGrid.setColumns}. A client-only layout op — no subscription round-trip.
    */
   onColumnReorder?: (draggedId: string, targetId: string, position: 'before' | 'after') => void;
+  /** Inline per-row affordances (ADR-0029 §2 amendment): a framework-owned synthetic column. */
+  rowActions?: RowActionColumn;
   /**
    * The full column set (visible + hidden) for the header context-menu column chooser. With
    * {@link onColumnVisibilityChange}, a right-click on the header opens a checklist to hide/show columns.
@@ -514,6 +562,8 @@ function readDensityRowHeight(el: HTMLElement): number | undefined {
 interface BoundRow {
   el: HTMLElement;
   cells: HTMLElement[];
+  /** The action cell's handle, when the grid renders inline row affordances. */
+  actions?: RowActionCellHandle;
   // Undefined marks a field the row currently has no value for, so a later reappearance with the
   // same value is still detected as a change (vs. a missing key).
   rendered: Record<string, FieldVal | undefined>;
@@ -524,6 +574,9 @@ export class SolisGrid {
   private readonly store: GridRowSource;
   // Mutable so setColumns can swap the column set (reorder/visibility); the elements are the grid's own.
   private columns: GridColumn[];
+
+  /** Inline row affordances (ADR-0029 §2 amendment); absent ⇒ no synthetic column at all. */
+  private readonly rowActions?: RowActionColumn;
   // Mutable: density (--sc-row-height) changes re-read it via refreshDensity(). The virtualizer math
   // (row.index * rowHeight) needs a concrete px number, so it can't be a pure CSS var like font/padding.
   private rowHeight: number;
@@ -693,7 +746,8 @@ export class SolisGrid {
   constructor(container: HTMLElement, store: GridRowSource, options: SolisGridOptions) {
     injectStyles();
     this.store = store;
-    this.columns = options.columns;
+    this.rowActions = options.rowActions;
+    this.columns = this.withActionColumn(options.columns);
     // Density-driven by default (--sc-row-height); an explicit option pins it (overrides density).
     this.fixedRowHeight = options.rowHeight !== undefined;
     this.rowHeight = options.rowHeight ?? readDensityRowHeight(container) ?? 24;
@@ -2730,6 +2784,9 @@ export class SolisGrid {
 
   /** Detaches store/timer listeners (call on panel teardown). */
   destroy(): void {
+    for (const entry of [...this.bound.values(), ...this.pool]) {
+      entry.actions?.dispose();
+    }
     this.unsubscribe();
     this.selectionToken += 1; // drop any in-flight off-window RANGE reply that would apply post-teardown
     this.cancelEdit();
@@ -2772,9 +2829,9 @@ export class SolisGrid {
     if (columnMenu) {
       this.columnMenu = columnMenu;
     }
-    this.columns = columns;
+    this.columns = this.withActionColumn(columns);
     this.columnIndexById.clear();
-    columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
+    this.columns.forEach((column, index) => this.columnIndexById.set(column.id, index));
     this.computePinLayout();
 
     this.headerCells.clear();
@@ -2915,6 +2972,9 @@ export class SolisGrid {
           cell.classList.remove('sc-qs-match', 'sc-qs-current', 'sc-focus');
         }
         entry.el.classList.remove('sc-selected'); // row-level selection mark — also derived
+        // The same DOM is about to be reused for a DIFFERENT key, so every per-row trace has to go —
+        // a control that keeps its old state is the likeliest defect in this design.
+        entry.actions?.release();
         this.pool.push(entry);
         this.bound.delete(key);
       }
@@ -3062,9 +3122,13 @@ export class SolisGrid {
       entry.el.setAttribute('aria-rowindex', String(row.index + 1)); // 1-based virtual position (a11y)
     }
     entry.rendered = {};
+    entry.actions?.update(row);
     const states = this.cellStates.get(row.key);
     const tree = this.hierarchical ? treeMeta(row) : undefined;
     this.columns.forEach((column, i) => {
+      if (column.id === ROW_ACTION_COLUMN_ID) {
+        return; // the value path rewrites textContent, which would erase the controls
+      }
       const value = row.fields[column.id];
       const cell = entry.cells[i];
       if (cell) {
@@ -3109,7 +3173,13 @@ export class SolisGrid {
     // Tree expander column: re-paint when the value OR the depth/hasChildren meta changes (a re-parent
     // or a leaf gaining children arrives as a field patch, not a column change), preserving the caret.
     const tree = this.hierarchical ? treeMeta(row) : undefined;
+    // Refresh the inline affordances on every update, not only on bind: a data-backed control reads
+    // the row's CURRENT values, and a delta that changes them arrives here.
+    entry.actions?.update(row);
     this.columns.forEach((column, i) => {
+      if (column.id === ROW_ACTION_COLUMN_ID) {
+        return; // the value path rewrites textContent, which would erase the controls
+      }
       const next = row.fields[column.id];
       const prev = entry.rendered[column.id];
       const cell = entry.cells[i];
@@ -3206,23 +3276,59 @@ export class SolisGrid {
       el.style.right = 'auto';
       el.style.width = `${String(this.contentWidth)}px`;
     }
+    let actions: RowActionCellHandle | undefined;
     const cells: HTMLElement[] = this.columns.map((column) => {
       const cell = document.createElement('div');
       cell.className = 'sc-cell';
       cell.dataset['col'] = column.id; // for the edit double-click target + keyed cell-state lookups
       cell.setAttribute('role', 'gridcell');
       this.layoutCell(cell, column);
+      if (column.id === ROW_ACTION_COLUMN_ID && this.rowActions) {
+        cell.classList.add('sc-row-actions');
+        // Every row gesture the grid binds would otherwise fire underneath a button press: `mousedown`
+        // drives selection and drag-select, `click` drives row activation, `dblclick` opens the inline
+        // editor, and `contextmenu` opens the row menu. The action cell suppresses all four — the same
+        // carve-out the editor and the tree expander already have in the mousedown guard.
+        for (const gesture of ['mousedown', 'click', 'dblclick', 'contextmenu'] as const) {
+          cell.addEventListener(gesture, (event) => {
+            event.stopPropagation();
+          });
+        }
+        actions = this.rowActions.create(cell);
+      }
       el.appendChild(cell);
       return cell;
     });
     this.spacer.appendChild(el);
-    return { el, cells, rendered: {} };
+    return { el, cells, rendered: {}, ...(actions ? { actions } : {}) };
   }
 
   // ── Inline editing ──────────────────────────────────────────────────────────────────────────────
 
   private isColumnEditable(columnId: string): boolean {
     return this.columns[this.columnIndexById.get(columnId) ?? -1]?.editable === true;
+  }
+
+  /**
+   * The caller's columns plus the framework's action column, when one is configured.
+   *
+   * Applied at BOTH assignment sites (construction and {@link setColumns}) so the column cannot be lost
+   * by a caller re-resolving its own columns — the grid owns it, which is also why the column chooser,
+   * built from the caller's `columnMenu`, never sees it.
+   */
+  private withActionColumn(columns: GridColumn[]): GridColumn[] {
+    if (!this.rowActions) {
+      return columns;
+    }
+    return [
+      ...columns,
+      {
+        id: ROW_ACTION_COLUMN_ID,
+        title: '',
+        width: this.rowActions.width,
+        pinned: this.rowActions.pinned ?? 'right',
+      },
+    ];
   }
 
   /** The live cell element for (rowKey, columnId), or undefined when the row isn't currently bound. */

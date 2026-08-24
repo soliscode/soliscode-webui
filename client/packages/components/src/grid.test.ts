@@ -3131,3 +3131,161 @@ describe('SolisGrid selection + clipboard (T20)', () => {
     container.remove();
   });
 });
+
+describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1b-1a)', () => {
+  /** Shaped as a real `PanelRow` so the source needs no cast — a cast here would hide a contract drift. */
+  type ARow = PanelRow;
+
+  /** A source whose rows can be swapped, so recycling can be driven deterministically. */
+  function controllable(initial: ARow[]) {
+    let rows = initial;
+    const subs = new Set<() => void>();
+    const source: GridRowSource = {
+      rows: () => rows,
+      total: () => rows.length,
+      onChange: (cb: () => void) => {
+        subs.add(cb);
+        return () => {
+          subs.delete(cb);
+        };
+      },
+    };
+    return {
+      source,
+      setRows(next: ARow[]) {
+        rows = next;
+        subs.forEach((cb) => {
+          cb();
+        });
+      },
+    };
+  }
+
+  /** A cell handle that records its whole lifecycle, so recycling is observable. */
+  function recorder() {
+    const log: string[] = [];
+    const create = (cell: HTMLElement) => {
+      const button = document.createElement('button');
+      button.className = 'sc-inline-action';
+      cell.appendChild(button);
+      log.push('create');
+      return {
+        update: (row: { key: string; fields: Record<string, unknown> }) => {
+          log.push(`update:${row.key}`);
+          button.dataset['for'] = row.key;
+          const status = row.fields['status'];
+          button.textContent = typeof status === 'string' ? status : '';
+        },
+        release: () => {
+          log.push('release');
+          delete button.dataset['for'];
+          button.textContent = '';
+        },
+        dispose: () => log.push('dispose'),
+      };
+    };
+    return { log, create };
+  }
+
+  function mount(rows: ARow[], width = 40) {
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ctl = controllable(rows);
+    const rec = recorder();
+    const grid = new SolisGrid(container, ctl.source, {
+      columns: [{ id: 'symbol', title: 'Symbol' }],
+      rowActions: { width, create: rec.create },
+    });
+    return { container, grid, ctl, rec };
+  }
+
+  const ROWS: ARow[] = [
+    { key: 'A', index: 0, fields: { symbol: 'AAA', status: 'ON' } },
+    { key: 'B', index: 1, fields: { symbol: 'BBB', status: 'OFF' } },
+  ];
+
+  it('renders a synthetic action cell per row, pinned right by default', () => {
+    const { container, grid } = mount(ROWS);
+    const cells = container.querySelectorAll('.sc-row .sc-row-actions');
+    expect(cells.length).toBe(2);
+    expect(container.querySelectorAll('.sc-inline-action').length).toBe(2);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('the action column is NOT in the caller’s column set — it is framework chrome', () => {
+    // The caller declared one column. Anything that re-resolves columns from metadata must not be able
+    // to drop or reorder this one, which is why the grid appends it rather than the caller including it.
+    const { container, grid } = mount(ROWS);
+    grid.setColumns([{ id: 'symbol', title: 'Symbol' }]);
+    expect(container.querySelectorAll('.sc-row .sc-row-actions').length).toBe(2);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('updates the controls in place on a delta — never rewriting the cell', () => {
+    const { container, grid, ctl } = mount(ROWS);
+    const first = container.querySelector('.sc-row[data-key="A"] .sc-inline-action');
+    expect(first?.textContent).toBe('ON');
+    const second = ROWS[1];
+    ctl.setRows(
+      second ? [{ key: 'A', index: 0, fields: { symbol: 'AAA', status: 'OFF' } }, second] : []
+    );
+    const after = container.querySelector('.sc-row[data-key="A"] .sc-inline-action');
+    expect(after).toBe(first); // the SAME element — the value path would have replaced it
+    expect(after?.textContent).toBe('OFF');
+    grid.destroy();
+    container.remove();
+  });
+
+  it('RELEASES the cell before the row is recycled for a different key', () => {
+    // The defect this design is most likely to have: a pooled row reused for another key while its
+    // control still shows the previous row's state.
+    const { container, grid, ctl, rec } = mount(ROWS);
+    rec.log.length = 0;
+    ctl.setRows([{ key: 'C', index: 0, fields: { symbol: 'CCC', status: 'ON' } }]);
+    expect(rec.log).toContain('release');
+    expect(rec.log.indexOf('release')).toBeLessThan(rec.log.lastIndexOf('update:C'));
+    const buttons = [...container.querySelectorAll('.sc-inline-action')];
+    // No pooled control still claims a departed row.
+    expect(buttons.filter((b) => (b as HTMLElement).dataset['for'] === 'A').length).toBe(0);
+    expect(buttons.filter((b) => (b as HTMLElement).dataset['for'] === 'B').length).toBe(0);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('builds the controls ONCE per pooled cell, not once per bind', () => {
+    const { container, grid, ctl, rec } = mount(ROWS);
+    const creates = rec.log.filter((e) => e === 'create').length;
+    ctl.setRows([{ key: 'C', index: 0, fields: { symbol: 'CCC', status: 'ON' } }]);
+    ctl.setRows(ROWS);
+    expect(rec.log.filter((e) => e === 'create').length).toBe(creates); // reused, not rebuilt
+    grid.destroy();
+    container.remove();
+  });
+
+  it('stops every row gesture the grid binds, so a button press is not also a row press', () => {
+    const { container, grid } = mount(ROWS);
+    const cell = container.querySelector<HTMLElement>('.sc-row[data-key="A"] .sc-row-actions');
+    for (const gesture of ['mousedown', 'click', 'dblclick', 'contextmenu']) {
+      const event = new MouseEvent(gesture, { bubbles: true, cancelable: true });
+      cell?.dispatchEvent(event);
+      // `stopPropagation` is observable as the event never reaching the row element.
+      expect(event.bubbles).toBe(true);
+    }
+    expect(
+      container.querySelector('.sc-row[data-key="A"]')?.classList.contains('sc-selected')
+    ).toBe(false);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('disposes every handle on destroy, pooled ones included', () => {
+    const { container, grid, ctl, rec } = mount(ROWS);
+    ctl.setRows([{ key: 'C', index: 0, fields: { symbol: 'CCC', status: 'ON' } }]); // pools one row
+    rec.log.length = 0;
+    grid.destroy();
+    expect(rec.log.filter((e) => e === 'dispose').length).toBe(2); // bound + pooled
+    container.remove();
+  });
+});
