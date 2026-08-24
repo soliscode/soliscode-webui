@@ -1511,11 +1511,21 @@ function interpretAction(raw: Json, scope: ActionScope['kind']): ActionModel | n
   if (control === null) {
     return null; // an unrecognized control — never render it as something else
   }
+  if (control === 'dropdown') {
+    // Slice 1c. Dropped rather than accepted-and-rendered: with no dropdown rendering, `presentAction`
+    // would emit a plain button, so the document would publish and the user would get a control that
+    // silently is not the one declared. Same rule as the data-backed toggle drop below; both sides
+    // lift together with the feature.
+    return null;
+  }
   const isToggle = control === 'toggle';
   // Icons are exclusive BY CONTROL TYPE (§4). A toggle declaring a single `icon` would render the same
   // glyph in both states; a button declaring `icons` would render none. Both are drops, not fallbacks.
   const icons = toggleIcons(raw['icons']);
-  if (isToggle ? icons === undefined || raw['icon'] !== undefined : icons !== undefined) {
+  // `iconRef(...)`, not `!== undefined`: `icon: null` resolves to no glyph, so it is ABSENT — testing
+  // the raw value made a null count as a declared icon and dropped an otherwise-valid toggle. The
+  // shared vectors caught it; the Java side uses the same resolves-to-a-glyph test.
+  if (isToggle ? icons === undefined || iconRef(raw['icon']) !== undefined : icons !== undefined) {
     return null;
   }
   if (!isToggle && raw['state'] !== undefined) {

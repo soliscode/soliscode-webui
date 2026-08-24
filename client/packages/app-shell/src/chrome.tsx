@@ -7,8 +7,10 @@
  * catalog dialog (ADR-0022 slice 3; catalog-dialog.tsx).
  */
 import { LabeledAction, type LabelStyle } from '@soliscode/components';
-import type { ReactElement } from 'react';
+import type { SettingsAccessor, SettingsService } from '@soliscode/settings';
+import { useMemo, type ReactElement } from 'react';
 
+import { presentAction, useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel, ActionRegistry, ActionTarget, MenuModel } from './interpreter.js';
 
 export interface MenuBarProps {
@@ -21,6 +23,16 @@ export interface MenuBarProps {
   labelStyle: LabelStyle;
   /** Invoke an action against the app/global context (openPanel/builtin, or a command modal, ADR-0019 B5a). */
   invoke: (action: ActionModel) => void;
+  /**
+   * The settings service + app id, so a global settings-backed toggle in the menu reflects its state
+   * (ADR-0029 §2). Without them such a toggle would still *write* on click — `invokeAction` owns that —
+   * and render permanently off, which is the half-working control this slice exists to prevent.
+   *
+   * The service rather than a ready-made accessor, matching the panel header and the view toolbar: the
+   * surface owns both its scope binding and its re-render subscription, so the two cannot disagree.
+   */
+  settingsService?: SettingsService;
+  appId?: string;
 }
 
 // No borderBottom of its own (the topbar draws the strip's rule — a nav-local border rendered a
@@ -50,7 +62,8 @@ function itemData(target: ActionTarget): Record<string, string> {
 function renderAction(
   action: ActionModel,
   labelStyle: LabelStyle,
-  invoke: (action: ActionModel) => void
+  invoke: (action: ActionModel) => void,
+  settings: SettingsAccessor | undefined
 ): ReactElement {
   return (
     <LabeledAction
@@ -59,14 +72,13 @@ function renderAction(
       size="small"
       labelStyle={labelStyle}
       data={itemData(action.target)}
-      action={{
-        label: action.label,
-        icon: action.icon,
-        description: action.description,
+      action={presentAction(action, {
+        enabled: true,
+        ...(settings !== undefined ? { settings } : {}),
         onInvoke: () => {
           invoke(action);
         },
-      }}
+      })}
     />
   );
 }
@@ -77,7 +89,15 @@ export function MenuBar({
   globalActions,
   labelStyle,
   invoke,
+  settingsService,
+  appId,
 }: MenuBarProps): ReactElement | null {
+  const settings = useMemo(
+    () =>
+      settingsService && appId !== undefined ? settingsService.accessor({ appId }) : undefined,
+    [settingsService, appId]
+  );
+  useSettingsRefresh(settingsService);
   // Nothing to render (an app with no menus and no global actions, e.g. the demo after #110):
   // omit the nav entirely rather than leaving an empty padded landmark in the topbar.
   if (menus.length === 0 && globalActions.length === 0) {
@@ -113,13 +133,13 @@ export function MenuBar({
               return null; // unknown item type — render nothing
             }
             const action = actions.get(item.actionId);
-            return action ? renderAction(action, labelStyle, invoke) : null;
+            return action ? renderAction(action, labelStyle, invoke, settings) : null;
           })}
         </div>
       ))}
       {globalActions.length > 0 && (
         <div className="sc-menu" data-menu="__actions__" style={{ display: 'flex', gap: '8px' }}>
-          {globalActions.map((action) => renderAction(action, labelStyle, invoke))}
+          {globalActions.map((action) => renderAction(action, labelStyle, invoke, settings))}
         </div>
       )}
     </nav>

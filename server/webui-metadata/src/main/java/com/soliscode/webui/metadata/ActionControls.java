@@ -47,6 +47,21 @@ public final class ActionControls {
      */
     public static boolean check(final JsonNode action, final String base, final Scope scope,
             final BiConsumer<String, String> err) {
+        return check(action, base, scope, err, null);
+    }
+
+    /**
+     * As {@link #check(JsonNode, String, Scope, BiConsumer)}, additionally cross-checking a
+     * settings-backed toggle against the document's {@code settings[]} when {@code settings} is given.
+     *
+     * <p>Two failures found in MR review that both publish and then do nothing at click time: a toggle
+     * over a <strong>non-boolean</strong> setting, and one whose <strong>resolved scope</strong> the
+     * declaration does not permit (a global toggle resolves to {@code app}, so a setting declared only
+     * {@code ["global"]} rejects the write). {@code SettingsAccessor.set} refuses both, so the user gets
+     * a control that moves and springs back — worse than one that was never published.
+     */
+    public static boolean check(final JsonNode action, final String base, final Scope scope,
+            final BiConsumer<String, String> err, final JsonNode settings) {
         final JsonNode controlNode = action.path("control");
         String control = "button";
         if (!controlNode.isMissingNode() && !controlNode.isNull()) {
@@ -57,10 +72,17 @@ public final class ActionControls {
             }
             control = controlNode.asText();
         }
+        if ("dropdown".equals(control)) {
+            // ADR-0029 slice 1c. Rejected rather than accepted-and-rendered-as-a-button: the client
+            // drops it today, and metadata that publishes into a control the user did not declare is
+            // the divergence the shared vectors exist to prevent. Both sides lift this together.
+            err.accept(base + "/control", "the 'dropdown' control is not supported yet");
+            return true;
+        }
         final boolean isToggle = "toggle".equals(control);
         final JsonNode icons = action.path("icons");
         final boolean hasIcons = !icons.isMissingNode() && !icons.isNull();
-        final boolean hasIcon = !action.path("icon").isMissingNode() && !action.path("icon").isNull();
+        final boolean hasIcon = resolvesToIcon(action.path("icon"));
 
         // Icons are exclusive BY CONTROL TYPE: a toggle's glyph IS its state, so a single `icon`
         // would render identically in both; a button has no second state for `icons` to describe.
@@ -73,7 +95,10 @@ public final class ActionControls {
             } else {
                 AssetRef.checkIcon(icons.path("on"), base + "/icons/on", err);
                 AssetRef.checkIcon(icons.path("off"), base + "/icons/off", err);
-                if (icons.path("on").isMissingNode() || icons.path("off").isMissingNode()) {
+                // Resolvable, not merely present. The client's `iconRef()` turns null, "" and a
+                // non-string alike into `undefined` and drops the toggle, so `isMissingNode()` alone
+                // would accept three shapes the client refuses. MR review found the drift.
+                if (!resolvesToIcon(icons.path("on")) || !resolvesToIcon(icons.path("off"))) {
                     err.accept(base + "/icons", "'icons' requires BOTH 'on' and 'off'");
                 }
             }
@@ -122,9 +147,64 @@ public final class ActionControls {
             // The settings cascade is global/app/panel/view — a row-scope toggle has no scope to
             // write to, so the write would have to land somewhere the author did not ask for.
             err.accept(base + "/state", "a settings-backed toggle is not valid at row scope");
+        } else if (settings != null) {
+            checkSettingBinding(state.path("setting").asText(), scope, base, err, settings);
         }
         // The one path with no target to check: a well-formed settings-backed toggle declares none.
         return false;
+    }
+
+    /**
+     * Whether an icon node resolves to a glyph the way the client's {@code iconRef()} does: a non-empty
+     * string token, or an object with a non-empty {@code asset}. Null, {@code ""}, a number and a bare
+     * object all resolve to nothing there, so they must not count as present here.
+     */
+    private static boolean resolvesToIcon(final JsonNode node) {
+        if (node.isTextual()) {
+            return !node.asText().isEmpty();
+        }
+        return node.isObject() && node.path("asset").isTextual()
+                && !node.path("asset").asText().isEmpty();
+    }
+
+    /** The settings scope a toggle at {@code scope} reads and writes; mirrors the client's derivation. */
+    private static String settingScopeFor(final Scope scope) {
+        return switch (scope) {
+            case PANEL -> "panel";
+            case VIEW -> "view";
+            default -> "app";
+        };
+    }
+
+    /** Cross-check a settings-backed toggle against the document's {@code settings[]} (see above). */
+    private static void checkSettingBinding(final String id, final Scope scope, final String base,
+            final BiConsumer<String, String> err, final JsonNode settings) {
+        JsonNode decl = null;
+        for (final JsonNode candidate : settings) {
+            if (id.equals(candidate.path("id").asText(null))) {
+                decl = candidate;
+                break;
+            }
+        }
+        if (decl == null) {
+            // Framework-emitted ids (chrome.*, theme.*, dialog.*, sound.*) never appear in settings[]
+            // and are not app-toggleable, so an unresolved id here is always an author error.
+            err.accept(base + "/state", "toggle references an undeclared setting: " + id);
+            return;
+        }
+        if (!"boolean".equals(decl.path("type").asText(null))) {
+            err.accept(base + "/state", "a toggle requires a boolean setting; '" + id + "' is "
+                    + decl.path("type").asText("untyped"));
+        }
+        final String required = settingScopeFor(scope);
+        boolean permitted = false;
+        for (final JsonNode declared : decl.path("scopes")) {
+            permitted |= required.equals(declared.asText(null));
+        }
+        if (!permitted) {
+            err.accept(base + "/state", "'" + id + "' does not declare the '" + required
+                    + "' scope this action resolves to");
+        }
     }
 
     /**

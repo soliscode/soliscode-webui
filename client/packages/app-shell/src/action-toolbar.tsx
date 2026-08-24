@@ -8,19 +8,12 @@
 import { LabeledAction, type LabelStyle } from '@soliscode/components';
 import type { ExprContext } from '@soliscode/expr';
 import { useSetting, type SettingsService } from '@soliscode/settings';
-import {
-  useCallback,
-  useEffect,
-  useMemo,
-  useReducer,
-  useSyncExternalStore,
-  type ReactElement,
-} from 'react';
+import { useCallback, useMemo, useSyncExternalStore, type ReactElement } from 'react';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
 import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
-import { presentAction } from './action-presentation.js';
+import { presentAction, useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
 import type { SelectionStore } from './selection-store.js';
 
@@ -69,11 +62,7 @@ export function ActionToolbar({
     () => settingsService.accessor({ appId, panelId, viewId }),
     [settingsService, appId, panelId, viewId]
   );
-  // A settings-backed toggle's pressed state lives outside React, so re-render on any committed
-  // settings mutation — the same subscription the panel-settings popover uses. Cheap: actions are
-  // low-rate and this fires only on a write.
-  const [, refreshToggles] = useReducer((n: number) => n + 1, 0);
-  useEffect(() => settingsService.onChange(refreshToggles), [settingsService]);
+  useSettingsRefresh(settingsService);
   const labelStyle =
     useSetting<LabelStyle | undefined>(accessor, 'chrome.view-toolbar.labelStyle') ?? 'both';
 

@@ -12,9 +12,27 @@
  * and per context.
  */
 import type { LabeledActionModel } from '@soliscode/components';
-import type { SettingsAccessor } from '@soliscode/settings';
+import type { SettingsAccessor, SettingsService } from '@soliscode/settings';
+import { useEffect, useReducer } from 'react';
 
 import type { ActionModel } from './interpreter.js';
+
+/**
+ * Re-render the calling surface on ANY committed settings mutation.
+ *
+ * A settings-backed toggle's pressed state lives outside React, and `useSetting` subscribes to ONE id
+ * — so a surface that uses it for `labelStyle` and nothing else tracks its own label style perfectly
+ * while every toggle beside it goes stale, which looks identical to a working control until somebody
+ * changes the value. Every surface that can host a toggle needs this, so it lives here beside
+ * {@link presentAction} rather than being written out three times.
+ *
+ * Cheap by construction: actions are user-initiated and low-rate, so this fires only on a write and
+ * never on the data plane.
+ */
+export function useSettingsRefresh(service: SettingsService | undefined): void {
+  const [, refresh] = useReducer((n: number) => n + 1, 0);
+  useEffect(() => service?.onChange(refresh), [service]);
+}
 
 export interface PresentOptions {
   /** The guard result for this surface's context; a disabled affordance still renders, greyed. */
@@ -49,6 +67,32 @@ function toggleState(
     return settings?.get(action.target.setting) === true;
   }
   return false; // data-backed toggles arrive in slice 1b; until then nothing reports a state
+}
+
+/**
+ * The settings context for a surface holding an evaluation `ctx` — `{ appId }` plus whichever of
+ * `panelId`/`viewId` the context carries.
+ *
+ * Extracted because two callers need exactly this and got it slightly differently: `invokeAction`
+ * builds it to WRITE, and the row menu needs the same binding to READ. A toggle whose write scope and
+ * read scope are derived by two pieces of code is a toggle that will one day render one state and
+ * change another.
+ */
+export function settingsContextFrom(
+  appId: string,
+  ctx: Record<string, unknown>
+): { appId: string; panelId?: string; viewId?: string } {
+  const idOf = (key: string): string | undefined => {
+    const node = ctx[key];
+    return typeof node === 'object' && node !== null ? (node as { id?: string }).id : undefined;
+  };
+  const panelId = idOf('panel');
+  const viewId = idOf('view');
+  return {
+    appId,
+    ...(panelId !== undefined ? { panelId } : {}),
+    ...(viewId !== undefined ? { viewId } : {}),
+  };
 }
 
 /** Map an action + its surface context onto the shape {@link LabeledActionModel} renders. */

@@ -44,10 +44,6 @@ describe('presentAction (ADR-0029 §1/§4)', () => {
     expect(presentAction(button(), opts).pressed).toBeUndefined();
   });
 
-  it('leaves `pressed` absent for a dropdown too', () => {
-    expect(presentAction(button({ control: 'dropdown' }), opts).pressed).toBeUndefined();
-  });
-
   it('reads a settings-backed toggle through the surface accessor', () => {
     const on = presentAction(toggle(), { ...opts, settings: accessor(service(true)) });
     const off = presentAction(toggle(), { ...opts, settings: accessor(service(false)) });

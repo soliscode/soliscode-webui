@@ -1,5 +1,7 @@
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
 import { describe, expect, it, vi } from 'vitest';
+
+import { SettingsService } from '@soliscode/settings';
 
 import { MenuBar } from './chrome.js';
 import { ActionRegistry, type ActionModel, type MenuItem, type MenuModel } from './interpreter.js';
@@ -133,5 +135,59 @@ describe('MenuBar', () => {
       />
     );
     expect(container.firstChild).toBeNull();
+  });
+});
+
+describe('MenuBar — a global settings-backed toggle (ADR-0029 §2, #148 slice 1a)', () => {
+  const darkMode: ActionModel = {
+    id: 'dark',
+    label: 'Dark mode',
+    control: 'toggle',
+    icons: { on: 'eye', off: 'eye-off' },
+    target: { kind: 'setting', setting: 'app.darkMode', scope: 'app' },
+  };
+
+  function service(): SettingsService {
+    const svc = new SettingsService();
+    svc.register({
+      id: 'app.darkMode',
+      title: 'Dark mode',
+      type: 'boolean',
+      default: false,
+      scopes: ['global', 'app'],
+    });
+    return svc;
+  }
+
+  const renderBar = (svc?: SettingsService) =>
+    render(
+      <MenuBar
+        menus={[]}
+        actions={registry(darkMode)}
+        globalActions={[darkMode]}
+        labelStyle="both"
+        invoke={() => undefined}
+        {...(svc ? { settingsService: svc, appId: 'a' } : {})}
+      />
+    );
+
+  it('reflects the setting, and follows it when it changes', async () => {
+    // The menu bar had no settings access at all until this slice, so a global toggle rendered
+    // permanently off while still writing on click — a control that is half wired is harder to
+    // notice than one that is missing.
+    const svc = service();
+    renderBar(svc);
+    expect(screen.getByRole('button', { pressed: false, name: 'Dark mode' })).toBeInTheDocument();
+    await act(async () => {
+      await svc.accessor({ appId: 'a' }).set('app.darkMode', true, 'app');
+    });
+    expect(screen.getByRole('button', { pressed: true, name: 'Dark mode' })).toBeInTheDocument();
+  });
+
+  it('renders off rather than throwing when no service is supplied', () => {
+    // The prop is optional (detached dialog windows mount a bar with no service), so the degraded
+    // path has to be a rendered control, not a crash.
+    renderBar();
+    expect(screen.getByRole('button', { pressed: false, name: 'Dark mode' })).toBeInTheDocument();
   });
 });

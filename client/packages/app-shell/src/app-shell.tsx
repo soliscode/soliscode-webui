@@ -142,6 +142,7 @@ import {
 } from './link-coordinator.js';
 import { coalesceReconcile, createLinkMembership } from './link-membership.js';
 import { panelSignature, withPanelScope } from './panel-settings-store.js';
+import { settingsContextFrom } from './action-presentation.js';
 import { hostedViewTypes } from './view-settings.js';
 import {
   MAIN_WINDOW_KEY,
@@ -3353,19 +3354,30 @@ function MainShell({
         // changes that panel), and the accessor is bound to the invocation context so the panel/view
         // keys resolve. `set` rejects a value the declaration does not permit, which is the same guard
         // the settings dialog already relies on.
-        const accessor = settingsService.accessor({
-          appId: model.app.id,
-          ...(typeof ctx['panel'] === 'object' && ctx['panel'] !== null
-            ? { panelId: (ctx['panel'] as { id?: string }).id }
-            : {}),
-          ...(typeof ctx['view'] === 'object' && ctx['view'] !== null
-            ? { viewId: (ctx['view'] as { id?: string }).id }
-            : {}),
-        });
-        void accessor.set(target.setting, !accessor.get<boolean>(target.setting), target.scope);
-        connection.recordAction('setting.toggled', {
-          detail: { id: target.setting, scope: target.scope, action: action.id },
-        });
+        const accessor = settingsService.accessor(settingsContextFrom(model.app.id, ctx));
+        // Awaited, and audited on the OUTCOME. `set` rejects a value the declaration does not permit
+        // and a scope it does not declare — so a fire-and-forget write logged `setting.toggled` for a
+        // toggle that visibly sprang back, which is an audit trail that says the opposite of what
+        // happened. The server now rejects both shapes at publish (ActionControls), but the runtime
+        // must still be honest about a write it did not make.
+        const next = accessor.get(target.setting) !== true;
+        void accessor.set(target.setting, next, target.scope).then(
+          () => {
+            connection.recordAction('setting.toggled', {
+              detail: { id: target.setting, scope: target.scope, action: action.id, value: next },
+            });
+          },
+          (error: unknown) => {
+            connection.recordAction('setting.toggle-failed', {
+              detail: {
+                id: target.setting,
+                scope: target.scope,
+                action: action.id,
+                reason: error instanceof Error ? error.message : String(error),
+              },
+            });
+          }
+        );
         return;
       }
       if (target.kind !== 'command') {
@@ -3641,6 +3653,8 @@ function MainShell({
                 actions={model.actions}
                 globalActions={globalActions}
                 labelStyle={menubarLabelStyle}
+                settingsService={settingsService}
+                appId={model.app.id}
                 invoke={(action) => {
                   // The menu bar has only the app/global context (no selection/row) — a global command
                   // action binds from literals or fails closed.

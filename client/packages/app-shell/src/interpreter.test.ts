@@ -1953,13 +1953,20 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
     expect(action?.control).toBeUndefined(); // absent, not the string 'button' — old documents unchanged
   });
 
-  it('keeps a declared button/toggle/dropdown', () => {
-    for (const control of ['button', 'dropdown']) {
-      expect(
-        actionAt('global', { name: 'b', control, target: { builtin: 'settings' } })?.control
-      ).toBe(control);
-    }
+  it('keeps a declared button and toggle', () => {
+    expect(
+      actionAt('global', { name: 'b', control: 'button', target: { builtin: 'settings' } })?.control
+    ).toBe('button');
     expect(actionAt('panel', settingToggle())?.control).toBe('toggle');
+  });
+
+  it('drops a DROPDOWN — it arrives in slice 1c', () => {
+    // Found in MR review: accepting it rendered a plain button through `presentAction`, so the
+    // document published and the user got a control that silently was not the one declared. The
+    // version of the test above asserted that acceptance, so it would have stayed green.
+    expect(
+      actionAt('global', { name: 'b', control: 'dropdown', target: { builtin: 'settings' } })
+    ).toBeUndefined();
   });
 
   it('drops an UNKNOWN control rather than rendering it as a button', () => {

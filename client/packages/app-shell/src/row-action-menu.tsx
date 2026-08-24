@@ -15,6 +15,7 @@ import { useEffect, useMemo, useRef, type ReactElement } from 'react';
 
 import { evaluateAction } from './action-context.js';
 import type { ScopedAction } from './action-toolbar.js';
+import { presentAction, settingsContextFrom, useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
 
 /** Placements that belong to some OTHER surface (a menu path, the toolbar, the overflow). */
@@ -78,7 +79,15 @@ export function RowActionMenu({
   onDismiss,
 }: RowActionMenuProps): ReactElement | null {
   const ref = useRef<HTMLDivElement>(null);
-  const accessor = useMemo(() => settingsService.accessor({ appId }), [settingsService, appId]);
+  // The LEAF context, not just the app: a row menu can host an INHERITED view- or panel-scope
+  // settings toggle (`placement: "context"`), and an app-only accessor would render it from the wrong
+  // scope while `invokeAction` wrote to the right one — the control would show one state and change
+  // another. Found in MR review.
+  const accessor = useMemo(
+    () => settingsService.accessor(settingsContextFrom(appId, ctx)),
+    [settingsService, appId, ctx]
+  );
+  useSettingsRefresh(settingsService);
   const labelStyle =
     useSetting<LabelStyle | undefined>(accessor, 'chrome.row.labelStyle') ?? 'both';
 
@@ -113,16 +122,14 @@ export function RowActionMenu({
         name={action.id}
         size="small"
         labelStyle={labelStyle}
-        action={{
-          label: action.label,
-          icon: action.icon,
-          description: action.description,
-          disabled: !enabled,
+        action={presentAction(action, {
+          enabled,
+          settings: accessor,
           onInvoke: () => {
             onInvoke(action, ctx);
             onDismiss();
           },
-        }}
+        })}
       />,
     ];
   });
