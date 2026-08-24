@@ -68,6 +68,7 @@ public final class ActionControls {
      */
     public static boolean check(final JsonNode action, final String base, final Scope scope,
             final BiConsumer<String, String> err, final JsonNode settings) {
+        checkRowInline(action, base, err);
         final JsonNode controlNode = action.path("control");
         String control = "button";
         if (!controlNode.isMissingNode() && !controlNode.isNull()) {
@@ -174,6 +175,28 @@ public final class ActionControls {
         }
         return node.isObject() && node.path("asset").isTextual()
                 && !node.path("asset").asText().isEmpty();
+    }
+
+    /**
+     * A `row-inline` affordance may not declare a `selection` requirement (ADR-0029 §2 amendment).
+     *
+     * <p>ADR-0019's schema already says {@code selection} is <strong>view-scope only</strong>. An
+     * inline affordance acts on the row it sits in and its context carries no selection, so the client
+     * would evaluate the requirement against nothing and disable the control forever — and it does not
+     * fall back to the row menu either, because that surface admits only unplaced or {@code context}
+     * actions. Left legal, such an action publishes and then exists on no surface at all. Rejected
+     * here so it cannot be written, rather than discovered missing.
+     */
+    private static void checkRowInline(final JsonNode action, final String base,
+            final BiConsumer<String, String> err) {
+        if (!"row-inline".equals(action.path("placement").asText(null))) {
+            return;
+        }
+        final JsonNode selection = action.path("selection");
+        if (!selection.isMissingNode() && !selection.isNull()) {
+            err.accept(base + "/selection",
+                    "a 'row-inline' action may not declare 'selection' (it acts on its own row)");
+        }
     }
 
     /** The settings scope a toggle at {@code scope} reads and writes; mirrors the client's derivation. */

@@ -1,4 +1,5 @@
 export {
+  ROW_ACTION_COLUMN_ID,
   SolisGrid,
   computeRange,
   flashDirection,
@@ -6,6 +7,9 @@ export {
   type GridRowSource,
   type GridSelectionSnapshot,
   type GridVisibility,
+  type RowActionCellHandle,
+  type RowActionColumn,
+  type RowAffordance,
   type SolisGridOptions,
   type ViewportRange,
 } from './grid.js';
@@ -170,7 +174,14 @@ export {
   type LabeledActionProps,
   type LabelStyle,
 } from './labeled-action.js';
-export { resolveIcon, registerIcon, type IconRef } from './icon-registry.js';
+export {
+  resolveIcon,
+  registerIcon,
+  registerIconPath,
+  iconElement,
+  type IconRef,
+} from './icon-registry.js';
+export { createInlineAffordance, type InlineAffordance } from './inline-affordance.js';
 // The metadata asset-ref rule (ADR-0026). Exported because the app-shell interpreter needs it
 // for `soundRef` defaults, whose sink lives in @soliscode/settings and cannot import it.
 export { isSafeAssetRef } from './asset-ref.js';

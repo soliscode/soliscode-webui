@@ -8,7 +8,7 @@
 import { render } from '@testing-library/react';
 import { describe, expect, it } from 'vitest';
 
-import { resolveIcon } from './icon-registry.js';
+import { iconElement, registerIcon, registerIconPath, resolveIcon } from './icon-registry.js';
 
 const imgSrc = (ref: Parameters<typeof resolveIcon>[0]): string | null => {
   const el = resolveIcon(ref);
@@ -61,5 +61,59 @@ describe('resolveIcon: the existing contract is unchanged', () => {
 
   it('an absent ref still resolves to nothing, so the affordance shows text', () => {
     expect(resolveIcon(undefined)).toBeUndefined();
+  });
+});
+
+describe('iconElement — the DOM twin of resolveIcon (grid.md, inline row affordances)', () => {
+  it('builds the SAME glyph as the React renderer, from the same path', () => {
+    // One source of truth: the built-in set is drawn once, as path data, and each renderer builds from
+    // it. Two hand-maintained icon sets would drift on the first addition.
+    const { container } = render(<div>{resolveIcon('eye')}</div>);
+    const reactPath = container.querySelector('svg path')?.getAttribute('d');
+    const domPath = iconElement('eye')?.querySelector('path')?.getAttribute('d');
+    expect(domPath).toBeTruthy();
+    expect(domPath).toBe(reactPath);
+  });
+
+  it('falls back to the placeholder glyph for an unknown name, and to nothing for an absent ref', () => {
+    expect(iconElement('nope')?.querySelector('path')).not.toBeNull();
+    expect(iconElement(undefined)).toBeUndefined();
+  });
+
+  it('renders an asset ref as an img, never as markup', () => {
+    const el = iconElement({ asset: 'icons/x.svg' });
+    expect(el?.tagName.toLowerCase()).toBe('img');
+    expect(el?.getAttribute('src')).toBe('icons/x.svg');
+  });
+
+  it('applies the SAME asset-safety rule as the React renderer', () => {
+    // Two renderers disagreeing about which refs are safe is a hole in whichever is laxer — so an
+    // unsafe ref degrades to the glyph here exactly as it does there (ADR-0026 / #141).
+    const el = iconElement({ asset: 'https://evil.example/x.svg' });
+    expect(el?.tagName.toLowerCase()).toBe('svg');
+  });
+});
+
+describe('registerIcon parity between the two renderers', () => {
+  it('a React-only override does not leave the DOM renderer drawing the OLD built-in', () => {
+    // Two surfaces showing different icons for the same token, with nothing to indicate it, is worse
+    // than the fallback glyph — which is this registry's existing "not available here" signal.
+    const before = iconElement('save')?.querySelector('path')?.getAttribute('d');
+    registerIcon('save', <svg data-custom="1" />);
+    const after = iconElement('save')?.querySelector('path')?.getAttribute('d');
+    expect(after).not.toBe(before);
+    const fallback = iconElement('definitely-not-registered')
+      ?.querySelector('path')
+      ?.getAttribute('d');
+    expect(after).toBe(fallback);
+  });
+
+  it('registerIconPath registers for BOTH renderers', () => {
+    registerIconPath('custom-mark', 'M0 0h24v24H0z');
+    const { container } = render(<div>{resolveIcon('custom-mark')}</div>);
+    expect(container.querySelector('svg path')?.getAttribute('d')).toBe('M0 0h24v24H0z');
+    expect(iconElement('custom-mark')?.querySelector('path')?.getAttribute('d')).toBe(
+      'M0 0h24v24H0z'
+    );
   });
 });

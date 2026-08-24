@@ -1,0 +1,238 @@
+import { compile } from '@soliscode/expr';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { FieldVal, PanelRow } from '@soliscode/connection';
+
+import type { ScopedAction } from './action-placement.js';
+import type { ActionModel } from './interpreter.js';
+import { rowInlineColumn, showsInline } from './row-inline-actions.js';
+
+const action = (over: Partial<ActionModel> = {}): ActionModel => ({
+  id: 'cancel',
+  label: 'Cancel',
+  icon: 'close',
+  placement: 'row-inline',
+  target: { kind: 'builtin', action: 'settings' },
+  ...over,
+});
+
+const scoped = (a: ActionModel, scope: ScopedAction['scope'] = 'row'): ScopedAction => ({
+  action: a,
+  scope,
+});
+
+const row = (fields: Record<string, FieldVal>, key = 'r1'): PanelRow => ({ key, index: 0, fields });
+
+/** Build the column, asserting it exists — every case here declares at least one inline action. */
+function built(actions: ScopedAction[], invoke = vi.fn()) {
+  const { column, invoke: spy } = build(actions, invoke);
+  if (!column) {
+    throw new Error('expected an inline action column');
+  }
+  return { column, invoke: spy };
+}
+
+function build(actions: ScopedAction[], invoke = vi.fn()) {
+  const column = rowInlineColumn({
+    actions,
+    appId: 'app',
+    panelId: 'panel.x',
+    viewId: 'grid',
+    labelStyle: 'icon',
+    invoke,
+  });
+  return { column, invoke };
+}
+
+describe('showsInline (ADR-0029; the mirror of showsInRowMenu)', () => {
+  it('takes an own-scope row action that opts in', () => {
+    expect(showsInline(scoped(action()))).toBe(true);
+  });
+
+  it('leaves a row action alone unless it opts in', () => {
+    // The row menu is a row action's default home; inline is an explicit choice.
+    expect(showsInline(scoped(action({ placement: undefined })))).toBe(false);
+    expect(showsInline(scoped(action({ placement: 'context' })))).toBe(false);
+  });
+
+  it('drops an action declaring a `selection` requirement — it could only ever be disabled', () => {
+    // ADR-0019 says `selection` is view-scope only. An inline affordance acts on the row it sits in and
+    // its context carries no selection, so `evaluateAction` would disable it forever — a control that
+    // renders and cannot work, which is the failure this whole issue is about.
+    expect(showsInline(scoped(action({ selection: { mode: 'multi', min: 1 } })))).toBe(false);
+  });
+
+  it('never takes an INHERITED action, whatever it declares', () => {
+    // A view or panel default leaking into every row of every grid is the "control that appears where
+    // nobody put it" failure the placement rules exist to prevent.
+    for (const scope of ['view', 'panel', 'global'] as const) {
+      expect(showsInline(scoped(action(), scope))).toBe(false);
+    }
+  });
+});
+
+describe('rowInlineColumn', () => {
+  it('is undefined when nothing renders inline — the grid then adds no column at all', () => {
+    expect(build([scoped(action({ placement: 'context' }))]).column).toBeUndefined();
+    expect(build([]).column).toBeUndefined();
+  });
+
+  it('builds one control per inline action, once for the life of the cell', () => {
+    const { column } = built([scoped(action()), scoped(action({ id: 'amend', label: 'Amend' }))]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    expect(cell.querySelectorAll('button').length).toBe(2);
+    handle.update(row({ status: 'OPEN' }));
+    handle.update(row({ status: 'DONE' }));
+    expect(cell.querySelectorAll('button').length).toBe(2); // updated, never rebuilt
+    handle.dispose();
+  });
+
+  it('invokes with the CURRENTLY bound row, not the one it was first bound to', () => {
+    // The cell outlives the row. Reading the binding at invoke time is what stops a pooled cell
+    // acting on the row it used to hold.
+    const { column, invoke } = built([scoped(action())]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN' }, 'r1'));
+    handle.update(row({ status: 'OPEN' }, 'r2'));
+    cell.querySelector('button')?.click();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    const ctx = invoke.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(ctx['row']).toMatchObject({ key: 'r2' });
+    handle.dispose();
+  });
+
+  it('does not invoke at all once released — a pooled cell acts on nothing', () => {
+    const { column, invoke } = built([scoped(action())]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN' }));
+    handle.release();
+    cell.querySelector('button')?.click();
+    expect(invoke).not.toHaveBeenCalled();
+    handle.dispose();
+  });
+
+  it('reports enablement from the guard, per row', () => {
+    const guarded = action({ enabledWhen: compile("row.status == 'OPEN'") });
+    const { column } = built([scoped(guarded)]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN' }));
+    expect(handle.controls()[0]?.enabled).toBe(true);
+    handle.update(row({ status: 'DONE' }));
+    expect(handle.controls()[0]?.enabled).toBe(false);
+    handle.dispose();
+  });
+
+  it('reports a hidden action as DISABLED, not absent — the grid must still clear its tabIndex', () => {
+    // Excluding it looked right (a hidden element cannot take focus) and leaked: the grid iterates
+    // this list to CLEAR `tabIndex`, so a focused affordance that `visibleWhen` hid kept
+    // `tabIndex = 0` and re-entered the page tab order when it came back. Found in MR review round 2.
+    const guarded = action({ visibleWhen: compile("row.status == 'OPEN'") });
+    const { column } = built([scoped(guarded)]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN' }));
+    expect(handle.controls()[0]?.enabled).toBe(true);
+    handle.update(row({ status: 'DONE' }));
+    expect(handle.controls().length).toBe(1); // still reported...
+    expect(handle.controls()[0]?.enabled).toBe(false); // ...and unfocusable
+    expect(cell.querySelector('button')?.hidden).toBe(true);
+    handle.dispose();
+  });
+
+  it('invokes against the CURRENT row even when the memo skipped the re-render', () => {
+    // The binding always refreshes; only the guard work is memoized. A render-time context would go
+    // stale on the very next delta, and an UNGUARDED action watches nothing — so every delta after
+    // the first was skipped and its `bind` resolved against the first snapshot.
+    const { column, invoke } = built([scoped(action())]); // no guard ⇒ watches nothing
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN', price: 1 }));
+    handle.update(row({ status: 'OPEN', price: 2 })); // memo skips the render
+    cell.querySelector('button')?.click();
+    const ctx = invoke.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(ctx['row']).toMatchObject({ price: 2 });
+    handle.dispose();
+  });
+
+  it('sizes the column by how many affordances it holds', () => {
+    const one = build([scoped(action())]).column?.width ?? 0;
+    const two = build([scoped(action()), scoped(action({ id: 'b' }))]).column?.width ?? 0;
+    expect(two).toBeGreaterThan(one);
+  });
+});
+
+describe('guard memoization — keeping evaluation off the hot path (ADR-0019 L3)', () => {
+  /** An action whose guard we can count evaluations of, by counting the presented `disabled` writes. */
+  function counting(src: string) {
+    const guarded = action({ enabledWhen: compile(src) });
+    const { column } = built([scoped(guarded)]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    const button = () => cell.querySelector('button');
+    return { handle, button };
+  }
+
+  it('does not re-evaluate when a field the guard does NOT read changes', () => {
+    // `update` runs for every visible row on every delta. Evaluating `visibleRows x actions`
+    // expressions there is the cost ADR-0019 L3 exists to prevent.
+    const { handle, button } = counting("row.status == 'OPEN'");
+    handle.update(row({ status: 'OPEN', price: 1 }));
+    expect(button()?.disabled).toBe(false);
+    handle.update(row({ status: 'OPEN', price: 2 })); // an unwatched field moved
+    expect(button()?.disabled).toBe(false);
+    handle.dispose();
+  });
+
+  it('DOES re-evaluate when a field the guard reads changes', () => {
+    const { handle, button } = counting("row.status == 'OPEN'");
+    handle.update(row({ status: 'OPEN', price: 1 }));
+    expect(button()?.disabled).toBe(false);
+    handle.update(row({ status: 'DONE', price: 1 }));
+    expect(button()?.disabled).toBe(true);
+    handle.dispose();
+  });
+
+  it('re-evaluates when the ROW changes, even if the watched values match', () => {
+    // A pooled cell rebound to a different key must never reuse the previous row's verdict.
+    const { handle } = counting("row.status == 'OPEN'");
+    handle.update(row({ status: 'OPEN' }, 'r1'));
+    handle.update(row({ status: 'OPEN' }, 'r2'));
+    expect(handle.controls()[0]?.enabled).toBe(true);
+    handle.dispose();
+  });
+
+  it('re-evaluates when a watched value changes TYPE but not its text', () => {
+    // `String(1)` and `String('1')` are the same string; the evaluator compares strictly, so the
+    // guard's verdict flips across exactly that pair. An untyped key said nothing had moved.
+    const { handle, button } = counting('row.qty == 1');
+    handle.update(row({ qty: 1 }));
+    expect(button()?.disabled).toBe(false);
+    handle.update(row({ qty: '1' })); // same text, different type ⇒ `== 1` is now false
+    expect(button()?.disabled).toBe(true);
+    handle.dispose();
+  });
+
+  it('re-evaluates unconditionally when the guard reads the row in a way it cannot analyse', () => {
+    // `row[expr]` names a property only known at runtime. The fail direction has to be
+    // "re-evaluate", never "assume nothing changed".
+    const { handle, button } = counting("row[row.which] == 'OPEN'");
+    handle.update(row({ which: 'a', a: 'OPEN' }));
+    expect(button()?.disabled).toBe(false);
+    handle.update(row({ which: 'a', a: 'DONE' }));
+    expect(button()?.disabled).toBe(true);
+    handle.dispose();
+  });
+
+  it('an unguarded action watches nothing and still renders once', () => {
+    const { column } = built([scoped(action())]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN' }));
+    expect(cell.querySelector('button')?.disabled).toBe(false);
+    handle.dispose();
+  });
+});

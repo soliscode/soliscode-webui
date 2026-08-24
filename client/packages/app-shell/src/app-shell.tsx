@@ -16,6 +16,7 @@ import {
 } from '@soliscode/layout';
 import {
   CommandForm,
+  type RowActionColumn,
   LabeledAction,
   createAntdToastNotifier,
   createAudioContextPlayer,
@@ -143,6 +144,8 @@ import {
 import { coalesceReconcile, createLinkMembership } from './link-membership.js';
 import { panelSignature, withPanelScope } from './panel-settings-store.js';
 import { toggleAccessor } from './action-presentation.js';
+import { rowInlineColumn } from './row-inline-actions.js';
+
 import { hostedViewTypes } from './view-settings.js';
 import {
   MAIN_WINDOW_KEY,
@@ -493,7 +496,9 @@ function mountPanel(
     clientX: number,
     clientY: number
   ) => void,
-  captionSeam?: CaptionSeam
+  captionSeam?: CaptionSeam,
+  /** Inline row affordances (ADR-0029 §2 amendment); forwarded to each table leaf. */
+  rowInline?: (viewKey: string, view: ViewModel) => RowActionColumn | undefined
 ): () => void {
   const disposers: Array<() => void> = [];
   // Captions name the REGIONS of a multi-view panel; a single-view panel is named by its tab (T15).
@@ -546,7 +551,8 @@ function mountPanel(
         selectionRegistry,
         mountViewToolbar,
         openRowMenu,
-        regionLabel
+        regionLabel,
+        rowInline
       )
     );
   };
@@ -610,7 +616,12 @@ function mountViewContent(
     clientX: number,
     clientY: number
   ) => void,
-  regionLabel?: RegionLabelAccessor
+  regionLabel?: RegionLabelAccessor,
+  /**
+   * Inline row affordances (ADR-0029 §2 amendment): a factory, for the same reason `openRowMenu` is
+   * one — this function has no action registry, and `@soliscode/components` must not gain one.
+   */
+  rowInline?: (viewKey: string, view: ViewModel) => RowActionColumn | undefined
 ): () => void {
   // Split the leaf into a view-toolbar strip (ADR-0019 Phase B) above the view content: the toolbar and
   // the imperatively-mounted grid/form/chart get SEPARATE hosts so they never fight for the same
@@ -653,7 +664,10 @@ function mountViewContent(
         ? (rowKey, row, clientX, clientY) => {
             openRowMenu(viewKey, view, rowKey, row, clientX, clientY);
           }
-        : undefined
+        : undefined,
+      // Inline row affordances (ADR-0029 §2 amendment): supplied as a factory for the same reason
+      // `openRowMenu` is — this function has no registry, and `@soliscode/components` must not gain one.
+      rowInline?.(viewKey, view)
     );
     // Panel linking (ADR-0016): bridge this view's user selection + filter overlay ↔ the bus per its
     // metadata `linking`.
@@ -1978,6 +1992,26 @@ function MainShell({
   // concurrent pick/cancel (#69, Codex). Every `setIntentModal(x)` is paired with `intentModalRef.current = x`.
   const [intentModal, setIntentModal] = useState<IntentModalState | null>(null);
   const intentModalRef = useRef<IntentModalState | null>(null);
+  // Inline row affordances (ADR-0029 §2 amendment). Closed over the registry here so `mountPanel` and
+  // `mountViewContent` — and `@soliscode/components` beneath them — stay free of it, exactly as they
+  // already are for the row context menu below.
+  const rowInline = useCallback((viewKey: string, view: ViewModel) => {
+    const viewId = view.id;
+    const panelId = viewKey.slice(0, viewKey.length - viewId.length - 1);
+    return rowInlineColumn({
+      actions: modelRef.current.actions.resolveWithScope({ kind: 'row', panelId, viewId }),
+      appId: modelRef.current.app.id,
+      panelId,
+      viewId,
+      // Icon-only: a row is short, and every affordance carries its label as its accessible name and
+      // its tooltip (inline-affordance.ts), so nothing is lost.
+      labelStyle: 'icon',
+      invoke: (action, ctx) => {
+        invokeActionRef.current(action, ctx);
+      },
+    });
+  }, []);
+
   const openRowMenu = useCallback(
     (
       viewKey: string,
@@ -2087,7 +2121,8 @@ function MainShell({
             mountPanelHeader,
             mountViewToolbar,
             openRowMenu,
-            captionSeam
+            captionSeam,
+            rowInline
           ),
       });
     },
@@ -2158,7 +2193,8 @@ function MainShell({
               mountPanelHeader,
               mountViewToolbar,
               openRowMenu,
-              captionSeam
+              captionSeam,
+              rowInline
             )
         : undefined;
     },

@@ -4173,6 +4173,179 @@
           }
         ]
       }
+    },
+    {
+      "name": "ADR-0029 \u00a72 amendment: a row-inline action is accepted and kept at row scope",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "icon": "close",
+                    "placement": "row-inline",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": ["cancel"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 \u00a72 amendment: a row-inline action declaring `selection` is rejected at publish",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "icon": "close",
+                    "placement": "row-inline",
+                    "target": {
+                      "builtin": "settings"
+                    },
+                    "selection": {
+                      "mode": "multi",
+                      "min": 1
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["may not declare 'selection'"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": ["cancel"]
+          }
+        ]
+      }
     }
   ]
 }
