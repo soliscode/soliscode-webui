@@ -1,0 +1,141 @@
+import { compile } from '@soliscode/expr';
+import { describe, expect, it, vi } from 'vitest';
+
+import type { FieldVal, PanelRow } from '@soliscode/connection';
+
+import type { ScopedAction } from './action-placement.js';
+import type { ActionModel } from './interpreter.js';
+import { rowInlineColumn, showsInline } from './row-inline-actions.js';
+
+const action = (over: Partial<ActionModel> = {}): ActionModel => ({
+  id: 'cancel',
+  label: 'Cancel',
+  icon: 'close',
+  placement: 'row-inline',
+  target: { kind: 'builtin', action: 'settings' },
+  ...over,
+});
+
+const scoped = (a: ActionModel, scope: ScopedAction['scope'] = 'row'): ScopedAction => ({
+  action: a,
+  scope,
+});
+
+const row = (fields: Record<string, FieldVal>, key = 'r1'): PanelRow => ({ key, index: 0, fields });
+
+/** Build the column, asserting it exists — every case here declares at least one inline action. */
+function built(actions: ScopedAction[], invoke = vi.fn()) {
+  const { column, invoke: spy } = build(actions, invoke);
+  if (!column) {
+    throw new Error('expected an inline action column');
+  }
+  return { column, invoke: spy };
+}
+
+function build(actions: ScopedAction[], invoke = vi.fn()) {
+  const column = rowInlineColumn({
+    actions,
+    appId: 'app',
+    panelId: 'panel.x',
+    viewId: 'grid',
+    labelStyle: 'icon',
+    invoke,
+  });
+  return { column, invoke };
+}
+
+describe('showsInline (ADR-0029; the mirror of showsInRowMenu)', () => {
+  it('takes an own-scope row action that opts in', () => {
+    expect(showsInline(scoped(action()))).toBe(true);
+  });
+
+  it('leaves a row action alone unless it opts in', () => {
+    // The row menu is a row action's default home; inline is an explicit choice.
+    expect(showsInline(scoped(action({ placement: undefined })))).toBe(false);
+    expect(showsInline(scoped(action({ placement: 'context' })))).toBe(false);
+  });
+
+  it('never takes an INHERITED action, whatever it declares', () => {
+    // A view or panel default leaking into every row of every grid is the "control that appears where
+    // nobody put it" failure the placement rules exist to prevent.
+    for (const scope of ['view', 'panel', 'global'] as const) {
+      expect(showsInline(scoped(action(), scope))).toBe(false);
+    }
+  });
+});
+
+describe('rowInlineColumn', () => {
+  it('is undefined when nothing renders inline — the grid then adds no column at all', () => {
+    expect(build([scoped(action({ placement: 'context' }))]).column).toBeUndefined();
+    expect(build([]).column).toBeUndefined();
+  });
+
+  it('builds one control per inline action, once for the life of the cell', () => {
+    const { column } = built([scoped(action()), scoped(action({ id: 'amend', label: 'Amend' }))]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    expect(cell.querySelectorAll('button').length).toBe(2);
+    handle.update(row({ status: 'OPEN' }));
+    handle.update(row({ status: 'DONE' }));
+    expect(cell.querySelectorAll('button').length).toBe(2); // updated, never rebuilt
+    handle.dispose();
+  });
+
+  it('invokes with the CURRENTLY bound row, not the one it was first bound to', () => {
+    // The cell outlives the row. Reading the binding at invoke time is what stops a pooled cell
+    // acting on the row it used to hold.
+    const { column, invoke } = built([scoped(action())]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN' }, 'r1'));
+    handle.update(row({ status: 'OPEN' }, 'r2'));
+    cell.querySelector('button')?.click();
+    expect(invoke).toHaveBeenCalledTimes(1);
+    const ctx = invoke.mock.calls[0]?.[1] as Record<string, unknown>;
+    expect(ctx['row']).toMatchObject({ key: 'r2' });
+    handle.dispose();
+  });
+
+  it('does not invoke at all once released — a pooled cell acts on nothing', () => {
+    const { column, invoke } = built([scoped(action())]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN' }));
+    handle.release();
+    cell.querySelector('button')?.click();
+    expect(invoke).not.toHaveBeenCalled();
+    handle.dispose();
+  });
+
+  it('reports enablement from the guard, per row', () => {
+    const guarded = action({ enabledWhen: compile("row.status == 'OPEN'") });
+    const { column } = built([scoped(guarded)]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN' }));
+    expect(handle.controls()[0]?.enabled).toBe(true);
+    handle.update(row({ status: 'DONE' }));
+    expect(handle.controls()[0]?.enabled).toBe(false);
+    handle.dispose();
+  });
+
+  it('EXCLUDES a hidden action from controls() — the grid roves over what this returns', () => {
+    // A `hidden` element cannot take focus any more than a disabled one can, so reporting it as a
+    // disabled affordance would leave the grid roving onto something unfocusable.
+    const guarded = action({ visibleWhen: compile("row.status == 'OPEN'") });
+    const { column } = built([scoped(guarded)]);
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    handle.update(row({ status: 'OPEN' }));
+    expect(handle.controls().length).toBe(1);
+    handle.update(row({ status: 'DONE' }));
+    expect(handle.controls().length).toBe(0);
+    handle.dispose();
+  });
+
+  it('sizes the column by how many affordances it holds', () => {
+    const one = build([scoped(action())]).column?.width ?? 0;
+    const two = build([scoped(action()), scoped(action({ id: 'b' }))]).column?.width ?? 0;
+    expect(two).toBeGreaterThan(one);
+  });
+});

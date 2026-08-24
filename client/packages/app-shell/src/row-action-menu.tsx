@@ -23,8 +23,7 @@ const NON_MENU_PLACEMENTS = new Set(['menu', 'toolbar', 'overflow']);
 
 /**
  * Whether an action shows in the row menu: a **row-scope** action shows unless placed elsewhere (its
- * default home, plus an explicit `context`; `row-inline` is a TEMPORARY fallback here until inline row
- * affordances land); an **inherited** view/panel/global action shows ONLY with explicit
+ * default home, plus an explicit `context`); an **inherited** view/panel/global action shows ONLY with explicit
  * `placement: "context"`, so a view-toolbar default doesn't leak into every row menu. `menuLocation` and
  * toolbar/menu/overflow never show.
  */
@@ -37,7 +36,7 @@ export function showsInRowMenu({ action, scope }: ScopedAction): boolean {
     return false;
   }
   return scope === 'row'
-    ? placement === undefined || placement === 'context' || placement === 'row-inline'
+    ? placement === undefined || placement === 'context'
     : placement === 'context';
 }
 

@@ -1,4 +1,5 @@
 export {
+  ROW_ACTION_COLUMN_ID,
   SolisGrid,
   computeRange,
   flashDirection,

@@ -18,6 +18,7 @@ import {
   resizeColumn,
   resolveColumnModel,
   serializeFilter,
+  type RowActionColumn,
   setColumnPin,
   showColumn,
   type ClientNotification,
@@ -134,7 +135,13 @@ export function mountTableView(
     row: PanelRow | undefined,
     clientX: number,
     clientY: number
-  ) => void
+  ) => void,
+  /**
+   * Inline row affordances (ADR-0029 §2 amendment): the synthetic action column's configuration,
+   * built by app-shell from the action registry and passed straight through. This view stays free of
+   * the registry, exactly as it does for the row context menu — the layering ADR-0019 established.
+   */
+  rowActions?: RowActionColumn
 ): MountedView {
   if (!view.table) {
     container.textContent = `View "${view.id}" is a table view with no bound table.`;
@@ -613,6 +620,7 @@ export function mountTableView(
       // Row right-click → the row action menu (ADR-0019 Phase B B4b). The grid selects the row + gives
       // its position; the shell opens the menu for this view's scope.
       onRowContextMenu,
+      ...(rowActions ? { rowActions } : {}),
       // Full-table type-ahead fallback (#53): a keyboard prefix that matches no loaded row asks the
       // server to locate the first match in the full sorted order. Flat views only — a tree view has no
       // server order tree (the query would always miss), so the round-trip is skipped for hierarchies.
