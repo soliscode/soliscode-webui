@@ -1,0 +1,522 @@
+# ADR-0029 — Action controls, user-pinned toolbars, menu completeness, and server-serviced parameter collection
+
+- **Status**: Accepted (Codex design gate 2026-08-24, four rounds: reject → approve-with-changes; all
+  22 findings folded in below)
+- **Issue**: #148
+- **Date**: 2026-08-24
+- **Amends**: **ADR-0019** — reverses its "user-rearrangeable action placement" rejection, and retires
+  `primary` / `placement: "toolbar"` in favour of a pin model; makes `menuLocation` required.
+  **ADR-0023** — generalises the single `chrome.topbar.pins` list to one per toolbar container, and
+  widens what a pin may reference from settings items to actions.
+- **Extends**: **ADR-0022** (the four-presentation dialog framework now serves action parameter forms),
+  **ADR-0015** (`metadataVersion` 1.8 → **1.9**), **ADR-0016**/#69 (unchanged; the `intent` target is
+  untouched).
+
+## Context
+
+ADR-0019 built the scoped affordance layer: four positional scopes (global / panel / view / row), a
+discriminated `target` union, `@soliscode/expr` guards, `bind`, bulk per-row and array, and the
+inline/overflow toolbar split. What it did **not** build, and what #148 asks for:
+
+| Requirement | Today |
+|---|---|
+| Control type — button, **toggle**, **dropdown** | Everything is a button or menu item. `ActionModel` has no control type and one `icon`. |
+| **Every** action reachable from a menu | `menuLocation` and toolbar placement are **mutually exclusive** — `toolbarSlot()` returns `hidden` the moment an action has a `menuLocation`. Placement picks one surface. |
+| **User** pinning of toolbar actions, over an app default | ADR-0019 explicitly *rejected* this: "the application curates placement; the user does not re-author it." ADR-0023's pinning covers **settings items on the topbar**, not actions. |
+| Parameter collection in four presentations | ADR-0022's framework exists but serves only the three framework dialogs. The action command form is a **hard-wired AntD `Modal`** in `app-shell.tsx`. |
+| **Server-provided** dynamic defaults, from the selection | Nothing. Param defaults are static; `bind` prefills from client-side context. No wire shape exists. |
+| Actions serviced by plugins, one plugin many actions | Works — but rides `DataSourcePlugin.execute` + `Capability.COMMAND`, conflating "serves data" with "services actions". |
+
+Two of these reverse recorded decisions, so this ADR is a gate, not a plan.
+
+## Comparison with comparable frameworks
+
+The action/command/menu problem is thoroughly solved elsewhere. Seven frameworks were examined for
+what they settled on and where they disagree with the design below.
+
+| | Control types | Identity vs placement | Guards | Toggle state | End-user customisation | Server-supplied fields |
+|---|---|---|---|---|---|---|
+| **VS Code** | command + `contributes.submenus` | command declared **once**, contributed to **N** menus by menu id, each with `group` + `@order` and `when` | `enablement` (a when-clause on the command) + `when` per contribution | not in the public manifest schema | keybindings; menu placement is not user-editable | no |
+| **Eclipse RCP** | `<command style="push \| toggle \| radio \| pulldown">` with a `state` attribute | contributions to `locationURI`s | `visibleWhen` / `enabledWhen` core expressions | `style="toggle"` + `state` | perspective customise dialog | no |
+| **Office ribbon + QAT** | buttons, toggles, split buttons, galleries | app-authored ribbon | — | toggle buttons | **Quick Access Toolbar: user adds, removes, reorders, and resets to default** | no |
+| **Salesforce Lightning** | quick actions | global vs object-specific, assigned per page layout | — | — | admin-curated, not end-user | default field values |
+| **ServiceNow UI actions** | form button / list choice / context menu | per-table, placement flags | condition script | — | — | client-script vs server-script split |
+| **Kibana UI actions** | triggers → actions | actions attach to triggers | **async `isCompatible()`** | — | — | — |
+| **Siren / Hydra** (hypermedia) | server-described `actions[]` | server-described | — | — | — | **`fields[].value`** — the server supplies each field's value |
+
+### What this design adopts
+
+- **Eclipse's `style` is our `control`.** `push / toggle / pulldown` maps almost exactly onto
+  `button / toggle / dropdown`, and Eclipse pairs `style="toggle"` with a `state` attribute — the same
+  shape as our `state` block. The closest analogue in the survey independently reached the same
+  decomposition, which is the strongest available evidence that a control type belongs on the action
+  declaration rather than on the surface that renders it.
+- **Eclipse's `visibleWhen`/`enabledWhen`** — already ours since ADR-0019, same names.
+- **Office's Quick Access Toolbar is our pin model**, including the two parts easy to omit: the user
+  **reorders**, and there is a **reset to the application default**. Both are in scope below. (The reset
+  comes free — the settings row's existing reset-to-inherited clears the user's list.)
+- **Siren's `fields[].value` is precedent for server-described field defaults** — not for a round-trip
+  (Siren describes an action inline in a representation; we fetch on open). Its example is worth
+  reading directly:
+  `{"name": "orderNumber", "type": "hidden", "value": "42"}` alongside `{"name": "productCode",
+  "type": "text"}` — a bound param carrying a server value, beside one the user supplies. That is
+  precisely the `bind` / server-defaults split, arrived at independently.
+- **ServiceNow's client-vs-server split** is our `builtin` vs `command` target, already built.
+
+### Where this design deliberately diverges
+
+1. **One menu path per action, not N contributions.** VS Code's central move is separating *identity*
+   (a command, declared once) from *placement* (menu contributions, N per command, each with its own
+   `group`/`when`). Ours couples them: one action, one `menuLocation`. This is deliberate — our
+   positional scopes already partition the surfaces that VS Code's menu ids partition, so the
+   multi-contribution case is narrower. **The cost is real and recorded**: an app wanting the same
+   operation in two menus must declare two actions with the same target, and the two can drift.
+2. **Guards are synchronous.** Kibana's `isCompatible()` is async, so an action can ask the server
+   whether it applies before rendering. Ours is a sync `@soliscode/expr` evaluation, with the defaults
+   round-trip as the only async step — and it fires at *invoke/open*, not at render. Availability that
+   only the server can determine is expressed by server-side entitlement filtering of delivered
+   metadata (#68), not by a per-render round-trip. Consistent with actions never touching the hot path.
+
+### Three things the comparison surfaced that the requirement did not name
+
+**A. Menu ordering and grouping stops being a follow-up and becomes a prerequisite.** ADR-0019 kept
+`menus[]` as layout data explicitly "until the action schema grows explicit ordering/grouping". Making
+`menuLocation` required means *every* action lands in a menu, so a panel with twenty actions gets a
+twenty-item flat menu in declaration order. The three framework-authoring platforms in the table each
+solve it explicitly — VS Code's `group` + `@order`, Eclipse's `locationURI` with `after=`/`before=`,
+the Office ribbon's groups. This
+ADR therefore folds ordering/grouping into slice 3 rather than deferring it; the requirement is
+otherwise not deliverable in a usable form.
+
+**B. Keyboard bindings are absent from the requirement, and present in every desktop-shell framework
+surveyed.** VS Code (`contributes.keybindings` with `when`), Eclipse (bindings + schemes) and Office
+(accelerators) all bind invocable operations to keys. Once actions are the single invocable layer, this is the next thing
+users ask for. Named here as an **explicit non-goal** with the note that an action's `name` plus its
+scope is already the stable identifier a binding would reference, so nothing here forecloses it.
+
+**C. A command palette is the alternative to a required `menuLocation`, and it is what VS Code chose.**
+VS Code's answer to "every command must be reachable" is not "every command must declare a menu path"
+— it is the Command Palette, where commands appear **by default** and opt *out* via
+`"when": "false"`. That inverts the authoring burden: reachability costs nothing, and `menuLocation`
+becomes purely curation rather than a mandatory field. Recorded under Alternatives; the decision below
+follows #148's answer (required `menuLocation`), but a palette is the single change that would let
+that breaking requirement be relaxed later, and it is proposed as a follow-up.
+
+## Decision
+
+### 1. `control` — button, toggle, dropdown
+
+A new optional `control` field on every action, default `"button"`. Valid at **every** scope; an
+unknown value fails closed (the action is dropped client-side, rejected at publish).
+
+```jsonc
+{ "name": "cancel-order", "label": "Cancel", "control": "button", "icon": "close", … }
+```
+
+**Only a button collects parameters.** A toggle carries its state; a dropdown carries its selected
+value. Neither ever opens a form. This is the rule that keeps the control types from each needing
+their own invocation model, and it produces publish-time checks rather than runtime surprises:
+
+- a **toggle** or **dropdown** whose target command has an unbound required param is **invalid**;
+- a **dropdown** must leave exactly **one** param unbound, and that param must be **enum**-typed.
+  "Unbound" is computed against the target's `bind` map: params the bind resolves are bound, the rest
+  are not. Enum-*typed* is the param's declared type and is required whether or not options come from
+  the server (§3) — the declared value set is what publish-time `bind` validation and the server check
+  against; `optionsFromServer` replaces the value set shown to the user at open time, not the type.
+
+### 2. Toggle state — three declarable sources, one of which has no target
+
+```jsonc
+// settings-backed — flipping the setting IS the action; no target
+{ "control": "toggle", "icons": { "on": "eye", "off": "eye-off" },
+  "state": { "setting": "grid.quickSearch" } }
+
+// data-backed, expression form — no new subscription
+{ "control": "toggle", "icons": { "on": "play", "off": "pause" },
+  "state": { "when": "row.status == 'ACTIVE'" },
+  "target": { "command": "cmd.setActive", "bind": { "orderId": "row.key" } } }
+
+// data-backed, bound form — works at any scope, costs a subscription
+{ "control": "toggle", "icons": { "on": "play", "off": "pause" },
+  "state": { "table": "orders", "key": "row.key", "column": "active" },
+  "target": { "command": "cmd.setActive", "bind": { "orderId": "row.key" } } }
+```
+
+- **Exactly one** of `state.setting` / `state.when` / `state.table` — publish error otherwise.
+- `state.setting` requires **no** `target`; declaring one is a publish error. The reverse holds for the
+  data-backed forms.
+- `state.when` compiles through `@soliscode/expr` like the existing guards, re-evaluating on delta for
+  free. It resolves only where the context carries the data — row and view scope. **At global or panel
+  scope it is a publish error**, not a runtime fallback: a draft had it fail closed to *unchecked*, and
+  the design gate was right that unchecked means "known false", not "state unavailable" — the control
+  would lie about server state and invite a click based on data it never had. The server already
+  parse-checks guards at every scope (ADR-0019 B5b-2) and knows the declaring scope, so this is
+  catchable at publish. The runtime keeps a defensive **hidden** (never unchecked) for a document that
+  predates the check.
+- **A toggle is disabled while a multi-selection disagrees.** Determinate-only: no tri-state rendering
+  and no "turn all on" convention, so a click can never mean something the control did not show.
+- **Pending, never optimistic.** Between the click and the authoritative state, a data-backed toggle
+  shows a **pending** state and is **disabled** — it does not flip early. An optimistic flip that
+  silently reverts is exactly the wrong failure for an operations UI, and it is indistinguishable from
+  a successful change until the revert. **Pending ends when the bound state is *observed to equal*
+  the requested value — not when it changes, and not on command success.** A first draft cleared on either, and the design gate found the race: a
+  command can reach terminal success *before* its delta arrives, which would re-enable a control still
+  showing the old value and admit a duplicate set. Success is an acknowledgement, not the state.
+
+  Equality rather than *change*, because a change-triggered rule deadlocks on a **no-op set**: if the
+  authoritative state already holds the requested value — a stale local render, or another user got
+  there first — no delta ever arrives and the control stays pending forever. The predicate is evaluated
+  on every authoritative update **and once on entering pending**, so a no-op set clears immediately. A
+  **failure** clears pending with the error, and a `COMMAND_TIMEOUT` lands in the existing
+  **unknown-outcome** treatment (doc 07 `unknownOutcomeGuidance`) rather than guessing.
+- **The target carries the desired state, not "flip".** The framework binds the *next* value, so the
+  command is a set, and a duplicate or double click is idempotent rather than a second inversion.
+  A settings-backed toggle has no such window — the write is local and immediate.
+
+### 3. Dropdown — one action, one inline enum parameter
+
+Picking a value invokes the action with that value bound to the named param. Options come from the
+param's declared `enum`, or — when the action sets `optionsFromServer` — from the round-trip in §7,
+fired **when the dropdown is opened**, not when the toolbar renders. (Opening-time, so a panel with
+four dropdowns does not fire four requests at mount and serve stale lists.)
+
+**An open dropdown is invalidated when its selection changes underneath it.** Options fetched for
+selection A must never be invocable against selection B. The dropdown closes on a selection change, and
+a reply whose selection signature no longer matches is **dropped, not painted** — the same
+`selectionToken` guard the grid already uses for off-window RANGE replies (#53), reused rather than
+reinvented.
+
+```jsonc
+{ "control": "dropdown",
+  "target": { "command": "cmd.setVenue", "param": "venue", "bind": { "orderId": "row.key" } } }
+```
+
+### 4. Icons
+
+`icons: { on, off }` for a toggle; `icon` for a button or dropdown. They are **exclusive by control
+type** — declaring the wrong one is a publish error, not a silent fallback, so a toggle with a single
+`icon` is caught at publish rather than rendering the same glyph in both states.
+
+### 5. Every action is reachable from a menu; `menuLocation` becomes required
+
+Each action appears in **its own surface's menu** — global in the app menu bar, panel in the panel's
+kebab/overflow, view in the view overflow, row in the row context menu. All four surfaces exist today.
+`menuLocation` is **required** from `metadataVersion` 1.9; publish fails naming the action.
+
+Every control type renders in a menu: a **toggle** is a checked menu item, a **dropdown** is a submenu
+of its values.
+
+**Ordering and grouping ship with this slice** (finding A), as **separate fields** — not as syntax
+inside the path. A first draft spelled it `"Order/1_lifecycle@10/Cancel"`; the design gate was right
+that this is only conventionally parseable, needs an escaping rule for a literal `/` or `@` in a label,
+and would reinterpret `menuLocation` strings existing documents already carry. VS Code keeps `group`
+as its own property for the same reason.
+
+```jsonc
+"menuLocation": "Order/Cancel",   // unchanged meaning: a pure `/`-separated path
+"menuGroup": "1_lifecycle",       // optional; groups sort lexicographically, separator between them
+"menuOrder": 10                    // optional; within a group, then declaration order
+```
+
+`menuLocation` therefore keeps **exactly** its ADR-0019 semantics and no existing value changes
+meaning. Group and order are optional; absent, an item sorts after grouped items in declaration order.
+
+**The tie-break is part of the rule, not a follow-up.** Two actions can declare the same `menuGroup`
+and `menuOrder` — most easily an inherited one and an own-scope one. They then sort **nearest scope
+first** (row ▷ view ▷ panel ▷ global, the same precedence ADR-0019 already uses for name resolution),
+then declaration order. Unstated, two documents differing only in declaration order would render
+differently for no visible reason, so it is pinned by a fixture rather than left to the sort's
+implementation.
+
+**At row scope `menuLocation` is a label, not a hierarchy.** A row context menu is flat, so a
+single-segment path is the norm there; `menuGroup`/`menuOrder` still apply and are how a row menu gets
+its separators. Requiring the field at row scope buys the same thing it buys everywhere else — one
+spelling for "what is this called in a menu" — without implying a row submenu tree.
+
+### 5b. `menus[]` is demoted to layout data for lowered items only
+
+ADR-0019 kept `menus[]` alive and said explicitly that it is "not demoted to hint-only **until the
+action schema grows explicit ordering/grouping**". §5 grows exactly that, so the condition ADR-0019
+named is now met and leaving `menus[]` untouched would ship two menu-authoring vocabularies whose
+ordering rules disagree.
+
+From 1.9, `menus[]` carries **only** the `builtin` and `separator` items it lowers into
+`legacy-menu:*` actions, and those generated actions are exempt from §5's required `menuLocation`
+because their position comes from the menu's own item order — they are internal-scope, menu-bar-only,
+and never authored. An app is expected to move to `actions[]` + `menuLocation`; `menus[]` is not
+removed here (that is a later major), but it gains no new capability and cannot express grouping or
+ordering.
+
+### 6. Pins replace toolbar placement entirely
+
+`placement` keeps only `menu | context | row-inline`. **Toolbar presence is purely the pin model.**
+
+**Toolbar membership is declared per container, not as a boolean.** A first draft used
+`pinnable` + `pinnedByDefault`, and the design review found the same defect twice: with no container
+dimension, (a) there is no way to say *which* toolbar an action defaults into, and (b) the capability
+`toolbarSlot()` has today — an **inherited** broader-scope action opting into a subordinate surface via
+`placement: "toolbar"` — is silently lost. Concretely: a panel-scope "Export selected" that should
+appear in every view toolbar beneath it would have had to be duplicated at view scope. So:
+
+```jsonc
+"toolbars": { "view-toolbar": "pinned", "panel-header": "available" }
+```
+
+- keys are toolbar containers — `topbar`, `panel-header`, `view-toolbar`;
+- `"pinned"` = the user may pin it **and** it is pinned by default; `"available"` = the user may pin it,
+  off by default; **absent = not pinnable in that container**, which is the default for every action;
+- naming a container **at or below** the action's own scope is how an inherited action reaches a
+  subordinate toolbar — the replacement for the inherited `placement: "toolbar"` opt-in;
+- naming a container **above** the action's scope (a row action asking for the topbar) is a publish
+  error: an action cannot surface where its context does not exist.
+- `primary` and `placement: "toolbar"` / `"overflow"` are **publish errors** at 1.9, with the error
+  naming `toolbars`.
+
+**Storage generalises ADR-0023.** `chrome.topbar.pins` becomes `chrome.<container>.pins` for those
+three containers. Row scope has no toolbar and is not pinnable. Each is a hidden `string` setting
+holding a JSON array, `[global, app]` scoped, normalised by the existing `pin-policy.ts` (first-wins
+dedupe, 32-entry cap), with the emitted declaration's default = the actions marked `"pinned"` for that
+container.
+
+**One list per container, holding two kinds of entry.** `chrome.topbar.pins` already pins *settings
+items* (ADR-0023). Rather than a second parallel list — which would leave the ordering between a pinned
+setting and a pinned action undefined — actions join the same ordered list under an `action:` prefix:
+
+```jsonc
+["theme.color", "action:save-ws", "action:panel.blotter/cancel-order"]
+```
+
+Bare ids stay settings ids, so **every list stored by ADR-0023 keeps its meaning unchanged** and the
+two namespaces cannot collide. Settings items remain pinnable **only in `topbar`** — that is the
+surface ADR-0023 built them for and the only one with a compact rendition — so a bare settings id in a
+`panel-header` or `view-toolbar` list is pruned as non-renderable, by the same prune-don't-invalidate
+rule below. An action entry is **scope-qualified** (`panel.blotter/cancel-order`),
+because a panel action's identity is `(panelId, name)` and the list is app-scoped. Consequence, stated
+plainly: pinning in one Blotter instance pins in **every** Blotter instance — that is what "per user,
+per app" means, and it is the Office QAT model.
+
+**Stale entries prune; they never invalidate the list.** A `METADATA_UPDATE` can delete, rename or
+re-scope a pinned action, and a rename is indistinguishable from a delete plus a new action, so pins do
+**not** migrate. `pin-policy.ts` already separates the two failure modes and this ADR keeps them
+separate: a **structurally** invalid stored value (not a JSON array of strings) falls back to the
+emitted default, while an entry that no longer resolves is **dropped on read, preserving the order of
+the rest**. A user who has arranged nine actions and loses one to a republish must not lose the other
+eight. Correspondingly, §10's "pin names an unknown or non-pinnable action" is a **publish-time** check
+on the app's declared defaults only — never a runtime invalidation of a user's stored list.
+
+The list is **ordered and user-reorderable**, and reset-to-app-default is the settings row's existing
+reset-to-inherited.
+
+### 7. Server-supplied defaults and options — one new SWP frame pair
+
+A new request/response pair, additive minor protocol bump, registered in `SwpCodec` (Java) and
+`codec.ts` (TS), with shared vectors under `protocol/swp/vectors/codec/`.
+
+- **Request identity is the scope-qualified action, not a bare name.** A first draft said "action id +
+  selection keys"; the design gate was right that action names are unique only *within* a scope, so a
+  bare name cannot identify a panel/view/row action server-side. The request carries the same
+  **scope-qualified id the pin lists use** — `panel.blotter/view0/cancel-order` — plus the `tableRef`
+  the selection belongs to and the **selection keys**. Keys, not rows: the server already holds the
+  rows, and the client's copy can be a tick stale.
+- **Response** carries param values (defaults) and/or option lists (for a dropdown).
+- **Correlated, with the command lifecycle's existing rules.** Each request carries a correlation id,
+  bounded by the target command's `timeoutMs`. A **newer request for the same surface supersedes an
+  older one**, and a reply whose correlation is no longer current is dropped rather than applied — the
+  same discipline as the dropdown's selection-signature guard (§3). Closing the form or dropdown
+  cancels: the client stops waiting and drops any late reply.
+- **Gated in `WELCOME`**, like every other protocol capability (the LOCATE/RANGE precedent, #53). A
+  server that does not advertise it makes `defaultsFromServer` / `optionsFromServer` inert rather than
+  hanging: the form opens on its static defaults and a dropdown shows its declared enum. This is the
+  one place the fail-closed rule below does **not** apply — a capability the peer never claimed is a
+  deployment fact, not a failure, and must not brick every action that declares it.
+- **One-shot.** Fired when the parameter form opens, or when a dropdown opens. No re-firing on edit, no
+  server-authored form schema — defaults and options only.
+- **Fail-closed, per surface.** A form whose defaults request *fails or times out* **does not open**;
+  the error surfaces. This matches the existing `bind` rule, which aborts rather than opening a
+  partially-prefilled form. A dropdown has no form to withhold, so it renders **disabled with the error
+  in its tooltip**.
+
+### 8. `ActionPlugin` — a new SPI in the same plugin artifact
+
+A plugin jar may implement `ActionPlugin` alongside `DataSourcePlugin`, sharing discovery, shading,
+descriptor and packaging (#46) — a new interface, not a new artifact kind. It services command
+execution for action targets and the §7 request. One plugin services many actions, as today.
+
+**Discovery and SPI versioning are per interface, not per artifact.** A descriptor advertises each
+interface it implements with that interface's own version, so an existing data-source-only plugin stays
+valid untouched, and a plugin implementing both negotiates the two independently — a bump to the
+action SPI must not invalidate a plugin's data-source half. The API types stay parent-loaded exactly as
+`DataSourcePlugin`'s do, so child-first isolation (#46) is unaffected.
+
+### 9. Parameter collection moves onto `DialogHost`
+
+The hard-wired `Modal` is replaced by the ADR-0022 presentation framework: metadata declares an allowed
+subset and default per action; the interpreter emits the presentation setting; the user overrides
+through the settings cascade and the in-chrome "present as" switcher. All four presentations, including
+`window`.
+
+```jsonc
+"params": { "presentations": ["floating", "drawer-right", "window"], "default": "floating",
+            "defaultsFromServer": true }
+```
+
+The detached `window` case is a slice of its own: a dialog window already carries its own
+`ConnectionClient`, but the command definition, `CommandTracker` and prefilled values have to be
+carried across, and the §7 fail-closed rule means the defaults round-trip must resolve **before** the
+window opens rather than opening a window that then closes.
+
+**An open form owns an immutable invocation snapshot.** Invoking captures the selection keys, every
+resolved `bind` value and the server defaults *once*; the form then operates on that snapshot alone.
+The consequences are the point, and they apply identically to all four presentations:
+
+- **A selection change does not touch an open form.** It is not re-prefilled, not closed, not
+  re-validated. A form the user has typed into must not silently change its own values because a row
+  elsewhere got clicked — and a form that quietly re-targeted a different selection is worse than one
+  that is out of date, because the submit button looks the same either way.
+- **An owner panel or view closing does not close an open form.** The snapshot already holds
+  everything the submission needs, and `CommandTracker` rides the connection rather than the panel, so
+  the form stays usable. Discarding a half-typed order ticket because an unrelated panel was closed is
+  a worse failure than an orphaned dialog.
+- **What the user sees names what it will act on.** Because a form can outlive both the selection and
+  the panel, it must state its subject — the row keys or the count it captured — rather than leaving
+  the user to assume it follows the grid.
+
+### 10. Validation and fixtures
+
+Every rule above is a `MetadataValidator` check mirrored by an interpreter drop, pinned by shared
+fixtures under `metadata/vectors/actions-framework/` — the existing corpus. New vectors cover: unknown
+`control`; toggle with zero or multiple `state` sources; settings-backed toggle with a target;
+data-backed toggle without one; wrong icon shape for the control type; dropdown with zero or ≥2 unbound
+params; dropdown whose unbound param is not enum-typed; missing `menuLocation`; a
+`menuOrder` that is not an integer; `state.when` declared at global or panel scope; `primary`,
+`placement: "toolbar"` or `placement: "overflow"` at 1.9; a `toolbars` key naming an unknown container;
+a `toolbars` key naming a container **above** the action's own scope; two actions colliding on
+`menuGroup` + `menuOrder` (pinning the tie-break, not rejecting it).
+
+Two rules that are deliberately **not** symmetric between the two sides, because conflating them is
+what would destroy a user's toolbar:
+
+- **publish-time** validates the app's *declared* defaults — a `toolbars` entry must name a real
+  container at or below the action's scope;
+- **runtime** never invalidates a *user's* stored pin list over an unresolvable entry. It prunes that
+  entry and keeps the order of the rest (§6). Only a structurally malformed value falls back to the
+  default, which is `pin-policy.ts`'s existing behaviour.
+
+## Slicing
+
+Each slice is its own MR and its own review. **Every slice carries its own validator rules and its own
+cross-language fixtures** — there is no trailing validation slice. A first draft had one, and the
+design gate was right to reject it: it would have let the two *breaking* slices land while the publish
+checks that define what "breaking" means were still unwritten, so a 1.9 document could be published
+that no validator rejected and the client silently dropped.
+
+| | Slice | Breaking | Depends on |
+|---|---|---|---|
+| 1 | `control` + `icons` + toggle state sources + dropdown inline enum | | — |
+| 2 | Pin model replacing `primary`/`placement`; per-container ordered lists + reorder UI | **yes** | 1 |
+| 3 | `menuLocation` required + `menuGroup`/`menuOrder`; every action in its surface's menu; §5b | **yes** | 1 |
+| 4 | `mode: "submit"` + `confirm` (ADR-0019, deferred, currently fails closed) | | — |
+| 5 | Parameter form onto `DialogHost` + the ADR-0022 pattern, incl. detached `window` | | 4, 6 |
+| 6 | SWP defaults/options frame pair + `WELCOME` capability — protocol minor, both languages, codec vectors | | — |
+| 7 | `ActionPlugin` SPI + plugin host wiring | | 6 |
+
+Slices **1, 4 and 6** are independent and can land first; 5 needs 6 because `defaultsFromServer` is
+part of what the form host must handle, and 7 needs 6 because it services that frame.
+
+**Migration and rollout order.** Slices 2 and 3 land at `metadataVersion` **1.9** (current known set is
+1.0–1.8). A document declaring ≤1.8 keeps validating under its own rules; **1.9 rejects** `primary`,
+`placement: "toolbar"`, `placement: "overflow"`, and a missing `menuLocation`.
+
+ADR-0015's "the client tolerates an unknown minor within a known major" prevents a *version wall*; it
+does **not** by itself make an older client behave correctly against a 1.9 document, which may carry
+`control`, `icons`, `toolbars` and `menuGroup` it has never seen. So the order is fixed and is part of
+the design, not an operational detail:
+
+1. **Clients first** — deploy the interpreter that understands the new fields. An older document is
+   unaffected, since every new field is optional at ≤1.8.
+2. **Server publish gate second** — enable 1.9 validation once clients can read what it permits.
+3. **Bundled app definitions last** — `dev-harness.json`, `dev-harness-v2.json`, `demo.json` and
+   `demo-system.json` move to 1.9 only after both. They all use `primary`, and most of their actions
+   carry no `menuLocation`.
+
+Reversed, step 3 before step 1 publishes a document whose toolbar affordances an older client renders
+from fields it ignores — which is precisely a silent, partial UI rather than a clean failure.
+
+## Alternatives considered
+
+- **A command palette instead of a required `menuLocation`** (finding C). VS Code's model: actions are
+  reachable by default through a searchable palette and opt out, so reachability costs no authoring and
+  `menuLocation` stays optional curation. **Rejected for this ADR** because #148 chose the required
+  field, and a palette is a new surface with its own search, ranking and recency behaviour. It is the
+  recommended follow-up, and the one change that would let slice 3's breaking requirement be relaxed.
+- **N menu contributions per action** (the VS Code model). Rejected: our positional scopes already
+  partition surfaces, and a contribution list is a second placement vocabulary beside `menuLocation`.
+  Cost recorded above.
+- **Keep `placement`, add pinning on top of it.** Rejected in requirements gathering: it leaves two
+  overlapping vocabularies for toolbar presence, and not every action reaches a menu.
+- **Reuse `COMMAND` for the defaults round-trip.** Rejected: a command result is an *outcome*, not a
+  typed value map, so it would need a payload shape anyway — and defaults would then be
+  indistinguishable from a real operation in the audit log.
+- **A virtual table keyed by the selection** for defaults. Rejected: forces every defaults provider to
+  be modelled as a table, awkward for computed one-shot values.
+- **Extend `DataSourcePlugin` with a defaults method.** Rejected: keeps conflating "serves data" with
+  "services actions"; a sibling interface in the same artifact costs no packaging work.
+- **Server-authored form schema** (constraints, visibility, allowed values — the Hydra/Siren maximum).
+  Rejected as out of scope: it makes the form partly server-authored, which is a much larger commitment
+  than prefill. The frame in §7 is shaped so it could carry more later without a second mechanism.
+- **Tri-state toggle over a mixed selection.** Rejected: a third visual state plus a documented
+  "click means turn all on" convention is a click whose effect the control did not show.
+
+## Consequences
+
+- **Positive.** One declaration model covers buttons, toggles and dropdowns at every scope. Every
+  action is reachable without hunting a toolbar. Users curate their own toolbars with an app default and
+  a reset, the model the survey shows is standard. Parameter forms gain the same presentation choice the
+  framework dialogs already have. Server-computed defaults become possible at all. Action servicing gets
+  an SPI that names what it does.
+- **Negative / cost.** Seven slices, two breaking, a protocol minor bump, a new SPI, and edits to every
+  bundled app definition. `placement` is reinterpreted, which touches every toolbar predicate
+  (`toolbarSlot`, `showsInRowMenu`, the panel-header and view-toolbar surfaces). Data-backed toggles at
+  global or panel scope each cost a subscription. Dropdown option lists fetched at open are a
+  point-in-time snapshot — accepted, and the reason the fetch is at open rather than at mount.
+- **Six defects the design gate caught, recorded so they are not re-proposed.** Four are the same
+  shape — *a design that reads fine in prose and has no defined behaviour at the moment something
+  changes underneath it*: a toggle between click and confirmation, a dropdown whose selection moves
+  while it is open, a pinned action a republish deleted, and a defaults reply that arrives late. Each
+  now names its rule. The other two are identity and honesty: a bare action name cannot identify a
+  scoped action on the wire, and a toggle that renders *unchecked* when it simply has no access to the
+  state is lying about server data.
+- **Two defects the design gate caught in the pin model, recorded so they are not re-proposed.** A boolean
+  `pinnable`/`pinnedByDefault` pair looks sufficient and is not: with no container dimension it cannot
+  say which toolbar an action defaults into, and it silently drops `toolbarSlot()`'s inherited-opt-in
+  (§6). And treating an unresolvable pin entry as an invalid list would make one republished action
+  cost a user their whole arranged toolbar (§6, §10).
+- **Reversals recorded.** ADR-0019's "the user does not re-author placement" is reversed for toolbar
+  presence only — the user chooses *what is on a toolbar and in what order*, never what is in a menu or
+  what an action does. ADR-0023's pin list stops being topbar-and-settings-only.
+
+## Follow-ups and explicit non-goals
+
+Two the design gate named that the requirement did not, added here rather than discovered later. (A
+third — the ordering tie-break — is now stated in §5 where the rule lives, rather than deferred.)
+
+- **Accessibility semantics for the new controls and the customisation UI.** A toggle needs
+  `aria-pressed`/`aria-checked` and a pending state a screen reader can announce; a dropdown needs
+  listbox semantics; the pin-reorder affordance needs a keyboard path, because drag-only reordering is
+  not operable. In scope for slices 1 and 2 — named here because "it renders" is not the bar.
+- **Server-side authorization at execution time is unchanged and remains authoritative.** A client
+  acting on stale state — a pinned action whose entitlement was revoked, a snapshot whose rows moved —
+  is rejected by the server exactly as today (ADR-0019: `requiredRoles` is a hide hint; doc 09 is
+  authoritative). Nothing in this ADR moves an authorization decision to the client, and the
+  invocation-snapshot rule in §9 deliberately does not create a trusted client-side context.
+
+
+
+- **Keyboard bindings** (finding B) — not in scope; `name` + scope is already the identifier a binding
+  would reference.
+- **Command palette** (finding C) — recommended next, and the way to relax slice 3.
+- **Split buttons, inline toolbar inputs, radio/segmented groups** — deliberately out of the first
+  control set; each is additive.
+- **Re-firing/dependent defaults** — the §7 frame is one-shot by decision; cascading pickers would need
+  debounce, out-of-order handling and a don't-clobber-user-input rule.
+- **Row-scope pinning** — no toolbar exists at row scope.
