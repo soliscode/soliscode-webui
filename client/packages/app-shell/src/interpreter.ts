@@ -308,6 +308,12 @@ export interface ActionModel {
    */
   control?: ActionControl;
   /**
+   * A data-backed toggle's state source (ADR-0029 §2). Absent on a button, a dropdown, and a
+   * settings-backed toggle — the last reads and writes through its `setting` target instead, so
+   * carrying a second copy here would be two places to disagree about one value.
+   */
+  state?: ToggleState;
+  /**
    * A toggle's two glyphs (ADR-0029 §4). Exclusive with {@link icon} **by control type**: a toggle
    * declares `icons`, a button or dropdown declares `icon`, and using the wrong one drops the action
    * rather than silently rendering one glyph in both states.
@@ -1547,13 +1553,18 @@ function interpretAction(raw: Json, scope: ActionScope['kind']): ActionModel | n
   if (isToggle && (state?.kind === 'setting') !== (raw['target'] == null)) {
     return null;
   }
-  // Slice 1a ships the `setting` form only. A `when`/`table` toggle parses but is dropped, so a
-  // document declaring one degrades to a MISSING control rather than a dead one rendering a state
-  // nothing updates. §2's "`state.when` is invalid at global/panel scope" rule therefore has nothing
-  // left to reject and is deliberately NOT written here — it lands with the data-backed forms in 1b,
-  // where it can be observed. A guard whose outcome another drop already decides looks exactly like a
-  // guard that works.
-  if (state?.kind === 'when' || state?.kind === 'table') {
+  if (state?.kind === 'when' && scope !== 'view' && scope !== 'row') {
+    // §2: only the view and row contexts carry the data an expression can read. Rendering *unchecked*
+    // at global or panel scope would claim "known false" about state the scope can never see — a
+    // control lying about server data and inviting a click based on it. The server rejects this at
+    // publish (it knows the declaring scope); this is the defensive half. Now observable, which is
+    // why it lands here rather than in 1a, where another drop already decided the outcome.
+    return null;
+  }
+  // Slice 1b-2 ships the bound-subscription form; until then a `table` toggle is dropped, so a
+  // document declaring one degrades to a MISSING control rather than one rendering a state nothing
+  // updates.
+  if (state?.kind === 'table') {
     return null;
   }
   let target: ActionTarget | null;
@@ -1596,6 +1607,7 @@ function interpretAction(raw: Json, scope: ActionScope['kind']): ActionModel | n
     ...(raw['primary'] === true ? { primary: true } : {}),
     ...(control !== undefined ? { control } : {}),
     ...(icons !== undefined ? { icons } : {}),
+    ...(state !== undefined && state !== null && state.kind === 'when' ? { state } : {}),
   };
 }
 
