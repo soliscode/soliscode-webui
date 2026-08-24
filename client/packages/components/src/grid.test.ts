@@ -3181,6 +3181,7 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
           delete button.dataset['for'];
           button.textContent = '';
         },
+        controls: () => [button],
         dispose: () => log.push('dispose'),
       };
     };
@@ -3194,6 +3195,9 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
     const rec = recorder();
     const grid = new SolisGrid(container, ctl.source, {
       columns: [{ id: 'symbol', title: 'Symbol' }],
+      // `mountTableView` always enables this, and the cell's ARIA identity is gated on it — testing
+      // without it would exercise a configuration the shell never produces.
+      keyboardNavigation: true,
       rowActions: { width, create: rec.create },
     });
     return { container, grid, ctl, rec };
@@ -3276,6 +3280,29 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
     expect(
       container.querySelector('.sc-row[data-key="A"]')?.classList.contains('sc-selected')
     ).toBe(false);
+    grid.destroy();
+    container.remove();
+  });
+
+  it('gives the action cell an ARIA identity, so it can be a focus target', () => {
+    // `applyFocusRing` points `aria-activedescendant` at a CELL ID. Skipping the whole per-column block
+    // to protect the controls left the action cell with no id — a focus target announcing nothing.
+    const { container, grid } = mount(ROWS);
+    const cell = container.querySelector<HTMLElement>('.sc-row[data-key="A"] .sc-row-actions');
+    expect(cell?.id).toBeTruthy();
+    expect(cell?.getAttribute('aria-colindex')).toBe('2'); // after the one data column
+    grid.destroy();
+    container.remove();
+  });
+
+  it('releases and disposes handles when setColumns discards every row', () => {
+    // setColumns rebuilds the body because the cells differ by column, which makes it a row-unbind
+    // path exactly like the recycle in render(). Leaving it out leaked a handle per column change.
+    const { container, grid, rec } = mount(ROWS);
+    rec.log.length = 0;
+    grid.setColumns([{ id: 'symbol', title: 'Symbol' }]);
+    expect(rec.log.filter((e) => e === 'release').length).toBe(2);
+    expect(rec.log.filter((e) => e === 'dispose').length).toBe(2);
     grid.destroy();
     container.remove();
   });

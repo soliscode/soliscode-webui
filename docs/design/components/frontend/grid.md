@@ -168,10 +168,25 @@ tab sequence (`tabIndex = -1`). A viewport of 50 rows therefore adds zero tab st
 reason the grid is a single tab stop to begin with.
 
 **Cell interaction, entered explicitly.** On the action cell, **Enter** disables grid navigation and
-moves DOM focus to the first affordance. Inside the cell: Arrow keys move between affordances by roving
-tabindex — the same mechanism the header column menu already uses — Enter/Space activates, **Escape**
-exits back to grid navigation (`returnFocusToRoot`, active cell preserved), and **Tab** exits the mode
-*without* preventing default, so focus leaves the grid naturally and the single-tab-stop contract holds.
+moves DOM focus to the first affordance. This needs an explicit branch *ahead of* the existing Enter
+handling, which opens the editor on an editable cell and otherwise fires `onRowActivate` — the synthetic
+column is not editable, so without the branch Enter would activate the row instead. Inside the cell:
+Arrow keys move between affordances by roving tabindex — the same mechanism the header column menu
+already uses — Enter/Space activates, **Escape** exits back to grid navigation (`returnFocusToRoot`,
+active cell preserved), and **Tab** exits the mode *without* preventing default, so focus leaves the
+grid naturally and the single-tab-stop contract holds.
+
+**The root's focus attributes change with the mode.** Mixing virtual and real focus is the way this
+design fails quietly, so while DOM focus is inside a cell the root **clears `aria-activedescendant`**
+(it is no longer describing where focus is) and takes **`tabIndex = -1`**. The second is not cosmetic:
+with both the root and the active affordance at `tabIndex = 0`, Shift+Tab lands back on the root instead
+of leaving the grid backwards. Both are restored on every exit.
+
+**The grid drives the affordances, so the handle has to expose them.** `RowActionCellHandle` therefore
+returns its focusable controls in visual order, and the grid — not the caller — owns their `tabIndex`:
+it normalises them to `-1` after every `create`/`update`, roves the active one to `0`, and focuses by
+index. Leaving tabbability to the caller would put every affordance of every visible row back in the tab
+sequence the moment a caller forgot, which is precisely the failure this design exists to prevent.
 
 Two properties fall out rather than needing machinery:
 
@@ -180,12 +195,20 @@ Two properties fall out rather than needing machinery:
 - **The mode is tracked by `(rowKey, affordance index)`, never by element.** Like `focusCell`, it
   therefore survives re-sort and rebind, and a recycled cell cannot inherit it.
 
-**Recycling is the failure case, and it has a precedent.** DOM focus genuinely lives inside a row here,
-so a row that scrolls out while its affordance is focused would strand focus on an element about to be
-re-bound to a *different* row. The editor has this exact problem and solves it in `render()` — *"the
-edited row scrolled out of the window — cancel, don't commit"* — so cell-interaction mode exits the same
-way, at the same point, returning focus to the root. If the same row re-binds while the mode is active,
-focus is restored to the same affordance by key.
+**Every path that unbinds a row must exit the mode**, because DOM focus genuinely lives inside a row
+here: a row that goes away while its affordance is focused strands focus on an element about to be
+re-bound to a *different* row, or on nothing at all. The editor has this exact problem and solves it in
+`render()` — *"the edited row scrolled out of the window — cancel, don't commit"* — so the mode exits
+the same way, at the same point. Recycling is not the only such path, and the others are easy to miss:
+
+- **`setColumns`** discards every bound and pooled row to rebuild the body — exit first, then release
+  and dispose the discarded handles (a gap that had already merged before this design was gated);
+- **`Cmd/Ctrl+F`** is deliberately *not* gated on `event.target === root`, so it fires from inside the
+  cell; `openQuickSearch` exits the mode before focusing its input;
+- **visibility going false** on a `keepMounted` panel leaves focus inside hidden content, so it exits
+  too.
+
+If the same row re-binds while the mode is active, focus is restored to the same affordance by index.
 
 **Pointer.** A click activates the affordance and leaves DOM focus on it, so the keyboard continues from
 where the mouse left off; the cell's `mousedown` handler stops propagation (no row selection or

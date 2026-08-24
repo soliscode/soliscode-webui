@@ -102,6 +102,16 @@ export interface RowActionColumn {
 
 /** One pooled action cell's lifecycle. See {@link RowActionColumn.create}. */
 export interface RowActionCellHandle {
+  /**
+   * The cell's focusable affordances, in visual order.
+   *
+   * The GRID owns their `tabIndex` and their focus, not the caller: it normalises them to `-1` after
+   * every `create`/`update`, roves the active one to `0`, and focuses by index (grid.md,
+   * *Inline row affordances, and how focus works*). Left to the caller, one forgotten `tabIndex` would
+   * put every affordance of every visible row back into the page tab sequence — the failure the
+   * single-tab-stop grid contract exists to prevent.
+   */
+  controls(): HTMLElement[];
   /** Bind or refresh for a row. Called on every (re)bind and on every update that touches the row. */
   update(row: PanelRow): void;
   /**
@@ -2867,10 +2877,16 @@ export class SolisGrid {
     }
 
     // The body cells differ by column (count/order), so discard every pooled/bound row and rebuild.
+    // Their action handles go with them: this is a row-unbind path like the recycle in `render()`, and
+    // leaving it out leaked every handle a column change had ever built. Found in the focus design's
+    // gate, in code that had already merged.
     for (const entry of this.bound.values()) {
+      entry.actions?.release();
+      entry.actions?.dispose();
       entry.el.remove();
     }
     for (const entry of this.pool) {
+      entry.actions?.dispose();
       entry.el.remove();
     }
     this.bound.clear();
@@ -3126,11 +3142,19 @@ export class SolisGrid {
     const states = this.cellStates.get(row.key);
     const tree = this.hierarchical ? treeMeta(row) : undefined;
     this.columns.forEach((column, i) => {
+      const cell = entry.cells[i];
       if (column.id === ROW_ACTION_COLUMN_ID) {
-        return; // the value path rewrites textContent, which would erase the controls
+        // Skip the VALUE write (it rewrites textContent, which would erase the controls) — but not the
+        // cell's ARIA identity. `applyFocusRing` points `aria-activedescendant` at a cell id, so an
+        // action cell without one is a focus target that announces nothing. Found in the focus design's
+        // gate, in code that had already merged.
+        if (cell && this.keyboardNav) {
+          cell.id = this.cellDomId(row.key, column.id);
+          cell.setAttribute('aria-colindex', String(i + 1));
+        }
+        return;
       }
       const value = row.fields[column.id];
-      const cell = entry.cells[i];
       if (cell) {
         if (i === 0 && tree) {
           this.paintTreeCell(cell, value, row.key, tree.depth, tree.hasChildren);
