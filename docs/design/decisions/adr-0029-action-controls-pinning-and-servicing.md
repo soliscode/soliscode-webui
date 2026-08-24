@@ -1,6 +1,7 @@
 # ADR-0029 — Action controls, user-pinned toolbars, menu completeness, and server-serviced parameter collection
 
-- **Status**: Proposed (design gate pending)
+- **Status**: Accepted (Codex design gate 2026-08-24, four rounds: reject → approve-with-changes; all
+  22 findings folded in below)
 - **Issue**: #148
 - **Date**: 2026-08-24
 - **Amends**: **ADR-0019** — reverses its "user-rearrangeable action placement" rejection, and retires
@@ -157,10 +158,15 @@ their own invocation model, and it produces publish-time checks rather than runt
 - **Pending, never optimistic.** Between the click and the authoritative state, a data-backed toggle
   shows a **pending** state and is **disabled** — it does not flip early. An optimistic flip that
   silently reverts is exactly the wrong failure for an operations UI, and it is indistinguishable from
-  a successful change until the revert. **A successful command does not clear pending — only the
-  bound state changing does.** A first draft cleared on either, and the design gate found the race: a
+  a successful change until the revert. **Pending ends when the bound state is *observed to equal*
+  the requested value — not when it changes, and not on command success.** A first draft cleared on either, and the design gate found the race: a
   command can reach terminal success *before* its delta arrives, which would re-enable a control still
-  showing the old value and admit a duplicate set. Success is an acknowledgement, not the state. A
+  showing the old value and admit a duplicate set. Success is an acknowledgement, not the state.
+
+  Equality rather than *change*, because a change-triggered rule deadlocks on a **no-op set**: if the
+  authoritative state already holds the requested value — a stale local render, or another user got
+  there first — no delta ever arrives and the control stays pending forever. The predicate is evaluated
+  on every authoritative update **and once on entering pending**, so a no-op set clears immediately. A
   **failure** clears pending with the error, and a `COMMAND_TIMEOUT` lands in the existing
   **unknown-outcome** treatment (doc 07 `unknownOutcomeGuidance`) rather than guessing.
 - **The target carries the desired state, not "flip".** The framework binds the *next* value, so the
@@ -214,6 +220,13 @@ as its own property for the same reason.
 
 `menuLocation` therefore keeps **exactly** its ADR-0019 semantics and no existing value changes
 meaning. Group and order are optional; absent, an item sorts after grouped items in declaration order.
+
+**The tie-break is part of the rule, not a follow-up.** Two actions can declare the same `menuGroup`
+and `menuOrder` — most easily an inherited one and an own-scope one. They then sort **nearest scope
+first** (row ▷ view ▷ panel ▷ global, the same precedence ADR-0019 already uses for name resolution),
+then declaration order. Unstated, two documents differing only in declaration order would render
+differently for no visible reason, so it is pinned by a fixture rather than left to the sort's
+implementation.
 
 **At row scope `menuLocation` is a label, not a hierarchy.** A row context menu is flat, so a
 single-segment path is the norm there; `menuGroup`/`menuOrder` still apply and are how a row menu gets
@@ -375,8 +388,10 @@ fixtures under `metadata/vectors/actions-framework/` — the existing corpus. Ne
 `control`; toggle with zero or multiple `state` sources; settings-backed toggle with a target;
 data-backed toggle without one; wrong icon shape for the control type; dropdown with zero or ≥2 unbound
 params; dropdown whose unbound param is not enum-typed; missing `menuLocation`; a
-`menuOrder` that is not an integer; `primary` or `placement: "toolbar"` at 1.9; a `toolbars` key naming an unknown
-container; a `toolbars` key naming a container **above** the action's own scope.
+`menuOrder` that is not an integer; `state.when` declared at global or panel scope; `primary`,
+`placement: "toolbar"` or `placement: "overflow"` at 1.9; a `toolbars` key naming an unknown container;
+a `toolbars` key naming a container **above** the action's own scope; two actions colliding on
+`menuGroup` + `menuOrder` (pinning the tie-break, not rejecting it).
 
 Two rules that are deliberately **not** symmetric between the two sides, because conflating them is
 what would destroy a user's toolbar:
@@ -459,7 +474,7 @@ from fields it ignores — which is precisely a silent, partial UI rather than a
   a reset, the model the survey shows is standard. Parameter forms gain the same presentation choice the
   framework dialogs already have. Server-computed defaults become possible at all. Action servicing gets
   an SPI that names what it does.
-- **Negative / cost.** Eight slices, two breaking, a protocol minor bump, a new SPI, and edits to every
+- **Negative / cost.** Seven slices, two breaking, a protocol minor bump, a new SPI, and edits to every
   bundled app definition. `placement` is reinterpreted, which touches every toolbar predicate
   (`toolbarSlot`, `showsInRowMenu`, the panel-header and view-toolbar surfaces). Data-backed toggles at
   global or panel scope each cost a subscription. Dropdown option lists fetched at open are a
@@ -482,16 +497,13 @@ from fields it ignores — which is precisely a silent, partial UI rather than a
 
 ## Follow-ups and explicit non-goals
 
-Three the design gate named that the requirement did not, added here rather than discovered later:
+Two the design gate named that the requirement did not, added here rather than discovered later. (A
+third — the ordering tie-break — is now stated in §5 where the rule lives, rather than deferred.)
 
 - **Accessibility semantics for the new controls and the customisation UI.** A toggle needs
   `aria-pressed`/`aria-checked` and a pending state a screen reader can announce; a dropdown needs
   listbox semantics; the pin-reorder affordance needs a keyboard path, because drag-only reordering is
   not operable. In scope for slices 1 and 2 — named here because "it renders" is not the bar.
-- **Deterministic ordering when two actions collide.** `menuGroup`/`menuOrder` order *within* a
-  surface, but an inherited action and an own-scope action can declare the same group and order. The
-  tie-break must be stated (nearest scope first, then declaration order) or two documents that differ
-  only in declaration order will render differently for no visible reason.
 - **Server-side authorization at execution time is unchanged and remains authoritative.** A client
   acting on stale state — a pinned action whose entitlement was revoked, a snapshot whose rows moved —
   is rejected by the server exactly as today (ADR-0019: `requiredRoles` is a hide hint; doc 09 is
