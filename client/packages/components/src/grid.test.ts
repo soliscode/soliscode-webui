@@ -3181,7 +3181,7 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
           delete button.dataset['for'];
           button.textContent = '';
         },
-        controls: () => [button],
+        controls: () => [{ id: 'act', el: button }],
         dispose: () => log.push('dispose'),
       };
     };

@@ -100,18 +100,30 @@ export interface RowActionColumn {
   create(cell: HTMLElement): RowActionCellHandle;
 }
 
+/** One focusable affordance in an action cell, tagged with the action it invokes. */
+export interface RowAffordance {
+  /** The action's id — stable across rebinds, unlike the control's position. */
+  id: string;
+  el: HTMLElement;
+}
+
 /** One pooled action cell's lifecycle. See {@link RowActionColumn.create}. */
 export interface RowActionCellHandle {
   /**
-   * The cell's focusable affordances, in visual order.
+   * The cell's focusable affordances, in visual order, each with the **stable id of the action it
+   * invokes**.
    *
    * The GRID owns their `tabIndex` and their focus, not the caller: it normalises them to `-1` after
-   * every `create`/`update`, roves the active one to `0`, and focuses by index (grid.md,
-   * *Inline row affordances, and how focus works*). Left to the caller, one forgotten `tabIndex` would
-   * put every affordance of every visible row back into the page tab sequence — the failure the
+   * every `create`/`update`, roves the active one to `0`, and restores focus BY ID (grid.md, *Inline
+   * row affordances, and how focus works*). Left to the caller, one forgotten `tabIndex` would put
+   * every affordance of every visible row back into the page tab sequence — the failure the
    * single-tab-stop grid contract exists to prevent.
+   *
+   * Identified rather than positional because position is display order and nothing more: an action
+   * hidden by a guard, or one inserted ahead of it, shifts everything after — and restoring position 1
+   * would silently arm a *different* action for the next Enter.
    */
-  controls(): HTMLElement[];
+  controls(): RowAffordance[];
   /** Bind or refresh for a row. Called on every (re)bind and on every update that touches the row. */
   update(row: PanelRow): void;
   /**

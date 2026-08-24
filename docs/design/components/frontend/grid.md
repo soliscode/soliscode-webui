@@ -176,6 +176,17 @@ already uses — Enter/Space activates, **Escape** exits back to grid navigation
 active cell preserved), and **Tab** exits the mode *without* preventing default, so focus leaves the
 grid naturally and the single-tab-stop contract holds.
 
+**Restoring the root's tab stop is a timing problem, not an assignment.** Restoring `tabIndex = 0`
+synchronously in the Tab keydown puts the root back in the sequence *before the browser performs the
+move*, so **Shift+Tab lands on the root** — recreating the exact trap `tabIndex = -1` was added to
+avoid. So the two exit kinds restore differently:
+
+- **Escape and every forced exit** restore immediately and focus the root; that is the point of them.
+- **Tab / Shift+Tab** must let the browser's default move happen while the root is still untabbable.
+  Restoration therefore hangs off **`focusout` on the grid subtree**, firing once focus has actually
+  landed outside it. That handler is the right home regardless of how focus left, so it also covers a
+  click elsewhere on the page.
+
 **The root's focus attributes change with the mode.** Mixing virtual and real focus is the way this
 design fails quietly, so while DOM focus is inside a cell the root **clears `aria-activedescendant`**
 (it is no longer describing where focus is) and takes **`tabIndex = -1`**. The second is not cosmetic:
@@ -206,9 +217,21 @@ the same way, at the same point. Recycling is not the only such path, and the ot
 - **`Cmd/Ctrl+F`** is deliberately *not* gated on `event.target === root`, so it fires from inside the
   cell; `openQuickSearch` exits the mode before focusing its input;
 - **visibility going false** on a `keepMounted` panel leaves focus inside hidden content, so it exits
-  too.
+  too;
+- **any store-driven row disappearance**, which is the general case and reaches `render()`'s removal
+  loop by many routes — a filter or sort change, an ancestor collapsing, a resnapshot or repoint, a
+  delete delta. Naming only "scroll recycling" would invite an implementation that special-cases the
+  one route it was written against;
+- **`destroy()`** — a panel unmount or a terminal STALE reload — where the mode must exit before the
+  DOM it points into is gone.
 
-If the same row re-binds while the mode is active, focus is restored to the same affordance by index.
+If the same row re-binds while the mode is active, focus is restored to the same affordance **by its
+action id, not by index**. Index is display order and nothing more: an action that becomes hidden by a
+guard, or one inserted ahead of it, shifts every position after it, and restoring position 1 would
+silently arm a *different* action for the next Enter. That is the same class of defect as the
+recycled-row state this design already guards — an identity reused for something else. `controls()`
+therefore returns identified controls, and if the remembered id is gone on rebind the mode **exits**
+rather than clamping to a neighbour.
 
 **Pointer.** A click activates the affordance and leaves DOM focus on it, so the keyboard continues from
 where the mouse left off; the cell's `mousedown` handler stops propagation (no row selection or
