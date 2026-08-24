@@ -3,7 +3,8 @@
 - **Status**: Accepted (Codex design gate 2026-08-24, four rounds: reject → approve-with-changes; all
   22 findings folded in below). **Amended 2026-08-24** during slice 1b-1 — a data-backed `state.when`
   toggle renders inline in the grid row and is row-scope only, because §2's pending rule needs an
-  observer and no action surface is one (see the amendment under §2).
+  observer and no action surface is one (see the amendment under §2); the amendment passed its own
+  gate 2026-08-24, two rounds: approve-with-changes → approve.
 - **Issue**: #148
 - **Date**: 2026-08-24
 - **Amends**: **ADR-0019** — reverses its "user-rearrangeable action placement" rejection, and retires
