@@ -1,7 +1,9 @@
 # ADR-0029 — Action controls, user-pinned toolbars, menu completeness, and server-serviced parameter collection
 
 - **Status**: Accepted (Codex design gate 2026-08-24, four rounds: reject → approve-with-changes; all
-  22 findings folded in below)
+  22 findings folded in below). **Amended 2026-08-24** during slice 1b-1 — a data-backed `state.when`
+  toggle renders inline in the grid row and is row-scope only, because §2's pending rule needs an
+  observer and no action surface is one (see the amendment under §2).
 - **Issue**: #148
 - **Date**: 2026-08-24
 - **Amends**: **ADR-0019** — reverses its "user-rearrangeable action placement" rejection, and retires
@@ -172,6 +174,63 @@ their own invocation model, and it produces publish-time checks rather than runt
 - **The target carries the desired state, not "flip".** The framework binds the *next* value, so the
   command is a set, and a duplicate or double click is idempotent rather than a second inversion.
   A settings-backed toggle has no such window — the write is local and immediate.
+
+#### Amendment (2026-08-24) — a data-backed toggle must be able to OBSERVE, so it renders in the row
+
+Found implementing slice 1b-1, and it re-opens where these toggles live rather than how they behave.
+
+§2's pending rule — *pending ends when the observed state equals the requested value* — has a
+precondition nobody wrote down: **the control must be able to observe the authoritative value.** No
+action surface can.
+
+- The **view toolbar** reads `state.when` against `selection.rows`, and `selection-store.ts` says in
+  its own header that "the grid only pushes on a genuine selection-set change (**not on a data
+  rebind**), so this stays low-rate". That is deliberate — ADR-0019 B0 keeps action surfaces off the
+  data plane, per L3's requirement that actions never ride the hot path. So the toolbar never sees a
+  row's value change: the toggle shows stale data and pends forever.
+- The **row menu** is worse: it is transient and closes on invoke, so there is no surface left to
+  render a pending state at all.
+
+So §2 and ADR-0019 B0 want opposite things, and the gate did not catch it because the rounds asked
+about the pending *race* and never about whether anything could observe. The rule was right; it had
+nowhere to hold.
+
+**Decision: a `state.when` toggle renders INLINE IN THE GRID ROW, and is row-scope only.** The grid is
+the one surface that already holds live data and re-renders on delta, so observation is free there and
+the pending rule holds as written. A `state.when` toggle declared at view scope, or placed on a
+toolbar or in a menu, is a publish error — the same both-sides treatment as every other rule here.
+
+**This makes the two state sources genuinely different things, which is why both exist.** The
+distinction was implicit before and is now the point:
+
+| Source | Observes via | Valid where |
+|---|---|---|
+| `state.when` | the **row the grid is rendering** — no subscription, no cost, but only where a row is being drawn | row-inline only |
+| `state.table` | **its own subscription** — it brings live data with it, and pays for it | any scope, including toolbars |
+
+`state.table` therefore keeps the reach `state.when` loses. It is slice 1b-2 and is unaffected by this
+amendment.
+
+**Prerequisite: inline row affordances do not exist.** `placement: "row-inline"` is declared and never
+implemented — `showsInRowMenu` routes it to the row menu, its own comment calling that "a TEMPORARY
+fallback here until inline row affordances land", and `SolisGrid` renders no per-row action of any
+kind. Building them is therefore the first half of this work, and it is worth more than the toggle: it
+discharges ADR-0019's deferred inline `rowActions` and gives every row action a home. The cost
+ADR-0029 already named stands — an interactive control inside a **recycling, virtualised row pool** is
+where this gets hard, and the pool's reuse is precisely what a stateful control must survive.
+
+**Alternatives rejected.** Extending the selection store to track value deltas puts action surfaces on
+the data plane, which is the thing ADR-0019 B0 exists to prevent — and the toggle would still be
+absent from the one surface that renders per row. Dropping the pending contract for a fire-and-forget
+toggle with a failure toast reverses §2's central decision, which three gate rounds refined; an
+optimistic flip that silently reverts is the wrong failure for an operations UI, and that has not
+changed. Restricting to row menus leaves the contract formally unmet: the menu closes on invoke, so
+"pending" would be a state nothing ever shows.
+
+**Re-slicing.** Slice 1b splits again: **1b-1a** builds inline row affordances in the grid (row-scope
+actions as inline controls, surviving row recycling); **1b-1b** puts `state.when` toggles on that
+surface; **1b-2** is unchanged. The declarative half already merged — parsing, the scope rules, the
+validator and the vectors — stays, with `state.when`'s valid scope narrowing from view+row to row.
 
 ### 3. Dropdown — one action, one inline enum parameter
 
@@ -413,6 +472,7 @@ that no validator rejected and the client silently dropped.
 | | Slice | Breaking | Depends on |
 |---|---|---|---|
 | 1 | `control` + `icons` + toggle state sources + dropdown inline enum | | — |
+| 1b-1a | Inline row affordances in the grid (prerequisite; discharges ADR-0019's deferred inline `rowActions`) | | 1 |
 | 2 | Pin model replacing `primary`/`placement`; per-container ordered lists + reorder UI | **yes** | 1 |
 | 3 | `menuLocation` required + `menuGroup`/`menuOrder`; every action in its surface's menu; §5b | **yes** | 1 |
 | 4 | `mode: "submit"` + `confirm` (ADR-0019, deferred, currently fails closed) | | — |
