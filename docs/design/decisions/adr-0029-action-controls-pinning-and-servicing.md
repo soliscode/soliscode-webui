@@ -251,6 +251,44 @@ follows directly from the finding above — **`selection.rows` may not be a subs
 is the stale snapshot that caused this amendment, and keying a live subscription off it would rebuild
 the same defect one layer down.
 
+#### The bound form, as gated (2026-08-25, slice 1b-2)
+
+The four questions above were answered at a design gate, which returned *proceed with changes*. The
+answers are the contract:
+
+- **Which keys are valid.** A subscription identity must be an **identity, not a snapshot**. The key
+  expression may read `row.*` (row scope only), `selection.keys`, the `app`/`panel`/`view` ids, and
+  literals — and may **not** read `selection.rows`, at any scope. `selection.keys` is admissible
+  exactly where `selection.rows` is not: a key is permanent and the subscription re-reads the value,
+  so only the *set* changes, and that change legitimately updates the filter. An **unanalysable** use
+  of `selection` is rejected too — an expression that cannot be proven not to read `rows` is not
+  proven safe. The key may resolve to a scalar (one subject) or a list (N).
+- **What a multi-subject toggle subscribes to: ONE subscription**, never one per subject. The key set
+  becomes a server-side membership filter (`in`, or `eq` for a single key, matching the gauge), with
+  the viewport derived from the **subject set** and never from a grid window. At row scope the owner
+  is the action **column**, whose subject set is the keys its pooled cells are bound to.
+- **Every observation carries the generation of the subject set it belongs to.** `updateFilter` does
+  not empty the store, so rows delivered for the previous filter are still present the instant after
+  the set changes; resolving a current subject from them is a stale read wearing a live one's clothes.
+- **The bound is 256** — the server's own `RowFilters.MAX_IN_VALUES`, not an independent limit. Above
+  it the toggle is **unknown** and opens nothing. Truncating is never an option: it answers a
+  determinate-looking question about a set the user did not ask about.
+- **Unresolved is unknown, never false**: a key that throws or yields nothing, a key matching no row,
+  an absent column, or a set over the cap all read unknown and disable the control.
+- **Pending is keyed per SUBJECT**, not per surface and not per subject-set. A subject leaving the set
+  stops contributing to what the control shows *without* completing or failing its entry — the command
+  is still in flight for that row, and that row is still what it will be confirmed against.
+- **Two surfaces showing the same action get two subscriptions.** Sharing is an optimization, not a
+  semantic requirement.
+
+**Publish-time**, both sides: the table is declared and has **exactly one** key column (the gauge rule,
+which exists because an unfiltered subscribe once sat behind a forever-awaiting dial); the column is a
+declared **`bool`** column of it (`Boolean("false")` is `true`, so a string column would render the
+opposite of what it says); the key parses and obeys the scope rule; and the action carries a `command`
+target. The Java half analyses roots at **token** level rather than porting an AST — a property is
+always the IDENT after a DOT and a root is always an IDENT that is not, which is narrower than the AST
+question and avoids a second implementation of a subtle rule.
+
 **Prerequisite: inline row affordances do not exist.** `placement: "row-inline"` is declared and never
 implemented — `showsInRowMenu` routes it to the row menu, its own comment calling that "a TEMPORARY
 fallback here until inline row affordances land", and `SolisGrid` renders no per-row action of any
