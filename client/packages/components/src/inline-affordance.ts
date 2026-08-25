@@ -62,10 +62,16 @@ export function createInlineAffordance(): InlineAffordance {
         el.setAttribute('aria-pressed', String(model.pressed));
         el.setAttribute('data-pressed', String(model.pressed));
       }
-      // NB: the in-flight `pending` state belongs to data-backed toggles (slice 1b-1b). It is absent
-      // from `LabeledActionModel` today, and when it lands it lands in the model and BOTH renderers
-      // together — a state one renderer knows about and the other does not is the drift this shared
-      // model exists to prevent.
+      // In-flight (ADR-0029 §2): announced, and left showing the OLD state. The React twin does the
+      // same — a state one renderer knows about and the other does not is the drift the shared model
+      // exists to prevent, which is why they landed together.
+      if (model.pending === true) {
+        el.setAttribute('aria-busy', 'true');
+        el.setAttribute('data-pending', 'true');
+      } else {
+        el.removeAttribute('aria-busy');
+        el.removeAttribute('data-pending');
+      }
 
       const wantIcon = labelStyle === 'icon' || labelStyle === 'both';
       // Keyed on the ref so a per-frame update does not rebuild an unchanged SVG — the cell is hot.

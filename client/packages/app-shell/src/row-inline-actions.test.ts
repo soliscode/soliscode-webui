@@ -1,3 +1,4 @@
+import type { CommandDefinition } from '@soliscode/components';
 import { compile } from '@soliscode/expr';
 import { describe, expect, it, vi } from 'vitest';
 
@@ -6,6 +7,7 @@ import type { FieldVal, PanelRow } from '@soliscode/connection';
 import type { ScopedAction } from './action-placement.js';
 import type { ActionModel } from './interpreter.js';
 import { rowInlineColumn, showsInline } from './row-inline-actions.js';
+import { TogglePendingStore } from './toggle-pending.js';
 
 const action = (over: Partial<ActionModel> = {}): ActionModel => ({
   id: 'cancel',
@@ -234,5 +236,157 @@ describe('guard memoization — keeping evaluation off the hot path (ADR-0019 L3
     handle.update(row({ status: 'OPEN' }));
     expect(cell.querySelector('button')?.disabled).toBe(false);
     handle.dispose();
+  });
+});
+
+describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)', () => {
+  const toggle = (over: Partial<ActionModel> = {}): ActionModel => ({
+    id: 'active',
+    label: 'Active',
+    control: 'toggle',
+    icons: { on: 'check', off: 'close' },
+    placement: 'row-inline',
+    state: { kind: 'when', when: compile("row.status == 'ACTIVE'") },
+    target: { kind: 'command', command: 'cmd.setActive', bind: { on: compile('state.next') } },
+    ...over,
+  });
+
+  const command: CommandDefinition = {
+    id: 'cmd.setActive',
+    title: 'Set active',
+    params: [],
+    timeoutMs: 5000,
+    unknownOutcomeGuidance: 'unknown',
+  };
+
+  function buildToggle(pending = new TogglePendingStore()) {
+    const submit = vi.fn(() => ({
+      correlation: 1,
+      state: () => ({ phase: 'sent' }) as never,
+      onChange: () => () => undefined,
+      settled: new Promise<never>(() => undefined),
+    }));
+    const column = rowInlineColumn({
+      actions: [scoped(toggle())],
+      appId: 'app',
+      panelId: 'panel.x',
+      viewId: 'grid',
+      labelStyle: 'icon',
+      invoke: vi.fn(),
+      toggles: {
+        pending,
+        viewKey: 'panel.x/grid',
+        tracker: { submit },
+        command: () => command,
+        onFailure: vi.fn(),
+      },
+    });
+    if (!column) {
+      throw new Error('expected a column');
+    }
+    const cell = document.createElement('div');
+    const handle = column.create(cell);
+    return { handle, cell, submit, pending, button: () => cell.querySelector('button') };
+  }
+
+  it('renders pressed from the ROW, and follows a delta', () => {
+    const { handle, button } = buildToggle();
+    handle.update(row({ status: 'ACTIVE' }));
+    expect(button()?.getAttribute('aria-pressed')).toBe('true');
+    handle.update(row({ status: 'DONE' }));
+    expect(button()?.getAttribute('aria-pressed')).toBe('false');
+    handle.dispose();
+  });
+
+  it('submits the NEXT state as a SET, not a flip', () => {
+    const { handle, submit, button } = buildToggle();
+    handle.update(row({ status: 'ACTIVE' }));
+    button()?.click();
+    expect(submit).toHaveBeenCalledWith('cmd.setActive', { on: false }, { timeoutMs: 5000 });
+    handle.dispose();
+  });
+
+  it('shows the OLD state, disabled and aria-busy, while the request is in flight', () => {
+    // Pending, never optimistic: an early flip that silently reverts is indistinguishable from
+    // success until the revert.
+    const { handle, button } = buildToggle();
+    handle.update(row({ status: 'ACTIVE' }));
+    button()?.click();
+    handle.update(row({ status: 'ACTIVE' })); // the delta confirming the SET has not arrived
+    expect(button()?.getAttribute('aria-pressed')).toBe('true'); // NOT flipped early
+    expect(button()?.disabled).toBe(true);
+    expect(button()?.getAttribute('aria-busy')).toBe('true');
+    handle.dispose();
+  });
+
+  it('stops pending once the DATA agrees with what was asked for', () => {
+    const { handle, button } = buildToggle();
+    handle.update(row({ status: 'ACTIVE' }));
+    button()?.click();
+    handle.update(row({ status: 'DONE' })); // the authoritative value arrives
+    expect(button()?.getAttribute('aria-pressed')).toBe('false');
+    expect(button()?.disabled).toBe(false);
+    expect(button()?.hasAttribute('aria-busy')).toBe(false);
+    handle.dispose();
+  });
+
+  it('refuses a second click while in flight — the control is disabled', () => {
+    const { handle, submit, button } = buildToggle();
+    handle.update(row({ status: 'ACTIVE' }));
+    button()?.click();
+    button()?.click();
+    expect(submit).toHaveBeenCalledTimes(1);
+    handle.dispose();
+  });
+
+  it('is disabled, and sends nothing, when the state is UNKNOWN', () => {
+    // `row.missing` is "this row does not say", not "inactive". Rendering unchecked would invite a
+    // click based on state never read.
+    const unknown = rowInlineColumn({
+      actions: [scoped(toggle({ state: { kind: 'when', when: compile('row.missing') } }))],
+      appId: 'app',
+      panelId: 'panel.x',
+      viewId: 'grid',
+      labelStyle: 'icon',
+      invoke: vi.fn(),
+      toggles: {
+        pending: new TogglePendingStore(),
+        viewKey: 'panel.x/grid',
+        tracker: { submit: vi.fn() },
+        command: () => command,
+        onFailure: vi.fn(),
+      },
+    });
+    const cell = document.createElement('div');
+    const handle = unknown?.create(cell);
+    handle?.update(row({ status: 'ACTIVE' }));
+    expect(cell.querySelector('button')?.disabled).toBe(true);
+    handle?.dispose();
+  });
+
+  it('re-renders on a state change even though the memo watches only what expressions read', () => {
+    // `state.when` has to be in the watched set alongside the guards. Without it the memo would
+    // decide nothing had changed and the toggle would never notice its own state move — a control
+    // that reads the row and then ignores it.
+    const { handle, button } = buildToggle();
+    handle.update(row({ status: 'ACTIVE', unrelated: 1 }));
+    expect(button()?.getAttribute('aria-pressed')).toBe('true');
+    handle.update(row({ status: 'DONE', unrelated: 1 }));
+    expect(button()?.getAttribute('aria-pressed')).toBe('false');
+    handle.dispose();
+  });
+
+  it('keys pending per ROW, so one row in flight does not disable another', () => {
+    const pending = new TogglePendingStore();
+    const a = buildToggle(pending);
+    const b = buildToggle(pending);
+    a.handle.update(row({ status: 'ACTIVE' }, 'r1'));
+    b.handle.update(row({ status: 'ACTIVE' }, 'r2'));
+    a.button()?.click();
+    expect(a.button()?.disabled).toBe(true);
+    b.handle.update(row({ status: 'ACTIVE' }, 'r2'));
+    expect(b.button()?.disabled).toBe(false);
+    a.handle.dispose();
+    b.handle.dispose();
   });
 });

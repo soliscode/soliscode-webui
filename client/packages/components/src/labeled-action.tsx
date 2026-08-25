@@ -31,6 +31,13 @@ export interface LabeledActionModel {
    * semantics would be a lie about the surrounding structure.
    */
   pressed?: boolean;
+  /**
+   * A data-backed toggle awaiting its authoritative value (ADR-0029 §2). Rendered `aria-busy`, and
+   * left showing the OLD state — never flipped early, because an optimistic flip that silently
+   * reverts is indistinguishable from success until the revert. The caller passes `disabled` as
+   * well; this is the *reason*, so assistive technology can say why.
+   */
+  pending?: boolean;
   onInvoke: () => void;
 }
 
@@ -64,7 +71,7 @@ export function LabeledAction({
   name,
   data,
 }: LabeledActionProps): ReactElement {
-  const { label, icon, description, disabled, pressed, onInvoke } = action;
+  const { label, icon, description, disabled, pressed, pending, onInvoke } = action;
   const resolvedIcon =
     labelStyle === 'icon' || labelStyle === 'both' ? resolveIcon(icon) : undefined;
   // Text shows when the container asks for it, or whenever there's no icon to carry the affordance —
@@ -79,10 +86,12 @@ export function LabeledAction({
       icon={resolvedIcon}
       aria-label={showText ? undefined : label}
       {...(pressed === undefined ? {} : { 'aria-pressed': pressed })}
+      {...(pending === true ? { 'aria-busy': true } : {})}
       {...data}
       data-action={name}
       data-label-style={labelStyle}
       {...(pressed === undefined ? {} : { 'data-pressed': String(pressed) })}
+      {...(pending === true ? { 'data-pending': 'true' } : {})}
       onClick={onInvoke}
     >
       {showText ? label : null}

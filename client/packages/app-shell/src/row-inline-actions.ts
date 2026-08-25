@@ -16,13 +16,23 @@ import {
   type RowActionColumn,
   type RowAffordance,
 } from '@soliscode/components';
+import type { CommandDefinition } from '@soliscode/components';
 import type { PanelRow } from '@soliscode/connection';
-import { memberPathsOf, type ExprContext } from '@soliscode/expr';
+import type { CommandTracker } from '@soliscode/data';
+import { memberPathsOf, type CompiledExpr, type ExprContext } from '@soliscode/expr';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
 import type { ScopedAction } from './action-placement.js';
 import { presentAction } from './action-presentation.js';
+import { commandTargetOf, submitToggle } from './toggle-invoke.js';
+import { toggleKey, type TogglePendingStore } from './toggle-pending.js';
+import { resolveToggleState } from './toggle-state.js';
 import type { ActionModel } from './interpreter.js';
+
+/** A data-backed toggle's state expression, when the action is one. */
+function stateExpr(action: ActionModel): CompiledExpr | undefined {
+  return action.state?.kind === 'when' ? action.state.when : undefined;
+}
 
 /** Roughly one affordance's width, for the fixed synthetic column. */
 const AFFORDANCE_WIDTH_PX = 28;
@@ -60,6 +70,19 @@ export interface RowInlineDeps {
   /** The container's effective label-style; inline affordances are usually icon-only. */
   labelStyle: LabelStyle;
   invoke: (action: ActionModel, ctx: ExprContext) => void;
+  /**
+   * Data-backed toggles (ADR-0029 §2, slice 1b-1b). Omitted by a caller with no command runtime —
+   * such a toggle then renders its state and refuses the click rather than throwing, which is the
+   * degraded path a view with no tracker genuinely is.
+   */
+  toggles?: {
+    pending: TogglePendingStore;
+    /** `panelId/viewId` — the view half of a toggle's identity, the row supplying the rest. */
+    viewKey: string;
+    tracker: Pick<CommandTracker, 'submit'> | null;
+    command: (id: string) => CommandDefinition | undefined;
+    onFailure: (message: string) => void;
+  };
 }
 
 /**
@@ -86,7 +109,13 @@ export function rowInlineColumn(deps: RowInlineDeps): RowActionColumn | undefine
  * to prevent.
  */
 function watchedFields(action: ActionModel): Set<string> | undefined {
-  const guards = [action.enabledWhen, action.visibleWhen].filter((g) => g !== undefined);
+  // `state.when` belongs here as much as the guards do (ADR-0029 §2, slice 1b-1b). It is the
+  // expression that decides what the toggle SHOWS, so leaving it out would memoize a control into
+  // never noticing its own state change — a data-backed toggle that reads the row and then ignores
+  // it. Exactly the shape 1b-1a's review kept finding: a fix that moves the defect one step along.
+  const guards = [action.enabledWhen, action.visibleWhen, stateExpr(action)].filter(
+    (g) => g !== undefined
+  );
   const fields = new Set<string>();
   for (const guard of guards) {
     const read = memberPathsOf(guard, 'row');
@@ -151,12 +180,28 @@ function createCell(
         enabled.set(action.id, false);
         continue;
       }
-      const guard = evaluateAction(action, contextFor(current));
+      const ctx = contextFor(current);
+      const guard = evaluateAction(action, ctx);
+      // A data-backed toggle's state, and whether it is mid-flight. Pending is read here rather than
+      // observed through a subscription because the grid re-renders this cell on every delta — which
+      // is the whole reason ADR-0029's amendment moved these controls into the row.
+      const when = stateExpr(action);
+      const state = when ? resolveToggleState(when, ctx) : undefined;
+      const key =
+        when && deps.toggles ? toggleKey(deps.toggles.viewKey, action.id, current.key) : undefined;
+      const pending =
+        key !== undefined && deps.toggles !== undefined
+          ? deps.toggles.pending.isPending(key, state)
+          : false;
+      // Disabled while in flight, and whenever the state is not determinate: a toggle that cannot say
+      // what it is must not accept a click that would mean something it never showed.
+      const actionable = guard.enabled && !pending && (when === undefined || state !== undefined);
       control.el.hidden = !guard.visible;
-      enabled.set(action.id, guard.visible && guard.enabled);
+      enabled.set(action.id, guard.visible && actionable);
       control.update(
         presentAction(action, {
-          enabled: guard.enabled,
+          enabled: actionable,
+          ...(when !== undefined ? { toggle: { state, pending } } : {}),
           onInvoke: () => {
             // The context is built HERE, from the row bound at this moment — not captured at render.
             // The memo below skips re-rendering when no guard input changed, so a render-time context
@@ -164,15 +209,31 @@ function createCell(
             // row as it was when the guards last ran. Found in MR review round 2, and worst for an
             // UNGUARDED action: it watches nothing, so every delta after the first was skipped.
             const at = bound;
-            if (at) {
-              deps.invoke(action, contextFor(at));
+            if (!at) {
+              return;
             }
+            if (when === undefined) {
+              deps.invoke(action, contextFor(at));
+              return;
+            }
+            // A toggle SUBMITS; it never opens a form (ADR-0029 §1). The request carries what this
+            // render showed — recomputing here would send the opposite of what the user clicked if
+            // the data moved in between.
+            submitToggleFor(action, at, { state, pending }, deps);
           },
         }),
         deps.labelStyle
       );
     }
   };
+
+  // A pending change is not a row change, so no `update` carries it: `begin` fires on the click and
+  // `fail` on a reject or timeout, both while the row sits still. Re-rendering DIRECTLY (not through
+  // `update`) is deliberate — the memo compares row fields, which have not moved, and would skip.
+  // One subscription per pooled cell, bounded by the visible rows and released on dispose.
+  const offPending = deps.toggles?.pending.subscribe(() => {
+    render();
+  });
 
   return {
     update(row) {
@@ -209,6 +270,7 @@ function createCell(
       }));
     },
     dispose() {
+      offPending?.();
       for (const { control } of built) {
         control.dispose();
       }
@@ -241,4 +303,47 @@ function memoKey(row: PanelRow, watched: Set<string> | undefined): string | unde
     parts.push(`${field}\u0000${typeof value}\u0000${String(value)}`);
   }
   return parts.join('\u0001');
+}
+
+/**
+ * Submit a data-backed toggle's SET for one row, or do nothing and say why in the notification.
+ *
+ * A toggle needs a command target and a live tracker; a view with neither renders the control (its
+ * state is still true information) and refuses the click, rather than pretending to act.
+ */
+function submitToggleFor(
+  action: ActionModel,
+  row: PanelRow,
+  request: { state: boolean | undefined; pending: boolean },
+  deps: RowInlineDeps
+): void {
+  const toggles = deps.toggles;
+  const target = commandTargetOf(action);
+  if (!toggles || !target || !toggles.tracker || request.pending) {
+    return;
+  }
+  const command = toggles.command(target.command);
+  if (!command) {
+    return; // publish validation rejects an unknown command; this is the defensive half
+  }
+  if (request.state === undefined) {
+    return; // not determinate — the control is disabled, and this is the belt to that braces
+  }
+  submitToggle(
+    target,
+    command,
+    {
+      app: { id: deps.appId },
+      panel: { id: deps.panelId },
+      view: { id: deps.viewId },
+      row: { ...row.fields, key: row.key },
+    },
+    {
+      tracker: toggles.tracker,
+      pending: toggles.pending,
+      key: toggleKey(toggles.viewKey, action.id, row.key),
+      request: { current: request.state, next: !request.state },
+      onFailure: toggles.onFailure,
+    }
+  );
 }

@@ -48,6 +48,11 @@ export interface PresentOptions {
    * and the tests pin per surface that no real surface is in that state.
    */
   settings?: { service: SettingsService; appId: string; ctx: Record<string, unknown> };
+  /**
+   * A DATA-backed toggle's resolved state and in-flight flag (ADR-0029 §2). The surface resolves
+   * these — it is the one that holds the row and the pending store — and this only presents them.
+   */
+  toggle?: { state: boolean | undefined; pending: boolean };
 }
 
 /**
@@ -138,7 +143,9 @@ export function presentAction(action: ActionModel, opts: PresentOptions): Labele
           action.target.scope
         )
       : undefined;
-  const pressed = toggleState(action, binding);
+  // A data-backed toggle shows what the DATA says, never an optimistic flip — including while
+  // pending, where it keeps the old value and is disabled rather than moving early.
+  const pressed = opts.toggle !== undefined ? opts.toggle.state : toggleState(action, binding);
   return {
     label: action.label,
     // A toggle's glyph IS its state, so it comes from `icons`; a button's from `icon`. The interpreter
@@ -149,6 +156,7 @@ export function presentAction(action: ActionModel, opts: PresentOptions): Labele
     ...(action.description !== undefined ? { description: action.description } : {}),
     disabled: !opts.enabled,
     ...(pressed === undefined ? {} : { pressed }),
+    ...(opts.toggle?.pending === true ? { pending: true } : {}),
     onInvoke: opts.onInvoke,
   };
 }
