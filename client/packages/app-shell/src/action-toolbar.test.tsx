@@ -329,7 +329,7 @@ describe('ActionToolbar — bound toggle (`state.table`, ADR-0029 §2, slice 1b-
       store.set({ keys: ['o1'], rows: [{ index: 0, key: 'o1', fields: {} }] });
     });
     expect(fake.subscribe).toHaveBeenCalledTimes(1);
-    fake.push([{ key: 'o1', index: 0, fields: { active: true } }]);
+    fake.push([{ key: 'o1', index: 0, fields: { id: 'o1', active: true } }]);
     expect(button()).toHaveAttribute('aria-pressed', 'true');
     expect(button()).toBeEnabled();
   });
@@ -342,9 +342,9 @@ describe('ActionToolbar — bound toggle (`state.table`, ADR-0029 §2, slice 1b-
     act(() => {
       store.set({ keys: ['o1'], rows: [{ index: 0, key: 'o1', fields: {} }] });
     });
-    fake.push([{ key: 'o1', index: 0, fields: { active: true } }]);
+    fake.push([{ key: 'o1', index: 0, fields: { id: 'o1', active: true } }]);
     expect(button()).toHaveAttribute('aria-pressed', 'true');
-    fake.push([{ key: 'o1', index: 0, fields: { active: false } }]);
+    fake.push([{ key: 'o1', index: 0, fields: { id: 'o1', active: false } }]);
     expect(button()).toHaveAttribute('aria-pressed', 'false');
   });
 
@@ -361,8 +361,8 @@ describe('ActionToolbar — bound toggle (`state.table`, ADR-0029 §2, slice 1b-
       });
     });
     fake.push([
-      { key: 'o1', index: 0, fields: { active: true } },
-      { key: 'o2', index: 1, fields: { active: false } },
+      { key: 'o1', index: 0, fields: { id: 'o1', active: true } },
+      { key: 'o2', index: 1, fields: { id: 'o2', active: false } },
     ]);
     expect(button()).toBeDisabled();
     expect(button()).not.toHaveAttribute('aria-pressed', 'true');
@@ -374,7 +374,7 @@ describe('ActionToolbar — bound toggle (`state.table`, ADR-0029 §2, slice 1b-
     act(() => {
       store.set({ keys: ['o1'], rows: [{ index: 0, key: 'o1', fields: {} }] });
     });
-    fake.push([{ key: 'o1', index: 0, fields: { active: true } }]);
+    fake.push([{ key: 'o1', index: 0, fields: { id: 'o1', active: true } }]);
     act(() => {
       fireEvent.click(button());
     });

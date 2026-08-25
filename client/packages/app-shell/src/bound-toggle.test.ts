@@ -9,18 +9,26 @@ function fakeConnection() {
   const filters: string[] = [];
   const viewports: [number, number][] = [];
   let deliver: ((delta: DecodedDelta) => void) | undefined;
+  let resnapshot: (() => void) | undefined;
+  let subscribed: (() => void) | undefined;
   const unsubscribe = vi.fn();
   const subscribe = vi.fn((spec: SubscribeSpec) => {
     specs.push(spec);
     const channel = {
-      onSubscribed: () => channel,
+      onSubscribed: (cb: () => void) => {
+        subscribed = cb;
+        return channel;
+      },
       onDelta: (cb: (d: DecodedDelta) => void) => {
         deliver = cb;
         return channel;
       },
       onReject: () => channel,
       onStatus: () => channel,
-      onResnapshot: () => channel,
+      onResnapshot: (cb: () => void) => {
+        resnapshot = cb;
+        return channel;
+      },
       setViewport: (first: number, last: number) => {
         viewports.push([first, last]);
       },
@@ -42,6 +50,11 @@ function fakeConnection() {
     filters,
     viewports,
     unsubscribe,
+    /** A gapped stream: the worker arms the swap, and the re-SUBSCRIBED echo commits it. */
+    gap() {
+      resnapshot?.();
+      subscribed?.();
+    },
     push(
       rows: { key: string; index: number; fields: Record<string, unknown> }[],
       deletes: { index: number; key: string }[] = []
@@ -113,8 +126,8 @@ describe('createBoundToggleObserver (ADR-0029 §2, slice 1b-2)', () => {
     const o = make(fake);
     o.setSubjects(['a', 'b']);
     fake.push([
-      { key: 'a', index: 0, fields: { active: true } },
-      { key: 'b', index: 1, fields: { active: true } },
+      { key: 'a', index: 0, fields: { id: 'a', active: true } },
+      { key: 'b', index: 1, fields: { id: 'b', active: true } },
     ]);
     expect(o.aggregate()).toBe(true);
     o.setSubjects(['a', 'b']);
@@ -123,23 +136,67 @@ describe('createBoundToggleObserver (ADR-0029 §2, slice 1b-2)', () => {
     o.dispose();
   });
 
-  it('reads a subject only once the store describes the CURRENT set', () => {
-    // The generation rule. `updateFilter` does not empty the store, so rows for the previous filter
-    // are still there the instant after the set changes — resolving a current subject from them is a
-    // stale read wearing a live one's clothes.
+  it('a set change RE-SCOPES: the old scope\u2019s rows are dropped and the server repopulates', () => {
+    // `PanelStore.repoint()` is the store's own primitive for a healthy re-scope, and using it means a
+    // subject reads unknown between the filter update and its first delta — including one the store
+    // held a moment ago. That is the honest window: the server has not yet said what belongs to the
+    // new scope. (A first draft hand-rolled a generation counter instead and stranded the control as
+    // unknown whenever a set NARROWED, because narrowing to rows already held produced no delta to
+    // lift the invalidation.)
     const fake = fakeConnection();
     const o = make(fake);
     o.setSubjects(['a']);
-    fake.push([{ key: 'a', index: 0, fields: { active: true } }]);
+    fake.push([{ key: 'a', index: 0, fields: { id: 'a', active: true } }]);
     expect(o.stateOf('a')).toBe(true);
-    o.setSubjects(['a', 'b']); // 'a' is still in the store, but from the OLD filter
-    expect(o.stateOf('a')).toBeUndefined();
-    expect(o.aggregate()).toBeUndefined();
+    o.setSubjects(['a', 'b']);
+    expect(o.stateOf('a')).toBeUndefined(); // re-scoped; awaiting the new filter's delta
     fake.push([
-      { key: 'a', index: 0, fields: { active: true } },
-      { key: 'b', index: 1, fields: { active: true } },
+      { key: 'a', index: 0, fields: { id: 'a', active: true } },
+      { key: 'b', index: 1, fields: { id: 'b', active: true } },
     ]);
     expect(o.aggregate()).toBe(true);
+    o.dispose();
+  });
+
+  it('a REORDERED set is the same question — no filter rewrite, no re-scope', () => {
+    // An `in` filter's value order carries no meaning, so `[a,b]` and `[b,a]` ask the same thing.
+    // Comparing them positionally re-scoped the store for nothing, and (with the generation counter
+    // this replaced) could strand the toggle unknown until unrelated data moved.
+    const fake = fakeConnection();
+    const o = make(fake);
+    o.setSubjects(['a', 'b']);
+    fake.push([
+      { key: 'a', index: 0, fields: { id: 'a', active: true } },
+      { key: 'b', index: 1, fields: { id: 'b', active: true } },
+    ]);
+    expect(o.aggregate()).toBe(true);
+    o.setSubjects(['b', 'a']);
+    expect(fake.filters).toHaveLength(0); // no rewrite at all
+    expect(o.aggregate()).toBe(true); // and the observation survives
+    o.setSubjects(['a', 'a', 'b']); // duplicates are the same set too
+    expect(fake.filters).toHaveLength(0);
+    o.dispose();
+  });
+
+  it('matches on the KEY COLUMN, not on the record key', () => {
+    // The filter is a predicate over `keyColumn`, so the lookup has to be the same predicate. The two
+    // coincide for a plain single-column source table and diverge elsewhere — a virtual aggregate's
+    // record key is type-tag encoded while its key column holds the group value. Matching on
+    // `row.key` would deliver exactly the right row and then report unknown.
+    const fake = fakeConnection();
+    const o = make(fake);
+    o.setSubjects(['ACME']);
+    fake.push([{ key: '\u0001s:ACME', index: 0, fields: { id: 'ACME', active: true } }]);
+    expect(o.stateOf('ACME')).toBe(true);
+    o.dispose();
+  });
+
+  it('reads a NUMERIC key column through the same rendering the filter sends', () => {
+    const fake = fakeConnection();
+    const o = make(fake);
+    o.setSubjects(['42']);
+    fake.push([{ key: '42', index: 0, fields: { id: 42, active: true } }]);
+    expect(o.stateOf('42')).toBe(true);
     o.dispose();
   });
 
@@ -148,13 +205,13 @@ describe('createBoundToggleObserver (ADR-0029 §2, slice 1b-2)', () => {
     const o = make(fake);
     o.setSubjects(['a', 'b']);
     fake.push([
-      { key: 'a', index: 0, fields: { active: true } },
-      { key: 'b', index: 1, fields: { active: true } },
+      { key: 'a', index: 0, fields: { id: 'a', active: true } },
+      { key: 'b', index: 1, fields: { id: 'b', active: true } },
     ]);
     expect(o.aggregate()).toBe(true);
     fake.push([
-      { key: 'a', index: 0, fields: { active: true } },
-      { key: 'b', index: 1, fields: { active: false } },
+      { key: 'a', index: 0, fields: { id: 'a', active: true } },
+      { key: 'b', index: 1, fields: { id: 'b', active: false } },
     ]);
     expect(o.aggregate()).toBe('mixed');
     // A row leaving the filtered set arrives as a DELETE, not as an absence from the next upsert
@@ -170,7 +227,7 @@ describe('createBoundToggleObserver (ADR-0029 §2, slice 1b-2)', () => {
     const fake = fakeConnection();
     const o = make(fake);
     o.setSubjects(['a']);
-    fake.push([{ key: 'a', index: 0, fields: { other: 1 } }]);
+    fake.push([{ key: 'a', index: 0, fields: { id: 'a', other: 1 } }]);
     expect(o.stateOf('a')).toBeUndefined();
     expect(o.aggregate()).toBeUndefined();
     o.dispose();
@@ -205,6 +262,23 @@ describe('createBoundToggleObserver (ADR-0029 §2, slice 1b-2)', () => {
     o.dispose();
   });
 
+  it('a GAP drops the stale epoch rather than showing it forever', () => {
+    // Every other PanelStore consumer wires `onResnapshot` → arm and the SUBSCRIBED echo → commit.
+    // Without the pair, a gapped stream leaves this store's rows in place for good and the toggle
+    // shows a state the server has long since forgotten — silent staleness, which is the failure this
+    // whole slice exists to avoid.
+    const fake = fakeConnection();
+    const o = make(fake);
+    o.setSubjects(['a']);
+    fake.push([{ key: 'a', index: 0, fields: { id: 'a', active: true } }]);
+    expect(o.stateOf('a')).toBe(true);
+    fake.gap(); // the epoch is replaced, and the new one has not delivered
+    expect(o.stateOf('a')).toBeUndefined();
+    fake.push([{ key: 'a', index: 0, fields: { id: 'a', active: false } }]);
+    expect(o.stateOf('a')).toBe(false);
+    o.dispose();
+  });
+
   it('notifies on a delta and on a subject-set change', () => {
     const fake = fakeConnection();
     const o = make(fake);
@@ -212,7 +286,7 @@ describe('createBoundToggleObserver (ADR-0029 §2, slice 1b-2)', () => {
     o.subscribe(seen);
     o.setSubjects(['a']);
     expect(seen).toHaveBeenCalledTimes(1);
-    fake.push([{ key: 'a', index: 0, fields: { active: true } }]);
+    fake.push([{ key: 'a', index: 0, fields: { id: 'a', active: true } }]);
     expect(seen).toHaveBeenCalledTimes(2);
     o.dispose();
   });

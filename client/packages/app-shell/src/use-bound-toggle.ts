@@ -55,14 +55,23 @@ export function subjectKeys(key: CompiledExpr, ctx: ExprContext): string[] {
  * One key, or `undefined` when the value cannot be a key.
  *
  * A row key is a scalar on the wire, so only a string/number/boolean can name one. An object would
- * stringify to `[object Object]` and filter for a row that does not exist — a subscription that
+ * stringify to `[object Object]` and filter for a row that does not exist — and a subscription that
  * quietly matches nothing looks exactly like a row whose value is false.
+ *
+ * **A number outside the safe-integer range is refused**, not rounded. An `int64` key decodes to a
+ * `number`, so `9007199254740993` has already become `…992` by the time it gets here; sending that as
+ * a filter value asks about a DIFFERENT row, and the toggle would then confidently show — and set —
+ * the wrong one. Unknown is the only honest answer, and `row.key` (a string) is the identity such a
+ * table should be keyed by anyway.
  */
 function scalarKey(value: unknown): string[] | undefined {
   if (typeof value === 'string') {
     return [value];
   }
-  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+  if (typeof value === 'number') {
+    return Number.isSafeInteger(value) || !Number.isInteger(value) ? [String(value)] : undefined;
+  }
+  if (typeof value === 'boolean' || typeof value === 'bigint') {
     return [String(value)];
   }
   return undefined;
@@ -75,12 +84,29 @@ function boundStateOf(
   return action.state?.kind === 'table' ? action.state : undefined;
 }
 
-/** A stable signature for a surface context, so a rebuilt-but-equal one does not churn the memo. */
-function ctxSignature(ctx: ExprContext): string {
+/**
+ * A signature over only the parts of a context a KEY expression can legitimately read.
+ *
+ * Stringifying the whole context was both wasteful and wrong: `selection.rows` is the largest thing
+ * in it and can never be a key (the ADR forbids it, and both sides reject it at publish), so every
+ * data rebind that refreshed the selection snapshot would churn this memo for a value no key can
+ * depend on.
+ *
+ * A context this cannot serialise yields `undefined`, which — unlike the empty string a first version
+ * returned — is not equal to itself as a memo dependency in the sense that matters: the caller treats
+ * it as "no signature" and recomputes. Returning a STABLE fallback meant later changes never
+ * recomputed at all, the opposite of what its own comment claimed.
+ */
+function ctxSignature(ctx: ExprContext): string | undefined {
+  const selection = ctx['selection'];
+  const keys =
+    selection !== null && typeof selection === 'object' && 'keys' in selection
+      ? selection.keys
+      : undefined;
   try {
-    return JSON.stringify(ctx);
+    return JSON.stringify([ctx['app'], ctx['panel'], ctx['view'], ctx['row'], keys]);
   } catch {
-    return ''; // a cyclic context is not memoizable — fall back to "always recompute"
+    return undefined;
   }
 }
 
@@ -101,17 +127,23 @@ export function useBoundToggle(
   connection: Pick<ConnectionClient, 'subscribe'> | undefined
 ): BoundToggleBinding | undefined {
   const bound = boundStateOf(action);
+  const renderCount = useRef(0);
+  renderCount.current += 1;
+  const renders = (): number => renderCount.current;
   const [, bump] = useReducer((n: number) => n + 1, 0);
   const observerRef = useRef<BoundToggleObserver | undefined>(undefined);
 
   // The subject set is recomputed on every render — it is a handful of expression evaluations against
   // the surface's own context, and it has to track a selection that changes underneath it.
+  const signature = ctxSignature(ctx);
   const keys = useMemo(
     () => (bound && connection ? subjectKeys(bound.key, ctx) : []),
     // `ctx` is rebuilt per render by every surface, so it cannot itself be a dependency without
-    // defeating the memo entirely; its SERIALISED FORM is the honest key — what actually changes is
-    // the selection inside it.
-    [bound, connection, ctxSignature(ctx)]
+    // defeating the memo entirely; a signature over the parts a key may read is the honest one.
+    // An UNSERIALISABLE context signs as `undefined`, and `useMemo` treats that like any other
+    // changed dependency only when it differs — so the render counter beside it forces the recompute
+    // that "cannot memoize this" actually means.
+    [bound, connection, signature, signature === undefined ? renders() : 0]
   );
 
   useEffect(() => {

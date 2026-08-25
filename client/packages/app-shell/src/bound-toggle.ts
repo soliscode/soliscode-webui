@@ -12,11 +12,20 @@
  * record-key order", not the rows asked for. Fifty visible rows would otherwise open fifty of a
  * 200-per-session budget from one grid.
  *
- * **Every observation carries the generation of the subject set it belongs to.** `updateFilter` does
- * not empty the store, so rows delivered for the *previous* filter are still there the instant after
- * the set changes — and resolving a current subject from them is a stale read wearing a live one's
- * clothes. The generation is the whole defence, and it is why `setSubjects` is not simply a filter
- * call.
+ * **A subject NEW to the set is unreadable until the server has answered for it.** `updateFilter`
+ * does not resnapshot and does not empty the store, so nothing marks the boundary between the old
+ * filter's rows and the new one's — a widened set would otherwise resolve a brand-new subject from
+ * whatever happened to be sitting there.
+ *
+ * The guard is **per subject**, not per set, and that distinction is the whole of it. A blanket
+ * "every set change invalidates every read" is wrong in the ordinary direction: narrowing the set to
+ * rows the store already holds produces no upserts — the rows were already members and have not
+ * changed — so nothing ever arrives to lift the invalidation, and the control sits unknown forever.
+ * Deselecting a row is enough to reach it.
+ *
+ * A row already in the store is a real row carrying its real current value, whichever filter fetched
+ * it; membership decides which rows arrive, never how stale their fields are. So the only thing that
+ * genuinely needs waiting for is a subject the store has never held.
  */
 import type { ConnectionClient, PanelRow, SubscriptionChannel } from '@soliscode/connection';
 import { PanelStore } from '@soliscode/connection';
@@ -33,6 +42,20 @@ import type { Unsubscribe } from './toggle-pending.js';
  * pins the two equal.
  */
 export const MAX_SUBJECT_KEYS = 256;
+
+/**
+ * A field value as the filter spells it. `serializeFilter` sends `values: string[]`, so a subject key
+ * and the column it is matched against have to agree on one rendering — and this is it, for both.
+ */
+function stringifyKey(value: unknown): string | undefined {
+  if (typeof value === 'string') {
+    return value;
+  }
+  if (typeof value === 'number' || typeof value === 'boolean' || typeof value === 'bigint') {
+    return String(value);
+  }
+  return undefined;
+}
 
 /** The aggregate state of a bound toggle's subjects. `undefined` = unknown, never "false". */
 export type BoundState = boolean | 'mixed' | undefined;
@@ -76,12 +99,6 @@ export function createBoundToggleObserver(deps: BoundToggleDeps): BoundToggleObs
     });
   const listeners = new Set<() => void>();
   let subjects: readonly string[] = [];
-  /**
-   * Which subject set the store's contents belong to. Bumped on every filter rewrite; an observation
-   * is only trusted when the store has since reported for the CURRENT generation.
-   */
-  let generation = 0;
-  let observedGeneration = -1;
   let channel: SubscriptionChannel | undefined;
   let disposed = false;
 
@@ -91,12 +108,7 @@ export function createBoundToggleObserver(deps: BoundToggleDeps): BoundToggleObs
     }
   };
 
-  const offStore = store.onChange(() => {
-    // The store has now applied a delta for the filter in force, so its contents describe the current
-    // subject set. Before this, they describe the previous one.
-    observedGeneration = generation;
-    notify();
-  });
+  const offStore = store.onChange(notify);
 
   const filterFor = (keys: readonly string[]): string =>
     serializeFilter({
@@ -116,13 +128,14 @@ export function createBoundToggleObserver(deps: BoundToggleDeps): BoundToggleObs
       if (disposed) {
         return;
       }
-      const next = [...keys];
+      // CANONICAL: de-duplicated and sorted. An `in` filter's value order carries no meaning, so
+      // `[a,b]` and `[b,a]` ask the same question — comparing them positionally would rewrite the
+      // filter and re-scope the store every time a selection was re-ordered, for nothing.
+      const next = [...new Set(keys)].sort();
       if (next.length === subjects.length && next.every((k, i) => k === subjects[i])) {
-        return; // unchanged — do not burn a generation on an idle re-render
+        return; // the same question — no filter rewrite, no re-scope
       }
       subjects = next;
-      generation += 1;
-      observedGeneration = -1; // nothing in the store describes this set yet
       if (next.length === 0 || next.length > MAX_SUBJECT_KEYS) {
         // Over the cap the toggle is UNKNOWN, and opens nothing. Truncating would answer a question
         // about a set the user did not ask about — a determinate-looking answer over a sample.
@@ -133,6 +146,9 @@ export function createBoundToggleObserver(deps: BoundToggleDeps): BoundToggleObs
       }
       const filter = filterFor(next);
       if (channel) {
+        // Drop the previous scope's rows atomically; the new filter's deltas repopulate. Without it
+        // a narrowed set keeps reading rows the server has stopped sending.
+        store.repoint();
         channel.updateFilter(filter);
         channel.setViewport(0, next.length - 1);
       } else {
@@ -148,15 +164,28 @@ export function createBoundToggleObserver(deps: BoundToggleDeps): BoundToggleObs
         channel.onDelta((delta) => {
           store.applyDelta(delta);
         });
+        // Gap recovery, as every other PanelStore consumer wires it: `onResnapshot` ARMS the atomic
+        // swap (keeping current rows rendered) and the re-SUBSCRIBED echo COMMITS it — including when
+        // the new epoch is empty, which would otherwise strand stale rows forever.
+        channel.onResnapshot(() => {
+          store.beginResnapshot();
+        });
+        channel.onSubscribed(() => {
+          store.commitResnapshot();
+        });
       }
       notify();
     },
 
     stateOf(key) {
-      if (observedGeneration !== generation) {
-        return undefined; // the store still describes the previous subject set
-      }
-      const row = store.rows().find((r: PanelRow) => r.key === key);
+      // Matched on the KEY COLUMN, not on `row.key`. The filter is a predicate over that column, so
+      // the lookup has to be the same predicate: the record key is a different representation and
+      // coincides only for a plain single-column source table (a virtual aggregate's is type-tag
+      // encoded, while its key column holds the group value). Matching on `row.key` would deliver
+      // exactly the right row and then report unknown.
+      const row = store
+        .rows()
+        .find((r: PanelRow) => stringifyKey(r.fields[deps.keyColumn]) === key);
       if (!row) {
         return undefined;
       }

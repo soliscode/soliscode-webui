@@ -673,8 +673,8 @@ describe('bound toggles on the inline surface (`state.table`, ADR-0029 §2, slic
     a.handle.update(row({}, 'r1'));
     b.handle.update(row({}, 'r2'));
     fake.push([
-      { key: 'r1', index: 0, fields: { active: true } },
-      { key: 'r2', index: 1, fields: { active: false } },
+      { key: 'r1', index: 0, fields: { id: 'r1', active: true } },
+      { key: 'r2', index: 1, fields: { id: 'r2', active: false } },
     ]);
     expect(a.cell.querySelector('button')?.getAttribute('aria-pressed')).toBe('true');
     expect(b.cell.querySelector('button')?.getAttribute('aria-pressed')).toBe('false');
@@ -689,9 +689,9 @@ describe('bound toggles on the inline surface (`state.table`, ADR-0029 §2, slic
     const { open } = buildBound(fake);
     const a = open();
     a.handle.update(row({}, 'r1'));
-    fake.push([{ key: 'r1', index: 0, fields: { active: true } }]);
+    fake.push([{ key: 'r1', index: 0, fields: { id: 'r1', active: true } }]);
     expect(a.cell.querySelector('button')?.getAttribute('aria-pressed')).toBe('true');
-    fake.push([{ key: 'r1', index: 0, fields: { active: false } }]);
+    fake.push([{ key: 'r1', index: 0, fields: { id: 'r1', active: false } }]);
     expect(a.cell.querySelector('button')?.getAttribute('aria-pressed')).toBe('false');
     a.handle.dispose();
   });
@@ -719,7 +719,7 @@ describe('bound toggles on the inline surface (`state.table`, ADR-0029 §2, slic
     const a = open();
     a.handle.update(row({}, 'r1'));
     expect(a.cell.querySelector('button')?.disabled).toBe(true);
-    fake.push([{ key: 'r1', index: 0, fields: { active: true } }]);
+    fake.push([{ key: 'r1', index: 0, fields: { id: 'r1', active: true } }]);
     expect(a.cell.querySelector('button')?.disabled).toBe(false);
     a.handle.dispose();
   });
