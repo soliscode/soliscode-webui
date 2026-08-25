@@ -259,7 +259,11 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
     unknownOutcomeGuidance: 'unknown',
   };
 
-  function buildToggle(pending = new TogglePendingStore(), when?: string) {
+  function buildToggle(
+    pending = new TogglePendingStore(),
+    when?: string,
+    over: Partial<ActionModel> = {}
+  ) {
     const submit = vi.fn(() => ({
       correlation: 1,
       state: () => ({ phase: 'sent' }) as never,
@@ -269,7 +273,9 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
     const column = rowInlineColumn({
       actions: [
         scoped(
-          when === undefined ? toggle() : toggle({ state: { kind: 'when', when: compile(when) } })
+          toggle(
+            when === undefined ? over : { ...over, state: { kind: 'when', when: compile(when) } }
+          )
         ),
       ],
       appId: 'app',
@@ -433,6 +439,98 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
     button()?.click();
     button()?.click();
     expect(submit).toHaveBeenCalledTimes(1);
+    handle.dispose();
+  });
+
+  it('a HIDDEN action is not actionable — hiding is a style, not a refusal', () => {
+    // `hidden` does not stop a queued or programmatic click, and the affordance refuses on the
+    // model's `disabled` flag. A hidden control that reported itself enabled would invoke.
+    const { handle, cell, submit } = buildToggle(new TogglePendingStore(), undefined, {
+      visibleWhen: compile('row.shown'),
+    });
+    handle.update(row({ status: 'ACTIVE', shown: false }));
+    const button = cell.querySelector('button');
+    expect(button?.hidden).toBe(true);
+    expect(button?.disabled).toBe(true);
+    button?.click();
+    expect(submit).not.toHaveBeenCalled();
+    handle.dispose();
+  });
+
+  it('PENDING wins over a guard that flips while the set is in flight', () => {
+    // The overlap the contract has to settle: which form of disabling applies when a control is both
+    // pending and guard-disabled. Pending — a guard flipping mid-flight is the moment focus should
+    // least be yanked away, and `controls()` has to agree with the renderer or the grid's idea of
+    // what can hold focus diverges from what the DOM will actually accept.
+    const { handle, button } = buildToggle(new TogglePendingStore(), undefined, {
+      enabledWhen: compile('!row.blocked'),
+    });
+    handle.update(row({ status: 'ACTIVE', blocked: false }));
+    button()?.click();
+    handle.update(row({ status: 'ACTIVE', blocked: true })); // the guard flips mid-flight
+    expect(button()?.disabled).toBe(false); // soft — still focusable
+    expect(button()?.getAttribute('aria-disabled')).toBe('true');
+    expect(handle.controls()[0]?.enabled).toBe(true);
+    handle.dispose();
+  });
+
+  it('PENDING wins over an INDETERMINATE state too, not only over a guard', () => {
+    // The other half of the precedence, and the reachable one: `isPending` reports true precisely
+    // while the data has NOT yet agreed, so a set whose confirming value is unreadable is pending and
+    // indeterminate at once. A `controls()` that additionally demanded `determinate` would call it
+    // unfocusable while the renderer left it focusable — and the grid would rove off a control the
+    // user is standing on, in the ordinary case rather than an exotic one.
+    const pending = new TogglePendingStore();
+    pending.begin(toggleKey('panel.x/grid', 'active', 'r1'), true, false);
+    const { handle, button } = buildToggle(pending, 'row.active');
+    handle.update(row({ other: 1 }, 'r1')); // `row.active` absent ⇒ state unknown, still pending
+    expect(button()?.disabled).toBe(false);
+    expect(button()?.getAttribute('aria-disabled')).toBe('true');
+    expect(handle.controls()[0]?.enabled).toBe(true);
+    handle.dispose();
+  });
+
+  it('a cell with no toggle does not subscribe to the pending store at all', () => {
+    // The store is shell-wide. Without this, one toggle's click would re-render every pooled cell of
+    // every open grid, including views whose inline actions are all plain buttons.
+    const pending = new TogglePendingStore();
+    const subscribe = vi.spyOn(pending, 'subscribe');
+    const plain = rowInlineColumn({
+      actions: [scoped(action())], // a plain button, no `state`
+      appId: 'app',
+      panelId: 'panel.x',
+      viewId: 'grid',
+      labelStyle: 'icon',
+      invoke: vi.fn(),
+      toggles: {
+        pending,
+        viewKey: 'panel.x/grid',
+        tracker: { submit: vi.fn() },
+        command: () => command,
+        onFailure: vi.fn(),
+      },
+    });
+    const cell = document.createElement('div');
+    const handle = plain?.create(cell);
+    handle?.update(row({ status: 'OPEN' }));
+    expect(subscribe).not.toHaveBeenCalled();
+    // And the control opposite: a cell that DOES hold a toggle subscribes exactly once.
+    const withToggle = buildToggle(pending);
+    expect(subscribe).toHaveBeenCalledTimes(1);
+    handle?.dispose();
+    withToggle.handle.dispose();
+  });
+
+  it('rebinding to a DIFFERENT row drops the previous row’s pending, watched fields or not', () => {
+    // The memo's row-key half. Two rows can agree on every field a guard reads and still differ in
+    // what pending says about them, because pending is keyed by ROW — so a skip that only compared
+    // watched fields would leave one row wearing another's in-flight state.
+    const { handle, button } = buildToggle();
+    handle.update(row({ status: 'ACTIVE' }, 'r1'));
+    button()?.click();
+    expect(button()?.getAttribute('aria-busy')).toBe('true');
+    handle.update(row({ status: 'ACTIVE' }, 'r2')); // same watched values, different row
+    expect(button()?.hasAttribute('aria-busy')).toBe(false);
     handle.dispose();
   });
 

@@ -77,7 +77,15 @@ export interface RowInlineDeps {
    */
   toggles?: {
     pending: TogglePendingStore;
-    /** `panelId/viewId` — the view half of a toggle's identity, the row supplying the rest. */
+    /**
+     * `panelId/viewId` — the view half of a toggle's identity, the row supplying the rest.
+     *
+     * **Assumed unique among mounted views**, because the column's `dispose` sweeps the store by this
+     * prefix: two grids sharing one would clear each other's in-flight toggles. Not a new assumption —
+     * the shell already keys `selectionRegistry.storeFor(viewKey)` and the view-readopt registry by
+     * it, so a collision would cross-wire selection long before it reached a toggle. Stated here
+     * because this is the first place where breaking it would be *silent*.
+     */
     viewKey: string;
     tracker: Pick<CommandTracker, 'submit'> | null;
     command: (id: string) => CommandDefinition | undefined;
@@ -209,15 +217,20 @@ function createCell(
           : false;
       // Not actionable while in flight, nor while the state is not determinate: a toggle that cannot
       // say what it is must not accept a click that would mean something it never showed.
+      //
+      // `visible` belongs in this AND, not only on the element. Hiding is a style, and a hidden
+      // button still answers a queued or programmatic click — the affordance refuses on the model's
+      // `disabled`, so a hidden control that reported itself enabled would invoke.
       const determinate = when === undefined || state !== undefined;
-      const actionable = guard.enabled && determinate && !pending;
+      const actionable = guard.visible && guard.enabled && determinate && !pending;
       control.el.hidden = !guard.visible;
-      // FOCUSABLE, which is not the same thing. A pending toggle is unavailable but keeps focus — it
-      // is only ARIA-disabled, precisely so the keyboard user who just activated it is not thrown out
-      // of cell-interaction mode by their own click. Roving must therefore keep it, or the grid would
-      // rove away from a control the user is standing on. Guard-disabled and indeterminate are
-      // natively disabled and genuinely unfocusable.
-      enabled.set(action.id, guard.visible && guard.enabled && determinate);
+      // FOCUSABLE, which is not the same thing, and must agree with which form of disabling the
+      // renderer applies. A PENDING control is only ARIA-disabled and keeps focus — precisely so the
+      // keyboard user who just activated it is not thrown out of cell-interaction mode by their own
+      // click — so pending WINS over a guard that flips or a state that goes unreadable while the
+      // set is in flight: that is the moment focus should least be yanked away. Everything else
+      // unavailable is natively disabled and genuinely unfocusable.
+      enabled.set(action.id, guard.visible && (pending || (guard.enabled && determinate)));
       control.update(
         presentAction(action, {
           enabled: actionable,
@@ -250,10 +263,19 @@ function createCell(
   // A pending change is not a row change, so no `update` carries it: `begin` fires on the click and
   // `fail` on a reject or timeout, both while the row sits still. Re-rendering DIRECTLY (not through
   // `update`) is deliberate — the memo compares row fields, which have not moved, and would skip.
-  // One subscription per pooled cell, bounded by the visible rows and released on dispose.
-  const offPending = deps.toggles?.pending.subscribe(() => {
-    render();
-  });
+  // One subscription per pooled cell, released on dispose.
+  //
+  // Only cells that actually hold a toggle subscribe. The store is shell-wide, so without this every
+  // pooled cell of every open grid would re-render on any one toggle's click — including the cells of
+  // views whose inline actions are all plain buttons, which have nothing to learn from it. What
+  // remains is bounded by the visible rows that DO hold toggles, and costs a click, not a delta.
+  const hasToggle = built.some(({ action }) => stateExpr(action) !== undefined);
+  const offPending =
+    hasToggle && deps.toggles
+      ? deps.toggles.pending.subscribe(() => {
+          render();
+        })
+      : undefined;
 
   return {
     update(row) {
