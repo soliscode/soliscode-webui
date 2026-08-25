@@ -33,6 +33,7 @@ export const SUBPROTOCOL_JSON = 'swp.v1.json';
 export const SUBPROTOCOL_PROTO_DATA = 'swp.v1.proto.data';
 
 export * from './codec.js';
+export * from './action-id.js';
 export * from './gen/soliscode/swp/v1/frame_pb.js';
 export * from './gen/soliscode/swp/v1/types_pb.js';
 export * from './gen/soliscode/swp/v1/session_pb.js';

@@ -1,0 +1,222 @@
+{
+  "description": "Scope-qualified action id syntax (ADR-0029 §7 as gated, #148 slice 6) — the wire identity of one action, mirrored by client/packages/protocol/src/action-id.ts and server/webui-protocol/.../ActionId.java. Every case pins BOTH directions where they exist: an accepted id must parse to the given scope+name AND format back to itself, and a rejected one must parse to nothing. A wire syntax with two independent implementations is a syntax that will one day disagree, which is what these exist to prevent.",
+  "cases": [
+    {
+      "name": "global",
+      "id": "global:#new-order",
+      "parsed": {
+        "kind": "global",
+        "panelId": "",
+        "viewId": "",
+        "name": "new-order"
+      }
+    },
+    {
+      "name": "panel",
+      "id": "panel:panel.blotter#refresh",
+      "parsed": {
+        "kind": "panel",
+        "panelId": "panel.blotter",
+        "viewId": "",
+        "name": "refresh"
+      }
+    },
+    {
+      "name": "view",
+      "id": "view:panel.blotter/grid#cancel-order",
+      "parsed": {
+        "kind": "view",
+        "panelId": "panel.blotter",
+        "viewId": "grid",
+        "name": "cancel-order"
+      }
+    },
+    {
+      "name": "row — the same panel, view and name as the view case, and a DIFFERENT action",
+      "id": "row:panel.blotter/grid#cancel-order",
+      "parsed": {
+        "kind": "row",
+        "panelId": "panel.blotter",
+        "viewId": "grid",
+        "name": "cancel-order"
+      }
+    },
+    {
+      "name": "a defaulted view id",
+      "id": "view:panel.blotter/view0#cancel-order",
+      "parsed": {
+        "kind": "view",
+        "panelId": "panel.blotter",
+        "viewId": "view0",
+        "name": "cancel-order"
+      }
+    },
+    {
+      "name": "underscore and dot separators, which the identifier rule permits",
+      "id": "panel:a.b_c-d#e.f_g-h",
+      "parsed": {
+        "kind": "panel",
+        "panelId": "a.b_c-d",
+        "viewId": "",
+        "name": "e.f_g-h"
+      }
+    },
+    {
+      "name": "rejected: a bare name",
+      "id": "cancel-order",
+      "parsed": null
+    },
+    {
+      "name": "rejected: no scope kind",
+      "id": ":panel.blotter#cancel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: an unknown scope kind",
+      "id": "menu:panel.blotter#cancel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: no name",
+      "id": "view:panel.blotter/grid#",
+      "parsed": null
+    },
+    {
+      "name": "rejected: no hash at all",
+      "id": "view:panel.blotter/grid",
+      "parsed": null
+    },
+    {
+      "name": "rejected: a hash before the colon",
+      "id": "view#panel.blotter:grid",
+      "parsed": null
+    },
+    {
+      "name": "rejected: two colons",
+      "id": "view:panel:blotter/grid#cancel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: two hashes",
+      "id": "view:panel.blotter/grid#can#cel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: two slashes — a view id cannot contain one",
+      "id": "view:panel.blotter/grid/extra#cancel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: a panel scope carrying a slash",
+      "id": "panel:a/b#cancel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: a view scope carrying no slash",
+      "id": "view:panel.blotter#cancel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: global with a body",
+      "id": "global:panel.x#cancel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: a name that is not an identifier",
+      "id": "panel:panel.blotter#not a name",
+      "parsed": null
+    },
+    {
+      "name": "rejected: a name starting with a digit",
+      "id": "panel:panel.blotter#1cancel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: a panel id that is not an identifier",
+      "id": "panel:not a panel#cancel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: empty",
+      "id": "",
+      "parsed": null
+    },
+    {
+      "name": "rejected: trailing junk after a global name (anchoring)",
+      "id": "global:#cancel!!!",
+      "parsed": null
+    },
+    {
+      "name": "rejected: a prefix before the scope kind (anchoring)",
+      "id": "zzzglobal:#cancel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: trailing junk after a panel name",
+      "id": "panel:panel.blotter#cancel!!!",
+      "parsed": null
+    },
+    {
+      "name": "rejected: trailing junk after a view name",
+      "id": "view:panel.blotter/grid#cancel!!!",
+      "parsed": null
+    },
+    {
+      "name": "rejected: a prefix before a view scope",
+      "id": "xview:panel.blotter/grid#cancel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: leading whitespace",
+      "id": " view:panel.blotter/grid#cancel",
+      "parsed": null
+    },
+    {
+      "name": "rejected: trailing whitespace",
+      "id": "view:panel.blotter/grid#cancel ",
+      "parsed": null
+    },
+    {
+      "name": "rejected: a newline, which an unanchored $ would tolerate",
+      "id": "view:panel.blotter/grid#cancel\nxx",
+      "parsed": null
+    }
+  ],
+  "unformattable": [
+    {
+      "name": "an action name containing the name separator would parse back as something else",
+      "kind": "view",
+      "panelId": "panel.blotter",
+      "viewId": "grid",
+      "actionName": "can#cel"
+    },
+    {
+      "name": "an action name containing the scope separator",
+      "kind": "panel",
+      "panelId": "panel.blotter",
+      "viewId": "",
+      "actionName": "can:cel"
+    },
+    {
+      "name": "an action name containing the path separator",
+      "kind": "row",
+      "panelId": "panel.blotter",
+      "viewId": "grid",
+      "actionName": "can/cel"
+    },
+    {
+      "name": "a panel id that is not an identifier",
+      "kind": "panel",
+      "panelId": "not a panel",
+      "viewId": "",
+      "actionName": "cancel"
+    },
+    {
+      "name": "a view id that is not an identifier",
+      "kind": "view",
+      "panelId": "panel.blotter",
+      "viewId": "not a view",
+      "actionName": "cancel"
+    }
+  ]
+}
