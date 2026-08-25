@@ -296,6 +296,30 @@ describe('createConnectionClient', () => {
     expect(sent.some((m) => (m as PortRequest).type === 'actionParams')).toBe(false);
   });
 
+  it('actionParams reports DISCONNECTED as an error, never as unsupported', () => {
+    // `ConnStatus.capabilities` is ABSENT while connecting or disconnected, not empty — so a
+    // capability-only gate answered `unsupported` to every request made offline, and the surface
+    // would fall back to the metadata-declared option set instead of failing closed. A downgrade,
+    // not a degradation, and the existing "capability absent" test could not tell the two apart
+    // because it emits `connected` with an empty list.
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit({ state: 'disconnected' } satisfies ConnStatus);
+    const pending = client.actionParams({
+      action: 'view:p/v#a',
+      tableRef: 't',
+      selectionKeys: [],
+      metadataVersion: '3',
+      metadataEtag: 'e',
+    });
+    expect(sent.some((m) => (m as PortRequest).type === 'actionParams')).toBe(false);
+    return expect(pending).resolves.toEqual({
+      kind: 'error',
+      code: 'ACTION_PARAMS_DISCONNECTED',
+      message: 'not connected',
+    });
+  });
+
   it('actionParams sends the request and resolves defaults + options on the matching reply', async () => {
     const { worker, emit, sent } = fakeWorker();
     const client = createConnectionClient(worker, 'ws://x/swp');
@@ -362,6 +386,29 @@ describe('createConnectionClient', () => {
     });
   });
 
+  it('a host change FAILS an in-flight actionParams rather than degrading it', () => {
+    // Fifteen lines of "FAIL, not degrade" rationale sat beside `locate`'s degrade path with nothing
+    // asserting the difference. A locate that cannot be answered falls back to a loaded-window scan —
+    // a worse answer to the same question. This one has no fallback.
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit({ state: 'connected', capabilities: ['action-params'] } satisfies ConnStatus);
+    const pending = client.actionParams({
+      action: 'view:p/v#a',
+      tableRef: 't',
+      selectionKeys: [],
+      metadataVersion: '3',
+      metadataEtag: 'e',
+    });
+    expect(sent.some((m) => (m as PortRequest).type === 'actionParams')).toBe(true);
+    emit({ kind: 'hostChanged' });
+    return expect(pending).resolves.toEqual({
+      kind: 'error',
+      code: 'ACTION_PARAMS_HOST_CHANGED',
+      message: 'the connection host changed while the request was in flight',
+    });
+  });
+
   it('actionParams FAILS CLOSED on timeout — it never degrades to "no defaults"', async () => {
     // The LOCATE timeout has no test on either hop, which is tolerable there: a locate that times out
     // degrades to a loaded-window scan, a worse answer to the same question. This one has no such
@@ -390,9 +437,14 @@ describe('createConnectionClient', () => {
     }
   });
 
-  it('actionParams honours a caller deadline LONGER than the floor', async () => {
-    // §7 bounds the request by the target command's own `timeoutMs`, which this layer does not know.
-    // A floor that silently won on every call would make that sentence untrue.
+  it('actionParams CAPS a caller deadline, so it cannot outlive the worker route', async () => {
+    // §7 bounds the request by the target command's own `timeoutMs` — capped. Nothing bounds
+    // `timeoutMs` in metadata, so without a ceiling a 30 s command left the window waiting 15 s past
+    // the point the WORKER had already dropped its route: the reply would be discarded and the
+    // surface would sit busy until a timeout it could have reported much earlier.
+    //
+    // An earlier version of this test PINNED that bug — it drove 30 s and asserted the promise
+    // settled at 31 s.
     vi.useFakeTimers();
     try {
       const { worker, emit } = fakeWorker();
@@ -409,9 +461,9 @@ describe('createConnectionClient', () => {
       let settled = false;
       void pending.then(() => (settled = true));
       await vi.advanceTimersByTimeAsync(9_000);
-      expect(settled).toBe(false); // the floor would have fired here
-      await vi.advanceTimersByTimeAsync(22_000);
-      expect(settled).toBe(true);
+      expect(settled).toBe(false); // past the 8 s floor: the caller's longer deadline is honoured
+      await vi.advanceTimersByTimeAsync(4_000);
+      expect(settled).toBe(true); // and capped at 12 s, inside the worker's 15 s route TTL
     } finally {
       vi.useRealTimers();
     }

@@ -187,10 +187,10 @@ public final class SwpEndpoint {
             case MSG_TYPE_ACTION_PARAMS_GET -> {
                 // Server-supplied action parameter defaults + option lists (ADR-0029 §7): replies
                 // ACTION_PARAMS. Unlike LOCATE/RANGE it addresses no subscription, so it carries no
-                // sub_id to fence — but it still runs under `runIfCurrent`, because it replies on the
-                // session and a stale socket must not.
+                // sub_id to fence — and unlike the WS_* ops it does NOT run wholly under the
+                // lifecycle lock: see the handler for why.
                 if (frame.payload() instanceof final ActionParamsGet request) {
-                    session.runIfCurrent(src, () -> onActionParams(session, frame.correlation(), request));
+                    onActionParams(src, session, frame.correlation(), request);
                 }
             }
             case MSG_TYPE_RANGE -> {
@@ -348,6 +348,10 @@ public final class SwpEndpoint {
         // The client label is diagnostic only (which client build connected) — server-side state is scoped
         // by trustedAppId(), never by this. Logged so the distinction is visible when they disagree.
         log.debug("SWP handshake complete: clientLabel={} trustedApp={}", clientApp, trustedAppId());
+        // BEFORE the WELCOME, because the capability is advertised from it (ADR-0029 §7). Bound
+        // later, an already-connected client would keep believing the deployment has no such feature
+        // — and keep believing it, because it never asks again.
+        session.bindActionParams(ActionParamsRegistry.instance());
         session.sendWelcome();
     }
 
@@ -461,22 +465,36 @@ public final class SwpEndpoint {
      * <p>The filtered ETag is passed through too, because a client holding the same VERSION but a
      * different filtered view of it resolved its id against a different set of actions.
      */
-    private void onActionParams(final ResumableSession target, final long correlation,
-            final ActionParamsGet request) {
-        final String active = metadata == null ? "" : metadata.activeAppId();
+    private void onActionParams(final Session src, final ResumableSession target,
+            final long correlation, final ActionParamsGet request) {
+        // OUTSIDE the lifecycle lock, deliberately, and this is the whole reason the handler is shaped
+        // this way. The work below is a full metadata filter (parse + rewrite), a second parse to
+        // build the index, a serialize + SHA-256 for the ETag — and then a SERVICER, which from the
+        // next slice is arbitrary plugin code of unbounded duration. Holding `lifecycleLock` across
+        // that blocks session rebind, detach and teardown behind a plugin's round trip. The
+        // notification-history read two methods down documents the same discipline; the reply is the
+        // only part that needs the lock, because only the reply touches the socket.
+        final String active = trustedAppId();
         final Optional<AppDefinition> definition =
                 metadata == null ? Optional.empty() : metadata.active(active);
-        if (definition.isEmpty()) {
-            target.onActionParams(correlation, request, ActionIndex.empty(), "", "");
-            return;
-        }
-        final AppDefinition def = definition.get();
         // Snapshot the roles ONCE, for the same reason the metadata reply does: they are volatile, and
         // filtering the index for one set while etagging for another would compare two different views.
         final Set<String> roleSnapshot = Set.copyOf(target.roles());
-        final String filtered = MetadataFilter.filter(def.json(), roleSnapshot);
-        target.onActionParams(correlation, request, ActionIndex.of(filtered), def.version(),
-                MetadataFilter.etag(filtered, roleSnapshot));
+        final ActionIndex index;
+        final String version;
+        final String etag;
+        if (definition.isEmpty()) {
+            index = ActionIndex.empty();
+            version = "";
+            etag = "";
+        } else {
+            final AppDefinition def = definition.get();
+            final String filtered = MetadataFilter.filter(def.json(), roleSnapshot);
+            index = ActionIndex.forRoles(def.json(), roleSnapshot);
+            version = def.version();
+            etag = MetadataFilter.etag(filtered, roleSnapshot);
+        }
+        target.resolveActionParams(src, correlation, request, index, version, etag);
     }
 
     /** METADATA_GET → METADATA (doc 08): the active Application Definition, ETag-cached. */

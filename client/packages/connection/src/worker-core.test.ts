@@ -1527,6 +1527,38 @@ describe('worker reconnect + resume', () => {
     expect(wsError(posted)).toMatchObject({ correlation: 9, message: 'connection lost' });
   });
 
+  it('fails an in-flight ACTION_PARAMS when the socket drops — same shape as the WS drain (#96)', () => {
+    // ACTION_PARAMS_GET is one-shot, on control sub 0, and is NOT replayed on resume: the session
+    // replays frames per subscription, and sub 0 is never one. Left alone the route sits until its
+    // TTL and the window's promise until its own deadline, then reports a TIMEOUT — the wrong code
+    // and the wrong latency for something that is simply not going to be answered.
+    const { posted, send } = bootWorker({});
+    send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });
+    socket().open();
+    socket().emit(
+      serverFrame(1, MsgType.WELCOME, 0, create(WelcomeSchema, { resumeToken: 'r-1' }))
+    );
+    send({
+      type: 'actionParams',
+      correlation: 91,
+      action: 'view:p/v#a',
+      tableRef: 't',
+      selectionKeys: [],
+      metadataVersion: '',
+      metadataEtag: '',
+    });
+    socket().close();
+    expect(posted).toContainEqual({
+      kind: 'actionParams',
+      correlation: 91,
+      outcome: 'error',
+      defaults: {},
+      options: {},
+      code: 'ACTION_PARAMS_DISCONNECTED',
+      message: 'connection lost',
+    });
+  });
+
   it('ignores a late duplicate terminal for a WS request — first (WS_RESULT) wins (#96)', () => {
     const { posted, send } = bootWorker({});
     send({ type: 'start', url: 'ws://x/swp', devToken: 'dev' });

@@ -40,6 +40,23 @@ public final class ActionIndex {
         this.ids = indexed;
     }
 
+    /**
+     * Index a definition as ONE PRINCIPAL sees it: filter first, then index.
+     *
+     * <p>The two steps belong together, and this exists because they were separable. An index built
+     * from the unfiltered document answers "yes, that action exists" about one delivery hides, which
+     * leaks its existence through the difference between two error codes — and the mutation that made
+     * it do so survived every test, because the profile the integration tests run under grants roles
+     * that see everything. Filtered and unfiltered were the same string, so the bug was invisible
+     * exactly where it was checked.
+     *
+     * <p>Behind one call, the mutation has to happen inside a function whose own test uses a
+     * role-gated document.
+     */
+    public static ActionIndex forRoles(final String definitionJson, final Set<String> roles) {
+        return of(MetadataFilter.filter(definitionJson, roles));
+    }
+
     /** An index over no actions — the answer for a document that could not be parsed. */
     public static ActionIndex empty() {
         return new ActionIndex(Set.of());
@@ -86,6 +103,11 @@ public final class ActionIndex {
     /** How many actions are indexed — for tests and diagnostics, not for behaviour. */
     public int size() {
         return ids.size();
+    }
+
+    /** The indexed ids — for tests and diagnostics, not for behaviour. */
+    public Set<String> ids() {
+        return ids;
     }
 
     /** A view node's own actions and its row actions; recursion into splits is {@link #indexLayout}. */

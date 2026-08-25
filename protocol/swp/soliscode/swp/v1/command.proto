@@ -83,6 +83,11 @@ message ActionParams {
   map<string, ListValue> options = 2;
   // Set ⇒ the request could not be serviced, and the surface fails closed. A stable code plus a human
   // message, exactly as CommandReject spells failure — "the dropdown is broken" is not actionable.
+  //
+  // ERROR WINS. proto3 maps cannot live in a `oneof`, so nothing structurally prevents a reply
+  // carrying both this and a populated `defaults`/`options`; a receiver that saw defaults first would
+  // paint values a failing servicer never vouched for. Stated here rather than left to each
+  // implementation to decide the same way by luck.
   ActionParamsError error = 3;
 }
 

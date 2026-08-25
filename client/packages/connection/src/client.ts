@@ -382,6 +382,17 @@ const LOCATE_TIMEOUT_MS = 12_000;
  * shows a spinner, where a locate merely delays a scroll.
  */
 const ACTION_PARAMS_TIMEOUT_MS = 8_000;
+
+/**
+ * The ceiling on that deadline, whatever the command asks for.
+ *
+ * §7 says the request is bounded by the target command's `timeoutMs` — **capped**, and the cap is
+ * not decoration. The worker drops its route after `ACTION_PARAMS_REPLY_TIMEOUT_MS`; a window
+ * deadline beyond that inverts the invariant those two constants are written around, and the surface
+ * then waits out the difference on a reply the worker has already discarded. Nothing bounds
+ * `timeoutMs` in metadata, so this is where the bound has to be.
+ */
+const ACTION_PARAMS_MAX_TIMEOUT_MS = 12_000;
 /** Backstop a pending RANGE; on expiry it resolves resolved=false (the worker replies well within this). */
 const RANGE_TIMEOUT_MS = 12_000;
 /** The WS_* repository kind for workspaces (settings + user themes reuse the family later). */
@@ -1146,9 +1157,27 @@ export function createConnectionClient(
     subscribe,
     actionParams(request) {
       return new Promise<ActionParamsResult>((resolve) => {
-        // The capability gate, and the one place §7 says fail-closed does NOT apply: a server that
-        // never advertised this is a deployment fact, so the caller falls back to what the document
-        // declares. No round trip, and deliberately a DIFFERENT answer from an error.
+        // STATE first, then the capability — and the order is the whole rule.
+        //
+        // `ConnStatus.capabilities` is ABSENT while connecting or disconnected, not empty, so a
+        // capability-only gate answers `unsupported` to every request made offline. That is the exact
+        // confusion §7 forbids: `unsupported` means "this deployment does not have the feature", and
+        // a surface that hears it falls back to the values the DOCUMENT declares — which the ADR
+        // says must be server-entitlement-filtered. A network blip would silently downgrade the
+        // control instead of failing it closed.
+        //
+        // It also made the worker's own ACTION_PARAMS_DISCONNECTED path unreachable through this
+        // API: the gate short-circuited before anything was sent.
+        if (current.state !== 'connected') {
+          resolve({
+            kind: 'error',
+            code: 'ACTION_PARAMS_DISCONNECTED',
+            message: 'not connected',
+          });
+          return;
+        }
+        // The one place §7 says fail-closed does NOT apply: a server that never advertised this is a
+        // deployment fact, so the caller falls back to what the document declares.
         if (!current.capabilities?.includes('action-params')) {
           resolve({ kind: 'unsupported' });
           return;
@@ -1163,7 +1192,10 @@ export function createConnectionClient(
               message: 'the server did not answer in time',
             });
           },
-          Math.max(request.timeoutMs ?? 0, ACTION_PARAMS_TIMEOUT_MS)
+          Math.min(
+            Math.max(request.timeoutMs ?? 0, ACTION_PARAMS_TIMEOUT_MS),
+            ACTION_PARAMS_MAX_TIMEOUT_MS
+          )
         );
         pendingActionParams.set(correlation, (reply) => {
           clearTimeout(timer);

@@ -126,6 +126,13 @@ final class ResumableSession {
      * document declares. Volatile because WELCOME is built on the connect thread and a bind may come
      * from wiring on another.
      */
+    // ONE ACTION_PARAMS_GET in flight per session. §7 asks for four bounds; this is the one that
+    // removes the amplification, because each request costs a metadata filter, a second parse for the
+    // index and a SHA-256 of the whole definition before a servicer is even reached. A second request
+    // supersedes rather than queues — the client's own loader already treats a newer question as the
+    // only one that matters, so refusing the older is the same rule enforced from the other side.
+    // (Option count/byte caps wait for a servicer to produce any; the constant below marks the gap.)
+    private final AtomicLong actionParamsInFlight = new AtomicLong(-1);
     private volatile ActionParamsService actionParams;
     // Per-subscription column types, so a SUBSCRIBE_UPDATE can recompile its user filter (tables.md T8).
     private final Map<Integer, Map<String, FieldType>> subFieldTypes = new ConcurrentHashMap<>();
@@ -714,13 +721,26 @@ final class ResumableSession {
      * deliberate — a request that gets no reply is indistinguishable from a lost one, and the client
      * would sit on it until its own deadline.
      */
-    void onActionParams(final long correlation, final ActionParamsGet request,
-            final ActionIndex index, final String activeVersion, final String activeEtag) {
+    void resolveActionParams(final Session src, final long correlation,
+            final ActionParamsGet request, final ActionIndex index, final String activeVersion,
+            final String activeEtag) {
+        // Supersede, not queue: claim the slot, and let any request already in flight lose it. The
+        // loser's reply is still sent — its caller is waiting — but it no longer holds the session's
+        // one slot, so a user clicking through a selection cannot stack up metadata filters.
+        actionParamsInFlight.set(correlation);
         final ActionParamsService service = actionParams;
-        final Rejection rejection =
-                classifyActionParams(request, index, activeVersion, activeEtag, service != null);
+        // `table_ref` is CLIENT-SUPPLIED and reaches the servicer, which will read rows for the
+        // selection keys under it. Resource RBAC is the same check a SUBSCRIBE makes (doc 09), and
+        // skipping it would let a request name a table the session cannot see — with the servicer's
+        // javadoc telling its implementer the ACTION was checked, which they would reasonably read as
+        // "and so was everything else in the request". Fails as UNKNOWN, not as forbidden, for the
+        // same reason the action check does: a distinct code proves the table exists.
+        final boolean tableAllowed = request.getTableRef().isEmpty()
+                || authorizer.canSubscribe(roles, request.getTableRef());
+        final Rejection rejection = classifyActionParams(request, index, activeVersion, activeEtag,
+                service != null, tableAllowed);
         if (rejection != null) {
-            replyActionParamsError(correlation, rejection.code(), rejection.message());
+            replyActionParamsError(src, correlation, rejection.code(), rejection.message());
             return;
         }
         final ActionParamsService.Answer answer;
@@ -730,16 +750,37 @@ final class ResumableSession {
         } catch (final RuntimeException e) {
             // Containment, as the command bridge does it: a servicer that throws must fail ONE surface,
             // not the session.
-            replyActionParamsError(correlation, "ACTION_PARAMS_FAILED",
+            replyActionParamsError(src, correlation, "ACTION_PARAMS_FAILED",
                     e.getMessage() == null ? "the servicer failed" : e.getMessage());
             return;
         }
+        final ActionParams built;
+        try {
+            built = buildActionParams(answer);
+        } catch (final RuntimeException e) {
+            // The BUILD is inside the containment too. A servicer answering a null map, or an option
+            // list holding a null string, would otherwise NPE past `runIfCurrent`, land in @OnError,
+            // and be logged — leaving the client with NO REPLY AT ALL, which this method's own
+            // contract calls unacceptable: an unanswered request is indistinguishable from a lost one.
+            replyActionParamsError(src, correlation, "ACTION_PARAMS_FAILED",
+                    "the servicer answered something that could not be encoded");
+            return;
+        }
+        actionParamsInFlight.compareAndSet(correlation, -1);
+        runIfCurrent(src, () -> send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation, built));
+    }
+
+    /** Encode a servicer's answer, or throw — the caller contains it. */
+    private static ActionParams buildActionParams(final ActionParamsService.Answer answer) {
         if (answer == null || answer.error() != null) {
             final ActionParamsService.Error error = answer == null ? null : answer.error();
-            replyActionParamsError(correlation,
-                    error == null ? "ACTION_PARAMS_FAILED" : error.code(),
-                    error == null ? "the servicer answered nothing" : error.message());
-            return;
+            return ActionParams.newBuilder()
+                    .setError(ActionParamsError.newBuilder()
+                            .setCode(error == null ? "ACTION_PARAMS_FAILED" : error.code())
+                            .setMessage(error == null
+                                    ? "the servicer answered nothing" : error.message())
+                            .build())
+                    .build();
         }
         final ActionParams.Builder reply = ActionParams.newBuilder();
         for (final Map.Entry<String, Object> entry : answer.defaults().entrySet()) {
@@ -756,7 +797,7 @@ final class ResumableSession {
             }
             reply.putOptions(entry.getKey(), values.build());
         }
-        send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation, reply.build());
+        return reply.build();
     }
 
     /** A refusal to service a request: a stable code plus a human message. */
@@ -780,12 +821,14 @@ final class ResumableSession {
      *       whether or not this deployment could have serviced it, and reporting UNAVAILABLE for it
      *       would send a client hunting for a missing plugin over its own typo.</li>
      *   <li><b>UNKNOWN_ACTION covers "hidden by entitlement" too</b>, because the index is built from
-     *       the FILTERED definition. An action the principal cannot see is not "forbidden" — that
-     *       distinction is exactly what would prove the action exists.</li>
+     *       the FILTERED definition, and it covers a TABLE the session cannot subscribe to for the
+     *       same reason. Neither is "forbidden" — that distinction is exactly what would prove the
+     *       thing exists.</li>
      * </ul>
      */
     static Rejection classifyActionParams(final ActionParamsGet request, final ActionIndex index,
-            final String activeVersion, final String activeEtag, final boolean serviceable) {
+            final String activeVersion, final String activeEtag, final boolean serviceable,
+            final boolean tableAllowed) {
         if (request.getSelectionKeysCount() > MAX_ACTION_PARAM_KEYS) {
             return new Rejection("ACTION_PARAMS_TOO_MANY_KEYS",
                     "at most " + MAX_ACTION_PARAM_KEYS + " selection keys");
@@ -802,7 +845,13 @@ final class ResumableSession {
             return new Rejection("ACTION_PARAMS_STALE_METADATA",
                     "the client resolved against a different filtered view of this version");
         }
-        if (ActionId.parse(request.getAction()) == null || !index.contains(request.getAction())) {
+        if (ActionId.parse(request.getAction()) == null || !index.contains(request.getAction())
+                || !tableAllowed) {
+            // `tableAllowed` folds in with existence, and answers with the SAME code, because a
+            // distinct one would prove the table is real and merely forbidden. The table is
+            // client-supplied and reaches the servicer, which will read rows under it — the action
+            // being checked says nothing about the table, and a plugin author would reasonably assume
+            // otherwise.
             return new Rejection("ACTION_PARAMS_UNKNOWN_ACTION",
                     "no such action in the active metadata");
         }
@@ -816,11 +865,15 @@ final class ResumableSession {
         return null;
     }
 
-    private void replyActionParamsError(final long correlation, final String code,
+    private void replyActionParamsError(final Session src, final long correlation, final String code,
             final String message) {
-        send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation, ActionParams.newBuilder()
-                .setError(ActionParamsError.newBuilder().setCode(code).setMessage(message).build())
-                .build());
+        // Through the lock, like every other reply: a stale socket that lost the session to a
+        // reconnect mid-flight must not answer through the newly bound one.
+        runIfCurrent(src, () -> send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation,
+                ActionParams.newBuilder()
+                        .setError(ActionParamsError.newBuilder().setCode(code).setMessage(message)
+                                .build())
+                        .build()));
     }
 
     /**

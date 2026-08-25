@@ -122,6 +122,35 @@ and surfaces `span_count` in a notice. Gated by `Welcome.capabilities` containin
 `COMMAND_REJECT {correlation, code, message, field_errors[]}` | `COMMAND_TIMEOUT {correlation}`.
 Commands ride the highest-priority lane (D1); `field_errors` map to form fields.
 
+**1.16 addition — server-supplied action parameters (ADR-0029 §7, #148).**
+`ACTION_PARAMS_GET {action, table_ref, selection_keys[], metadata_version, metadata_etag}` →
+`ACTION_PARAMS {defaults<param,FieldValue>, options<param,ListValue>, error?}`. Correlated on the
+**control sub 0** — unlike LOCATE/RANGE it addresses no subscription — and **one-shot**, fired when a
+parameter form or a dropdown *opens*, never on render and never re-fired on edit.
+
+`action` is the **scope-qualified action id** (`view:panel.blotter/grid#cancel-order`): an action
+`name` is unique only within its scope, and the scope KIND is part of the id because a view action and
+a row action can share a panel id, a view id and a name. Selection **keys**, not rows — the server
+holds the rows, and the client's copy can be a tick stale.
+
+**Gated by the `Welcome.capabilities` string `"action-params"`**, which a server advertises only when
+it has something to service the request with. A server that does not advertise it makes
+`optionsFromServer` / `defaultsFromServer` **inert** — the form opens on its static defaults, the
+dropdown shows its declared enum — rather than failing: a capability the peer never claimed is a
+deployment fact, not a failure. That is the one place the fail-closed rule below does **not** apply.
+
+Everything else IS fail-closed, per surface: a request that is refused or times out means a form does
+not open and a dropdown renders disabled with the error. `error` carries a stable code plus a message
+(`ACTION_PARAMS_UNKNOWN_ACTION` | `STALE_METADATA` | `UNAVAILABLE` | `TOO_MANY_KEYS` | `FAILED`), and
+**`error` wins**: proto3 maps cannot live in a `oneof`, so a reply could structurally carry both, and a
+receiver that painted defaults first would show values a failing servicer never vouched for. An
+**empty** option list is a valid answer meaning "no choices in this context" — disabled, not errored.
+
+The server resolves `action` against the **entitlement-filtered** definition, so an action the
+principal's roles hide answers `UNKNOWN_ACTION`, never "forbidden" — a distinct code is exactly what
+would prove it exists. `table_ref` is client-supplied and is authorized with the same check a
+SUBSCRIBE makes, failing the same way for the same reason.
+
 **1.11 additions (#67).** `FieldValue` gains a `list_value` arm (`ListValue { repeated FieldValue values }`)
 — the carrier for a `list` command param/result; the carrier is recursive/heterogeneous on the wire, but
 command-param validation enforces a one-dimensional, homogeneous list of scalars (row/grid/column carriers
@@ -138,6 +167,7 @@ gated by metadata delivered from a `1.11+` server.
 | `METADATA_GET` / `METADATA` | C→S / S→C | Fetch Application Definition (by id, version optional); ETag-style caching |
 | `METADATA_UPDATE` | S→C | Push: new active version summary + diff hints |
 | `NOTIFICATION` | S→C | `{id, severity, title, body, event_class, ts, actions[]}` |
+| `ACTION_PARAMS_GET` / `ACTION_PARAMS` | C→S / S→C | Correlated one-shot query for an action's parameter defaults + option lists, on control sub 0; gated by the `"action-params"` capability (1.16, ADR-0029 §7, #148) |
 | `NOTIFICATION_GAP` | S→C | Push: this session's notification mailbox overflowed — live delivery lost ≥1 notification; the client heals via `NOTIFICATIONS_GET` (1.15, #51) |
 | `NOTIFICATIONS_GET` / `NOTIFICATIONS` | C→S / S→C | Correlated recent-notification-history query (`{limit}` → `{notifications[]}`): panel backfill on connect/reconnect and gap healing (1.15, #51) |
 | `ACTION_LOG` | C→S | Batched user-action audit events (doc 10); lowest priority lane |

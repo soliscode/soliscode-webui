@@ -1,5 +1,7 @@
 package com.soliscode.webui.monolith;
 
+import java.util.Set;
+
 import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -97,6 +99,31 @@ class ActionIndexTest {
                 """);
         assertFalse(index.contains("view:p/view0#a1"));
         assertEquals(0, index.size());
+    }
+
+    @Test
+    void forRolesHidesAnActionThePrincipalIsNotEntitledTo() {
+        // The entitlement half, and it needs a ROLE-GATED document to be visible at all: under the
+        // profile the integration tests run with, the session's roles see everything, so filtered and
+        // unfiltered are the same string and swapping one for the other changes nothing. That is
+        // precisely how the bypass survived review — invisible exactly where it was checked.
+        final String definition = """
+                {
+                  "app": { "id": "a" },
+                  "panels": [ { "id": "p", "view": { "id": "v", "actions": [
+                      { "name": "open" },
+                      { "name": "privileged", "requiredRoles": ["admin"] }
+                  ] } } ]
+                }
+                """;
+        final ActionIndex asAdmin = ActionIndex.forRoles(definition, Set.of("admin"));
+        assertTrue(asAdmin.contains("view:p/v#privileged"));
+        assertTrue(asAdmin.contains("view:p/v#open"));
+
+        final ActionIndex asUser = ActionIndex.forRoles(definition, Set.of("trader"));
+        assertTrue(asUser.contains("view:p/v#open"));
+        assertFalse(asUser.contains("view:p/v#privileged"),
+                "an action this principal cannot see must not be resolvable");
     }
 
     @Test

@@ -32,7 +32,7 @@ class ActionParamsRulesTest {
 
     private static ResumableSession.Rejection classify(final ActionParamsGet get,
             final boolean serviceable) {
-        return ResumableSession.classifyActionParams(get, INDEX, "3", "e", serviceable);
+        return ResumableSession.classifyActionParams(get, INDEX, "3", "e", serviceable, true);
     }
 
     @Test
@@ -102,8 +102,40 @@ class ActionParamsRulesTest {
                 { "app": { "id": "a" }, "panels": [ { "id": "p", "view": { "id": "v" } } ] }
                 """);
         final ResumableSession.Rejection rejection = ResumableSession.classifyActionParams(
-                request().build(), hidden, "3", "e", true);
+                request().build(), hidden, "3", "e", true, true);
         assertEquals("ACTION_PARAMS_UNKNOWN_ACTION", rejection.code());
+    }
+
+    @Test
+    void aTableTheSessionCannotSubscribeToIsUNKNOWN_neverForbidden() {
+        // `table_ref` is client-supplied and reaches the servicer, which reads rows under it. The
+        // action check says nothing about the table, and a plugin author would reasonably assume
+        // otherwise. Same code as a missing action, because a distinct one proves the table is real.
+        //
+        // Tested here rather than through the endpoint because `canSubscribe` allows any table with
+        // no `requiredRoles` — including one that does not exist — and no BUNDLED table declares any,
+        // so the deny path is unreachable in the dev profile the integration test runs under.
+        final ResumableSession.Rejection rejection = ResumableSession.classifyActionParams(
+                request().build(), INDEX, "3", "e", true, false);
+        assertEquals("ACTION_PARAMS_UNKNOWN_ACTION", rejection.code());
+    }
+
+    @Test
+    void anAllowedTablePassesTheSameRequestThrough() {
+        assertNull(ResumableSession.classifyActionParams(request().build(), INDEX, "3", "e", true, true));
+    }
+
+    @Test
+    void theKeyCapBoundaryIsInclusive() {
+        // 1000 keys is legal; 1001 is not. Without this, `>` drifting to `>=` would reject a legal
+        // selection and every test would stay green.
+        final ActionParamsGet.Builder get = request();
+        for (int i = 0; i < 1_000; i++) {
+            get.addSelectionKeys("k" + i);
+        }
+        assertNull(classify(get.build(), true), "exactly at the cap is allowed");
+        assertEquals("ACTION_PARAMS_TOO_MANY_KEYS",
+                classify(get.addSelectionKeys("one-too-many").build(), true).code());
     }
 
     @Test

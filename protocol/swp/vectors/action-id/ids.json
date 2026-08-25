@@ -180,6 +180,11 @@
       "name": "rejected: a newline, which an unanchored $ would tolerate",
       "id": "view:panel.blotter/grid#cancel\nxx",
       "parsed": null
+    },
+    {
+      "name": "rejected: a TRAILING newline — Java's `$` matches before a final line terminator, so this is the case where matches()→find() forks the two grammars",
+      "id": "view:panel.blotter/grid#cancel\n",
+      "parsed": null
     }
   ],
   "unformattable": [

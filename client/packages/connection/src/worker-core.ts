@@ -800,6 +800,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
     metadataPorts.clear(); // abandon in-flight metadata requests (windows time out)
     failAllCommands(); // in-flight commands get an unknown-outcome terminal (never resent)
     failAllWsRequests(); // reject in-flight WS_* requests (#96) rather than leave them to time out
+    failAllActionParams(); // same shape, same reason (ADR-0029 §7)
     // Also reject WS_* requests still QUEUED (never sent — buffered before the socket was ready): on an
     // expiry/logout they'll never be sent, so fail them fast too instead of leaving the promise to time out.
     for (const item of pending) {
@@ -831,6 +832,30 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
   // reconnect (the resume path replays subscription streams, not sub-0 control replies), so a dropped
   // WS_GET/PUT/LIST/DELETE has an unknown outcome like a command. Rejecting lets the caller fail fast rather
   // than leak until its 15s timeout (#96). Was a silent wsPorts.clear() before.
+  /**
+   * Fail every in-flight ACTION_PARAMS request when the socket goes (ADR-0029 §7).
+   *
+   * The same shape as the WS_* drain beside it and for the same reason: the request is one-shot, on
+   * control sub 0, and is NOT replayed on resume — the session replays frames per subscription, and
+   * sub 0 is never one. Left alone, the route sits until its TTL and the window's promise until its
+   * own deadline, then reports a TIMEOUT: the wrong code and the wrong latency for something that is
+   * simply not going to be answered.
+   */
+  const failAllActionParams = (): void => {
+    for (const { port, correlation } of actionParamsPorts.values()) {
+      port.postMessage({
+        kind: 'actionParams',
+        correlation,
+        outcome: 'error',
+        defaults: {},
+        options: {},
+        code: 'ACTION_PARAMS_DISCONNECTED',
+        message: 'connection lost',
+      });
+    }
+    actionParamsPorts.clear();
+  };
+
   const failAllWsRequests = (): void => {
     for (const { port, correlation } of wsPorts.values()) {
       port.postMessage({
@@ -1285,6 +1310,7 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
       // are KEPT for the reconnect: a transient drop shouldn't fail a request that never went out.
       failAllCommands();
       failAllWsRequests();
+      failAllActionParams();
       if (wantConnected) {
         scheduleReconnect();
       }
