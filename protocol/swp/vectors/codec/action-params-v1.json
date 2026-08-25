@@ -1,0 +1,212 @@
+{
+  "description": "ADR-0029 §7 server-supplied action parameter defaults + option lists (protocol 1.16, #148 slice 6). C→S ACTION_PARAMS_GET names a SCOPE-QUALIFIED action, the table its selection belongs to, the selected KEYS (not rows), and the metadata the client resolved against; S→C ACTION_PARAMS answers with defaults, options, or a typed error — never more than one of those meanings at a time. Correlated on control sub 0, not on a subscription. bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Append-only within a minor version.",
+  "vectors": [
+    {
+      "name": "actionParams.get.view.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 30,
+        "type": "ACTION_PARAMS_GET",
+        "correlation": 101,
+        "payload": {
+          "action": "view:panel.blotter/grid#cancel-order",
+          "tableRef": "blotter",
+          "selectionKeys": [
+            "O-1",
+            "O-2"
+          ],
+          "metadataVersion": "3",
+          "metadataEtag": "W/\"abc\""
+        }
+      },
+      "bytesB64": "CB4QNyBlKkUKJHZpZXc6cGFuZWwuYmxvdHRlci9ncmlkI2NhbmNlbC1vcmRlchIHYmxvdHRlchoDTy0xGgNPLTIiATMqB1cvImFiYyI="
+    },
+    {
+      "name": "actionParams.get.row.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 31,
+        "type": "ACTION_PARAMS_GET",
+        "correlation": 102,
+        "payload": {
+          "action": "row:panel.blotter/grid#set-venue",
+          "tableRef": "blotter",
+          "selectionKeys": [
+            "O-1"
+          ],
+          "metadataVersion": "3",
+          "metadataEtag": "W/\"abc\""
+        }
+      },
+      "bytesB64": "CB8QNyBmKjwKIHJvdzpwYW5lbC5ibG90dGVyL2dyaWQjc2V0LXZlbnVlEgdibG90dGVyGgNPLTEiATMqB1cvImFiYyI="
+    },
+    {
+      "name": "actionParams.get.global.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 32,
+        "type": "ACTION_PARAMS_GET",
+        "correlation": 103,
+        "payload": {
+          "action": "global:#new-order",
+          "tableRef": "",
+          "metadataVersion": "3",
+          "metadataEtag": "W/\"abc\""
+        }
+      },
+      "bytesB64": "CCAQNyBnKh8KEWdsb2JhbDojbmV3LW9yZGVyIgEzKgdXLyJhYmMi"
+    },
+    {
+      "name": "actionParams.defaults.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 33,
+        "type": "ACTION_PARAMS",
+        "correlation": 101,
+        "payload": {
+          "defaults": {
+            "qty": {
+              "int64Value": "100"
+            },
+            "note": {
+              "stringValue": "bulk cancel"
+            }
+          }
+        }
+      },
+      "bytesB64": "CCEQOCBlKiMKCgoDcXR5EgMQyAEKFQoEbm90ZRINCgtidWxrIGNhbmNlbA=="
+    },
+    {
+      "name": "actionParams.options.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 34,
+        "type": "ACTION_PARAMS",
+        "correlation": 102,
+        "payload": {
+          "options": {
+            "venue": {
+              "values": [
+                {
+                  "stringValue": "LSE"
+                },
+                {
+                  "stringValue": "XETR"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "bytesB64": "CCIQOCBmKhoSGAoFdmVudWUSDwoFCgNMU0UKBgoEWEVUUg=="
+    },
+    {
+      "name": "actionParams.options.empty.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 35,
+        "type": "ACTION_PARAMS",
+        "correlation": 102,
+        "payload": {
+          "options": {
+            "venue": {}
+          }
+        }
+      },
+      "bytesB64": "CCMQOCBmKgsSCQoFdmVudWUSAA=="
+    },
+    {
+      "name": "actionParams.both.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 36,
+        "type": "ACTION_PARAMS",
+        "correlation": 101,
+        "payload": {
+          "defaults": {
+            "qty": {
+              "int64Value": "100"
+            }
+          },
+          "options": {
+            "venue": {
+              "values": [
+                {
+                  "stringValue": "LSE"
+                }
+              ]
+            }
+          }
+        }
+      },
+      "bytesB64": "CCQQOCBlKh4KCgoDcXR5EgMQyAESEAoFdmVudWUSBwoFCgNMU0U="
+    },
+    {
+      "name": "actionParams.error.unknownAction.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 37,
+        "type": "ACTION_PARAMS",
+        "correlation": 101,
+        "payload": {
+          "error": {
+            "code": "ACTION_PARAMS_UNKNOWN_ACTION",
+            "message": "no such action in the active metadata"
+          }
+        }
+      },
+      "bytesB64": "CCUQOCBlKkcaRQocQUNUSU9OX1BBUkFNU19VTktOT1dOX0FDVElPThIlbm8gc3VjaCBhY3Rpb24gaW4gdGhlIGFjdGl2ZSBtZXRhZGF0YQ=="
+    },
+    {
+      "name": "actionParams.error.staleMetadata.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 38,
+        "type": "ACTION_PARAMS",
+        "correlation": 101,
+        "payload": {
+          "error": {
+            "code": "ACTION_PARAMS_STALE_METADATA",
+            "message": "the client resolved against metadata version 3; the active version is 4"
+          }
+        }
+      },
+      "bytesB64": "CCYQOCBlKmkaZwocQUNUSU9OX1BBUkFNU19TVEFMRV9NRVRBREFUQRJHdGhlIGNsaWVudCByZXNvbHZlZCBhZ2FpbnN0IG1ldGFkYXRhIHZlcnNpb24gMzsgdGhlIGFjdGl2ZSB2ZXJzaW9uIGlzIDQ="
+    },
+    {
+      "name": "actionParams.get.view.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 39,
+        "type": "ACTION_PARAMS_GET",
+        "correlation": 104,
+        "payload": {
+          "action": "view:panel.blotter/grid#cancel-order",
+          "tableRef": "blotter",
+          "selectionKeys": [
+            "O-1"
+          ],
+          "metadataVersion": "3",
+          "metadataEtag": "W/\"abc\""
+        }
+      },
+      "json": "{\"seq\":39,\"type\":\"ACTION_PARAMS_GET\",\"correlation\":104,\"payload\":{\"action\":\"view:panel.blotter/grid#cancel-order\",\"tableRef\":\"blotter\",\"selectionKeys\":[\"O-1\"],\"metadataVersion\":\"3\",\"metadataEtag\":\"W/\\\"abc\\\"\"}}"
+    },
+    {
+      "name": "actionParams.error.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 40,
+        "type": "ACTION_PARAMS",
+        "correlation": 104,
+        "payload": {
+          "error": {
+            "code": "ACTION_PARAMS_UNAVAILABLE",
+            "message": "no servicer is bound"
+          }
+        }
+      },
+      "json": "{\"seq\":40,\"type\":\"ACTION_PARAMS\",\"correlation\":104,\"payload\":{\"error\":{\"code\":\"ACTION_PARAMS_UNAVAILABLE\",\"message\":\"no servicer is bound\"}}}"
+    }
+  ]
+}

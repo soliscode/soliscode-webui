@@ -48,3 +48,49 @@ message CommandReject {
 message CommandTimeout {
   int64 timeout_ms = 1;
 }
+
+// C→S: what should this action's parameters default to, and what may they be set to (1.16,
+// ADR-0029 §7)? Correlated via the Frame envelope, on control sub 0; gated by the Welcome capability
+// "action-params". One-shot, fired when a parameter form or a dropdown OPENS — never on render, and
+// never re-fired on edit.
+message ActionParamsGet {
+  // The SCOPE-QUALIFIED action id (ADR-0029 §7 as gated): `view:panel.blotter/grid#cancel-order`.
+  // A bare name is unique only WITHIN a scope, so it cannot identify a panel/view/row action
+  // server-side — and the scope kind is part of it, because a view action and a row action can share
+  // a panel id, a view id and a name.
+  string action = 1;
+  // The table the selection belongs to, and the selected KEYS — not rows. The server already holds
+  // the rows, and the client's copy can be a tick stale.
+  string table_ref = 2;
+  repeated string selection_keys = 3;
+  // The metadata the CLIENT resolved this action against. A server on a different version answers
+  // ACTION_PARAMS_STALE_METADATA rather than resolving the id against a document the client never
+  // saw: metadata moving under a request in flight is a race, not a user-facing error.
+  string metadata_version = 4;
+  string metadata_etag = 5;
+}
+
+// S→C correlated reply to ACTION_PARAMS_GET.
+//
+// `defaults` and `options` are the two independent halves — a form asks for the first, a dropdown for
+// the second, and a reply may carry either, both, or neither. An EMPTY option list is a valid answer
+// meaning "no choices in this context": the control renders unavailable, not errored.
+message ActionParams {
+  // param id → its default value. Never overwrites a resolved `bind` or a user edit (ADR-0029 §7).
+  map<string, FieldValue> defaults = 1;
+  // param id → the values it may take, replacing the DECLARED enum set for this opening only. The
+  // param's declared type is unaffected.
+  map<string, ListValue> options = 2;
+  // Set ⇒ the request could not be serviced, and the surface fails closed. A stable code plus a human
+  // message, exactly as CommandReject spells failure — "the dropdown is broken" is not actionable.
+  ActionParamsError error = 3;
+}
+
+// The failure arm of ACTION_PARAMS. Codes are stable strings, not an enum, so a server can add one
+// without a protocol bump — the client treats an unknown code as a generic failure.
+message ActionParamsError {
+  // ACTION_PARAMS_UNKNOWN_ACTION | ACTION_PARAMS_STALE_METADATA | ACTION_PARAMS_UNAVAILABLE |
+  // ACTION_PARAMS_TOO_MANY_KEYS | ACTION_PARAMS_FAILED
+  string code = 1;
+  string message = 2;
+}

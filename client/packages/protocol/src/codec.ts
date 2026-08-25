@@ -19,6 +19,8 @@ import {
 } from '@bufbuild/protobuf';
 
 import {
+  ActionParamsGetSchema,
+  ActionParamsSchema,
   CommandAckSchema,
   CommandRejectSchema,
   CommandResultSchema,
@@ -110,6 +112,8 @@ const SCHEMA_BY_TYPE = new Map<MsgType, DescMessage>([
   [MsgType.COMMAND_RESULT, CommandResultSchema],
   [MsgType.COMMAND_REJECT, CommandRejectSchema],
   [MsgType.COMMAND_TIMEOUT, CommandTimeoutSchema],
+  [MsgType.ACTION_PARAMS_GET, ActionParamsGetSchema],
+  [MsgType.ACTION_PARAMS, ActionParamsSchema],
   [MsgType.METADATA_GET, MetadataGetSchema],
   [MsgType.METADATA, MetadataSchema],
   [MsgType.WS_GET, WsGetSchema],
@@ -153,6 +157,8 @@ const TYPE_NAMES = new Map<MsgType, string>([
   [MsgType.COMMAND_RESULT, 'COMMAND_RESULT'],
   [MsgType.COMMAND_REJECT, 'COMMAND_REJECT'],
   [MsgType.COMMAND_TIMEOUT, 'COMMAND_TIMEOUT'],
+  [MsgType.ACTION_PARAMS_GET, 'ACTION_PARAMS_GET'],
+  [MsgType.ACTION_PARAMS, 'ACTION_PARAMS'],
   [MsgType.METADATA_GET, 'METADATA_GET'],
   [MsgType.METADATA, 'METADATA'],
   [MsgType.WS_GET, 'WS_GET'],
