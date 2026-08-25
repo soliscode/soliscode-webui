@@ -81,14 +81,19 @@ public final class ActionControls {
             }
             control = controlNode.asText();
         }
-        if ("dropdown".equals(control)) {
+        final boolean isDropdown = "dropdown".equals(control);
+        if (isDropdown) {
             checkDropdown(action, base, err, commands);
             checkRequiredBound(action, base, err, commands);
-            return true;
+            // Deliberately NOT returning here. An early return skipped the icons and `state` rules
+            // below, so a dropdown declaring `icons: {on,off}` or a toggle's `state` published while
+            // the client dropped it — parity drift found in MR review, and exactly the kind that
+            // makes a document render a control nobody declared.
         }
         // `param` is the DROPDOWN's chosen value (§3). On anything else it is dead metadata that
         // publishes and means nothing — the client drops the action for it, so publish must too.
-        if (action.path("target").path("param").isTextual()) {
+        if (!isDropdown && !action.path("target").path("param").isMissingNode()
+                && !action.path("target").path("param").isNull()) {
             err.accept(base + "/target/param", "'param' is only valid on a dropdown");
         }
         final boolean isToggle = "toggle".equals(control);
@@ -348,10 +353,22 @@ public final class ActionControls {
             err.accept(base + "/target", "a dropdown requires a 'command' target");
             return;
         }
+        if (!target.path("param").isTextual()) {
+            // TEXTUAL, not merely present: the client reads it with a string accessor, so a numeric
+            // or boolean `param` publishes here and drops there. `asText` would have coerced it.
+            err.accept(base + "/target/param", "a dropdown requires a 'param' to collect");
+            return;
+        }
         final String param = target.path("param").asText("");
         if (param.isEmpty()) {
             err.accept(base + "/target/param", "a dropdown requires a 'param' to collect");
             return;
+        }
+        if (!target.path("bulk").isMissingNode() && !target.path("bulk").isNull()) {
+            // A dropdown submits ONE command carrying the picked value (§3); it never fans out. The
+            // client's dropdown path returns before the bulk handling entirely, so a declared `bulk`
+            // would be metadata that says one thing and does another.
+            err.accept(base + "/target/bulk", "a dropdown does not support 'bulk'");
         }
         if (target.path("bind").path(param).isTextual()) {
             // A bound param is not the user's to choose: the picker's value would be overwritten on
@@ -397,7 +414,20 @@ public final class ActionControls {
                     + "' is " + chosen.path("type").asText("untyped"));
             return;
         }
-        if (!chosen.path("values").isArray() || chosen.path("values").isEmpty()) {
+        // STRING values, every one. The client keeps only the strings (`arr(...).filter(string)`), so
+        // `values: [1]` would publish and then leave the client with an empty set, and a mixed array
+        // would render a different option set than the document declares.
+        int usable = 0;
+        for (final JsonNode value : chosen.path("values")) {
+            if (value.isTextual()) {
+                usable++;
+            } else {
+                err.accept(base + "/target/param", "a dropdown's enum param '" + param
+                        + "' declares a non-string value");
+                return;
+            }
+        }
+        if (usable == 0) {
             // Server-supplied option lists are §7 and arrive with slice 6; until then the declared set
             // is the only set there is, and an empty picker is not a control.
             err.accept(base + "/target/param",

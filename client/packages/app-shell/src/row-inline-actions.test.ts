@@ -1,6 +1,6 @@
 import type { CommandDefinition } from '@soliscode/components';
 import { compile } from '@soliscode/expr';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 
 import type { FieldVal, PanelRow } from '@soliscode/connection';
 
@@ -737,5 +737,91 @@ describe('bound toggles on the inline surface (`state.table`, ADR-0029 §2, slic
     column.dispose?.();
     expect(fake.unsubscribe).toHaveBeenCalledTimes(1);
     a.handle.dispose();
+  });
+});
+
+describe('dropdowns on the inline surface (ADR-0029 §3, slice 1c)', () => {
+  const dropdown = (): ActionModel => ({
+    id: 'venue',
+    label: 'Venue',
+    control: 'dropdown',
+    icon: 'globe',
+    placement: 'row-inline',
+    choiceValues: ['LSE', 'XETR'],
+    target: { kind: 'command', command: 'cmd.setVenue', param: 'venue' },
+  });
+
+  function build(invoke = vi.fn()) {
+    const column = rowInlineColumn({
+      actions: [scoped(dropdown())],
+      appId: 'app',
+      panelId: 'panel.x',
+      viewId: 'grid',
+      labelStyle: 'icon',
+      invoke,
+    });
+    if (!column) {
+      throw new Error('expected a column');
+    }
+    const cell = document.createElement('div');
+    return { handle: column.create(cell), cell, invoke };
+  }
+
+  const list = (): HTMLElement | null => document.body.querySelector('.sc-choice-popup');
+
+  afterEach(() => {
+    document.body.replaceChildren();
+  });
+
+  it('opens a listbox on the BODY — never inside the pooled cell', () => {
+    const { handle, cell } = build();
+    handle.update(row({ status: 'OPEN' }, 'r1'));
+    cell.querySelector('button')?.click();
+    expect(list()?.parentElement).toBe(document.body);
+    expect(cell.contains(list())).toBe(false);
+    handle.dispose();
+  });
+
+  it('invokes with the picked value, against the row bound at PICK time', () => {
+    const { handle, cell, invoke } = build();
+    handle.update(row({ status: 'OPEN' }, 'r1'));
+    cell.querySelector('button')?.click();
+    document.querySelector<HTMLElement>('[data-value="XETR"]')?.click();
+    expect(invoke).toHaveBeenCalledWith(
+      expect.objectContaining({ id: 'venue' }),
+      expect.objectContaining({ row: { status: 'OPEN', key: 'r1' } }),
+      'XETR'
+    );
+    handle.dispose();
+  });
+
+  it('DISMISSES an open list when the cell rebinds to another row', () => {
+    // The element survives recycling and so does a list hanging off it. One left open would be
+    // picked against a row it was never opened over — the recycling defect, wearing a popup.
+    const { handle, cell, invoke } = build();
+    handle.update(row({ status: 'OPEN' }, 'r1'));
+    cell.querySelector('button')?.click();
+    expect(list()).not.toBeNull();
+    handle.update(row({ status: 'OPEN' }, 'r2'));
+    expect(list()).toBeNull();
+    expect(invoke).not.toHaveBeenCalled();
+    handle.dispose();
+  });
+
+  it('dismisses an open list on release', () => {
+    const { handle, cell } = build();
+    handle.update(row({ status: 'OPEN' }, 'r1'));
+    cell.querySelector('button')?.click();
+    handle.release();
+    expect(list()).toBeNull();
+    handle.dispose();
+  });
+
+  it('dismisses an open list on dispose — nothing else would ever remove it', () => {
+    const { handle, cell } = build();
+    handle.update(row({ status: 'OPEN' }, 'r1'));
+    cell.querySelector('button')?.click();
+    handle.dispose();
+    expect(list()).toBeNull();
   });
 });

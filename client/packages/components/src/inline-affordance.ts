@@ -20,6 +20,15 @@ export interface InlineAffordance {
   readonly el: HTMLButtonElement;
   /** Re-render from a new model. The element identity never changes — the cell is never rebuilt. */
   update(model: LabeledActionModel, labelStyle: LabelStyle): void;
+  /**
+   * Dismiss an open dropdown list without disposing the control.
+   *
+   * The caller has to be able to say "the subject under this affordance just changed" — a pooled cell
+   * is released and rebound to a DIFFERENT row while its element, and any list hanging off it,
+   * survive. A list left open would then be picked against a row it was never opened over, which is
+   * the recycling defect this whole surface is built to avoid, in dropdown form.
+   */
+  closePopup(): void;
   dispose(): void;
 }
 
@@ -146,6 +155,10 @@ export function createInlineAffordance(): InlineAffordance {
       } else {
         el.title = tooltip;
       }
+    },
+    closePopup() {
+      closePopup?.();
+      closePopup = undefined;
     },
     dispose() {
       // An open list outlives its cell otherwise: the popup is on `document.body`, so nothing else

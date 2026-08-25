@@ -122,11 +122,18 @@ export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): Clos
   });
 
   function onDocMouseDown(event: MouseEvent): void {
-    if (!list.contains(event.target as Node) && event.target !== anchor) {
-      // An outside click does NOT steal focus back — the user is already pointing somewhere else, and
-      // yanking focus to the anchor would fight them for it.
-      close(false);
+    if (list.contains(event.target as Node) || event.target === anchor) {
+      return;
     }
+    // Restore focus only when the LIST currently holds it. Removing a focused element strands focus
+    // on `document.body`, and the grid never re-enters cell-interaction mode from there — so the
+    // user would click away from an open list and quietly lose their place in the grid. If the
+    // outside target is focusable the browser moves focus there a moment later anyway, so this does
+    // not fight them; if it is not, the anchor is a far better resting place than `body`.
+    //
+    // A first version passed `false` unconditionally, and its test pre-focused an input before the
+    // mousedown — which is precisely the case where the restore does not matter.
+    close(list.contains(document.activeElement));
   }
 
   function onReposition(): void {

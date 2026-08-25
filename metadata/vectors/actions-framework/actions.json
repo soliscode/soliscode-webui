@@ -3162,6 +3162,564 @@
       }
     },
     {
+      "name": "ADR-0029 §3: a dropdown declaring a toggle's `state` is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                },
+                "state": {
+                  "setting": "grid.quickSearch"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'state' is only valid on a toggle"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown declaring `icons` is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                },
+                "icons": {
+                  "on": "check",
+                  "off": "close"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'icons' is only valid on a toggle"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown with a NON-STRING param is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": 7,
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a dropdown requires a 'param' to collect"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown whose enum declares a NON-STRING value is rejected at publish — the client cannot see it, and keeps the string subset",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", 7]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["declares a non-string value"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["d"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown declaring `bulk` is rejected and dropped — it submits ONE command",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  },
+                  "bulk": "per-row"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a dropdown does not support 'bulk'"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
       "name": "ADR-0029 §3: a dropdown with no 'param' is rejected and dropped",
       "metadata": {
         "metadataVersion": "1.0",

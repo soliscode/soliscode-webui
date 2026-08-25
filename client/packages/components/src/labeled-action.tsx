@@ -148,8 +148,12 @@ export function LabeledAction({
       placeholder={label}
       options={choice.values.map((v) => ({ value: v, label: v }))}
       popupMatchSelectWidth={false}
-      data-action={name}
+      // `{...data}` FIRST, then the fixed attributes — the same order the button branch uses, and
+      // the order the prop contract documents. Reversed, a caller's `data` could overwrite
+      // `data-action`, which is what tests and e2e select on.
       {...data}
+      data-action={name}
+      data-label-style={labelStyle}
       onChange={(value: string) => {
         choice.onSelect(value);
       }}

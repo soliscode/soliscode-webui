@@ -109,13 +109,27 @@ describe('openChoicePopup (ADR-0029 §3, slice 1c)', () => {
     }
   });
 
-  it('an outside click closes but does NOT steal focus back', () => {
-    // The user is already pointing somewhere else; yanking focus to the anchor would fight them.
+  it('an outside click on a NON-focusable target still returns focus to the anchor', () => {
+    // The real failure path. Removing the focused option strands focus on `document.body`, and the
+    // grid never re-enters cell-interaction mode from there — so the user clicks away from an open
+    // list and quietly loses their place. My first version of this test pre-focused an input before
+    // the mousedown, which is exactly the case where the restore does not matter, and it passed with
+    // the restore hard-coded off.
+    const el = anchor();
+    const plain = document.createElement('div');
+    document.body.appendChild(plain);
+    openChoicePopup(el, { values: ['A'], onSelect: vi.fn() });
+    plain.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+    expect(list()).toBeNull();
+    expect(document.activeElement).toBe(el);
+  });
+
+  it('an outside click does NOT fight a target that takes focus itself', () => {
     const el = anchor();
     const elsewhere = document.createElement('input');
     document.body.appendChild(elsewhere);
     openChoicePopup(el, { values: ['A'], onSelect: vi.fn() });
-    elsewhere.focus();
+    elsewhere.focus(); // the browser has already moved focus off the list
     elsewhere.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
     expect(list()).toBeNull();
     expect(document.activeElement).toBe(elsewhere);

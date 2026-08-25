@@ -2090,6 +2090,12 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
       ).toBe('dropdown');
     });
 
+    it('drops a dropdown declaring `bulk` — it submits ONE command, never a fan-out', () => {
+      // The invoke path returns through the dropdown submitter before the bulk handling entirely, so
+      // a declared `bulk` would be metadata that says one thing and does another.
+      expect(actionAt('row', dropdown({ bulk: 'per-row' }), CMD)).toBeUndefined();
+    });
+
     it('drops `param` on anything that is not a dropdown — it is dead metadata there', () => {
       expect(
         actionAt(

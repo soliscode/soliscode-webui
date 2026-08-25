@@ -1747,6 +1747,12 @@ function interpretAction(
     if (!chosen) {
       return null;
     }
+    if (target.kind === 'command' && target.bulk !== undefined) {
+      // A dropdown submits ONE command carrying the picked value (§3); it never fans out, and the
+      // invoke path returns before the bulk handling entirely. Declaring `bulk` here would be
+      // metadata that says one thing and does another — dropped, and rejected at publish.
+      return null;
+    }
     // Resolved HERE, once, rather than by each surface at render. The interpreter is the only place
     // that has already proved the param usable, so re-deriving it per surface would be six copies of
     // a rule that has one owner — and would introduce a "surface could not resolve the command"

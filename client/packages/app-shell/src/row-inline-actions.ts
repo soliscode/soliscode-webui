@@ -396,6 +396,14 @@ function createCell(
 
   return {
     update(row) {
+      // A rebind to a DIFFERENT row dismisses any open dropdown. The element survives recycling and
+      // so does a list hanging off it, so one left open would be picked against a row it was never
+      // opened over — the same recycling defect the rest of this file guards, wearing a popup.
+      if (bound !== undefined && bound.key !== row.key) {
+        for (const { control } of built) {
+          control.closePopup();
+        }
+      }
       // Skip the guard work when nothing a guard READS has changed. `update` runs per visible row per
       // delta, so this is what keeps `visibleRows × actions` expression evaluations off the hot path.
       // The BINDING always refreshes — it is what a click resolves against. Only the guard work is
@@ -410,6 +418,9 @@ function createCell(
       render();
     },
     release() {
+      for (const { control } of built) {
+        control.closePopup(); // the row under this cell is going away; its list must not outlive it
+      }
       const previous = bound;
       // Clearing `bound` FIRST is load-bearing, not tidiness. `setSubject` re-points the column's
       // observer, which notifies synchronously, which re-renders every cell — including this one. With
