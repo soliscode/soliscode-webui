@@ -296,7 +296,7 @@ describe('ActionToolbar — bound toggle (`state.table`, ADR-0029 §2, slice 1b-
           connection: fake.runtime,
           pending: new TogglePendingStore(),
           surfaceKey: 'panel.x/grid',
-          tracker: { submit },
+          tracker: () => ({ submit }),
           command: () => ({
             id: 'cmd.setActive',
             title: 'Set',

@@ -566,3 +566,176 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
     b.handle.dispose();
   });
 });
+
+describe('bound toggles on the inline surface (`state.table`, ADR-0029 §2, slice 1b-2)', () => {
+  function fakeConnection() {
+    let deliver: ((delta: unknown) => void) | undefined;
+    const filters: string[] = [];
+    const unsubscribe = vi.fn();
+    const subscribe = vi.fn(() => {
+      const channel: Record<string, unknown> = {
+        onSubscribed: () => channel,
+        onDelta: (cb: (d: unknown) => void) => {
+          deliver = cb;
+          return channel;
+        },
+        onReject: () => channel,
+        onStatus: () => channel,
+        onResnapshot: () => channel,
+        setViewport: () => undefined,
+        updateSort: () => undefined,
+        updateExpanded: () => undefined,
+        updateFilter: (f: string) => {
+          filters.push(f);
+        },
+        unsubscribe,
+      };
+      return channel;
+    });
+    return {
+      runtime: { subscribe } as never,
+      subscribe,
+      unsubscribe,
+      filters,
+      push(rows: { key: string; index: number; fields: Record<string, unknown> }[]) {
+        deliver?.({ upserts: rows, patches: [], deletes: [], moves: [], totalRows: rows.length });
+      },
+    };
+  }
+
+  const boundAction = (): ActionModel => ({
+    id: 'active',
+    label: 'Active',
+    control: 'toggle',
+    icons: { on: 'check', off: 'close' },
+    placement: 'row-inline',
+    state: {
+      kind: 'table',
+      table: 'orders',
+      key: compile('row.key'),
+      column: 'active',
+      keyColumn: 'id',
+    },
+    target: { kind: 'command', command: 'cmd.setActive', bind: { on: compile('state.next') } },
+  });
+
+  function buildBound(fake: ReturnType<typeof fakeConnection>) {
+    const column = rowInlineColumn({
+      actions: [scoped(boundAction())],
+      appId: 'app',
+      panelId: 'panel.x',
+      viewId: 'grid',
+      labelStyle: 'icon',
+      invoke: vi.fn(),
+      toggles: {
+        pending: new TogglePendingStore(),
+        viewKey: 'panel.x/grid',
+        tracker: { submit: vi.fn() },
+        connection: fake.runtime,
+        command: () => ({
+          id: 'cmd.setActive',
+          title: 'Set active',
+          params: [],
+          timeoutMs: 5000,
+          unknownOutcomeGuidance: 'unknown',
+        }),
+        onFailure: vi.fn(),
+      },
+    });
+    if (!column) {
+      throw new Error('expected a column');
+    }
+    const open = (): { cell: HTMLElement; handle: ReturnType<typeof column.create> } => {
+      const cell = document.createElement('div');
+      return { cell, handle: column.create(cell) };
+    };
+    return { column, open };
+  }
+
+  it('opens ONE subscription for the whole column, not one per cell', () => {
+    // Fifty visible rows would otherwise open fifty of a 200-per-session budget, from one grid.
+    const fake = fakeConnection();
+    const { open } = buildBound(fake);
+    const a = open();
+    const b = open();
+    a.handle.update(row({}, 'r1'));
+    b.handle.update(row({}, 'r2'));
+    expect(fake.subscribe).toHaveBeenCalledTimes(1);
+    a.handle.dispose();
+    b.handle.dispose();
+  });
+
+  it('each cell reads its OWN row’s value from that one subscription', () => {
+    const fake = fakeConnection();
+    const { open } = buildBound(fake);
+    const a = open();
+    const b = open();
+    a.handle.update(row({}, 'r1'));
+    b.handle.update(row({}, 'r2'));
+    fake.push([
+      { key: 'r1', index: 0, fields: { active: true } },
+      { key: 'r2', index: 1, fields: { active: false } },
+    ]);
+    expect(a.cell.querySelector('button')?.getAttribute('aria-pressed')).toBe('true');
+    expect(b.cell.querySelector('button')?.getAttribute('aria-pressed')).toBe('false');
+    a.handle.dispose();
+    b.handle.dispose();
+  });
+
+  it('re-renders on the COLUMN’s delta, which no row rebind carries', () => {
+    // The value arrives on the column's subscription; the grid has no reason to rebind the cell for
+    // it. Without the cell listening to the column, the control would show its first reading forever.
+    const fake = fakeConnection();
+    const { open } = buildBound(fake);
+    const a = open();
+    a.handle.update(row({}, 'r1'));
+    fake.push([{ key: 'r1', index: 0, fields: { active: true } }]);
+    expect(a.cell.querySelector('button')?.getAttribute('aria-pressed')).toBe('true');
+    fake.push([{ key: 'r1', index: 0, fields: { active: false } }]);
+    expect(a.cell.querySelector('button')?.getAttribute('aria-pressed')).toBe('false');
+    a.handle.dispose();
+  });
+
+  it('a released cell drops its subject, so the filter stops asking about it', () => {
+    // Two cells, because releasing the ONLY one empties the set and drops the subscription — which
+    // proves nothing about the filter. With a sibling still bound, the rewrite is observable.
+    const fake = fakeConnection();
+    const { open } = buildBound(fake);
+    const a = open();
+    const b = open();
+    a.handle.update(row({}, 'r1'));
+    b.handle.update(row({}, 'r2'));
+    a.handle.release();
+    const filter = fake.filters.at(-1) ?? '';
+    expect(filter).toContain('r2');
+    expect(filter).not.toContain('r1');
+    a.handle.dispose();
+    b.handle.dispose();
+  });
+
+  it('is UNAVAILABLE until the subscription has answered — unknown is not false', () => {
+    const fake = fakeConnection();
+    const { open } = buildBound(fake);
+    const a = open();
+    a.handle.update(row({}, 'r1'));
+    expect(a.cell.querySelector('button')?.disabled).toBe(true);
+    fake.push([{ key: 'r1', index: 0, fields: { active: true } }]);
+    expect(a.cell.querySelector('button')?.disabled).toBe(false);
+    a.handle.dispose();
+  });
+
+  it('the COLUMN’s dispose releases its observers', () => {
+    // With a cell STILL BOUND, so the release under test is the observer's own. Disposing the last
+    // cell first empties the subject set, which unsubscribes on its own — my first version of this
+    // did that and proved nothing: the mutation that deleted the observer disposal passed it.
+    const fake = fakeConnection();
+    const { column, open } = buildBound(fake);
+    const a = open();
+    a.handle.update(row({}, 'r1'));
+    expect(fake.subscribe).toHaveBeenCalledTimes(1);
+    expect(fake.unsubscribe).not.toHaveBeenCalled();
+    column.dispose?.();
+    expect(fake.unsubscribe).toHaveBeenCalledTimes(1);
+    a.handle.dispose();
+  });
+});

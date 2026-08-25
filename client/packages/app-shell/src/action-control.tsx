@@ -29,7 +29,13 @@ export interface BoundToggleRuntime {
   pending: TogglePendingStore;
   /** This surface's identity — the first component of a pending key. */
   surfaceKey: string;
-  tracker: Pick<CommandTracker, 'submit'> | null;
+  /**
+   * An ACCESSOR, not a captured tracker. A connection swap replaces it, and a value captured when
+   * the surface first rendered would submit through a tracker nobody is listening to — the same
+   * reason the editing services next door are accessors. It also keeps the shell's builder from
+   * dereferencing a ref during render, which the React compiler rightly refuses.
+   */
+  tracker: () => Pick<CommandTracker, 'submit'> | null;
   command: (id: string) => CommandDefinition | undefined;
   onFailure: (message: string) => void;
 }
@@ -42,6 +48,8 @@ export interface ActionControlProps {
   size?: 'small' | 'middle' | 'large';
   /** Emitted as `data-action`; surfaces use it for tests and e2e. */
   name?: string;
+  /** Extra `data-*` attributes the surface attaches (the menu bar tags its target kind). */
+  data?: Record<string, string>;
   settings?: PresentOptions['settings'];
   onInvoke: () => void;
   onSelect?: (value: string) => void;
@@ -55,6 +63,7 @@ export function ActionControl({
   labelStyle,
   size,
   name,
+  data,
   settings,
   onInvoke,
   onSelect,
@@ -94,7 +103,8 @@ export function ActionControl({
 
   const submit = (): void => {
     const target = commandTargetOf(action);
-    if (!bound || !binding || !target || !bound.tracker || shown === undefined || anyPending) {
+    const tracker = bound?.tracker();
+    if (!bound || !binding || !target || !tracker || shown === undefined || anyPending) {
       return;
     }
     const command = bound.command(target.command);
@@ -109,7 +119,7 @@ export function ActionControl({
       return;
     }
     submitToggle(target, command, ctx, {
-      tracker: bound.tracker,
+      tracker,
       pending: bound.pending,
       key: pendingKey(first),
       request: { current: shown, next: !shown },
@@ -124,6 +134,7 @@ export function ActionControl({
     <LabeledAction
       {...(name === undefined ? {} : { name })}
       {...(size === undefined ? {} : { size })}
+      {...(data === undefined ? {} : { data })}
       labelStyle={labelStyle}
       action={presentAction(action, {
         enabled: enabled && !anyPending && (binding === undefined || shown !== undefined),
