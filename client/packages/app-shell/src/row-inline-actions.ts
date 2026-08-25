@@ -94,9 +94,23 @@ export function rowInlineColumn(deps: RowInlineDeps): RowActionColumn | undefine
   if (inline.length === 0) {
     return undefined;
   }
+  const toggles = deps.toggles;
   return {
     width: inline.length * AFFORDANCE_WIDTH_PX,
     create: (cell) => createCell(cell, inline, deps),
+    // The grid's teardown is the only moment that means "this view is gone". A pending set is keyed by
+    // (view, action, row) and clears when the DATA agrees, so one whose row or view disappears first —
+    // a successful command whose row is then deleted, a panel closed mid-flight — has nothing left to
+    // clear it and would sit in the store for the life of the shell, ready to render a returning row
+    // as pending on the strength of a set that finished long ago. A cell's `dispose` cannot do this
+    // job: it also fires on ordinary pooling churn.
+    ...(toggles
+      ? {
+          dispose: () => {
+            toggles.pending.clearView(toggles.viewKey);
+          },
+        }
+      : {}),
   };
 }
 
@@ -193,11 +207,17 @@ function createCell(
         key !== undefined && deps.toggles !== undefined
           ? deps.toggles.pending.isPending(key, state)
           : false;
-      // Disabled while in flight, and whenever the state is not determinate: a toggle that cannot say
-      // what it is must not accept a click that would mean something it never showed.
-      const actionable = guard.enabled && !pending && (when === undefined || state !== undefined);
+      // Not actionable while in flight, nor while the state is not determinate: a toggle that cannot
+      // say what it is must not accept a click that would mean something it never showed.
+      const determinate = when === undefined || state !== undefined;
+      const actionable = guard.enabled && determinate && !pending;
       control.el.hidden = !guard.visible;
-      enabled.set(action.id, guard.visible && actionable);
+      // FOCUSABLE, which is not the same thing. A pending toggle is unavailable but keeps focus — it
+      // is only ARIA-disabled, precisely so the keyboard user who just activated it is not thrown out
+      // of cell-interaction mode by their own click. Roving must therefore keep it, or the grid would
+      // rove away from a control the user is standing on. Guard-disabled and indeterminate are
+      // natively disabled and genuinely unfocusable.
+      enabled.set(action.id, guard.visible && guard.enabled && determinate);
       control.update(
         presentAction(action, {
           enabled: actionable,
@@ -332,12 +352,15 @@ function submitToggleFor(
   submitToggle(
     target,
     command,
-    {
-      app: { id: deps.appId },
-      panel: { id: deps.panelId },
-      view: { id: deps.viewId },
-      row: { ...row.fields, key: row.key },
-    },
+    // The SAME builder the guards evaluated against and the row menu invokes through. Spelling the
+    // context out here would be a second opinion about what `row.key` means, and the kind that agrees
+    // today and drifts the first time the shape changes on one side only.
+    buildScopeContext({
+      appId: deps.appId,
+      panelId: deps.panelId,
+      viewId: deps.viewId,
+      row: { key: row.key, columns: row.fields },
+    }),
     {
       tracker: toggles.tracker,
       pending: toggles.pending,

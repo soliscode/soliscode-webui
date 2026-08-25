@@ -40,24 +40,48 @@ export function toggleKey(viewKey: string, actionId: string, rowKey: string): st
   return `${viewKey}${SEP}${actionId}${SEP}${rowKey}`;
 }
 
+/** One in-flight set: what it asked for, and WHICH attempt asked. */
+interface PendingEntry {
+  requested: boolean;
+  token: number;
+}
+
 export class TogglePendingStore {
-  private readonly pending = new Map<string, boolean>();
+  private readonly pending = new Map<string, PendingEntry>();
 
   private readonly listeners = new Set<() => void>();
 
   /**
-   * Enter pending on `requested`, unless the authoritative value already equals it.
-   *
-   * Returns whether the caller should submit: `false` when `observed === requested`, because the
-   * command would be a no-op set whose confirmation could never arrive as a change.
+   * Every attempt ever begun, numbered. Monotonic and never reused, so a token identifies ONE
+   * submission for the life of the store.
    */
-  begin(key: string, requested: boolean, observed: boolean | undefined): boolean {
+  private sequence = 0;
+
+  /**
+   * Enter pending on `requested` and return this attempt's token, or `undefined` to say "do not
+   * submit".
+   *
+   * Two refusals, for two different reasons:
+   *  - `observed === requested` — a no-op set, whose confirmation could never arrive as a change;
+   *  - the key is ALREADY pending — a second set for the same toggle while the first is in flight.
+   *
+   * The surfaces disable a pending control, so the second refusal looks unreachable from the UI. It
+   * is not: `submitToggle` is callable directly, a fast double-activation can beat a re-render, and
+   * (found in review) the damage is not the duplicate command but the SETTLEMENT — the loser's bind
+   * failure or timeout would clear the winner's pending and re-enable a control still in flight.
+   */
+  begin(key: string, requested: boolean, observed: boolean | undefined): number | undefined {
     if (observed === requested) {
-      return false; // already there — nothing to ask for, and nothing to wait on
+      return undefined; // already there — nothing to ask for, and nothing to wait on
     }
-    this.pending.set(key, requested);
+    if (this.pending.has(key)) {
+      return undefined; // one set at a time per toggle
+    }
+    this.sequence += 1;
+    const token = this.sequence;
+    this.pending.set(key, { requested, token });
     this.notify();
-    return true;
+    return token;
   }
 
   /**
@@ -73,11 +97,11 @@ export class TogglePendingStore {
    * state transition.
    */
   isPending(key: string, observed: boolean | undefined): boolean {
-    const requested = this.pending.get(key);
-    if (requested === undefined) {
+    const entry = this.pending.get(key);
+    if (entry === undefined) {
       return false;
     }
-    if (requested === observed) {
+    if (entry.requested === observed) {
       this.pending.delete(key);
       return false;
     }
@@ -85,13 +109,21 @@ export class TogglePendingStore {
   }
 
   /**
-   * Clear pending because the command failed or timed out. Distinct from the equality rule: the state
+   * Clear pending because THIS attempt failed or timed out. Distinct from the equality rule: the state
    * never arrived, so there is nothing to compare — the control returns to whatever it now reads.
+   *
+   * The token is the point. A key-only clear made failure the property of a *toggle* rather than of a
+   * *submission*, so a slow timeout from an attempt the data had already settled would clear whatever
+   * was pending now — re-enabling a control mid-flight and reporting a failure that belonged to a
+   * command two clicks ago. A stale token clears nothing and says nothing.
    */
-  fail(key: string): void {
-    if (this.pending.delete(key)) {
-      this.notify();
+  fail(key: string, token: number): boolean {
+    if (this.pending.get(key)?.token !== token) {
+      return false;
     }
+    this.pending.delete(key);
+    this.notify();
+    return true;
   }
 
   /** Drop every entry for a disposed view — a pending toggle must not outlive the grid showing it. */

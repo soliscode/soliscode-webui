@@ -152,8 +152,15 @@ public final class ActionControls {
                 err.accept(base + "/state", "a 'state.when' toggle is only valid at row scope");
             }
             // A data-backed toggle MUST carry a target — the click has to reach something.
-            if (action.path("target").isMissingNode() || action.path("target").isNull()) {
+            final JsonNode target = action.path("target");
+            if (target.isMissingNode() || target.isNull()) {
                 err.accept(base + "/target", "a data-backed toggle requires a 'target'");
+            } else if (!target.path("command").isTextual()) {
+                // And it must be a COMMAND target: a data-backed toggle SETS a value, and no other
+                // target kind carries one. An intent or an `openPanel` would publish cleanly and then
+                // refuse every click, the client having no command to send — a control that publishes
+                // cleanly and is then not the control that was declared.
+                err.accept(base + "/target", "a data-backed toggle requires a 'command' target");
             }
             return true;
         }

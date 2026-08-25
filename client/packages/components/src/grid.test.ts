@@ -3570,4 +3570,43 @@ describe('SolisGrid inline row affordances (ADR-0029 §2 amendment, #148 slice 1
     expect(rec.log.filter((e) => e === 'dispose').length).toBe(2); // bound + pooled
     container.remove();
   });
+
+  it('disposes the COLUMN once on destroy — and never on pooling churn', () => {
+    // The column's own dispose is the only hook that means "this view is gone". A cell's fires on
+    // ordinary scrolling too, so state that outlives a pooled cell (a toggle's in-flight set, keyed by
+    // row) can only be released here. Asserting the churn case is the half that matters: a column
+    // dispose that also fired on pooling would clear pending toggles on every scroll.
+    const container = document.createElement('div');
+    document.body.appendChild(container);
+    const ctl = controllable(ROWS);
+    const rec = recorder();
+    let columnDisposed = 0;
+    const grid = new SolisGrid(container, ctl.source, {
+      columns: [{ id: 'symbol', title: 'Symbol' }],
+      keyboardNavigation: true,
+      rowActions: {
+        width: 40,
+        create: rec.create,
+        dispose: () => {
+          columnDisposed += 1;
+        },
+      },
+    });
+    ctl.setRows([{ key: 'C', index: 0, fields: { symbol: 'CCC', status: 'ON' } }]); // pools two rows
+    grid.setColumns([{ id: 'symbol', title: 'Symbol' }]); // and rebuilds every cell
+    expect(columnDisposed).toBe(0);
+    grid.destroy();
+    expect(columnDisposed).toBe(1);
+    container.remove();
+  });
+
+  it('destroy survives a column that declares no dispose', () => {
+    // It is optional, and the grid is the only caller — an unguarded call here would throw during
+    // teardown and skip every cleanup after it in destroy().
+    const { container, grid } = mount(ROWS);
+    expect(() => {
+      grid.destroy();
+    }).not.toThrow();
+    container.remove();
+  });
 });

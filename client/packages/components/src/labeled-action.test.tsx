@@ -34,6 +34,26 @@ describe('LabeledAction', () => {
     expect(button.textContent).toContain('Settings');
   });
 
+  it('a pending toggle is ARIA-disabled, keeps focus, and still refuses the click', () => {
+    // The React twin of the grid affordance's rule (ADR-0029 §2). A native disabled button cannot be
+    // focused, and on the inline surface losing focus ejects a keyboard user from the grid — so the
+    // model's `disabled` has to be honoured by the handler, not by the browser.
+    const onInvoke = vi.fn();
+    render(
+      <LabeledAction
+        action={action({ onInvoke, disabled: true, pending: true, pressed: true })}
+        labelStyle="both"
+      />
+    );
+    const button = screen.getByRole('button');
+    expect(button).not.toBeDisabled();
+    expect(button).toHaveAttribute('aria-disabled', 'true');
+    expect(button).toHaveAttribute('aria-busy', 'true');
+    expect(button).toHaveAttribute('aria-pressed', 'true'); // still the OLD state
+    fireEvent.click(button);
+    expect(onInvoke).not.toHaveBeenCalled();
+  });
+
   it('invokes on click and respects disabled', () => {
     const onInvoke = vi.fn();
     const { rerender } = render(

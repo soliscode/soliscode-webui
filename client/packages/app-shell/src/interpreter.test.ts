@@ -2040,13 +2040,25 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
     const whenToggle = {
       ...settingToggle(),
       state: { when: "row.status == 'ACTIVE'" },
-      target: { builtin: 'settings' },
+      target: { command: 'cmd.x', bind: { on: 'state.next' } },
     };
 
     it('keeps a `state.when` toggle at ROW scope, carrying its compiled source', () => {
       const kept = actionAt('row', whenToggle);
       expect(kept?.state).toMatchObject({ kind: 'when' });
       expect(kept?.control).toBe('toggle');
+    });
+
+    it('drops a data-backed toggle whose target is not a COMMAND', () => {
+      // It SETS a value, and no other target kind carries one. A builtin or an intent would publish
+      // cleanly and then refuse every click — a control that is not the control that was declared.
+      for (const target of [
+        { builtin: 'settings' },
+        { intent: 'view.order' },
+        { openPanel: 'panel.x' },
+      ]) {
+        expect(actionAt('row', { ...whenToggle, target })).toBeUndefined();
+      }
     });
 
     it('drops `state.when` at every other scope — only the grid row can observe', () => {

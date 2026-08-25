@@ -201,12 +201,25 @@ design fails quietly, so while DOM focus is inside a cell the root **clears `ari
 with both the root and the active affordance at `tabIndex = 0`, Shift+Tab lands back on the root instead
 of leaving the grid backwards. Both are restored on every exit.
 
-**Disabled affordances are the case that breaks roving.** `presentAction` renders a disabled control
+**Disabled affordances are the case that breaks roving.** `presentAction` renders an unavailable control
 rather than hiding it — a guard that fails, a toggle over a mixed selection, a toggle mid-flight — and a
-disabled native button **cannot take focus**. So the contract carries enablement, roving skips disabled
-controls entirely, and a remembered action id that is present but now **disabled exits the mode** rather
-than focusing a neighbour: arming a different action than the one the user left is the same defect as
-restoring by position.
+disabled native button **cannot take focus**. So the contract carries *focusability*, roving skips
+controls that cannot hold focus, and a remembered action id that is present but **no longer focusable
+exits the mode** rather than focusing a neighbour: arming a different action than the one the user left
+is the same defect as restoring by position.
+
+**Unavailable therefore divides in two, and the split is about focus** (ADR-0029 §2). A guard-disabled or
+indeterminate control is a natively disabled button: it cannot be focused, it reports `enabled: false`,
+and roving passes it by. A toggle **mid-flight** is only `aria-disabled` — it stays focusable and reports
+`enabled: true`. The native attribute would be actively wrong there, because disabling the *focused*
+element blurs it: the browser moves focus to the body, `focusout` fires with a null `relatedTarget`, and
+this grid reads that as "focus left the action cell" and exits the mode. A keyboard user who pressed
+Enter on an inline toggle would be thrown out of the grid by their own click, at the moment the control
+became busy. Unavailable-but-focusable is what `aria-disabled` is for; the cost is that the control still
+emits click and Enter/Space, so **refusal lives in the affordance primitive**, not only in its callers.
+
+jsdom does not blur on disable, so none of this is visible to a unit test — the contract is pinned by
+asserting the attributes, on both renderers, at the primitive's own altitude.
 
 **The grid drives the affordances, so the handle has to expose them.** `RowActionCellHandle` therefore
 returns its controls in visual order with their id and enablement, and the grid — not the caller — owns

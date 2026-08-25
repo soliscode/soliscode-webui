@@ -7,7 +7,7 @@ import type { FieldVal, PanelRow } from '@soliscode/connection';
 import type { ScopedAction } from './action-placement.js';
 import type { ActionModel } from './interpreter.js';
 import { rowInlineColumn, showsInline } from './row-inline-actions.js';
-import { TogglePendingStore } from './toggle-pending.js';
+import { TogglePendingStore, toggleKey } from './toggle-pending.js';
 
 const action = (over: Partial<ActionModel> = {}): ActionModel => ({
   id: 'cancel',
@@ -259,7 +259,7 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
     unknownOutcomeGuidance: 'unknown',
   };
 
-  function buildToggle(pending = new TogglePendingStore()) {
+  function buildToggle(pending = new TogglePendingStore(), when?: string) {
     const submit = vi.fn(() => ({
       correlation: 1,
       state: () => ({ phase: 'sent' }) as never,
@@ -267,7 +267,11 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
       settled: new Promise<never>(() => undefined),
     }));
     const column = rowInlineColumn({
-      actions: [scoped(toggle())],
+      actions: [
+        scoped(
+          when === undefined ? toggle() : toggle({ state: { kind: 'when', when: compile(when) } })
+        ),
+      ],
       appId: 'app',
       panelId: 'panel.x',
       viewId: 'grid',
@@ -286,7 +290,7 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
     }
     const cell = document.createElement('div');
     const handle = column.create(cell);
-    return { handle, cell, submit, pending, button: () => cell.querySelector('button') };
+    return { column, handle, cell, submit, pending, button: () => cell.querySelector('button') };
   }
 
   it('renders pressed from the ROW, and follows a delta', () => {
@@ -314,7 +318,10 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
     button()?.click();
     handle.update(row({ status: 'ACTIVE' })); // the delta confirming the SET has not arrived
     expect(button()?.getAttribute('aria-pressed')).toBe('true'); // NOT flipped early
-    expect(button()?.disabled).toBe(true);
+    // Soft-disabled, not natively: the native attribute would blur a focused control and eject a
+    // keyboard user from the grid mid-toggle (see the dedicated test below).
+    expect(button()?.getAttribute('aria-disabled')).toBe('true');
+    expect(button()?.disabled).toBe(false);
     expect(button()?.getAttribute('aria-busy')).toBe('true');
     handle.dispose();
   });
@@ -376,6 +383,76 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
     handle.dispose();
   });
 
+  it('a PENDING toggle is soft-disabled — ARIA, never the native attribute', () => {
+    // The native attribute blurs a focused element, and the grid reads that blur as "focus left the
+    // action cell" — so a keyboard user would be thrown out of cell-interaction mode by their own
+    // click. jsdom does NOT blur on disable, so the focus loss itself is invisible here; the
+    // attributes are what can be pinned, and they are what the browser behaviour hangs on.
+    const { handle, button } = buildToggle();
+    handle.update(row({ status: 'ACTIVE' }));
+    button()?.click();
+    expect(button()?.disabled).toBe(false); // NOT natively disabled
+    expect(button()?.getAttribute('aria-disabled')).toBe('true');
+    expect(button()?.getAttribute('aria-busy')).toBe('true');
+    expect(button()?.getAttribute('aria-pressed')).toBe('true'); // still the OLD state
+    handle.dispose();
+  });
+
+  it('a pending toggle stays FOCUSABLE, so roving does not walk away from it', () => {
+    // `RowAffordance.enabled` means "can take focus", not "will invoke". Reporting false here would
+    // make the grid rove off the very control the user just activated.
+    const { handle, button } = buildToggle();
+    handle.update(row({ status: 'ACTIVE' }));
+    button()?.click();
+    expect(handle.controls()[0]?.enabled).toBe(true);
+    handle.dispose();
+  });
+
+  it('an INDETERMINATE toggle is natively disabled — it genuinely cannot be focused', () => {
+    // The other half of the split: no state was read, so there is nothing to keep focus for.
+    //
+    // The expression matters. `row.status == 'ACTIVE'` on a row with no `status` is `false`, not
+    // unknown — a comparison turns an absent value into a definite verdict. Only a BARE reference
+    // stays unknown, which is why the fixture is `row.active` and not a comparison. My first version
+    // of this test used one and asserted the opposite of what it produced.
+    const { handle, button } = buildToggle(new TogglePendingStore(), 'row.active');
+    handle.update(row({ other: 1 })); // `row.active` is absent ⇒ unknown
+    expect(button()?.disabled).toBe(true);
+    expect(button()?.hasAttribute('aria-disabled')).toBe(false);
+    expect(handle.controls()[0]?.enabled).toBe(false);
+    handle.dispose();
+  });
+
+  it('a soft-disabled toggle refuses a second click — the primitive, not just the caller', () => {
+    // A native disabled button emits no click; an ARIA-disabled one does. Without refusal in the
+    // affordance itself, making pending focusable would have re-opened the double-submit it closed.
+    const { handle, button, submit } = buildToggle();
+    handle.update(row({ status: 'ACTIVE' }));
+    button()?.click();
+    expect(submit).toHaveBeenCalledTimes(1);
+    button()?.click();
+    button()?.click();
+    expect(submit).toHaveBeenCalledTimes(1);
+    handle.dispose();
+  });
+
+  it('the COLUMN’s dispose releases the view’s pending toggles', () => {
+    // A pending set clears when the DATA agrees, so one whose row or view disappears first has
+    // nothing left to clear it. Without this the entry would sit in the shell-lifetime store and
+    // render a returning row as pending on the strength of a set that finished long ago.
+    const pending = new TogglePendingStore();
+    const { column, handle, button } = buildToggle(pending);
+    handle.update(row({ status: 'ACTIVE' }, 'r1'));
+    button()?.click();
+    expect(pending.isPending(toggleKey('panel.x/grid', 'active', 'r1'), true)).toBe(true);
+    handle.dispose();
+    // A CELL dispose must not: it fires on ordinary pooling churn, and clearing there would drop the
+    // pending state of every row that scrolled out mid-flight.
+    expect(pending.isPending(toggleKey('panel.x/grid', 'active', 'r1'), true)).toBe(true);
+    column.dispose?.();
+    expect(pending.isPending(toggleKey('panel.x/grid', 'active', 'r1'), true)).toBe(false);
+  });
+
   it('keys pending per ROW, so one row in flight does not disable another', () => {
     const pending = new TogglePendingStore();
     const a = buildToggle(pending);
@@ -383,8 +460,9 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
     a.handle.update(row({ status: 'ACTIVE' }, 'r1'));
     b.handle.update(row({ status: 'ACTIVE' }, 'r2'));
     a.button()?.click();
-    expect(a.button()?.disabled).toBe(true);
+    expect(a.button()?.getAttribute('aria-disabled')).toBe('true');
     b.handle.update(row({ status: 'ACTIVE' }, 'r2'));
+    expect(b.button()?.hasAttribute('aria-disabled')).toBe(false);
     expect(b.button()?.disabled).toBe(false);
     a.handle.dispose();
     b.handle.dispose();

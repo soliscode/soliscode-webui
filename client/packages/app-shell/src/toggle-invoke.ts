@@ -33,6 +33,23 @@ export interface ToggleSubmitDeps {
   request: { current: boolean | undefined; next: boolean };
   /** Surfaced when the command is rejected or times out; the toggle itself only clears its pending. */
   onFailure?: (message: string) => void;
+  /** Injectable for tests; defaults to `setTimeout`. */
+  schedule?: (fn: () => void, ms: number) => void;
+}
+
+/**
+ * The floor on the confirmation deadline (see {@link submitToggle}). A command may declare a small or
+ * absent `timeoutMs`, and a deadline of zero would report "not confirmed" in the same turn the data is
+ * still in flight — a warning about a set that is working.
+ */
+const MIN_CONFIRM_MS = 1_000;
+
+/** Told to the user when a command succeeded but its state never arrived. Not a failure — a doubt. */
+function unconfirmedMessage(command: CommandDefinition): string {
+  const guidance = command.unknownOutcomeGuidance;
+  const base =
+    'The command completed, but the new state was not confirmed — the value shown may be stale.';
+  return guidance === undefined || guidance === '' ? base : `${base} ${guidance}`;
 }
 
 /**
@@ -56,8 +73,9 @@ export function submitToggle(
   if (current === undefined) {
     return false; // unknown — the surface disables these; this is the belt to that braces
   }
-  if (!deps.pending.begin(deps.key, next, current)) {
-    return false;
+  const token = deps.pending.begin(deps.key, next, current);
+  if (token === undefined) {
+    return false; // a no-op set, or this toggle already has one in flight
   }
   // `state` is the ONE thing this invocation adds to the context, so `bind: { active: "state.next" }`
   // works through the existing expression grammar rather than a second spelling. `current` is carried
@@ -69,30 +87,69 @@ export function submitToggle(
     try {
       value = expr.eval(bindCtx);
     } catch {
-      deps.pending.fail(deps.key);
+      deps.pending.fail(deps.key, token);
       return false;
     }
     if (value === undefined) {
-      deps.pending.fail(deps.key);
+      deps.pending.fail(deps.key, token);
       return false;
     }
     params[param] = value;
   }
-  const handle = deps.tracker.submit(command.id, params as never, {
-    timeoutMs: command.timeoutMs,
-  });
+  // `begin` has already been called, so EVERY path out of here from this point has to clear it. A
+  // submit that throws — no transport, a tracker torn down mid-click — would otherwise leave the
+  // control pending with nothing coming to settle it: not a lost command, a stuck control.
+  let handle;
+  try {
+    handle = deps.tracker.submit(command.id, params as never, { timeoutMs: command.timeoutMs });
+  } catch (error) {
+    deps.pending.fail(deps.key, token);
+    deps.onFailure?.(error instanceof Error ? error.message : 'The command could not be sent.');
+    return false;
+  }
+  const unknownOutcome = (): void => {
+    if (deps.pending.fail(deps.key, token)) {
+      deps.onFailure?.(command.unknownOutcomeGuidance ?? 'The outcome of this command is unknown.');
+    }
+  };
+  // ONE chain, with the rejection handler as `then`'s second argument rather than a `.catch()` beside
+  // it. A separate `.catch` on `settled` leaves the `.then`'s OWN derived promise unhandled, which is
+  // an unhandled rejection reported nowhere near the cause — the test for the rejecting tracker is
+  // what surfaced that, having been written for the tracker and having caught the handler instead.
   void handle.settled.then((state) => {
     // A terminal SUCCESS deliberately does not clear pending: the command is acknowledged, but the
     // state is not the acknowledgement, and clearing here would re-enable a control still showing the
     // old value (ADR-0029 §2). Only the data clears it. A failure has no state coming at all.
+    //
+    // Every clear is TOKEN-scoped, and so is every notification: a terminal state that arrives after
+    // the data already settled this toggle belongs to nobody, and `fail` returning false is how it
+    // says so. Reporting the failure regardless would tell the user a set failed that they had
+    // already watched succeed.
     if (state.phase === 'reject') {
-      deps.pending.fail(deps.key);
-      deps.onFailure?.(state.message);
-    } else if (state.phase === 'timeout') {
-      deps.pending.fail(deps.key);
-      deps.onFailure?.(command.unknownOutcomeGuidance ?? 'The outcome of this command is unknown.');
+      if (deps.pending.fail(deps.key, token)) {
+        deps.onFailure?.(state.message);
+      }
+      return;
     }
-  });
+    if (state.phase === 'timeout') {
+      unknownOutcome();
+      return;
+    }
+    // Terminal SUCCESS, and the data still owns the clear — but not forever. If the row is deleted, or
+    // the server acks and never publishes, nothing is coming and the control stays visibly pending
+    // with no recovery but a reload. So arm a CONFIRMATION DEADLINE: still the ADR's rule, with a
+    // bound. Token-scoped, so it is a no-op once the data has agreed, the view has been torn down, or
+    // a later set has taken the key.
+    const schedule = deps.schedule ?? ((fn, ms) => setTimeout(fn, ms));
+    schedule(
+      () => {
+        if (deps.pending.fail(deps.key, token)) {
+          deps.onFailure?.(unconfirmedMessage(command));
+        }
+      },
+      Math.max(command.timeoutMs, MIN_CONFIRM_MS)
+    );
+  }, unknownOutcome);
   return true;
 }
 

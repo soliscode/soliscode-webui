@@ -160,7 +160,7 @@ their own invocation model, and it produces publish-time checks rather than runt
 - **A toggle is disabled while a multi-selection disagrees.** Determinate-only: no tri-state rendering
   and no "turn all on" convention, so a click can never mean something the control did not show.
 - **Pending, never optimistic.** Between the click and the authoritative state, a data-backed toggle
-  shows a **pending** state and is **disabled** — it does not flip early. An optimistic flip that
+  shows a **pending** state and is **unavailable** — it does not flip early. An optimistic flip that
   silently reverts is exactly the wrong failure for an operations UI, and it is indistinguishable from
   a successful change until the revert. **Pending ends when the bound state is *observed to equal*
   the requested value — not when it changes, and not on command success.** A first draft cleared on either, and the design gate found the race: a
@@ -173,6 +173,23 @@ their own invocation model, and it produces publish-time checks rather than runt
   on every authoritative update **and once on entering pending**, so a no-op set clears immediately. A
   **failure** clears pending with the error, and a `COMMAND_TIMEOUT` lands in the existing
   **unknown-outcome** treatment (doc 07 `unknownOutcomeGuidance`) rather than guessing.
+
+  **Unavailable, not natively disabled** (amended during slice 1b-1b). Disabling the *focused* element
+  blurs it, and the inline surface reads that blur as "focus left the action cell" — so a keyboard user
+  who activated a toggle would be ejected from the grid by their own click. Pending is therefore
+  `aria-disabled` + `aria-busy`, keeping the control focusable, and **refusal moves into the affordance
+  primitive**, which a natively disabled button had been getting from the browser for free. A control
+  that is unavailable for any *other* reason — a failing guard, an indeterminate state — has no focus
+  to protect and stays natively disabled. See `components/frontend/grid.md`.
+
+  **And pending is bounded** (same amendment). "Only the data clears it" is right and incomplete: if the
+  row is deleted, or the server acknowledges and never publishes, nothing is coming and the control
+  stays visibly pending with no recovery but a reload. On terminal **success** the framework arms a
+  *confirmation deadline* of the command's own `timeoutMs` (floored, so a fast command cannot warn
+  before the data can arrive). If the data still has not confirmed, that attempt clears and the user is
+  told the command completed but its state was not confirmed — a doubt, deliberately not a failure. The
+  deadline is scoped to the **attempt**, not the toggle, so it says nothing once the data has agreed,
+  the view has been torn down, or a later set has taken its place.
 - **The target carries the desired state, not "flip".** The framework binds the *next* value, so the
   command is a set, and a duplicate or double click is idempotent rather than a second inversion.
   A settings-backed toggle has no such window — the write is local and immediate.

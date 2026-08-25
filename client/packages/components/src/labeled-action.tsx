@@ -32,10 +32,18 @@ export interface LabeledActionModel {
    */
   pressed?: boolean;
   /**
-   * A data-backed toggle awaiting its authoritative value (ADR-0029 §2). Rendered `aria-busy`, and
-   * left showing the OLD state — never flipped early, because an optimistic flip that silently
-   * reverts is indistinguishable from success until the revert. The caller passes `disabled` as
-   * well; this is the *reason*, so assistive technology can say why.
+   * A data-backed toggle awaiting its authoritative value (ADR-0029 §2). Left showing the OLD state —
+   * never flipped early, because an optimistic flip that silently reverts is indistinguishable from
+   * success until the revert.
+   *
+   * **Pending is soft-disabled: `aria-disabled`, never the native attribute.** Disabling the FOCUSED
+   * element blurs it, so a keyboard user who activates an inline toggle would be thrown out of the
+   * grid's cell-interaction mode the instant their own click took effect — the grid reads that blur as
+   * "focus left the action cell". Unavailable-but-focusable is what ARIA disabled is for. (jsdom does
+   * not blur on disable, so no unit test can see this; it is pinned by asserting the attributes.)
+   *
+   * The caller still passes `disabled`, which continues to mean **not actionable**; `pending` chooses
+   * how that is expressed and is the *reason*, so assistive technology can say why.
    */
   pending?: boolean;
   onInvoke: () => void;
@@ -82,17 +90,26 @@ export function LabeledAction({
   const button = (
     <Button
       size={size}
-      disabled={disabled}
+      // Soft-disabled while pending (see `pending`): the native attribute would blur a focused
+      // control and eject a keyboard user from the grid mid-toggle.
+      disabled={disabled === true && pending !== true}
       icon={resolvedIcon}
       aria-label={showText ? undefined : label}
       {...(pressed === undefined ? {} : { 'aria-pressed': pressed })}
-      {...(pending === true ? { 'aria-busy': true } : {})}
+      {...(pending === true ? { 'aria-busy': true, 'aria-disabled': disabled === true } : {})}
       {...data}
       data-action={name}
       data-label-style={labelStyle}
       {...(pressed === undefined ? {} : { 'data-pressed': String(pressed) })}
       {...(pending === true ? { 'data-pending': 'true' } : {})}
-      onClick={onInvoke}
+      // Refusal lives HERE, not only in the callers. A soft-disabled button still fires click and
+      // Enter/Space — a native one does not — so a model that says "not actionable" has to be obeyed
+      // by the primitive, or every future caller has to remember to check it.
+      onClick={() => {
+        if (disabled !== true) {
+          onInvoke();
+        }
+      }}
     >
       {showText ? label : null}
     </Button>

@@ -103,7 +103,25 @@ describe('submitToggle (ADR-0029 §2)', () => {
     // never comes.
     const d = deps({ current: true, next: true });
     expect(submitToggle(target({}), command, ctx, d)).toBe(false);
+    expect(d.submit).not.toHaveBeenCalled(); // the point of refusing: no command goes out
     expect(d.pending.isPending('k', true)).toBe(false);
+  });
+
+  it('refuses a SECOND set while the first is in flight', () => {
+    const d = deps({ current: true, next: false });
+    expect(submitToggle(target({}), command, ctx, d)).toBe(true);
+    expect(submitToggle(target({}), command, ctx, d)).toBe(false);
+    expect(d.submit).toHaveBeenCalledTimes(1);
+    expect(d.pending.isPending('k', true)).toBe(true);
+  });
+
+  it('a refused second attempt whose bind would fail does not clear the FIRST one’s pending', () => {
+    // The re-entrancy defect in its damaging form: the loser's rollback used to be key-scoped, so it
+    // cleared the winner and re-enabled a control with a command still in flight.
+    const d = deps({ current: true, next: false });
+    expect(submitToggle(target({}), command, ctx, d)).toBe(true);
+    expect(submitToggle(target({ orderId: 'row.missing' }), command, ctx, d)).toBe(false);
+    expect(d.pending.isPending('k', true)).toBe(true);
   });
 
   it('aborts on an unresolved bind and rolls pending back — never a partial command', () => {
@@ -137,6 +155,103 @@ describe('submitToggle (ADR-0029 §2)', () => {
     const d = deps({ current: true, next: false });
     submitToggle(target({}), command, ctx, d);
     d.settle({ phase: 'timeout', reason: 'server' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(d.pending.isPending('k', true)).toBe(false);
+    expect(d.onFailure).toHaveBeenCalledWith('Check the blotter before retrying.');
+  });
+
+  it('a settlement that arrives AFTER the data settled the toggle reports nothing', async () => {
+    // The set is applied and the delta lands; the user sets it back; the first command then times
+    // out. Key-scoped, that timeout cleared the SECOND attempt and raised a failure for a set the
+    // user had already watched succeed.
+    const d = deps({ current: true, next: false });
+    submitToggle(target({}), command, ctx, d);
+    expect(d.pending.isPending('k', false)).toBe(false); // the data agreed — attempt 1 is settled
+    const second = deps({ current: false, next: true });
+    second.pending = d.pending; // the same store, the same key
+    submitToggle(target({}), command, ctx, second);
+    d.settle({ phase: 'timeout', reason: 'server' });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(d.onFailure).not.toHaveBeenCalled();
+    expect(d.pending.isPending('k', false)).toBe(true); // attempt 2 untouched
+  });
+
+  it('arms a confirmation DEADLINE on success, and clears if the data never arrives', async () => {
+    // The ADR's rule stands — the data clears pending — but not forever. If the row is deleted, or
+    // the server acks and never publishes, nothing is coming and the control stays visibly pending
+    // with no recovery but a reload.
+    const d = deps({ current: true, next: false });
+    const scheduled: { fn: () => void; ms: number }[] = [];
+    submitToggle(target({}), command, ctx, {
+      ...d,
+      schedule: (fn, ms) => scheduled.push({ fn, ms }),
+    });
+    d.settle({ phase: 'result', payload: {} });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(scheduled).toHaveLength(1);
+    expect(scheduled[0]?.ms).toBe(5000); // the command's own timeout, not a hard-coded guess
+    expect(d.pending.isPending('k', true)).toBe(true); // still waiting, as the ADR says
+    scheduled[0]?.fn();
+    expect(d.pending.isPending('k', true)).toBe(false);
+    // NOT reported as a failure: the command succeeded. What is unknown is the state.
+    expect(d.onFailure).toHaveBeenCalledWith(
+      'The command completed, but the new state was not confirmed — the value shown may be stale. Check the blotter before retrying.'
+    );
+  });
+
+  it('the deadline says nothing when the DATA confirmed first', async () => {
+    const d = deps({ current: true, next: false });
+    const scheduled: (() => void)[] = [];
+    submitToggle(target({}), command, ctx, { ...d, schedule: (fn) => scheduled.push(fn) });
+    d.settle({ phase: 'result', payload: {} });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(d.pending.isPending('k', false)).toBe(false); // the delta arrived and settled it
+    scheduled[0]?.();
+    expect(d.onFailure).not.toHaveBeenCalled();
+  });
+
+  it('floors the deadline, so a fast command does not warn before the data can arrive', async () => {
+    const d = deps({ current: true, next: false });
+    const scheduled: number[] = [];
+    submitToggle(target({}), { ...command, timeoutMs: 10 }, ctx, {
+      ...d,
+      schedule: (_fn, ms) => scheduled.push(ms),
+    });
+    d.settle({ phase: 'result', payload: {} });
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(scheduled[0]).toBe(1000);
+  });
+
+  it('clears pending when the tracker THROWS instead of returning a handle', () => {
+    // `begin` has already run, so a throwing submit leaves the control pending with nothing coming
+    // to settle it — a stuck control, not a lost command.
+    const d = deps({ current: true, next: false });
+    d.tracker.submit = vi.fn(() => {
+      throw new Error('no transport');
+    });
+    expect(submitToggle(target({}), command, ctx, d)).toBe(false);
+    expect(d.pending.isPending('k', true)).toBe(false);
+    expect(d.onFailure).toHaveBeenCalledWith('no transport');
+  });
+
+  it('clears pending when `settled` REJECTS rather than resolving terminal', async () => {
+    // A contract the tracker is not supposed to break — and one nobody defended, so an unhandled
+    // rejection would have been the only sign, with the control pending for good.
+    const d = deps({ current: true, next: false });
+    const rejected = Promise.reject(new Error('torn down'));
+    d.tracker.submit = vi.fn(() => ({
+      correlation: 1,
+      state: (): CommandState => ({ phase: 'sent' }),
+      onChange: () => () => undefined,
+      settled: rejected,
+    }));
+    expect(submitToggle(target({}), command, ctx, d)).toBe(true);
+    await Promise.resolve();
     await Promise.resolve();
     await Promise.resolve();
     expect(d.pending.isPending('k', true)).toBe(false);

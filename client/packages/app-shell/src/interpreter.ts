@@ -1582,6 +1582,13 @@ function interpretAction(raw: Json, scope: ActionScope['kind']): ActionModel | n
   if (target === null) {
     return null;
   }
+  if (state?.kind === 'when' && target.kind !== 'command') {
+    // A data-backed toggle SETS a value, and only a command target carries one. An intent, an
+    // `openPanel` or a builtin would publish cleanly and then refuse every click, because the submit
+    // path has no command to send — the "control that publishes cleanly and is then not the control
+    // that was declared" failure this framework keeps producing. Rejected at publish, dropped here.
+    return null;
+  }
   let enabledWhen: CompiledExpr | undefined;
   let visibleWhen: CompiledExpr | undefined;
   try {
