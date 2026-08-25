@@ -87,6 +87,18 @@ final class FieldValues {
                 listValue.addValues(toFieldValue(element));
             }
             field.setListValue(listValue);
+        } else if (value instanceof final Float float32) {
+            field.setFloat64Value(float32);
+        } else if (value instanceof final Number number) {
+            // Integer, Short, Byte, AtomicLong… An arm-per-exact-type list silently encoded every one
+            // of these as an EMPTY FieldValue — no arm matched, and the builder was returned unset. On
+            // the row path that was mostly theoretical, because a data source hands over the types it
+            // declared. ADR-0029 §7 makes it reachable: a servicer supplies action defaults as
+            // arbitrary Java, where `100` is an `int`, and the default would have arrived as nothing.
+            //
+            // Float is taken FIRST, above the general Number, so it widens to float64 rather than
+            // truncating to int64.
+            field.setInt64Value(number.longValue());
         }
         return field.build();
     }

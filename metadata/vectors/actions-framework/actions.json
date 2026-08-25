@@ -3162,6 +3162,332 @@
       }
     },
     {
+      "name": "ADR-0029 §7: a dropdown declaring `optionsFromServer` is accepted and kept",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                },
+                "optionsFromServer": true
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["d"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §7: an `optionsFromServer` action whose NAME is not an identifier is rejected — it could not be named on the wire",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "set#venue",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                },
+                "optionsFromServer": true
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires a namespaced identifier name"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["set#venue"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §7: `optionsFromServer` on a NON-dropdown is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "target": {
+                  "builtin": "settings"
+                },
+                "optionsFromServer": true
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'optionsFromServer' is only valid on a dropdown"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
       "name": "ADR-0029 §3: a dropdown declaring a toggle's `state` is rejected and dropped",
       "metadata": {
         "metadataVersion": "1.0",

@@ -4,6 +4,8 @@ export {
   type ConnectionOptions,
   type MetadataResult,
   type SubscriptionChannel,
+  type ActionParamsRequest,
+  type ActionParamsResult,
   type LocatedResult,
   type RangedResult,
   type SubscribedInfo,

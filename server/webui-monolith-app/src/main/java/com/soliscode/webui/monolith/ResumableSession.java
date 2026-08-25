@@ -26,12 +26,17 @@ import com.soliscode.webui.common.field.FieldType;
 import com.soliscode.webui.common.record.RecordKey;
 import com.soliscode.webui.conflation.ConflationScheduler;
 import com.soliscode.webui.monolith.ResumeBuffer.SentFrame;
+import com.soliscode.webui.protocol.ActionId;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
+import com.soliscode.webui.protocol.v1.ActionParams;
+import com.soliscode.webui.protocol.v1.ActionParamsError;
+import com.soliscode.webui.protocol.v1.ActionParamsGet;
 import com.soliscode.webui.protocol.v1.ColumnSchema;
 import com.soliscode.webui.protocol.v1.ColumnType;
 import com.soliscode.webui.protocol.v1.Delta;
 import com.soliscode.webui.protocol.v1.FieldValue;
+import com.soliscode.webui.protocol.v1.ListValue;
 import com.soliscode.webui.protocol.v1.Locate;
 import com.soliscode.webui.protocol.v1.Located;
 import com.soliscode.webui.protocol.v1.MsgType;
@@ -87,6 +92,13 @@ final class ResumableSession {
     private static final String CAPABILITY_RANGE = "range";
     // Welcome capability advertising the NOTIFICATIONS_GET recent-history query (gap/heal recovery, #51).
     private static final String CAPABILITY_NOTIFICATION_RECOVERY = "notification-recovery";
+    // Welcome capability advertising ACTION_PARAMS_GET (ADR-0029 §7, #148). Advertised ONLY when a
+    // servicer is bound: the string is a statement about this deployment, not about this build, and a
+    // client that hears it stops falling back to the values its document declares.
+    private static final String CAPABILITY_ACTION_PARAMS = "action-params";
+    // A selection larger than this cannot usefully drive one set of defaults, and bounding it here
+    // keeps one reply well inside the frame budget — the same reasoning as MAX_RANGE_KEYS beside it.
+    private static final int MAX_ACTION_PARAM_KEYS = 1_000;
     // A RANGE spanning more rows than this, or whose keys exceed the byte budget, truncates (no keys) rather
     // than partial-selecting. The byte budget keeps one RANGED reply well under the 1 MB default max frame
     // size and a small fraction of the resume buffer, whatever the key lengths.
@@ -107,6 +119,21 @@ final class ResumableSession {
     private final SwpCodec codec = new SwpCodec();
     private final AtomicLong seq = new AtomicLong(0);
     private final Map<Integer, SubscriptionView> views = new ConcurrentHashMap<>();
+    /**
+     * The ADR-0029 §7 servicer, or {@code null} when this deployment has none — which is every
+     * deployment until the {@code ActionPlugin} SPI lands. Null is not a degraded mode: the capability
+     * is then never advertised, so a client never asks, and its controls fall back to what the
+     * document declares. Volatile because WELCOME is built on the connect thread and a bind may come
+     * from wiring on another.
+     */
+    // ONE ACTION_PARAMS_GET in flight per session. §7 asks for four bounds; this is the one that
+    // removes the amplification, because each request costs a metadata filter, a second parse for the
+    // index and a SHA-256 of the whole definition before a servicer is even reached. A second request
+    // supersedes rather than queues — the client's own loader already treats a newer question as the
+    // only one that matters, so refusing the older is the same rule enforced from the other side.
+    // (Option count/byte caps wait for a servicer to produce any; the constant below marks the gap.)
+    private final AtomicLong actionParamsInFlight = new AtomicLong(-1);
+    private volatile ActionParamsService actionParams;
     // Per-subscription column types, so a SUBSCRIBE_UPDATE can recompile its user filter (tables.md T8).
     private final Map<Integer, Map<String, FieldType>> subFieldTypes = new ConcurrentHashMap<>();
     private final Map<Integer, Long> lastTotal = new ConcurrentHashMap<>();
@@ -150,6 +177,14 @@ final class ResumableSession {
         this.conflation = new ConflationScheduler(this::onConflatedFlush);
         this.conflation.start(DEFAULT_CADENCE_MS);
         this.frameMetrics = swpFrameMetrics;
+    }
+
+    /**
+     * Bind the §7 servicer. Must happen BEFORE {@link #sendWelcome()}, because the capability is
+     * advertised from it — binding later would leave a client that already heard "no" asking nothing.
+     */
+    void bindActionParams(final ActionParamsService service) {
+        this.actionParams = service;
     }
 
     /** Active subscriptions on this session (observability gauge, doc 10 §UI server / C3). */
@@ -467,6 +502,7 @@ final class ResumableSession {
                 .addCapabilities(CAPABILITY_RANGE)
                 // Advertise the recent-history backfill query so a 1.15 client heals gaps (#51).
                 .addCapabilities(CAPABILITY_NOTIFICATION_RECOVERY)
+                .addAllCapabilities(actionParams == null ? List.of() : List.of(CAPABILITY_ACTION_PARAMS))
                 .build());
     }
 
@@ -668,6 +704,176 @@ final class ResumableSession {
                 .setIndex(result.found() ? result.index() : 0)
                 .setKey(result.found() ? result.key() : "")
                 .build());
+    }
+
+    /**
+     * Answer an ACTION_PARAMS_GET with a correlated ACTION_PARAMS reply (ADR-0029 §7, #148 slice 6).
+     *
+     * <p>The order of the checks is the design: <strong>resolve the id against the metadata this
+     * session is entitled to see BEFORE handing it to a servicer</strong>. An id that names nothing —
+     * or names something the principal's roles hide — answers {@code UNKNOWN_ACTION}, never
+     * "forbidden", so the reply cannot be used to discover that an action exists that delivery hides.
+     * A servicer then only ever sees an id that has already been proven real.
+     *
+     * <p>Every failure is a typed code, and every one of them is the client's cue to fail that surface
+     * closed. The single exception is a missing servicer, which the client should never reach: the
+     * capability was not advertised, so it should not have asked. Answering rather than ignoring is
+     * deliberate — a request that gets no reply is indistinguishable from a lost one, and the client
+     * would sit on it until its own deadline.
+     */
+    void resolveActionParams(final Session src, final long correlation,
+            final ActionParamsGet request, final ActionIndex index, final String activeVersion,
+            final String activeEtag) {
+        // Supersede, not queue: claim the slot, and let any request already in flight lose it. The
+        // loser's reply is still sent — its caller is waiting — but it no longer holds the session's
+        // one slot, so a user clicking through a selection cannot stack up metadata filters.
+        actionParamsInFlight.set(correlation);
+        final ActionParamsService service = actionParams;
+        // `table_ref` is CLIENT-SUPPLIED and reaches the servicer, which will read rows for the
+        // selection keys under it. Resource RBAC is the same check a SUBSCRIBE makes (doc 09), and
+        // skipping it would let a request name a table the session cannot see — with the servicer's
+        // javadoc telling its implementer the ACTION was checked, which they would reasonably read as
+        // "and so was everything else in the request". Fails as UNKNOWN, not as forbidden, for the
+        // same reason the action check does: a distinct code proves the table exists.
+        final boolean tableAllowed = request.getTableRef().isEmpty()
+                || authorizer.canSubscribe(roles, request.getTableRef());
+        final Rejection rejection = classifyActionParams(request, index, activeVersion, activeEtag,
+                service != null, tableAllowed);
+        if (rejection != null) {
+            replyActionParamsError(src, correlation, rejection.code(), rejection.message());
+            return;
+        }
+        final ActionParamsService.Answer answer;
+        try {
+            answer = service.resolve(ActionId.parse(request.getAction()), request.getTableRef(),
+                    List.copyOf(request.getSelectionKeysList()));
+        } catch (final RuntimeException e) {
+            // Containment, as the command bridge does it: a servicer that throws must fail ONE surface,
+            // not the session.
+            replyActionParamsError(src, correlation, "ACTION_PARAMS_FAILED",
+                    e.getMessage() == null ? "the servicer failed" : e.getMessage());
+            return;
+        }
+        final ActionParams built;
+        try {
+            built = buildActionParams(answer);
+        } catch (final RuntimeException e) {
+            // The BUILD is inside the containment too. A servicer answering a null map, or an option
+            // list holding a null string, would otherwise NPE past `runIfCurrent`, land in @OnError,
+            // and be logged — leaving the client with NO REPLY AT ALL, which this method's own
+            // contract calls unacceptable: an unanswered request is indistinguishable from a lost one.
+            replyActionParamsError(src, correlation, "ACTION_PARAMS_FAILED",
+                    "the servicer answered something that could not be encoded");
+            return;
+        }
+        actionParamsInFlight.compareAndSet(correlation, -1);
+        runIfCurrent(src, () -> send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation, built));
+    }
+
+    /** Encode a servicer's answer, or throw — the caller contains it. */
+    private static ActionParams buildActionParams(final ActionParamsService.Answer answer) {
+        if (answer == null || answer.error() != null) {
+            final ActionParamsService.Error error = answer == null ? null : answer.error();
+            return ActionParams.newBuilder()
+                    .setError(ActionParamsError.newBuilder()
+                            .setCode(error == null ? "ACTION_PARAMS_FAILED" : error.code())
+                            .setMessage(error == null
+                                    ? "the servicer answered nothing" : error.message())
+                            .build())
+                    .build();
+        }
+        final ActionParams.Builder reply = ActionParams.newBuilder();
+        for (final Map.Entry<String, Object> entry : answer.defaults().entrySet()) {
+            // `FieldValues`, not this class's own private twin. There are two encoders in this
+            // package already — pre-existing drift — and the shared one covers strictly more (lists,
+            // and now every Number). Adding a third for defaults would have been the same mistake a
+            // third time.
+            reply.putDefaults(entry.getKey(), FieldValues.toFieldValue(entry.getValue()));
+        }
+        for (final Map.Entry<String, List<String>> entry : answer.options().entrySet()) {
+            final ListValue.Builder values = ListValue.newBuilder();
+            for (final String value : entry.getValue()) {
+                values.addValues(FieldValue.newBuilder().setStringValue(value).build());
+            }
+            reply.putOptions(entry.getKey(), values.build());
+        }
+        return reply.build();
+    }
+
+    /** A refusal to service a request: a stable code plus a human message. */
+    record Rejection(String code, String message) { }
+
+    /**
+     * Decide whether an ACTION_PARAMS_GET can be serviced, and why not when it cannot.
+     *
+     * <p>Pure and package-private so the rules can be tested without a socket: the session's own tests
+     * are integration tests over a real WebSocket, and rules that can only be reached that way tend to
+     * be tested for the one case someone thought of.
+     *
+     * <p><strong>The order is the design.</strong>
+     *
+     * <ul>
+     *   <li><b>Bounds first</b>, because an oversized request should not cost a metadata filter.</li>
+     *   <li><b>Staleness before existence</b>: a client that resolved against an older document may
+     *       legitimately name an action this one no longer has, and calling that "no such action"
+     *       tells the user their action vanished when metadata simply moved under them.</li>
+     *   <li><b>Existence before availability</b>: an id that names nothing is the client's error
+     *       whether or not this deployment could have serviced it, and reporting UNAVAILABLE for it
+     *       would send a client hunting for a missing plugin over its own typo.</li>
+     *   <li><b>UNKNOWN_ACTION covers "hidden by entitlement" too</b>, because the index is built from
+     *       the FILTERED definition, and it covers a TABLE the session cannot subscribe to for the
+     *       same reason. Neither is "forbidden" — that distinction is exactly what would prove the
+     *       thing exists.</li>
+     * </ul>
+     */
+    static Rejection classifyActionParams(final ActionParamsGet request, final ActionIndex index,
+            final String activeVersion, final String activeEtag, final boolean serviceable,
+            final boolean tableAllowed) {
+        if (request.getSelectionKeysCount() > MAX_ACTION_PARAM_KEYS) {
+            return new Rejection("ACTION_PARAMS_TOO_MANY_KEYS",
+                    "at most " + MAX_ACTION_PARAM_KEYS + " selection keys");
+        }
+        if (!request.getMetadataVersion().isEmpty()
+                && !request.getMetadataVersion().equals(activeVersion)) {
+            return new Rejection("ACTION_PARAMS_STALE_METADATA",
+                    "the client resolved against metadata version " + request.getMetadataVersion()
+                            + "; the active version is " + activeVersion);
+        }
+        if (!request.getMetadataEtag().isEmpty() && !request.getMetadataEtag().equals(activeEtag)) {
+            // Same version, different ETAG: the client sees a different ENTITLEMENT-filtered view of
+            // it than this session does, so an id resolved there may not mean the same thing here.
+            return new Rejection("ACTION_PARAMS_STALE_METADATA",
+                    "the client resolved against a different filtered view of this version");
+        }
+        if (ActionId.parse(request.getAction()) == null || !index.contains(request.getAction())
+                || !tableAllowed) {
+            // `tableAllowed` folds in with existence, and answers with the SAME code, because a
+            // distinct one would prove the table is real and merely forbidden. The table is
+            // client-supplied and reaches the servicer, which will read rows under it — the action
+            // being checked says nothing about the table, and a plugin author would reasonably assume
+            // otherwise.
+            return new Rejection("ACTION_PARAMS_UNKNOWN_ACTION",
+                    "no such action in the active metadata");
+        }
+        if (!serviceable) {
+            // The client should never reach this: the capability was not advertised, so it should not
+            // have asked. Answering rather than ignoring is deliberate — a request that gets no reply
+            // is indistinguishable from a lost one, and the client would sit on it until its deadline.
+            return new Rejection("ACTION_PARAMS_UNAVAILABLE",
+                    "this deployment services no action parameters");
+        }
+        return null;
+    }
+
+    private void replyActionParamsError(final Session src, final long correlation, final String code,
+            final String message) {
+        // Through the lock, like every other reply: a stale socket that lost the session to a
+        // reconnect mid-flight must not answer through the newly bound one.
+        runIfCurrent(src, () -> send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation,
+                ActionParams.newBuilder()
+                        .setError(ActionParamsError.newBuilder().setCode(code).setMessage(message)
+                                .build())
+                        .build()));
     }
 
     /**

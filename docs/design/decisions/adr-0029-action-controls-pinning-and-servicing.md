@@ -512,6 +512,74 @@ A new request/response pair, additive minor protocol bump, registered in `SwpCod
   partially-prefilled form. A dropdown has no form to withhold, so it renders **disabled with the error
   in its tooltip**.
 
+#### §7 as gated (2026-08-25, slice 6)
+
+The design gate settled the parts §7 left as prose. These are the contract.
+
+**The frame pair is `ACTION_PARAMS_GET` / `ACTION_PARAMS`, 55/56, in `command.proto`** — the commands
+band, not the queries band, because the queries (40–49) are "correlated request/response addressed to a
+live `sub_id`" and this one is not: it names a table and selection keys and rides control sub 0, as
+metadata does. Minor **1.16**. `defaults` is `map<string, FieldValue>` (exactly as `Command.params`
+already is) and `options` is `map<string, ListValue>` — both carriers already exist, so the pair adds
+none.
+
+**The reply's failure is a typed code plus a message**, not a bare string: `CommandReject` already
+spells failure that way, and support cannot act on "the dropdown is broken".
+
+**The scope-qualified id becomes protocol syntax**, and the ADR's earlier sample
+(`panel.blotter/view0/cancel-order`) is superseded: it is under-specified and cannot distinguish a
+**view** action from a **row** action, which are different scopes over the same pair of ids. The
+canonical form extends the client registry's existing scope-kind model, which is the one that already
+encodes the real identity:
+
+```
+global:#<actionName>
+panel:<panelId>#<actionName>
+view:<panelId>/<viewId>#<actionName>
+row:<panelId>/<viewId>#<actionName>
+```
+
+Parse/format helpers live in the **TS protocol package and the Java SWP protocol module**, mirrored and
+pinned by shared vectors — not hand-rolled in `pin-policy.ts` or `interpreter.ts`, which is how one
+identity becomes two spellings. Slice 2's pin lists use the same helper.
+
+**Action names must be namespaced identifiers.** Panel and view ids already are; an action `name` is
+only checked non-empty and unique within its scope, so it may legally contain `/`, `:` or `#` today.
+Escaping was rejected as a permanent cross-language canonicalisation burden for a problem the schema
+can simply not have — `name` is identity, `label` is the human-facing string. The rule is **breaking
+and rides `metadataVersion` 1.9** with slices 2 and 3. Until then it is enforced narrowly, for actions
+that declare `optionsFromServer`, and that narrow rule is deleted when the general one lands.
+
+**The request carries the client's metadata version and etag.** A mismatch is a typed
+`STALE_METADATA` reply, which the client treats as **inert** — the control falls back to its declared
+values — rather than as a user-visible failure: metadata moved under a request in flight, which is a
+race, not an error the user can act on.
+
+**Supersession is the caller's, in ONE shared loader.** The transport correlates and times out; it
+does not know what "current" means, which depends on the surface, the table and the selection
+signature. But the guard belongs in a single action-params loader rather than in the dropdown, or every
+future invocation surface reimplements it.
+
+**While in flight the popup opens immediately** and shows one non-selectable busy row; the trigger is
+`aria-busy`. It does not show the declared values as a placeholder — a list that changes under the
+user's cursor is worse than one that is briefly empty. Escape or an outside click cancels, and a late
+reply is dropped. On error or timeout the popup closes, focus returns to the trigger, and the control
+is disabled with the error in its tooltip until the selection, the action or the metadata changes.
+
+**An empty `options` list is a valid answer** meaning "no choices in this context": the control renders
+disabled, not errored. Errors are for timeout, a failed request, a malformed reply, or missing data the
+request required.
+
+**Bounds, because a click-driven request still fans out across clients**: one in-flight request of this
+type per session, a session rate limit, a cap on selection keys, and caps on option count and bytes —
+beside the existing `MAX_LOCATE_PREFIX` / `MAX_RANGE_KEYS` constants. The deadline is the target
+command's `timeoutMs`, capped.
+
+**Server-side rules.** Defaults and options are **entitlement-filtered server-side** and not trusted
+from metadata; the returned values are re-validated against the current command param schema; and
+defaults never overwrite a resolved `bind` value or a user edit — `bind` is the document's instruction
+and the user's typing is the user's.
+
 ### 8. `ActionPlugin` — a new SPI in the same plugin artifact
 
 A plugin jar may implement `ActionPlugin` alongside `DataSourcePlugin`, sharing discovery, shading,

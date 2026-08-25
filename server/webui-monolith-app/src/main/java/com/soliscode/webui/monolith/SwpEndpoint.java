@@ -31,6 +31,7 @@ import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.ActionLog;
+import com.soliscode.webui.protocol.v1.ActionParamsGet;
 import com.soliscode.webui.protocol.v1.Bye;
 import com.soliscode.webui.protocol.v1.ClientMetrics;
 import com.soliscode.webui.protocol.v1.Command;
@@ -181,6 +182,15 @@ public final class SwpEndpoint {
                 if (frame.payload() instanceof final Locate request) {
                     session.runIfCurrent(src,
                             () -> session.onLocate(frame.subId(), frame.correlation(), request));
+                }
+            }
+            case MSG_TYPE_ACTION_PARAMS_GET -> {
+                // Server-supplied action parameter defaults + option lists (ADR-0029 §7): replies
+                // ACTION_PARAMS. Unlike LOCATE/RANGE it addresses no subscription, so it carries no
+                // sub_id to fence — and unlike the WS_* ops it does NOT run wholly under the
+                // lifecycle lock: see the handler for why.
+                if (frame.payload() instanceof final ActionParamsGet request) {
+                    onActionParams(src, session, frame.correlation(), request);
                 }
             }
             case MSG_TYPE_RANGE -> {
@@ -338,6 +348,10 @@ public final class SwpEndpoint {
         // The client label is diagnostic only (which client build connected) — server-side state is scoped
         // by trustedAppId(), never by this. Logged so the distinction is visible when they disagree.
         log.debug("SWP handshake complete: clientLabel={} trustedApp={}", clientApp, trustedAppId());
+        // BEFORE the WELCOME, because the capability is advertised from it (ADR-0029 §7). Bound
+        // later, an already-connected client would keep believing the deployment has no such feature
+        // — and keep believing it, because it never asks again.
+        session.bindActionParams(ActionParamsRegistry.instance());
         session.sendWelcome();
     }
 
@@ -436,6 +450,51 @@ public final class SwpEndpoint {
         final String raw = "app:" + app;
         final String encoded = "app:" + URLEncoder.encode(app, StandardCharsets.UTF_8);
         return raw.equals(id) || encoded.equals(id);
+    }
+
+    /**
+     * ACTION_PARAMS_GET → ACTION_PARAMS (ADR-0029 §7, #148 slice 6).
+     *
+     * <p>The endpoint resolves the metadata and builds the index; the session applies the rules and
+     * replies. The split is where the entitlement lives: the index is built from the definition
+     * <strong>filtered for THIS session's roles</strong>, exactly as delivery is, so an action the
+     * principal cannot see is not in it and answers "no such action". The alternative — indexing the
+     * unfiltered document and checking roles afterwards — leaks the existence of an action through the
+     * difference between two error codes.
+     *
+     * <p>The filtered ETag is passed through too, because a client holding the same VERSION but a
+     * different filtered view of it resolved its id against a different set of actions.
+     */
+    private void onActionParams(final Session src, final ResumableSession target,
+            final long correlation, final ActionParamsGet request) {
+        // OUTSIDE the lifecycle lock, deliberately, and this is the whole reason the handler is shaped
+        // this way. The work below is a full metadata filter (parse + rewrite), a second parse to
+        // build the index, a serialize + SHA-256 for the ETag — and then a SERVICER, which from the
+        // next slice is arbitrary plugin code of unbounded duration. Holding `lifecycleLock` across
+        // that blocks session rebind, detach and teardown behind a plugin's round trip. The
+        // notification-history read two methods down documents the same discipline; the reply is the
+        // only part that needs the lock, because only the reply touches the socket.
+        final String active = trustedAppId();
+        final Optional<AppDefinition> definition =
+                metadata == null ? Optional.empty() : metadata.active(active);
+        // Snapshot the roles ONCE, for the same reason the metadata reply does: they are volatile, and
+        // filtering the index for one set while etagging for another would compare two different views.
+        final Set<String> roleSnapshot = Set.copyOf(target.roles());
+        final ActionIndex index;
+        final String version;
+        final String etag;
+        if (definition.isEmpty()) {
+            index = ActionIndex.empty();
+            version = "";
+            etag = "";
+        } else {
+            final AppDefinition def = definition.get();
+            final String filtered = MetadataFilter.filter(def.json(), roleSnapshot);
+            index = ActionIndex.forRoles(def.json(), roleSnapshot);
+            version = def.version();
+            etag = MetadataFilter.etag(filtered, roleSnapshot);
+        }
+        target.resolveActionParams(src, correlation, request, index, version, etag);
     }
 
     /** METADATA_GET → METADATA (doc 08): the active Application Definition, ETag-cached. */

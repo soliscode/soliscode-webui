@@ -20,10 +20,12 @@
  *  1.14: RANGE/RANGED (correlated key-range query on a sub_id — selection across an unloaded anchor)
  *  (#53 slice 2).
  *  1.15: NOTIFICATION_GAP/NOTIFICATIONS_GET/NOTIFICATIONS — notification overflow recovery: gap
- *  signal + recent-history backfill heal (#51). All additive. */
-export const PROTOCOL_VERSION = '1.15';
+ *  signal + recent-history backfill heal (#51).
+ *  1.16: ACTION_PARAMS_GET/ACTION_PARAMS — server-supplied action parameter defaults + option lists,
+ *  gated by the Welcome capability "action-params" (ADR-0029 §7, #148 slice 6). All additive. */
+export const PROTOCOL_VERSION = '1.16';
 export const PROTOCOL_VERSION_MAJOR = 1;
-export const PROTOCOL_VERSION_MINOR = 15;
+export const PROTOCOL_VERSION_MINOR = 16;
 
 /** WebSocket subprotocol tokens (doc 08 §Transport and negotiation). */
 export const SUBPROTOCOL_PROTO = 'swp.v1.proto';
@@ -31,6 +33,7 @@ export const SUBPROTOCOL_JSON = 'swp.v1.json';
 export const SUBPROTOCOL_PROTO_DATA = 'swp.v1.proto.data';
 
 export * from './codec.js';
+export * from './action-id.js';
 export * from './gen/soliscode/swp/v1/frame_pb.js';
 export * from './gen/soliscode/swp/v1/types_pb.js';
 export * from './gen/soliscode/swp/v1/session_pb.js';

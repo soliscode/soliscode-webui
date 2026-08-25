@@ -5,6 +5,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BiConsumer;
+import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
 import com.soliscode.webui.expr.ExprParseException;
@@ -27,6 +28,14 @@ public final class ActionControls {
 
     /** The control types an action may render as (ADR-0029 §1); mirrors the client's ACTION_CONTROLS. */
     private static final Set<String> CONTROLS = Set.of("button", "toggle", "dropdown");
+
+    /**
+     * The namespaced-identifier rule, for an action name that has to survive being spelled as a
+     * scope-qualified wire id. The same pattern {@code MetadataValidator.ID} applies to panel and
+     * view ids, and the one {@code ActionId} enforces on both sides.
+     */
+    private static final Pattern ACTION_NAME_ID =
+            Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
 
     /** Framework-reserved settings prefixes; mirrors MetadataValidator's list and the client's drop. */
     private static final List<String> RESERVED_SETTING_PREFIXES =
@@ -95,6 +104,26 @@ public final class ActionControls {
         if (!isDropdown && !action.path("target").path("param").isMissingNode()
                 && !action.path("target").path("param").isNull()) {
             err.accept(base + "/target/param", "'param' is only valid on a dropdown");
+        }
+        // Same for `optionsFromServer` (§7): only a dropdown has a value set for the server to
+        // replace, and elsewhere the flag would publish, mean nothing, and leave whoever wrote it
+        // believing a round-trip happens.
+        if (!isDropdown && action.path("optionsFromServer").asBoolean(false)) {
+            err.accept(base + "/optionsFromServer", "'optionsFromServer' is only valid on a dropdown");
+        }
+        if (action.path("optionsFromServer").asBoolean(false)
+                && !ACTION_NAME_ID.matcher(action.path("name").asText("")).matches()) {
+            // The TRANSITIONAL half of ADR-0029 §7's identifier rule. An action asking the server for
+            // its options has to be NAMEABLE on the wire, and the scope-qualified id refuses a name
+            // carrying `:`, `/` or `#` — so without this the document publishes, the id cannot be
+            // formatted, the server index silently omits it, and the author gets no diagnostic
+            // anywhere. Which is exactly the failure a publish check exists to prevent.
+            //
+            // The general rule — every action name is an identifier — is BREAKING and rides
+            // metadataVersion 1.9 with slices 2 and 3. This narrow one is deleted when it lands.
+            err.accept(base + "/name", "an action declaring 'optionsFromServer' requires a namespaced "
+                    + "identifier name (it must be addressable on the wire): "
+                    + action.path("name").asText(""));
         }
         final boolean isToggle = "toggle".equals(control);
         final JsonNode icons = action.path("icons");

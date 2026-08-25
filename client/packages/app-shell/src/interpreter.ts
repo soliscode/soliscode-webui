@@ -339,6 +339,14 @@ export interface ActionModel {
    */
   choiceValues?: string[];
   /**
+   * A dropdown that asks the SERVER what its values are, when it opens (ADR-0029 §3/§7).
+   *
+   * It replaces the value set shown to the user for that opening, never the param's declared TYPE —
+   * so `choiceValues` above is still required and still what publish-time `bind` validation checks
+   * against. A deployment whose server does not advertise the capability falls back to it.
+   */
+  optionsFromServer?: boolean;
+  /**
    * A toggle's two glyphs (ADR-0029 §4). Exclusive with {@link icon} **by control type**: a toggle
    * declares `icons`, a button or dropdown declares `icon`, and using the wrong one drops the action
    * rather than silently rendering one glyph in both states.
@@ -1762,6 +1770,11 @@ function interpretAction(
   } else if (target.kind === 'command' && target.param !== undefined) {
     return null; // `param` is the dropdown's chosen value; on anything else it is dead metadata
   }
+  if (control !== 'dropdown' && raw['optionsFromServer'] === true) {
+    // Only a dropdown has a value set for the server to replace. On anything else the flag would
+    // publish, mean nothing, and leave whoever wrote it believing a round-trip happens.
+    return null;
+  }
   if ((state?.kind === 'when' || state?.kind === 'table') && target.kind !== 'command') {
     // A data-backed toggle SETS a value — BOTH forms — and only a command target carries one. An
     // intent, an `openPanel` or a builtin would publish cleanly and then refuse every click, because
@@ -1797,6 +1810,7 @@ function interpretAction(
     ...(icons !== undefined ? { icons } : {}),
     ...(state?.kind === 'when' || state?.kind === 'table' ? { state } : {}),
     ...(choiceValues === undefined ? {} : { choiceValues }),
+    ...(raw['optionsFromServer'] === true ? { optionsFromServer: true } : {}),
   };
 }
 

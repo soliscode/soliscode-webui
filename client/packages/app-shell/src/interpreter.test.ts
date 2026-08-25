@@ -2090,6 +2090,26 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
       ).toBe('dropdown');
     });
 
+    it('carries `optionsFromServer` onto the model — the field slice 5 reads', () => {
+      // The vectors compare action IDS only, so a dropped propagation leaves every gate green and
+      // the flag never arrives. Asserted here, on the model itself.
+      expect(
+        actionAt('row', { ...dropdown(), optionsFromServer: true }, CMD)?.optionsFromServer
+      ).toBe(true);
+      expect(actionAt('row', dropdown(), CMD)?.optionsFromServer).toBeUndefined();
+    });
+
+    it('drops `optionsFromServer` on a non-dropdown — nothing there has options to replace', () => {
+      expect(
+        actionAt('row', {
+          name: 'b',
+          label: 'B',
+          optionsFromServer: true,
+          target: { builtin: 'settings' },
+        })
+      ).toBeUndefined();
+    });
+
     it('drops a dropdown declaring `bulk` — it submits ONE command, never a fan-out', () => {
       // The invoke path returns through the dropdown submitter before the bulk handling entirely, so
       // a declared `bulk` would be metadata that says one thing and does another.

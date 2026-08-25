@@ -46,6 +46,12 @@ enum MsgType {
   MSG_TYPE_COMMAND_RESULT = 52;
   MSG_TYPE_COMMAND_REJECT = 53;
   MSG_TYPE_COMMAND_TIMEOUT = 54;
+  // Server-supplied action parameter defaults + option lists (1.16, ADR-0029 §7). Correlated
+  // request/reply gated by the Welcome capability "action-params". In the COMMANDS band rather than
+  // the queries band because it is not addressed to a live sub_id: it names a table and a selection
+  // and rides control sub 0, as metadata does.
+  MSG_TYPE_ACTION_PARAMS_GET = 55;
+  MSG_TYPE_ACTION_PARAMS = 56;
   // Metadata / notifications / audit / workspace (60-79), doc 08.
   MSG_TYPE_METADATA_GET = 60;
   MSG_TYPE_METADATA = 61;

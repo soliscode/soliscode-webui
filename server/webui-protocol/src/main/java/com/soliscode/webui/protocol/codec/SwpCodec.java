@@ -11,6 +11,8 @@ import com.google.protobuf.InvalidProtocolBufferException;
 import com.google.protobuf.Message;
 import com.google.protobuf.util.JsonFormat;
 import com.soliscode.webui.protocol.v1.ActionLog;
+import com.soliscode.webui.protocol.v1.ActionParams;
+import com.soliscode.webui.protocol.v1.ActionParamsGet;
 import com.soliscode.webui.protocol.v1.Bye;
 import com.soliscode.webui.protocol.v1.ClientMetrics;
 import com.soliscode.webui.protocol.v1.Command;
@@ -95,6 +97,8 @@ public final class SwpCodec {
         PROTOTYPES.put(MsgType.MSG_TYPE_COMMAND_RESULT, CommandResult.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_COMMAND_REJECT, CommandReject.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_COMMAND_TIMEOUT, CommandTimeout.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_ACTION_PARAMS_GET, ActionParamsGet.getDefaultInstance());
+        PROTOTYPES.put(MsgType.MSG_TYPE_ACTION_PARAMS, ActionParams.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_METADATA_GET, MetadataGet.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_METADATA, Metadata.getDefaultInstance());
         PROTOTYPES.put(MsgType.MSG_TYPE_WS_GET, WsGet.getDefaultInstance());

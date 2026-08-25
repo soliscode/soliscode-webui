@@ -22,8 +22,11 @@ public final class SwpProtocol {
     // 1.13: subscription-layer schema-change STALE invalidation for virtual tables (#45).
     // 1.14: RANGE/RANGED (correlated key-range query on a sub_id — selection across an unloaded anchor)
     // (#53 slice 2). 1.15: NOTIFICATION_GAP/NOTIFICATIONS_GET/NOTIFICATIONS — notification overflow
-    // recovery: gap signal + recent-history backfill heal (#51). All additive.
-    public static final int VERSION_MINOR = 15;
+    // recovery: gap signal + recent-history backfill heal (#51).
+    // 1.16: ACTION_PARAMS_GET/ACTION_PARAMS — server-supplied action parameter defaults + option
+    // lists, gated by the Welcome capability "action-params" (ADR-0029 §7, #148 slice 6).
+    // All additive.
+    public static final int VERSION_MINOR = 16;
     public static final String VERSION = VERSION_MAJOR + "." + VERSION_MINOR;
 
     /** WebSocket subprotocol tokens (doc 08, section "Transport and negotiation"). */

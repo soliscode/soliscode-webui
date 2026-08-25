@@ -1,5 +1,5 @@
 {
-  "description": "M5.20 notification codec vectors (doc 08; notification-service.md). S\u2192C NOTIFICATION (severity-styled, with optional actions). bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Append-only within a minor version.",
+  "description": "M5.20 notification codec vectors (doc 08; notification-service.md). S→C NOTIFICATION (severity-styled, with optional actions). bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Append-only within a minor version.",
   "vectors": [
     {
       "name": "notification.proto",
