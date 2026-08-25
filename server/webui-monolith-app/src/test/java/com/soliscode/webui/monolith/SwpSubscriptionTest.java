@@ -158,6 +158,13 @@ class SwpSubscriptionTest {
             // The server advertises the LOCATE capability so a client can enable off-window type-ahead.
             assertTrue(((com.soliscode.webui.protocol.v1.Welcome) welcome.payload()).getCapabilitiesList()
                     .contains("locate"), "WELCOME advertises the locate capability");
+            // And does NOT advertise `action-params` (ADR-0029 §7, #148 slice 6): the frame pair ships
+            // with no servicer bound, so the string would claim a capability this deployment does not
+            // have — and a client that hears it stops falling back to the values its document
+            // declares. This assertion inverts when the ActionPlugin SPI binds one.
+            assertFalse(((com.soliscode.webui.protocol.v1.Welcome) welcome.payload())
+                    .getCapabilitiesList().contains("action-params"),
+                    "WELCOME must not advertise action-params while no servicer is bound");
 
             send(session, new SwpFrame(2, MsgType.MSG_TYPE_SUBSCRIBE, SUB_ID, 0, Subscribe.newBuilder()
                     .setTableRef(MarketDataBackend.TABLE_REF)

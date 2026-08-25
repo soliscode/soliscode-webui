@@ -31,6 +31,7 @@ import com.soliscode.webui.protocol.SwpProtocol;
 import com.soliscode.webui.protocol.codec.SwpCodec;
 import com.soliscode.webui.protocol.codec.SwpFrame;
 import com.soliscode.webui.protocol.v1.ActionLog;
+import com.soliscode.webui.protocol.v1.ActionParamsGet;
 import com.soliscode.webui.protocol.v1.Bye;
 import com.soliscode.webui.protocol.v1.ClientMetrics;
 import com.soliscode.webui.protocol.v1.Command;
@@ -181,6 +182,15 @@ public final class SwpEndpoint {
                 if (frame.payload() instanceof final Locate request) {
                     session.runIfCurrent(src,
                             () -> session.onLocate(frame.subId(), frame.correlation(), request));
+                }
+            }
+            case MSG_TYPE_ACTION_PARAMS_GET -> {
+                // Server-supplied action parameter defaults + option lists (ADR-0029 §7): replies
+                // ACTION_PARAMS. Unlike LOCATE/RANGE it addresses no subscription, so it carries no
+                // sub_id to fence — but it still runs under `runIfCurrent`, because it replies on the
+                // session and a stale socket must not.
+                if (frame.payload() instanceof final ActionParamsGet request) {
+                    session.runIfCurrent(src, () -> onActionParams(session, frame.correlation(), request));
                 }
             }
             case MSG_TYPE_RANGE -> {
@@ -436,6 +446,37 @@ public final class SwpEndpoint {
         final String raw = "app:" + app;
         final String encoded = "app:" + URLEncoder.encode(app, StandardCharsets.UTF_8);
         return raw.equals(id) || encoded.equals(id);
+    }
+
+    /**
+     * ACTION_PARAMS_GET → ACTION_PARAMS (ADR-0029 §7, #148 slice 6).
+     *
+     * <p>The endpoint resolves the metadata and builds the index; the session applies the rules and
+     * replies. The split is where the entitlement lives: the index is built from the definition
+     * <strong>filtered for THIS session's roles</strong>, exactly as delivery is, so an action the
+     * principal cannot see is not in it and answers "no such action". The alternative — indexing the
+     * unfiltered document and checking roles afterwards — leaks the existence of an action through the
+     * difference between two error codes.
+     *
+     * <p>The filtered ETag is passed through too, because a client holding the same VERSION but a
+     * different filtered view of it resolved its id against a different set of actions.
+     */
+    private void onActionParams(final ResumableSession target, final long correlation,
+            final ActionParamsGet request) {
+        final String active = metadata == null ? "" : metadata.activeAppId();
+        final Optional<AppDefinition> definition =
+                metadata == null ? Optional.empty() : metadata.active(active);
+        if (definition.isEmpty()) {
+            target.onActionParams(correlation, request, ActionIndex.empty(), "", "");
+            return;
+        }
+        final AppDefinition def = definition.get();
+        // Snapshot the roles ONCE, for the same reason the metadata reply does: they are volatile, and
+        // filtering the index for one set while etagging for another would compare two different views.
+        final Set<String> roleSnapshot = Set.copyOf(target.roles());
+        final String filtered = MetadataFilter.filter(def.json(), roleSnapshot);
+        target.onActionParams(correlation, request, ActionIndex.of(filtered), def.version(),
+                MetadataFilter.etag(filtered, roleSnapshot));
     }
 
     /** METADATA_GET → METADATA (doc 08): the active Application Definition, ETag-cached. */
