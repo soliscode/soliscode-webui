@@ -743,10 +743,11 @@ final class ResumableSession {
         }
         final ActionParams.Builder reply = ActionParams.newBuilder();
         for (final Map.Entry<String, Object> entry : answer.defaults().entrySet()) {
-            // The SAME carrier mapping a row cell and a command param already use. A second one here
-            // would be a second set of arms to keep in step — and an `Integer` default silently
-            // encoding as nothing is exactly the kind of gap that produces.
-            reply.putDefaults(entry.getKey(), toFieldValue(entry.getValue()));
+            // `FieldValues`, not this class's own private twin. There are two encoders in this
+            // package already — pre-existing drift — and the shared one covers strictly more (lists,
+            // and now every Number). Adding a third for defaults would have been the same mistake a
+            // third time.
+            reply.putDefaults(entry.getKey(), FieldValues.toFieldValue(entry.getValue()));
         }
         for (final Map.Entry<String, List<String>> entry : answer.options().entrySet()) {
             final ListValue.Builder values = ListValue.newBuilder();

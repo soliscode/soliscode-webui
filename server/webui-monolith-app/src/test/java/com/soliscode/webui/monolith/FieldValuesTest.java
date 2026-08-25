@@ -88,4 +88,32 @@ class FieldValuesTest {
         assertEquals(java.util.Arrays.asList("A", null, "B"),
                 assertInstanceOf(java.util.List.class, FieldValues.fromFieldValue(list)));
     }
+
+    @Test
+    void encodesEveryNumberRatherThanSilentlyDroppingTheUnlistedOnes() {
+        // An arm-per-exact-type list matched Long and Double and nothing else, so an Integer returned
+        // a FieldValue with NO arm set — a value that survives encoding, decodes to nothing, and
+        // reads as "the server declined to answer". ADR-0029 §7 makes it reachable: a servicer
+        // supplies action defaults as arbitrary Java, where `100` is an `int`.
+        assertEquals(100L, FieldValues.toFieldValue(100).getInt64Value());
+        assertEquals(7L, FieldValues.toFieldValue((short) 7).getInt64Value());
+        assertEquals(3L, FieldValues.toFieldValue((byte) 3).getInt64Value());
+        assertEquals(FieldValue.ValueCase.INT64_VALUE, FieldValues.toFieldValue(100).getValueCase());
+    }
+
+    @Test
+    void widensAFloatRatherThanTruncatingItToAnInteger() {
+        // Float is a Number too, so the general arm must not claim it first.
+        assertEquals(1.5, FieldValues.toFieldValue(1.5f).getFloat64Value(), 0.0001);
+        assertEquals(FieldValue.ValueCase.FLOAT64_VALUE,
+                FieldValues.toFieldValue(1.5f).getValueCase());
+    }
+
+    @Test
+    void stillEncodesNothingForAValueWithNoCarrier() {
+        // The fallback is for NUMBERS, not for anything at all — an unmappable object must stay
+        // visibly unencoded rather than being stringified into a plausible-looking value.
+        assertEquals(FieldValue.ValueCase.VALUE_NOT_SET,
+                FieldValues.toFieldValue(new Object()).getValueCase());
+    }
 }
