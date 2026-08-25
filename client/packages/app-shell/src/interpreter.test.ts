@@ -1908,8 +1908,15 @@ describe('interpret — framework-emitted sound overrides (ADR-0027, #145)', () 
 
 describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', () => {
   /** Interpret one action at a chosen scope and return it, or undefined when it was dropped. */
-  function actionAt(scope: 'global' | 'panel' | 'view' | 'row', action: unknown) {
+  function actionAt(
+    scope: 'global' | 'panel' | 'view' | 'row',
+    action: unknown,
+    commands?: unknown[]
+  ) {
     const doc: Record<string, unknown> = { app: { id: 'a' } };
+    if (commands) {
+      doc['commands'] = commands;
+    }
     const rowActions = scope === 'row' ? [action] : [];
     const viewActions = scope === 'view' ? [action] : [];
     if (scope === 'global') {
@@ -1960,13 +1967,131 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
     expect(actionAt('panel', settingToggle())?.control).toBe('toggle');
   });
 
-  it('drops a DROPDOWN — it arrives in slice 1c', () => {
-    // Found in MR review: accepting it rendered a plain button through `presentAction`, so the
-    // document published and the user got a control that silently was not the one declared. The
-    // version of the test above asserted that acceptance, so it would have stayed green.
-    expect(
-      actionAt('global', { name: 'b', control: 'dropdown', target: { builtin: 'settings' } })
-    ).toBeUndefined();
+  describe('dropdown — one action, one inline enum param (§3, slice 1c)', () => {
+    const CMD = [
+      {
+        id: 'cmd.setVenue',
+        title: 'Set venue',
+        timeoutMs: 1000,
+        unknownOutcomeGuidance: 'g',
+        params: [
+          { id: 'orderId', type: 'string', required: true },
+          { id: 'venue', type: 'enum', required: true, values: ['LSE', 'XETR'] },
+        ],
+      },
+    ];
+    const dropdown = (target: Record<string, unknown> = {}) => ({
+      name: 'venue',
+      label: 'Venue',
+      control: 'dropdown',
+      icon: 'globe',
+      target: {
+        command: 'cmd.setVenue',
+        param: 'venue',
+        bind: { orderId: 'row.key' },
+        ...target,
+      },
+    });
+
+    it('keeps a well-formed dropdown, carrying its chosen param', () => {
+      const kept = actionAt('row', dropdown(), CMD);
+      expect(kept?.control).toBe('dropdown');
+      expect(kept?.target).toMatchObject({ kind: 'command', param: 'venue' });
+    });
+
+    it('drops a dropdown that names no param — there is nothing for the user to pick', () => {
+      expect(actionAt('row', dropdown({ param: undefined }), CMD)).toBeUndefined();
+    });
+
+    it('drops a dropdown whose param is not a param of the command', () => {
+      expect(actionAt('row', dropdown({ param: 'nope' }), CMD)).toBeUndefined();
+    });
+
+    it('drops a dropdown whose param is not ENUM-typed', () => {
+      // The declared value set is what there is to show. `optionsFromServer` (§7) replaces the set
+      // shown at open time, never the type — so this rule holds whether or not that ships.
+      expect(actionAt('row', { ...dropdown({ param: 'orderId' }) }, CMD)).toBeUndefined();
+    });
+
+    it('drops a dropdown whose enum param declares no values', () => {
+      const noValues = [
+        { ...CMD[0], params: [{ id: 'venue', type: 'enum', required: true, values: [] }] },
+      ];
+      expect(actionAt('row', dropdown({ bind: undefined }), noValues)).toBeUndefined();
+    });
+
+    it('drops a dropdown that also BINDS its chosen param', () => {
+      // A bound param is not the user's to choose; the control would show a picker whose value is
+      // overwritten on submit.
+      expect(
+        actionAt('row', dropdown({ bind: { orderId: 'row.key', venue: "'LSE'" } }), CMD)
+      ).toBeUndefined();
+    });
+
+    it('drops a dropdown that leaves a SECOND REQUIRED param unbound', () => {
+      // Picking a value has to complete the command, or the control submits something incomplete the
+      // moment it is used.
+      expect(actionAt('row', dropdown({ bind: undefined }), CMD)).toBeUndefined();
+    });
+
+    it('drops a dropdown that leaves a second OPTIONAL param unbound', () => {
+      // §1 says EXACTLY one unbound param, not "no unbound required ones" — and the two differ only
+      // here. Without this case the stricter half of the rule is unreachable: every fixture that
+      // leaves a second param unbound leaves a *required* one, which the earlier rule already drops.
+      // The mutation that deleted `unbound.length === 1` survived a suite that tested only that.
+      const withOptional = [
+        {
+          ...CMD[0],
+          params: [...(CMD[0]?.params ?? []), { id: 'note', type: 'string' }],
+        },
+      ];
+      expect(actionAt('row', dropdown(), withOptional)).toBeUndefined();
+      // …and binding it brings the action back, so the rule is about the COUNT, not the param.
+      expect(
+        actionAt('row', dropdown({ bind: { orderId: 'row.key', note: "''" } }), withOptional)
+          ?.control
+      ).toBe('dropdown');
+    });
+
+    it('drops `param` on anything that is not a dropdown — it is dead metadata there', () => {
+      expect(
+        actionAt(
+          'row',
+          { name: 'b', label: 'B', target: { command: 'cmd.setVenue', param: 'venue' } },
+          CMD
+        )
+      ).toBeUndefined();
+    });
+  });
+
+  it('drops a TOGGLE whose command has an unbound REQUIRED param (§1)', () => {
+    // A toggle submits; everything the command needs must already be bound. Unbound, it publishes,
+    // renders, and then submits a command the server has to reject — a control that works right up
+    // until it is used.
+    const cmd = [
+      {
+        id: 'cmd.setActive',
+        title: 'Set',
+        timeoutMs: 1000,
+        unknownOutcomeGuidance: 'g',
+        params: [
+          { id: 'orderId', type: 'string', required: true },
+          { id: 'on', type: 'bool', required: true },
+        ],
+      },
+    ];
+    const toggle = (bind: Record<string, string>) => ({
+      name: 'active',
+      label: 'Active',
+      control: 'toggle',
+      icons: { on: 'play', off: 'pause' },
+      state: { when: "row.status == 'ACTIVE'" },
+      target: { command: 'cmd.setActive', bind },
+    });
+    expect(actionAt('row', toggle({ on: 'state.next' }), cmd)).toBeUndefined();
+    expect(actionAt('row', toggle({ on: 'state.next', orderId: 'row.key' }), cmd)?.control).toBe(
+      'toggle'
+    );
   });
 
   it('drops an UNKNOWN control rather than rendering it as a button', () => {

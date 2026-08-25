@@ -11,7 +11,7 @@
  * It deliberately does NOT decide enablement or visibility — those are `evaluateAction`'s, per surface
  * and per context.
  */
-import type { LabeledActionModel } from '@soliscode/components';
+import type { ActionChoice, LabeledActionModel } from '@soliscode/components';
 import type { Scope, SettingsAccessor, SettingsService } from '@soliscode/settings';
 import { useEffect, useReducer } from 'react';
 
@@ -53,6 +53,16 @@ export interface PresentOptions {
    * these — it is the one that holds the row and the pending store — and this only presents them.
    */
   toggle?: { state: boolean | undefined; pending: boolean };
+  /**
+   * A DROPDOWN's value set and current pick (ADR-0029 §3). Supplied by the surface, which is the one
+   * that can reach the target command's declaration; this only presents it.
+   *
+   * Absent on a dropdown ⇒ the surface could not resolve the command, and the action renders as a
+   * plain disabled button. That is deliberate and is not a fallback: the interpreter has already
+   * dropped every dropdown whose param is unusable, so reaching this state means the command went
+   * missing at RUNTIME, and a picker with no values is not a control.
+   */
+  choice?: ActionChoice;
 }
 
 /**
@@ -146,6 +156,9 @@ export function presentAction(action: ActionModel, opts: PresentOptions): Labele
   // A data-backed toggle shows what the DATA says, never an optimistic flip — including while
   // pending, where it keeps the old value and is disabled rather than moving early.
   const pressed = opts.toggle !== undefined ? opts.toggle.state : toggleState(action, binding);
+  // `choice` present ⇒ a dropdown, exactly as `pressed` present ⇒ a toggle. The two are mutually
+  // exclusive by control type and the interpreter already enforces that, so no surface has to.
+  const choice = action.control === 'dropdown' ? opts.choice : undefined;
   return {
     label: action.label,
     // A toggle's glyph IS its state, so it comes from `icons`; a button's from `icon`. The interpreter
@@ -157,6 +170,7 @@ export function presentAction(action: ActionModel, opts: PresentOptions): Labele
     disabled: !opts.enabled,
     ...(pressed === undefined ? {} : { pressed }),
     ...(opts.toggle?.pending === true ? { pending: true } : {}),
+    ...(choice === undefined ? {} : { choice }),
     onInvoke: opts.onInvoke,
   };
 }

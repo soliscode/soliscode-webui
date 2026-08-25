@@ -1,0 +1,150 @@
+/**
+ * The value list a **dropdown** affordance opens, for hosts that are not React trees (ADR-0029 §3,
+ * #148 slice 1c).
+ *
+ * React surfaces render a dropdown as an AntD `Select`. The grid cannot: its action cells are pooled
+ * and rewritten per row bind, so anything that must survive an open interaction has to live **outside**
+ * the cell. This popup is therefore appended to `document.body` and positioned against the anchor —
+ * the same shape the row context menu and the grid's own column chooser already use, and for the same
+ * reason.
+ *
+ * **Focus is the interesting part.** Opening moves focus out of the grid root, so the grid's
+ * `focusout` exits cell-interaction mode and restores its tab stop. Closing focuses the anchor again,
+ * and the grid's `focusin` on an affordance re-enters the mode — so the round trip needs no
+ * cooperation from the grid, provided the anchor really is refocused on **every** exit path: select,
+ * Escape, Tab, and an outside click. A path that forgets leaves the user on `document.body`.
+ */
+import type { ActionChoice } from './labeled-action.js';
+
+/** An open popup. Calling it closes and cleans up; closing twice is a no-op. */
+export type ClosePopup = () => void;
+
+/**
+ * Open the list. Returns a closer, so the caller can dismiss it without knowing how it is built —
+ * which is what the affordance needs when its cell is recycled underneath an open list.
+ */
+export function openChoicePopup(anchor: HTMLElement, choice: ActionChoice): ClosePopup {
+  const list = document.createElement('div');
+  list.className = 'sc-choice-popup';
+  list.setAttribute('role', 'listbox');
+  const label = anchor.getAttribute('aria-label');
+  if (label !== null) {
+    list.setAttribute('aria-label', label);
+  }
+
+  const options: HTMLElement[] = [];
+  let closed = false;
+  let current = Math.max(
+    choice.values.findIndex((v) => v === choice.value),
+    0
+  );
+
+  const close = (restoreFocus: boolean): void => {
+    if (closed) {
+      return; // every exit path routes here, and several can race (select + outside mousedown)
+    }
+    closed = true;
+    document.removeEventListener('mousedown', onDocMouseDown, true);
+    window.removeEventListener('resize', onReposition, true);
+    window.removeEventListener('scroll', onReposition, true);
+    list.remove();
+    anchor.setAttribute('aria-expanded', 'false');
+    if (restoreFocus) {
+      // The grid re-enters cell-interaction mode from its `focusin` on an affordance, so this IS the
+      // keyboard user's way back in. Without it they are left on `document.body`.
+      anchor.focus();
+    }
+  };
+
+  const focusAt = (index: number): void => {
+    if (options.length === 0) {
+      return;
+    }
+    const next = ((index % options.length) + options.length) % options.length;
+    options.forEach((el, i) => {
+      el.tabIndex = i === next ? 0 : -1;
+    });
+    current = next;
+    options[next]?.focus();
+  };
+
+  choice.values.forEach((value, index) => {
+    const option = document.createElement('div');
+    option.className = 'sc-choice-option';
+    option.setAttribute('role', 'option');
+    option.setAttribute('aria-selected', String(value === choice.value));
+    option.dataset['value'] = value;
+    option.textContent = value;
+    option.tabIndex = index === current ? 0 : -1;
+    option.addEventListener('click', () => {
+      // Close BEFORE selecting. `onSelect` submits, which re-renders the surface that owns this
+      // anchor; closing afterwards would race a cell that may already have been rebound.
+      close(true);
+      choice.onSelect(value);
+    });
+    options.push(option);
+    list.appendChild(option);
+  });
+
+  list.addEventListener('keydown', (event) => {
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault();
+        focusAt(current + 1);
+        break;
+      case 'ArrowUp':
+        event.preventDefault();
+        focusAt(current - 1);
+        break;
+      case 'Home':
+        event.preventDefault();
+        focusAt(0);
+        break;
+      case 'End':
+        event.preventDefault();
+        focusAt(options.length - 1);
+        break;
+      case 'Enter':
+      case ' ':
+        event.preventDefault();
+        options[current]?.click();
+        break;
+      case 'Escape':
+      case 'Tab':
+        // Tab closes rather than moving on: the list is outside the grid's DOM, so tabbing out of it
+        // would land somewhere unrelated to where the user was.
+        event.preventDefault();
+        close(true);
+        break;
+      default:
+        break;
+    }
+  });
+
+  function onDocMouseDown(event: MouseEvent): void {
+    if (!list.contains(event.target as Node) && event.target !== anchor) {
+      // An outside click does NOT steal focus back — the user is already pointing somewhere else, and
+      // yanking focus to the anchor would fight them for it.
+      close(false);
+    }
+  }
+
+  function onReposition(): void {
+    const rect = anchor.getBoundingClientRect();
+    list.style.left = `${String(Math.round(rect.left))}px`;
+    list.style.top = `${String(Math.round(rect.bottom))}px`;
+  }
+
+  anchor.setAttribute('aria-expanded', 'true');
+  document.body.appendChild(list);
+  onReposition();
+  // Capture phase, so a handler that stops propagation on the way up cannot keep the list open — the
+  // grid's action cell stops exactly those gestures (grid.ts, the action-cell carve-out).
+  document.addEventListener('mousedown', onDocMouseDown, true);
+  window.addEventListener('resize', onReposition, true);
+  window.addEventListener('scroll', onReposition, true);
+  focusAt(current);
+  return () => {
+    close(false);
+  };
+}
