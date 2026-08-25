@@ -35,7 +35,14 @@ export function createInlineAffordance(): InlineAffordance {
   el.className = 'sc-inline-affordance';
   el.tabIndex = -1;
   let onInvoke: (() => void) | undefined;
-  const handleClick = (): void => onInvoke?.();
+  let actionable = true;
+  // Refusal lives HERE, not only in the callers. While pending the button is only ARIA-disabled (see
+  // below), so it still fires click and Enter/Space — a native disabled one does not.
+  const handleClick = (): void => {
+    if (actionable) {
+      onInvoke?.();
+    }
+  };
   el.addEventListener('click', handleClick);
 
   const iconHost = document.createElement('span');
@@ -50,7 +57,14 @@ export function createInlineAffordance(): InlineAffordance {
     el,
     update(model, labelStyle) {
       onInvoke = model.onInvoke;
-      el.disabled = model.disabled === true;
+      actionable = model.disabled !== true;
+      // Soft-disabled while PENDING, natively disabled otherwise. Disabling the focused element blurs
+      // it, and the grid reads that blur as "focus left the action cell" — so a keyboard user who
+      // activates an inline toggle would be ejected from cell-interaction mode by their own click.
+      // Unavailable-but-focusable is exactly what `aria-disabled` is for (ADR-0029 §2; grid.md,
+      // *Inline row affordances, and how focus works*). jsdom does not blur on disable, so this is
+      // pinned by asserting the attributes rather than the focus it protects.
+      el.disabled = model.disabled === true && model.pending !== true;
 
       // `pressed` present ⇒ a toggle. Absent must stay ABSENT: a button reporting aria-pressed="false"
       // tells a screen reader it is an unpressed toggle, which is a different control (labeled-action.tsx
@@ -62,10 +76,18 @@ export function createInlineAffordance(): InlineAffordance {
         el.setAttribute('aria-pressed', String(model.pressed));
         el.setAttribute('data-pressed', String(model.pressed));
       }
-      // NB: the in-flight `pending` state belongs to data-backed toggles (slice 1b-1b). It is absent
-      // from `LabeledActionModel` today, and when it lands it lands in the model and BOTH renderers
-      // together — a state one renderer knows about and the other does not is the drift this shared
-      // model exists to prevent.
+      // In-flight (ADR-0029 §2): announced, and left showing the OLD state. The React twin does the
+      // same — a state one renderer knows about and the other does not is the drift the shared model
+      // exists to prevent, which is why they landed together.
+      if (model.pending === true) {
+        el.setAttribute('aria-busy', 'true');
+        el.setAttribute('data-pending', 'true');
+        el.setAttribute('aria-disabled', String(model.disabled === true));
+      } else {
+        el.removeAttribute('aria-busy');
+        el.removeAttribute('data-pending');
+        el.removeAttribute('aria-disabled');
+      }
 
       const wantIcon = labelStyle === 'icon' || labelStyle === 'both';
       // Keyed on the ref so a per-frame update does not rebuild an unchanged SVG — the cell is hot.

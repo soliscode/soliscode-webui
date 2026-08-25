@@ -145,6 +145,7 @@ import { coalesceReconcile, createLinkMembership } from './link-membership.js';
 import { panelSignature, withPanelScope } from './panel-settings-store.js';
 import { toggleAccessor } from './action-presentation.js';
 import { rowInlineColumn } from './row-inline-actions.js';
+import { TogglePendingStore } from './toggle-pending.js';
 
 import { hostedViewTypes } from './view-settings.js';
 import {
@@ -1992,25 +1993,49 @@ function MainShell({
   // concurrent pick/cancel (#69, Codex). Every `setIntentModal(x)` is paired with `intentModalRef.current = x`.
   const [intentModal, setIntentModal] = useState<IntentModalState | null>(null);
   const intentModalRef = useRef<IntentModalState | null>(null);
+  // One pending store for the shell: a data-backed toggle's in-flight state is keyed by
+  // (view, action, row), so it survives the grid's own re-renders and every surface shares it.
+  // `useState`, not `useRef` — it is read during render to build the inline column, and the React
+  // compiler lint forbids dereferencing a ref there.
+  const [togglePending] = useState(() => new TogglePendingStore());
+
   // Inline row affordances (ADR-0029 §2 amendment). Closed over the registry here so `mountPanel` and
   // `mountViewContent` — and `@soliscode/components` beneath them — stay free of it, exactly as they
   // already are for the row context menu below.
-  const rowInline = useCallback((viewKey: string, view: ViewModel) => {
-    const viewId = view.id;
-    const panelId = viewKey.slice(0, viewKey.length - viewId.length - 1);
-    return rowInlineColumn({
-      actions: modelRef.current.actions.resolveWithScope({ kind: 'row', panelId, viewId }),
-      appId: modelRef.current.app.id,
-      panelId,
-      viewId,
-      // Icon-only: a row is short, and every affordance carries its label as its accessible name and
-      // its tooltip (inline-affordance.ts), so nothing is lost.
-      labelStyle: 'icon',
-      invoke: (action, ctx) => {
-        invokeActionRef.current(action, ctx);
-      },
-    });
-  }, []);
+  const rowInline = useCallback(
+    (viewKey: string, view: ViewModel) => {
+      const viewId = view.id;
+      const panelId = viewKey.slice(0, viewKey.length - viewId.length - 1);
+      return rowInlineColumn({
+        actions: modelRef.current.actions.resolveWithScope({ kind: 'row', panelId, viewId }),
+        appId: modelRef.current.app.id,
+        panelId,
+        viewId,
+        // Icon-only: a row is short, and every affordance carries its label as its accessible name and
+        // its tooltip (inline-affordance.ts), so nothing is lost.
+        labelStyle: 'icon',
+        invoke: (action, ctx) => {
+          invokeActionRef.current(action, ctx);
+        },
+        // Data-backed toggles (ADR-0029 §2, slice 1b-1b): the grid row is the one surface that can
+        // observe its own state, which is why they live there and nowhere else.
+        toggles: {
+          pending: togglePending,
+          viewKey,
+          tracker: trackerRef.current,
+          command: (id) => modelRef.current.commands.get(id),
+          onFailure: (message) => {
+            notificationRef.current?.center.raise({
+              severity: 'warning',
+              title: 'Not applied',
+              body: message,
+            });
+          },
+        },
+      });
+    },
+    [togglePending]
+  );
 
   const openRowMenu = useCallback(
     (

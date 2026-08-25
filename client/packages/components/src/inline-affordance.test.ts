@@ -105,6 +105,37 @@ describe('createInlineAffordance (grid.md, inline row affordances)', () => {
     a.dispose();
   });
 
+  it('a PENDING model is ARIA-disabled, never natively — and still refuses the click', () => {
+    // The whole point of the soft form is that the control keeps focus, which means it also keeps
+    // firing click and Enter/Space. Refusal therefore has to live HERE: the surfaces guard too, but a
+    // primitive that obeys `disabled` only when the browser enforces it is a primitive that will
+    // invoke the moment a caller forgets. (Deleting this guard broke no test until this one existed —
+    // the surface's own guards made it redundant everywhere it was exercised.)
+    const onInvoke = vi.fn();
+    const a = createInlineAffordance();
+    a.update(model({ onInvoke, disabled: true, pending: true, pressed: true }), 'text');
+    expect(a.el.disabled).toBe(false); // focusable — a disabled element blurs, and the grid reads
+    expect(a.el.getAttribute('aria-disabled')).toBe('true'); // that blur as "focus left the cell"
+    expect(a.el.getAttribute('aria-busy')).toBe('true');
+    expect(a.el.getAttribute('aria-pressed')).toBe('true'); // still the OLD state
+    a.el.click();
+    expect(onInvoke).not.toHaveBeenCalled();
+    // And it comes back: pending clears, the model is actionable, the click lands.
+    a.update(model({ onInvoke, pressed: false }), 'text');
+    expect(a.el.hasAttribute('aria-disabled')).toBe(false);
+    a.el.click();
+    expect(onInvoke).toHaveBeenCalledOnce();
+    a.dispose();
+  });
+
+  it('a guard-disabled model uses the NATIVE attribute — it has no focus to protect', () => {
+    const a = createInlineAffordance();
+    a.update(model({ disabled: true }), 'text');
+    expect(a.el.disabled).toBe(true);
+    expect(a.el.hasAttribute('aria-disabled')).toBe(false);
+    a.dispose();
+  });
+
   it('stops invoking once disposed', () => {
     const onInvoke = vi.fn();
     const a = createInlineAffordance();

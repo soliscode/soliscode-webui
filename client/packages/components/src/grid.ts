@@ -98,6 +98,15 @@ export interface RowActionColumn {
    * every bind and would erase anything appended here.
    */
   create(cell: HTMLElement): RowActionCellHandle;
+  /**
+   * Release anything the caller keeps for the LIFETIME OF THE GRID, once, at teardown.
+   *
+   * Deliberately not folded into {@link RowActionCellHandle.dispose}: a cell is disposed on ordinary
+   * pooling churn as well as teardown, and the two are indistinguishable from inside a cell. State that
+   * belongs to the view — a data-backed toggle's in-flight set, keyed by row and outliving any one
+   * pooled cell — has to be released from here or it is never released at all.
+   */
+  dispose?(): void;
 }
 
 /** One focusable affordance in an action cell, tagged with the action it invokes. */
@@ -106,10 +115,14 @@ export interface RowAffordance {
   id: string;
   el: HTMLElement;
   /**
-   * Whether the control can take focus. A disabled native button cannot, and `presentAction` renders
-   * disabled affordances rather than hiding them — a failing guard, a toggle over a mixed selection,
-   * a toggle mid-flight. Roving skips these, and a remembered id that is present but disabled exits
-   * cell-interaction mode rather than arming a neighbour.
+   * Whether the control can take focus — **not** whether activating it will do anything.
+   *
+   * `presentAction` renders unavailable affordances rather than hiding them, and they divide in two.
+   * A guard-disabled or indeterminate one is a natively disabled button, which cannot hold focus: it
+   * is `false` here, roving skips it, and a remembered id that is present but no longer focusable
+   * exits cell-interaction mode rather than arming a neighbour. A toggle **mid-flight** is only
+   * ARIA-disabled and stays focusable, so it is `true` — a pending control that reported `false`
+   * would make the grid rove away from the very control the user just activated (ADR-0029 §2).
    */
   enabled: boolean;
 }
@@ -2851,6 +2864,7 @@ export class SolisGrid {
     for (const entry of [...this.bound.values(), ...this.pool]) {
       entry.actions?.dispose();
     }
+    this.rowActions?.dispose?.(); // the column's own view-lifetime state, which no cell can release
     this.unsubscribe();
     this.selectionToken += 1; // drop any in-flight off-window RANGE reply that would apply post-teardown
     this.cancelEdit();
