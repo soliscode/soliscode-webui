@@ -96,6 +96,12 @@ public final class ActionControls {
                 && !action.path("target").path("param").isNull()) {
             err.accept(base + "/target/param", "'param' is only valid on a dropdown");
         }
+        // Same for `optionsFromServer` (§7): only a dropdown has a value set for the server to
+        // replace, and elsewhere the flag would publish, mean nothing, and leave whoever wrote it
+        // believing a round-trip happens.
+        if (!isDropdown && action.path("optionsFromServer").asBoolean(false)) {
+            err.accept(base + "/optionsFromServer", "'optionsFromServer' is only valid on a dropdown");
+        }
         final boolean isToggle = "toggle".equals(control);
         final JsonNode icons = action.path("icons");
         final boolean hasIcons = !icons.isMissingNode() && !icons.isNull();
