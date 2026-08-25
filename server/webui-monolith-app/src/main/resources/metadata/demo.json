@@ -173,6 +173,7 @@
       "id": "panel.prices",
       "title": "Prices",
       "view": {
+        "id": "view0",
         "type": "table",
         "table": "prices",
         "actions": [

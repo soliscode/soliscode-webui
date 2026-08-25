@@ -169,6 +169,9 @@ export type PortRequest =
       selectionKeys: string[];
       metadataVersion: string;
       metadataEtag: string;
+      /** How long the WINDOW will wait, ms (SWP 1.17). Rides to the server so it does not run a
+       *  servicer for a caller that has already given up. */
+      deadlineMs: number;
     }
   // A RANGE key-set query (#53 slice 2, SWP 1.14): the row keys of the selection span between two anchor
   // keys, in the server's full sorted order, for a Shift range whose anchor scrolled out of the loaded
@@ -385,8 +388,13 @@ export interface ActionParamsMessage {
   kind: 'actionParams';
   correlation: number;
   outcome: 'ok' | 'error' | 'unsupported';
-  /** param id → default value, JSON-shaped. Empty unless `outcome` is `ok`. */
-  defaults: Record<string, unknown>;
+  /**
+   * param id → its default, as a typed {@link CommandValue}. Empty unless `outcome` is `ok`.
+   *
+   * The COMMAND carrier, not the row-cell one: a default is about to be submitted as a command
+   * param, so it must survive the trip with its type — an int64 as a string, a list as a list.
+   */
+  defaults: Record<string, CommandValue>;
   /** param id → the values it may take. An EMPTY list is a valid answer: "no choices in this context". */
   options: Record<string, string[]>;
   /** A stable code + message when `outcome` is `error`; empty otherwise. */

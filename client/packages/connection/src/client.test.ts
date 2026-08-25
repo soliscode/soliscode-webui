@@ -342,14 +342,16 @@ describe('createConnectionClient', () => {
       kind: 'actionParams',
       correlation: request?.correlation ?? 0,
       outcome: 'ok',
-      defaults: { qty: 100 },
+      // An int64 default rides as a BIGINT, the command carrier's shape — the row-cell decoder would
+      // have narrowed it to a JS number and lost precision on exactly the ids commands carry.
+      defaults: { qty: { t: 'int64', v: 100n } },
       options: { venue: ['LSE', 'XETR'] },
       code: '',
       message: '',
     } satisfies ActionParamsMessage);
     await expect(pending).resolves.toEqual({
       kind: 'ok',
-      defaults: { qty: 100 },
+      defaults: { qty: { t: 'int64', v: 100n } },
       options: { venue: ['LSE', 'XETR'] },
     });
   });

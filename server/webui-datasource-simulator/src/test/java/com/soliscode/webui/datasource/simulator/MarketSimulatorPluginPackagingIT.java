@@ -41,7 +41,7 @@ class MarketSimulatorPluginPackagingIT {
         // Isolation: the plugin class comes from the jar's own child-first loader, not this test's classpath.
         assertNotSame(getClass().getClassLoader(), discovered.pluginClass().getClassLoader(),
                 "the plugin is loaded in an isolated classloader");
-        final DataSourcePlugin instance = discovered.newInstance();
+        final DataSourcePlugin instance = discovered.asDataSource();
         assertNotNull(instance, "the discovered plugin is instantiable");
         assertEquals(PLUGIN_ID, instance.descriptor().pluginId());
     }

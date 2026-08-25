@@ -723,7 +723,7 @@ final class ResumableSession {
      */
     void resolveActionParams(final Session src, final long correlation,
             final ActionParamsGet request, final ActionIndex index, final String activeVersion,
-            final String activeEtag) {
+            final String activeEtag, final long tenure, final long admittedNanos) {
         // Supersede, not queue: claim the slot, and let any request already in flight lose it. The
         // loser's reply is still sent — its caller is waiting — but it no longer holds the session's
         // one slot, so a user clicking through a selection cannot stack up metadata filters.
@@ -738,19 +738,39 @@ final class ResumableSession {
         final boolean tableAllowed = request.getTableRef().isEmpty()
                 || authorizer.canSubscribe(roles, request.getTableRef());
         final Rejection rejection = classifyActionParams(request, index, activeVersion, activeEtag,
-                service != null, tableAllowed);
+                service != null, tableAllowed, (System.nanoTime() - admittedNanos) / 1_000_000L);
+        // ADMISSION AND REPLY MUST BE THE SAME TENURE. Everything above — the index, the ETag, the
+        // roles, the table check — was computed outside the lifecycle lock, on purpose (it is a full
+        // metadata filter plus, below, arbitrary plugin code). The cost of being out there is that a
+        // RESUME can rebind and REAUTHORIZE this session underneath it, and `runIfCurrent` alone does
+        // not see that: a reauthorize on the SAME socket leaves the socket identical and changes the
+        // principal. `bindGen` is bumped by every bind, rebind and detach, so pinning both ends of this
+        // handler to the generation the admission was computed under is what makes them agree.
+        //
+        // Dropping silently is right: the client that asked is gone with its tenure, and a reply on the
+        // new one would answer a question the new principal never asked.
+        if (!sameTenure(src, tenure)) {
+            actionParamsInFlight.compareAndSet(correlation, -1);
+            return;
+        }
         if (rejection != null) {
-            replyActionParamsError(src, correlation, rejection.code(), rejection.message());
+            replyActionParamsError(src, correlation, tenure, rejection.code(), rejection.message());
             return;
         }
         final ActionParamsService.Answer answer;
         try {
-            answer = service.resolve(ActionId.parse(request.getAction()), request.getTableRef(),
-                    List.copyOf(request.getSelectionKeysList()));
+            // The TARGET COMMAND comes from the same index entry that proved the action exists, not
+            // from a catalog looked up separately. Two lookups against two snapshots can disagree
+            // about the same id, and the servicer would then answer about a different command than
+            // the one the client is about to invoke.
+            final ActionIndex.Entry entry = index.entry(request.getAction());
+            answer = service.resolve(new ActionParamsService.Request(
+                    ActionId.parse(request.getAction()), request.getAction(), entry.commandId(),
+                    request.getTableRef(), List.copyOf(request.getSelectionKeysList())));
         } catch (final RuntimeException e) {
             // Containment, as the command bridge does it: a servicer that throws must fail ONE surface,
             // not the session.
-            replyActionParamsError(src, correlation, "ACTION_PARAMS_FAILED",
+            replyActionParamsError(src, correlation, tenure, "ACTION_PARAMS_FAILED",
                     e.getMessage() == null ? "the servicer failed" : e.getMessage());
             return;
         }
@@ -762,12 +782,37 @@ final class ResumableSession {
             // list holding a null string, would otherwise NPE past `runIfCurrent`, land in @OnError,
             // and be logged — leaving the client with NO REPLY AT ALL, which this method's own
             // contract calls unacceptable: an unanswered request is indistinguishable from a lost one.
-            replyActionParamsError(src, correlation, "ACTION_PARAMS_FAILED",
+            replyActionParamsError(src, correlation, tenure, "ACTION_PARAMS_FAILED",
                     "the servicer answered something that could not be encoded");
             return;
         }
         actionParamsInFlight.compareAndSet(correlation, -1);
-        runIfCurrent(src, () -> send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation, built));
+        // The far end of the same fence. The servicer ran outside the lock, so the tenure can have
+        // ended while it was running — this is the bound that is actually enforceable without holding
+        // the lock across plugin code: the servicer is only ever ENTERED on a live tenure, and its
+        // answer only ever LEAVES on that same one.
+        sendIfSameTenure(src, tenure, () -> send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation, built));
+    }
+
+    /** True while {@code origin} is still this session's socket AND the binding generation is unchanged. */
+    @SuppressWarnings("ReferenceEquality") // Session identity (same instance), not value equality.
+    private boolean sameTenure(final Session origin, final long tenure) {
+        synchronized (lifecycleLock) {
+            return !closed && this.socket == origin && bindGen.get() == tenure;
+        }
+    }
+
+    /** {@link #runIfCurrent}, additionally fenced on the binding generation. */
+    private boolean sendIfSameTenure(final Session origin, final long tenure, final Runnable action) {
+        synchronized (lifecycleLock) {
+            // The lock is reentrant, so this is the SAME predicate the admission used — one definition,
+            // not two that could be corrected apart.
+            if (!sameTenure(origin, tenure)) {
+                return false;
+            }
+            action.run();
+            return true;
+        }
     }
 
     /** Encode a servicer's answer, or throw — the caller contains it. */
@@ -828,7 +873,7 @@ final class ResumableSession {
      */
     static Rejection classifyActionParams(final ActionParamsGet request, final ActionIndex index,
             final String activeVersion, final String activeEtag, final boolean serviceable,
-            final boolean tableAllowed) {
+            final boolean tableAllowed, final long elapsedMs) {
         if (request.getSelectionKeysCount() > MAX_ACTION_PARAM_KEYS) {
             return new Rejection("ACTION_PARAMS_TOO_MANY_KEYS",
                     "at most " + MAX_ACTION_PARAM_KEYS + " selection keys");
@@ -845,8 +890,12 @@ final class ResumableSession {
             return new Rejection("ACTION_PARAMS_STALE_METADATA",
                     "the client resolved against a different filtered view of this version");
         }
-        if (ActionId.parse(request.getAction()) == null || !index.contains(request.getAction())
-                || !tableAllowed) {
+        // ONE lookup, used by every check below it. Two — a `contains` here and an `entry` later —
+        // would make the later one's non-nullness an invariant held by the ORDER of the checks, and
+        // this method's whole subject is that the order is free to change.
+        final ActionIndex.Entry entry = index.entry(request.getAction());
+        if (ActionId.parse(request.getAction()) == null || entry == null
+                || !tableAllowed || !tableBelongsToAction(request.getTableRef(), entry)) {
             // `tableAllowed` folds in with existence, and answers with the SAME code, because a
             // distinct one would prove the table is real and merely forbidden. The table is
             // client-supplied and reaches the servicer, which will read rows under it — the action
@@ -854,6 +903,27 @@ final class ResumableSession {
             // otherwise.
             return new Rejection("ACTION_PARAMS_UNKNOWN_ACTION",
                     "no such action in the active metadata");
+        }
+        if (entry.kind() != ActionIndex.TargetKind.COMMAND) {
+            // The action is real; it simply has no server-side parameters, because only a command has
+            // a parameter schema for a servicer to answer about. Its own code, not UNKNOWN_ACTION:
+            // the client knows the target kind at interpret time and should not have asked, and
+            // overloading UNKNOWN_ACTION here would make one code mean "absent", "hidden" AND "not
+            // this kind of thing" — three different bugs behind one message.
+            return new Rejection("ACTION_PARAMS_NOT_PARAMETERIZED",
+                    "action '" + request.getAction() + "' does not target a command");
+        }
+        if (request.getDeadlineMs() > 0 && elapsedMs >= request.getDeadlineMs()) {
+            // The CALLER'S deadline (1.17), checked LAST: everything above is a map lookup or a string
+            // compare, and what this actually guards is the servicer below — plugin code of unbounded
+            // duration, reached after a full metadata filter. A client past its deadline has closed the
+            // form it was opening, so running a plugin for it buys nothing and can cost a query.
+            //
+            // Measured from when this SERVER started work, which is the only clock either end can read.
+            // The client's deadline started earlier, so this is conservative in the safe direction: it
+            // never gives up on a caller that is still waiting.
+            return new Rejection("ACTION_PARAMS_DEADLINE_EXCEEDED",
+                    "the caller's " + request.getDeadlineMs() + "ms deadline passed before a servicer ran");
         }
         if (!serviceable) {
             // The client should never reach this: the capability was not advertised, so it should not
@@ -865,11 +935,32 @@ final class ResumableSession {
         return null;
     }
 
-    private void replyActionParamsError(final Session src, final long correlation, final String code,
-            final String message) {
-        // Through the lock, like every other reply: a stale socket that lost the session to a
-        // reconnect mid-flight must not answer through the newly bound one.
-        runIfCurrent(src, () -> send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation,
+    /**
+     * Does the request's {@code table_ref} belong to the action it names?
+     *
+     * <p>The table is CLIENT-SUPPLIED and reaches a servicer that will read rows under it. Checking
+     * only that the session may subscribe to it proves the caller is entitled to the table — not that
+     * the table has anything to do with the action, so a row action on one grid could be asked about a
+     * selection in another. A view- or row-scoped action is declared inside a view, and that view's
+     * own table is the answer; the document knows it, and the request does not get to.
+     *
+     * <p>A global or panel action is declared against no view, so there is nothing to match and the
+     * RBAC check stands alone — that is the honest limit of what this can prove, not an oversight.
+     * A request that carries no table is asking about no selection.
+     */
+    private static boolean tableBelongsToAction(final String tableRef, final ActionIndex.Entry entry) {
+        if (tableRef.isEmpty() || entry.viewTable().isEmpty()) {
+            return true;
+        }
+        return entry.viewTable().equals(tableRef);
+    }
+
+    private void replyActionParamsError(final Session src, final long correlation, final long tenure,
+            final String code, final String message) {
+        // Through the lock, like every other reply, and fenced on the TENURE like this handler's
+        // success path: a stale socket that lost the session to a reconnect mid-flight must not answer
+        // through the newly bound one, and every reply from here leaves on the tenure that asked.
+        sendIfSameTenure(src, tenure, () -> send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation,
                 ActionParams.newBuilder()
                         .setError(ActionParamsError.newBuilder().setCode(code).setMessage(message)
                                 .build())

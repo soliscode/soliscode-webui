@@ -22,6 +22,7 @@ import com.soliscode.webui.plugin.host.ingest.SourceIngestBridge;
 import com.soliscode.webui.plugin.host.ingest.SourceThrottle;
 import com.soliscode.webui.plugin.host.ingest.ThrottlingListener;
 import com.soliscode.webui.plugin.host.supervise.InstanceListener;
+import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.SnapshotServer;
 import com.soliscode.webui.transport.spi.Transport;
@@ -64,7 +65,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     private final Set<String> demanded = new HashSet<>();
     /** Open streams on the active instance, keyed by tableId. */
     private final Map<String, OpenStream> open = new LinkedHashMap<>();
-    private DataSourcePlugin active;
+    private Plugin active;
     private boolean started;
     private boolean closed;
     // The active singleton tenure's lease epoch (issue #44), captured from the held SourceLease at
@@ -201,7 +202,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     }
 
     @Override
-    public synchronized void onActivate(final DataSourcePlugin instance) {
+    public synchronized void onActivate(final Plugin instance) {
         if (closed) {
             return;
         }
@@ -222,7 +223,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
     }
 
     /** The currently-active plugin instance, if one is running (used by the command bridge to dispatch). */
-    public synchronized Optional<DataSourcePlugin> activePlugin() {
+    public synchronized Optional<Plugin> activePlugin() {
         return Optional.ofNullable(active);
     }
 
@@ -272,7 +273,12 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             entry.getValue().fenceAndClose();
             return true;
         });
-        if (active == null || !subscribeCapable) {
+        // A configured instance need not be a data source at all since ADR-0029 §8 (an action-only
+        // plugin is configured the same way, to get a lifecycle and an id), so narrow before
+        // subscribing rather than assuming. `subscribeCapable` is the descriptor's claim; this is the
+        // type's — and a plugin that claimed SUBSCRIBE without implementing the interface would
+        // otherwise reach `subscribe` and fail per-table, at open time.
+        if (!(active instanceof final DataSourcePlugin dataSource) || !subscribeCapable) {
             return;
         }
         // Open subscriptions for demanded-but-not-yet-open served tables on the active instance.
@@ -291,7 +297,7 @@ public final class SourceRuntime implements InstanceListener, DemandTarget, Auto
             }
             final SubscriptionListener listener = throttleListener != null ? throttleListener : bridge;
             try {
-                final Subscription subscription = active.subscribe(table.spec, listener);
+                final Subscription subscription = dataSource.subscribe(table.spec, listener);
                 if (subscription == null) {
                     // A misbehaving plugin: treat as a failed open rather than storing a null we'd later
                     // NPE on. Fence the bridge in case the plugin captured it before returning null, so an

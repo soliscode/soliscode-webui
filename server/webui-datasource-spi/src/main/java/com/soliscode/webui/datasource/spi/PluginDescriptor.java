@@ -20,19 +20,30 @@ public record PluginDescriptor(String pluginId,
                                Version pluginVersion,
                                Version spiVersion,
                                Set<Capability> capabilities,
-                               Set<String> patchableConfigKeys) {
+                               Set<String> patchableConfigKeys,
+                               Version actionSpiVersion) {
 
     public PluginDescriptor {
         Objects.requireNonNull(pluginId, "pluginId");
         Objects.requireNonNull(pluginVersion, "pluginVersion");
-        Objects.requireNonNull(spiVersion, "spiVersion");
         Objects.requireNonNull(capabilities, "capabilities");
         Objects.requireNonNull(patchableConfigKeys, "patchableConfigKeys");
         if (pluginId.isBlank()) {
             throw new IllegalArgumentException("pluginId must not be blank");
         }
-        if (capabilities.isEmpty()) {
-            throw new IllegalArgumentException("a plugin must declare at least one capability");
+        // VERSIONS ARE PER INTERFACE (ADR-0029 §8). A null one means "implements no such SPI", so a
+        // data-source-only plugin carries no action version and an action-only plugin carries no
+        // data-source version — but a descriptor claiming NEITHER describes nothing.
+        if (spiVersion == null && actionSpiVersion == null) {
+            throw new IllegalArgumentException(
+                    "a plugin must declare at least one SPI version (spiVersion or actionSpiVersion)");
+        }
+        // `capabilities` enumerates interaction shapes WITHIN the data-source SPI, so it is required
+        // only of a plugin that implements one. An action-only plugin has none, and requiring a
+        // placebo capability from it would re-create the conflation this SPI exists to remove.
+        if (spiVersion != null && capabilities.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "a data-source plugin must declare at least one capability");
         }
         capabilities = Set.copyOf(capabilities);
         patchableConfigKeys = Set.copyOf(patchableConfigKeys);
@@ -41,10 +52,32 @@ public record PluginDescriptor(String pluginId,
     /** A descriptor with no hot-patchable config keys (any config change restarts the source). */
     public PluginDescriptor(final String id, final Version pluginVer, final Version spiVer,
             final Set<Capability> caps) {
-        this(id, pluginVer, spiVer, caps, Set.of());
+        this(id, pluginVer, spiVer, caps, Set.of(), null);
+    }
+
+    /** The pre-ADR-0029 five-arg shape: a data-source plugin implementing no action SPI. */
+    public PluginDescriptor(final String id, final Version pluginVer, final Version spiVer,
+            final Set<Capability> caps, final Set<String> patchable) {
+        this(id, pluginVer, spiVer, caps, patchable, null);
+    }
+
+    /** An ACTION-ONLY plugin: no data-source SPI, and therefore no capabilities. */
+    public static PluginDescriptor forActions(final String id, final Version pluginVer,
+            final Version actionSpiVer) {
+        return new PluginDescriptor(id, pluginVer, null, Set.of(), Set.of(), actionSpiVer);
     }
 
     public boolean supports(final Capability capability) {
         return capabilities.contains(capability);
+    }
+
+    /** Whether this plugin implements the data-source SPI at all. */
+    public boolean servesData() {
+        return spiVersion != null;
+    }
+
+    /** Whether this plugin implements the action SPI at all. */
+    public boolean servesActions() {
+        return actionSpiVersion != null;
     }
 }

@@ -110,7 +110,7 @@ export interface ActionParamsRequest {
  */
 export type ActionParamsResult =
   | { kind: 'unsupported' }
-  | { kind: 'ok'; defaults: Record<string, unknown>; options: Record<string, string[]> }
+  | { kind: 'ok'; defaults: Record<string, CommandValue>; options: Record<string, string[]> }
   | { kind: 'error'; code: string; message: string };
 
 /** The resolved answer to a {@link SubscriptionChannel.locate}: the row's sorted-order index + key. */
@@ -1183,20 +1183,21 @@ export function createConnectionClient(
           return;
         }
         const correlation = idBase + ++idCounter;
-        const timer = setTimeout(
-          () => {
-            pendingActionParams.delete(correlation);
-            resolve({
-              kind: 'error',
-              code: 'ACTION_PARAMS_TIMEOUT',
-              message: 'the server did not answer in time',
-            });
-          },
-          Math.min(
-            Math.max(request.timeoutMs ?? 0, ACTION_PARAMS_TIMEOUT_MS),
-            ACTION_PARAMS_MAX_TIMEOUT_MS
-          )
+        // The ONE deadline: what this caller waits for, and what the server is told it waits for. Two
+        // numbers derived separately would drift, and the drift is invisible — the server would keep
+        // running a plugin for a form that closed, or give up while the caller was still waiting.
+        const deadlineMs = Math.min(
+          Math.max(request.timeoutMs ?? 0, ACTION_PARAMS_TIMEOUT_MS),
+          ACTION_PARAMS_MAX_TIMEOUT_MS
         );
+        const timer = setTimeout(() => {
+          pendingActionParams.delete(correlation);
+          resolve({
+            kind: 'error',
+            code: 'ACTION_PARAMS_TIMEOUT',
+            message: 'the server did not answer in time',
+          });
+        }, deadlineMs);
         pendingActionParams.set(correlation, (reply) => {
           clearTimeout(timer);
           if (reply.outcome === 'unsupported') {
@@ -1215,6 +1216,7 @@ export function createConnectionClient(
           selectionKeys: request.selectionKeys,
           metadataVersion: request.metadataVersion,
           metadataEtag: request.metadataEtag,
+          deadlineMs,
         });
       });
     },

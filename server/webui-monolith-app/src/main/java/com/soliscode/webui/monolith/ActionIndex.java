@@ -1,6 +1,7 @@
 package com.soliscode.webui.monolith;
 
-import java.util.HashSet;
+import java.util.HashMap;
+import java.util.Map;
 import java.util.Set;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -26,19 +27,49 @@ import com.soliscode.webui.protocol.ActionId;
  * side channel the UI never showed. An id that is not in this index is "no such action", never
  * "forbidden", for the same reason.
  *
- * <p>Membership only. What an action's parameters should default to is the servicer's question; this
- * answers whether the id names anything at all, which is the part that has to be checked before a
- * servicer is handed an id it might trust.
+ * <p>It answers two questions and no more: whether the id names anything at all, and — since slice 7 —
+ * what that action TARGETS. The second is routing metadata, not identity: §7 routes an action to a
+ * servicer through its target command's source, and the action's own UI scope says nothing about which
+ * plugin owns it. Reading the target from the same snapshot that proved the action exists is what keeps
+ * the two answers about the same document; a catalog consulted separately can drift underneath.
+ *
+ * <p>What an action's parameters should default to remains the servicer's question.
  */
 public final class ActionIndex {
 
     private static final ObjectMapper MAPPER = new ObjectMapper();
 
-    private final Set<String> ids;
+    private final Map<String, Entry> entries;
 
-    private ActionIndex(final Set<String> indexed) {
-        this.ids = indexed;
+    private ActionIndex(final Map<String, Entry> indexed) {
+        this.entries = indexed;
     }
+
+    /** What an action's {@code target} declares — exactly one kind, per the schema (ADR-0019). */
+    public enum TargetKind {
+        /** {@code target.command}: the only kind with server-side parameters. */
+        COMMAND,
+        /** {@code target.openPanel}, {@code target.builtin}, {@code target.intent}. */
+        OPEN_PANEL,
+        BUILTIN,
+        INTENT,
+        /** A target the schema does not know, or an action with none. */
+        NONE
+    }
+
+    /**
+     * One indexed action.
+     *
+     * @param kind what it targets
+     * @param commandId the target command id when {@link #kind()} is {@link TargetKind#COMMAND},
+     *     otherwise the empty string — never null, so a caller cannot accidentally route on a null
+     * @param viewTable the table of the VIEW that declares it, for a view- or row-scoped action;
+     *     empty for a global or panel action, which is declared against no view. This is the only
+     *     server-side statement of which table an action belongs to, and it comes from the document
+     *     rather than from the request — which is the point: the request's {@code table_ref} is
+     *     client-supplied and reaches a plugin that will read rows under it
+     */
+    public record Entry(TargetKind kind, String commandId, String viewTable) { }
 
     /**
      * Index a definition as ONE PRINCIPAL sees it: filter first, then index.
@@ -59,7 +90,7 @@ public final class ActionIndex {
 
     /** An index over no actions — the answer for a document that could not be parsed. */
     public static ActionIndex empty() {
-        return new ActionIndex(Set.of());
+        return new ActionIndex(Map.of());
     }
 
     /**
@@ -71,7 +102,7 @@ public final class ActionIndex {
      * delimiter cannot use a feature that has to name it.
      */
     public static ActionIndex of(final String definitionJson) {
-        final Set<String> ids = new HashSet<>();
+        final Map<String, Entry> ids = new HashMap<>();
         final JsonNode root;
         try {
             root = MAPPER.readTree(definitionJson);
@@ -92,35 +123,44 @@ public final class ActionIndex {
             indexView(ids, panelId, panel.path("view"));
             indexLayout(ids, panelId, panel.path("layout"));
         }
-        return new ActionIndex(Set.copyOf(ids));
+        return new ActionIndex(Map.copyOf(ids));
     }
 
     /** Whether this definition declares the action a wire id names. */
     public boolean contains(final String scopedActionId) {
-        return ids.contains(scopedActionId);
+        return entries.containsKey(scopedActionId);
+    }
+
+    /** What the action a wire id names targets, or {@code null} if this definition declares no such action. */
+    public Entry entry(final String scopedActionId) {
+        return entries.get(scopedActionId);
     }
 
     /** How many actions are indexed — for tests and diagnostics, not for behaviour. */
     public int size() {
-        return ids.size();
+        return entries.size();
     }
 
     /** The indexed ids — for tests and diagnostics, not for behaviour. */
     public Set<String> ids() {
-        return ids;
+        return entries.keySet();
     }
 
     /** A view node's own actions and its row actions; recursion into splits is {@link #indexLayout}. */
-    private static void indexView(final Set<String> ids, final String panelId, final JsonNode view) {
+    private static void indexView(final Map<String, Entry> ids, final String panelId, final JsonNode view) {
         if (view.isMissingNode() || view.isNull()) {
             return;
         }
         final String viewId = view.path("id").asText("");
+        // The view's OWN table. A view- or row-scoped action acts on the rows of the view that
+        // declares it, and that binding exists only in the document — the request's table_ref is
+        // client-supplied.
+        final String viewTable = view.path("table").asText("");
         for (final JsonNode action : view.path("actions")) {
-            add(ids, ActionId.Kind.VIEW, panelId, viewId, action);
+            add(ids, ActionId.Kind.VIEW, panelId, viewId, viewTable, action);
         }
         for (final JsonNode action : view.path("config").path("rowActions")) {
-            add(ids, ActionId.Kind.ROW, panelId, viewId, action);
+            add(ids, ActionId.Kind.ROW, panelId, viewId, viewTable, action);
         }
     }
 
@@ -133,7 +173,7 @@ public final class ActionIndex {
      * it disagree. An action under an id-less view is therefore not addressable, which is a bounded
      * loss with a one-word fix in the document.
      */
-    private static void indexLayout(final Set<String> ids, final String panelId, final JsonNode node) {
+    private static void indexLayout(final Map<String, Entry> ids, final String panelId, final JsonNode node) {
         if (node.isMissingNode() || node.isNull()) {
             return;
         }
@@ -148,15 +188,42 @@ public final class ActionIndex {
         indexView(ids, panelId, node.path("view"));
     }
 
-    private static void add(final Set<String> ids, final ActionId.Kind kind, final String panelId,
+    private static void add(final Map<String, Entry> ids, final ActionId.Kind kind, final String panelId,
             final String viewId, final JsonNode action) {
+        add(ids, kind, panelId, viewId, "", action);
+    }
+
+    private static void add(final Map<String, Entry> ids, final ActionId.Kind kind, final String panelId,
+            final String viewId, final String viewTable, final JsonNode action) {
         final String name = action.path("name").asText("");
         if (name.isEmpty()) {
             return;
         }
         final String id = ActionId.format(kind, panelId, viewId, name);
         if (id != null) {
-            ids.add(id);
+            ids.put(id, target(action.path("target"), viewTable));
         }
+    }
+
+    /**
+     * Read the one target key an action declares. The schema requires EXACTLY one (ADR-0019), and the
+     * validator has already enforced that on the published document — so this reads rather than
+     * re-decides, and anything it does not recognise is {@link TargetKind#NONE} rather than a guess.
+     */
+    private static Entry target(final JsonNode target, final String viewTable) {
+        final String command = target.path("command").asText("");
+        if (!command.isEmpty()) {
+            return new Entry(TargetKind.COMMAND, command, viewTable);
+        }
+        if (!target.path("openPanel").asText("").isEmpty()) {
+            return new Entry(TargetKind.OPEN_PANEL, "", viewTable);
+        }
+        if (!target.path("builtin").asText("").isEmpty()) {
+            return new Entry(TargetKind.BUILTIN, "", viewTable);
+        }
+        if (!target.path("intent").asText("").isEmpty()) {
+            return new Entry(TargetKind.INTENT, "", viewTable);
+        }
+        return new Entry(TargetKind.NONE, "", viewTable);
     }
 }

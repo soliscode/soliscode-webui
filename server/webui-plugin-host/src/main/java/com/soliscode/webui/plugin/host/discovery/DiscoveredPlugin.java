@@ -4,34 +4,90 @@ import java.lang.reflect.InvocationTargetException;
 
 import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
+import com.soliscode.webui.plugin.spi.ActionPlugin;
+import com.soliscode.webui.plugin.spi.Plugin;
 
 /**
- * A plugin class found by {@link PluginDiscovery}, ready to instantiate per source. Discovery
- * constructs one probe instance to read the {@linkplain #descriptor() descriptor}; the host then makes a
- * fresh instance for each source definition (one plugin class → many sources, one instance per source —
- * plugin-host.md §Source instantiation) via {@link #newInstance()}.
+ * One discovered plugin: its descriptor and the class that provides it.
  *
- * @param descriptor  the plugin's self-described identity, versions, and capabilities
- * @param pluginClass the loaded plugin class, owned by its isolated child-first classloader
+ * <p><strong>One class, however many roles it fills</strong> (ADR-0029 §8). Service files are per
+ * interface, so a class listed in both would be constructed TWICE by {@code ServiceLoader} — two
+ * objects over one connection pool, two {@code init}/{@code start}/{@code stop} sequences, and a
+ * {@code stop()} on one leaving the other live. {@link PluginDiscovery} groups providers by class
+ * before instantiating anything, so this holds a single {@code pluginClass}.
+ *
+ * <p>The roles are read off the CLASS, not off a pair of flags a caller could pass in wrong: the SPI
+ * interfaces are parent-pinned ({@link ChildFirstClassLoader}), so {@code isAssignableFrom} sees the
+ * same {@code Class} objects the host does, whichever loader defined the plugin.
+ *
+ * @param descriptor what the plugin says it is, including an SPI version PER interface
+ * @param pluginClass the provider class, instantiated once however many roles it fills
  */
-public record DiscoveredPlugin(PluginDescriptor descriptor, Class<? extends DataSourcePlugin> pluginClass) {
+public record DiscoveredPlugin(PluginDescriptor descriptor, Class<? extends Plugin> pluginClass) {
 
-    /** Convenience for {@code descriptor().pluginId()}. */
     public String pluginId() {
         return descriptor.pluginId();
     }
 
-    /** A fresh, uninitialized plugin instance (the host calls {@code init → start}). */
-    public DataSourcePlugin newInstance() {
-        try {
-            return pluginClass.getDeclaredConstructor().newInstance();
-        } catch (final InstantiationException | IllegalAccessException | NoSuchMethodException e) {
+    /** Whether {@link #pluginClass()} implements the data-source SPI. */
+    public boolean servesData() {
+        return DataSourcePlugin.class.isAssignableFrom(pluginClass);
+    }
+
+    /** Whether {@link #pluginClass()} implements the action SPI. */
+    public boolean servesActions() {
+        return ActionPlugin.class.isAssignableFrom(pluginClass);
+    }
+
+    /**
+     * A fresh, uninitialized instance (the host calls {@code init → start}).
+     *
+     * <p>Typed to {@link Plugin} because that is what every discovered class is; a caller that needs a
+     * role narrows with {@link #asDataSource()} or {@link #asAction()}, which fail at the mismatch
+     * rather than throwing a {@code ClassCastException} somewhere further from the cause.
+     */
+    public Plugin newInstance() {
+        return construct(pluginClass, pluginId());
+    }
+
+    /** A new instance as a data source, or a loud failure if this plugin is not one. */
+    public DataSourcePlugin asDataSource() {
+        if (!servesData()) {
             throw new PluginLoadException(
                     "plugin " + pluginId() + " (" + pluginClass.getName()
+                            + ") does not implement DataSourcePlugin");
+        }
+        return (DataSourcePlugin) newInstance();
+    }
+
+    /** A new instance as an action servicer, or a loud failure if this plugin is not one. */
+    public ActionPlugin asAction() {
+        if (!servesActions()) {
+            throw new PluginLoadException(
+                    "plugin " + pluginId() + " (" + pluginClass.getName()
+                            + ") does not implement ActionPlugin");
+        }
+        return (ActionPlugin) newInstance();
+    }
+
+    /**
+     * Construct a plugin the one way the host ever constructs one: the public no-arg constructor.
+     *
+     * <p>Discovery's probe goes through here too, so the object that answers {@code descriptor()} at
+     * boot is built exactly like the instances that later serve traffic — a {@code ServiceLoader}
+     * provider method would otherwise make the probe and the real instances different objects.
+     *
+     * @param label how to name the plugin in a failure — its id once known, its class before that
+     */
+    static Plugin construct(final Class<? extends Plugin> type, final String label) {
+        try {
+            return type.getDeclaredConstructor().newInstance();
+        } catch (final InstantiationException | IllegalAccessException | NoSuchMethodException e) {
+            throw new PluginLoadException(
+                    "plugin " + label + " (" + type.getName()
                             + ") must have a public no-arg constructor", e);
         } catch (final InvocationTargetException e) {
-            throw new PluginLoadException(
-                    "constructing plugin " + pluginId() + " threw", e.getCause());
+            throw new PluginLoadException("constructing plugin " + label + " threw", e.getCause());
         }
     }
 }

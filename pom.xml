@@ -280,6 +280,11 @@
                        bundled driver's (e.g. postgres java.sql.Driver). -->
                   <transformer
                       implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                  <!-- ONE header per SPI the jar implements (ADR-0029 §8). Only the data-source one is
+                       here: discovery requires a header if and only if the matching service file is
+                       present, so a jar that also implements the action SPI overrides <transformers>
+                       in its own POM (see webui-datasource-simulator) rather than every data-only
+                       plugin carrying a header it cannot honour. -->
                   <transformer
                       implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
                     <manifestEntries>

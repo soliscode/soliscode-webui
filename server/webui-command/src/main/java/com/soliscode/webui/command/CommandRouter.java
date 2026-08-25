@@ -101,6 +101,11 @@ public final class CommandRouter implements AutoCloseable {
         this.replyRegistration = commandClient.onReply(this::onReply);
     }
 
+    /** The catalog currently in force — the same snapshot {@link #submit} would route against. */
+    public CommandCatalog catalog() {
+        return catalog.get();
+    }
+
     /** Atomically replace the catalog on metadata activation (in-flight commands keep their compiled form). */
     public void activate(final CommandCatalog newCatalog) {
         catalog.set(Objects.requireNonNull(newCatalog, "newCatalog"));

@@ -22,10 +22,13 @@
  *  1.15: NOTIFICATION_GAP/NOTIFICATIONS_GET/NOTIFICATIONS — notification overflow recovery: gap
  *  signal + recent-history backfill heal (#51).
  *  1.16: ACTION_PARAMS_GET/ACTION_PARAMS — server-supplied action parameter defaults + option lists,
- *  gated by the Welcome capability "action-params" (ADR-0029 §7, #148 slice 6). All additive. */
-export const PROTOCOL_VERSION = '1.16';
+ *  gated by the Welcome capability "action-params" (ADR-0029 §7, #148 slice 6).
+ *  1.17: ActionParamsGet.deadline_ms — the caller's own deadline, so the server does not run a
+ *  servicer (plugin code) for a client that has already given up (ADR-0029 §8, #148 slice 7).
+ *  All additive. */
+export const PROTOCOL_VERSION = '1.17';
 export const PROTOCOL_VERSION_MAJOR = 1;
-export const PROTOCOL_VERSION_MINOR = 16;
+export const PROTOCOL_VERSION_MINOR = 17;
 
 /** WebSocket subprotocol tokens (doc 08 §Transport and negotiation). */
 export const SUBPROTOCOL_PROTO = 'swp.v1.proto';

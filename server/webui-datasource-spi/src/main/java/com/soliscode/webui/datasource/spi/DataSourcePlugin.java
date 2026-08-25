@@ -1,5 +1,7 @@
 package com.soliscode.webui.datasource.spi;
 
+import com.soliscode.webui.plugin.spi.Plugin;
+
 /**
  * The unified, capability-based contract between the framework and data-source plugins (ADR-0009,
  * plugin-spi.md). One interface family covers streaming subscribe, on-demand query, and command
@@ -12,47 +14,12 @@ package com.soliscode.webui.datasource.spi;
  *
  * <p>M1.5 defines the SUBSCRIBE slice; QUERY and COMMAND capabilities are added here as default
  * methods with the Plugin Host (M3/M5).
+ *
+ * <p><strong>Lifecycle now lives on {@link Plugin}</strong> (ADR-0029 §8), so a plugin implementing
+ * both this and {@code ActionPlugin} has exactly one. Extracting it is source- and binary-compatible:
+ * an implementor still implements the same signatures, and a call site still resolves them.
  */
-public interface DataSourcePlugin {
-
-    PluginDescriptor descriptor();
-
-    /**
-     * Called once before {@link #start()} with host services. The context is valid from this call until
-     * {@link #stop()} is invoked; the plugin must not use it from a callback that could still run after
-     * stop() (an in-flight run delivers to its listener, not the context).
-     */
-    void init(PluginContext ctx);
-
-    /** Begins serving; after this the host may invoke declared capabilities. */
-    void start();
-
-    /**
-     * Stops serving and releases resources. Idempotent; the host enforces a deadline.
-     *
-     * <p>stop() cancels future work and must cease delivery <em>promptly</em>, but need not be
-     * synchronous with respect to an <em>already in-flight</em> callback: a scheduled run that has begun
-     * may complete after stop() returns (see {@link ScheduledHandle#cancel()}). This is deliberate — the
-     * host runs stop() fire-and-forget so a wedged plugin can't stall supervision, and uses listener
-     * fencing as the strict cutoff. A caller that needs "no callback after this point" must fence the
-     * listener, not rely on stop() alone.
-     */
-    void stop();
-
-    /** Cheap, non-blocking health for host polling; safe to call concurrently with anything. */
-    HealthStatus health();
-
-    /**
-     * Adopt a live config change without a restart (ADR-0021 / O7). The host calls this — while the plugin
-     * is running — only when a source's config changes and every changed key is in
-     * {@link PluginDescriptor#patchableConfigKeys()}; {@code newConfig} carries the full, current config
-     * (the same view {@link PluginContext#config()} would return on a restart). Apply the patchable values
-     * to internal state; must be non-blocking (like {@link #health()}). The default is a no-op, so a plugin
-     * that declares no patchable keys never sees this call.
-     */
-    default void reconfigure(final Config newConfig) {
-        // No-op: plugins declaring patchable keys override this to apply them live.
-    }
+public interface DataSourcePlugin extends Plugin {
 
     /**
      * Capability {@link Capability#SUBSCRIBE}: stream {@code table}'s records to {@code listener}
@@ -82,12 +49,4 @@ public interface DataSourcePlugin {
                 "QUERY not supported by plugin " + descriptor().pluginId());
     }
 
-    /**
-     * Capability {@link Capability#COMMAND}: execute a command, replying through {@code callback}
-     * exactly once (terminal) per its contract.
-     */
-    default void execute(final CommandRequest command, final CommandCallback callback) {
-        throw new UnsupportedOperationException(
-                "COMMAND not supported by plugin " + descriptor().pluginId());
-    }
 }

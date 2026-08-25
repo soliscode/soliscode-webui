@@ -14,6 +14,7 @@ import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.support.SimplePluginContext;
+import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.transport.spi.TableStatus;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
@@ -202,7 +203,7 @@ class SourceSupervisorTest {
     @Test
     void restartActivatesAFreshInstanceAfterDeactivatingTheFailedOne() {
         final List<ControllablePlugin> instances = new ArrayList<>();
-        final Supplier<DataSourcePlugin> factory = () -> {
+        final Supplier<Plugin> factory = () -> {
             final ControllablePlugin fresh = new ControllablePlugin();
             instances.add(fresh);
             return fresh;
@@ -237,11 +238,11 @@ class SourceSupervisorTest {
     }
 
     private static final class RecordingListener implements InstanceListener {
-        private final List<DataSourcePlugin> activated = new ArrayList<>();
+        private final List<Plugin> activated = new ArrayList<>();
         private int deactivations;
 
         @Override
-        public void onActivate(final DataSourcePlugin instance) {
+        public void onActivate(final Plugin instance) {
             activated.add(instance);
         }
 

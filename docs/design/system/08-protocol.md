@@ -123,7 +123,7 @@ and surfaces `span_count` in a notice. Gated by `Welcome.capabilities` containin
 Commands ride the highest-priority lane (D1); `field_errors` map to form fields.
 
 **1.16 addition — server-supplied action parameters (ADR-0029 §7, #148).**
-`ACTION_PARAMS_GET {action, table_ref, selection_keys[], metadata_version, metadata_etag}` →
+`ACTION_PARAMS_GET {action, table_ref, selection_keys[], metadata_version, metadata_etag, deadline_ms}` →
 `ACTION_PARAMS {defaults<param,FieldValue>, options<param,ListValue>, error?}`. Correlated on the
 **control sub 0** — unlike LOCATE/RANGE it addresses no subscription — and **one-shot**, fired when a
 parameter form or a dropdown *opens*, never on render and never re-fired on edit.
@@ -141,10 +141,35 @@ deployment fact, not a failure. That is the one place the fail-closed rule below
 
 Everything else IS fail-closed, per surface: a request that is refused or times out means a form does
 not open and a dropdown renders disabled with the error. `error` carries a stable code plus a message
-(`ACTION_PARAMS_UNKNOWN_ACTION` | `STALE_METADATA` | `UNAVAILABLE` | `TOO_MANY_KEYS` | `FAILED`), and
+(`ACTION_PARAMS_UNKNOWN_ACTION` | `STALE_METADATA` | `UNAVAILABLE` | `TOO_MANY_KEYS` | `FAILED` |
+`NOT_PARAMETERIZED` | `DEADLINE_EXCEEDED` | `SOURCE_UNAVAILABLE` | `NOT_SERVICED` | `INVALID`), and
 **`error` wins**: proto3 maps cannot live in a `oneof`, so a reply could structurally carry both, and a
 receiver that painted defaults first would show values a failing servicer never vouched for. An
 **empty** option list is a valid answer meaning "no choices in this context" — disabled, not errored.
+
+**1.17 addition — the caller's deadline, and the codes §8 routing needs (ADR-0029 §8, #148).**
+`deadline_ms` is how long the *client* will wait. It exists because the server answers through a
+servicer that is **plugin code of unbounded duration**: a client past its deadline has closed the form
+it was opening, so running a plugin for it buys nothing. The server measures it from when *it* started
+work — the only clock either end can read — which is conservative in the safe direction. Absent (`0`)
+is the pre-1.17 behaviour, so an older client is not made unserviceable by a field it never heard of.
+
+The routing codes are distinct because the causes are distinct operator problems, and one code covering
+several of them is a code a client cannot act on:
+
+| Code | Means |
+|---|---|
+| `NOT_PARAMETERIZED` | the action is real but targets something other than a command, so it has no parameter schema to answer about. Reserved out of `UNKNOWN_ACTION`, which already means both "absent" and "hidden by entitlement" |
+| `DEADLINE_EXCEEDED` | the caller's own `deadline_ms` passed before a servicer could run |
+| `SOURCE_UNAVAILABLE` | the target command's source is not running, restarting, or not the leader |
+| `NOT_SERVICED` | the deployment services action parameters; the plugin serving *this* action's source does not implement the action SPI |
+| `INVALID` | the plugin answered something its own command's parameter schema rejects, or an option list past what any control can show |
+
+`table_ref` is client-supplied and reaches a plugin that reads rows under it, so it is checked twice:
+the session must be entitled to subscribe to it, **and** — for a view- or row-scoped action — it must
+be the table of the view that *declares* the action. Both failures answer `UNKNOWN_ACTION`, because a
+distinct code would prove the table is real. A global or panel action is declared against no view, so
+only the entitlement check applies.
 
 The server resolves `action` against the **entitlement-filtered** definition, so an action the
 principal's roles hide answers `UNKNOWN_ACTION`, never "forbidden" — a distinct code is exactly what

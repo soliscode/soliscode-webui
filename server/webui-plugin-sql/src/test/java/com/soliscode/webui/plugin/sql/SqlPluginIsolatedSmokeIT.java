@@ -51,7 +51,7 @@ class SqlPluginIsolatedSmokeIT {
         Files.copy(jar, pluginDir.resolve(jar.getFileName()));
         final DiscoveredPlugin discovered =
                 PluginDiscovery.discover(pluginDir).find("soliscode.sql").orElseThrow();
-        final DataSourcePlugin plugin = discovered.newInstance();
+        final DataSourcePlugin plugin = discovered.asDataSource();
         assertNotSame(getClass().getClassLoader(), plugin.getClass().getClassLoader(),
                 "the plugin runs in the isolated child-first classloader (the path the fix is for)");
 
