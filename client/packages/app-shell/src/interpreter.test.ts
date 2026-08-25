@@ -2037,25 +2037,40 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
       ).toBeUndefined();
     });
 
-    it('drops a data-backed toggle at EVERY scope — the forms arrive in slice 1b', () => {
-      // Deliberately not asserted per scope: in 1a the `when`/`table` drop decides the outcome, so a
-      // scope-specific expectation would pass whether or not §2's scope rule existed. That rule lands
-      // with the forms it governs.
-      const whenToggle = {
-        ...settingToggle(),
-        state: { when: 'row.x == 1' },
-        target: { builtin: 'settings' },
-      };
-      for (const scope of ['global', 'panel', 'view', 'row'] as const) {
+    const whenToggle = {
+      ...settingToggle(),
+      state: { when: "row.status == 'ACTIVE'" },
+      target: { builtin: 'settings' },
+    };
+
+    it('keeps a `state.when` toggle at ROW scope, carrying its compiled source', () => {
+      const kept = actionAt('row', whenToggle);
+      expect(kept?.state).toMatchObject({ kind: 'when' });
+      expect(kept?.control).toBe('toggle');
+    });
+
+    it('drops `state.when` at every other scope — only the grid row can observe', () => {
+      // Deferred from 1a on purpose: there, the blanket data-backed drop already decided the outcome,
+      // so a scope-specific expectation would have passed whether or not the rule existed. It is
+      // observable now. A view toolbar reads a selection snapshot pushed on selection change, not on
+      // a data rebind, so a toggle there would show stale state and pend forever (§2 amendment).
+      for (const scope of ['global', 'panel', 'view'] as const) {
         expect(actionAt(scope, whenToggle)).toBeUndefined();
       }
+    });
+
+    it('drops a `state.table` toggle — the bound form arrives in slice 1b-2', () => {
       expect(
-        actionAt('view', {
+        actionAt('row', {
           ...settingToggle(),
           state: { table: 'orders', key: 'row.key', column: 'active' },
           target: { builtin: 'settings' },
         })
       ).toBeUndefined();
+    });
+
+    it('drops a `state.when` toggle whose expression will not parse', () => {
+      expect(actionAt('row', { ...whenToggle, state: { when: 'row.status ==' } })).toBeUndefined();
     });
 
     it('drops a settings-backed toggle at ROW scope — settings have no row scope', () => {

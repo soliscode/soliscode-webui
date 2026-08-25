@@ -136,13 +136,26 @@ public final class ActionControls {
             err.accept(base + "/state", "a toggle requires EXACTLY ONE of 'setting', 'when' or 'table'");
             return true; // an error above; the target check still applies
         }
-        if (byWhen || byTable) {
-            // Data-backed toggles are ADR-0029 slice 1b. Rejected rather than accepted-and-dropped:
-            // the interpreter drops them today, and metadata that publishes but renders nothing is
-            // precisely the divergence the shared vectors exist to prevent. Both sides lift this
-            // together in 1b.
-            err.accept(base + "/state", "data-backed toggle state ('when'/'table') is not supported yet");
-            return true; // an error above; the target check still applies
+        if (byTable) {
+            // The bound-subscription form is ADR-0029 slice 1b-2. Rejected rather than
+            // accepted-and-dropped: the interpreter drops it today, and metadata that publishes but
+            // renders nothing is the divergence the shared vectors exist to prevent.
+            err.accept(base + "/state", "bound toggle state ('table') is not supported yet");
+            return true;
+        }
+        if (byWhen) {
+            // §2 as AMENDED: row scope only. The pending rule needs the control to OBSERVE the
+            // authoritative value, and the grid row is the only surface that does — a view toolbar
+            // reads a selection snapshot pushed on selection change, not on a data rebind, so a
+            // toggle there would show stale state and pend forever.
+            if (scope != Scope.ROW) {
+                err.accept(base + "/state", "a 'state.when' toggle is only valid at row scope");
+            }
+            // A data-backed toggle MUST carry a target — the click has to reach something.
+            if (action.path("target").isMissingNode() || action.path("target").isNull()) {
+                err.accept(base + "/target", "a data-backed toggle requires a 'target'");
+            }
+            return true;
         }
         final boolean hasTarget = !action.path("target").isMissingNode()
                 && !action.path("target").isNull();
