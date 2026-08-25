@@ -23,7 +23,7 @@ import type {
   TableViewConfig,
 } from '@soliscode/components';
 import { isSafeAssetRef } from '@soliscode/components';
-import { compile, type CompiledExpr } from '@soliscode/expr';
+import { compile, memberPathsOf, referencesRoot, type CompiledExpr } from '@soliscode/expr';
 import { SOUND_DEFAULT_SENTINEL, SOUND_OVERRIDE_WIDGET } from '@soliscode/settings';
 import type { Scope, SettingDeclaration, SettingType } from '@soliscode/settings';
 import { DEFAULT_COLOR_LIGHT, DEFAULT_DENSITY, type ThemeDefinition } from '@soliscode/theme';
@@ -290,7 +290,18 @@ type ActionControl = 'button' | 'toggle' | 'dropdown';
 type ToggleState =
   | { kind: 'setting'; setting: string }
   | { kind: 'when'; when: CompiledExpr }
-  | { kind: 'table'; table: string; key: string; column: string };
+  | {
+      kind: 'table';
+      table: string;
+      key: CompiledExpr;
+      column: string;
+      /**
+       * The table's single declared key column, resolved here so the runtime never re-derives it —
+       * the same derivation the gauge's single-value binding already does, and for the same reason:
+       * the membership filter IS the binding, so the column it filters on cannot be a guess.
+       */
+      keyColumn: string;
+    };
 
 export interface ActionModel {
   id: string;
@@ -320,6 +331,13 @@ export interface ActionModel {
    * second copy here would be two places to disagree about one value.
    */
   state?: ToggleState;
+  /**
+   * A dropdown's declared value set (ADR-0029 §3), resolved from the target command's `param` at
+   * interpret time. Present exactly when `control === 'dropdown'` — the interpreter drops any
+   * dropdown whose param is unusable, so an empty or absent set here is not a state a surface has to
+   * handle.
+   */
+  choiceValues?: string[];
   /**
    * A toggle's two glyphs (ADR-0029 §4). Exclusive with {@link icon} **by control type**: a toggle
    * declares `icons`, a button or dropdown declares `icon`, and using the wrong one drops the action
@@ -1528,9 +1546,69 @@ function toggleState(value: unknown): ToggleState | null {
       return null; // an unparseable state expression → drop, like any other guard
     }
   }
-  const key = str(raw['key']);
   const column = str(raw['column']);
-  return key !== '' && column !== '' ? { kind: 'table', table, key, column } : null;
+  if (str(raw['key']) === '' || column === '') {
+    return null;
+  }
+  try {
+    const key = guard(raw['key']);
+    // `keyColumn` is filled in by `boundStateUsable`, which is the step that proves the table has
+    // exactly one — parsing cannot know it, and a placeholder that survived validation would be a
+    // filter on the empty column.
+    return key ? { kind: 'table', table, key, column, keyColumn: '' } : null;
+  } catch {
+    return null; // an unparseable key expression → drop, like any other action expression
+  }
+}
+
+/**
+ * Whether a bound toggle's `state.table` can actually observe what it claims (ADR-0029 §2, slice 1b-2).
+ *
+ * Three rules, each mirrored by a publish rejection:
+ *
+ *  - the **table** is declared, has exactly ONE key column, and the named `column` is a declared
+ *    `bool` column of it. A single key column is what makes `state.key` resolve to an identity at all;
+ *    the gauge already requires the same thing, after an unfiltered subscribe once sat behind a
+ *    forever-awaiting dial. (A virtual table has no static schema, so its columns are not checked —
+ *    the same carve-out every other column rule takes.)
+ *  - the **key expression** may not read `selection.rows`. That is the ADR's one settled rule and the
+ *    reason this slice exists: `selection.rows` carries values frozen at the last selection-set
+ *    change, so keying a live subscription off it rebuilds the staleness one layer down. A key must
+ *    be an IDENTITY — `row.key`, `selection.keys`, a literal — never a snapshot.
+ *  - `row.*` resolves only at **row** scope, because no other context carries a row.
+ *
+ * The `selection` check FAILS CLOSED on an unanalysable use: `memberPathsOf` answers `undefined` when
+ * it cannot resolve how `selection` is read, and an expression that cannot be proven not to read
+ * `rows` is not proven safe.
+ */
+function boundStateUsable(
+  state: Extract<ToggleState, { kind: 'table' }>,
+  scope: ActionScope['kind'],
+  deps: ActionDeps
+): boolean {
+  const table = deps.tables.get(state.table);
+  if (!table || table.key.length !== 1) {
+    return false;
+  }
+  state.keyColumn = table.key[0] ?? '';
+  if (table.kind === 'source') {
+    const column = table.columns.find((c) => c.id === state.column);
+    if (!column || column.type !== 'bool') {
+      return false;
+    }
+  }
+  const readsRow = referencesRoot(state.key, 'row');
+  if (readsRow && scope !== 'row') {
+    return false;
+  }
+  const selectionPaths = memberPathsOf(state.key, 'selection');
+  if (
+    referencesRoot(state.key, 'selection') &&
+    (selectionPaths === undefined || selectionPaths.has('rows'))
+  ) {
+    return false;
+  }
+  return true;
 }
 
 /** The declared params of a command target, or `[]` when the command is not declared. */
@@ -1637,9 +1715,7 @@ function interpretAction(
     // defensive half.
     return null;
   }
-  // Slice 1b-2 ships the bound-subscription form, which brings its own live data and so keeps the
-  // reach `state.when` loses. Until then a `table` toggle is dropped rather than rendered inert.
-  if (state?.kind === 'table') {
+  if (state?.kind === 'table' && !boundStateUsable(state, scope, deps)) {
     return null;
   }
   let target: ActionTarget | null;
@@ -1665,18 +1741,27 @@ function interpretAction(
       return null;
     }
   }
+  let choiceValues: string[] | undefined;
   if (control === 'dropdown') {
-    if (target.kind !== 'command' || !dropdownParam(target, deps)) {
+    const chosen = target.kind === 'command' ? dropdownParam(target, deps) : undefined;
+    if (!chosen) {
       return null;
     }
+    // Resolved HERE, once, rather than by each surface at render. The interpreter is the only place
+    // that has already proved the param usable, so re-deriving it per surface would be six copies of
+    // a rule that has one owner — and would introduce a "surface could not resolve the command"
+    // state that cannot actually happen. (§7's server-supplied options replace this set at OPEN
+    // time; they do not change where the declared set comes from.)
+    choiceValues = [...(chosen.values ?? [])];
   } else if (target.kind === 'command' && target.param !== undefined) {
     return null; // `param` is the dropdown's chosen value; on anything else it is dead metadata
   }
-  if (state?.kind === 'when' && target.kind !== 'command') {
-    // A data-backed toggle SETS a value, and only a command target carries one. An intent, an
-    // `openPanel` or a builtin would publish cleanly and then refuse every click, because the submit
-    // path has no command to send — the "control that publishes cleanly and is then not the control
-    // that was declared" failure this framework keeps producing. Rejected at publish, dropped here.
+  if ((state?.kind === 'when' || state?.kind === 'table') && target.kind !== 'command') {
+    // A data-backed toggle SETS a value — BOTH forms — and only a command target carries one. An
+    // intent, an `openPanel` or a builtin would publish cleanly and then refuse every click, because
+    // the submit path has no command to send: the "control that publishes cleanly and is then not the
+    // control that was declared" failure this framework keeps producing. Rejected at publish, dropped
+    // here.
     return null;
   }
   let enabledWhen: CompiledExpr | undefined;
@@ -1704,7 +1789,8 @@ function interpretAction(
     ...(raw['primary'] === true ? { primary: true } : {}),
     ...(control !== undefined ? { control } : {}),
     ...(icons !== undefined ? { icons } : {}),
-    ...(state?.kind === 'when' ? { state } : {}),
+    ...(state?.kind === 'when' || state?.kind === 'table' ? { state } : {}),
+    ...(choiceValues === undefined ? {} : { choiceValues }),
   };
 }
 

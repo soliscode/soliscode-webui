@@ -145,6 +145,7 @@ import { coalesceReconcile, createLinkMembership } from './link-membership.js';
 import { panelSignature, withPanelScope } from './panel-settings-store.js';
 import { toggleAccessor } from './action-presentation.js';
 import { rowInlineColumn } from './row-inline-actions.js';
+import { submitChoice } from './choice-invoke.js';
 import { TogglePendingStore } from './toggle-pending.js';
 
 import { hostedViewTypes } from './view-settings.js';
@@ -828,7 +829,9 @@ function MainShell({
   const toolbarRerendersRef = useRef<Set<() => void>>(new Set());
   // The action invoker (openPanel/builtin/command, ADR-0019 B5a) behind a ref so the (early-defined)
   // view-toolbar mounter can call it without a definition-order cycle.
-  const invokeActionRef = useRef<(action: ActionModel, ctx: ExprContext) => void>(() => undefined);
+  const invokeActionRef = useRef<(action: ActionModel, ctx: ExprContext, choice?: string) => void>(
+    () => undefined
+  );
   // Panels badged for reload and NOT yet reloaded — they're running on a definition older than the
   // current model, so a later additive/unchanged delta must not clear their badge (it would falsely
   // signal "up to date"). Cleared when the panel reloads (remounts on the current model) or closes.
@@ -1886,8 +1889,8 @@ function MainShell({
             panelId={panelId}
             hostedViewTypes={viewTypes}
             settingsService={settingsService}
-            invoke={(action, ctx) => {
-              invokeActionRef.current(action, ctx);
+            invoke={(action, ctx, choice) => {
+              invokeActionRef.current(action, ctx, choice);
             }}
           />
         );
@@ -1925,8 +1928,8 @@ function MainShell({
             viewId={viewId}
             selectionStore={store}
             settingsService={settingsService}
-            invoke={(action, ctx) => {
-              invokeActionRef.current(action, ctx);
+            invoke={(action, ctx, choice) => {
+              invokeActionRef.current(action, ctx, choice);
             }}
           />
         );
@@ -2014,8 +2017,8 @@ function MainShell({
         // Icon-only: a row is short, and every affordance carries its label as its accessible name and
         // its tooltip (inline-affordance.ts), so nothing is lost.
         labelStyle: 'icon',
-        invoke: (action, ctx) => {
-          invokeActionRef.current(action, ctx);
+        invoke: (action, ctx, choice) => {
+          invokeActionRef.current(action, ctx, choice);
         },
         // Data-backed toggles (ADR-0029 §2, slice 1b-1b): the grid row is the one surface that can
         // observe its own state, which is why they live there and nowhere else.
@@ -3404,11 +3407,31 @@ function MainShell({
   // evaluates each `bind` expression against the context to prefill the command's form modal. Bind fails
   // closed: an eval error or an unresolved (undefined) value aborts, so a partially-prefilled form never opens.
   const invokeAction = useCallback(
-    (action: ActionModel, ctx: ExprContext): void => {
+    (action: ActionModel, ctx: ExprContext, choice?: string): void => {
       if (!evaluateAction(action, ctx).enabled) {
         return;
       }
       const target = action.target;
+      if (choice !== undefined) {
+        // A DROPDOWN submits its pick (ADR-0029 §3) — it never reaches the command modal below. The
+        // interpreter has already proved the invocation complete: exactly one param unbound, and this
+        // is its value.
+        const chosenCommand =
+          target.kind === 'command' ? modelRef.current.commands.get(target.command) : undefined;
+        if (target.kind === 'command' && chosenCommand && trackerRef.current) {
+          submitChoice(target, chosenCommand, ctx, choice, {
+            tracker: trackerRef.current,
+            onFailure: (message) => {
+              notificationRef.current?.center.raise({
+                severity: 'warning',
+                title: 'Not applied',
+                body: message,
+              });
+            },
+          });
+        }
+        return;
+      }
       if (target.kind === 'setting') {
         // A settings-backed toggle (ADR-0029 §2): the write IS the action. Scope comes from where the
         // action is declared (resolved onto the target at interpret time — a panel-header toggle
@@ -3719,10 +3742,10 @@ function MainShell({
                 labelStyle={menubarLabelStyle}
                 settingsService={settingsService}
                 appId={model.app.id}
-                invoke={(action) => {
+                invoke={(action, choice) => {
                   // The menu bar has only the app/global context (no selection/row) — a global command
                   // action binds from literals or fails closed.
-                  invokeAction(action, buildScopeContext({ appId: model.app.id }));
+                  invokeAction(action, buildScopeContext({ appId: model.app.id }), choice);
                 }}
               />
               <div style={{ marginLeft: 'auto' }} />
@@ -3915,8 +3938,8 @@ function MainShell({
               x={rowMenu.x}
               y={rowMenu.y}
               settingsService={settingsService}
-              onInvoke={(action, ctx) => {
-                invokeAction(action, ctx);
+              onInvoke={(action, ctx, choice) => {
+                invokeAction(action, ctx, choice);
               }}
               onDismiss={() => {
                 setRowMenu(null);

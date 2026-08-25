@@ -54,15 +54,16 @@ export interface PresentOptions {
    */
   toggle?: { state: boolean | undefined; pending: boolean };
   /**
-   * A DROPDOWN's value set and current pick (ADR-0029 §3). Supplied by the surface, which is the one
-   * that can reach the target command's declaration; this only presents it.
+   * What a DROPDOWN does with the value the user picks (ADR-0029 §3).
    *
-   * Absent on a dropdown ⇒ the surface could not resolve the command, and the action renders as a
-   * plain disabled button. That is deliberate and is not a fallback: the interpreter has already
-   * dropped every dropdown whose param is unusable, so reaching this state means the command went
-   * missing at RUNTIME, and a picker with no values is not a control.
+   * Only the callback: the value SET comes off the action, resolved once at interpret time, because
+   * that is the only place that has already proved the param usable. A surface that had to re-derive
+   * it would be one of six copies of a rule with one owner.
+   *
+   * Omitted by a surface with no invocation path; the dropdown then renders with its values and does
+   * nothing on pick, which is the degraded state such a surface genuinely is.
    */
-  choice?: ActionChoice;
+  onSelect?: (value: string) => void;
 }
 
 /**
@@ -158,7 +159,11 @@ export function presentAction(action: ActionModel, opts: PresentOptions): Labele
   const pressed = opts.toggle !== undefined ? opts.toggle.state : toggleState(action, binding);
   // `choice` present ⇒ a dropdown, exactly as `pressed` present ⇒ a toggle. The two are mutually
   // exclusive by control type and the interpreter already enforces that, so no surface has to.
-  const choice = action.control === 'dropdown' ? opts.choice : undefined;
+  const values = action.control === 'dropdown' ? action.choiceValues : undefined;
+  const choice: ActionChoice | undefined =
+    values === undefined
+      ? undefined
+      : { values, onSelect: opts.onSelect ?? ((): void => undefined) };
   return {
     label: action.label,
     // A toggle's glyph IS its state, so it comes from `icons`; a button's from `icon`. The interpreter

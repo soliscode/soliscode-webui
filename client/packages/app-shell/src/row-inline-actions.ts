@@ -69,7 +69,8 @@ export interface RowInlineDeps {
   viewId: string;
   /** The container's effective label-style; inline affordances are usually icon-only. */
   labelStyle: LabelStyle;
-  invoke: (action: ActionModel, ctx: ExprContext) => void;
+  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  invoke: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
   /**
    * Data-backed toggles (ADR-0029 §2, slice 1b-1b). Omitted by a caller with no command runtime —
    * such a toggle then renders its state and refuses the click rather than throwing, which is the
@@ -235,6 +236,15 @@ function createCell(
         presentAction(action, {
           enabled: actionable,
           ...(when !== undefined ? { toggle: { state, pending } } : {}),
+          onSelect: (value) => {
+            // Resolved from `bound` at PICK time, exactly as `onInvoke` is and for the same reason:
+            // the memo skips re-rendering when no guard input changed, so a context captured at
+            // render would go stale on the next delta and bind against the row as it then was.
+            const at = bound;
+            if (at) {
+              deps.invoke(action, contextFor(at), value);
+            }
+          },
           onInvoke: () => {
             // The context is built HERE, from the row bound at this moment — not captured at render.
             // The memo below skips re-rendering when no guard input changed, so a render-time context

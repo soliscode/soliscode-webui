@@ -50,7 +50,8 @@ export interface RowActionMenuProps {
   y: number;
   settingsService: SettingsService;
   /** Invoke the chosen action against the menu's context (the shell routes openPanel/builtin/command). */
-  onInvoke: (action: ActionModel, ctx: ExprContext) => void;
+  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  onInvoke: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
   onDismiss: () => void;
 }
 
@@ -126,6 +127,10 @@ export function RowActionMenu({
           settings: { service: settingsService, appId, ctx },
           onInvoke: () => {
             onInvoke(action, ctx);
+            onDismiss();
+          },
+          onSelect: (value) => {
+            onInvoke(action, ctx, value);
             onDismiss();
           },
         })}

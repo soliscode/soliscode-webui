@@ -53,7 +53,7 @@ public final class ActionControls {
      */
     public static boolean check(final JsonNode action, final String base, final Scope scope,
             final BiConsumer<String, String> err) {
-        return check(action, base, scope, err, null, null);
+        return check(action, base, scope, err, null, null, null);
     }
 
     /**
@@ -68,7 +68,8 @@ public final class ActionControls {
      * a control that moves and springs back — worse than one that was never published.
      */
     public static boolean check(final JsonNode action, final String base, final Scope scope,
-            final BiConsumer<String, String> err, final JsonNode settings, final JsonNode commands) {
+            final BiConsumer<String, String> err, final JsonNode settings, final JsonNode commands,
+            final JsonNode tables) {
         checkRowInline(action, base, err);
         final JsonNode controlNode = action.path("control");
         String control = "button";
@@ -141,10 +142,8 @@ public final class ActionControls {
             return true; // an error above; the target check still applies
         }
         if (byTable) {
-            // The bound-subscription form is ADR-0029 slice 1b-2. Rejected rather than
-            // accepted-and-dropped: the interpreter drops it today, and metadata that publishes but
-            // renders nothing is the divergence the shared vectors exist to prevent.
-            err.accept(base + "/state", "bound toggle state ('table') is not supported yet");
+            checkBoundState(state, action, base, scope, err, tables);
+            checkDataBackedTarget(action, base, err, commands);
             return true;
         }
         if (byWhen) {
@@ -155,19 +154,8 @@ public final class ActionControls {
             if (scope != Scope.ROW) {
                 err.accept(base + "/state", "a 'state.when' toggle is only valid at row scope");
             }
-            // A data-backed toggle MUST carry a target — the click has to reach something.
-            final JsonNode target = action.path("target");
-            if (target.isMissingNode() || target.isNull()) {
-                err.accept(base + "/target", "a data-backed toggle requires a 'target'");
-            } else if (!target.path("command").isTextual()) {
-                // And it must be a COMMAND target: a data-backed toggle SETS a value, and no other
-                // target kind carries one. An intent or an `openPanel` would publish cleanly and then
-                // refuse every click, the client having no command to send — a control that publishes
-                // cleanly and is then not the control that was declared.
-                err.accept(base + "/target", "a data-backed toggle requires a 'command' target");
-            } else {
-                checkRequiredBound(action, base, err, commands);
-            }
+            // The target rules are shared with the bound form (checkDataBackedTarget, below).
+            checkDataBackedTarget(action, base, err, commands);
             return true;
         }
         final boolean hasTarget = !action.path("target").isMissingNode()
@@ -233,6 +221,116 @@ public final class ActionControls {
         };
     }
 
+
+
+    /**
+     * The target rules shared by BOTH data-backed toggle forms (ADR-0029 §2).
+     *
+     * <p>Each SETS a value, and only a {@code command} target carries one. An intent, an
+     * {@code openPanel} or a builtin would publish cleanly and then refuse every click, the client
+     * having no command to send — a control that publishes cleanly and is then not the control that
+     * was declared.
+     */
+    private static void checkDataBackedTarget(final JsonNode action, final String base,
+            final BiConsumer<String, String> err, final JsonNode commands) {
+        final JsonNode target = action.path("target");
+        if (target.isMissingNode() || target.isNull()) {
+            err.accept(base + "/target", "a data-backed toggle requires a 'target'");
+            return;
+        }
+        if (!target.path("command").isTextual()) {
+            err.accept(base + "/target", "a data-backed toggle requires a 'command' target");
+            return;
+        }
+        checkRequiredBound(action, base, err, commands);
+    }
+
+    /**
+     * A bound toggle's {@code state: {table, key, column}} (ADR-0029 §2, slice 1b-2).
+     *
+     * <p>Three rules, each mirrored by an interpreter DROP:
+     *
+     * <ul>
+     *   <li>the <strong>table</strong> is declared and has exactly ONE key column — a key expression
+     *       resolves to one value, and a compound key has no single identity for it to be. The gauge
+     *       already requires this, after an unfiltered subscribe once sat behind a forever-awaiting
+     *       dial. The named {@code column} must be a declared {@code bool} column of it, because
+     *       {@code Boolean("false")} is {@code true} and a string column would render the opposite of
+     *       what it says. (A virtual table has no static schema, so its columns are not checked — the
+     *       same carve-out every other column rule takes.)</li>
+     *   <li>the <strong>key</strong> parses, and does not read {@code selection.rows}: that carries
+     *       values frozen at the last selection-set change, so keying a live subscription off it
+     *       rebuilds one layer down the staleness that forced the §2 amendment. A key must be an
+     *       IDENTITY.</li>
+     *   <li>{@code row.*} resolves only at <strong>row</strong> scope; nothing else carries a row.</li>
+     * </ul>
+     */
+    private static void checkBoundState(final JsonNode state, final JsonNode action, final String base,
+            final Scope scope, final BiConsumer<String, String> err, final JsonNode tables) {
+        final String key = state.path("key").asText("");
+        final String column = state.path("column").asText("");
+        if (key.isEmpty() || column.isEmpty()) {
+            err.accept(base + "/state", "a bound toggle requires a 'key' expression and a 'column'");
+            return;
+        }
+        try {
+            ExprParser.check(key);
+        } catch (final ExprParseException e) {
+            err.accept(base + "/state/key", "'key' is not a valid action expression: " + e.getMessage());
+            return;
+        }
+        if (ExprParser.readsMember(key, "selection", "rows")) {
+            err.accept(base + "/state/key", "a bound toggle's key may not read 'selection.rows' — it is "
+                    + "a snapshot taken at the last selection change, not a row identity");
+        }
+        if (ExprParser.readsRoot(key, "selection") && !ExprParser.resolvesMembers(key, "selection")) {
+            // Cannot be PROVEN not to read `rows`, and not proven safe is not safe. The client fails
+            // closed on exactly the same condition.
+            err.accept(base + "/state/key", "a bound toggle's key uses 'selection' in a way that cannot "
+                    + "be analysed; name the member explicitly (e.g. 'selection.keys')");
+        }
+        if (ExprParser.readsRoot(key, "row") && scope != Scope.ROW) {
+            err.accept(base + "/state/key", "a bound toggle's key reads 'row' but is declared at "
+                    + scope.name().toLowerCase(Locale.ROOT) + " scope, which carries no row");
+        }
+        checkBoundTable(state.path("table").asText(""), column, base, err, tables);
+    }
+
+    /** The table/column half of {@link #checkBoundState}. */
+    private static void checkBoundTable(final String table, final String column, final String base,
+            final BiConsumer<String, String> err, final JsonNode tables) {
+        if (tables == null) {
+            return;
+        }
+        JsonNode decl = null;
+        for (final JsonNode candidate : tables) {
+            if (table.equals(candidate.path("id").asText(null))) {
+                decl = candidate;
+                break;
+            }
+        }
+        if (decl == null) {
+            err.accept(base + "/state/table", "unknown table: " + table);
+            return;
+        }
+        if (decl.path("key").size() != 1) {
+            err.accept(base + "/state/table", "a bound toggle requires a table with exactly one "
+                    + "declared key column (found " + decl.path("key").size() + " on '" + table + "')");
+        }
+        if (!"source".equals(decl.path("type").asText("source"))) {
+            return; // a virtual table has no static schema — column checks skip, as elsewhere
+        }
+        for (final JsonNode declared : decl.path("columns")) {
+            if (column.equals(declared.path("id").asText(null))) {
+                if (!"bool".equals(declared.path("type").asText(null))) {
+                    err.accept(base + "/state/column", "a bound toggle requires a 'bool' column; '"
+                            + column + "' is " + declared.path("type").asText("untyped"));
+                }
+                return;
+            }
+        }
+        err.accept(base + "/state/column", "unknown column: " + column);
+    }
 
     /**
      * A dropdown's rules (ADR-0029 §3): one action, one inline enum param.

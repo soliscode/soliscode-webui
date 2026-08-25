@@ -14,7 +14,35 @@ import type { ActionModel, ActionTarget } from './interpreter.js';
 import type { TogglePendingStore } from './toggle-pending.js';
 
 /** A `command` target, narrowed — the only target kind that can carry a desired state. */
-type CommandTarget = Extract<ActionTarget, { kind: 'command' }>;
+export type CommandTarget = Extract<ActionTarget, { kind: 'command' }>;
+
+/**
+ * Resolve a target's `bind` map against a context, or `undefined` if ANY of it fails.
+ *
+ * All-or-nothing on purpose, and shared between the toggle and the dropdown so the rule has one
+ * implementation: an unresolved bind aborts rather than sending a partial command, which is what the
+ * form path and the bulk preflight already do. `undefined` and a thrown expression are the same
+ * answer — the caller could not build the invocation it was asked for.
+ */
+export function bindParams(
+  target: CommandTarget,
+  ctx: ExprContext
+): Record<string, unknown> | undefined {
+  const params: Record<string, unknown> = {};
+  for (const [param, expr] of Object.entries(target.bind ?? {})) {
+    let value: unknown;
+    try {
+      value = expr.eval(ctx);
+    } catch {
+      return undefined;
+    }
+    if (value === undefined) {
+      return undefined;
+    }
+    params[param] = value;
+  }
+  return params;
+}
 
 export interface ToggleSubmitDeps {
   tracker: Pick<CommandTracker, 'submit'>;
@@ -81,20 +109,10 @@ export function submitToggle(
   // works through the existing expression grammar rather than a second spelling. `current` is carried
   // too: a command that wants a compare-and-set has the value it is replacing.
   const bindCtx: ExprContext = { ...ctx, state: { current, next } };
-  const params: Record<string, unknown> = {};
-  for (const [param, expr] of Object.entries(target.bind ?? {})) {
-    let value: unknown;
-    try {
-      value = expr.eval(bindCtx);
-    } catch {
-      deps.pending.fail(deps.key, token);
-      return false;
-    }
-    if (value === undefined) {
-      deps.pending.fail(deps.key, token);
-      return false;
-    }
-    params[param] = value;
+  const params = bindParams(target, bindCtx);
+  if (params === undefined) {
+    deps.pending.fail(deps.key, token);
+    return false;
   }
   // `begin` has already been called, so EVERY path out of here from this point has to clear it. A
   // submit that throws — no transport, a tracker torn down mid-click — would otherwise leave the

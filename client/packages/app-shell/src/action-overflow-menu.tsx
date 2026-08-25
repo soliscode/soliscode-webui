@@ -33,7 +33,8 @@ export interface ActionOverflowMenuProps {
   items: OverflowItem[];
   labelStyle: LabelStyle;
   /** Invoke the chosen action; the surface binds its own context before passing this in. */
-  invoke: (action: ActionModel) => void;
+  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  invoke: (action: ActionModel, choice?: string) => void;
   /** `data-action` id for the kebab trigger (tests/e2e). */
   triggerName?: string;
   /**
@@ -166,6 +167,10 @@ export function ActionOverflowMenu({
                   ...(settings !== undefined ? { settings } : {}),
                   onInvoke: () => {
                     invoke(action);
+                    setOpen(false);
+                  },
+                  onSelect: (value) => {
+                    invoke(action, value);
                     setOpen(false);
                   },
                 })}

@@ -48,7 +48,8 @@ export interface PanelHeaderBarProps {
   hostedViewTypes?: ReadonlySet<string>;
   settingsService: SettingsService;
   /** Invoke an action against the header's context (the shell routes openPanel/builtin/command). */
-  invoke: (action: ActionModel, ctx: ExprContext) => void;
+  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  invoke: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
   /**
    * Audit hook for panel-scope settings edits (`setting.changed` / `setting.reset`), as the settings
    * dialog has. Without it a panel-scope edit is the only settings change that leaves no ACTION_LOG
@@ -115,6 +116,9 @@ export function PanelHeaderBar({
             onInvoke: () => {
               invoke(action, ctx);
             },
+            onSelect: (value) => {
+              invoke(action, ctx, value);
+            },
           })}
         />
       );
@@ -175,8 +179,8 @@ export function PanelHeaderBar({
         items={overflow}
         labelStyle={labelStyle}
         triggerName="panel-header-overflow"
-        invoke={(action) => {
-          invoke(action, ctx);
+        invoke={(action, choice) => {
+          invoke(action, ctx, choice);
         }}
       />
     </div>

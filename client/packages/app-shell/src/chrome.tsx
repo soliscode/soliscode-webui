@@ -22,7 +22,8 @@ export interface MenuBarProps {
   /** The menu bar's effective label-style (`chrome.menubar.labelStyle`: user setting → app default → framework). */
   labelStyle: LabelStyle;
   /** Invoke an action against the app/global context (openPanel/builtin, or a command modal, ADR-0019 B5a). */
-  invoke: (action: ActionModel) => void;
+  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  invoke: (action: ActionModel, choice?: string) => void;
   /**
    * The settings service + app id, so a global settings-backed toggle in the menu reflects its state
    * (ADR-0029 §2). Without them such a toggle would still *write* on click — `invokeAction` owns that —
@@ -62,7 +63,7 @@ function itemData(target: ActionTarget): Record<string, string> {
 function renderAction(
   action: ActionModel,
   labelStyle: LabelStyle,
-  invoke: (action: ActionModel) => void,
+  invoke: (action: ActionModel, choice?: string) => void,
   settings: { service: SettingsService; appId: string; ctx: Record<string, unknown> } | undefined
 ): ReactElement {
   return (
@@ -77,6 +78,9 @@ function renderAction(
         ...(settings !== undefined ? { settings } : {}),
         onInvoke: () => {
           invoke(action);
+        },
+        onSelect: (value) => {
+          invoke(action, value);
         },
       })}
     />

@@ -29,7 +29,8 @@ export interface ActionToolbarProps {
   selectionStore: SelectionStore;
   settingsService: SettingsService;
   /** Invoke an action against the toolbar's live context (the shell routes openPanel/builtin/command). */
-  invoke: (action: ActionModel, ctx: ExprContext) => void;
+  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  invoke: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
 }
 
 const TOOLBAR_STYLE = {
@@ -98,6 +99,9 @@ export function ActionToolbar({
             onInvoke: () => {
               invoke(action, ctx);
             },
+            onSelect: (value) => {
+              invoke(action, ctx, value);
+            },
           })}
         />
       );
@@ -121,8 +125,8 @@ export function ActionToolbar({
         items={overflow}
         labelStyle={labelStyle}
         triggerName="view-toolbar-overflow"
-        invoke={(action) => {
-          invoke(action, ctx);
+        invoke={(action, choice) => {
+          invoke(action, ctx, choice);
         }}
       />
     </div>

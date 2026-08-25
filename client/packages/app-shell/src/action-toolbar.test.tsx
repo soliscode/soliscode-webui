@@ -33,7 +33,10 @@ const model = (over: Partial<ActionModel>): ActionModel => ({
 
 function renderToolbar(
   actions: ScopedAction[],
-  opts: { store?: SelectionStore; invoke?: (action: ActionModel, ctx: ExprContext) => void } = {}
+  opts: {
+    store?: SelectionStore;
+    invoke?: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
+  } = {}
 ) {
   const store = opts.store ?? createSelectionStore();
   const invoke = opts.invoke ?? vi.fn();
@@ -110,7 +113,13 @@ describe('ActionToolbar — inline vs overflow split (#70)', () => {
     renderToolbar([{ action, scope: 'view' }], { invoke });
     fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
     fireEvent.click(screen.getByRole('button', { name: 'Extra' }));
-    expect(invoke).toHaveBeenCalledWith(action, expect.objectContaining({ app: { id: 'app' } }));
+    // The third argument is a DROPDOWN's picked value (ADR-0029 §3) and is `undefined` for every
+    // other control — asserted rather than elided, so the arity is visible here.
+    expect(invoke).toHaveBeenCalledWith(
+      action,
+      expect.objectContaining({ app: { id: 'app' } }),
+      undefined
+    );
     expect(screen.queryByRole('button', { name: 'Extra' })).toBeNull(); // dismissed after invoke
   });
 });
@@ -170,6 +179,46 @@ describe('ActionToolbar — guards + selection reactivity', () => {
     renderToolbar([{ action, scope: 'view' }], { invoke });
     fireEvent.click(screen.getByRole('button', { name: 'Go' }));
     // The toolbar invokes the whole action + its built context (so the shell can route command/bind).
+    // TWO arguments here, three from the overflow above: `onInvoke` is by definition the no-value
+    // path, while the overflow's seam forwards a dropdown's pick. The asymmetry is real, so the
+    // assertions state it rather than being loosened until both pass.
     expect(invoke).toHaveBeenCalledWith(action, expect.objectContaining({ app: { id: 'app' } }));
+  });
+});
+
+describe('ActionToolbar — dropdown (ADR-0029 §3, slice 1c)', () => {
+  const dropdown = (): ActionModel =>
+    model({
+      id: 'venue',
+      label: 'Venue',
+      control: 'dropdown',
+      choiceValues: ['LSE', 'XETR'],
+      target: { kind: 'command', command: 'cmd.setVenue', param: 'venue' },
+    });
+
+  it('renders a PICKER, not a button — a dropdown is a different control', () => {
+    // The whole failure this framework keeps producing is a control that publishes and is then not
+    // the one declared. A dropdown rendered through the button branch looks identical until used.
+    renderToolbar([{ action: dropdown(), scope: 'view' }]);
+    expect(screen.queryByRole('button', { name: 'Venue' })).toBeNull();
+    expect(screen.getByRole('combobox', { name: 'Venue' })).toBeInTheDocument();
+  });
+
+  it('invokes with the PICKED value as the third argument', () => {
+    const invoke = vi.fn();
+    const action = dropdown();
+    renderToolbar([{ action, scope: 'view' }], { invoke });
+    fireEvent.mouseDown(screen.getByRole('combobox', { name: 'Venue' }));
+    fireEvent.click(screen.getByTitle('XETR'));
+    expect(invoke).toHaveBeenCalledWith(
+      action,
+      expect.objectContaining({ app: { id: 'app' } }),
+      'XETR'
+    );
+  });
+
+  it('shows the label as its placeholder — the affordance says what it does before what it holds', () => {
+    renderToolbar([{ action: dropdown(), scope: 'view' }]);
+    expect(screen.getByText('Venue')).toBeInTheDocument();
   });
 });

@@ -1405,7 +1405,7 @@ public final class MetadataValidator {
                 AssetRef.checkIcon(node.path("icon"), abase + "/icon", this::err);
                 final boolean targetRequired =
                         ActionControls.check(node, abase, scope, this::err, root.path("settings"),
-                                root.path("commands"));
+                                root.path("commands"), root.path("tables"));
                 ActionControls.checkGuard(node, "enabledWhen", abase, this::err);
                 ActionControls.checkGuard(node, "visibleWhen", abase, this::err);
                 if (targetRequired) {
