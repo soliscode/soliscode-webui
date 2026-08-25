@@ -69,7 +69,7 @@ function scalarKey(value: unknown): string[] | undefined {
 }
 
 /** The `state.table` source of an action, when it has one. */
-export function boundStateOf(
+function boundStateOf(
   action: ActionModel
 ): Extract<ActionModel['state'], { kind: 'table' }> | undefined {
   return action.state?.kind === 'table' ? action.state : undefined;

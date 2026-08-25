@@ -6,6 +6,7 @@ import { describe, expect, it, vi } from 'vitest';
 import { ActionToolbar, type ScopedAction } from './action-toolbar.js';
 import type { ActionModel } from './interpreter.js';
 import { createSelectionStore, type SelectionStore } from './selection-store.js';
+import { TogglePendingStore } from './toggle-pending.js';
 
 function settings(): SettingsService {
   const svc = new SettingsService();
@@ -220,5 +221,165 @@ describe('ActionToolbar — dropdown (ADR-0029 §3, slice 1c)', () => {
   it('shows the label as its placeholder — the affordance says what it does before what it holds', () => {
     renderToolbar([{ action: dropdown(), scope: 'view' }]);
     expect(screen.getByText('Venue')).toBeInTheDocument();
+  });
+});
+
+describe('ActionToolbar — bound toggle (`state.table`, ADR-0029 §2, slice 1b-2)', () => {
+  /** A connection stand-in whose one subscription a test can feed. */
+  function fakeConnection() {
+    let deliver: ((delta: unknown) => void) | undefined;
+    const specs: unknown[] = [];
+    const subscribe = vi.fn((spec: unknown) => {
+      specs.push(spec);
+      const channel: Record<string, unknown> = {
+        onSubscribed: () => channel,
+        onDelta: (cb: (d: unknown) => void) => {
+          deliver = cb;
+          return channel;
+        },
+        onReject: () => channel,
+        onStatus: () => channel,
+        onResnapshot: () => channel,
+        setViewport: () => undefined,
+        updateSort: () => undefined,
+        updateExpanded: () => undefined,
+        updateFilter: () => undefined,
+        unsubscribe: () => undefined,
+      };
+      return channel;
+    });
+    return {
+      runtime: { subscribe } as never,
+      specs,
+      subscribe,
+      push(rows: { key: string; index: number; fields: Record<string, unknown> }[]) {
+        act(() => {
+          deliver?.({ upserts: rows, patches: [], deletes: [], moves: [], totalRows: rows.length });
+        });
+      },
+    };
+  }
+
+  const boundToggle = (): ActionModel =>
+    model({
+      id: 'active',
+      label: 'Active',
+      control: 'toggle',
+      icons: { on: 'check', off: 'close' },
+      state: {
+        kind: 'table',
+        table: 'orders',
+        key: compile('selection.keys'),
+        column: 'active',
+        keyColumn: 'id',
+      },
+      target: { kind: 'command', command: 'cmd.setActive', bind: { on: compile('state.next') } },
+    });
+
+  function renderBound(fake: ReturnType<typeof fakeConnection>, store = createSelectionStore()) {
+    const submit = vi.fn(() => ({
+      correlation: 1,
+      state: () => ({ phase: 'sent' }) as never,
+      onChange: () => () => undefined,
+      settled: new Promise<never>(() => undefined),
+    }));
+    render(
+      <ActionToolbar
+        actions={[{ action: boundToggle(), scope: 'view' }]}
+        appId="app"
+        panelId="panel.x"
+        viewId="grid"
+        selectionStore={store}
+        settingsService={settings()}
+        invoke={vi.fn()}
+        bound={{
+          connection: fake.runtime,
+          pending: new TogglePendingStore(),
+          surfaceKey: 'panel.x/grid',
+          tracker: { submit },
+          command: () => ({
+            id: 'cmd.setActive',
+            title: 'Set',
+            params: [],
+            timeoutMs: 5000,
+            unknownOutcomeGuidance: 'g',
+          }),
+          onFailure: vi.fn(),
+        }}
+      />
+    );
+    return { store, submit };
+  }
+
+  const button = () => screen.getByRole('button', { name: 'Active' });
+
+  it('is UNKNOWN and unavailable with no selection — it opens nothing', () => {
+    // No subjects means no question has been asked, and a toggle that cannot say what it is must not
+    // accept a click that would mean something it never showed.
+    const fake = fakeConnection();
+    renderBound(fake);
+    expect(button()).toBeDisabled();
+    expect(fake.subscribe).not.toHaveBeenCalled();
+  });
+
+  it('subscribes on a selection and shows what the DATA says — the reach `state.when` gives up', () => {
+    const fake = fakeConnection();
+    const { store } = renderBound(fake);
+    act(() => {
+      store.set({ keys: ['o1'], rows: [{ index: 0, key: 'o1', fields: {} }] });
+    });
+    expect(fake.subscribe).toHaveBeenCalledTimes(1);
+    fake.push([{ key: 'o1', index: 0, fields: { active: true } }]);
+    expect(button()).toHaveAttribute('aria-pressed', 'true');
+    expect(button()).toBeEnabled();
+  });
+
+  it('follows the data without a selection change — the whole point of observing', () => {
+    // `state.when` on a toolbar could not do this: the selection snapshot is pushed on a selection-SET
+    // change, never on a data rebind, so the control would show its first reading forever.
+    const fake = fakeConnection();
+    const { store } = renderBound(fake);
+    act(() => {
+      store.set({ keys: ['o1'], rows: [{ index: 0, key: 'o1', fields: {} }] });
+    });
+    fake.push([{ key: 'o1', index: 0, fields: { active: true } }]);
+    expect(button()).toHaveAttribute('aria-pressed', 'true');
+    fake.push([{ key: 'o1', index: 0, fields: { active: false } }]);
+    expect(button()).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('is unavailable while its subjects DISAGREE — determinate only, no third glyph', () => {
+    const fake = fakeConnection();
+    const { store } = renderBound(fake);
+    act(() => {
+      store.set({
+        keys: ['o1', 'o2'],
+        rows: [
+          { index: 0, key: 'o1', fields: {} },
+          { index: 1, key: 'o2', fields: {} },
+        ],
+      });
+    });
+    fake.push([
+      { key: 'o1', index: 0, fields: { active: true } },
+      { key: 'o2', index: 1, fields: { active: false } },
+    ]);
+    expect(button()).toBeDisabled();
+    expect(button()).not.toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('submits a SET and goes pending, showing the OLD state', () => {
+    const fake = fakeConnection();
+    const { store, submit } = renderBound(fake);
+    act(() => {
+      store.set({ keys: ['o1'], rows: [{ index: 0, key: 'o1', fields: {} }] });
+    });
+    fake.push([{ key: 'o1', index: 0, fields: { active: true } }]);
+    act(() => {
+      fireEvent.click(button());
+    });
+    expect(submit).toHaveBeenCalledWith('cmd.setActive', { on: false }, { timeoutMs: 5000 });
+    expect(button()).toHaveAttribute('aria-pressed', 'true'); // never an optimistic flip
+    expect(button()).toHaveAttribute('aria-busy', 'true');
   });
 });

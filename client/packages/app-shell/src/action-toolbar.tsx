@@ -5,15 +5,16 @@
  * evaluates each action's `enabledWhen`/`visibleWhen` guards + `selection` requirement (fail-closed) to
  * decide what shows and what's enabled. The affordances render through the shared {@link LabeledAction}.
  */
-import { LabeledAction, type LabelStyle } from '@soliscode/components';
+import type { LabelStyle } from '@soliscode/components';
 import type { ExprContext } from '@soliscode/expr';
 import { useSetting, type SettingsService } from '@soliscode/settings';
 import { useCallback, useMemo, useSyncExternalStore, type ReactElement } from 'react';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
 import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
+import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
-import { presentAction, useSettingsRefresh } from './action-presentation.js';
+import { useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
 import type { SelectionStore } from './selection-store.js';
 
@@ -31,6 +32,12 @@ export interface ActionToolbarProps {
   /** Invoke an action against the toolbar's live context (the shell routes openPanel/builtin/command). */
   /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
   invoke: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
+  /**
+   * What a BOUND toggle (`state.table`, ADR-0029 §2) needs to observe and act. Omitted by a caller
+   * with no connection or command runtime; such a toggle then renders unknown-and-unavailable, which
+   * is what that surface honestly is — not a control that guesses.
+   */
+  bound?: BoundToggleRuntime;
 }
 
 const TOOLBAR_STYLE = {
@@ -49,6 +56,7 @@ export function ActionToolbar({
   viewId,
   selectionStore,
   settingsService,
+  bound,
   invoke,
 }: ActionToolbarProps): ReactElement | null {
   // Stable subscribe/snapshot wrappers (keyed on the store) so useSyncExternalStore doesn't re-subscribe
@@ -88,21 +96,22 @@ export function ActionToolbar({
     }
     if (slot === 'inline') {
       inline.push(
-        <LabeledAction
+        <ActionControl
           key={action.id}
           name={action.id}
           size="small"
           labelStyle={labelStyle}
-          action={presentAction(action, {
-            enabled,
-            settings: { service: settingsService, appId, ctx },
-            onInvoke: () => {
-              invoke(action, ctx);
-            },
-            onSelect: (value) => {
-              invoke(action, ctx, value);
-            },
-          })}
+          action={action}
+          ctx={ctx}
+          enabled={enabled}
+          settings={{ service: settingsService, appId, ctx }}
+          {...(bound === undefined ? {} : { bound })}
+          onInvoke={() => {
+            invoke(action, ctx);
+          }}
+          onSelect={(value) => {
+            invoke(action, ctx, value);
+          }}
         />
       );
     } else {

@@ -1912,6 +1912,19 @@ function MainShell({
   // through the portal seam (themed, hooks). The toolbar re-renders on selection change (its own store
   // subscription) and on a METADATA_UPDATE (the re-render fn registered here, fired by the effect below on
   // a model change) — reading modelRef so it never captures a stale registry. Stable (refs + stable deps).
+  // One pending store for the shell: a data-backed toggle's in-flight state is keyed by
+  // (surface, action, subject), so it survives the grid's own re-renders and every surface shares it
+  // — the inline row column, the view toolbar, and the panel header alike.
+  //
+  // Declared HERE, above every surface that closes over it, rather than beside the other action
+  // state further down: `mountViewToolbar` is defined earlier in this component and captures it, and
+  // a `const` referenced by a closure defined before its declaration is a TDZ error waiting for the
+  // first mount that happens to be synchronous. The lint caught it; the ordering is the fix.
+  //
+  // `useState`, not `useRef` — it is read during render to build the inline column, and the React
+  // compiler lint forbids dereferencing a ref there.
+  const [togglePending] = useState(() => new TogglePendingStore());
+
   const mountViewToolbar = useCallback(
     (viewKey: string, view: ViewModel, host: HTMLElement): { dispose: () => void } => {
       const viewId = view.id;
@@ -1928,6 +1941,23 @@ function MainShell({
             viewId={viewId}
             selectionStore={store}
             settingsService={settingsService}
+            // A BOUND toggle on a view toolbar is the reach `state.when` gives up (ADR-0029 §2), so
+            // this is the surface the bound form exists for. Its pending entries are keyed by
+            // (viewKey, action, SUBJECT) and share the shell's one store with the inline row toggles.
+            bound={{
+              connection,
+              pending: togglePending,
+              surfaceKey: `${panelId}/${viewId}`,
+              tracker: trackerRef.current,
+              command: (id) => modelRef.current.commands.get(id),
+              onFailure: (message) => {
+                notificationRef.current?.center.raise({
+                  severity: 'warning',
+                  title: 'Not applied',
+                  body: message,
+                });
+              },
+            }}
             invoke={(action, ctx, choice) => {
               invokeActionRef.current(action, ctx, choice);
             }}
@@ -1996,11 +2026,6 @@ function MainShell({
   // concurrent pick/cancel (#69, Codex). Every `setIntentModal(x)` is paired with `intentModalRef.current = x`.
   const [intentModal, setIntentModal] = useState<IntentModalState | null>(null);
   const intentModalRef = useRef<IntentModalState | null>(null);
-  // One pending store for the shell: a data-backed toggle's in-flight state is keyed by
-  // (view, action, row), so it survives the grid's own re-renders and every surface shares it.
-  // `useState`, not `useRef` — it is read during render to build the inline column, and the React
-  // compiler lint forbids dereferencing a ref there.
-  const [togglePending] = useState(() => new TogglePendingStore());
 
   // Inline row affordances (ADR-0029 §2 amendment). Closed over the registry here so `mountPanel` and
   // `mountViewContent` — and `@soliscode/components` beneath them — stay free of it, exactly as they

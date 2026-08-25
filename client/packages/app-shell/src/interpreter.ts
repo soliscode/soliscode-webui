@@ -1988,7 +1988,7 @@ function interpretParam(p: Json): FieldDeclaration {
  * is interpreted: a dropdown's chosen param and a toggle's unbound-required-param rule are properties
  * of the target COMMAND, and a bound toggle's state is a property of a declared TABLE.
  */
-export interface ActionDeps {
+interface ActionDeps {
   commands: Map<string, CommandDefinition>;
   tables: Map<string, TableModel>;
 }

@@ -13,7 +13,7 @@
  * therefore fails closed (hidden/disabled), as does a `selection` requirement declared at panel scope.
  */
 import { Button, Popover } from 'antd';
-import { LabeledAction, resolveIcon, type LabelStyle } from '@soliscode/components';
+import { resolveIcon, type LabelStyle } from '@soliscode/components';
 import type { ExprContext } from '@soliscode/expr';
 import {
   PanelSettings,
@@ -26,8 +26,9 @@ import { useMemo, type ReactElement } from 'react';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
 import { ActionOverflowMenu, type OverflowItem } from './action-overflow-menu.js';
+import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import { toolbarSlot, type ScopedAction } from './action-placement.js';
-import { presentAction, useSettingsRefresh } from './action-presentation.js';
+import { useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel } from './interpreter.js';
 import { panelSettingApplies } from './view-settings.js';
 
@@ -51,6 +52,12 @@ export interface PanelHeaderBarProps {
   /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
   invoke: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
   /**
+   * What a BOUND toggle (`state.table`, ADR-0029 §2) needs to observe and act. Omitted by a caller
+   * with no connection or command runtime; such a toggle then renders unknown-and-unavailable, which
+   * is what that surface honestly is — not a control that guesses.
+   */
+  bound?: BoundToggleRuntime;
+  /**
    * Audit hook for panel-scope settings edits (`setting.changed` / `setting.reset`), as the settings
    * dialog has. Without it a panel-scope edit is the only settings change that leaves no ACTION_LOG
    * trail — the row emits the event, and dropping it here would silently lose it.
@@ -73,6 +80,7 @@ export function PanelHeaderBar({
   panelId,
   hostedViewTypes,
   settingsService,
+  bound,
   invoke,
   onSettingAction,
 }: PanelHeaderBarProps): ReactElement | null {
@@ -105,21 +113,22 @@ export function PanelHeaderBar({
     }
     if (slot === 'inline') {
       inline.push(
-        <LabeledAction
+        <ActionControl
           key={action.id}
           name={action.id}
           size="small"
           labelStyle={labelStyle}
-          action={presentAction(action, {
-            enabled,
-            settings: { service: settingsService, appId, ctx },
-            onInvoke: () => {
-              invoke(action, ctx);
-            },
-            onSelect: (value) => {
-              invoke(action, ctx, value);
-            },
-          })}
+          action={action}
+          ctx={ctx}
+          enabled={enabled}
+          settings={{ service: settingsService, appId, ctx }}
+          {...(bound === undefined ? {} : { bound })}
+          onInvoke={() => {
+            invoke(action, ctx);
+          }}
+          onSelect={(value) => {
+            invoke(action, ctx, value);
+          }}
         />
       );
     } else {
