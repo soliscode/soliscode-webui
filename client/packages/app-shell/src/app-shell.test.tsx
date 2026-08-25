@@ -378,6 +378,9 @@ function makeConnection(
       recordedActions.push({ action, panelId: opts?.panelId, detail: opts?.detail });
     },
     recordMetric: vi.fn(),
+    // ADR-0029 §7. `unsupported` is the honest stand-in for a fake with no server behind it — the
+    // deployment simply does not have the feature, which is exactly what a surface must tolerate.
+    actionParams: vi.fn(() => Promise.resolve({ kind: 'unsupported' as const })),
   };
 
   return {

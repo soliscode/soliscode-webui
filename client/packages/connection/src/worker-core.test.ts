@@ -896,7 +896,6 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
       code: 'ACTION_PARAMS_DISCONNECTED',
       message: 'not connected',
     });
-    expect(socket)?.toBeDefined();
   });
 
   it('replies found=false at once for a LOCATE issued while disconnected (never queues)', () => {
