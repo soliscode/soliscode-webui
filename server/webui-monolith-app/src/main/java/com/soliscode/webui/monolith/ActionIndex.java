@@ -69,10 +69,10 @@ public final class ActionIndex {
             for (final JsonNode action : panel.path("actions")) {
                 add(ids, ActionId.Kind.PANEL, panelId, "", action);
             }
-            indexViews(ids, panelId, panel.path("view"));
-            for (final JsonNode view : panel.path("views")) {
-                indexViews(ids, panelId, view);
-            }
+            // A panel carries EITHER a single `view` OR a `layout` tree — never both, and never a
+            // `views` array. A first draft walked one, which the schema has no such thing as: dead
+            // code that looks exactly like coverage. This traversal mirrors MetadataValidator's.
+            indexView(ids, panelId, panel.path("view"));
             indexLayout(ids, panelId, panel.path("layout"));
         }
         return new ActionIndex(Set.copyOf(ids));
@@ -89,7 +89,7 @@ public final class ActionIndex {
     }
 
     /** A view node's own actions and its row actions; recursion into splits is {@link #indexLayout}. */
-    private static void indexViews(final Set<String> ids, final String panelId, final JsonNode view) {
+    private static void indexView(final Set<String> ids, final String panelId, final JsonNode view) {
         if (view.isMissingNode() || view.isNull()) {
             return;
         }
@@ -115,13 +115,15 @@ public final class ActionIndex {
         if (node.isMissingNode() || node.isNull()) {
             return;
         }
-        if (node.has("children")) {
+        // A split carries `children`; a leaf carries `view`. Nothing else is a layout node, and a
+        // node that is neither is a document the validator already rejected.
+        if (node.path("children").isArray()) {
             for (final JsonNode child : node.path("children")) {
                 indexLayout(ids, panelId, child);
             }
             return;
         }
-        indexViews(ids, panelId, node.path("view").isMissingNode() ? node : node.path("view"));
+        indexView(ids, panelId, node.path("view"));
     }
 
     private static void add(final Set<String> ids, final ActionId.Kind kind, final String panelId,
