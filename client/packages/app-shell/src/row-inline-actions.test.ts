@@ -825,3 +825,137 @@ describe('dropdowns on the inline surface (ADR-0029 §3, slice 1c)', () => {
     expect(list()).toBeNull();
   });
 });
+
+describe('bound inline toggles — subject identity and pending (round 3)', () => {
+  function fakeConnection() {
+    let deliver: ((delta: unknown) => void) | undefined;
+    const subscribe = vi.fn(() => {
+      const ch: Record<string, unknown> = {
+        onSubscribed: () => ch,
+        onDelta: (cb: (d: unknown) => void) => {
+          deliver = cb;
+          return ch;
+        },
+        onReject: () => ch,
+        onStatus: () => ch,
+        onResnapshot: () => ch,
+        setViewport: () => undefined,
+        updateSort: () => undefined,
+        updateExpanded: () => undefined,
+        updateFilter: () => undefined,
+        unsubscribe: () => undefined,
+      };
+      return ch;
+    });
+    return {
+      runtime: { subscribe } as never,
+      subscribe,
+      push(rows: { key: string; index: number; fields: Record<string, unknown> }[]) {
+        deliver?.({ upserts: rows, patches: [], deletes: [], moves: [], totalRows: rows.length });
+      },
+    };
+  }
+
+  /** Keyed on `row.orderId`, NOT `row.key` — the case where the two identities differ. */
+  const byOrderId = (): ActionModel => ({
+    id: 'active',
+    label: 'Active',
+    control: 'toggle',
+    icons: { on: 'check', off: 'close' },
+    placement: 'row-inline',
+    state: {
+      kind: 'table',
+      table: 'orders',
+      key: compile('row.orderId'),
+      column: 'active',
+      keyColumn: 'id',
+    },
+    target: { kind: 'command', command: 'cmd.setActive', bind: { on: compile('state.next') } },
+  });
+
+  function build(fake: ReturnType<typeof fakeConnection>, pending = new TogglePendingStore()) {
+    const submit = vi.fn(() => ({
+      correlation: 1,
+      state: () => ({ phase: 'sent' }) as never,
+      onChange: () => () => undefined,
+      settled: new Promise<never>(() => undefined),
+    }));
+    const column = rowInlineColumn({
+      actions: [scoped(byOrderId())],
+      appId: 'app',
+      panelId: 'panel.x',
+      viewId: 'grid',
+      labelStyle: 'icon',
+      invoke: vi.fn(),
+      toggles: {
+        pending,
+        viewKey: 'panel.x/grid',
+        tracker: { submit },
+        connection: fake.runtime,
+        command: () => ({
+          id: 'cmd.setActive',
+          title: 'Set',
+          params: [],
+          timeoutMs: 5000,
+          unknownOutcomeGuidance: 'g',
+        }),
+        onFailure: vi.fn(),
+      },
+    });
+    if (!column) {
+      throw new Error('expected a column');
+    }
+    const cell = document.createElement('div');
+    return { column, cell, handle: column.create(cell), submit, pending };
+  }
+
+  it('keys pending by the SUBJECT the key expression resolved, not by the row key', () => {
+    // `state.key` is `row.orderId` here, so the row key and the subject differ. Keying by `row.key`
+    // would display and clear pending against an identity the command never mentioned.
+    const fake = fakeConnection();
+    const { handle, cell, pending } = build(fake);
+    handle.update(row({ orderId: 'O-7' }, 'r1'));
+    fake.push([{ key: 'O-7', index: 0, fields: { id: 'O-7', active: true } }]);
+    cell.querySelector('button')?.click();
+    expect(pending.isPending(toggleKey('panel.x/grid', 'active', 'O-7'), true)).toBe(true);
+    expect(pending.isPending(toggleKey('panel.x/grid', 'active', 'r1'), true)).toBe(false);
+    handle.dispose();
+  });
+
+  it('a bound toggle SHOWS pending after its own click — no data change carries it', () => {
+    // `hasToggle` gated the pending subscription on the EXPRESSION form only, so a bound inline
+    // click began pending that the cell never re-rendered to show. The third time this slice that
+    // "a pending change is not a data change" had to be re-learned by a newer surface.
+    const fake = fakeConnection();
+    const { handle, cell } = build(fake);
+    handle.update(row({ orderId: 'O-7' }, 'r1'));
+    fake.push([{ key: 'O-7', index: 0, fields: { id: 'O-7', active: true } }]);
+    const button = (): HTMLButtonElement | null => cell.querySelector('button');
+    expect(button()?.getAttribute('aria-busy')).toBeNull();
+    button()?.click();
+    expect(button()?.getAttribute('aria-busy')).toBe('true');
+    expect(button()?.getAttribute('aria-disabled')).toBe('true');
+    handle.dispose();
+  });
+
+  it('two cells keep SEPARATE subjects even when transiently showing one row', () => {
+    // Subjects are keyed by CELL, not by row: keyed by row, the first to release would delete the
+    // entry for both and the survivor's subject would vanish from the filter.
+    const fake = fakeConnection();
+    const { column } = build(fake);
+    const a = column.create(document.createElement('div'));
+    const b = column.create(document.createElement('div'));
+    a.update(row({ orderId: 'O-1' }, 'r1'));
+    b.update(row({ orderId: 'O-1' }, 'r1')); // the same row, transiently, mid-rebind
+    expect(fake.subscribe).toHaveBeenCalledTimes(1);
+    a.release();
+    // Keyed by ROW, a's release deletes the entry BOTH cells wrote, emptying the set and dropping
+    // the subscription — then b's own re-render puts it back and subscribes again. It self-heals,
+    // which is why the wrong keying is nearly invisible; what it cannot hide is the churn.
+    expect(fake.subscribe).toHaveBeenCalledTimes(1);
+    fake.push([{ key: 'O-1', index: 0, fields: { id: 'O-1', active: true } }]);
+    expect(b.controls()[0]?.enabled).toBe(true); // and b still observes its subject
+    a.dispose();
+    b.dispose();
+  });
+});

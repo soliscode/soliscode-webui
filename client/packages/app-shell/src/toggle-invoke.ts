@@ -47,8 +47,17 @@ export function bindParams(
 export interface ToggleSubmitDeps {
   tracker: Pick<CommandTracker, 'submit'>;
   pending: TogglePendingStore;
-  /** This toggle's identity (see `toggleKey`) — the same key the surface reads its pending state by. */
-  key: string;
+  /**
+   * The pending identities this submit covers — one per SUBJECT, and the same keys the surface reads
+   * its pending state by (see `toggleKey`).
+   *
+   * A list, not a single key, because one command can act on N subjects: a toolbar toggle over a
+   * multi-row selection submits once and is confirmed N times, each row clearing its own entry. An
+   * earlier version began N entries here and could only ever clear the FIRST, so a rejected command
+   * left every other row pending until the view was torn down — the stuck control this machinery
+   * exists to prevent, reintroduced by the surface that was supposed to use it.
+   */
+  keys: readonly string[];
   /**
    * The state the surface RENDERED and the value its click asked for.
    *
@@ -101,17 +110,32 @@ export function submitToggle(
   if (current === undefined) {
     return false; // unknown — the surface disables these; this is the belt to that braces
   }
-  const token = deps.pending.begin(deps.key, next, current);
-  if (token === undefined) {
+  // Every subject enters pending together, and each carries its own token so a later settlement can
+  // only clear the attempt it belongs to. If NONE could begin there is nothing to ask for.
+  const tokens = new Map<string, number>();
+  for (const key of deps.keys) {
+    const token = deps.pending.begin(key, next, current);
+    if (token !== undefined) {
+      tokens.set(key, token);
+    }
+  }
+  if (tokens.size === 0) {
     return false; // a no-op set, or this toggle already has one in flight
   }
+  const failAll = (): boolean => {
+    let cleared = false;
+    for (const [key, token] of tokens) {
+      cleared = deps.pending.fail(key, token) || cleared;
+    }
+    return cleared;
+  };
   // `state` is the ONE thing this invocation adds to the context, so `bind: { active: "state.next" }`
   // works through the existing expression grammar rather than a second spelling. `current` is carried
   // too: a command that wants a compare-and-set has the value it is replacing.
   const bindCtx: ExprContext = { ...ctx, state: { current, next } };
   const params = bindParams(target, bindCtx);
   if (params === undefined) {
-    deps.pending.fail(deps.key, token);
+    failAll();
     return false;
   }
   // `begin` has already been called, so EVERY path out of here from this point has to clear it. A
@@ -121,12 +145,12 @@ export function submitToggle(
   try {
     handle = deps.tracker.submit(command.id, params as never, { timeoutMs: command.timeoutMs });
   } catch (error) {
-    deps.pending.fail(deps.key, token);
+    failAll();
     deps.onFailure?.(error instanceof Error ? error.message : 'The command could not be sent.');
     return false;
   }
   const unknownOutcome = (): void => {
-    if (deps.pending.fail(deps.key, token)) {
+    if (failAll()) {
       deps.onFailure?.(command.unknownOutcomeGuidance ?? 'The outcome of this command is unknown.');
     }
   };
@@ -144,7 +168,7 @@ export function submitToggle(
     // says so. Reporting the failure regardless would tell the user a set failed that they had
     // already watched succeed.
     if (state.phase === 'reject') {
-      if (deps.pending.fail(deps.key, token)) {
+      if (failAll()) {
         deps.onFailure?.(state.message);
       }
       return;
@@ -161,7 +185,7 @@ export function submitToggle(
     const schedule = deps.schedule ?? ((fn, ms) => setTimeout(fn, ms));
     schedule(
       () => {
-        if (deps.pending.fail(deps.key, token)) {
+        if (failAll()) {
           deps.onFailure?.(unconfirmedMessage(command));
         }
       },

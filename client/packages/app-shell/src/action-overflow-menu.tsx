@@ -172,10 +172,13 @@ export function ActionOverflowMenu({
                 {...(bound === undefined ? {} : { bound })}
                 onInvoke={() => {
                   invoke(action);
-                  setOpen(false);
                 }}
                 onSelect={(value) => {
                   invoke(action, value);
+                }}
+                // See `ActionControl.afterInvoke`: a bound toggle replaces `onInvoke`, so a
+                // dismissal folded into it stops happening for that one control type.
+                afterInvoke={() => {
                   setOpen(false);
                 }}
               />

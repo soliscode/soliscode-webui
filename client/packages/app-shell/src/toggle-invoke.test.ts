@@ -41,7 +41,7 @@ function deps(request: { current: boolean | undefined; next: boolean }) {
   return {
     tracker: { submit },
     pending: new TogglePendingStore(),
-    key: 'k',
+    keys: ['k'],
     request,
     onFailure,
     settle,
@@ -256,5 +256,41 @@ describe('submitToggle (ADR-0029 §2)', () => {
     await Promise.resolve();
     expect(d.pending.isPending('k', true)).toBe(false);
     expect(d.onFailure).toHaveBeenCalledWith('Check the blotter before retrying.');
+  });
+
+  it('a MULTI-SUBJECT submit pends every subject and clears every one on rejection', () => {
+    // One command, N subjects: a toolbar toggle over a multi-row selection submits once and is
+    // confirmed N times. An earlier version began the extra entries at the SURFACE and could only
+    // ever clear the first, so a rejected command left every other row pending until the view was
+    // torn down — the stuck control this machinery exists to prevent, reintroduced by its caller.
+    const d = deps({ current: true, next: false });
+    expect(submitToggle(target({}), command, ctx, { ...d, keys: ['k1', 'k2', 'k3'] })).toBe(true);
+    expect(d.submit).toHaveBeenCalledTimes(1); // ONE command, not three
+    for (const key of ['k1', 'k2', 'k3']) {
+      expect(d.pending.isPending(key, true)).toBe(true);
+    }
+    d.settle({ phase: 'reject', code: 'DENIED', message: 'Not permitted', fieldErrors: [] });
+    return Promise.resolve()
+      .then(() => Promise.resolve())
+      .then(() => {
+        for (const key of ['k1', 'k2', 'k3']) {
+          expect(d.pending.isPending(key, true)).toBe(false);
+        }
+        expect(d.onFailure).toHaveBeenCalledTimes(1); // reported once, not per subject
+      });
+  });
+
+  it('a subject already in flight does not block the others', () => {
+    const d = deps({ current: true, next: false });
+    d.pending.begin('k2', false, true); // k2 is mid-flight from an earlier action
+    expect(submitToggle(target({}), command, ctx, { ...d, keys: ['k1', 'k2'] })).toBe(true);
+    expect(d.pending.isPending('k1', true)).toBe(true);
+    expect(d.submit).toHaveBeenCalledTimes(1);
+  });
+
+  it('sends nothing when EVERY subject refuses', () => {
+    const d = deps({ current: true, next: true }); // a no-op set for all of them
+    expect(submitToggle(target({}), command, ctx, { ...d, keys: ['k1', 'k2'] })).toBe(false);
+    expect(d.submit).not.toHaveBeenCalled();
   });
 });

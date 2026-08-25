@@ -1941,7 +1941,10 @@ function MainShell({
         },
       };
     },
-    [mountPortal, settingsService]
+    // `boundRuntimeFor` belongs here: it closes over the CONNECTION, and a mounted surface that
+    // kept an older factory would keep subscribing a bound toggle through a connection nobody is
+    // listening to. The re-mount that a changed identity forces is the point, not a cost.
+    [mountPortal, settingsService, boundRuntimeFor]
   );
 
   // Mount a view's action toolbar (ADR-0019 Phase B, B3b): render the ActionToolbar for the view's scope
@@ -1985,7 +1988,10 @@ function MainShell({
         },
       };
     },
-    [mountPortal, settingsService]
+    // `boundRuntimeFor` belongs here: it closes over the CONNECTION, and a mounted surface that
+    // kept an older factory would keep subscribing a bound toggle through a connection nobody is
+    // listening to. The re-mount that a changed identity forces is the point, not a cost.
+    [mountPortal, settingsService, boundRuntimeFor]
   );
 
   // The view-caption seam (#131): reads each leaf's DECLARED title from the LIVE model (never the
@@ -2077,7 +2083,9 @@ function MainShell({
         },
       });
     },
-    [togglePending]
+    // `connection` too: the inline column opens a BOUND toggle's subscription through it, so a
+    // column built from an older closure would observe on a connection that is no longer the one.
+    [togglePending, connection]
   );
 
   const openRowMenu = useCallback(

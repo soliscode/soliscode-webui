@@ -133,11 +133,12 @@ export function RowActionMenu({
         {...(bound === undefined ? {} : { bound })}
         onInvoke={() => {
           onInvoke(action, ctx);
-          onDismiss();
         }}
+        // Dismissal on EVERY activation path, not folded into `onInvoke` — a bound toggle replaces
+        // that with its own submit, and the menu used to stay open behind exactly one control type.
+        afterInvoke={onDismiss}
         onSelect={(value) => {
           onInvoke(action, ctx, value);
-          onDismiss();
         }}
       />,
     ];

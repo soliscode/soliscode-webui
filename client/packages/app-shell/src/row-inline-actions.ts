@@ -128,7 +128,11 @@ export function rowInlineColumn(deps: RowInlineDeps): RowActionColumn | undefine
   // budget, from a single grid. Its subject set is the union of the keys the cells are currently
   // bound to, so it tracks the viewport without the viewport driving its window.
   const observers = new Map<string, BoundToggleObserver>();
-  const subjects = new Map<string, Map<string, string>>(); // action id → (row key → subject key)
+  // action id → (CELL id → subject key). Keyed by cell rather than by row: a cell is the thing that
+  // holds a binding, and two cells transiently showing the same row (a rebind mid-scroll) would
+  // otherwise conflate into one entry that the first to release deletes for both.
+  const subjects = new Map<string, Map<string, string>>();
+  let nextCellId = 0;
   const listeners = new Set<() => void>();
   const observerFor = (action: ActionModel): BoundToggleObserver | undefined => {
     const bound = boundState(action);
@@ -154,28 +158,34 @@ export function rowInlineColumn(deps: RowInlineDeps): RowActionColumn | undefine
     return observer;
   };
   /** Record (or drop) one cell's subject for an action, and re-point the observer at the union. */
-  const setSubject = (action: ActionModel, rowKey: string, subject: string | undefined): void => {
+  const setSubject = (action: ActionModel, cellId: string, subject: string | undefined): void => {
     const observer = observerFor(action);
     if (!observer) {
       return;
     }
-    let byRow = subjects.get(action.id);
-    if (!byRow) {
-      byRow = new Map();
-      subjects.set(action.id, byRow);
+    let byCell = subjects.get(action.id);
+    if (!byCell) {
+      byCell = new Map();
+      subjects.set(action.id, byCell);
     }
     if (subject === undefined) {
-      byRow.delete(rowKey);
+      byCell.delete(cellId);
     } else {
-      byRow.set(rowKey, subject);
+      byCell.set(cellId, subject);
     }
-    observer.setSubjects([...new Set(byRow.values())]);
+    observer.setSubjects([...byCell.values()]);
   };
   return {
     width: inline.length * AFFORDANCE_WIDTH_PX,
-    create: (cell) => createCell(cell, inline, deps, { observerFor, setSubject, listeners }),
+    create: (cell) =>
+      createCell(cell, inline, deps, {
+        observerFor,
+        setSubject,
+        listeners,
+        cellId: `c${String(nextCellId++)}`,
+      }),
     // The grid's teardown is the only moment that means "this view is gone". A pending set is keyed by
-    // (view, action, row) and clears when the DATA agrees, so one whose row or view disappears first —
+    // (view, action, subject) and clears when the DATA agrees, so one whose row or view disappears first —
     // a successful command whose row is then deleted, a panel closed mid-flight — has nothing left to
     // clear it and would sit in the store for the life of the shell, ready to render a returning row
     // as pending on the strength of a set that finished long ago. A cell's `dispose` cannot do this
@@ -228,8 +238,10 @@ function watchedFields(action: ActionModel): Set<string> | undefined {
 /** The column-owned observer seam a cell reads its bound state through. */
 interface BoundSeam {
   observerFor: (action: ActionModel) => BoundToggleObserver | undefined;
-  setSubject: (action: ActionModel, rowKey: string, subject: string | undefined) => void;
+  setSubject: (action: ActionModel, cellId: string, subject: string | undefined) => void;
   listeners: Set<() => void>;
+  /** This cell's identity in the column's subject bookkeeping — stable for its whole life. */
+  cellId: string;
 }
 
 function createCell(
@@ -299,16 +311,21 @@ function createCell(
       let subject: string | undefined;
       if (source) {
         subject = subjectKeys(source.key, ctx)[0];
-        seam.setSubject(action, current.key, subject);
+        seam.setSubject(action, seam.cellId, subject);
       }
       const state = when
         ? resolveToggleState(when, ctx)
         : subject === undefined
           ? undefined
           : seam.observerFor(action)?.stateOf(subject);
+      // Keyed by the SUBJECT, which for the expression form IS the row and for the bound form is
+      // whatever `state.key` resolved to. Keying a bound toggle by `row.key` would display and clear
+      // pending against an identity the command never mentioned — and two rows sharing one subject
+      // would leave the second clickable, able to submit a duplicate set.
+      const subjectKey = source ? subject : current.key;
       const key =
-        isDataToggle(action) && deps.toggles
-          ? toggleKey(deps.toggles.viewKey, action.id, current.key)
+        isDataToggle(action) && deps.toggles && subjectKey !== undefined
+          ? toggleKey(deps.toggles.viewKey, action.id, subjectKey)
           : undefined;
       const pending =
         key !== undefined && deps.toggles !== undefined
@@ -360,7 +377,7 @@ function createCell(
             // A toggle SUBMITS; it never opens a form (ADR-0029 §1). The request carries what this
             // render showed — recomputing here would send the opposite of what the user clicked if
             // the data moved in between.
-            submitToggleFor(action, at, { state, pending }, deps);
+            submitToggleFor(action, at, { state, pending, subject: subjectKey }, deps);
           },
         }),
         deps.labelStyle
@@ -377,7 +394,11 @@ function createCell(
   // pooled cell of every open grid would re-render on any one toggle's click — including the cells of
   // views whose inline actions are all plain buttons, which have nothing to learn from it. What
   // remains is bounded by the visible rows that DO hold toggles, and costs a click, not a delta.
-  const hasToggle = built.some(({ action }) => stateExpr(action) !== undefined);
+  // `isDataToggle`, not `stateExpr`: a BOUND toggle reads pending exactly as the expression form
+  // does, so restricting the subscription to the expression form left a bound inline click beginning
+  // pending that the cell never re-rendered to show. The third time this slice that "a pending
+  // change is not a data change" has had to be re-learned by a surface written after the fix.
+  const hasToggle = built.some(({ action }) => isDataToggle(action));
   const offPending =
     hasToggle && deps.toggles
       ? deps.toggles.pending.subscribe(() => {
@@ -433,7 +454,7 @@ function createCell(
       bound = undefined;
       if (previous) {
         for (const { action } of built) {
-          seam.setSubject(action, previous.key, undefined);
+          seam.setSubject(action, seam.cellId, undefined);
         }
       }
       render();
@@ -455,10 +476,8 @@ function createCell(
       seam.listeners.delete(boundListener);
       // The cell's subjects go with it: the column's filter must not keep asking about rows no cell
       // is showing.
-      if (bound) {
-        for (const { action } of built) {
-          seam.setSubject(action, bound.key, undefined);
-        }
+      for (const { action } of built) {
+        seam.setSubject(action, seam.cellId, undefined);
       }
       for (const { control } of built) {
         control.dispose();
@@ -503,12 +522,12 @@ function memoKey(row: PanelRow, watched: Set<string> | undefined): string | unde
 function submitToggleFor(
   action: ActionModel,
   row: PanelRow,
-  request: { state: boolean | undefined; pending: boolean },
+  request: { state: boolean | undefined; pending: boolean; subject: string | undefined },
   deps: RowInlineDeps
 ): void {
   const toggles = deps.toggles;
   const target = commandTargetOf(action);
-  if (!toggles || !target || !toggles.tracker || request.pending) {
+  if (!toggles || !target || !toggles.tracker || request.pending || request.subject === undefined) {
     return;
   }
   const command = toggles.command(target.command);
@@ -533,7 +552,9 @@ function submitToggleFor(
     {
       tracker: toggles.tracker,
       pending: toggles.pending,
-      key: toggleKey(toggles.viewKey, action.id, row.key),
+      // The SUBJECT the render resolved, carried like the state is and for the same reason: it is
+      // what the surface showed pending, so it must be what the submit pends.
+      keys: [toggleKey(toggles.viewKey, action.id, request.subject)],
       request: { current: request.state, next: !request.state },
       onFailure: toggles.onFailure,
     }

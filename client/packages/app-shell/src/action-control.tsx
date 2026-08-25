@@ -53,6 +53,15 @@ export interface ActionControlProps {
   settings?: PresentOptions['settings'];
   onInvoke: () => void;
   onSelect?: (value: string) => void;
+  /**
+   * Run after ANY activation, whichever path took it — the surface's own housekeeping.
+   *
+   * A transient surface dismisses itself on invoke, and used to do that inside `onInvoke`. A bound
+   * toggle REPLACES `onInvoke` with its own submit, so the dismissal silently stopped happening for
+   * exactly one control type: the row menu stayed open after a bound toggle was clicked, which is
+   * the one thing every caller of it assumes cannot occur.
+   */
+  afterInvoke?: () => void;
   bound?: BoundToggleRuntime;
 }
 
@@ -67,6 +76,7 @@ export function ActionControl({
   settings,
   onInvoke,
   onSelect,
+  afterInvoke,
   bound,
 }: ActionControlProps): ReactElement {
   const binding = useBoundToggle(action, ctx, bound?.connection);
@@ -102,6 +112,7 @@ export function ActionControl({
   const shown = binding === undefined || binding.state === 'mixed' ? undefined : binding.state;
 
   const submit = (): void => {
+    afterInvoke?.();
     const target = commandTargetOf(action);
     const tracker = bound?.tracker();
     if (!bound || !binding || !target || !tracker || shown === undefined || anyPending) {
@@ -113,21 +124,16 @@ export function ActionControl({
     }
     // ONE command for the whole subject set — the author binds it (`selection.keys` with
     // `bulk: "array"`, or a single key), reusing the invocation machinery rather than inventing a
-    // per-subject fan-out. N pending entries, though: each row's confirmation clears its own.
-    const first = keys[0];
-    if (first === undefined) {
-      return;
-    }
+    // per-subject fan-out. N pending entries, though, all handed to the submitter together: each
+    // row's confirmation clears its own, and a rejection clears every one of them. Beginning the
+    // extras HERE, outside the submitter, left them pending forever when the command failed.
     submitToggle(target, command, ctx, {
       tracker,
       pending: bound.pending,
-      key: pendingKey(first),
+      keys: keys.map(pendingKey),
       request: { current: shown, next: !shown },
       onFailure: bound.onFailure,
     });
-    for (const subject of keys.slice(1)) {
-      bound.pending.begin(pendingKey(subject), !shown, shown);
-    }
   };
 
   return (
@@ -140,8 +146,21 @@ export function ActionControl({
         enabled: enabled && !anyPending && (binding === undefined || shown !== undefined),
         ...(settings === undefined ? {} : { settings }),
         ...(binding === undefined ? {} : { toggle: { state: shown, pending: anyPending } }),
-        onInvoke: binding === undefined ? onInvoke : submit,
-        ...(onSelect === undefined ? {} : { onSelect }),
+        onInvoke:
+          binding === undefined
+            ? () => {
+                onInvoke();
+                afterInvoke?.();
+              }
+            : submit,
+        ...(onSelect === undefined
+          ? {}
+          : {
+              onSelect: (value: string) => {
+                onSelect(value);
+                afterInvoke?.();
+              },
+            }),
       })}
     />
   );
