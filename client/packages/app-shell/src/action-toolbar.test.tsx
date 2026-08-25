@@ -276,7 +276,11 @@ describe('ActionToolbar — bound toggle (`state.table`, ADR-0029 §2, slice 1b-
       target: { kind: 'command', command: 'cmd.setActive', bind: { on: compile('state.next') } },
     });
 
-  function renderBound(fake: ReturnType<typeof fakeConnection>, store = createSelectionStore()) {
+  function renderBound(
+    fake: ReturnType<typeof fakeConnection>,
+    store = createSelectionStore(),
+    over: Partial<ActionModel> = {}
+  ) {
     const submit = vi.fn(() => ({
       correlation: 1,
       state: () => ({ phase: 'sent' }) as never,
@@ -285,7 +289,7 @@ describe('ActionToolbar — bound toggle (`state.table`, ADR-0029 §2, slice 1b-
     }));
     render(
       <ActionToolbar
-        actions={[{ action: boundToggle(), scope: 'view' }]}
+        actions={[{ action: { ...boundToggle(), ...over }, scope: 'view' }]}
         appId="app"
         panelId="panel.x"
         viewId="grid"
@@ -312,6 +316,55 @@ describe('ActionToolbar — bound toggle (`state.table`, ADR-0029 §2, slice 1b-
   }
 
   const button = () => screen.getByRole('button', { name: 'Active' });
+
+  it('is UNAVAILABLE when it has nothing to submit through, even while observing', () => {
+    // A bound toggle with no tracker can still OBSERVE — its state is true information — but it
+    // cannot act, and rendering it enabled makes it a control that answers a click by doing nothing.
+    // It is also what keeps every refusal inside the submit path unreachable from a click.
+    const fake = fakeConnection();
+    const store = createSelectionStore();
+    render(
+      <ActionToolbar
+        actions={[{ action: boundToggle(), scope: 'view' }]}
+        appId="app"
+        panelId="panel.x"
+        viewId="grid"
+        selectionStore={store}
+        settingsService={settings()}
+        invoke={vi.fn()}
+        bound={{
+          connection: fake.runtime,
+          pending: new TogglePendingStore(),
+          surfaceKey: 'panel.x/grid',
+          tracker: () => null, // no command runtime
+          command: () => undefined,
+          onFailure: vi.fn(),
+        }}
+      />
+    );
+    act(() => {
+      store.set({ keys: ['o1'], rows: [{ index: 0, key: 'o1', fields: {} }] });
+    });
+    fake.push([{ key: 'o1', index: 0, fields: { id: 'o1', active: true } }]);
+    expect(button()).toHaveAttribute('aria-pressed', 'true'); // it DOES observe
+    expect(button()).toBeDisabled(); // and cannot act
+  });
+
+  it('a bound toggle in the OVERFLOW observes too — falling off the strip changes nothing', () => {
+    // The overflow is the same surface as the strip beside it. Without the runtime passed through,
+    // an action rendered unavailable purely for having been pushed off the end — which looks exactly
+    // like a toggle whose data says so.
+    const fake = fakeConnection();
+    const { store } = renderBound(fake, createSelectionStore(), { primary: false });
+    act(() => {
+      store.set({ keys: ['o1'], rows: [{ index: 0, key: 'o1', fields: {} }] });
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'More actions' }));
+    fake.push([{ key: 'o1', index: 0, fields: { id: 'o1', active: true } }]);
+    const overflowed = screen.getByRole('button', { name: 'Active' });
+    expect(overflowed).toHaveAttribute('aria-pressed', 'true');
+    expect(overflowed).toBeEnabled();
+  });
 
   it('is UNKNOWN and unavailable with no selection — it opens nothing', () => {
     // No subjects means no question has been asked, and a toggle that cannot say what it is must not

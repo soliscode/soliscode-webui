@@ -938,6 +938,46 @@ describe('bound inline toggles — subject identity and pending (round 3)', () =
     handle.dispose();
   });
 
+  it('a row-scope key resolving to SEVERAL subjects reads unknown, not the first', () => {
+    // A row's identity is one thing. Taking `[0]` would answer about one subject while the control
+    // claims to be about this row — the same silent narrowing `subjectKeys` already refuses a level
+    // up, for a list with an unusable element.
+    const fake = fakeConnection();
+    const many = rowInlineColumn({
+      actions: [
+        scoped({
+          ...byOrderId(),
+          state: {
+            kind: 'table',
+            table: 'orders',
+            key: compile("[row.orderId, 'other']"),
+            column: 'active',
+            keyColumn: 'id',
+          },
+        }),
+      ],
+      appId: 'app',
+      panelId: 'panel.x',
+      viewId: 'grid',
+      labelStyle: 'icon',
+      invoke: vi.fn(),
+      toggles: {
+        pending: new TogglePendingStore(),
+        viewKey: 'panel.x/grid',
+        tracker: { submit: vi.fn() },
+        connection: fake.runtime,
+        command: () => undefined,
+        onFailure: vi.fn(),
+      },
+    });
+    const cell = document.createElement('div');
+    const handle = many?.create(cell);
+    handle?.update(row({ orderId: 'O-7' }, 'r1'));
+    expect(cell.querySelector('button')?.disabled).toBe(true);
+    expect(fake.subscribe).not.toHaveBeenCalled();
+    handle?.dispose();
+  });
+
   it('two cells keep SEPARATE subjects even when transiently showing one row', () => {
     // Subjects are keyed by CELL, not by row: keyed by row, the first to release would delete the
     // entry for both and the survivor's subject would vanish from the filter.

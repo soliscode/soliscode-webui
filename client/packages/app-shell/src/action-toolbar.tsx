@@ -134,6 +134,10 @@ export function ActionToolbar({
         items={overflow}
         labelStyle={labelStyle}
         triggerName="view-toolbar-overflow"
+        // The overflow is the SAME surface as the strip beside it — an action that falls into it
+        // does not stop being a bound toggle, and without this one rendered unavailable purely for
+        // having been pushed off the end.
+        {...(bound === undefined ? {} : { bound })}
         invoke={(action, choice) => {
           invoke(action, ctx, choice);
         }}

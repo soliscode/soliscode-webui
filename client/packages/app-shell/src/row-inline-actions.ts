@@ -310,7 +310,12 @@ function createCell(
       // column's ONE subscription observed. The expression form reads the row it is already given.
       let subject: string | undefined;
       if (source) {
-        subject = subjectKeys(source.key, ctx)[0];
+        // EXACTLY one, or none. A row-scope key that resolves to several subjects is not a row's
+        // identity, and taking the first would silently answer about one of them while the control
+        // claims to be about this row — the same narrowing `subjectKeys` refuses for a list with an
+        // unusable element, one level up.
+        const resolved = subjectKeys(source.key, ctx);
+        subject = resolved.length === 1 ? resolved[0] : undefined;
         seam.setSubject(action, seam.cellId, subject);
       }
       const state = when

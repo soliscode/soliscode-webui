@@ -111,9 +111,24 @@ export function ActionControl({
   // in what it means, which is why the observer keeps them apart even though the surface does not.
   const shown = binding === undefined || binding.state === 'mixed' ? undefined : binding.state;
 
+  // A bound toggle needs somewhere to send its set. Without a tracker or a resolvable command it can
+  // still OBSERVE — its state is true information — but it cannot act, and rendering it enabled would
+  // make it a control that answers a click by doing nothing. Folding this into `enabled` also makes
+  // every refusal inside `submit` unreachable from a click, which is what lets `afterInvoke` fire
+  // unconditionally without dismissing a menu over a control that did nothing.
+  const commandTarget = commandTargetOf(action);
+  const actionable =
+    binding === undefined ||
+    (bound?.tracker() != null &&
+      commandTarget !== undefined &&
+      bound.command(commandTarget.command) !== undefined);
+
   const submit = (): void => {
+    // Unconditional, and before the guards: `afterInvoke` is the surface's housekeeping for "the
+    // user activated this", not for "the command went out". A transient menu must close on the
+    // click either way, or a refused submit leaves it open over a control that did nothing.
     afterInvoke?.();
-    const target = commandTargetOf(action);
+    const target = commandTarget;
     const tracker = bound?.tracker();
     if (!bound || !binding || !target || !tracker || shown === undefined || anyPending) {
       return;
@@ -143,7 +158,8 @@ export function ActionControl({
       {...(data === undefined ? {} : { data })}
       labelStyle={labelStyle}
       action={presentAction(action, {
-        enabled: enabled && !anyPending && (binding === undefined || shown !== undefined),
+        enabled:
+          enabled && actionable && !anyPending && (binding === undefined || shown !== undefined),
         ...(settings === undefined ? {} : { settings }),
         ...(binding === undefined ? {} : { toggle: { state: shown, pending: anyPending } }),
         onInvoke:
