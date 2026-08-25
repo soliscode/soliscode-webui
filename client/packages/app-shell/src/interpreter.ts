@@ -23,7 +23,7 @@ import type {
   TableViewConfig,
 } from '@soliscode/components';
 import { isSafeAssetRef } from '@soliscode/components';
-import { compile, type CompiledExpr } from '@soliscode/expr';
+import { compile, memberPathsOf, referencesRoot, type CompiledExpr } from '@soliscode/expr';
 import { SOUND_DEFAULT_SENTINEL, SOUND_OVERRIDE_WIDGET } from '@soliscode/settings';
 import type { Scope, SettingDeclaration, SettingType } from '@soliscode/settings';
 import { DEFAULT_COLOR_LIGHT, DEFAULT_DENSITY, type ThemeDefinition } from '@soliscode/theme';
@@ -225,6 +225,13 @@ export type ActionTarget =
       command: string;
       bind?: Record<string, CompiledExpr>;
       bulk?: 'per-row' | 'array';
+      /**
+       * A dropdown's chosen param (ADR-0029 §3): the ONE param the user supplies by picking a value.
+       * Present only for `control: "dropdown"`, and validated against the command's declaration —
+       * the param must exist, be `enum`-typed with a non-empty `values[]`, and be the only one the
+       * action leaves unbound.
+       */
+      param?: string;
     }
   | { kind: 'intent'; intent: string; context?: IntentContext }
   /**
@@ -283,7 +290,18 @@ type ActionControl = 'button' | 'toggle' | 'dropdown';
 type ToggleState =
   | { kind: 'setting'; setting: string }
   | { kind: 'when'; when: CompiledExpr }
-  | { kind: 'table'; table: string; key: string; column: string };
+  | {
+      kind: 'table';
+      table: string;
+      key: CompiledExpr;
+      column: string;
+      /**
+       * The table's single declared key column, resolved here so the runtime never re-derives it —
+       * the same derivation the gauge's single-value binding already does, and for the same reason:
+       * the membership filter IS the binding, so the column it filters on cannot be a guess.
+       */
+      keyColumn: string;
+    };
 
 export interface ActionModel {
   id: string;
@@ -313,6 +331,13 @@ export interface ActionModel {
    * second copy here would be two places to disagree about one value.
    */
   state?: ToggleState;
+  /**
+   * A dropdown's declared value set (ADR-0029 §3), resolved from the target command's `param` at
+   * interpret time. Present exactly when `control === 'dropdown'` — the interpreter drops any
+   * dropdown whose param is unusable, so an empty or absent set here is not a state a surface has to
+   * handle.
+   */
+  choiceValues?: string[];
   /**
    * A toggle's two glyphs (ADR-0029 §4). Exclusive with {@link icon} **by control type**: a toggle
    * declares `icons`, a button or dropdown declares `icon`, and using the wrong one drops the action
@@ -1095,19 +1120,12 @@ export function interpret(json: string): AppModel {
     });
   }
 
-  // The scoped action registry is populated as panels are interpreted (panel/view/row `actions[]`), then
-  // completed with the top-level global actions + the lowered menu items (buildActions, below).
-  const actions = new ActionRegistry();
-  const panels = new Map<string, PanelModel>();
-  for (const raw of arr(root['panels'])) {
-    const p = obj(raw);
-    const id = str(p['id']);
-    if (!id) {
-      continue;
-    }
-    panels.set(id, interpretPanel(id, p, actions, tables, gates));
-  }
-
+  // Commands are indexed BEFORE the panels, because an action's publish-mirroring drops need them:
+  // ADR-0029 §1 makes a dropdown's chosen param and a toggle's unbound-required-param rule properties
+  // of the TARGET COMMAND, not of the action alone. Interpreting actions first would have left the
+  // interpreter unable to see the very declaration the rule is about — and a rule that cannot be
+  // evaluated is a rule the server enforces alone, which is the drift the shared vectors exist to
+  // catch. Nothing here depends on panels, so the move is order-only.
   const commands = new Map<string, CommandDefinition>();
   for (const raw of arr(root['commands'])) {
     const c = obj(raw);
@@ -1128,6 +1146,20 @@ export function interpret(json: string): AppModel {
         .map(interpretParam)
         .filter((p) => p.id !== ''),
     });
+  }
+
+  // The scoped action registry is populated as panels are interpreted (panel/view/row `actions[]`), then
+  // completed with the top-level global actions + the lowered menu items (buildActions, below).
+  const actions = new ActionRegistry();
+  const actionDeps: ActionDeps = { commands, tables };
+  const panels = new Map<string, PanelModel>();
+  for (const raw of arr(root['panels'])) {
+    const p = obj(raw);
+    const id = str(p['id']);
+    if (!id) {
+      continue;
+    }
+    panels.set(id, interpretPanel(id, p, actions, tables, gates, actionDeps));
   }
 
   // sounds[] (doc 07): { event, default, userCustomizable } → SoundDeclaration. userCustomizable is true
@@ -1242,7 +1274,7 @@ export function interpret(json: string): AppModel {
     resolveChartAxes(panel.layout);
   }
 
-  const menus = buildActions(root, actions);
+  const menus = buildActions(root, actions, actionDeps);
 
   // Top-level app-declared custom context types (panel linking, ADR-0016 / doc 07).
   const contextTypes: ContextTypeDecl[] = arr(root['contextTypes'])
@@ -1378,7 +1410,14 @@ function commandTarget(t: Json): ActionTarget | null {
     command: string;
     bind?: Record<string, CompiledExpr>;
     bulk?: 'per-row' | 'array';
+    param?: string;
   } = { kind: 'command', command };
+  // Kept verbatim; whether it is REQUIRED, and whether it names a usable param, is a control-type
+  // question and so belongs with the control rules in `interpretAction`, which can see the command.
+  const param = str(t['param']);
+  if (param !== '') {
+    target.param = param;
+  }
   if (rawBulk === 'per-row' || rawBulk === 'array') {
     target.bulk = rawBulk; // `array` (#67 slice 3) collects a `list` param from the selection into one command
   }
@@ -1507,12 +1546,133 @@ function toggleState(value: unknown): ToggleState | null {
       return null; // an unparseable state expression → drop, like any other guard
     }
   }
-  const key = str(raw['key']);
   const column = str(raw['column']);
-  return key !== '' && column !== '' ? { kind: 'table', table, key, column } : null;
+  if (str(raw['key']) === '' || column === '') {
+    return null;
+  }
+  try {
+    const key = guard(raw['key']);
+    // `keyColumn` is filled in by `boundStateUsable`, which is the step that proves the table has
+    // exactly one — parsing cannot know it, and a placeholder that survived validation would be a
+    // filter on the empty column.
+    return key ? { kind: 'table', table, key, column, keyColumn: '' } : null;
+  } catch {
+    return null; // an unparseable key expression → drop, like any other action expression
+  }
 }
 
-function interpretAction(raw: Json, scope: ActionScope['kind']): ActionModel | null {
+/**
+ * Whether a bound toggle's `state.table` can actually observe what it claims (ADR-0029 §2, slice 1b-2).
+ *
+ * Three rules, each mirrored by a publish rejection:
+ *
+ *  - the **table** is declared, has exactly ONE key column, and the named `column` is a declared
+ *    `bool` column of it. A single key column is what makes `state.key` resolve to an identity at all;
+ *    the gauge already requires the same thing, after an unfiltered subscribe once sat behind a
+ *    forever-awaiting dial. (A virtual table has no static schema, so its columns are not checked —
+ *    the same carve-out every other column rule takes.)
+ *  - the **key expression** may not read `selection.rows`. That is the ADR's one settled rule and the
+ *    reason this slice exists: `selection.rows` carries values frozen at the last selection-set
+ *    change, so keying a live subscription off it rebuilds the staleness one layer down. A key must
+ *    be an IDENTITY — `row.key`, `selection.keys`, a literal — never a snapshot.
+ *  - `row.*` resolves only at **row** scope, because no other context carries a row.
+ *
+ * The `selection` check FAILS CLOSED on an unanalysable use: `memberPathsOf` answers `undefined` when
+ * it cannot resolve how `selection` is read, and an expression that cannot be proven not to read
+ * `rows` is not proven safe.
+ */
+function boundStateUsable(
+  state: Extract<ToggleState, { kind: 'table' }>,
+  scope: ActionScope['kind'],
+  deps: ActionDeps
+): boolean {
+  const table = deps.tables.get(state.table);
+  if (!table || table.key.length !== 1) {
+    return false;
+  }
+  state.keyColumn = table.key[0] ?? '';
+  if (table.kind === 'source') {
+    const column = table.columns.find((c) => c.id === state.column);
+    if (!column || column.type !== 'bool') {
+      return false;
+    }
+  }
+  const readsRow = referencesRoot(state.key, 'row');
+  if (readsRow && scope !== 'row') {
+    return false;
+  }
+  const selectionPaths = memberPathsOf(state.key, 'selection');
+  if (
+    referencesRoot(state.key, 'selection') &&
+    (selectionPaths === undefined || selectionPaths.has('rows'))
+  ) {
+    return false;
+  }
+  return true;
+}
+
+/** The declared params of a command target, or `[]` when the command is not declared. */
+function paramsOf(
+  target: Extract<ActionTarget, { kind: 'command' }>,
+  deps: ActionDeps
+): FieldDeclaration[] {
+  return deps.commands.get(target.command)?.params ?? [];
+}
+
+/**
+ * The command's REQUIRED params that the action neither binds nor (for a dropdown) collects.
+ *
+ * "Unbound" is computed against `target.bind`, exactly as ADR-0029 §1 specifies. A command the
+ * document does not declare yields `[]` rather than "everything unbound": the missing-command case is
+ * its own error, and reporting it as a fistful of unbound params would bury it.
+ */
+function unboundRequired(
+  target: Extract<ActionTarget, { kind: 'command' }>,
+  deps: ActionDeps
+): string[] {
+  const bound = new Set(Object.keys(target.bind ?? {}));
+  if (target.param !== undefined) {
+    bound.add(target.param);
+  }
+  return paramsOf(target, deps)
+    .filter((p) => p.required === true && !bound.has(p.id))
+    .map((p) => p.id);
+}
+
+/**
+ * The param a dropdown collects, when the declaration is usable (ADR-0029 §3).
+ *
+ * All four conditions are the same rule seen from different sides — *the user picks one value, from a
+ * known set, for a param nothing else supplies*:
+ *  - `target.param` is declared, and names a param of the target command;
+ *  - that param is `enum`-typed and carries a non-empty `values[]`, so there is something to show
+ *    (server-supplied option lists are §7 and arrive with slice 6);
+ *  - `bind` does not already supply it — a bound param is not the user's to choose;
+ *  - it is the ONLY param left unbound, so picking a value completes the command.
+ */
+function dropdownParam(
+  target: Extract<ActionTarget, { kind: 'command' }>,
+  deps: ActionDeps
+): FieldDeclaration | undefined {
+  const name = target.param;
+  if (name === undefined || Object.hasOwn(target.bind ?? {}, name)) {
+    return undefined;
+  }
+  const params = paramsOf(target, deps);
+  const chosen = params.find((p) => p.id === name);
+  if (!chosen || chosen.type !== 'enum' || (chosen.values ?? []).length === 0) {
+    return undefined;
+  }
+  const bound = new Set(Object.keys(target.bind ?? {}));
+  const unbound = params.filter((p) => !bound.has(p.id));
+  return unbound.length === 1 ? chosen : undefined;
+}
+
+function interpretAction(
+  raw: Json,
+  scope: ActionScope['kind'],
+  deps: ActionDeps
+): ActionModel | null {
   const id = str(raw['name']);
   if (id === '' || id.startsWith(LEGACY_MENU_PREFIX)) {
     return null; // unnamed, or squatting the reserved lowered-menu namespace → dropped
@@ -1520,13 +1680,6 @@ function interpretAction(raw: Json, scope: ActionScope['kind']): ActionModel | n
   const control = actionControl(raw['control']);
   if (control === null) {
     return null; // an unrecognized control — never render it as something else
-  }
-  if (control === 'dropdown') {
-    // Slice 1c. Dropped rather than accepted-and-rendered: with no dropdown rendering, `presentAction`
-    // would emit a plain button, so the document would publish and the user would get a control that
-    // silently is not the one declared. Same rule as the data-backed toggle drop below; both sides
-    // lift together with the feature.
-    return null;
   }
   const isToggle = control === 'toggle';
   // Icons are exclusive BY CONTROL TYPE (§4). A toggle declaring a single `icon` would render the same
@@ -1562,9 +1715,7 @@ function interpretAction(raw: Json, scope: ActionScope['kind']): ActionModel | n
     // defensive half.
     return null;
   }
-  // Slice 1b-2 ships the bound-subscription form, which brings its own live data and so keeps the
-  // reach `state.when` loses. Until then a `table` toggle is dropped rather than rendered inert.
-  if (state?.kind === 'table') {
+  if (state?.kind === 'table' && !boundStateUsable(state, scope, deps)) {
     return null;
   }
   let target: ActionTarget | null;
@@ -1582,11 +1733,41 @@ function interpretAction(raw: Json, scope: ActionScope['kind']): ActionModel | n
   if (target === null) {
     return null;
   }
-  if (state?.kind === 'when' && target.kind !== 'command') {
-    // A data-backed toggle SETS a value, and only a command target carries one. An intent, an
-    // `openPanel` or a builtin would publish cleanly and then refuse every click, because the submit
-    // path has no command to send — the "control that publishes cleanly and is then not the control
-    // that was declared" failure this framework keeps producing. Rejected at publish, dropped here.
+  // ADR-0029 §1: a toggle and a dropdown both SUBMIT, so everything the command needs must already be
+  // bound. An unbound REQUIRED param would publish, render, and then submit a command the server has
+  // to reject — a control that works right up until it is used.
+  if (control !== undefined && control !== 'button' && target.kind === 'command') {
+    if (unboundRequired(target, deps).length > 0) {
+      return null;
+    }
+  }
+  let choiceValues: string[] | undefined;
+  if (control === 'dropdown') {
+    const chosen = target.kind === 'command' ? dropdownParam(target, deps) : undefined;
+    if (!chosen) {
+      return null;
+    }
+    if (target.kind === 'command' && target.bulk !== undefined) {
+      // A dropdown submits ONE command carrying the picked value (§3); it never fans out, and the
+      // invoke path returns before the bulk handling entirely. Declaring `bulk` here would be
+      // metadata that says one thing and does another — dropped, and rejected at publish.
+      return null;
+    }
+    // Resolved HERE, once, rather than by each surface at render. The interpreter is the only place
+    // that has already proved the param usable, so re-deriving it per surface would be six copies of
+    // a rule that has one owner — and would introduce a "surface could not resolve the command"
+    // state that cannot actually happen. (§7's server-supplied options replace this set at OPEN
+    // time; they do not change where the declared set comes from.)
+    choiceValues = [...(chosen.values ?? [])];
+  } else if (target.kind === 'command' && target.param !== undefined) {
+    return null; // `param` is the dropdown's chosen value; on anything else it is dead metadata
+  }
+  if ((state?.kind === 'when' || state?.kind === 'table') && target.kind !== 'command') {
+    // A data-backed toggle SETS a value — BOTH forms — and only a command target carries one. An
+    // intent, an `openPanel` or a builtin would publish cleanly and then refuse every click, because
+    // the submit path has no command to send: the "control that publishes cleanly and is then not the
+    // control that was declared" failure this framework keeps producing. Rejected at publish, dropped
+    // here.
     return null;
   }
   let enabledWhen: CompiledExpr | undefined;
@@ -1614,7 +1795,8 @@ function interpretAction(raw: Json, scope: ActionScope['kind']): ActionModel | n
     ...(raw['primary'] === true ? { primary: true } : {}),
     ...(control !== undefined ? { control } : {}),
     ...(icons !== undefined ? { icons } : {}),
-    ...(state?.kind === 'when' ? { state } : {}),
+    ...(state?.kind === 'when' || state?.kind === 'table' ? { state } : {}),
+    ...(choiceValues === undefined ? {} : { choiceValues }),
   };
 }
 
@@ -1642,9 +1824,9 @@ function toggleIcons(value: unknown): { on: IconRef; off: IconRef } | undefined 
  * ids are dropped (first-wins; the server validator rejects duplicate metadata names — the client drop
  * is defensive).
  */
-function buildActions(root: Json, actions: ActionRegistry): MenuModel[] {
+function buildActions(root: Json, actions: ActionRegistry, deps: ActionDeps): MenuModel[] {
   for (const raw of arr(root['actions']).map(obj)) {
-    const action = interpretAction(raw, 'global');
+    const action = interpretAction(raw, 'global', deps);
     if (action && !actions.register({ kind: 'global' }, action)) {
       console.warn(
         `[actions] duplicate action name "${action.id}" — dropping the later declaration`
@@ -1804,9 +1986,27 @@ function interpretParam(p: Json): FieldDeclaration {
  * empty view leaf (the shell renders an "unsupported" placeholder), keeping the model total.
  */
 /** Register a scope's `actions[]` (or a table view's `rowActions[]`), dropping unrenderable entries. */
-function registerActions(actions: ActionRegistry, scope: ActionScope, raw: unknown[]): void {
+/**
+ * What an action's drops need to see BEYOND the action itself (ADR-0029 §1/§2).
+ *
+ * Bundled rather than passed as two more positional parameters, so a call site cannot transpose them —
+ * the same reasoning `SchemaGates` already carries. Both are read-only indexes built before any action
+ * is interpreted: a dropdown's chosen param and a toggle's unbound-required-param rule are properties
+ * of the target COMMAND, and a bound toggle's state is a property of a declared TABLE.
+ */
+interface ActionDeps {
+  commands: Map<string, CommandDefinition>;
+  tables: Map<string, TableModel>;
+}
+
+function registerActions(
+  actions: ActionRegistry,
+  scope: ActionScope,
+  raw: unknown[],
+  deps: ActionDeps
+): void {
   for (const entry of raw.map(obj)) {
-    const action = interpretAction(entry, scope.kind);
+    const action = interpretAction(entry, scope.kind, deps);
     if (action) {
       actions.register(scope, action);
     }
@@ -1818,9 +2018,10 @@ function interpretPanel(
   p: Json,
   actions: ActionRegistry,
   tables: Map<string, TableModel>,
-  gates: SchemaGates
+  gates: SchemaGates,
+  deps: ActionDeps
 ): PanelModel {
-  registerActions(actions, { kind: 'panel', panelId: id }, arr(p['actions']));
+  registerActions(actions, { kind: 'panel', panelId: id }, arr(p['actions']), deps);
   // One monotonic counter across the whole panel: defaulted view ids are unique and follow
   // document order (depth-first), so per-view workspace state keyed `${panelId}/${viewId}` never
   // collides between leaves of nested splits (doc 07). An explicit `id` is used as-is.
@@ -1828,11 +2029,12 @@ function interpretPanel(
   const leaf = (v: Json): LayoutNode => {
     const viewId = str(v['id']) || `view${String(nextLeaf++)}`;
     // A view's `actions[]` scope to that view; a table view's `config.rowActions[]` scope to its rows.
-    registerActions(actions, { kind: 'view', panelId: id, viewId }, arr(v['actions']));
+    registerActions(actions, { kind: 'view', panelId: id, viewId }, arr(v['actions']), deps);
     registerActions(
       actions,
       { kind: 'row', panelId: id, viewId },
-      arr(obj(v['config'])['rowActions'])
+      arr(obj(v['config'])['rowActions']),
+      deps
     );
     return { kind: 'view', view: interpretView(viewId, v, tables, gates) };
   };

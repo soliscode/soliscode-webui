@@ -275,4 +275,79 @@ class ExprParserTest {
             assertEquals(4, rejects("1 + @").position());
         }
     }
+
+    /**
+     * Root/member analysis (ADR-0029 §2, #148 slice 1b-2). The TS side answers these from its AST
+     * ({@code referencesRoot} / {@code memberPathsOf}); this port has no AST and answers at TOKEN
+     * level, because what the rule needs is narrower than the AST question: a property is always the
+     * IDENT after a DOT, and a root is always an IDENT that is not. The pair is pinned across
+     * languages by {@code metadata/vectors/actions-framework/}; these cover the port's own branches.
+     */
+    @Nested
+    class RootAnalysis {
+
+        @Test
+        void readsRootFindsAFreeIdentifier() {
+            assertTrue(ExprParser.readsRoot("row.key", "row"));
+            assertTrue(ExprParser.readsRoot("selection.keys", "selection"));
+            assertTrue(ExprParser.readsRoot("has(row)", "row"));
+            assertTrue(ExprParser.readsRoot("size(selection.keys) > 0", "selection"));
+        }
+
+        @Test
+        void readsRootIgnoresTheSameNameUsedAsAPROPERTY() {
+            // `foo.row` does not read `row` — the whole point of the not-preceded-by-DOT rule.
+            assertFalse(ExprParser.readsRoot("foo.row", "row"));
+            assertFalse(ExprParser.readsRoot("a.selection.keys", "selection"));
+        }
+
+        @Test
+        void readsRootIsFalseWhenTheRootIsAbsent() {
+            assertFalse(ExprParser.readsRoot("1 + 2", "row"));
+            assertFalse(ExprParser.readsRoot("'row'", "row")); // a STRING, not an identifier
+        }
+
+        @Test
+        void readsMemberFindsExactlyThePair() {
+            assertTrue(ExprParser.readsMember("selection.rows[0].id", "selection", "rows"));
+            assertTrue(ExprParser.readsMember("size(selection.rows) > 1", "selection", "rows"));
+            assertFalse(ExprParser.readsMember("selection.keys", "selection", "rows"));
+            assertFalse(ExprParser.readsMember("row.rows", "selection", "rows"));
+            // A property named `selection` followed by `.rows` is not the ROOT `selection`.
+            assertFalse(ExprParser.readsMember("a.selection.rows", "selection", "rows"));
+        }
+
+        @Test
+        void readsMemberIsFalseWhenTheRootEndsTheExpression() {
+            // The two-token lookahead must not run off the end.
+            assertFalse(ExprParser.readsMember("selection", "selection", "rows"));
+            assertFalse(ExprParser.readsMember("selection.", "selection", "rows"));
+        }
+
+        @Test
+        void resolvesMembersAcceptsStaticMemberAccessOnly() {
+            assertTrue(ExprParser.resolvesMembers("selection.keys", "selection"));
+            assertTrue(ExprParser.resolvesMembers("selection.rows[0].id", "selection"));
+            assertTrue(ExprParser.resolvesMembers("1 + 2", "selection")); // never mentions it
+        }
+
+        @Test
+        void resolvesMembersRejectsWhatCannotBeKnownStatically() {
+            // The fail-closed half: a caller proving an expression does NOT read some member cannot do
+            // so when the member is computed, or when the root is passed whole.
+            assertFalse(ExprParser.resolvesMembers("selection[app.id]", "selection"));
+            assertFalse(ExprParser.resolvesMembers("has(selection)", "selection"));
+            assertFalse(ExprParser.resolvesMembers("selection", "selection"));
+            assertFalse(ExprParser.resolvesMembers("selection == 1", "selection"));
+        }
+
+        @Test
+        void anUntokenizableSourceAnswersFalseRatherThanThrowing() {
+            // The caller has already reported the parse error; a second complaint about a string
+            // nobody can read helps no one.
+            assertFalse(ExprParser.readsRoot("1 + @", "row"));
+            assertFalse(ExprParser.readsMember("1 + @", "selection", "rows"));
+            assertTrue(ExprParser.resolvesMembers("1 + @", "selection"));
+        }
+    }
 }

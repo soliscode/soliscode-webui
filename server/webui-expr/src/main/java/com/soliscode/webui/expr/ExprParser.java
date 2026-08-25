@@ -134,6 +134,96 @@ public final class ExprParser {
         return source.substring(start, end);
     }
 
+
+    /**
+     * Whether {@code source} reads {@code root} as a free identifier — the base of a member chain, or
+     * the whole value.
+     *
+     * <p>Token-level, deliberately. The TS side answers this from its AST ({@code referencesRoot} /
+     * {@code memberPathsOf}); this port has no AST, and porting one would be a second implementation
+     * of a subtle rule — the two-gate drift this repo has already been bitten by. What it needs to
+     * decide is narrower than the AST question: "does this expression mention `selection.rows`", which
+     * a token scan answers exactly, because a property is always the IDENT after a DOT and a root is
+     * always an IDENT that is not. The pair is pinned by the shared action vectors.
+     *
+     * <p>A source that will not tokenize answers {@code false}: the caller has already reported the
+     * parse error, and a second complaint about a string nobody can read helps no one.
+     */
+    public static boolean readsRoot(final String source, final String root) {
+        final List<Token> toks = tokensOrEmpty(source);
+        for (int i = 0; i < toks.size(); i++) {
+            if (isRootIdent(toks, i, root)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /** Whether {@code source} reads {@code root.member} specifically (e.g. {@code selection.rows}). */
+    public static boolean readsMember(final String source, final String root, final String member) {
+        final List<Token> toks = tokensOrEmpty(source);
+        for (int i = 0; i < toks.size(); i++) {
+            if (isRootIdent(toks, i, root)
+                    && i + 2 < toks.size()
+                    && toks.get(i + 1).type() == TokenType.OP
+                    && ".".equals(toks.get(i + 1).value())
+                    && toks.get(i + 2).type() == TokenType.IDENT
+                    && member.equals(toks.get(i + 2).value())) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    /**
+     * Whether EVERY use of {@code root} names a member statically — {@code root.x}, never {@code
+     * root[expr]} or a bare {@code root} passed whole.
+     *
+     * <p>The fail-closed half: a caller that must prove an expression does NOT read some member cannot
+     * do so when the member is computed at runtime, so it needs to know that it cannot. Mirrors the TS
+     * {@code memberPathsOf} returning {@code undefined} for exactly these two shapes.
+     */
+    public static boolean resolvesMembers(final String source, final String root) {
+        final List<Token> toks = tokensOrEmpty(source);
+        for (int i = 0; i < toks.size(); i++) {
+            if (!isRootIdent(toks, i, root)) {
+                continue;
+            }
+            if (i + 1 >= toks.size() || toks.get(i + 1).type() != TokenType.OP) {
+                return false; // a bare `root` — the whole object
+            }
+            final String next = toks.get(i + 1).value();
+            if ("[".equals(next)) {
+                return false; // `root[expr]` names a property only known at runtime
+            }
+            if (!".".equals(next)) {
+                return false; // `root` used as a value: `has(root)`, `root == x`, …
+            }
+        }
+        return true;
+    }
+
+    /** An IDENT equal to {@code root} that is NOT a property (i.e. not preceded by a DOT). */
+    private static boolean isRootIdent(final List<Token> toks, final int i, final String root) {
+        final Token token = toks.get(i);
+        if (token.type() != TokenType.IDENT || !root.equals(token.value())) {
+            return false;
+        }
+        if (i == 0) {
+            return true;
+        }
+        final Token previous = toks.get(i - 1);
+        return previous.type() != TokenType.OP || !".".equals(previous.value());
+    }
+
+    private static List<Token> tokensOrEmpty(final String source) {
+        try {
+            return tokenize(source);
+        } catch (final ExprParseException e) {
+            return List.of();
+        }
+    }
+
     private enum TokenType { NUM, STR, IDENT, OP, EOF }
 
     private record Token(TokenType type, String value, int pos) { }

@@ -3053,7 +3053,7 @@
       }
     },
     {
-      "name": "slice 1a: the dropdown control is rejected at publish AND dropped — both lift in 1c",
+      "name": "ADR-0029 §3: a well-formed dropdown is accepted and kept",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -3104,6 +3104,1332 @@
                 "name": "d",
                 "label": "D",
                 "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["d"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown declaring a toggle's `state` is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                },
+                "state": {
+                  "setting": "grid.quickSearch"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'state' is only valid on a toggle"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown declaring `icons` is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                },
+                "icons": {
+                  "on": "check",
+                  "off": "close"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'icons' is only valid on a toggle"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown with a NON-STRING param is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": 7,
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a dropdown requires a 'param' to collect"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown whose enum declares a NON-STRING value is rejected at publish — the client cannot see it, and keeps the string subset",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", 7]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["declares a non-string value"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["d"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown declaring `bulk` is rejected and dropped — it submits ONE command",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  },
+                  "bulk": "per-row"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a dropdown does not support 'bulk'"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown with no 'param' is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a dropdown requires a 'param' to collect"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown whose param is not a param of the command is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "nope",
+                  "bind": {
+                    "orderId": "'o1'",
+                    "venue": "'LSE'"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is not a param of command"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown over a NON-enum param is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "orderId",
+                  "bind": {
+                    "venue": "'LSE'"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a dropdown requires an 'enum' param"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown whose enum param declares no values is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": []
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["declares no values"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown that also BINDS its own param is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'",
+                    "venue": "'LSE'"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must not also be bound"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown leaving a SECOND param unbound is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["is not bound"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §3: a dropdown with a NON-command target is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "control": "dropdown",
+                "icon": "globe",
                 "target": {
                   "builtin": "settings"
                 }
@@ -3116,11 +4442,141 @@
             "id": "s",
             "plugin": "p"
           }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
         ]
       },
       "server": {
         "valid": false,
-        "errorsContain": ["not supported yet"]
+        "errorsContain": ["a dropdown requires a 'command' target"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §1: 'param' on a NON-dropdown is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "d",
+                "label": "D",
+                "target": {
+                  "command": "cmd.setVenue",
+                  "param": "venue",
+                  "bind": {
+                    "orderId": "'o1'"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setVenue",
+            "title": "Set venue",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "orderId",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "venue",
+                "type": "enum",
+                "required": true,
+                "values": ["LSE", "XETR"]
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'param' is only valid on a dropdown"]
       },
       "client": {
         "actionIds": [],
@@ -4366,6 +5822,1669 @@
       }
     },
     {
+      "name": "ADR-0029 §2: a bound (`state.table`) toggle is accepted and kept at ROW scope",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          },
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              },
+              {
+                "id": "status",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "twoKeys",
+            "type": "source",
+            "source": "s",
+            "key": ["a", "b"],
+            "columns": [
+              {
+                "id": "a",
+                "type": "string"
+              },
+              {
+                "id": "b",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              }
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "act",
+                    "label": "Active",
+                    "control": "toggle",
+                    "icons": {
+                      "on": "check",
+                      "off": "close"
+                    },
+                    "state": {
+                      "table": "orders",
+                      "key": "row.key",
+                      "column": "active"
+                    },
+                    "target": {
+                      "command": "cmd.setActive",
+                      "bind": {
+                        "on": "state.next"
+                      }
+                    },
+                    "placement": "row-inline"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setActive",
+            "title": "Set active",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "on",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": ["act"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §2: a bound toggle keyed on `selection.keys` is accepted at VIEW scope — the reach it exists for",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          },
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              },
+              {
+                "id": "status",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "twoKeys",
+            "type": "source",
+            "source": "s",
+            "key": ["a", "b"],
+            "columns": [
+              {
+                "id": "a",
+                "type": "string"
+              },
+              {
+                "id": "b",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              }
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              },
+              "actions": [
+                {
+                  "name": "act",
+                  "label": "Active",
+                  "control": "toggle",
+                  "icons": {
+                    "on": "check",
+                    "off": "close"
+                  },
+                  "state": {
+                    "table": "orders",
+                    "key": "selection.keys",
+                    "column": "active"
+                  },
+                  "target": {
+                    "command": "cmd.setActive",
+                    "bind": {
+                      "on": "state.next"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setActive",
+            "title": "Set active",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "on",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "view",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": ["act"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §2: a bound toggle keyed on `selection.rows` is rejected and dropped — a snapshot is not an identity",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          },
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              },
+              {
+                "id": "status",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "twoKeys",
+            "type": "source",
+            "source": "s",
+            "key": ["a", "b"],
+            "columns": [
+              {
+                "id": "a",
+                "type": "string"
+              },
+              {
+                "id": "b",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              }
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              },
+              "actions": [
+                {
+                  "name": "act",
+                  "label": "Active",
+                  "control": "toggle",
+                  "icons": {
+                    "on": "check",
+                    "off": "close"
+                  },
+                  "state": {
+                    "table": "orders",
+                    "key": "selection.rows[0].id",
+                    "column": "active"
+                  },
+                  "target": {
+                    "command": "cmd.setActive",
+                    "bind": {
+                      "on": "state.next"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setActive",
+            "title": "Set active",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "on",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["may not read 'selection.rows'"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "view",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §2: a bound toggle whose use of `selection` cannot be analysed is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          },
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              },
+              {
+                "id": "status",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "twoKeys",
+            "type": "source",
+            "source": "s",
+            "key": ["a", "b"],
+            "columns": [
+              {
+                "id": "a",
+                "type": "string"
+              },
+              {
+                "id": "b",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              }
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              },
+              "actions": [
+                {
+                  "name": "act",
+                  "label": "Active",
+                  "control": "toggle",
+                  "icons": {
+                    "on": "check",
+                    "off": "close"
+                  },
+                  "state": {
+                    "table": "orders",
+                    "key": "selection[app.id]",
+                    "column": "active"
+                  },
+                  "target": {
+                    "command": "cmd.setActive",
+                    "bind": {
+                      "on": "state.next"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setActive",
+            "title": "Set active",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "on",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["cannot be analysed"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "view",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §2: a bound toggle reading `row` outside row scope is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          },
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              },
+              {
+                "id": "status",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "twoKeys",
+            "type": "source",
+            "source": "s",
+            "key": ["a", "b"],
+            "columns": [
+              {
+                "id": "a",
+                "type": "string"
+              },
+              {
+                "id": "b",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              }
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              },
+              "actions": [
+                {
+                  "name": "act",
+                  "label": "Active",
+                  "control": "toggle",
+                  "icons": {
+                    "on": "check",
+                    "off": "close"
+                  },
+                  "state": {
+                    "table": "orders",
+                    "key": "row.key",
+                    "column": "active"
+                  },
+                  "target": {
+                    "command": "cmd.setActive",
+                    "bind": {
+                      "on": "state.next"
+                    }
+                  }
+                }
+              ]
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setActive",
+            "title": "Set active",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "on",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["carries no row"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "view",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §2: a bound toggle over an undeclared table is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          },
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              },
+              {
+                "id": "status",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "twoKeys",
+            "type": "source",
+            "source": "s",
+            "key": ["a", "b"],
+            "columns": [
+              {
+                "id": "a",
+                "type": "string"
+              },
+              {
+                "id": "b",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              }
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "act",
+                    "label": "Active",
+                    "control": "toggle",
+                    "icons": {
+                      "on": "check",
+                      "off": "close"
+                    },
+                    "state": {
+                      "table": "nope",
+                      "key": "row.key",
+                      "column": "active"
+                    },
+                    "target": {
+                      "command": "cmd.setActive",
+                      "bind": {
+                        "on": "state.next"
+                      }
+                    },
+                    "placement": "row-inline"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setActive",
+            "title": "Set active",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "on",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown table: nope"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §2: a bound toggle over a table with TWO key columns is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          },
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              },
+              {
+                "id": "status",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "twoKeys",
+            "type": "source",
+            "source": "s",
+            "key": ["a", "b"],
+            "columns": [
+              {
+                "id": "a",
+                "type": "string"
+              },
+              {
+                "id": "b",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              }
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "act",
+                    "label": "Active",
+                    "control": "toggle",
+                    "icons": {
+                      "on": "check",
+                      "off": "close"
+                    },
+                    "state": {
+                      "table": "twoKeys",
+                      "key": "row.key",
+                      "column": "active"
+                    },
+                    "target": {
+                      "command": "cmd.setActive",
+                      "bind": {
+                        "on": "state.next"
+                      }
+                    },
+                    "placement": "row-inline"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setActive",
+            "title": "Set active",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "on",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["exactly one"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §2: a bound toggle over a NON-BOOL column is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          },
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              },
+              {
+                "id": "status",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "twoKeys",
+            "type": "source",
+            "source": "s",
+            "key": ["a", "b"],
+            "columns": [
+              {
+                "id": "a",
+                "type": "string"
+              },
+              {
+                "id": "b",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              }
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "act",
+                    "label": "Active",
+                    "control": "toggle",
+                    "icons": {
+                      "on": "check",
+                      "off": "close"
+                    },
+                    "state": {
+                      "table": "orders",
+                      "key": "row.key",
+                      "column": "status"
+                    },
+                    "target": {
+                      "command": "cmd.setActive",
+                      "bind": {
+                        "on": "state.next"
+                      }
+                    },
+                    "placement": "row-inline"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setActive",
+            "title": "Set active",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "on",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires a 'bool' column"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §2: a bound toggle over an undeclared column is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          },
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              },
+              {
+                "id": "status",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "twoKeys",
+            "type": "source",
+            "source": "s",
+            "key": ["a", "b"],
+            "columns": [
+              {
+                "id": "a",
+                "type": "string"
+              },
+              {
+                "id": "b",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              }
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "act",
+                    "label": "Active",
+                    "control": "toggle",
+                    "icons": {
+                      "on": "check",
+                      "off": "close"
+                    },
+                    "state": {
+                      "table": "orders",
+                      "key": "row.key",
+                      "column": "nope"
+                    },
+                    "target": {
+                      "command": "cmd.setActive",
+                      "bind": {
+                        "on": "state.next"
+                      }
+                    },
+                    "placement": "row-inline"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setActive",
+            "title": "Set active",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "on",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown column: nope"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §2: a bound toggle whose key will not parse is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          },
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              },
+              {
+                "id": "status",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "twoKeys",
+            "type": "source",
+            "source": "s",
+            "key": ["a", "b"],
+            "columns": [
+              {
+                "id": "a",
+                "type": "string"
+              },
+              {
+                "id": "b",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              }
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "act",
+                    "label": "Active",
+                    "control": "toggle",
+                    "icons": {
+                      "on": "check",
+                      "off": "close"
+                    },
+                    "state": {
+                      "table": "orders",
+                      "key": "row.",
+                      "column": "active"
+                    },
+                    "target": {
+                      "command": "cmd.setActive",
+                      "bind": {
+                        "on": "state.next"
+                      }
+                    },
+                    "placement": "row-inline"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setActive",
+            "title": "Set active",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "on",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["not a valid action expression"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §2: a bound toggle with a NON-command target is rejected and dropped",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          },
+          {
+            "id": "orders",
+            "type": "source",
+            "source": "s",
+            "key": ["id"],
+            "columns": [
+              {
+                "id": "id",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              },
+              {
+                "id": "status",
+                "type": "string"
+              }
+            ]
+          },
+          {
+            "id": "twoKeys",
+            "type": "source",
+            "source": "s",
+            "key": ["a", "b"],
+            "columns": [
+              {
+                "id": "a",
+                "type": "string"
+              },
+              {
+                "id": "b",
+                "type": "string"
+              },
+              {
+                "id": "active",
+                "type": "bool"
+              }
+            ]
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ],
+                "rowActions": [
+                  {
+                    "name": "act",
+                    "label": "Active",
+                    "control": "toggle",
+                    "icons": {
+                      "on": "check",
+                      "off": "close"
+                    },
+                    "state": {
+                      "table": "orders",
+                      "key": "row.key",
+                      "column": "active"
+                    },
+                    "target": {
+                      "builtin": "settings"
+                    },
+                    "placement": "row-inline"
+                  }
+                ]
+              }
+            }
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.setActive",
+            "title": "Set active",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "on",
+                "type": "bool"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a data-backed toggle requires a 'command' target"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "row",
+              "panelId": "panel.x",
+              "viewId": "grid"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
       "name": "ADR-0029 §2: a data-backed toggle with a NON-command target is rejected and dropped",
       "metadata": {
         "metadataVersion": "1.0",
@@ -4804,100 +7923,6 @@
       "server": {
         "valid": false,
         "errorsContain": ["requires a 'target'"]
-      },
-      "client": {
-        "actionIds": [],
-        "scopedActions": [
-          {
-            "scope": {
-              "kind": "row",
-              "panelId": "panel.x",
-              "viewId": "grid"
-            },
-            "ids": []
-          }
-        ]
-      }
-    },
-    {
-      "name": "slice 1b-2: the bound (`state.table`) form is rejected and dropped",
-      "metadata": {
-        "metadataVersion": "1.0",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "tables": [
-          {
-            "id": "t",
-            "type": "source",
-            "key": ["c"],
-            "columns": [
-              {
-                "id": "c",
-                "type": "string"
-              }
-            ],
-            "source": "s"
-          }
-        ],
-        "settings": [
-          {
-            "id": "grid.quickSearch",
-            "title": "Quick search",
-            "type": "boolean",
-            "default": false,
-            "scopes": ["global", "app", "panel"]
-          }
-        ],
-        "panels": [
-          {
-            "id": "panel.x",
-            "title": "X",
-            "view": {
-              "id": "grid",
-              "type": "table",
-              "table": "t",
-              "config": {
-                "columns": [
-                  {
-                    "ref": "c"
-                  }
-                ],
-                "rowActions": [
-                  {
-                    "name": "act",
-                    "label": "Active",
-                    "control": "toggle",
-                    "icons": {
-                      "on": "check",
-                      "off": "close"
-                    },
-                    "state": {
-                      "table": "orders",
-                      "key": "row.key",
-                      "column": "active"
-                    },
-                    "placement": "row-inline",
-                    "target": {
-                      "builtin": "settings"
-                    }
-                  }
-                ]
-              }
-            }
-          }
-        ],
-        "dataSources": [
-          {
-            "id": "s",
-            "plugin": "p"
-          }
-        ]
-      },
-      "server": {
-        "valid": false,
-        "errorsContain": ["not supported yet"]
       },
       "client": {
         "actionIds": [],

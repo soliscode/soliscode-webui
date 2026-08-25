@@ -6,11 +6,12 @@
  * host's wiring stays addressable in tests and by panel-linking. The panel catalog moved into the
  * catalog dialog (ADR-0022 slice 3; catalog-dialog.tsx).
  */
-import { LabeledAction, type LabelStyle } from '@soliscode/components';
+import { type LabelStyle } from '@soliscode/components';
 import type { SettingsService } from '@soliscode/settings';
 import { useMemo, type ReactElement } from 'react';
 
-import { presentAction, useSettingsRefresh } from './action-presentation.js';
+import { ActionControl, type BoundToggleRuntime } from './action-control.js';
+import { useSettingsRefresh } from './action-presentation.js';
 import type { ActionModel, ActionRegistry, ActionTarget, MenuModel } from './interpreter.js';
 
 export interface MenuBarProps {
@@ -22,7 +23,10 @@ export interface MenuBarProps {
   /** The menu bar's effective label-style (`chrome.menubar.labelStyle`: user setting → app default → framework). */
   labelStyle: LabelStyle;
   /** Invoke an action against the app/global context (openPanel/builtin, or a command modal, ADR-0019 B5a). */
-  invoke: (action: ActionModel) => void;
+  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  invoke: (action: ActionModel, choice?: string) => void;
+  /** What a BOUND toggle (ADR-0029 §2) needs; omitted, one renders unknown-and-unavailable. */
+  bound?: BoundToggleRuntime;
   /**
    * The settings service + app id, so a global settings-backed toggle in the menu reflects its state
    * (ADR-0029 §2). Without them such a toggle would still *write* on click — `invokeAction` owns that —
@@ -58,27 +62,35 @@ function itemData(target: ActionTarget): Record<string, string> {
   return target.kind === 'builtin' ? { 'data-builtin': target.action } : {};
 }
 
-/** Render one action through the shared primitive, invoking it (against the app context) on click. */
+/** Render one action through the shared control, invoking it (against the app context) on click. */
 function renderAction(
   action: ActionModel,
   labelStyle: LabelStyle,
-  invoke: (action: ActionModel) => void,
-  settings: { service: SettingsService; appId: string; ctx: Record<string, unknown> } | undefined
+  invoke: (action: ActionModel, choice?: string) => void,
+  settings: { service: SettingsService; appId: string; ctx: Record<string, unknown> } | undefined,
+  bound: BoundToggleRuntime | undefined
 ): ReactElement {
   return (
-    <LabeledAction
+    <ActionControl
       key={action.id}
       name={action.id}
       size="small"
       labelStyle={labelStyle}
       data={itemData(action.target)}
-      action={presentAction(action, {
-        enabled: true,
-        ...(settings !== undefined ? { settings } : {}),
-        onInvoke: () => {
-          invoke(action);
-        },
-      })}
+      action={action}
+      // The menu bar carries only the app context — no selection, no row. A bound toggle here keys
+      // off a literal or an id; one that reads `selection`/`row` resolves no subjects and renders
+      // unknown, which is the honest answer for a surface that has neither.
+      ctx={settings?.ctx ?? {}}
+      enabled
+      {...(settings === undefined ? {} : { settings })}
+      {...(bound === undefined ? {} : { bound })}
+      onInvoke={() => {
+        invoke(action);
+      }}
+      onSelect={(value) => {
+        invoke(action, value);
+      }}
     />
   );
 }
@@ -91,6 +103,7 @@ export function MenuBar({
   invoke,
   settingsService,
   appId,
+  bound,
 }: MenuBarProps): ReactElement | null {
   // The menu bar's context is the app — no panel, no view — so every toggle here resolves to `app`
   // scope, which is exactly what `settingScopeForAction('global')` gives them.
@@ -137,13 +150,13 @@ export function MenuBar({
               return null; // unknown item type — render nothing
             }
             const action = actions.get(item.actionId);
-            return action ? renderAction(action, labelStyle, invoke, settings) : null;
+            return action ? renderAction(action, labelStyle, invoke, settings, bound) : null;
           })}
         </div>
       ))}
       {globalActions.length > 0 && (
         <div className="sc-menu" data-menu="__actions__" style={{ display: 'flex', gap: '8px' }}>
-          {globalActions.map((action) => renderAction(action, labelStyle, invoke, settings))}
+          {globalActions.map((action) => renderAction(action, labelStyle, invoke, settings, bound))}
         </div>
       )}
     </nav>

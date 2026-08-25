@@ -17,21 +17,35 @@ import {
   type RowAffordance,
 } from '@soliscode/components';
 import type { CommandDefinition } from '@soliscode/components';
-import type { PanelRow } from '@soliscode/connection';
+import type { ConnectionClient, PanelRow } from '@soliscode/connection';
 import type { CommandTracker } from '@soliscode/data';
 import { memberPathsOf, type CompiledExpr, type ExprContext } from '@soliscode/expr';
 
 import { buildScopeContext, evaluateAction } from './action-context.js';
+import { createBoundToggleObserver, type BoundToggleObserver } from './bound-toggle.js';
 import type { ScopedAction } from './action-placement.js';
 import { presentAction } from './action-presentation.js';
 import { commandTargetOf, submitToggle } from './toggle-invoke.js';
 import { toggleKey, type TogglePendingStore } from './toggle-pending.js';
 import { resolveToggleState } from './toggle-state.js';
+import { subjectKeys } from './use-bound-toggle.js';
 import type { ActionModel } from './interpreter.js';
 
 /** A data-backed toggle's state expression, when the action is one. */
 function stateExpr(action: ActionModel): CompiledExpr | undefined {
   return action.state?.kind === 'when' ? action.state.when : undefined;
+}
+
+/** A BOUND toggle's state source, when the action is one (ADR-0029 §2, slice 1b-2). */
+function boundState(
+  action: ActionModel
+): Extract<ActionModel['state'], { kind: 'table' }> | undefined {
+  return action.state?.kind === 'table' ? action.state : undefined;
+}
+
+/** Whether this action is a data-backed toggle at all, in either form. */
+function isDataToggle(action: ActionModel): boolean {
+  return stateExpr(action) !== undefined || boundState(action) !== undefined;
 }
 
 /** Roughly one affordance's width, for the fixed synthetic column. */
@@ -69,7 +83,8 @@ export interface RowInlineDeps {
   viewId: string;
   /** The container's effective label-style; inline affordances are usually icon-only. */
   labelStyle: LabelStyle;
-  invoke: (action: ActionModel, ctx: ExprContext) => void;
+  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  invoke: (action: ActionModel, ctx: ExprContext, choice?: string) => void;
   /**
    * Data-backed toggles (ADR-0029 §2, slice 1b-1b). Omitted by a caller with no command runtime —
    * such a toggle then renders its state and refuses the click rather than throwing, which is the
@@ -88,6 +103,11 @@ export interface RowInlineDeps {
      */
     viewKey: string;
     tracker: Pick<CommandTracker, 'submit'> | null;
+    /**
+     * The live connection, for a BOUND toggle (`state.table`). Omitted, such a toggle renders
+     * unknown-and-unavailable — the honest answer for a surface that cannot observe.
+     */
+    connection?: Pick<ConnectionClient, 'subscribe'>;
     command: (id: string) => CommandDefinition | undefined;
     onFailure: (message: string) => void;
   };
@@ -103,11 +123,69 @@ export function rowInlineColumn(deps: RowInlineDeps): RowActionColumn | undefine
     return undefined;
   }
   const toggles = deps.toggles;
+  // ONE observer per bound action, owned by the COLUMN and shared by every pooled cell — never one
+  // per cell. Fifty visible rows would otherwise open fifty subscriptions of a 200-per-session
+  // budget, from a single grid. Its subject set is the union of the keys the cells are currently
+  // bound to, so it tracks the viewport without the viewport driving its window.
+  const observers = new Map<string, BoundToggleObserver>();
+  // action id → (CELL id → subject key). Keyed by cell rather than by row: a cell is the thing that
+  // holds a binding, and two cells transiently showing the same row (a rebind mid-scroll) would
+  // otherwise conflate into one entry that the first to release deletes for both.
+  const subjects = new Map<string, Map<string, string>>();
+  let nextCellId = 0;
+  const listeners = new Set<() => void>();
+  const observerFor = (action: ActionModel): BoundToggleObserver | undefined => {
+    const bound = boundState(action);
+    const connection = toggles?.connection;
+    if (!bound || !connection) {
+      return undefined;
+    }
+    let observer = observers.get(action.id);
+    if (!observer) {
+      observer = createBoundToggleObserver({
+        connection,
+        table: bound.table,
+        keyColumn: bound.keyColumn,
+        column: bound.column,
+      });
+      observer.subscribe(() => {
+        for (const listener of [...listeners]) {
+          listener();
+        }
+      });
+      observers.set(action.id, observer);
+    }
+    return observer;
+  };
+  /** Record (or drop) one cell's subject for an action, and re-point the observer at the union. */
+  const setSubject = (action: ActionModel, cellId: string, subject: string | undefined): void => {
+    const observer = observerFor(action);
+    if (!observer) {
+      return;
+    }
+    let byCell = subjects.get(action.id);
+    if (!byCell) {
+      byCell = new Map();
+      subjects.set(action.id, byCell);
+    }
+    if (subject === undefined) {
+      byCell.delete(cellId);
+    } else {
+      byCell.set(cellId, subject);
+    }
+    observer.setSubjects([...byCell.values()]);
+  };
   return {
     width: inline.length * AFFORDANCE_WIDTH_PX,
-    create: (cell) => createCell(cell, inline, deps),
+    create: (cell) =>
+      createCell(cell, inline, deps, {
+        observerFor,
+        setSubject,
+        listeners,
+        cellId: `c${String(nextCellId++)}`,
+      }),
     // The grid's teardown is the only moment that means "this view is gone". A pending set is keyed by
-    // (view, action, row) and clears when the DATA agrees, so one whose row or view disappears first —
+    // (view, action, subject) and clears when the DATA agrees, so one whose row or view disappears first —
     // a successful command whose row is then deleted, a panel closed mid-flight — has nothing left to
     // clear it and would sit in the store for the life of the shell, ready to render a returning row
     // as pending on the strength of a set that finished long ago. A cell's `dispose` cannot do this
@@ -116,6 +194,12 @@ export function rowInlineColumn(deps: RowInlineDeps): RowActionColumn | undefine
       ? {
           dispose: () => {
             toggles.pending.clearView(toggles.viewKey);
+            for (const observer of observers.values()) {
+              observer.dispose();
+            }
+            observers.clear();
+            subjects.clear();
+            listeners.clear();
           },
         }
       : {}),
@@ -151,10 +235,20 @@ function watchedFields(action: ActionModel): Set<string> | undefined {
   return fields;
 }
 
+/** The column-owned observer seam a cell reads its bound state through. */
+interface BoundSeam {
+  observerFor: (action: ActionModel) => BoundToggleObserver | undefined;
+  setSubject: (action: ActionModel, cellId: string, subject: string | undefined) => void;
+  listeners: Set<() => void>;
+  /** This cell's identity in the column's subject bookkeeping — stable for its whole life. */
+  cellId: string;
+}
+
 function createCell(
   cell: HTMLElement,
   actions: ActionModel[],
-  deps: RowInlineDeps
+  deps: RowInlineDeps,
+  seam: BoundSeam
 ): RowActionCellHandle {
   // One control per action, built ONCE for the life of the pooled cell and updated in place. The grid
   // rewrites a cell's textContent on every bind, which is why these live in their own column.
@@ -208,9 +302,36 @@ function createCell(
       // observed through a subscription because the grid re-renders this cell on every delta — which
       // is the whole reason ADR-0029's amendment moved these controls into the row.
       const when = stateExpr(action);
-      const state = when ? resolveToggleState(when, ctx) : undefined;
+      // NOT named `bound` — that is this cell's bound ROW, and shadowing it here made every
+      // invocation below resolve a toggle's state source where it wanted the row. The compiler
+      // caught it; the lesson is the project's own `HiddenField` rule, one scope in.
+      const source = boundState(action);
+      // A BOUND toggle resolves its subject from the row, tells the column, and reads the value the
+      // column's ONE subscription observed. The expression form reads the row it is already given.
+      let subject: string | undefined;
+      if (source) {
+        // EXACTLY one, or none. A row-scope key that resolves to several subjects is not a row's
+        // identity, and taking the first would silently answer about one of them while the control
+        // claims to be about this row — the same narrowing `subjectKeys` refuses for a list with an
+        // unusable element, one level up.
+        const resolved = subjectKeys(source.key, ctx);
+        subject = resolved.length === 1 ? resolved[0] : undefined;
+        seam.setSubject(action, seam.cellId, subject);
+      }
+      const state = when
+        ? resolveToggleState(when, ctx)
+        : subject === undefined
+          ? undefined
+          : seam.observerFor(action)?.stateOf(subject);
+      // Keyed by the SUBJECT, which for the expression form IS the row and for the bound form is
+      // whatever `state.key` resolved to. Keying a bound toggle by `row.key` would display and clear
+      // pending against an identity the command never mentioned — and two rows sharing one subject
+      // would leave the second clickable, able to submit a duplicate set.
+      const subjectKey = source ? subject : current.key;
       const key =
-        when && deps.toggles ? toggleKey(deps.toggles.viewKey, action.id, current.key) : undefined;
+        isDataToggle(action) && deps.toggles && subjectKey !== undefined
+          ? toggleKey(deps.toggles.viewKey, action.id, subjectKey)
+          : undefined;
       const pending =
         key !== undefined && deps.toggles !== undefined
           ? deps.toggles.pending.isPending(key, state)
@@ -221,7 +342,7 @@ function createCell(
       // `visible` belongs in this AND, not only on the element. Hiding is a style, and a hidden
       // button still answers a queued or programmatic click — the affordance refuses on the model's
       // `disabled`, so a hidden control that reported itself enabled would invoke.
-      const determinate = when === undefined || state !== undefined;
+      const determinate = !isDataToggle(action) || state !== undefined;
       const actionable = guard.visible && guard.enabled && determinate && !pending;
       control.el.hidden = !guard.visible;
       // FOCUSABLE, which is not the same thing, and must agree with which form of disabling the
@@ -234,7 +355,16 @@ function createCell(
       control.update(
         presentAction(action, {
           enabled: actionable,
-          ...(when !== undefined ? { toggle: { state, pending } } : {}),
+          ...(isDataToggle(action) ? { toggle: { state, pending } } : {}),
+          onSelect: (value) => {
+            // Resolved from `bound` at PICK time, exactly as `onInvoke` is and for the same reason:
+            // the memo skips re-rendering when no guard input changed, so a context captured at
+            // render would go stale on the next delta and bind against the row as it then was.
+            const at = bound;
+            if (at) {
+              deps.invoke(action, contextFor(at), value);
+            }
+          },
           onInvoke: () => {
             // The context is built HERE, from the row bound at this moment — not captured at render.
             // The memo below skips re-rendering when no guard input changed, so a render-time context
@@ -245,14 +375,14 @@ function createCell(
             if (!at) {
               return;
             }
-            if (when === undefined) {
+            if (!isDataToggle(action)) {
               deps.invoke(action, contextFor(at));
               return;
             }
             // A toggle SUBMITS; it never opens a form (ADR-0029 §1). The request carries what this
             // render showed — recomputing here would send the opposite of what the user clicked if
             // the data moved in between.
-            submitToggleFor(action, at, { state, pending }, deps);
+            submitToggleFor(action, at, { state, pending, subject: subjectKey }, deps);
           },
         }),
         deps.labelStyle
@@ -269,16 +399,37 @@ function createCell(
   // pooled cell of every open grid would re-render on any one toggle's click — including the cells of
   // views whose inline actions are all plain buttons, which have nothing to learn from it. What
   // remains is bounded by the visible rows that DO hold toggles, and costs a click, not a delta.
-  const hasToggle = built.some(({ action }) => stateExpr(action) !== undefined);
+  // `isDataToggle`, not `stateExpr`: a BOUND toggle reads pending exactly as the expression form
+  // does, so restricting the subscription to the expression form left a bound inline click beginning
+  // pending that the cell never re-rendered to show. The third time this slice that "a pending
+  // change is not a data change" has had to be re-learned by a surface written after the fix.
+  const hasToggle = built.some(({ action }) => isDataToggle(action));
   const offPending =
     hasToggle && deps.toggles
       ? deps.toggles.pending.subscribe(() => {
           render();
         })
       : undefined;
+  // A BOUND toggle's value arrives on the COLUMN's subscription, not on this row's delta — the grid
+  // has no reason to rebind the cell for it. So the cell listens to the column and re-renders
+  // directly, the same bypass the pending store needs and for the same reason.
+  const boundListener = (): void => {
+    render();
+  };
+  if (built.some(({ action }) => boundState(action) !== undefined)) {
+    seam.listeners.add(boundListener);
+  }
 
   return {
     update(row) {
+      // A rebind to a DIFFERENT row dismisses any open dropdown. The element survives recycling and
+      // so does a list hanging off it, so one left open would be picked against a row it was never
+      // opened over — the same recycling defect the rest of this file guards, wearing a popup.
+      if (bound !== undefined && bound.key !== row.key) {
+        for (const { control } of built) {
+          control.closePopup();
+        }
+      }
       // Skip the guard work when nothing a guard READS has changed. `update` runs per visible row per
       // delta, so this is what keeps `visibleRows × actions` expression evaluations off the hot path.
       // The BINDING always refreshes — it is what a click resolves against. Only the guard work is
@@ -293,10 +444,24 @@ function createCell(
       render();
     },
     release() {
-      // Clearing `bound` is enough to defeat the memo: the skip requires the SAME row key, and there
-      // is no bound row after this. A `lastKey = undefined` beside it looked prudent and was dead —
-      // it survived its mutation, which is how a guard that cannot fail announces itself.
+      for (const { control } of built) {
+        control.closePopup(); // the row under this cell is going away; its list must not outlive it
+      }
+      const previous = bound;
+      // Clearing `bound` FIRST is load-bearing, not tidiness. `setSubject` re-points the column's
+      // observer, which notifies synchronously, which re-renders every cell — including this one. With
+      // `bound` still set, that re-render re-adds the very subject the next line is dropping, and the
+      // filter ends up back where it started. Found by a test that asserted the filter, not the render.
+      //
+      // It also defeats the memo, which is the older reason: the skip requires the SAME row key, and
+      // there is no bound row after this. A `lastKey = undefined` beside it looked prudent and was
+      // dead — it survived its mutation, which is how a guard that cannot fail announces itself.
       bound = undefined;
+      if (previous) {
+        for (const { action } of built) {
+          seam.setSubject(action, seam.cellId, undefined);
+        }
+      }
       render();
     },
     controls(): RowAffordance[] {
@@ -313,6 +478,12 @@ function createCell(
     },
     dispose() {
       offPending?.();
+      seam.listeners.delete(boundListener);
+      // The cell's subjects go with it: the column's filter must not keep asking about rows no cell
+      // is showing.
+      for (const { action } of built) {
+        seam.setSubject(action, seam.cellId, undefined);
+      }
       for (const { control } of built) {
         control.dispose();
       }
@@ -356,12 +527,12 @@ function memoKey(row: PanelRow, watched: Set<string> | undefined): string | unde
 function submitToggleFor(
   action: ActionModel,
   row: PanelRow,
-  request: { state: boolean | undefined; pending: boolean },
+  request: { state: boolean | undefined; pending: boolean; subject: string | undefined },
   deps: RowInlineDeps
 ): void {
   const toggles = deps.toggles;
   const target = commandTargetOf(action);
-  if (!toggles || !target || !toggles.tracker || request.pending) {
+  if (!toggles || !target || !toggles.tracker || request.pending || request.subject === undefined) {
     return;
   }
   const command = toggles.command(target.command);
@@ -386,7 +557,9 @@ function submitToggleFor(
     {
       tracker: toggles.tracker,
       pending: toggles.pending,
-      key: toggleKey(toggles.viewKey, action.id, row.key),
+      // The SUBJECT the render resolved, carried like the state is and for the same reason: it is
+      // what the surface showed pending, so it must be what the submit pends.
+      keys: [toggleKey(toggles.viewKey, action.id, request.subject)],
       request: { current: request.state, next: !request.state },
       onFailure: toggles.onFailure,
     }

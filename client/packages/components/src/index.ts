@@ -168,8 +168,10 @@ export {
   type NotificationRuntimeOptions,
   type NotificationSource,
 } from './notification-runtime.js';
+export { openChoicePopup, type ClosePopup } from './choice-popup.js';
 export {
   LabeledAction,
+  type ActionChoice,
   type LabeledActionModel,
   type LabeledActionProps,
   type LabelStyle,

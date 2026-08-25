@@ -1,12 +1,14 @@
 import { compile, type ExprContext } from '@soliscode/expr';
 import { SettingsService } from '@soliscode/settings';
-import { fireEvent, render, screen } from '@testing-library/react';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import type { ComponentProps } from 'react';
 import { describe, expect, it, vi } from 'vitest';
 
 import type { ScopedAction } from './action-toolbar.js';
 import { buildScopeContext } from './action-context.js';
 import type { ActionModel } from './interpreter.js';
 import { RowActionMenu } from './row-action-menu.js';
+import { TogglePendingStore } from './toggle-pending.js';
 
 function settings(): SettingsService {
   const svc = new SettingsService();
@@ -34,12 +36,14 @@ function renderMenu(
     ctx?: ExprContext;
     onInvoke?: (a: ActionModel, ctx: ExprContext) => void;
     onDismiss?: () => void;
+    bound?: ComponentProps<typeof RowActionMenu>['bound'];
   } = {}
 ) {
   const onInvoke = opts.onInvoke ?? vi.fn();
   const onDismiss = opts.onDismiss ?? vi.fn();
   render(
     <RowActionMenu
+      {...(opts.bound === undefined ? {} : { bound: opts.bound })}
       actions={actions}
       ctx={opts.ctx ?? buildScopeContext({ appId: 'app', row: { columns: {}, key: 'r1' } })}
       appId="app"
@@ -122,5 +126,89 @@ describe('RowActionMenu — guards, invoke, dismiss', () => {
     expect(onDismiss).toHaveBeenCalledTimes(1);
     fireEvent.mouseDown(document.body);
     expect(onDismiss).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('RowActionMenu — a BOUND toggle still dismisses the menu (round 3)', () => {
+  it('closes on a bound toggle click, as it does for every other control', () => {
+    // The dismissal used to live inside `onInvoke`. A bound toggle REPLACES that with its own
+    // submit, so it silently stopped happening for exactly one control type — and a menu that stays
+    // open over the row it just acted on is the one thing every caller of this assumes cannot occur.
+    // A real observation, because an unobserved toggle is correctly DISABLED and a disabled control
+    // dismisses nothing — the test would pass for the wrong reason.
+    let deliver: ((delta: unknown) => void) | undefined;
+    const subscribe = vi.fn(() => {
+      const ch: Record<string, unknown> = {
+        onSubscribed: () => ch,
+        onDelta: (cb: (d: unknown) => void) => {
+          deliver = cb;
+          return ch;
+        },
+        onReject: () => ch,
+        onStatus: () => ch,
+        onResnapshot: () => ch,
+        setViewport: () => undefined,
+        updateSort: () => undefined,
+        updateExpanded: () => undefined,
+        updateFilter: () => undefined,
+        unsubscribe: () => undefined,
+      };
+      return ch;
+    });
+    const bound = {
+      connection: { subscribe } as never,
+      pending: new TogglePendingStore(),
+      surfaceKey: 'panel.x/grid',
+      tracker: () => ({
+        submit: vi.fn(() => ({
+          correlation: 1,
+          state: () => ({ phase: 'sent' }) as never,
+          onChange: () => () => undefined,
+          settled: new Promise<never>(() => undefined),
+        })),
+      }),
+      command: () => ({
+        id: 'c',
+        title: 'C',
+        params: [],
+        timeoutMs: 1000,
+        unknownOutcomeGuidance: 'g',
+      }),
+      onFailure: vi.fn(),
+    };
+    const { onDismiss } = renderMenu(
+      [
+        {
+          action: model({
+            id: 'active',
+            label: 'Active',
+            control: 'toggle',
+            icons: { on: 'check', off: 'close' },
+            state: {
+              kind: 'table',
+              table: 'orders',
+              key: compile('row.key'),
+              column: 'active',
+              keyColumn: 'id',
+            },
+            target: { kind: 'command', command: 'c' },
+          }),
+          scope: 'row',
+        },
+      ],
+      { bound }
+    );
+    act(() => {
+      deliver?.({
+        upserts: [{ key: 'r1', index: 0, fields: { id: 'r1', active: true } }],
+        patches: [],
+        deletes: [],
+        moves: [],
+        totalRows: 1,
+      });
+    });
+    expect(screen.getByRole('button', { name: 'Active' })).toBeEnabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Active' }));
+    expect(onDismiss).toHaveBeenCalledTimes(1);
   });
 });

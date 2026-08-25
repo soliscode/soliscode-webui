@@ -11,6 +11,7 @@
  * can still differ in markup, and do; what they cannot do is disagree about which glyph a toggle shows,
  * whether a disabled action is disabled, or what its accessible name is.
  */
+import { openChoicePopup, type ClosePopup } from './choice-popup.js';
 import { iconElement } from './icon-registry.js';
 import type { LabeledActionModel, LabelStyle } from './labeled-action.js';
 
@@ -19,6 +20,15 @@ export interface InlineAffordance {
   readonly el: HTMLButtonElement;
   /** Re-render from a new model. The element identity never changes — the cell is never rebuilt. */
   update(model: LabeledActionModel, labelStyle: LabelStyle): void;
+  /**
+   * Dismiss an open dropdown list without disposing the control.
+   *
+   * The caller has to be able to say "the subject under this affordance just changed" — a pooled cell
+   * is released and rebound to a DIFFERENT row while its element, and any list hanging off it,
+   * survive. A list left open would then be picked against a row it was never opened over, which is
+   * the recycling defect this whole surface is built to avoid, in dropdown form.
+   */
+  closePopup(): void;
   dispose(): void;
 }
 
@@ -36,12 +46,33 @@ export function createInlineAffordance(): InlineAffordance {
   el.tabIndex = -1;
   let onInvoke: (() => void) | undefined;
   let actionable = true;
+  let choice: LabeledActionModel['choice'];
+  let closePopup: ClosePopup | undefined;
   // Refusal lives HERE, not only in the callers. While pending the button is only ARIA-disabled (see
   // below), so it still fires click and Enter/Space — a native disabled one does not.
   const handleClick = (): void => {
-    if (actionable) {
-      onInvoke?.();
+    if (!actionable) {
+      return;
     }
+    if (choice) {
+      // A dropdown has no "the action" to invoke without a value, so the click OPENS rather than
+      // invokes — and a second click on an open list closes it, which is what a picker does.
+      if (closePopup) {
+        closePopup();
+        closePopup = undefined;
+        return;
+      }
+      const current = choice;
+      closePopup = openChoicePopup(el, {
+        ...current,
+        onSelect: (value) => {
+          closePopup = undefined;
+          current.onSelect(value);
+        },
+      });
+      return;
+    }
+    onInvoke?.();
   };
   el.addEventListener('click', handleClick);
 
@@ -57,7 +88,19 @@ export function createInlineAffordance(): InlineAffordance {
     el,
     update(model, labelStyle) {
       onInvoke = model.onInvoke;
+      choice = model.choice;
       actionable = model.disabled !== true;
+      // `choice` present ⇒ a dropdown, and the button must SAY so: without these a screen reader
+      // announces a plain button that mysteriously moves focus into a list.
+      if (choice) {
+        el.setAttribute('aria-haspopup', 'listbox');
+        if (!el.hasAttribute('aria-expanded')) {
+          el.setAttribute('aria-expanded', 'false');
+        }
+      } else {
+        el.removeAttribute('aria-haspopup');
+        el.removeAttribute('aria-expanded');
+      }
       // Soft-disabled while PENDING, natively disabled otherwise. Disabling the focused element blurs
       // it, and the grid reads that blur as "focus left the action cell" — so a keyboard user who
       // activates an inline toggle would be ejected from cell-interaction mode by their own click.
@@ -113,7 +156,15 @@ export function createInlineAffordance(): InlineAffordance {
         el.title = tooltip;
       }
     },
+    closePopup() {
+      closePopup?.();
+      closePopup = undefined;
+    },
     dispose() {
+      // An open list outlives its cell otherwise: the popup is on `document.body`, so nothing else
+      // would ever remove it, and it would keep pointing at a recycled anchor.
+      closePopup?.();
+      closePopup = undefined;
       el.removeEventListener('click', handleClick);
       el.remove();
     },

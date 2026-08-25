@@ -13,13 +13,13 @@
  * and popup both count as "inside", so a trigger click toggles rather than close-then-reopen), Escape, and
  * after an invoke.
  */
-import { LabeledAction, resolveIcon, type LabelStyle } from '@soliscode/components';
+import { resolveIcon, type LabelStyle } from '@soliscode/components';
 import type { SettingsService } from '@soliscode/settings';
 import { Button, Tooltip } from 'antd';
 import { useEffect, useId, useRef, useState, type ReactElement } from 'react';
 import { createPortal } from 'react-dom';
 
-import { presentAction } from './action-presentation.js';
+import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 import type { ActionModel } from './interpreter.js';
 
 /** A visible overflow action + whether its guard leaves it enabled (a disabled item still shows, greyed). */
@@ -33,7 +33,10 @@ export interface ActionOverflowMenuProps {
   items: OverflowItem[];
   labelStyle: LabelStyle;
   /** Invoke the chosen action; the surface binds its own context before passing this in. */
-  invoke: (action: ActionModel) => void;
+  /** `choice` is a DROPDOWN's picked value (ADR-0029 §3); absent for every other control. */
+  invoke: (action: ActionModel, choice?: string) => void;
+  /** What a BOUND toggle (ADR-0029 §2) needs; omitted, one renders unknown-and-unavailable. */
+  bound?: BoundToggleRuntime;
   /** `data-action` id for the kebab trigger (tests/e2e). */
   triggerName?: string;
   /**
@@ -65,6 +68,7 @@ export function ActionOverflowMenu({
   invoke,
   triggerName = 'overflow-menu',
   settings,
+  bound,
 }: ActionOverflowMenuProps): ReactElement | null {
   const [open, setOpen] = useState(false);
   const [pos, setPos] = useState<{ left: number; top: number } | null>(null);
@@ -155,20 +159,28 @@ export function ActionOverflowMenu({
             style={{ ...POPUP_STYLE, left: pos.left, top: pos.top }}
           >
             {items.map(({ action, enabled }) => (
-              <LabeledAction
+              <ActionControl
                 key={action.id}
                 name={action.id}
                 size="small"
                 labelStyle={labelStyle}
                 data={{ 'data-overflow-item': '' }}
-                action={presentAction(action, {
-                  enabled,
-                  ...(settings !== undefined ? { settings } : {}),
-                  onInvoke: () => {
-                    invoke(action);
-                    setOpen(false);
-                  },
-                })}
+                action={action}
+                ctx={settings?.ctx ?? {}}
+                enabled={enabled}
+                {...(settings === undefined ? {} : { settings })}
+                {...(bound === undefined ? {} : { bound })}
+                onInvoke={() => {
+                  invoke(action);
+                }}
+                onSelect={(value) => {
+                  invoke(action, value);
+                }}
+                // See `ActionControl.afterInvoke`: a bound toggle replaces `onInvoke`, so a
+                // dismissal folded into it stops happening for that one control type.
+                afterInvoke={() => {
+                  setOpen(false);
+                }}
               />
             ))}
           </div>,

@@ -1,4 +1,4 @@
-import { Button, Tooltip } from 'antd';
+import { Button, Select, Tooltip } from 'antd';
 import type { ReactElement } from 'react';
 
 import { resolveIcon, type IconRef } from './icon-registry.js';
@@ -46,7 +46,25 @@ export interface LabeledActionModel {
    * how that is expressed and is the *reason*, so assistive technology can say why.
    */
   pending?: boolean;
+  /**
+   * Value set + current pick for a **dropdown** (ADR-0029 §3). **Present ⇒ this affordance is a
+   * dropdown**, rendered as a picker rather than a button; absent ⇒ it is not. The same discriminator
+   * discipline `pressed` uses for a toggle, and for the same reason: a surface must not be able to
+   * hand over a control type by accident.
+   *
+   * `onSelect` receives the chosen value; `onInvoke` is never called for a dropdown — there is no
+   * "the action" to invoke without a value.
+   */
+  choice?: ActionChoice;
   onInvoke: () => void;
+}
+
+/** A dropdown's declared values and current pick. See {@link LabeledActionModel.choice}. */
+export interface ActionChoice {
+  values: string[];
+  /** The pick to show, when the surface knows one. A dropdown has no state source in slice 1c. */
+  value?: string;
+  onSelect: (value: string) => void;
 }
 
 export interface LabeledActionProps {
@@ -79,7 +97,7 @@ export function LabeledAction({
   name,
   data,
 }: LabeledActionProps): ReactElement {
-  const { label, icon, description, disabled, pressed, pending, onInvoke } = action;
+  const { label, icon, description, disabled, pressed, pending, choice, onInvoke } = action;
   const resolvedIcon =
     labelStyle === 'icon' || labelStyle === 'both' ? resolveIcon(icon) : undefined;
   // Text shows when the container asks for it, or whenever there's no icon to carry the affordance —
@@ -115,14 +133,43 @@ export function LabeledAction({
     </Button>
   );
 
+  // A DROPDOWN is a picker, not a button (ADR-0029 §3). It renders through the same model and the same
+  // tooltip wrapper, so it inherits label/description/disabled semantics rather than restating them —
+  // but it is a different element, because a button that opens a list is not what `aria-pressed`,
+  // `onClick` or a bare `<Button>` describe.
+  const control = choice ? (
+    <Select
+      size={size === 'large' ? 'large' : 'small'}
+      disabled={disabled}
+      aria-label={label}
+      value={choice.value}
+      // A dropdown with no pick yet shows the LABEL, not an empty box: the affordance has to say what
+      // it does before it says what it holds.
+      placeholder={label}
+      options={choice.values.map((v) => ({ value: v, label: v }))}
+      popupMatchSelectWidth={false}
+      // `{...data}` FIRST, then the fixed attributes — the same order the button branch uses, and
+      // the order the prop contract documents. Reversed, a caller's `data` could overwrite
+      // `data-action`, which is what tests and e2e select on.
+      {...data}
+      data-action={name}
+      data-label-style={labelStyle}
+      onChange={(value: string) => {
+        choice.onSelect(value);
+      }}
+    />
+  ) : (
+    button
+  );
+
   // Wrap in a neutral inline element so the tooltip target still receives hover/focus even when the
   // button is disabled (a disabled native button emits no pointer events, and AntD's icon-only affordance
   // relies on its tooltip to stay discoverable).
   return tooltip !== undefined ? (
     <Tooltip title={tooltip}>
-      <span style={{ display: 'inline-flex' }}>{button}</span>
+      <span style={{ display: 'inline-flex' }}>{control}</span>
     </Tooltip>
   ) : (
-    button
+    control
   );
 }

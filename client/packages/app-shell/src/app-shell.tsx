@@ -145,6 +145,8 @@ import { coalesceReconcile, createLinkMembership } from './link-membership.js';
 import { panelSignature, withPanelScope } from './panel-settings-store.js';
 import { toggleAccessor } from './action-presentation.js';
 import { rowInlineColumn } from './row-inline-actions.js';
+import type { BoundToggleRuntime } from './action-control.js';
+import { submitChoice } from './choice-invoke.js';
 import { TogglePendingStore } from './toggle-pending.js';
 
 import { hostedViewTypes } from './view-settings.js';
@@ -828,7 +830,9 @@ function MainShell({
   const toolbarRerendersRef = useRef<Set<() => void>>(new Set());
   // The action invoker (openPanel/builtin/command, ADR-0019 B5a) behind a ref so the (early-defined)
   // view-toolbar mounter can call it without a definition-order cycle.
-  const invokeActionRef = useRef<(action: ActionModel, ctx: ExprContext) => void>(() => undefined);
+  const invokeActionRef = useRef<(action: ActionModel, ctx: ExprContext, choice?: string) => void>(
+    () => undefined
+  );
   // Panels badged for reload and NOT yet reloaded — they're running on a definition older than the
   // current model, so a later additive/unchanged delta must not clear their badge (it would falsely
   // signal "up to date"). Cleared when the panel reloads (remounts on the current model) or closes.
@@ -1866,6 +1870,40 @@ function MainShell({
   // scope through the portal seam (themed, hooks). Unlike the view toolbar it has no selection store to
   // watch — a panel-scope context is `{ app, panel }` — so it repaints only on a METADATA_UPDATE (the
   // re-render fn registered here). Reads modelRef so it never captures a stale registry.
+
+  // One pending store for the shell: a data-backed toggle's in-flight state is keyed by
+  // (surface, action, subject), so it survives the grid's own re-renders and every surface shares it
+  // — the inline row column, the view toolbar, and the panel header alike.
+  //
+  // Declared HERE, above every surface that closes over it, rather than beside the other action
+  // state further down: `mountViewToolbar` is defined earlier in this component and captures it, and
+  // a `const` referenced by a closure defined before its declaration is a TDZ error waiting for the
+  // first mount that happens to be synchronous. The lint caught it; the ordering is the fix.
+  //
+  // `useState`, not `useRef` — it is read during render to build the inline column, and the React
+  // compiler lint forbids dereferencing a ref there.
+  const [togglePending] = useState(() => new TogglePendingStore());
+
+  // ONE builder for every surface's bound-toggle runtime. Five call sites assembling the same five
+  // fields by hand is five chances to omit the tracker and ship a toggle that observes and cannot act.
+  const boundRuntimeFor = useCallback(
+    (surfaceKey: string): BoundToggleRuntime => ({
+      connection,
+      pending: togglePending,
+      surfaceKey,
+      tracker: () => trackerRef.current,
+      command: (id) => modelRef.current.commands.get(id),
+      onFailure: (message) => {
+        notificationRef.current?.center.raise({
+          severity: 'warning',
+          title: 'Not applied',
+          body: message,
+        });
+      },
+    }),
+    [connection, togglePending]
+  );
+
   const mountPanelHeader = useCallback(
     (panel: PanelModel, host: HTMLElement): { dispose: () => void } => {
       const panelId = panel.id;
@@ -1886,8 +1924,9 @@ function MainShell({
             panelId={panelId}
             hostedViewTypes={viewTypes}
             settingsService={settingsService}
-            invoke={(action, ctx) => {
-              invokeActionRef.current(action, ctx);
+            bound={boundRuntimeFor(panelId)}
+            invoke={(action, ctx, choice) => {
+              invokeActionRef.current(action, ctx, choice);
             }}
           />
         );
@@ -1902,13 +1941,17 @@ function MainShell({
         },
       };
     },
-    [mountPortal, settingsService]
+    // `boundRuntimeFor` belongs here: it closes over the CONNECTION, and a mounted surface that
+    // kept an older factory would keep subscribing a bound toggle through a connection nobody is
+    // listening to. The re-mount that a changed identity forces is the point, not a cost.
+    [mountPortal, settingsService, boundRuntimeFor]
   );
 
   // Mount a view's action toolbar (ADR-0019 Phase B, B3b): render the ActionToolbar for the view's scope
   // through the portal seam (themed, hooks). The toolbar re-renders on selection change (its own store
   // subscription) and on a METADATA_UPDATE (the re-render fn registered here, fired by the effect below on
   // a model change) — reading modelRef so it never captures a stale registry. Stable (refs + stable deps).
+
   const mountViewToolbar = useCallback(
     (viewKey: string, view: ViewModel, host: HTMLElement): { dispose: () => void } => {
       const viewId = view.id;
@@ -1925,8 +1968,12 @@ function MainShell({
             viewId={viewId}
             selectionStore={store}
             settingsService={settingsService}
-            invoke={(action, ctx) => {
-              invokeActionRef.current(action, ctx);
+            // A BOUND toggle on a view toolbar is the reach `state.when` gives up (ADR-0029 §2), so
+            // this is the surface the bound form exists for. Its pending entries are keyed by
+            // (surface, action, SUBJECT) and share the shell's one store with the inline row toggles.
+            bound={boundRuntimeFor(`${panelId}/${viewId}`)}
+            invoke={(action, ctx, choice) => {
+              invokeActionRef.current(action, ctx, choice);
             }}
           />
         );
@@ -1941,7 +1988,10 @@ function MainShell({
         },
       };
     },
-    [mountPortal, settingsService]
+    // `boundRuntimeFor` belongs here: it closes over the CONNECTION, and a mounted surface that
+    // kept an older factory would keep subscribing a bound toggle through a connection nobody is
+    // listening to. The re-mount that a changed identity forces is the point, not a cost.
+    [mountPortal, settingsService, boundRuntimeFor]
   );
 
   // The view-caption seam (#131): reads each leaf's DECLARED title from the LIVE model (never the
@@ -1977,6 +2027,7 @@ function MainShell({
     ctx: ExprContext;
     x: number;
     y: number;
+    viewKey: string;
   } | null>(null);
   // The open command modal (ADR-0019 B5a): a `command`-target action opens the command's form prefilled
   // from its evaluated `bind`. One at a time; closed on submit-success / cancel / metadata update.
@@ -1993,11 +2044,6 @@ function MainShell({
   // concurrent pick/cancel (#69, Codex). Every `setIntentModal(x)` is paired with `intentModalRef.current = x`.
   const [intentModal, setIntentModal] = useState<IntentModalState | null>(null);
   const intentModalRef = useRef<IntentModalState | null>(null);
-  // One pending store for the shell: a data-backed toggle's in-flight state is keyed by
-  // (view, action, row), so it survives the grid's own re-renders and every surface shares it.
-  // `useState`, not `useRef` — it is read during render to build the inline column, and the React
-  // compiler lint forbids dereferencing a ref there.
-  const [togglePending] = useState(() => new TogglePendingStore());
 
   // Inline row affordances (ADR-0029 §2 amendment). Closed over the registry here so `mountPanel` and
   // `mountViewContent` — and `@soliscode/components` beneath them — stay free of it, exactly as they
@@ -2014,14 +2060,17 @@ function MainShell({
         // Icon-only: a row is short, and every affordance carries its label as its accessible name and
         // its tooltip (inline-affordance.ts), so nothing is lost.
         labelStyle: 'icon',
-        invoke: (action, ctx) => {
-          invokeActionRef.current(action, ctx);
+        invoke: (action, ctx, choice) => {
+          invokeActionRef.current(action, ctx, choice);
         },
         // Data-backed toggles (ADR-0029 §2, slice 1b-1b): the grid row is the one surface that can
         // observe its own state, which is why they live there and nowhere else.
         toggles: {
           pending: togglePending,
           viewKey,
+          // A BOUND toggle at row scope observes through the COLUMN's one subscription, keyed on the
+          // rows its cells are currently showing (ADR-0029 §2, slice 1b-2) — never one per cell.
+          connection,
           tracker: trackerRef.current,
           command: (id) => modelRef.current.commands.get(id),
           onFailure: (message) => {
@@ -2034,7 +2083,9 @@ function MainShell({
         },
       });
     },
-    [togglePending]
+    // `connection` too: the inline column opens a BOUND toggle's subscription through it, so a
+    // column built from an older closure would observe on a connection that is no longer the one.
+    [togglePending, connection]
   );
 
   const openRowMenu = useCallback(
@@ -2066,7 +2117,9 @@ function MainShell({
       ) {
         return;
       }
-      setRowMenu({ actions: scoped, ctx, x: clientX, y: clientY });
+      // `viewKey` rides along so a bound toggle opened from here keys its pending entries the same
+      // way the inline control does — the same (surface, action, subject) identity, not a second one.
+      setRowMenu({ actions: scoped, ctx, x: clientX, y: clientY, viewKey });
     },
     []
   );
@@ -3404,11 +3457,31 @@ function MainShell({
   // evaluates each `bind` expression against the context to prefill the command's form modal. Bind fails
   // closed: an eval error or an unresolved (undefined) value aborts, so a partially-prefilled form never opens.
   const invokeAction = useCallback(
-    (action: ActionModel, ctx: ExprContext): void => {
+    (action: ActionModel, ctx: ExprContext, choice?: string): void => {
       if (!evaluateAction(action, ctx).enabled) {
         return;
       }
       const target = action.target;
+      if (choice !== undefined) {
+        // A DROPDOWN submits its pick (ADR-0029 §3) — it never reaches the command modal below. The
+        // interpreter has already proved the invocation complete: exactly one param unbound, and this
+        // is its value.
+        const chosenCommand =
+          target.kind === 'command' ? modelRef.current.commands.get(target.command) : undefined;
+        if (target.kind === 'command' && chosenCommand && trackerRef.current) {
+          submitChoice(target, chosenCommand, ctx, choice, {
+            tracker: trackerRef.current,
+            onFailure: (message) => {
+              notificationRef.current?.center.raise({
+                severity: 'warning',
+                title: 'Not applied',
+                body: message,
+              });
+            },
+          });
+        }
+        return;
+      }
       if (target.kind === 'setting') {
         // A settings-backed toggle (ADR-0029 §2): the write IS the action. Scope comes from where the
         // action is declared (resolved onto the target at interpret time — a panel-header toggle
@@ -3719,10 +3792,11 @@ function MainShell({
                 labelStyle={menubarLabelStyle}
                 settingsService={settingsService}
                 appId={model.app.id}
-                invoke={(action) => {
+                bound={boundRuntimeFor('app')}
+                invoke={(action, choice) => {
                   // The menu bar has only the app/global context (no selection/row) — a global command
                   // action binds from literals or fails closed.
-                  invokeAction(action, buildScopeContext({ appId: model.app.id }));
+                  invokeAction(action, buildScopeContext({ appId: model.app.id }), choice);
                 }}
               />
               <div style={{ marginLeft: 'auto' }} />
@@ -3912,11 +3986,15 @@ function MainShell({
               actions={rowMenu.actions}
               ctx={rowMenu.ctx}
               appId={model.app.id}
+              // The row menu is a POINT-IN-TIME invocation (§2 amendment) — it closes on invoke, so
+              // it renders the state read when it opened and never a pending one. Keyed by the view
+              // so an entry it begins is the same entry the inline control is waiting on.
+              bound={boundRuntimeFor(rowMenu.viewKey)}
               x={rowMenu.x}
               y={rowMenu.y}
               settingsService={settingsService}
-              onInvoke={(action, ctx) => {
-                invokeAction(action, ctx);
+              onInvoke={(action, ctx, choice) => {
+                invokeAction(action, ctx, choice);
               }}
               onDismiss={() => {
                 setRowMenu(null);

@@ -11,7 +11,7 @@
  * It deliberately does NOT decide enablement or visibility — those are `evaluateAction`'s, per surface
  * and per context.
  */
-import type { LabeledActionModel } from '@soliscode/components';
+import type { ActionChoice, LabeledActionModel } from '@soliscode/components';
 import type { Scope, SettingsAccessor, SettingsService } from '@soliscode/settings';
 import { useEffect, useReducer } from 'react';
 
@@ -53,6 +53,17 @@ export interface PresentOptions {
    * these — it is the one that holds the row and the pending store — and this only presents them.
    */
   toggle?: { state: boolean | undefined; pending: boolean };
+  /**
+   * What a DROPDOWN does with the value the user picks (ADR-0029 §3).
+   *
+   * Only the callback: the value SET comes off the action, resolved once at interpret time, because
+   * that is the only place that has already proved the param usable. A surface that had to re-derive
+   * it would be one of six copies of a rule with one owner.
+   *
+   * Omitted by a surface with no invocation path; the dropdown then renders with its values and does
+   * nothing on pick, which is the degraded state such a surface genuinely is.
+   */
+  onSelect?: (value: string) => void;
 }
 
 /**
@@ -146,6 +157,13 @@ export function presentAction(action: ActionModel, opts: PresentOptions): Labele
   // A data-backed toggle shows what the DATA says, never an optimistic flip — including while
   // pending, where it keeps the old value and is disabled rather than moving early.
   const pressed = opts.toggle !== undefined ? opts.toggle.state : toggleState(action, binding);
+  // `choice` present ⇒ a dropdown, exactly as `pressed` present ⇒ a toggle. The two are mutually
+  // exclusive by control type and the interpreter already enforces that, so no surface has to.
+  const values = action.control === 'dropdown' ? action.choiceValues : undefined;
+  const choice: ActionChoice | undefined =
+    values === undefined
+      ? undefined
+      : { values, onSelect: opts.onSelect ?? ((): void => undefined) };
   return {
     label: action.label,
     // A toggle's glyph IS its state, so it comes from `icons`; a button's from `icon`. The interpreter
@@ -157,6 +175,7 @@ export function presentAction(action: ActionModel, opts: PresentOptions): Labele
     disabled: !opts.enabled,
     ...(pressed === undefined ? {} : { pressed }),
     ...(opts.toggle?.pending === true ? { pending: true } : {}),
+    ...(choice === undefined ? {} : { choice }),
     onInvoke: opts.onInvoke,
   };
 }

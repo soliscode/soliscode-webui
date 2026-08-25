@@ -1908,8 +1908,52 @@ describe('interpret — framework-emitted sound overrides (ADR-0027, #145)', () 
 
 describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', () => {
   /** Interpret one action at a chosen scope and return it, or undefined when it was dropped. */
-  function actionAt(scope: 'global' | 'panel' | 'view' | 'row', action: unknown) {
-    const doc: Record<string, unknown> = { app: { id: 'a' } };
+  function actionAt(
+    scope: 'global' | 'panel' | 'view' | 'row',
+    action: unknown,
+    commands?: unknown[]
+  ) {
+    const doc: Record<string, unknown> = {
+      app: { id: 'a' },
+      // Declared so a BOUND toggle (`state.table`, slice 1b-2) has something to resolve against.
+      // Without these every such toggle drops for a missing table — which is how the slice-1b-2
+      // deferral test kept passing after the deferral was lifted, for a reason it never named.
+      tables: [
+        {
+          id: 't',
+          type: 'source',
+          source: 's',
+          key: ['c'],
+          columns: [{ id: 'c', type: 'string' }],
+        },
+        {
+          id: 'orders',
+          type: 'source',
+          source: 's',
+          key: ['id'],
+          columns: [
+            { id: 'id', type: 'string' },
+            { id: 'active', type: 'bool' },
+            { id: 'status', type: 'string' },
+          ],
+        },
+        {
+          id: 'twoKeys',
+          type: 'source',
+          source: 's',
+          key: ['a', 'b'],
+          columns: [
+            { id: 'a', type: 'string' },
+            { id: 'b', type: 'string' },
+            { id: 'active', type: 'bool' },
+          ],
+        },
+      ],
+      dataSources: [{ id: 's', plugin: 'p' }],
+    };
+    if (commands) {
+      doc['commands'] = commands;
+    }
     const rowActions = scope === 'row' ? [action] : [];
     const viewActions = scope === 'view' ? [action] : [];
     if (scope === 'global') {
@@ -1960,13 +2004,137 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
     expect(actionAt('panel', settingToggle())?.control).toBe('toggle');
   });
 
-  it('drops a DROPDOWN — it arrives in slice 1c', () => {
-    // Found in MR review: accepting it rendered a plain button through `presentAction`, so the
-    // document published and the user got a control that silently was not the one declared. The
-    // version of the test above asserted that acceptance, so it would have stayed green.
-    expect(
-      actionAt('global', { name: 'b', control: 'dropdown', target: { builtin: 'settings' } })
-    ).toBeUndefined();
+  describe('dropdown — one action, one inline enum param (§3, slice 1c)', () => {
+    const CMD = [
+      {
+        id: 'cmd.setVenue',
+        title: 'Set venue',
+        timeoutMs: 1000,
+        unknownOutcomeGuidance: 'g',
+        params: [
+          { id: 'orderId', type: 'string', required: true },
+          { id: 'venue', type: 'enum', required: true, values: ['LSE', 'XETR'] },
+        ],
+      },
+    ];
+    const dropdown = (target: Record<string, unknown> = {}) => ({
+      name: 'venue',
+      label: 'Venue',
+      control: 'dropdown',
+      icon: 'globe',
+      target: {
+        command: 'cmd.setVenue',
+        param: 'venue',
+        bind: { orderId: 'row.key' },
+        ...target,
+      },
+    });
+
+    it('keeps a well-formed dropdown, carrying its chosen param', () => {
+      const kept = actionAt('row', dropdown(), CMD);
+      expect(kept?.control).toBe('dropdown');
+      expect(kept?.target).toMatchObject({ kind: 'command', param: 'venue' });
+    });
+
+    it('drops a dropdown that names no param — there is nothing for the user to pick', () => {
+      expect(actionAt('row', dropdown({ param: undefined }), CMD)).toBeUndefined();
+    });
+
+    it('drops a dropdown whose param is not a param of the command', () => {
+      expect(actionAt('row', dropdown({ param: 'nope' }), CMD)).toBeUndefined();
+    });
+
+    it('drops a dropdown whose param is not ENUM-typed', () => {
+      // The declared value set is what there is to show. `optionsFromServer` (§7) replaces the set
+      // shown at open time, never the type — so this rule holds whether or not that ships.
+      expect(actionAt('row', { ...dropdown({ param: 'orderId' }) }, CMD)).toBeUndefined();
+    });
+
+    it('drops a dropdown whose enum param declares no values', () => {
+      const noValues = [
+        { ...CMD[0], params: [{ id: 'venue', type: 'enum', required: true, values: [] }] },
+      ];
+      expect(actionAt('row', dropdown({ bind: undefined }), noValues)).toBeUndefined();
+    });
+
+    it('drops a dropdown that also BINDS its chosen param', () => {
+      // A bound param is not the user's to choose; the control would show a picker whose value is
+      // overwritten on submit.
+      expect(
+        actionAt('row', dropdown({ bind: { orderId: 'row.key', venue: "'LSE'" } }), CMD)
+      ).toBeUndefined();
+    });
+
+    it('drops a dropdown that leaves a SECOND REQUIRED param unbound', () => {
+      // Picking a value has to complete the command, or the control submits something incomplete the
+      // moment it is used.
+      expect(actionAt('row', dropdown({ bind: undefined }), CMD)).toBeUndefined();
+    });
+
+    it('drops a dropdown that leaves a second OPTIONAL param unbound', () => {
+      // §1 says EXACTLY one unbound param, not "no unbound required ones" — and the two differ only
+      // here. Without this case the stricter half of the rule is unreachable: every fixture that
+      // leaves a second param unbound leaves a *required* one, which the earlier rule already drops.
+      // The mutation that deleted `unbound.length === 1` survived a suite that tested only that.
+      const withOptional = [
+        {
+          ...CMD[0],
+          params: [...(CMD[0]?.params ?? []), { id: 'note', type: 'string' }],
+        },
+      ];
+      expect(actionAt('row', dropdown(), withOptional)).toBeUndefined();
+      // …and binding it brings the action back, so the rule is about the COUNT, not the param.
+      expect(
+        actionAt('row', dropdown({ bind: { orderId: 'row.key', note: "''" } }), withOptional)
+          ?.control
+      ).toBe('dropdown');
+    });
+
+    it('drops a dropdown declaring `bulk` — it submits ONE command, never a fan-out', () => {
+      // The invoke path returns through the dropdown submitter before the bulk handling entirely, so
+      // a declared `bulk` would be metadata that says one thing and does another.
+      expect(actionAt('row', dropdown({ bulk: 'per-row' }), CMD)).toBeUndefined();
+    });
+
+    it('drops `param` on anything that is not a dropdown — it is dead metadata there', () => {
+      expect(
+        actionAt(
+          'row',
+          { name: 'b', label: 'B', target: { command: 'cmd.setVenue', param: 'venue' } },
+          CMD
+        )
+      ).toBeUndefined();
+    });
+  });
+
+  it('drops a TOGGLE whose command has an unbound REQUIRED param (§1)', () => {
+    // A toggle submits; everything the command needs must already be bound. Unbound, it publishes,
+    // renders, and then submits a command the server has to reject — a control that works right up
+    // until it is used.
+    const cmd = [
+      {
+        id: 'cmd.setActive',
+        title: 'Set',
+        timeoutMs: 1000,
+        unknownOutcomeGuidance: 'g',
+        params: [
+          { id: 'orderId', type: 'string', required: true },
+          { id: 'on', type: 'bool', required: true },
+        ],
+      },
+    ];
+    const toggle = (bind: Record<string, string>) => ({
+      name: 'active',
+      label: 'Active',
+      control: 'toggle',
+      icons: { on: 'play', off: 'pause' },
+      state: { when: "row.status == 'ACTIVE'" },
+      target: { command: 'cmd.setActive', bind },
+    });
+    expect(actionAt('row', toggle({ on: 'state.next' }), cmd)).toBeUndefined();
+    expect(actionAt('row', toggle({ on: 'state.next', orderId: 'row.key' }), cmd)?.control).toBe(
+      'toggle'
+    );
   });
 
   it('drops an UNKNOWN control rather than rendering it as a button', () => {
@@ -2071,14 +2239,91 @@ describe('interpret — control types (ADR-0029 §1/§2/§4, #148 slice 1a)', ()
       }
     });
 
-    it('drops a `state.table` toggle — the bound form arrives in slice 1b-2', () => {
-      expect(
-        actionAt('row', {
-          ...settingToggle(),
-          state: { table: 'orders', key: 'row.key', column: 'active' },
-          target: { builtin: 'settings' },
-        })
-      ).toBeUndefined();
+    describe('bound toggles — `state.table` (§2, slice 1b-2)', () => {
+      const CMD = [
+        {
+          id: 'cmd.setActive',
+          title: 'Set',
+          source: 's',
+          timeoutMs: 1000,
+          unknownOutcomeGuidance: 'g',
+          params: [{ id: 'on', type: 'bool' }],
+        },
+      ];
+      const bound = (state: Record<string, unknown> = {}, over: Record<string, unknown> = {}) => ({
+        ...settingToggle(),
+        state: { table: 'orders', key: 'row.key', column: 'active', ...state },
+        target: { command: 'cmd.setActive', bind: { on: 'state.next' } },
+        ...over,
+      });
+
+      it('keeps a bound toggle at ROW scope, carrying its COMPILED key', () => {
+        const kept = actionAt('row', bound(), CMD);
+        expect(kept?.state).toMatchObject({
+          kind: 'table',
+          table: 'orders',
+          column: 'active',
+          // Resolved from the table's single declared key, not guessed at runtime: the membership
+          // filter IS the binding, so the column it filters on cannot be a guess.
+          keyColumn: 'id',
+        });
+        // Compiled, not the raw string: the key is an expression evaluated per surface.
+        expect(kept?.state?.kind === 'table' && typeof kept.state.key.eval).toBe('function');
+      });
+
+      it('keeps a bound toggle at VIEW scope keyed on `selection.keys` — the reach it exists for', () => {
+        // The whole point of the bound form: `state.when` is row-scope only because a toolbar has no
+        // observer. This one brings its own.
+        expect(actionAt('view', bound({ key: 'selection.keys' }), CMD)?.state?.kind).toBe('table');
+      });
+
+      it('drops a bound toggle keyed on `selection.rows` — a snapshot is not an identity', () => {
+        // The ADR's one settled rule. `selection.rows` carries values frozen at the last
+        // selection-SET change, so keying a live subscription off it rebuilds the staleness that
+        // forced the §2 amendment, one layer down.
+        for (const key of ['selection.rows[0].id', 'selection.rows']) {
+          expect(actionAt('view', bound({ key }), CMD)).toBeUndefined();
+        }
+      });
+
+      it('drops a bound toggle whose use of `selection` cannot be analysed — fail closed', () => {
+        // `selection[x]` names a property only known at runtime, so it cannot be PROVEN not to read
+        // `rows`. Not proven safe is not safe.
+        expect(actionAt('view', bound({ key: 'selection[app.id]' }), CMD)).toBeUndefined();
+      });
+
+      it('drops a bound toggle reading `row.*` outside row scope', () => {
+        for (const scope of ['global', 'panel', 'view'] as const) {
+          expect(actionAt(scope, bound(), CMD)).toBeUndefined();
+        }
+      });
+
+      it('drops a bound toggle over an undeclared table', () => {
+        expect(actionAt('row', bound({ table: 'nope' }), CMD)).toBeUndefined();
+      });
+
+      it('drops a bound toggle over a table with more than one key column', () => {
+        // A key expression resolves to ONE value; a compound key has no single identity for it to be.
+        // The gauge already requires exactly one, after an unfiltered subscribe sat behind a dial.
+        expect(actionAt('row', bound({ table: 'twoKeys' }), CMD)).toBeUndefined();
+      });
+
+      it('drops a bound toggle over an undeclared or NON-BOOL column', () => {
+        // A toggle's state is boolean. `Boolean("false")` is `true`, so a string column would render
+        // the opposite of what it says.
+        expect(actionAt('row', bound({ column: 'nope' }), CMD)).toBeUndefined();
+        expect(actionAt('row', bound({ column: 'status' }), CMD)).toBeUndefined();
+      });
+
+      it('drops a bound toggle whose key expression will not parse', () => {
+        expect(actionAt('row', bound({ key: 'row.' }), CMD)).toBeUndefined();
+      });
+
+      it('drops a bound toggle with a non-command target', () => {
+        expect(
+          actionAt('row', bound({}, { target: { builtin: 'settings' } }), CMD)
+        ).toBeUndefined();
+      });
     });
 
     it('drops a `state.when` toggle whose expression will not parse', () => {

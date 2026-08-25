@@ -53,12 +53,13 @@ public final class ActionControls {
      */
     public static boolean check(final JsonNode action, final String base, final Scope scope,
             final BiConsumer<String, String> err) {
-        return check(action, base, scope, err, null);
+        return check(action, base, scope, err, null, null, null);
     }
 
     /**
      * As {@link #check(JsonNode, String, Scope, BiConsumer)}, additionally cross-checking a
-     * settings-backed toggle against the document's {@code settings[]} when {@code settings} is given.
+     * settings-backed toggle against the document's {@code settings[]}, and a dropdown against the
+     * document's {@code commands[]}, when those are given.
      *
      * <p>Two failures found in MR review that both publish and then do nothing at click time: a toggle
      * over a <strong>non-boolean</strong> setting, and one whose <strong>resolved scope</strong> the
@@ -67,7 +68,8 @@ public final class ActionControls {
      * a control that moves and springs back — worse than one that was never published.
      */
     public static boolean check(final JsonNode action, final String base, final Scope scope,
-            final BiConsumer<String, String> err, final JsonNode settings) {
+            final BiConsumer<String, String> err, final JsonNode settings, final JsonNode commands,
+            final JsonNode tables) {
         checkRowInline(action, base, err);
         final JsonNode controlNode = action.path("control");
         String control = "button";
@@ -79,12 +81,20 @@ public final class ActionControls {
             }
             control = controlNode.asText();
         }
-        if ("dropdown".equals(control)) {
-            // ADR-0029 slice 1c. Rejected rather than accepted-and-rendered-as-a-button: the client
-            // drops it today, and metadata that publishes into a control the user did not declare is
-            // the divergence the shared vectors exist to prevent. Both sides lift this together.
-            err.accept(base + "/control", "the 'dropdown' control is not supported yet");
-            return true;
+        final boolean isDropdown = "dropdown".equals(control);
+        if (isDropdown) {
+            checkDropdown(action, base, err, commands);
+            checkRequiredBound(action, base, err, commands);
+            // Deliberately NOT returning here. An early return skipped the icons and `state` rules
+            // below, so a dropdown declaring `icons: {on,off}` or a toggle's `state` published while
+            // the client dropped it — parity drift found in MR review, and exactly the kind that
+            // makes a document render a control nobody declared.
+        }
+        // `param` is the DROPDOWN's chosen value (§3). On anything else it is dead metadata that
+        // publishes and means nothing — the client drops the action for it, so publish must too.
+        if (!isDropdown && !action.path("target").path("param").isMissingNode()
+                && !action.path("target").path("param").isNull()) {
+            err.accept(base + "/target/param", "'param' is only valid on a dropdown");
         }
         final boolean isToggle = "toggle".equals(control);
         final JsonNode icons = action.path("icons");
@@ -137,10 +147,8 @@ public final class ActionControls {
             return true; // an error above; the target check still applies
         }
         if (byTable) {
-            // The bound-subscription form is ADR-0029 slice 1b-2. Rejected rather than
-            // accepted-and-dropped: the interpreter drops it today, and metadata that publishes but
-            // renders nothing is the divergence the shared vectors exist to prevent.
-            err.accept(base + "/state", "bound toggle state ('table') is not supported yet");
+            checkBoundState(state, action, base, scope, err, tables);
+            checkDataBackedTarget(action, base, err, commands);
             return true;
         }
         if (byWhen) {
@@ -151,17 +159,8 @@ public final class ActionControls {
             if (scope != Scope.ROW) {
                 err.accept(base + "/state", "a 'state.when' toggle is only valid at row scope");
             }
-            // A data-backed toggle MUST carry a target — the click has to reach something.
-            final JsonNode target = action.path("target");
-            if (target.isMissingNode() || target.isNull()) {
-                err.accept(base + "/target", "a data-backed toggle requires a 'target'");
-            } else if (!target.path("command").isTextual()) {
-                // And it must be a COMMAND target: a data-backed toggle SETS a value, and no other
-                // target kind carries one. An intent or an `openPanel` would publish cleanly and then
-                // refuse every click, the client having no command to send — a control that publishes
-                // cleanly and is then not the control that was declared.
-                err.accept(base + "/target", "a data-backed toggle requires a 'command' target");
-            }
+            // The target rules are shared with the bound form (checkDataBackedTarget, below).
+            checkDataBackedTarget(action, base, err, commands);
             return true;
         }
         final boolean hasTarget = !action.path("target").isMissingNode()
@@ -225,6 +224,261 @@ public final class ActionControls {
             case PANEL -> "panel";
             default -> "app";
         };
+    }
+
+
+
+    /**
+     * The target rules shared by BOTH data-backed toggle forms (ADR-0029 §2).
+     *
+     * <p>Each SETS a value, and only a {@code command} target carries one. An intent, an
+     * {@code openPanel} or a builtin would publish cleanly and then refuse every click, the client
+     * having no command to send — a control that publishes cleanly and is then not the control that
+     * was declared.
+     */
+    private static void checkDataBackedTarget(final JsonNode action, final String base,
+            final BiConsumer<String, String> err, final JsonNode commands) {
+        final JsonNode target = action.path("target");
+        if (target.isMissingNode() || target.isNull()) {
+            err.accept(base + "/target", "a data-backed toggle requires a 'target'");
+            return;
+        }
+        if (!target.path("command").isTextual()) {
+            err.accept(base + "/target", "a data-backed toggle requires a 'command' target");
+            return;
+        }
+        checkRequiredBound(action, base, err, commands);
+    }
+
+    /**
+     * A bound toggle's {@code state: {table, key, column}} (ADR-0029 §2, slice 1b-2).
+     *
+     * <p>Three rules, each mirrored by an interpreter DROP:
+     *
+     * <ul>
+     *   <li>the <strong>table</strong> is declared and has exactly ONE key column — a key expression
+     *       resolves to one value, and a compound key has no single identity for it to be. The gauge
+     *       already requires this, after an unfiltered subscribe once sat behind a forever-awaiting
+     *       dial. The named {@code column} must be a declared {@code bool} column of it, because
+     *       {@code Boolean("false")} is {@code true} and a string column would render the opposite of
+     *       what it says. (A virtual table has no static schema, so its columns are not checked — the
+     *       same carve-out every other column rule takes.)</li>
+     *   <li>the <strong>key</strong> parses, and does not read {@code selection.rows}: that carries
+     *       values frozen at the last selection-set change, so keying a live subscription off it
+     *       rebuilds one layer down the staleness that forced the §2 amendment. A key must be an
+     *       IDENTITY.</li>
+     *   <li>{@code row.*} resolves only at <strong>row</strong> scope; nothing else carries a row.</li>
+     * </ul>
+     */
+    private static void checkBoundState(final JsonNode state, final JsonNode action, final String base,
+            final Scope scope, final BiConsumer<String, String> err, final JsonNode tables) {
+        final String key = state.path("key").asText("");
+        final String column = state.path("column").asText("");
+        if (key.isEmpty() || column.isEmpty()) {
+            err.accept(base + "/state", "a bound toggle requires a 'key' expression and a 'column'");
+            return;
+        }
+        try {
+            ExprParser.check(key);
+        } catch (final ExprParseException e) {
+            err.accept(base + "/state/key", "'key' is not a valid action expression: " + e.getMessage());
+            return;
+        }
+        if (ExprParser.readsMember(key, "selection", "rows")) {
+            err.accept(base + "/state/key", "a bound toggle's key may not read 'selection.rows' — it is "
+                    + "a snapshot taken at the last selection change, not a row identity");
+        }
+        if (ExprParser.readsRoot(key, "selection") && !ExprParser.resolvesMembers(key, "selection")) {
+            // Cannot be PROVEN not to read `rows`, and not proven safe is not safe. The client fails
+            // closed on exactly the same condition.
+            err.accept(base + "/state/key", "a bound toggle's key uses 'selection' in a way that cannot "
+                    + "be analysed; name the member explicitly (e.g. 'selection.keys')");
+        }
+        if (ExprParser.readsRoot(key, "row") && scope != Scope.ROW) {
+            err.accept(base + "/state/key", "a bound toggle's key reads 'row' but is declared at "
+                    + scope.name().toLowerCase(Locale.ROOT) + " scope, which carries no row");
+        }
+        checkBoundTable(state.path("table").asText(""), column, base, err, tables);
+    }
+
+    /** The table/column half of {@link #checkBoundState}. */
+    private static void checkBoundTable(final String table, final String column, final String base,
+            final BiConsumer<String, String> err, final JsonNode tables) {
+        if (tables == null) {
+            return;
+        }
+        JsonNode decl = null;
+        for (final JsonNode candidate : tables) {
+            if (table.equals(candidate.path("id").asText(null))) {
+                decl = candidate;
+                break;
+            }
+        }
+        if (decl == null) {
+            err.accept(base + "/state/table", "unknown table: " + table);
+            return;
+        }
+        if (decl.path("key").size() != 1) {
+            err.accept(base + "/state/table", "a bound toggle requires a table with exactly one "
+                    + "declared key column (found " + decl.path("key").size() + " on '" + table + "')");
+        }
+        if (!"source".equals(decl.path("type").asText("source"))) {
+            return; // a virtual table has no static schema — column checks skip, as elsewhere
+        }
+        for (final JsonNode declared : decl.path("columns")) {
+            if (column.equals(declared.path("id").asText(null))) {
+                if (!"bool".equals(declared.path("type").asText(null))) {
+                    err.accept(base + "/state/column", "a bound toggle requires a 'bool' column; '"
+                            + column + "' is " + declared.path("type").asText("untyped"));
+                }
+                return;
+            }
+        }
+        err.accept(base + "/state/column", "unknown column: " + column);
+    }
+
+    /**
+     * A dropdown's rules (ADR-0029 §3): one action, one inline enum param.
+     *
+     * <p>The four conditions are one rule seen from different sides — <em>the user picks one value,
+     * from a known set, for a param nothing else supplies</em>. Each is mirrored by an interpreter
+     * DROP, because a dropdown that publishes and cannot complete its command is precisely the
+     * "control that is not the control that was declared" this framework keeps producing.
+     */
+    private static void checkDropdown(final JsonNode action, final String base,
+            final BiConsumer<String, String> err, final JsonNode commands) {
+        final JsonNode target = action.path("target");
+        final String commandId = target.path("command").asText("");
+        if (commandId.isEmpty()) {
+            err.accept(base + "/target", "a dropdown requires a 'command' target");
+            return;
+        }
+        if (!target.path("param").isTextual()) {
+            // TEXTUAL, not merely present: the client reads it with a string accessor, so a numeric
+            // or boolean `param` publishes here and drops there. `asText` would have coerced it.
+            err.accept(base + "/target/param", "a dropdown requires a 'param' to collect");
+            return;
+        }
+        final String param = target.path("param").asText("");
+        if (param.isEmpty()) {
+            err.accept(base + "/target/param", "a dropdown requires a 'param' to collect");
+            return;
+        }
+        if (!target.path("bulk").isMissingNode() && !target.path("bulk").isNull()) {
+            // A dropdown submits ONE command carrying the picked value (§3); it never fans out. The
+            // client's dropdown path returns before the bulk handling entirely, so a declared `bulk`
+            // would be metadata that says one thing and does another.
+            err.accept(base + "/target/bulk", "a dropdown does not support 'bulk'");
+        }
+        if (target.path("bind").path(param).isTextual()) {
+            // A bound param is not the user's to choose: the picker's value would be overwritten on
+            // submit, so the control would move and mean nothing.
+            err.accept(base + "/target/param",
+                    "a dropdown's param '" + param + "' must not also be bound");
+            return;
+        }
+        if (commands == null) {
+            return; // no command index supplied — the caller validates the reference separately
+        }
+        JsonNode command = null;
+        for (final JsonNode candidate : commands) {
+            if (commandId.equals(candidate.path("id").asText(null))) {
+                command = candidate;
+                break;
+            }
+        }
+        if (command == null) {
+            return; // an unknown command is its own error, reported by the target validator
+        }
+        JsonNode chosen = null;
+        int unbound = 0;
+        for (final JsonNode declared : command.path("params")) {
+            final String id = declared.path("id").asText("");
+            if (id.isEmpty()) {
+                continue;
+            }
+            if (!target.path("bind").path(id).isTextual()) {
+                unbound++;
+            }
+            if (param.equals(id)) {
+                chosen = declared;
+            }
+        }
+        if (chosen == null) {
+            err.accept(base + "/target/param",
+                    "dropdown param '" + param + "' is not a param of command " + commandId);
+            return;
+        }
+        if (!"enum".equals(chosen.path("type").asText(null))) {
+            err.accept(base + "/target/param", "a dropdown requires an 'enum' param; '" + param
+                    + "' is " + chosen.path("type").asText("untyped"));
+            return;
+        }
+        // STRING values, every one. The client keeps only the strings (`arr(...).filter(string)`), so
+        // `values: [1]` would publish and then leave the client with an empty set, and a mixed array
+        // would render a different option set than the document declares.
+        int usable = 0;
+        for (final JsonNode value : chosen.path("values")) {
+            if (value.isTextual()) {
+                usable++;
+            } else {
+                err.accept(base + "/target/param", "a dropdown's enum param '" + param
+                        + "' declares a non-string value");
+                return;
+            }
+        }
+        if (usable == 0) {
+            // Server-supplied option lists are §7 and arrive with slice 6; until then the declared set
+            // is the only set there is, and an empty picker is not a control.
+            err.accept(base + "/target/param",
+                    "a dropdown's enum param '" + param + "' declares no values");
+            return;
+        }
+        if (unbound != 1) {
+            err.accept(base + "/target", "a dropdown must leave EXACTLY ONE param unbound (its own "
+                    + "'param'); command " + commandId + " leaves " + unbound);
+        }
+    }
+
+    /**
+     * A toggle and a dropdown both SUBMIT, so every required param must already be supplied
+     * (ADR-0029 §1). Unbound, the action publishes, renders, and then submits a command the server has
+     * to reject — a control that works right up until it is used.
+     */
+    private static void checkRequiredBound(final JsonNode action, final String base,
+            final BiConsumer<String, String> err, final JsonNode commands) {
+        if (commands == null) {
+            return;
+        }
+        final JsonNode target = action.path("target");
+        final String commandId = target.path("command").asText("");
+        if (commandId.isEmpty()) {
+            return;
+        }
+        final String collected = target.path("param").asText("");
+        for (final JsonNode candidate : commands) {
+            if (!commandId.equals(candidate.path("id").asText(null))) {
+                continue;
+            }
+            for (final JsonNode declared : candidate.path("params")) {
+                final String id = declared.path("id").asText("");
+                if (id.isEmpty() || id.equals(collected) || !declared.path("required").asBoolean(false)) {
+                    continue;
+                }
+                if (!target.path("bind").path(id).isTextual()) {
+                    err.accept(base + "/target/bind", "required param '" + id + "' of command "
+                            + commandId + " is not bound; a " + controlName(action) + " submits "
+                            + "without a form, so nothing else can supply it");
+                }
+            }
+            return;
+        }
+    }
+
+    /** The declared control, for a message that names what the author actually wrote. */
+    private static String controlName(final JsonNode action) {
+        final String control = action.path("control").asText("");
+        return control.isEmpty() ? "button" : control;
     }
 
     /** Cross-check a settings-backed toggle against the document's {@code settings[]} (see above). */
