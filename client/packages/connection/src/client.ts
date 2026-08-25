@@ -29,6 +29,7 @@ import type {
   DecodedDelta,
   HostChangedMessage,
   LinkContextMessage,
+  ActionParamsMessage,
   LocatedMessage,
   MetadataMessage,
   MetadataUpdateMessage,
@@ -82,6 +83,35 @@ export interface SubscribeRejection {
    */
   stale: boolean;
 }
+
+/** What {@link ConnectionClient.actionParams} asks about (ADR-0029 §7). */
+export interface ActionParamsRequest {
+  /** The SCOPE-QUALIFIED action id — build it with `formatActionId` from `@soliscode/protocol`. */
+  action: string;
+  /** The table the selection belongs to; empty for a scope that has none. */
+  tableRef: string;
+  /** The selected KEYS — not rows. The server holds the rows, and the client's copy can be stale. */
+  selectionKeys: string[];
+  /** The metadata the CLIENT resolved this action against, so the server can detect a stale request. */
+  metadataVersion: string;
+  metadataEtag: string;
+  /** The target command's `timeoutMs`, which bounds the request (§7). Floored by this layer. */
+  timeoutMs?: number;
+}
+
+/**
+ * The resolved answer to {@link ConnectionClient.actionParams}.
+ *
+ * **Three outcomes, not two.** `unsupported` means the server never advertised the capability, and the
+ * ADR is explicit that this is "a deployment fact, not a failure": the control falls back to what the
+ * document declares and carries on. `error` is fail-closed — a form does not open, a dropdown
+ * disables. Collapsing them would let a deployment without the feature brick every action that
+ * declares it, which is the one thing §7 says must not happen.
+ */
+export type ActionParamsResult =
+  | { kind: 'unsupported' }
+  | { kind: 'ok'; defaults: Record<string, unknown>; options: Record<string, string[]> }
+  | { kind: 'error'; code: string; message: string };
 
 /** The resolved answer to a {@link SubscriptionChannel.locate}: the row's sorted-order index + key. */
 export interface LocatedResult {
@@ -251,6 +281,17 @@ export interface ConnectionClient {
   onBeforeClose(cb: () => void): () => void;
   subscribe(spec: SubscribeSpec): SubscriptionChannel;
   /**
+   * Ask the server what an action's parameters should default to, and what they may be set to
+   * (ADR-0029 §7, SWP 1.16). One-shot, fired when a form or a dropdown OPENS.
+   *
+   * On the CLIENT, not a `SubscriptionChannel`, because it does not address a subscription: it names
+   * a table and a selection, and rides control sub 0 as metadata does.
+   *
+   * **Resolves, never rejects** — a timeout is an answer. See {@link ActionParamsResult} for why
+   * there are three of them and not two.
+   */
+  actionParams(request: ActionParamsRequest): Promise<ActionParamsResult>;
+  /**
    * Raw command transport (the CommandTracker builds the lifecycle state machine on top). Submit a
    * command under a caller-allocated {@code correlation}; the matching ACK + single terminal arrive via
    * {@link onCommandEvent}. {@link releaseCommand} drops the worker route when the caller's deadline
@@ -331,6 +372,16 @@ const PKCE_STORAGE_KEY = 'swp.oidc.pkce';
 const METADATA_TIMEOUT_MS = 15_000;
 /** Backstop a pending LOCATE; on expiry it resolves found=false (the worker replies well within this). */
 const LOCATE_TIMEOUT_MS = 12_000;
+
+/**
+ * The deadline for an ACTION_PARAMS_GET when the caller names none.
+ *
+ * §7 says the request is "bounded by the target command's `timeoutMs`", which the CALLER knows and
+ * this layer does not — so the caller passes it and this is only the floor for one that cannot. It is
+ * shorter than LOCATE's because the surface is BLOCKED on it: a form does not open and a dropdown
+ * shows a spinner, where a locate merely delays a scroll.
+ */
+const ACTION_PARAMS_TIMEOUT_MS = 8_000;
 /** Backstop a pending RANGE; on expiry it resolves resolved=false (the worker replies well within this). */
 const RANGE_TIMEOUT_MS = 12_000;
 /** The WS_* repository kind for workspaces (settings + user themes reuse the family later). */
@@ -361,6 +412,7 @@ export function createConnectionClient(
   // A LOCATE settles on a `located` reply (matched by correlation) or the timeout; either resolves the
   // promise (never rejects) so a type-ahead miss silently falls back to the loaded-window scan (#53).
   const pendingLocate = new Map<number, (result: LocatedMessage) => void>();
+  const pendingActionParams = new Map<number, (result: ActionParamsMessage) => void>();
   // A RANGE settles on a `ranged` reply (matched by correlation) or the timeout; either resolves the
   // promise (never rejects) so an off-window range that can't be answered falls back to a single-select.
   const pendingRange = new Map<number, (result: RangedMessage) => void>();
@@ -436,6 +488,7 @@ export function createConnectionClient(
       | SubMessage
       | AuthMessage
       | MetadataMessage
+      | ActionParamsMessage
       | LocatedMessage
       | RangedMessage
       | MetadataUpdateMessage
@@ -471,6 +524,22 @@ export function createConnectionClient(
           settle({ kind: 'located', correlation, found: false, index: 0, key: '' });
         }
         pendingLocate.clear();
+        for (const [correlation, settle] of [...pendingActionParams]) {
+          // FAIL, not degrade. A locate that cannot be answered falls back to a loaded-window scan,
+          // which is a worse answer to the same question; an action-params request that cannot be
+          // answered has no fallback — §7 is fail-closed, and pretending the server said "no
+          // defaults" would open a form on values nobody supplied.
+          settle({
+            kind: 'actionParams',
+            correlation,
+            outcome: 'error',
+            defaults: {},
+            options: {},
+            code: 'ACTION_PARAMS_HOST_CHANGED',
+            message: 'the connection host changed while the request was in flight',
+          });
+        }
+        pendingActionParams.clear();
         for (const [correlation, settle] of [...pendingRange]) {
           settle({
             kind: 'ranged',
@@ -555,6 +624,11 @@ export function createConnectionClient(
       if (data.kind === 'located') {
         pendingLocate.get(data.correlation)?.(data);
         pendingLocate.delete(data.correlation);
+        return;
+      }
+      if (data.kind === 'actionParams') {
+        pendingActionParams.get(data.correlation)?.(data);
+        pendingActionParams.delete(data.correlation);
         return;
       }
       if (data.kind === 'ranged') {
@@ -1070,6 +1144,48 @@ export function createConnectionClient(
       return () => beforeCloseCbs.delete(cb);
     },
     subscribe,
+    actionParams(request) {
+      return new Promise<ActionParamsResult>((resolve) => {
+        // The capability gate, and the one place §7 says fail-closed does NOT apply: a server that
+        // never advertised this is a deployment fact, so the caller falls back to what the document
+        // declares. No round trip, and deliberately a DIFFERENT answer from an error.
+        if (!current.capabilities?.includes('action-params')) {
+          resolve({ kind: 'unsupported' });
+          return;
+        }
+        const correlation = idBase + ++idCounter;
+        const timer = setTimeout(
+          () => {
+            pendingActionParams.delete(correlation);
+            resolve({
+              kind: 'error',
+              code: 'ACTION_PARAMS_TIMEOUT',
+              message: 'the server did not answer in time',
+            });
+          },
+          Math.max(request.timeoutMs ?? 0, ACTION_PARAMS_TIMEOUT_MS)
+        );
+        pendingActionParams.set(correlation, (reply) => {
+          clearTimeout(timer);
+          if (reply.outcome === 'unsupported') {
+            resolve({ kind: 'unsupported' });
+          } else if (reply.outcome === 'error') {
+            resolve({ kind: 'error', code: reply.code, message: reply.message });
+          } else {
+            resolve({ kind: 'ok', defaults: reply.defaults, options: reply.options });
+          }
+        });
+        send({
+          type: 'actionParams',
+          correlation,
+          action: request.action,
+          tableRef: request.tableRef,
+          selectionKeys: request.selectionKeys,
+          metadataVersion: request.metadataVersion,
+          metadataEtag: request.metadataEtag,
+        });
+      });
+    },
     submitCommand(correlation, commandId, params, timeoutMs, groupId) {
       liveCommands.add(correlation); // retained until its terminal (takeover unknown-outcome)
       send({ type: 'command', correlation, commandId, params, timeoutMs, groupId });

@@ -26,6 +26,7 @@ import {
   FieldValueSchema,
   HelloSchema,
   ListValueSchema,
+  ActionParamsGetSchema,
   LocateSchema,
   Locate_PrefixSchema,
   MetadataGetSchema,
@@ -55,6 +56,7 @@ import {
   type Delta,
   type Error as SwpError,
   type FieldValue,
+  type ActionParams,
   type Located,
   type Metadata,
   type MetadataUpdate,
@@ -105,6 +107,14 @@ const RECONNECT_MAX_MS = 5_000;
 const METADATA_REPLY_TIMEOUT_MS = 20_000;
 /** Drop a LOCATE routing entry if no LOCATED arrives in this long (bounds the worker-side map). */
 const LOCATE_REPLY_TIMEOUT_MS = 10_000;
+
+/**
+ * How long the worker keeps an ACTION_PARAMS route (ADR-0029 §7). Longer than the window's own
+ * deadline on purpose: this only stops the map growing, and dropping a route BEFORE the window has
+ * given up would turn a late-but-usable reply into silence the window has no way to distinguish from
+ * a lost one.
+ */
+const ACTION_PARAMS_REPLY_TIMEOUT_MS = 15_000;
 /** Drop a RANGE routing entry if no RANGED arrives in this long (bounds the worker-side map). */
 const RANGE_REPLY_TIMEOUT_MS = 10_000;
 /** Drop a WS routing entry if no WS_RESULT arrives in this long (bounds the worker-side map). */
@@ -317,6 +327,10 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
   // LOCATE routing, same worker-assigned-correlation scheme (#53): wire correlation → requesting window +
   // its own correlation. One LOCATED reply per LOCATE frees the entry; a TTL backstop bounds the map.
   const locatePorts = new Map<number, { port: HostPort; correlation: number }>();
+  // ACTION_PARAMS_GET routes (ADR-0029 §7). Same two-level correlation as LOCATE: the window's own
+  // correlation is remapped to a worker-assigned wire correlation, so two windows cannot collide.
+  const actionParamsPorts = new Map<number, { port: HostPort; correlation: number }>();
+  let actionParamsSeq = 0;
   let locateSeq = 0;
   // RANGE routing (#53 slice 2), same worker-assigned-correlation scheme as LOCATE: wire correlation →
   // requesting window + its own correlation. One RANGED reply per RANGE frees the entry; a TTL bounds it.
@@ -992,6 +1006,35 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         });
         break;
       }
+      case MsgType.ACTION_PARAMS: {
+        const reply = frame.payload as ActionParams | undefined;
+        const entry = actionParamsPorts.get(Number(frame.correlation));
+        actionParamsPorts.delete(Number(frame.correlation)); // one reply per request
+        const error = reply?.error;
+        // The wire carries FieldValue/ListValue; the window gets plain JSON. Only the string arms of
+        // an option list survive — the same rule the interpreter applies to a declared enum set, so a
+        // server cannot widen what an option may be by answering with a float.
+        const options: Record<string, string[]> = {};
+        for (const [param, list] of Object.entries(reply?.options ?? {})) {
+          options[param] = list.values
+            .map((v) =>
+              v.value.case === 'stringValue' || v.value.case === 'enumValue'
+                ? v.value.value
+                : undefined
+            )
+            .filter((v): v is string => v !== undefined);
+        }
+        entry?.port.postMessage({
+          kind: 'actionParams',
+          correlation: entry.correlation, // the requesting window's own correlation
+          outcome: error ? 'error' : 'ok',
+          defaults: decodeFieldValues(reply?.defaults ?? {}),
+          options,
+          code: error?.code ?? '',
+          message: error?.message ?? '',
+        });
+        break;
+      }
       case MsgType.LOCATED: {
         const located = frame.payload as Located | undefined;
         const entry = locatePorts.get(Number(frame.correlation));
@@ -1356,6 +1399,30 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         );
         break;
       }
+      case 'actionParams': {
+        const wire = ++actionParamsSeq;
+        actionParamsPorts.set(wire, { port, correlation: request.correlation });
+        // Bound the worker-side map: drop the route if no reply ever arrives. The reply deletes it
+        // first. The WINDOW has its own, shorter deadline — this one only stops the map growing.
+        setTimeout(() => {
+          actionParamsPorts.delete(wire);
+        }, ACTION_PARAMS_REPLY_TIMEOUT_MS);
+        // Control sub 0: the request names a table and a selection rather than addressing a live
+        // subscription, so unlike LOCATE it does not ride one.
+        sendFrameCorr(
+          MsgType.ACTION_PARAMS_GET,
+          0,
+          BigInt(wire),
+          create(ActionParamsGetSchema, {
+            action: request.action,
+            tableRef: request.tableRef,
+            selectionKeys: request.selectionKeys,
+            metadataVersion: request.metadataVersion,
+            metadataEtag: request.metadataEtag,
+          })
+        );
+        break;
+      }
       case 'locate': {
         const wire = ++locateSeq;
         locatePorts.set(wire, { port, correlation: request.correlation });
@@ -1583,6 +1650,11 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         rangePorts.delete(wire);
       }
     }
+    for (const [wire, entry] of [...actionParamsPorts]) {
+      if (entry.port === port) {
+        actionParamsPorts.delete(wire);
+      }
+    }
     for (const [wire, entry] of [...wsPorts]) {
       if (entry.port === port) {
         wsPorts.delete(wire);
@@ -1696,6 +1768,28 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
         return;
       case 'commandRelease':
         processRequest(port, request); // idempotent route cleanup, safe in any connection state
+        return;
+      case 'actionParams':
+        // Never queues, for the same reason a LOCATE does not: a buffered request would answer a
+        // gesture the user has long since abandoned. No owner-scoping though — unlike LOCATE and
+        // RANGE this addresses no subscription, so there is no sub_id for a peer window to hold.
+        //
+        // Disconnected replies ERROR, not `unsupported`: the server's capability is unknown while
+        // there is no session, and "the deployment does not have this feature" is a claim that would
+        // silently downgrade the surface instead of failing it closed.
+        if (wantConnected && ready && socket) {
+          processRequest(port, request);
+        } else {
+          port.postMessage({
+            kind: 'actionParams',
+            correlation: request.correlation,
+            outcome: 'error',
+            defaults: {},
+            options: {},
+            code: 'ACTION_PARAMS_DISCONNECTED',
+            message: 'not connected',
+          });
+        }
         return;
       case 'locate':
         // A type-ahead LOCATE never queues — a buffered query would answer a stale keystroke after a
@@ -1916,6 +2010,21 @@ function decodeRow(row: Row): DecodedRow {
     fields[column] = decodeFieldValue(value);
   }
   return { index: row.index, key: row.key, fields };
+}
+
+/**
+ * A `map<string, FieldValue>` as plain JSON, for ACTION_PARAMS defaults (ADR-0029 §7).
+ *
+ * Reuses {@link decodeFieldValue}, which is the same decoding a row's cells get — a default is a
+ * param value, and a second decoder for the same carrier is a second set of edge cases to keep in
+ * step.
+ */
+function decodeFieldValues(values: Record<string, FieldValue>): Record<string, unknown> {
+  const out: Record<string, unknown> = {};
+  for (const [key, value] of Object.entries(values)) {
+    out[key] = decodeFieldValue(value);
+  }
+  return out;
 }
 
 function decodeFieldValue(fv: FieldValue): FieldVal {

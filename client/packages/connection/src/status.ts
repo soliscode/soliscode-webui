@@ -157,6 +157,19 @@ export type PortRequest =
       fromIndex: number;
       forward: boolean;
     }
+  // An ACTION_PARAMS_GET request (ADR-0029 §7, SWP 1.16): what should this action's parameters default
+  // to, and what may they be set to? Rides control sub 0 — it names a table and a selection rather than
+  // addressing a live subscription. Answerable only when the server advertised `'action-params'`; the
+  // worker routes the correlated ACTION_PARAMS reply back by `correlation`.
+  | {
+      type: 'actionParams';
+      correlation: number;
+      action: string;
+      tableRef: string;
+      selectionKeys: string[];
+      metadataVersion: string;
+      metadataEtag: string;
+    }
   // A RANGE key-set query (#53 slice 2, SWP 1.14): the row keys of the selection span between two anchor
   // keys, in the server's full sorted order, for a Shift range whose anchor scrolled out of the loaded
   // window. The worker routes the correlated RANGED reply back by `correlation`. Answerable only when the
@@ -357,6 +370,28 @@ export interface MetadataMessage {
   etag: string;
   notModified: boolean;
   definition: string;
+}
+
+/**
+ * Worker→window reply to an `actionParams` request (matched by correlation, ADR-0029 §7).
+ *
+ * Three outcomes, deliberately distinct, because the surface treats them differently: `unsupported`
+ * means the server never advertised the capability, and the control falls back to what the document
+ * declares — inert, not broken. `error` is fail-closed: the request was serviced and refused, or it
+ * timed out. Collapsing the two would make a deployment fact look like a failure and brick every
+ * action that declares `optionsFromServer`.
+ */
+export interface ActionParamsMessage {
+  kind: 'actionParams';
+  correlation: number;
+  outcome: 'ok' | 'error' | 'unsupported';
+  /** param id → default value, JSON-shaped. Empty unless `outcome` is `ok`. */
+  defaults: Record<string, unknown>;
+  /** param id → the values it may take. An EMPTY list is a valid answer: "no choices in this context". */
+  options: Record<string, string[]>;
+  /** A stable code + message when `outcome` is `error`; empty otherwise. */
+  code: string;
+  message: string;
 }
 
 /**

@@ -8,6 +8,7 @@ import type {
   Context,
   DecodedDelta,
   LinkContextMessage,
+  ActionParamsMessage,
   LocatedMessage,
   MetadataMessage,
   PortRequest,
@@ -274,6 +275,146 @@ describe('createConnectionClient', () => {
     expect(result).toEqual({ found: false, index: 0, key: '' });
     // The gate short-circuits: no locate frame is ever sent to the worker.
     expect(sent.some((m) => (m as PortRequest).type === 'locate')).toBe(false);
+  });
+
+  it('actionParams resolves UNSUPPORTED without a round-trip when the capability is absent', async () => {
+    // The one place §7 says fail-closed does NOT apply. A capability the server never claimed is a
+    // deployment fact, and reporting it as an error would brick every action that declares
+    // `optionsFromServer` on a deployment that simply has not enabled the feature.
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit({ state: 'connected', capabilities: [] } satisfies ConnStatus);
+
+    const result = await client.actionParams({
+      action: 'view:p/v#a',
+      tableRef: 't',
+      selectionKeys: ['k1'],
+      metadataVersion: '3',
+      metadataEtag: 'e',
+    });
+    expect(result).toEqual({ kind: 'unsupported' });
+    expect(sent.some((m) => (m as PortRequest).type === 'actionParams')).toBe(false);
+  });
+
+  it('actionParams sends the request and resolves defaults + options on the matching reply', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit({ state: 'connected', capabilities: ['action-params'] } satisfies ConnStatus);
+
+    const pending = client.actionParams({
+      action: 'view:panel.blotter/grid#cancel-order',
+      tableRef: 'blotter',
+      selectionKeys: ['O-1', 'O-2'],
+      metadataVersion: '3',
+      metadataEtag: 'W/"abc"',
+    });
+    const request = sent.find(
+      (m): m is Extract<PortRequest, { type: 'actionParams' }> =>
+        (m as PortRequest).type === 'actionParams'
+    );
+    expect(request?.action).toBe('view:panel.blotter/grid#cancel-order');
+    expect(request?.selectionKeys).toEqual(['O-1', 'O-2']);
+    emit({
+      kind: 'actionParams',
+      correlation: request?.correlation ?? 0,
+      outcome: 'ok',
+      defaults: { qty: 100 },
+      options: { venue: ['LSE', 'XETR'] },
+      code: '',
+      message: '',
+    } satisfies ActionParamsMessage);
+    await expect(pending).resolves.toEqual({
+      kind: 'ok',
+      defaults: { qty: 100 },
+      options: { venue: ['LSE', 'XETR'] },
+    });
+  });
+
+  it('actionParams reports a serviced refusal as an ERROR, distinct from unsupported', async () => {
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit({ state: 'connected', capabilities: ['action-params'] } satisfies ConnStatus);
+
+    const pending = client.actionParams({
+      action: 'view:p/v#a',
+      tableRef: 't',
+      selectionKeys: [],
+      metadataVersion: '3',
+      metadataEtag: 'e',
+    });
+    const request = sent.find(
+      (m): m is Extract<PortRequest, { type: 'actionParams' }> =>
+        (m as PortRequest).type === 'actionParams'
+    );
+    emit({
+      kind: 'actionParams',
+      correlation: request?.correlation ?? 0,
+      outcome: 'error',
+      defaults: {},
+      options: {},
+      code: 'ACTION_PARAMS_STALE_METADATA',
+      message: 'the active version is 4',
+    } satisfies ActionParamsMessage);
+    await expect(pending).resolves.toEqual({
+      kind: 'error',
+      code: 'ACTION_PARAMS_STALE_METADATA',
+      message: 'the active version is 4',
+    });
+  });
+
+  it('actionParams FAILS CLOSED on timeout — it never degrades to "no defaults"', async () => {
+    // The LOCATE timeout has no test on either hop, which is tolerable there: a locate that times out
+    // degrades to a loaded-window scan, a worse answer to the same question. This one has no such
+    // fallback — resolving "ok, no defaults" would open a form on values nobody supplied.
+    vi.useFakeTimers();
+    try {
+      const { worker, emit } = fakeWorker();
+      const client = createConnectionClient(worker, 'ws://x/swp');
+      emit({ state: 'connected', capabilities: ['action-params'] } satisfies ConnStatus);
+      const pending = client.actionParams({
+        action: 'view:p/v#a',
+        tableRef: 't',
+        selectionKeys: [],
+        metadataVersion: '3',
+        metadataEtag: 'e',
+        timeoutMs: 1_000,
+      });
+      await vi.advanceTimersByTimeAsync(9_000);
+      await expect(pending).resolves.toEqual({
+        kind: 'error',
+        code: 'ACTION_PARAMS_TIMEOUT',
+        message: 'the server did not answer in time',
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('actionParams honours a caller deadline LONGER than the floor', async () => {
+    // §7 bounds the request by the target command's own `timeoutMs`, which this layer does not know.
+    // A floor that silently won on every call would make that sentence untrue.
+    vi.useFakeTimers();
+    try {
+      const { worker, emit } = fakeWorker();
+      const client = createConnectionClient(worker, 'ws://x/swp');
+      emit({ state: 'connected', capabilities: ['action-params'] } satisfies ConnStatus);
+      const pending = client.actionParams({
+        action: 'view:p/v#a',
+        tableRef: 't',
+        selectionKeys: [],
+        metadataVersion: '3',
+        metadataEtag: 'e',
+        timeoutMs: 30_000,
+      });
+      let settled = false;
+      void pending.then(() => (settled = true));
+      await vi.advanceTimersByTimeAsync(9_000);
+      expect(settled).toBe(false); // the floor would have fired here
+      await vi.advanceTimersByTimeAsync(22_000);
+      expect(settled).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('channel.range sends a range request and resolves on the matching reply', async () => {

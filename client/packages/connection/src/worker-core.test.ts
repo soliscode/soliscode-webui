@@ -13,11 +13,14 @@ import {
   encodeProto,
   ErrorCode,
   ErrorSchema,
+  ActionParamsErrorSchema,
+  ActionParamsSchema,
   FieldValueSchema,
   type Hello,
   ListValueSchema,
   type Locate,
   LocatedSchema,
+  type ActionParamsGet,
   type MetadataGet,
   MetadataSchema,
   MetadataUpdateSchema,
@@ -371,9 +374,10 @@ function serverFrame(
   seq: number,
   type: MsgType,
   subId: number,
-  payload: ReturnType<typeof create>
+  payload: ReturnType<typeof create>,
+  correlation = 0n
 ) {
-  return encodeProto({ seq: BigInt(seq), type, subId, correlation: 0n, payload });
+  return encodeProto({ seq: BigInt(seq), type, subId, correlation, payload });
 }
 
 function sentTypes(ws: FakeWebSocket): MsgType[] {
@@ -738,6 +742,161 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
     });
     expect(sentTypes(socket())).toHaveLength(before);
     expect(sentTypes(socket())).not.toContain(MsgType.RANGE);
+  });
+
+  it('sends ACTION_PARAMS_GET on CONTROL sub 0 and routes the reply back by correlation', () => {
+    // Control sub 0, unlike LOCATE: the request names a table and a selection rather than addressing
+    // a live subscription, so there is no sub_id to ride — nor one for a peer window to own.
+    const drivers = connectDev();
+    drivers.send({
+      type: 'actionParams',
+      correlation: 77,
+      action: 'view:panel.blotter/grid#cancel-order',
+      tableRef: 'blotter',
+      selectionKeys: ['O-1'],
+      metadataVersion: '3',
+      metadataEtag: 'W/"abc"',
+    });
+    const frame = lastFrame(socket().sent);
+    expect(frame.type).toBe(MsgType.ACTION_PARAMS_GET);
+    expect(frame.subId).toBe(0);
+    expect(frame.payload as ActionParamsGet).toMatchObject({
+      action: 'view:panel.blotter/grid#cancel-order',
+      tableRef: 'blotter',
+      selectionKeys: ['O-1'],
+      metadataVersion: '3',
+    });
+
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.ACTION_PARAMS,
+        subId: 0,
+        correlation: frame.correlation,
+        payload: create(ActionParamsSchema, {
+          defaults: {
+            qty: create(FieldValueSchema, { value: { case: 'int64Value', value: 100n } }),
+          },
+          options: {
+            venue: create(ListValueSchema, {
+              values: [
+                create(FieldValueSchema, { value: { case: 'stringValue', value: 'LSE' } }),
+                create(FieldValueSchema, { value: { case: 'stringValue', value: 'XETR' } }),
+              ],
+            }),
+          },
+        }),
+      })
+    );
+    expect(drivers.posted).toContainEqual({
+      kind: 'actionParams',
+      correlation: 77, // the window's own, not the worker's wire correlation
+      outcome: 'ok',
+      defaults: { qty: 100 },
+      options: { venue: ['LSE', 'XETR'] },
+      code: '',
+      message: '',
+    });
+  });
+
+  it('keeps only the STRING arms of an option list', () => {
+    // A server cannot widen what an option may be by answering with a float — the same rule the
+    // interpreter applies to a DECLARED enum set, so the two cannot disagree about it.
+    const drivers = connectDev();
+    drivers.send({
+      type: 'actionParams',
+      correlation: 78,
+      action: 'view:p/v#a',
+      tableRef: 't',
+      selectionKeys: [],
+      metadataVersion: '',
+      metadataEtag: '',
+    });
+    const frame = lastFrame(socket().sent);
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.ACTION_PARAMS,
+        subId: 0,
+        correlation: frame.correlation,
+        payload: create(ActionParamsSchema, {
+          options: {
+            venue: create(ListValueSchema, {
+              values: [
+                create(FieldValueSchema, { value: { case: 'stringValue', value: 'LSE' } }),
+                create(FieldValueSchema, { value: { case: 'float64Value', value: 1.5 } }),
+              ],
+            }),
+          },
+        }),
+      })
+    );
+    const reply = drivers.posted.find((m) => (m as { kind?: string }).kind === 'actionParams') as
+      | { options: Record<string, string[]> }
+      | undefined;
+    expect(reply?.options).toEqual({ venue: ['LSE'] });
+  });
+
+  it('routes an ACTION_PARAMS error through as an error outcome', () => {
+    const drivers = connectDev();
+    drivers.send({
+      type: 'actionParams',
+      correlation: 79,
+      action: 'view:p/v#a',
+      tableRef: 't',
+      selectionKeys: [],
+      metadataVersion: '',
+      metadataEtag: '',
+    });
+    const frame = lastFrame(socket().sent);
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.ACTION_PARAMS,
+        subId: 0,
+        correlation: frame.correlation,
+        payload: create(ActionParamsSchema, {
+          error: create(ActionParamsErrorSchema, {
+            code: 'ACTION_PARAMS_UNKNOWN_ACTION',
+            message: 'no such action',
+          }),
+        }),
+      })
+    );
+    expect(drivers.posted).toContainEqual({
+      kind: 'actionParams',
+      correlation: 79,
+      outcome: 'error',
+      defaults: {},
+      options: {},
+      code: 'ACTION_PARAMS_UNKNOWN_ACTION',
+      message: 'no such action',
+    });
+  });
+
+  it('replies ERROR at once for an ACTION_PARAMS_GET while disconnected — never unsupported', () => {
+    // Disconnected, the server's capability is unknown. Answering `unsupported` would claim the
+    // deployment lacks the feature and silently downgrade the surface instead of failing it closed.
+    const drivers = bootWorker({});
+    drivers.send({
+      type: 'actionParams',
+      correlation: 80,
+      action: 'view:p/v#a',
+      tableRef: 't',
+      selectionKeys: [],
+      metadataVersion: '',
+      metadataEtag: '',
+    });
+    expect(drivers.posted).toContainEqual({
+      kind: 'actionParams',
+      correlation: 80,
+      outcome: 'error',
+      defaults: {},
+      options: {},
+      code: 'ACTION_PARAMS_DISCONNECTED',
+      message: 'not connected',
+    });
+    expect(socket)?.toBeDefined();
   });
 
   it('replies found=false at once for a LOCATE issued while disconnected (never queues)', () => {
@@ -2756,5 +2915,30 @@ describe('worker port detach (portClosing full cleanup)', () => {
       })
     );
     expect(a.posted.length).toBe(before);
+  });
+  it('portClosing drops the window’s ACTION_PARAMS routes, so a late reply reaches nobody', () => {
+    // The route map is keyed by a worker-assigned wire correlation and holds a reference to the
+    // window's port. Left behind, every detached window's in-flight request keeps that port alive
+    // until the TTL — and a late reply posts to a port nobody is reading. Only the ROUTE is
+    // observable from out here, through the reply that would otherwise arrive.
+    const { a, b, ws } = connectTwoWindows();
+    a.send({
+      type: 'actionParams',
+      correlation: 5,
+      action: 'view:p/v#x',
+      tableRef: 't',
+      selectionKeys: [],
+      metadataVersion: '',
+      metadataEtag: '',
+    });
+    const frame = lastFrame(ws.sent);
+    a.send({ type: 'portClosing' });
+    a.posted.length = 0;
+    b.posted.length = 0;
+    ws.emit(
+      serverFrame(9, MsgType.ACTION_PARAMS, 0, create(ActionParamsSchema, {}), frame.correlation)
+    );
+    expect(a.posted).toHaveLength(0);
+    expect(b.posted.some((m) => (m as { kind?: string }).kind === 'actionParams')).toBe(false);
   });
 });
