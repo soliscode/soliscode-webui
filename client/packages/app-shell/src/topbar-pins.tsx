@@ -16,7 +16,9 @@ import {
   type SettingsService,
 } from '@soliscode/settings';
 
-import { readPins } from './pin-policy.js';
+import { capSurface, readPins } from './pin-policy.js';
+import { ACTION_PIN_PREFIX, type ActionModel, type ActionRegistry } from './interpreter.js';
+import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 
 const warned = new Set<string>();
 function warnOnce(id: string, reason: string): void {
@@ -31,6 +33,9 @@ export function TopbarPins({
   appId,
   declarations,
   actions,
+  actionRegistry,
+  invokeAction,
+  bound,
   labelStyle,
   settingsLoaded,
   onCommit,
@@ -40,6 +45,16 @@ export function TopbarPins({
   declarations: SettingDeclaration[];
   /** Handlers for framework action items (ADR-0023) — e.g. `chrome.themes` opens its dialog. */
   actions: Record<string, () => void>;
+  /**
+   * The action catalog, for `action:`-prefixed entries (ADR-0029 §6). Without it the strip resolves
+   * every entry as a settings id, and an action pinned to the topbar publishes, appears in the emitted
+   * default, is offered by the pin editor — and silently renders nothing.
+   */
+  actionRegistry: ActionRegistry;
+  /** Invoke a pinned action against the app context, as the menu bar does for a global action. */
+  invokeAction: (action: ActionModel, choice?: string) => void;
+  /** What a bound toggle needs, when a pinned action is one (ADR-0029 §2). */
+  bound?: BoundToggleRuntime;
   labelStyle: LabelStyle;
   settingsLoaded: boolean;
   /** Audit hook for a pinned value commit (the shell maps it to ACTION_LOG like a dialog row). */
@@ -72,7 +87,35 @@ export function TopbarPins({
       data-topbar-pins=""
       style={{ display: 'flex', alignItems: 'center', gap: 12 }}
     >
-      {pins.map((id) => {
+      {capSurface(pins).map((id) => {
+        if (id.startsWith(ACTION_PIN_PREFIX)) {
+          const found = actionRegistry.getScoped(id.slice(ACTION_PIN_PREFIX.length));
+          if (found === undefined) {
+            warnOnce(id, 'no such action in this app');
+            return null;
+          }
+          return (
+            <ActionControl
+              key={id}
+              name={found.action.id}
+              size="small"
+              labelStyle={labelStyle}
+              action={found.action}
+              // The topbar carries only the app context — no selection, no row — exactly as the menu
+              // bar does, so a guard reading `selection`/`row` fails closed rather than guessing.
+              ctx={{ app: { id: appId } }}
+              enabled
+              settings={{ service, appId, ctx: { app: { id: appId } } }}
+              {...(bound === undefined ? {} : { bound })}
+              onInvoke={() => {
+                invokeAction(found.action);
+              }}
+              onSelect={(value) => {
+                invokeAction(found.action, value);
+              }}
+            />
+          );
+        }
         const decl = declarations.find((d) => d.id === id);
         if (decl === undefined) {
           warnOnce(id, 'no such setting in this app');

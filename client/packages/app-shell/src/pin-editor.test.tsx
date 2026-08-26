@@ -47,7 +47,15 @@ function mount(): { service: SettingsService; stored: () => string[] } {
   const model = interpret(DOC);
   const service = new SettingsService();
   service.setMetadataDeclarations(model.settings);
-  render(<PinEditor service={service} actions={model.actions} appId="a" scope="app" />);
+  render(
+    <PinEditor
+      service={service}
+      actions={model.actions}
+      appId="a"
+      scope="app"
+      settingPinnable={() => true}
+    />
+  );
   const stored = (): string[] => {
     const raw = service
       .accessor({ appId: 'a' })
@@ -138,10 +146,75 @@ describe('PinEditor', () => {
     const model = interpret(DOC);
     const service = new SettingsService();
     service.setMetadataDeclarations(model.settings);
-    render(<PinEditor service={service} actions={model.actions} appId="a" scope="global" />);
+    render(
+      <PinEditor
+        service={service}
+        actions={model.actions}
+        appId="a"
+        scope="global"
+        settingPinnable={() => true}
+      />
+    );
     // `panel-header` and `view-toolbar` are app-scope only: a global list is shared by every app and
     // these hold nothing app-invariant, so offering the tab would invite corrupting another app.
     expect(document.querySelector('[data-pin-container="panel-header"]')).toBeNull();
     expect(document.querySelector('[data-pin-container="view-toolbar"]')).toBeNull();
+  });
+});
+
+describe("the write-time prune uses the SHELL's pinnable rule for bare settings ids", () => {
+  const DOC_TOPBAR = JSON.stringify({
+    metadataVersion: '1.9',
+    app: { id: 'a', version: '1' },
+    settings: [
+      { id: 'app.only', title: 'App only', type: 'boolean', default: false, scopes: ['app'] },
+    ],
+    actions: [
+      {
+        name: 'save',
+        label: 'Save',
+        target: { builtin: 'settings' },
+        toolbars: { topbar: 'pinned' },
+      },
+      {
+        name: 'other',
+        label: 'Other',
+        target: { builtin: 'settings' },
+        toolbars: { topbar: 'available' },
+      },
+    ],
+  });
+
+  it('prunes a declared-but-not-pinnable settings id on the next write', async () => {
+    // `app.only` IS a declared setting, so "is it declared" keeps it forever. The topbar strip skips
+    // it (it reads/writes the GLOBAL value, which an app-only setting cannot honor), so a write that
+    // preserves it stores an entry nothing will ever render — the weaker rule silently accumulates
+    // exactly the entries the surface throws away.
+    const model = interpret(DOC_TOPBAR);
+    const service = new SettingsService();
+    service.setMetadataDeclarations(model.settings);
+    await service
+      .accessor({ appId: 'a' })
+      .set('chrome.topbar.pins', JSON.stringify(['app.only', 'action:global:#save']), 'app');
+    render(
+      <PinEditor
+        service={service}
+        actions={model.actions}
+        appId="a"
+        scope="app"
+        // The shell's real rule: a pinnable setting is non-hidden, compact-renderable and global-scoped.
+        settingPinnable={(id) => {
+          const decl = model.settings.find((d) => d.id === id);
+          return decl !== undefined && decl.ui?.hidden !== true && decl.scopes.includes('global');
+        }}
+      />
+    );
+    const topbar = document.querySelector('[data-pin-container="topbar"]') as HTMLElement;
+    await act(async () => {
+      fireEvent.click(within(topbar).getByLabelText('Unpin Save'));
+      await Promise.resolve();
+    });
+    const raw = service.accessor({ appId: 'a' }).get<string | undefined>(pinsSettingId('topbar'));
+    expect(JSON.parse(raw as string)).toEqual([]);
   });
 });

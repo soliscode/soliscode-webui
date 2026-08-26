@@ -77,6 +77,13 @@ export interface PinEditorProps {
   scope: Scope;
   /** Audit hook, as the dialog's rows use — `setting.change` / `setting.reset`. */
   onAction?: (action: string, detail: Record<string, unknown>) => void;
+  /**
+   * Whether a BARE settings id is pinnable in the topbar — the shell's own `pinnable`, injected rather
+   * than re-derived. A second copy here started out as "is it a declared setting", which is weaker than
+   * the strip's rule (not hidden, compact-renderable, global-scoped) and so preserved on write exactly
+   * the entries the strip then skips. Two implementations of one rule drift; this one has one.
+   */
+  settingPinnable: (id: string) => boolean;
 }
 
 /** Every container editable at `scope` (ADR-0029 §6 makes the two action-only lists app-scope only). */
@@ -86,6 +93,7 @@ export function PinEditor({
   appId,
   scope,
   onAction,
+  settingPinnable,
 }: PinEditorProps): ReactElement | null {
   const containers = TOOLBAR_CONTAINERS.filter((c) => PIN_SCOPES[c].includes(scope));
   if (containers.length === 0) {
@@ -101,6 +109,7 @@ export function PinEditor({
           actions={actions}
           appId={appId}
           scope={scope}
+          settingPinnable={settingPinnable}
           {...(onAction === undefined ? {} : { onAction })}
         />
       ))}
@@ -115,6 +124,7 @@ function ContainerPins({
   appId,
   scope,
   onAction,
+  settingPinnable,
 }: PinEditorProps & { container: ToolbarContainer }): ReactElement {
   // The dialog subscribes to `service.onChange` for its rows; this component owns state the dialog
   // cannot see (which entry moved), so it re-renders itself on its own writes too.
@@ -131,7 +141,7 @@ function ContainerPins({
     if (!id.startsWith(ACTION_PIN_PREFIX)) {
       // Settings items are pinnable in the topbar only: that is the surface ADR-0023 built the compact
       // rendition for, so a bare id in another container's list is not renderable anywhere.
-      return container === 'topbar' && declarations.some((d) => d.id === id);
+      return container === 'topbar' && settingPinnable(id);
     }
     const found = actions.getScoped(id.slice(ACTION_PIN_PREFIX.length));
     return (

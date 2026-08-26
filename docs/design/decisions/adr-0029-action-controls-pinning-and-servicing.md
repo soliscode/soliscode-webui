@@ -494,9 +494,19 @@ slice's own first answers that the gate rejected. Two gates ran: the external re
 and the stand-in review that followed found that two of those rulings, implemented literally, would
 certify reachability the runtime cannot deliver. Both rejections are recorded.
 
-**`available` does not render, and `pinned` differs from it only in the emitted default.**
+**`available` is not a default pin, and `pinned` differs from it only in the emitted default.**
 `"pinned"` seeds the container's default pin list; `"available"` does not. **Both** make an action
-*pinnable in that container*, which is what the pin editor offers; absent means not pinnable there. A
+*pinnable in that container*, which is what the pin editor offers; absent means not pinnable there.
+
+**Both also grant an INHERITED action membership of that surface**, and that is not the rejected
+reading returning by the back door — it is forced by §6. `toolbars` is what replaces the inherited
+`placement: "toolbar"` opt-in, so a broader-scope action reaches a subordinate toolbar by naming it and
+by nothing else; if only `pinned` granted membership, an inherited `"available"` action would be
+pinnable and invisible until pinned, and the capability §6 exists to preserve would work for exactly
+one of the two states. For an OWN-scope action the question does not arise: it is a member already, and
+`toolbars` only decides whether it can be pinned. So the state answers "is it in the default pin list",
+and the KEY's presence answers "does this surface show it at all" — one field, two questions, which is
+the shape a reader is most likely to get wrong. A
 first draft had `available` mean "in that container's overflow menu, promotable inline by pinning" —
 the Office QAT reading — and the gate was right to reject it: it would make `toolbars` a second
 menu-placement vocabulary one slice before §5 makes `menuLocation` the menu vocabulary. A second draft

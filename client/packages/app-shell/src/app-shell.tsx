@@ -1432,6 +1432,7 @@ function MainShell({
               actions={model.actions}
               appId={model.app.id}
               scope={scope}
+              settingPinnable={pinnable}
               onAction={(action, detail) => {
                 connection.recordAction(action, { detail });
               }}
@@ -4150,6 +4151,11 @@ function MainShell({
                 appId={model.app.id}
                 declarations={model.settings}
                 actions={settingActions}
+                actionRegistry={model.actions}
+                invokeAction={(action, choice) => {
+                  invokeAction(action, buildScopeContext({ appId: model.app.id }), choice);
+                }}
+                bound={boundRuntimeFor('app')}
                 labelStyle={topbarLabelStyle}
                 settingsLoaded={settingsLoaded}
                 onCommit={(id, value) => {

@@ -56,9 +56,6 @@ export function toolbarSlot(
     // From 1.9 `menuLocation` says where an action sits IN a menu and bars it from nothing.
     return 'hidden';
   }
-  if (placement !== undefined && OTHER_SURFACE_PLACEMENTS.has(placement)) {
-    return 'hidden'; // belongs to a menu / row / context surface
-  }
   if (action.pinModel === true) {
     // 1.9 (ADR-0029 §6). Membership is the same question as before — own-scope, or an inherited action
     // that opted in — but the opt-in is now a `toolbars` entry for THIS container, which is also how an
@@ -66,7 +63,21 @@ export function toolbarSlot(
     // overflow, and the surface promotes to `inline` whatever the effective pin list names, in pin
     // order. Keeping that out of this predicate is what lets it stay pure and shared.
     const container = ownScope === 'panel' ? 'panel-header' : 'view-toolbar';
-    return scope === ownScope || action.toolbars?.[container] !== undefined ? 'overflow' : 'hidden';
+    if (action.toolbars?.[container] !== undefined) {
+      // An EXPLICIT `toolbars` entry wins over any other-surface placement. `placement` names one
+      // surface an action also appears on; `toolbars` names this one, and they are orthogonal — so
+      // `placement: "menu"` plus `toolbars` must mean both, not neither. Ordering this after the
+      // OTHER_SURFACE check (as the =<1.8 path still does) made the new field silently inert for
+      // exactly the actions §5 is about to require `menuLocation` on.
+      return 'overflow';
+    }
+    if (placement !== undefined && OTHER_SURFACE_PLACEMENTS.has(placement)) {
+      return 'hidden'; // belongs to a menu / row / context surface, and asked for no toolbar
+    }
+    return scope === ownScope ? 'overflow' : 'hidden';
+  }
+  if (placement !== undefined && OTHER_SURFACE_PLACEMENTS.has(placement)) {
+    return 'hidden'; // belongs to a menu / row / context surface
   }
   const isMember = scope === ownScope || placement === 'toolbar' || placement === 'overflow';
   if (!isMember) {
