@@ -1431,11 +1431,18 @@ public final class MetadataValidator {
                         err(abase + "/name", "duplicate action name: " + name);
                     }
                 }
-                if ("pinned".equals(node.path("toolbars").path("topbar").asText(null))
-                        || "available".equals(node.path("toolbars").path("topbar").asText(null))) {
-                    final String pinId = ActionId.format(ActionId.Kind.valueOf(scope.name()),
-                            panelId == null ? "" : panelId, viewId == null ? "" : viewId,
-                            nameNode.asText(""));
+                // Only a GLOBAL action can be pinned to the top bar: `topbar` sits at global depth, and
+                // the at-or-below rule in ActionControls denies every deeper scope. Collecting by the
+                // `toolbars` value alone would let a PANEL action that wrongly declares `toolbars.topbar`
+                // legitimise a topbar pin naming it — the declaration errors, but the pin would not, and
+                // one error for two mistakes is how the second one gets fixed by deleting the first.
+                final String topbarState = node.path("toolbars").path("topbar").asText(null);
+                if (scope == Scope.GLOBAL
+                        && ("pinned".equals(topbarState) || "available".equals(topbarState))) {
+                    // GLOBAL takes neither id, and `format` refuses a name that is not an identifier —
+                    // which is why an unspellable action is simply absent from the set rather than
+                    // mapped to something that could collide.
+                    final String pinId = ActionId.format(ActionId.Kind.GLOBAL, "", "", nameNode.asText(""));
                     if (pinId != null) {
                         topbarPinnableActions.add(ChromePins.ACTION_PIN_PREFIX + pinId);
                     }

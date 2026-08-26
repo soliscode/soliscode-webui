@@ -792,6 +792,50 @@
         "valid": false,
         "errorsContain": ["does not name an action declaring 'toolbars.topbar'"]
       }
+    },
+    {
+      "name": "1.9: a PANEL action wrongly declaring `toolbars.topbar` does not legitimise a topbar pin",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "actions": [
+              {
+                "name": "wrong",
+                "label": "Wrong",
+                "toolbars": {
+                  "topbar": "pinned"
+                },
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "custom"
+            }
+          }
+        ],
+        "chrome": {
+          "topbar": {
+            "pins": ["action:panel:panel.x#wrong"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": [
+          "which is above it",
+          "does not name an action declaring 'toolbars.topbar'"
+        ]
+      }
     }
   ]
 }
