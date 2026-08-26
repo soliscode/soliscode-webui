@@ -38,6 +38,15 @@ public final class CommandService implements AutoCloseable {
         router.submit(context, frame);
     }
 
+    /**
+     * The catalog currently in force. Read live rather than snapshotted, so a caller resolving a
+     * command (e.g. {@link PluginActionParamsService}) sees the same document the router would route
+     * it against — activation swaps this underneath both.
+     */
+    public CommandCatalog catalog() {
+        return router.catalog();
+    }
+
     /** Swap the compiled catalog when a new metadata version activates. */
     public void activate(final CommandCatalog catalog) {
         router.activate(catalog);

@@ -246,6 +246,7 @@
         }
       ],
       "view": {
+        "id": "view0",
         "type": "table",
         "table": "prices",
         "actions": [

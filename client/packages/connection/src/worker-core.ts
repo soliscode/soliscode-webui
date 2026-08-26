@@ -1053,7 +1053,12 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
           kind: 'actionParams',
           correlation: entry.correlation, // the requesting window's own correlation
           outcome: error ? 'error' : 'ok',
-          defaults: decodeFieldValues(reply?.defaults ?? {}),
+          // `decodeCommandValues`, NOT the row-cell decoder. A default is a COMMAND PARAM value and
+          // goes straight into a command form: the row-cell decoder narrows int64 to a JS number
+          // (losing precision past 2^53 on the very ids commands carry) and flattens a `listValue`
+          // to `''`, which would prefill a list param with an empty string. Same carrier, different
+          // contract — and this is the contract the value is about to be used under.
+          defaults: decodeCommandValues(reply?.defaults ?? {}),
           options,
           code: error?.code ?? '',
           message: error?.message ?? '',
@@ -1445,6 +1450,10 @@ export function runConnectionWorker(scope: HostScope, options: ConnectionWorkerO
             selectionKeys: request.selectionKeys,
             metadataVersion: request.metadataVersion,
             metadataEtag: request.metadataEtag,
+            // The WINDOW's deadline, forwarded unchanged. Not the worker's route TTL, which is longer
+            // on purpose: the TTL exists so the routing map cannot leak an entry whose reply never
+            // comes, while this is the answer to "is anyone still waiting for this?"
+            deadlineMs: request.deadlineMs,
           })
         );
         break;
@@ -2036,21 +2045,6 @@ function decodeRow(row: Row): DecodedRow {
     fields[column] = decodeFieldValue(value);
   }
   return { index: row.index, key: row.key, fields };
-}
-
-/**
- * A `map<string, FieldValue>` as plain JSON, for ACTION_PARAMS defaults (ADR-0029 §7).
- *
- * Reuses {@link decodeFieldValue}, which is the same decoding a row's cells get — a default is a
- * param value, and a second decoder for the same carrier is a second set of edge cases to keep in
- * step.
- */
-function decodeFieldValues(values: Record<string, FieldValue>): Record<string, unknown> {
-  const out: Record<string, unknown> = {};
-  for (const [key, value] of Object.entries(values)) {
-    out[key] = decodeFieldValue(value);
-  }
-  return out;
 }
 
 function decodeFieldValue(fv: FieldValue): FieldVal {

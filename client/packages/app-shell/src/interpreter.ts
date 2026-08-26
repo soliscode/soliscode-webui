@@ -2039,6 +2039,14 @@ function interpretPanel(
   // One monotonic counter across the whole panel: defaulted view ids are unique and follow
   // document order (depth-first), so per-view workspace state keyed `${panelId}/${viewId}` never
   // collides between leaves of nested splits (doc 07). An explicit `id` is used as-is.
+  //
+  // CAUTION: the counter advances only on the DEFAULTED branch, so mixing an explicit `view0` with
+  // id-less siblings under one `layout` collides — the explicit leaf takes `view0` without consuming
+  // 0, and the first id-less leaf takes it too. Every `${panelId}/${viewId}` key then aliases. No
+  // bundled document mixes them (the two that declare an id are single-`view` panels), and making the
+  // counter count leaves instead would change the derived ids of any document that already mixes
+  // them — i.e. move persisted workspace state — so it is a migration, not a patch. Declare ids on
+  // ALL of a layout's leaves or none.
   let nextLeaf = 0;
   const leaf = (v: Json): LayoutNode => {
     const viewId = str(v['id']) || `view${String(nextLeaf++)}`;

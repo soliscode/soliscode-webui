@@ -25,8 +25,10 @@ public final class SwpProtocol {
     // recovery: gap signal + recent-history backfill heal (#51).
     // 1.16: ACTION_PARAMS_GET/ACTION_PARAMS — server-supplied action parameter defaults + option
     // lists, gated by the Welcome capability "action-params" (ADR-0029 §7, #148 slice 6).
+    // 1.17: ActionParamsGet.deadline_ms — the caller's own deadline, so the server does not run a
+    // servicer (plugin code) for a client that has already given up (ADR-0029 §8, #148 slice 7).
     // All additive.
-    public static final int VERSION_MINOR = 16;
+    public static final int VERSION_MINOR = 17;
     public static final String VERSION = VERSION_MAJOR + "." + VERSION_MINOR;
 
     /** WebSocket subprotocol tokens (doc 08, section "Transport and negotiation"). */

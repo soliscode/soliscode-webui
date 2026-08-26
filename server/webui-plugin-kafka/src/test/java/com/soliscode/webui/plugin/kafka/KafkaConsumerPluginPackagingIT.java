@@ -43,8 +43,8 @@ class KafkaConsumerPluginPackagingIT {
         final Class<?> consumer = pluginLoader.loadClass("org.apache.kafka.clients.consumer.KafkaConsumer");
         assertSame(pluginLoader, consumer.getClassLoader(),
                 "kafka-clients is bundled in the shaded plugin jar, not the app classpath");
-        assertNotNull(discovered.newInstance(), "the discovered plugin is instantiable");
-        assertEquals(PLUGIN_ID, discovered.newInstance().descriptor().pluginId());
+        assertNotNull(discovered.asDataSource(), "the discovered plugin is instantiable");
+        assertEquals(PLUGIN_ID, discovered.asDataSource().descriptor().pluginId());
     }
 
     private static Path shadedPluginJar() throws IOException {

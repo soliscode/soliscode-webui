@@ -10,8 +10,9 @@ import java.util.List;
  * Child-first (parent-last) classloader for one plugin jar: the plugin's own classes win over the
  * host's, so two plugins can bundle different versions of the same library without colliding
  * (plugin-host.md §Discovery). The exceptions are <em>parent-pinned</em> package prefixes — the
- * data-source SPI and the shared record/field model ({@code webui-common}) — which must resolve to the
- * host's single copy so SPI types ({@code DataSourcePlugin}, {@code FieldMap}, …) are identical across
+ * two plugin SPIs and the shared record/field model ({@code webui-common}) — which must resolve to the
+ * host's single copy so SPI types ({@code DataSourcePlugin}, {@code ActionPlugin}, {@code FieldMap}, …)
+ * are identical across
  * the host/plugin boundary; otherwise {@link java.util.ServiceLoader} and every cast across that
  * boundary would fail with the "same name, different classloader" mismatch. JDK packages are always
  * parent-loaded.
@@ -23,7 +24,10 @@ final class ChildFirstClassLoader extends URLClassLoader {
 
     /**
      * Package prefixes always resolved from the parent, so these types stay shared rather than
-     * duplicated per plugin. The SPI and {@code webui-common} are the host/plugin contract surface; the
+     * duplicated per plugin. BOTH SPI packages are listed: {@code plugin.spi} (ADR-0029 §8) carries
+     * {@code Plugin} and {@code ActionPlugin}, and an unpinned copy of either would make
+     * {@code instanceof ActionPlugin} false for a plugin that plainly is one. {@code webui-common} is
+     * the shared record/field model. Together they are the host/plugin contract surface; the
      * JDK prefixes can never be satisfied from a plugin jar anyway but are listed so they skip the
      * child-first probe.
      */
@@ -33,6 +37,7 @@ final class ChildFirstClassLoader extends URLClassLoader {
             "jdk.",
             "sun.",
             "com.soliscode.webui.datasource.spi.",
+            "com.soliscode.webui.plugin.spi.",
             "com.soliscode.webui.common.");
 
     static {

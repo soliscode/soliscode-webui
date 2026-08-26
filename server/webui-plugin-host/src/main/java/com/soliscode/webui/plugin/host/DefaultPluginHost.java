@@ -27,7 +27,6 @@ import java.util.concurrent.locks.ReentrantLock;
 import java.util.function.Supplier;
 
 import com.soliscode.webui.datasource.spi.Capability;
-import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.TableSpec;
@@ -42,6 +41,7 @@ import com.soliscode.webui.plugin.host.supervise.RestartPolicy;
 import com.soliscode.webui.plugin.host.supervise.SourceSupervisor;
 import com.soliscode.webui.plugin.host.supervise.SupervisionConfig;
 import com.soliscode.webui.plugin.host.supervise.SupervisionState;
+import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.transport.spi.RecordPublisher;
 import com.soliscode.webui.transport.spi.SourceLease;
 import com.soliscode.webui.transport.spi.TableStatus;
@@ -204,6 +204,17 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
         final DiscoveredPlugin discovered = registry.find(definition.pluginId())
                 .orElseThrow(() -> new IllegalArgumentException("no plugin '" + definition.pluginId()
                         + "' for source " + definition.sourceId()));
+        if (!definition.tables().isEmpty() && !discovered.servesData()) {
+            // A "source" is really a CONFIGURED PLUGIN INSTANCE: since ADR-0029 §8 an action-only plugin
+            // is configured the same way, because that is where a plugin gets its lifecycle, its config
+            // and its id — the thing a command's `source` names. So serving no data is legal; serving no
+            // data while declaring TABLES is the operator mistake, and it is caught here, before a lease
+            // is contended for and a scheduler allocated, rather than inside the supervisor's first
+            // restart where it would look like a plugin fault.
+            throw new IllegalArgumentException("plugin '" + definition.pluginId()
+                    + "' does not implement DataSourcePlugin, so source " + definition.sourceId()
+                    + " cannot declare tables");
+        }
         final boolean subscribeCapable = discovered.descriptor().supports(Capability.SUBSCRIBE);
         // Contend for the lease FIRST for a singleton source: this fails fast on a transport without group
         // leadership (e.g. Kafka today) before any scheduler/runtime is allocated, so nothing leaks.
@@ -465,7 +476,7 @@ public final class DefaultPluginHost implements PluginHost, AutoCloseable {
      * The currently-active plugin instance for a source, if it is running and elected (used by the command
      * bridge to dispatch a routed command). Empty if the source is unknown, restarting, or not the leader.
      */
-    public Optional<DataSourcePlugin> activePlugin(final String sourceId) {
+    public Optional<Plugin> activePlugin(final String sourceId) {
         final SourceController controller = sources.get(sourceId);
         return controller == null ? Optional.empty() : controller.runtime().activePlugin();
     }

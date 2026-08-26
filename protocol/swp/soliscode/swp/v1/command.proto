@@ -68,6 +68,17 @@ message ActionParamsGet {
   // saw: metadata moving under a request in flight is a race, not a user-facing error.
   string metadata_version = 4;
   string metadata_etag = 5;
+  // How long the CALLER will wait, milliseconds (1.17). The server resolves this through a servicer
+  // that is plugin code of unbounded duration, so it needs a way to ask "is anyone still waiting?"
+  // before it spends one. Absent (0) means the pre-1.17 behaviour: no client deadline, the server's
+  // own bounds apply. Reasonable values are seconds; a reader must treat this as UNSIGNED (Java's
+  // generated accessor returns a signed int, so a value above 2^31-1 reads back negative).
+  //
+  // Scoped to the TIMEOUT case only. It does not cover supersession — a user dragging a selection
+  // leaves each superseded request running to its full deadline, because there is no cancel frame and
+  // the client drops the reply by token instead. That is the larger source of wasted servicer work
+  // and it needs a cancel path, not a longer comment here.
+  uint32 deadline_ms = 6;
 }
 
 // S→C correlated reply to ACTION_PARAMS_GET.

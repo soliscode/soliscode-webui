@@ -152,6 +152,13 @@ public final class MarketDataBackend {
         // receive binding are the tracked follow-up.
         commandService = new CommandService(transport, host::activePlugin, commandCatalog(), commandAudit);
 
+        // Action parameters (ADR-0029 §7/§8): bind the servicer BEFORE any session sends WELCOME, since
+        // the capability is advertised from whether one is bound. A servicer bound afterwards would
+        // leave every already-connected client believing this deployment has no such feature — which it
+        // would keep believing, because it never asks again.
+        ActionParamsRegistry.bind(
+                new PluginActionParamsService(commandService::catalog, host::activePlugin));
+
         // The static tree fixture (M6.21) is gated on the active definition declaring it (bound to an
         // out-of-group placeholder source) — its schema follows the declaration, and an app that doesn't
         // declare it (demo-system) doesn't expose it.

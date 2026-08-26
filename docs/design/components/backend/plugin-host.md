@@ -36,12 +36,26 @@ enum SupervisionState { NEW, STARTING, RUNNING, DEGRADED, RESTARTING, FAILED, ST
 ## Internal design
 
 **Discovery.** Each shaded plugin jar in the configured directory gets an isolated
-**child-first classloader** (plugin classes win over host classes except for the SPI and
-`webui-common` packages, which are parent-pinned so SPI types are shared). `ServiceLoader.load
-(DataSourcePlugin.class, pluginClassLoader)` yields plugin classes; the manifest
-`SolisCode-SPI-Version` is checked against the host's SPI compatibility policy (plugin-spi.md)
-before any class is touched further. Discovery builds a registry `pluginId → factory`;
-duplicate ids across jars fail startup loudly.
+**child-first classloader** (plugin classes win over host classes except for BOTH SPI packages —
+`…datasource.spi` and `…plugin.spi` — and `webui-common`, which are parent-pinned so SPI types are
+shared; an unpinned copy of `ActionPlugin` bundled by a badly shaded jar would make
+`instanceof ActionPlugin` false for a plugin that plainly is one). A jar may register
+`DataSourcePlugin` providers, `ActionPlugin` providers, or both; each SPI's manifest header
+(`SolisCode-SPI-Version` / `SolisCode-Action-SPI-Version`) is checked against that SPI's own host
+version (plugin-spi.md) **before any class is touched**, and a header is required if and only if the
+matching service file is present.
+
+Providers are then **grouped by class before anything is instantiated**. Service files are per
+interface, so a class listed in both would be constructed *twice* by `ServiceLoader` — two objects over
+one connection pool, two `init`/`start`/`stop` sequences, and a `stop()` on one leaving the other live.
+One class becomes one registry entry however many roles it fills, and the roles are read off the class
+rather than from a flag that could disagree with it. Discovery builds a registry `pluginId → factory`;
+a duplicate id, whether across jars or from two classes in one jar, fails startup loudly.
+
+A **source is a configured plugin instance**, not necessarily a data source: it is where a plugin gets
+its lifecycle, its config and its id — and the id is what a command's `source` names. An action-only
+plugin is configured the same way and serves no tables; declaring tables for one is the operator
+mistake, and it is refused at configuration rather than as a per-table open failure later.
 
 **Source instantiation.** For each `dataSources[]` entry in the active Application Definition
 whose `adapterGroup` matches this instance's group: resolve `${...}` placeholders from the

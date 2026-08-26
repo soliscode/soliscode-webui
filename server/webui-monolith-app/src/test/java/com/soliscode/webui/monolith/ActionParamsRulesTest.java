@@ -19,7 +19,9 @@ class ActionParamsRulesTest {
 
     private static final ActionIndex INDEX = ActionIndex.of("""
             { "app": { "id": "a" },
-              "panels": [ { "id": "p", "view": { "id": "v", "actions": [ { "name": "act" } ] } } ] }
+              "panels": [ { "id": "p", "view": { "id": "v", "table": "t", "actions": [
+                { "name": "act", "target": { "command": "cmd.x" } },
+                { "name": "just-opens", "target": { "openPanel": "p" } } ] } } ] }
             """);
 
     private static ActionParamsGet.Builder request() {
@@ -32,12 +34,142 @@ class ActionParamsRulesTest {
 
     private static ResumableSession.Rejection classify(final ActionParamsGet get,
             final boolean serviceable) {
-        return ResumableSession.classifyActionParams(get, INDEX, "3", "e", serviceable, true);
+        return ResumableSession.classifyActionParams(get, INDEX, "3", "e", serviceable, true, 0L);
     }
 
     @Test
     void aWellFormedRequestForAKnownActionIsServiceable() {
         assertNull(classify(request().build(), true));
+    }
+
+    @Test
+    void anActionThatTargetsNoCommandIsNotParameterized() {
+        // A real action with nothing to answer about: only a command has a parameter schema. Its own
+        // code, because UNKNOWN_ACTION already means "absent" AND "hidden by entitlement", and a third
+        // meaning would make the one a client can act on indistinguishable from the two it cannot.
+        final ActionParamsGet get = request().setAction("view:p/v#just-opens").build();
+
+        assertEquals("ACTION_PARAMS_NOT_PARAMETERIZED", classify(get, true).code());
+    }
+
+    @Test
+    void notParameterizedIsDecidedBEFORE_serviceability() {
+        // A property of the ACTION, not of the deployment. Reporting UNAVAILABLE for it would send a
+        // client hunting for a missing plugin over an action that never had parameters.
+        final ActionParamsGet get = request().setAction("view:p/v#just-opens").build();
+
+        assertEquals("ACTION_PARAMS_NOT_PARAMETERIZED", classify(get, false).code());
+    }
+
+    @Test
+    void aTableThatIsNotTheActionsOwnViewTableIsRefused() {
+        // `table_ref` is client-supplied and reaches a servicer that reads rows under it. Entitlement
+        // says the caller may see the table; it says nothing about the table having anything to do with
+        // the action, so a row action on one grid could be asked about a selection in another.
+        final ActionParamsGet get = request().setTableRef("some-other-table").build();
+
+        // The SAME code as "no such action": a distinct one would prove the table is real.
+        assertEquals("ACTION_PARAMS_UNKNOWN_ACTION", classify(get, true).code());
+    }
+
+    @Test
+    void theActionsOwnViewTableIsAccepted() {
+        // The ACCEPT direction. A check asserted only by its rejection can be inverted and every
+        // rejection test still passes.
+        assertNull(classify(request().setTableRef("t").build(), true));
+    }
+
+    @Test
+    void aSelectionWithNoTableIsRefusedForAViewScopedAction() {
+        // The hole an "empty table_ref means nothing to check" rule left open: the RBAC check ALSO
+        // short-circuits on empty, so a row action could carry selection keys past both and reach a
+        // servicer with rows to look up and nothing saying where.
+        final ActionParamsGet get = request().setTableRef("").addSelectionKeys("O-1").build();
+
+        assertEquals("ACTION_PARAMS_UNKNOWN_ACTION", classify(get, true).code());
+    }
+
+    @Test
+    void noSelectionAndNoTableIsAnOrdinaryRequest() {
+        // The other side of that rule, and the reason it is not simply "the table is required": a view
+        // action opening a dropdown over NO selection has nothing to read, and refusing it would break
+        // the very request `optionsFromServer` describes.
+        assertNull(classify(request().setTableRef("").build(), true));
+    }
+
+    @Test
+    void unavailableWinsOverAnExpiredDeadline() {
+        // UNAVAILABLE is a DEPLOYMENT FACT the client acts on permanently — it stops asking and falls
+        // back to what its document declares. DEADLINE_EXCEEDED is transient and invites a retry.
+        // Reporting the transient one for the permanent condition would have every client on a slow
+        // server retry forever against a feature that is not there.
+        final ActionParamsGet get = request().setTableRef("t").setDeadlineMs(1).build();
+
+        assertEquals("ACTION_PARAMS_UNAVAILABLE",
+                ResumableSession.classifyActionParams(get, INDEX, "3", "e", false, true, 5_000L).code());
+    }
+
+    @Test
+    void anActionDeclaredAgainstNoViewCarriesNoTableToMatch() {
+        // A global or panel action is declared inside no view, so there is nothing to match against and
+        // the entitlement check stands alone — the honest limit of what this can prove.
+        final ActionIndex global = ActionIndex.of("""
+                { "app": { "id": "a" },
+                  "actions": [ { "name": "g", "target": { "command": "cmd.x" } } ] }
+                """);
+        final ActionParamsGet get = ActionParamsGet.newBuilder().setAction("global:#g")
+                .setTableRef("anything").setMetadataVersion("3").setMetadataEtag("e").build();
+
+        assertNull(ResumableSession.classifyActionParams(get, global, "3", "e", true, true, 0L));
+    }
+
+    @Test
+    void aCallerThatHasAlreadyGivenUpIsNotServiced() {
+        final ActionParamsGet get = request().setTableRef("t").setDeadlineMs(500).build();
+
+        assertEquals("ACTION_PARAMS_DEADLINE_EXCEEDED",
+                ResumableSession.classifyActionParams(get, INDEX, "3", "e", true, true, 500L).code());
+    }
+
+    @Test
+    void aCallerStillInsideItsDeadlineIsServiced() {
+        // The ACCEPT direction, and the boundary: the deadline is exceeded AT it, not before it.
+        final ActionParamsGet get = request().setTableRef("t").setDeadlineMs(500).build();
+
+        assertNull(ResumableSession.classifyActionParams(get, INDEX, "3", "e", true, true, 499L));
+    }
+
+    @Test
+    void aDeadlineAbove2Pow31IsStillADeadline() {
+        // The field is a proto `uint32` and Java's accessor returns a SIGNED int, so this value
+        // arrives negative. Read with `> 0` it would mean "no deadline" — the check switching itself
+        // off for exactly the values that most want bounding, and silently.
+        final ActionParamsGet get =
+                request().setTableRef("t").setDeadlineMs(Integer.MIN_VALUE).build();
+
+        assertEquals("ACTION_PARAMS_DEADLINE_EXCEEDED", ResumableSession
+                .classifyActionParams(get, INDEX, "3", "e", true, true, 3_000_000_000L).code());
+    }
+
+    @Test
+    void aRequestWithNoDeadlineIsNeverRefusedForOne() {
+        // Absent (0) is the pre-1.17 shape, and an older client must not become unserviceable by
+        // omitting a field it has never heard of.
+        final ActionParamsGet get = request().setTableRef("t").build();
+
+        assertNull(ResumableSession.classifyActionParams(get, INDEX, "3", "e", true, true, 999_999L));
+    }
+
+    @Test
+    void theDeadlineIsCheckedLAST_soAClientLearnsWhatWasActuallyWrong() {
+        // Every check above it is a map lookup or a string compare; what the deadline guards is the
+        // SERVICER. A stale-metadata request past its deadline is still stale metadata, and that is the
+        // one of the two the client can do something about.
+        final ActionParamsGet get =
+                request().setTableRef("t").setMetadataVersion("999").setDeadlineMs(1).build();
+
+        assertEquals("ACTION_PARAMS_STALE_METADATA",
+                ResumableSession.classifyActionParams(get, INDEX, "3", "e", true, true, 5_000L).code());
     }
 
     @Test
@@ -102,7 +234,7 @@ class ActionParamsRulesTest {
                 { "app": { "id": "a" }, "panels": [ { "id": "p", "view": { "id": "v" } } ] }
                 """);
         final ResumableSession.Rejection rejection = ResumableSession.classifyActionParams(
-                request().build(), hidden, "3", "e", true, true);
+                request().build(), hidden, "3", "e", true, true, 0L);
         assertEquals("ACTION_PARAMS_UNKNOWN_ACTION", rejection.code());
     }
 
@@ -116,13 +248,14 @@ class ActionParamsRulesTest {
         // no `requiredRoles` — including one that does not exist — and no BUNDLED table declares any,
         // so the deny path is unreachable in the dev profile the integration test runs under.
         final ResumableSession.Rejection rejection = ResumableSession.classifyActionParams(
-                request().build(), INDEX, "3", "e", true, false);
+                request().build(), INDEX, "3", "e", true, false, 0L);
         assertEquals("ACTION_PARAMS_UNKNOWN_ACTION", rejection.code());
     }
 
     @Test
     void anAllowedTablePassesTheSameRequestThrough() {
-        assertNull(ResumableSession.classifyActionParams(request().build(), INDEX, "3", "e", true, true));
+        assertNull(ResumableSession.classifyActionParams(
+                request().setTableRef("t").build(), INDEX, "3", "e", true, true, 0L));
     }
 
     @Test

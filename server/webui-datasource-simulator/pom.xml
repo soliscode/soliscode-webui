@@ -22,6 +22,8 @@
     <!-- Must equal MarketSimulatorPlugin's PluginDescriptor.spiVersion() — the host cross-checks the
          manifest header against the descriptor (#46). -->
     <solis.spi.version>0.2.0</solis.spi.version>
+    <!-- Must equal MarketSimulatorPlugin's PluginDescriptor.actionSpiVersion() (ADR-0029 §8). -->
+    <solis.action.spi.version>0.1.0</solis.action.spi.version>
   </properties>
 
   <dependencies>
@@ -60,10 +62,33 @@
 
   <build>
     <plugins>
-      <!-- Package the discoverable `-plugin` shaded jar; config inherited from the parent. -->
+      <!-- Package the discoverable `-plugin` shaded jar; config inherited from the parent EXCEPT the
+           manifest, because this plugin implements BOTH SPIs (ADR-0029 §8). The action header is not in
+           the parent on purpose: discovery requires each header if and only if the matching
+           META-INF/services file is present, so stamping it on every plugin jar would make the four
+           data-only plugins mis-packaged. Overriding <transformers> replaces the parent's list, so both
+           transformers are repeated here. -->
       <plugin>
         <groupId>org.apache.maven.plugins</groupId>
         <artifactId>maven-shade-plugin</artifactId>
+        <executions>
+          <execution>
+            <id>plugin-bundle</id>
+            <configuration>
+              <transformers>
+                <transformer
+                    implementation="org.apache.maven.plugins.shade.resource.ServicesResourceTransformer"/>
+                <transformer
+                    implementation="org.apache.maven.plugins.shade.resource.ManifestResourceTransformer">
+                  <manifestEntries>
+                    <SolisCode-SPI-Version>${solis.spi.version}</SolisCode-SPI-Version>
+                    <SolisCode-Action-SPI-Version>${solis.action.spi.version}</SolisCode-Action-SPI-Version>
+                  </manifestEntries>
+                </transformer>
+              </transformers>
+            </configuration>
+          </execution>
+        </executions>
       </plugin>
       <!-- Run the packaging IT (post-package, so the shaded jar exists). -->
       <plugin>

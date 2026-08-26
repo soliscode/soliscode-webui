@@ -6,11 +6,13 @@ import org.junit.jupiter.api.Test;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 /**
- * The server-side action index (ADR-0029 §7, #148 slice 6) — membership only: does this id name
- * anything at all, in the definition this session is entitled to see?
+ * The server-side action index (ADR-0029 §7/§8, #148 slices 6–7): does this id name anything at all in
+ * the definition this session is entitled to see, and — since slice 7 — what does it TARGET?
  */
 class ActionIndexTest {
 
@@ -32,6 +34,28 @@ class ActionIndexTest {
             }
             """;
 
+    private static final String TARGETS = """
+            {
+              "app": { "id": "a" },
+              "commands": [ { "id": "cmd.order", "source": "oms" } ],
+              "actions": [ { "name": "new-order", "target": { "command": "cmd.order" } } ],
+              "panels": [
+                {
+                  "id": "p",
+                  "actions": [ { "name": "open", "target": { "openPanel": "panel.blotter" } } ],
+                  "view": {
+                    "id": "grid",
+                    "actions": [
+                      { "name": "settings", "target": { "builtin": "settings" } },
+                      { "name": "view-order", "target": { "intent": "ViewOrder" } },
+                      { "name": "dark", "state": { "setting": "theme.dark" } }
+                    ]
+                  }
+                }
+              ]
+            }
+            """;
+
     @Test
     void indexesEveryScope() {
         final ActionIndex index = ActionIndex.of(DEFINITION);
@@ -39,6 +63,55 @@ class ActionIndexTest {
         assertTrue(index.contains("panel:panel.blotter#refresh"));
         assertTrue(index.contains("view:panel.blotter/grid#cancel-order"));
         assertTrue(index.contains("row:panel.blotter/grid#set-venue"));
+    }
+
+    // ---- Target kinds: the routing half (ADR-0029 §8, slice 7) ----------------------------------
+
+
+    @Test
+    void readsEachTargetKindAndCarriesTheCommandIdForACommand() {
+        final ActionIndex index = ActionIndex.of(TARGETS);
+
+        assertEquals(ActionIndex.TargetKind.COMMAND, index.entry("global:#new-order").kind());
+        assertEquals("cmd.order", index.entry("global:#new-order").commandId());
+        // ...and the command's SOURCE, from this same document. Routing reads it here rather than
+        // looking the command up again later, because the later lookup is against whatever is active
+        // by then — and a republish in between would point the action at a different plugin.
+        assertEquals("oms", index.entry("global:#new-order").sourceId());
+        assertEquals(ActionIndex.TargetKind.OPEN_PANEL, index.entry("panel:p#open").kind());
+        assertEquals(ActionIndex.TargetKind.BUILTIN, index.entry("view:p/grid#settings").kind());
+        assertEquals(ActionIndex.TargetKind.INTENT, index.entry("view:p/grid#view-order").kind());
+        // A settings-backed toggle declares NO target at all — a real shape the schema allows, not a
+        // malformed document. It is still a real action; it simply has nothing to route to.
+        assertEquals(ActionIndex.TargetKind.NONE, index.entry("view:p/grid#dark").kind());
+    }
+
+    @Test
+    void aCommandIdIsNeverNullEvenForANonCommandTarget() {
+        // Routing reads this field. Empty rather than null so a caller that forgets to check the kind
+        // gets "no such command", not a NullPointerException three layers away.
+        for (final String id : ActionIndex.of(TARGETS).ids()) {
+            assertNotNull(ActionIndex.of(TARGETS).entry(id).commandId(), id);
+        }
+        assertEquals("", ActionIndex.of(TARGETS).entry("panel:p#open").commandId());
+    }
+
+    @Test
+    void anActionTargetingACommandThisDocumentDoesNotDeclareCarriesNoSource() {
+        // Publish validation rejects an unknown command reference, so this is a document that never
+        // shipped — but the index must not invent a source for it either.
+        final ActionIndex index = ActionIndex.of("""
+                { "app": { "id": "a" },
+                  "actions": [ { "name": "orphan", "target": { "command": "cmd.gone" } } ] }
+                """);
+
+        assertEquals("cmd.gone", index.entry("global:#orphan").commandId());
+        assertEquals("", index.entry("global:#orphan").sourceId());
+    }
+
+    @Test
+    void anIdThatNamesNothingHasNoEntry() {
+        assertNull(ActionIndex.of(TARGETS).entry("global:#nope"));
     }
 
     @Test

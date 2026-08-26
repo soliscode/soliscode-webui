@@ -474,6 +474,21 @@ public final class SwpEndpoint {
         // that blocks session rebind, detach and teardown behind a plugin's round trip. The
         // notification-history read two methods down documents the same discipline; the reply is the
         // only part that needs the lock, because only the reply touches the socket.
+        // The session TENURE this whole answer belongs to, read before anything it depends on. A
+        // RESUME can rebind and reauthorize underneath the work below, and the roles snapshot, the
+        // index and the ETag would then all describe a principal that is no longer on this socket.
+        // Passing the generation down lets the reply refuse to answer on someone else's tenure.
+        final long tenure = target.bindGen();
+        // When the server started working on this, so the caller's deadline (1.17) is measured against
+        // the work this server actually did. A receive timestamp is the only honest clock here — the
+        // client's own deadline started earlier, and neither end can measure the other's.
+        final long admittedNanos = System.nanoTime();
+        // The rate limit is checked HERE, before the filter — everything below this line is the cost
+        // it exists to bound (a full metadata filter, a second parse for the index, and a SHA-256 of
+        // the whole definition), and a bound applied after them would be bounding nothing.
+        if (!target.admitActionParams(src, correlation, tenure)) {
+            return;
+        }
         final String active = trustedAppId();
         final Optional<AppDefinition> definition =
                 metadata == null ? Optional.empty() : metadata.active(active);
@@ -494,7 +509,7 @@ public final class SwpEndpoint {
             version = def.version();
             etag = MetadataFilter.etag(filtered, roleSnapshot);
         }
-        target.resolveActionParams(src, correlation, request, index, version, etag);
+        target.resolveActionParams(src, correlation, request, index, version, etag, tenure, admittedNanos);
     }
 
     /** METADATA_GET → METADATA (doc 08): the active Application Definition, ETag-cached. */

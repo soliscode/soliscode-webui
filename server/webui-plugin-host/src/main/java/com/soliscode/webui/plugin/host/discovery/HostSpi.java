@@ -14,8 +14,17 @@ import com.soliscode.webui.datasource.spi.Version;
  */
 public final class HostSpi {
 
-    /** The SPI contract version this host supports (0.2 adds patchable-config / reconfigure, ADR-0021). */
+    /** The DATA-SOURCE SPI version this host supports (0.2 adds patchable-config / reconfigure, ADR-0021). */
     public static final Version VERSION = Version.of(0, 2, 0);
+
+    /**
+     * The ACTION SPI version this host supports (ADR-0029 §8, #148).
+     *
+     * <p>Separate from {@link #VERSION} because versioning is per interface: a bump to one must not
+     * invalidate a plugin's other half. A data-source-only plugin never sees this number, and an
+     * action-only plugin never sees the other.
+     */
+    public static final Version ACTION_VERSION = Version.of(0, 1, 0);
 
     private HostSpi() {
     }

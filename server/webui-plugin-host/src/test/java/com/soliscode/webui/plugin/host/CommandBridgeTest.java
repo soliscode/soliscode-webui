@@ -22,6 +22,7 @@ import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.PluginDescriptor;
 import com.soliscode.webui.datasource.spi.Version;
+import com.soliscode.webui.plugin.spi.ActionPlugin;
 import com.soliscode.webui.transport.inproc.InProcTransport;
 import com.soliscode.webui.transport.spi.CommandClient;
 import com.soliscode.webui.transport.spi.CommandEnvelope;
@@ -81,6 +82,36 @@ class CommandBridgeTest {
     }
 
     @Test
+    void anActionPluginNeedsNoCommandCapability() throws InterruptedException {
+        // The conflation ADR-0029 §8 removes: an action servicer had to declare itself a
+        // command-capable DATA SOURCE. Implementing the interface IS the declaration now, so this
+        // plugin has NO capabilities at all and is still eligible.
+        final FakeActionPlugin plugin = new FakeActionPlugin((request, callback) -> {
+            callback.ack();
+            callback.result(FieldMap.builder().string("echo", request.commandId()).build());
+        });
+
+        final CommandReply reply = roundTrip(sourceId -> Optional.of(plugin), "src.act");
+
+        assertEquals("sim.ping",
+                assertInstanceOf(CommandReply.Result.class, reply).payload().getString("echo"));
+    }
+
+    @Test
+    void aDataSourceWithoutTheCapabilityIsStillRejectedEvenThoughEveryPluginHasExecute() throws InterruptedException {
+        // `execute` moved onto `Plugin`, so every configured instance now HAS the method. If having it
+        // were the same as being allowed to serve it, this dispatch would reach the default and throw
+        // — which the bridge would report as INTERNAL, i.e. a plugin fault for what is a config one.
+        final DataSourcePlugin plugin = new FakePlugin(Set.of(Capability.SUBSCRIBE), (request, callback) -> {
+            throw new AssertionError("an ineligible plugin must not be dispatched to");
+        });
+
+        final CommandReply reply = roundTrip(sourceId -> Optional.of(plugin), "src.sub");
+
+        assertEquals("UNSUPPORTED", assertInstanceOf(CommandReply.Reject.class, reply).code());
+    }
+
+    @Test
     void rejectsInternalWhenThePluginThrows() throws InterruptedException {
         final DataSourcePlugin plugin = new FakePlugin(Set.of(Capability.COMMAND), (request, callback) -> {
             throw new IllegalStateException("boom");
@@ -104,6 +135,42 @@ class CommandBridgeTest {
                 callback.reject("BUSINESS", "denied", List.of()));
         final CommandReply reply = roundTrip(sourceId -> Optional.of(plugin), "src.x");
         assertEquals("BUSINESS", assertInstanceOf(CommandReply.Reject.class, reply).code());
+    }
+
+    /** Services actions only: no data-source half, no capabilities, and eligible for commands. */
+    private static final class FakeActionPlugin implements ActionPlugin {
+        private final BiConsumer<CommandRequest, CommandCallback> behavior;
+
+        private FakeActionPlugin(final BiConsumer<CommandRequest, CommandCallback> commandBehavior) {
+            this.behavior = commandBehavior;
+        }
+
+        @Override
+        public PluginDescriptor descriptor() {
+            return PluginDescriptor.forActions("fake.action", Version.of(0, 1, 0), Version.of(0, 1, 0));
+        }
+
+        @Override
+        public void init(final PluginContext context) {
+        }
+
+        @Override
+        public void start() {
+        }
+
+        @Override
+        public void stop() {
+        }
+
+        @Override
+        public HealthStatus health() {
+            return HealthStatus.up();
+        }
+
+        @Override
+        public void execute(final CommandRequest request, final CommandCallback callback) {
+            behavior.accept(request, callback);
+        }
     }
 
     private static final class FakePlugin implements DataSourcePlugin {

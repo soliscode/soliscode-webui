@@ -570,10 +570,21 @@ is disabled with the error in its tooltip until the selection, the action or the
 disabled, not errored. Errors are for timeout, a failed request, a malformed reply, or missing data the
 request required.
 
-**Bounds, because a click-driven request still fans out across clients**: one in-flight request of this
-type per session, a session rate limit, a cap on selection keys, and caps on option count and bytes —
-beside the existing `MAX_LOCATE_PREFIX` / `MAX_RANGE_KEYS` constants. The deadline is the target
-command's `timeoutMs`, capped.
+**Bounds, because a click-driven request still fans out across clients**: a session rate limit, a cap on
+selection keys, and a cap on option count — beside the existing `MAX_LOCATE_PREFIX` / `MAX_RANGE_KEYS`
+constants. The deadline is the target command's `timeoutMs`, capped, and it now rides on the request
+(SWP 1.17) so the server can stop before a servicer runs.
+
+*Amended during implementation (slice 7).* This paragraph first asked for **one in-flight request per
+session** as well. Slice 6 added the field for it, and slice 7 found that nothing read it — a bound
+that had a comment and no effect, which is worse than none, because the next reader takes it for a
+guarantee. It is removed rather than completed, because it could not do the job it was named for: the
+cost is a metadata filter, a second parse and a SHA-256, all spent *before* a servicer is reached, so
+the only place a bound bites is before the filter — and an in-flight slot cannot refuse the request a
+user actually wants (the newest) without inverting the client's own supersession rule. **A per-session
+token bucket on `ACTION_PARAMS_GET`, checked before the filter, is what that bound should have been**,
+and it is what exists. A byte cap on options remains outstanding; the count cap bounds the reply in
+practice.
 
 **Server-side rules.** Defaults and options are **entitlement-filtered server-side** and not trusted
 from metadata; the returned values are re-validated against the current command param schema; and
@@ -591,6 +602,107 @@ interface it implements with that interface's own version, so an existing data-s
 valid untouched, and a plugin implementing both negotiates the two independently — a bump to the
 action SPI must not invalidate a plugin's data-source half. The API types stay parent-loaded exactly as
 `DataSourcePlugin`'s do, so child-first isolation (#46) is unaffected.
+
+#### §8 as gated (2026-08-25, slice 7)
+
+**A neutral package, and `DataSourcePlugin` does not move.** `Plugin` and `ActionPlugin` live in
+`com.soliscode.webui.plugin.spi`, not in `…datasource.spi` — which would have cost nothing today, since
+that prefix is already parent-pinned and shade-excluded. A package name is **ABI**: it is half of the
+`META-INF/services/<fqcn>` file name every plugin jar ships, so renaming it once plugins exist is a
+breaking migration rather than the mechanical edit it looks like. Moving `DataSourcePlugin` is its own
+deliberate change, not a side effect of this one. The new prefix **must** be parent-pinned, or
+`instanceof ActionPlugin` fails across the child-first loader.
+
+**One lifecycle, on a shared supertype.** `Plugin` owns `init`/`start`/`stop`/`health`/`reconfigure`;
+both SPIs extend it. Two lifecycles over one set of resources is not a contract anyone can implement —
+a `stop()` on one would leave the other live — and an action-**only** plugin needs somewhere to open a
+connection pool, or the action SPI is useful only to plugins that already had a data-source half.
+Extracting the methods is source- and binary-compatible, so the five existing plugins need no edit.
+
+**Per-interface versioning, with a second manifest header.** `SolisCode-SPI-Version` keeps meaning the
+data-source SPI; `SolisCode-Action-SPI-Version` is new. **Each is required if and only if the matching
+service file is present**, so an action-only jar does not carry a data-source version and a
+data-source-only jar is untouched. Two dumb headers rather than one header carrying a map: it keeps the
+gate that rejects a jar **before any class is touched** trivial for both, independently. `HostSpi`
+gains a version per interface.
+
+**Discovery groups by class before instantiating.** Service files are per interface, so a class listed
+in both would be constructed **twice** by `ServiceLoader` — two instances over one pool. Providers are
+grouped by `provider.type()`, a class is instantiated once whatever roles it fills, and the same
+`pluginId` arriving from two different classes is rejected. Nothing is constructed until after the
+grouping and the manifest gates.
+
+**Command ownership is per configured INSTANCE.** A plugin is instantiated per *source*
+(`PluginContext.sourceId()` — "one plugin class, many sources"), so that is the only unit ownership can
+attach to: the instance serving a command's source services that command. A plugin on the action path
+does **not** need `Capability.COMMAND` — implementing the interface is the declaration, which is
+precisely the conflation this ADR set out to remove.
+
+**`execute` lives on `Plugin`, not on either subinterface** *(amended during implementation; re-gated
+2026-08-25)*. As first gated, both subinterfaces declared `default void execute(…)` and the host chose
+between them with an `instanceof`. That does not compile: a class implementing both inherits two
+unrelated defaults with one signature — and "implements both" is a first-class case here, not an edge
+one. The fix is not to make the plugin author write a disambiguating override; it is to notice what the
+clash was pointing at. **Command execution is no longer a data-source operation.** It is one
+interaction protocol used by whichever configured instance owns the command's source, so it belongs to
+the type that IS that instance. One method, one dispatch, no precedence rule to remember, and no way
+for two `execute` contracts to drift apart — which is the failure mode this ADR exists to remove,
+arrived at from the other direction.
+
+Declaring `execute` is not the same as being eligible for it, and eligibility stays role-specific: a
+`DataSourcePlugin` must still declare `Capability.COMMAND`, while implementing `ActionPlugin` **is** the
+declaration. `Capability.COMMAND` therefore narrows in meaning — "supports the data-source command
+path", not "can service UI actions" — and every existing plugin keeps working unchanged.
+
+What this deliberately cannot do is route only *action-invoked* commands: nothing server-side
+distinguishes a command invoked by an action from one invoked by a form. If two callers need different
+behaviour, that is two commands.
+
+**§7 routes action → target command → source → instance.** The action's UI scope is not the routing
+scope. `ActionIndex` therefore becomes an entry map — `actionId → {targetKind, targetCommandId?}` —
+and command and source are resolved from the **same metadata snapshot** the index was built from, not
+from a catalog that can drift underneath it. The action id stays the identity; the command id is
+routing metadata.
+
+**An action whose target is not a command gets its own code.** `ACTION_PARAMS_NOT_PARAMETERIZED`, not
+`UNKNOWN_ACTION` — the action exists, and reserving `UNKNOWN_ACTION` for absent, malformed and
+entitlement-hidden keeps it a single meaning. The client should not ask in the first place: it knows
+the target kind at interpret time.
+
+**Returned defaults and options are validated against the target command's param schema** before they
+reach the client, and bounded. A servicer is plugin code; a default naming a param the command does not
+declare, or an option list far past what a control can show, is not something to pass through.
+Prefilling a form with a value the very command it is for will reject is a worse failure than saying
+so, and one the user would read as their own mistake — so it is `ACTION_PARAMS_INVALID`, not a
+half-filled form.
+
+**Four more codes, because four different operators have four different problems**
+*(added during implementation)*. `ACTION_PARAMS_SOURCE_UNAVAILABLE` — the target command's source is
+not running. `ACTION_PARAMS_NOT_SERVICED` — the deployment services action parameters; the plugin
+serving *this* action's source does not implement the SPI. `ACTION_PARAMS_INVALID` — the plugin
+answered something its own command's schema rejects. `ACTION_PARAMS_DEADLINE_EXCEEDED` — see below.
+
+**The request carries the caller's deadline** *(added during implementation; SWP 1.17)*. The answer is
+resolved through plugin code of unbounded duration, reached after a full metadata filter, so the server
+has to be able to ask "is anyone still waiting?" — a client past its deadline has closed the form it
+was opening. Measured from when the *server* started work, which is the only clock either end can read,
+and therefore conservative in the safe direction. Absent means the pre-1.17 behaviour.
+
+**`table_ref` must belong to the action's view** *(added during implementation)*. It is
+client-supplied and reaches a plugin that reads rows under it, and entitlement proves only that the
+caller may see the table — not that the table has anything to do with the action, so a row action on
+one grid could be asked about a selection in another. The declaring view's table is recorded in the
+index alongside the target, and both failures answer `UNKNOWN_ACTION`, because a distinct code would
+prove the table is real. A global or panel action is declared against no view, so entitlement stands
+alone; that is the honest limit, not an oversight.
+
+**Admission and reply are pinned to the same session tenure** *(added during implementation)*. All of
+the above is computed outside the session's lifecycle lock, deliberately — it is a metadata filter and
+then plugin code, and holding the lock across that blocks rebind, detach and teardown behind a
+plugin's round trip. The price is that a RESUME can rebind and *reauthorize* the session underneath
+it, and `runIfCurrent` cannot see a reauthorize that keeps the same socket. Both ends now fence on the
+binding generation, so a servicer is only ever entered on a live tenure and its answer only ever
+leaves on that same one.
 
 ### 9. Parameter collection moves onto `DialogHost`
 

@@ -756,6 +756,9 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
       selectionKeys: ['O-1'],
       metadataVersion: '3',
       metadataEtag: 'W/"abc"',
+      // A value that is NOT the layer's own floor or cap, so the assertion below cannot be satisfied
+      // by a hard-coded constant — only by actually forwarding what the window asked for.
+      deadlineMs: 9_500,
     });
     const frame = lastFrame(socket().sent);
     expect(frame.type).toBe(MsgType.ACTION_PARAMS_GET);
@@ -765,6 +768,10 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
       tableRef: 'blotter',
       selectionKeys: ['O-1'],
       metadataVersion: '3',
+      // The caller's deadline REACHES THE WIRE (1.17). `toMatchObject` is a subset match, so leaving
+      // this out let the forwarding line be deleted with all 291 tests still green — and the server
+      // would silently revert to pre-1.17 behaviour for every request.
+      deadlineMs: 9_500,
     });
 
     socket().emit(
@@ -792,10 +799,69 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
       kind: 'actionParams',
       correlation: 77, // the window's own, not the worker's wire correlation
       outcome: 'ok',
-      defaults: { qty: 100 },
+      defaults: { qty: { t: 'int64', v: 100n } },
       options: { venue: ['LSE', 'XETR'] },
       code: '',
       message: '',
+    });
+  });
+
+  it('decodes a default with the COMMAND carrier, not the row-cell one', () => {
+    // Same `map<string, FieldValue>`, two decoders, and only one of them is right here: a default is
+    // about to be submitted as a command param. The row-cell decoder narrows int64 to a JS number —
+    // silently wrong past 2^53, which is exactly the range of the ids commands carry — and flattens a
+    // `listValue` to `''`, prefilling a `list` param with an empty string.
+    const drivers = connectDev();
+    drivers.send({
+      type: 'actionParams',
+      correlation: 79,
+      action: 'view:p/v#a',
+      tableRef: 't',
+      selectionKeys: [],
+      metadataVersion: '',
+      metadataEtag: '',
+      deadlineMs: 8_000,
+    });
+    const frame = lastFrame(socket().sent);
+    const beyondDouble = 9007199254740993n; // 2^53 + 1: the first integer a double cannot hold
+    socket().emit(
+      encodeProto({
+        seq: 2n,
+        type: MsgType.ACTION_PARAMS,
+        subId: 0,
+        correlation: frame.correlation,
+        payload: create(ActionParamsSchema, {
+          defaults: {
+            orderId: create(FieldValueSchema, {
+              value: { case: 'int64Value', value: beyondDouble },
+            }),
+            legs: create(FieldValueSchema, {
+              value: {
+                case: 'listValue',
+                value: create(ListValueSchema, {
+                  values: [
+                    create(FieldValueSchema, { value: { case: 'stringValue', value: 'A' } }),
+                    create(FieldValueSchema, { value: { case: 'stringValue', value: 'B' } }),
+                  ],
+                }),
+              },
+            }),
+          },
+        }),
+      })
+    );
+    const reply = drivers.posted.find((m) => (m as { kind?: string }).kind === 'actionParams') as
+      | { defaults: Record<string, unknown> }
+      | undefined;
+    expect(reply?.defaults).toEqual({
+      orderId: { t: 'int64', v: beyondDouble },
+      legs: {
+        t: 'list',
+        v: [
+          { t: 'string', v: 'A' },
+          { t: 'string', v: 'B' },
+        ],
+      },
     });
   });
 
@@ -811,6 +877,7 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
       selectionKeys: [],
       metadataVersion: '',
       metadataEtag: '',
+      deadlineMs: 8_000,
     });
     const frame = lastFrame(socket().sent);
     socket().emit(
@@ -847,6 +914,7 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
       selectionKeys: [],
       metadataVersion: '',
       metadataEtag: '',
+      deadlineMs: 8_000,
     });
     const frame = lastFrame(socket().sent);
     socket().emit(
@@ -886,6 +954,7 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
       selectionKeys: [],
       metadataVersion: '',
       metadataEtag: '',
+      deadlineMs: 8_000,
     });
     expect(drivers.posted).toContainEqual({
       kind: 'actionParams',
@@ -1546,6 +1615,7 @@ describe('worker reconnect + resume', () => {
       selectionKeys: [],
       metadataVersion: '',
       metadataEtag: '',
+      deadlineMs: 8_000,
     });
     socket().close();
     expect(posted).toContainEqual({
@@ -2961,6 +3031,7 @@ describe('worker port detach (portClosing full cleanup)', () => {
       selectionKeys: [],
       metadataVersion: '',
       metadataEtag: '',
+      deadlineMs: 8_000,
     });
     const frame = lastFrame(ws.sent);
     a.send({ type: 'portClosing' });

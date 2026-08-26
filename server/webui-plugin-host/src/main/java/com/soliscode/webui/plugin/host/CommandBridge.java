@@ -11,8 +11,9 @@ import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.datasource.spi.Capability;
 import com.soliscode.webui.datasource.spi.CommandCallback;
 import com.soliscode.webui.datasource.spi.CommandRequest;
-import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.FieldError;
+import com.soliscode.webui.plugin.spi.ActionPlugin;
+import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.transport.spi.CommandEnvelope;
 import com.soliscode.webui.transport.spi.CommandReply;
 import com.soliscode.webui.transport.spi.Transport;
@@ -34,7 +35,7 @@ public final class CommandBridge implements AutoCloseable {
     /** Resolves the currently-active plugin for a source id (e.g. {@code DefaultPluginHost::activePlugin}). */
     @FunctionalInterface
     public interface SourceResolver {
-        Optional<DataSourcePlugin> activePlugin(String sourceId);
+        Optional<Plugin> activePlugin(String sourceId);
     }
 
     private final AutoCloseable server;
@@ -46,7 +47,7 @@ public final class CommandBridge implements AutoCloseable {
     private static void dispatch(final CommandEnvelope envelope, final SourceResolver resolver,
             final Consumer<CommandReply> reply) {
         final AtomicBoolean replied = new AtomicBoolean();
-        final Optional<DataSourcePlugin> resolved;
+        final Optional<Plugin> resolved;
         try {
             resolved = resolver.activePlugin(envelope.sourceId());
         } catch (final Throwable t) {                       // a faulty host resolver must not wedge the bus
@@ -59,7 +60,7 @@ public final class CommandBridge implements AutoCloseable {
                     "no running source '" + envelope.sourceId() + "'"));
             return;
         }
-        final DataSourcePlugin plugin = resolved.get();
+        final Plugin plugin = resolved.get();
         final CommandCallback callback = new CommandCallback() {
             @Override
             public void ack() {
@@ -90,7 +91,12 @@ public final class CommandBridge implements AutoCloseable {
             }
         };
         try {
-            if (!plugin.descriptor().supports(Capability.COMMAND)) {
+            // ELIGIBILITY, one instance, one method (ADR-0029 §8). `execute` lives on `Plugin`, so
+            // every configured instance HAS it — which is exactly why declaring it cannot be the same
+            // thing as being allowed to serve it. Implementing `ActionPlugin` IS the declaration;
+            // a data source still declares `Capability.COMMAND`. Anything else never reaches the
+            // plugin's default, which would throw and read as a plugin fault rather than a config one.
+            if (!(plugin instanceof ActionPlugin) && !plugin.descriptor().supports(Capability.COMMAND)) {
                 emit(replied, reply, reject(envelope, "UNSUPPORTED",
                         "source '" + envelope.sourceId() + "' does not support commands"));
                 return;

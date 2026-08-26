@@ -33,6 +33,7 @@ import com.soliscode.webui.datasource.spi.Subscription;
 import com.soliscode.webui.datasource.spi.SubscriptionListener;
 import com.soliscode.webui.datasource.spi.TableSpec;
 import com.soliscode.webui.datasource.spi.Version;
+import com.soliscode.webui.plugin.spi.ActionPlugin;
 
 /**
  * Market-data simulator plugin (SUBSCRIBE capability, ADR-0009): a fixed instrument universe whose
@@ -66,7 +67,7 @@ import com.soliscode.webui.datasource.spi.Version;
  * (default 3), {@code fillDelayMs} (default 250), {@code barIntervalMs} (default 60000, the OHLC bucket),
  * {@code maxBlotterOrders} (default 500, the bounded blotter retention).
  */
-public final class MarketSimulatorPlugin implements DataSourcePlugin {
+public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlugin {
 
     /** Column ids of the simulated prices table. */
     public static final String COL_SYMBOL = "symbol";
@@ -106,6 +107,13 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     private static final String ORDER_COMMAND_ID = "cmd.order";
     /** Orders with a {@code qty} above this are rejected — a server-only rule the client can't know. */
     private static final long QTY_LIMIT = 1_000_000L;
+
+    /** The default order size a freshly-opened order form is prefilled with (ADR-0029 §7). */
+    private static final long DEFAULT_ORDER_QTY = 100L;
+
+    /** The action SPI this plugin implements; discovery cross-checks it against the jar manifest. */
+    private static final Version ACTION_SPI_VERSION = Version.of(0, 1, 0);
+
 
     private static final String KIND_ORDER = "order";
     private static final String KIND_EXEC = "exec";
@@ -154,10 +162,39 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
     // captures it, so a mid-bar interval change would split bars inconsistently — a restart is cleaner.
     private int barIntervalMs;
 
+    /** Table ids this instance serves that are keyed by {@link #COL_SYMBOL}; populated by subscribe. */
+    private final Set<String> symbolKeyedTables = ConcurrentHashMap.newKeySet();
+
     @Override
     public PluginDescriptor descriptor() {
         return new PluginDescriptor("soliscode.market-simulator", Version.of(0, 1, 0), Version.of(0, 2, 0),
-                Set.of(Capability.SUBSCRIBE, Capability.COMMAND), Set.of("updatesPerTick"));
+                Set.of(Capability.SUBSCRIBE, Capability.COMMAND), Set.of("updatesPerTick"),
+                ACTION_SPI_VERSION);
+    }
+
+    /**
+     * Prefill a {@code cmd.order} form from the selection (ADR-0029 §7).
+     *
+     * <p>The instrument comes from the SELECTION, not from the action: this plugin's symbol-keyed
+     * tables mean a single-row selection already names the instrument the user meant, and re-typing it
+     * into the form is the step this exists to remove. A multi-row selection prefills no symbol — the
+     * caller is about to submit one order per row and binds each symbol itself — and the quantity
+     * defaults either way, because the plugin owns the house lot size and the client cannot know it.
+     *
+     * <p><strong>It prefills a symbol only for a table it KNOWS is keyed by one</strong>, learned from
+     * the {@code TableSpec}s the host subscribes it to. {@code table_ref} is client-supplied and, for a
+     * global- or panel-scoped action, only entitlement-checked — so "anything that is not the blotter
+     * must be prices" is precisely the guess that prefills an order with an order id, and it fails
+     * OPEN: {@code symbol} is a bare string, so nothing downstream would reject it. Not knowing yields
+     * the quantity alone, which is the fail-closed direction.
+     */
+    @Override
+    public ActionParams params(final ActionParamsRequest request) {
+        final List<String> selection = request.selectionKeys();
+        if (selection.size() != 1 || !symbolKeyedTables.contains(request.tableRef())) {
+            return ActionParams.of(Map.of("qty", DEFAULT_ORDER_QTY), Map.of());
+        }
+        return ActionParams.of(Map.of("symbol", selection.get(0), "qty", DEFAULT_ORDER_QTY), Map.of());
     }
 
     @Override
@@ -261,6 +298,12 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin {
 
     @Override
     public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
+        // Remember which of THIS source's tables are keyed by symbol, from the spec the host hands
+        // over. `params()` needs to know whether a selection key IS an instrument, and this is the
+        // only place the plugin is ever told: the prices table's id is configured, not a constant here.
+        if (List.of(COL_SYMBOL).equals(table.keyColumns())) {
+            symbolKeyedTables.add(table.tableId());
+        }
         if (BLOTTER_TABLE.equals(table.tableId())) {
             return subscribeBlotter(listener);
         }

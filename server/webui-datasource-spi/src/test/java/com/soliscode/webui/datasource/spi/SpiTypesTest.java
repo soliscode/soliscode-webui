@@ -1,6 +1,8 @@
 package com.soliscode.webui.datasource.spi;
 
 import java.time.Duration;
+import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Set;
@@ -10,9 +12,11 @@ import org.junit.jupiter.api.Test;
 
 import com.soliscode.webui.common.field.FieldMap;
 import com.soliscode.webui.datasource.spi.support.MapConfig;
+import com.soliscode.webui.plugin.spi.ActionPlugin;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -32,6 +36,77 @@ class SpiTypesTest {
                 Version.of(0, 1, 0), Set.of(Capability.SUBSCRIBE));
         assertTrue(d.supports(Capability.SUBSCRIBE));
         assertFalse(d.supports(Capability.COMMAND));
+    }
+
+    // ---- Versions are PER INTERFACE (ADR-0029 §8, #148 slice 7) ---------------------------------
+
+    @Test
+    void descriptorRequiresAtLeastOneSpiVersion() {
+        // A descriptor claiming neither SPI describes nothing — and would load, since each version is
+        // checked only when its interface is implemented.
+        final IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> new PluginDescriptor("p", Version.of(0, 1, 0), null, Set.of(), Set.of(), null));
+        assertTrue(ex.getMessage().contains("at least one SPI version"), ex.getMessage());
+    }
+
+    @Test
+    void anActionOnlyDescriptorNeedsNoCapabilities() {
+        // `capabilities` enumerates interaction shapes WITHIN the data-source SPI. Requiring a placebo
+        // one from an action plugin would re-create the conflation the split removes.
+        final PluginDescriptor d =
+                PluginDescriptor.forActions("p", Version.of(1, 0, 0), Version.of(0, 1, 0));
+        assertTrue(d.servesActions());
+        assertFalse(d.servesData());
+        assertNull(d.spiVersion());
+        assertTrue(d.capabilities().isEmpty());
+    }
+
+    @Test
+    void aDataSourceDescriptorStillNeedsACapabilityAndDeclaresNoActionVersion() {
+        assertThrows(IllegalArgumentException.class, () -> new PluginDescriptor(
+                "p", Version.of(0, 1, 0), Version.of(0, 1, 0), Set.of(), Set.of(), null));
+        final PluginDescriptor d = new PluginDescriptor("p", Version.of(1, 0, 0), Version.of(0, 1, 0),
+                Set.of(Capability.SUBSCRIBE));
+        assertTrue(d.servesData());
+        assertFalse(d.servesActions());
+        assertNull(d.actionSpiVersion());
+    }
+
+    @Test
+    void anActionOnlyDescriptorCannotClaimADataSourceCapability() {
+        // The inverse of "a data-source plugin must declare a capability", and the half that keeps the
+        // rule from being decorative: a capability IS a data-source interaction shape, so claiming
+        // SUBSCRIBE while implementing no data-source SPI is a contradiction the host would route on.
+        final IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> new PluginDescriptor("p", Version.of(1, 0, 0), null,
+                        Set.of(Capability.SUBSCRIBE), Set.of(), Version.of(0, 1, 0)));
+        assertTrue(ex.getMessage().contains("implements none has none"), ex.getMessage());
+    }
+
+    @Test
+    void actionParamsCopiesTheMapsAndTheirOptionLists() {
+        final Map<String, Object> defaults = new HashMap<>(Map.of("qty", 100));
+        final List<String> venues = new ArrayList<>(List.of("XNAS"));
+        final Map<String, List<String>> options = new HashMap<>(Map.of("venue", venues));
+
+        final ActionPlugin.ActionParams answer = ActionPlugin.ActionParams.of(defaults, options);
+        defaults.put("qty", 999);
+        venues.add("XLON");
+        options.remove("venue");
+
+        // The host validates this answer against the command's schema and then encodes it. A shared
+        // collection would make the validated value and the encoded value two different things.
+        assertEquals(100, answer.defaults().get("qty"));
+        assertEquals(List.of("XNAS"), answer.options().get("venue"));
+    }
+
+    @Test
+    void actionParamsTreatsNullMapsAsNone() {
+        final ActionPlugin.ActionParams answer = new ActionPlugin.ActionParams(null, null, null, null);
+        assertTrue(answer.defaults().isEmpty());
+        assertTrue(answer.options().isEmpty());
+        assertFalse(answer.isFailure());
+        assertTrue(ActionPlugin.ActionParams.failed("NOPE", "no").isFailure());
     }
 
     @Test

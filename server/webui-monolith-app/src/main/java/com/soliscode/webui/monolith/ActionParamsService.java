@@ -8,16 +8,13 @@ import com.soliscode.webui.protocol.ActionId;
 /**
  * Supplies an action's parameter defaults and option lists (ADR-0029 §7, #148 slice 6).
  *
- * <p><strong>Nothing implements this yet, and that is the slice boundary.</strong> The servicer is
- * whatever the {@code ActionPlugin} SPI turns out to be (§8, the next slice); until one is bound the
- * session <em>does not advertise the capability</em>, and the ADR's own fallback covers what happens
- * then — {@code optionsFromServer} and {@code defaultsFromServer} go inert, the form opens on its
- * static defaults and the dropdown shows its declared enum. Advertising a capability is a production
- * contract, so a placeholder servicer would either lie about what the deployment can do or harden
- * behaviour before the interface that owns it exists.
+ * <p>The implementation is {@link PluginActionParamsService}, which routes to an {@code ActionPlugin}
+ * (§8). Until one is bound the session <em>does not advertise the capability</em>, and the ADR's own
+ * fallback covers what happens then — {@code optionsFromServer} and {@code defaultsFromServer} go
+ * inert, the form opens on its static defaults and the dropdown shows its declared enum.
  *
  * <p>The seam is here rather than in the plugin host because the frame handler needs something to call
- * and the ordering of the slices should not decide the shape of the interface.
+ * and neither side should have to know how the other resolves a plugin.
  */
 public interface ActionParamsService {
 
@@ -38,13 +35,24 @@ public interface ActionParamsService {
     record Error(String code, String message) { }
 
     /**
-     * Resolve defaults and options for one action over one selection.
+     * One resolved request. Every field has already been checked by the frame handler, which is why
+     * they travel together: an implementation decides what the parameters should be, never whether the
+     * action exists, whether the caller may see it, or whether it is parameterized at all.
      *
-     * @param action the parsed scope-qualified id; already checked to name a real action in the
-     *     entitlement-filtered metadata the caller can see, so an implementation never has to decide
-     *     whether an action exists — only what its parameters should be
+     * @param action the parsed scope-qualified id
+     * @param actionId the same id as it arrived on the wire — what a servicer passes to a plugin
+     * @param commandId the action's TARGET command, read from the same metadata snapshot that proved
+     *     the action exists. Never blank: an action targeting anything else is rejected before here
+     * @param sourceId the data source that command names, from that SAME snapshot. Routing reads this
+     *     rather than looking the command up again, because the second lookup is against whatever is
+     *     active by then — and a republish landing between the two would route the answer to a
+     *     different plugin than the one the client is about to invoke
      * @param tableRef the table the selection belongs to; empty for a scope that has none
      * @param selectionKeys the selected row KEYS, already bounded by the frame handler
      */
-    Answer resolve(ActionId.Parsed action, String tableRef, List<String> selectionKeys);
+    record Request(ActionId.Parsed action, String actionId, String commandId, String sourceId,
+            String tableRef, List<String> selectionKeys) { }
+
+    /** Resolve defaults and options for one action over one selection. */
+    Answer resolve(Request request);
 }

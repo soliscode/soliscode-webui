@@ -1,5 +1,5 @@
 {
-  "description": "ADR-0029 §7 server-supplied action parameter defaults + option lists (protocol 1.16, #148 slice 6). C→S ACTION_PARAMS_GET names a SCOPE-QUALIFIED action, the table its selection belongs to, the selected KEYS (not rows), and the metadata the client resolved against; S→C ACTION_PARAMS answers with defaults, options, or a typed error — never more than one of those meanings at a time. Correlated on control sub 0, not on a subscription. bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Append-only within a minor version. NOTE: `actionParams.defaults.proto` pins bytes for a TWO-entry proto3 map. Map serialization order is unspecified by proto3; both runners agree today because protobuf-java's MapField and protobuf-es both emit in insertion order in non-deterministic mode. That is an implementation detail of two runtimes, not a contract — if a protobuf upgrade ever flips either to sorted output, THIS vector is the one that will fail, and the fix is to split it into single-entry vectors rather than to re-pin the bytes.",
+  "description": "ADR-0029 §§7-8 server-supplied action parameter defaults + option lists (protocol 1.16-1.17, #148 slices 6-7). C→S ACTION_PARAMS_GET names a SCOPE-QUALIFIED action, the table its selection belongs to, the selected KEYS (not rows), and the metadata the client resolved against; S→C ACTION_PARAMS answers with defaults, options, or a typed error — never more than one of those meanings at a time. Correlated on control sub 0, not on a subscription. bytesB64 pins Protobuf wire bytes; the JUnit and Vitest runners both prove byte equality. Protocol 1.17 adds ActionParamsGet.deadline_ms — the caller's own deadline, so the server does not run a servicer (plugin code) for a client that has already given up. Append-only within a minor version. NOTE: `actionParams.defaults.proto` pins bytes for a TWO-entry proto3 map. Map serialization order is unspecified by proto3; both runners agree today because protobuf-java's MapField and protobuf-es both emit in insertion order in non-deterministic mode. That is an implementation detail of two runtimes, not a contract — if a protobuf upgrade ever flips either to sorted output, THIS vector is the one that will fail, and the fix is to split it into single-entry vectors rather than to re-pin the bytes.",
   "vectors": [
     {
       "name": "actionParams.get.view.proto",
@@ -207,6 +207,47 @@
         }
       },
       "json": "{\"seq\":40,\"type\":\"ACTION_PARAMS\",\"correlation\":104,\"payload\":{\"error\":{\"code\":\"ACTION_PARAMS_UNAVAILABLE\",\"message\":\"no servicer is bound\"}}}"
+    },
+    {
+      "name": "actionParams.get.deadline.proto",
+      "encoding": "proto",
+      "frame": {
+        "seq": 30,
+        "type": "ACTION_PARAMS_GET",
+        "correlation": 101,
+        "payload": {
+          "action": "view:panel.blotter/grid#cancel-order",
+          "tableRef": "blotter",
+          "selectionKeys": [
+            "O-1",
+            "O-2"
+          ],
+          "metadataVersion": "3",
+          "metadataEtag": "W/\"abc\"",
+          "deadlineMs": 8000
+        }
+      },
+      "bytesB64": "CB4QNyBlKkgKJHZpZXc6cGFuZWwuYmxvdHRlci9ncmlkI2NhbmNlbC1vcmRlchIHYmxvdHRlchoDTy0xGgNPLTIiATMqB1cvImFiYyIwwD4="
+    },
+    {
+      "name": "actionParams.get.deadline.json",
+      "encoding": "json",
+      "frame": {
+        "seq": 40,
+        "type": "ACTION_PARAMS_GET",
+        "correlation": 105,
+        "payload": {
+          "action": "view:panel.blotter/grid#cancel-order",
+          "tableRef": "blotter",
+          "selectionKeys": [
+            "O-1"
+          ],
+          "metadataVersion": "3",
+          "metadataEtag": "W/\"abc\"",
+          "deadlineMs": 8000
+        }
+      },
+      "json": "{\"seq\":40,\"type\":\"ACTION_PARAMS_GET\",\"correlation\":105,\"payload\":{\"action\":\"view:panel.blotter/grid#cancel-order\",\"tableRef\":\"blotter\",\"selectionKeys\":[\"O-1\"],\"metadataVersion\":\"3\",\"metadataEtag\":\"W/\\\"abc\\\"\",\"deadlineMs\":8000}}"
     }
   ]
 }

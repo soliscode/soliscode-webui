@@ -1,4 +1,4 @@
-# Data-Source Plugin SPI
+# Plugin SPI
 
 ## Module
 
@@ -7,37 +7,70 @@ the plugin TCK as a reusable test kit).
 
 ## Responsibility
 
-Defines the unified, capability-based contract (ADR-0009) between the framework and data-source
-plugins: one interface family covering streaming subscribe, on-demand query, and command
-execution, plus the context services plugins use instead of owning infrastructure. Everything an
-adapter can host — JDBC, REST, Kafka, simulator, and third-party plugins — implements exactly
-this SPI ([06-backend-architecture](../../system/06-backend-architecture.md), plugin SPI).
+Defines the capability-based contract (ADR-0009) between the framework and plugins: streaming
+subscribe, on-demand query, command execution and action servicing, plus the context services
+plugins use instead of owning infrastructure. Everything an adapter can host — JDBC, REST, Kafka,
+simulator, and third-party plugins — implements one of these interfaces
+([06-backend-architecture](../../system/06-backend-architecture.md), plugin SPI).
+
+Since ADR-0029 §8 (#148) there are **two** SPIs over one lifecycle. A plugin may serve data, service
+actions, or both; `Plugin` is what it is either way.
 
 ## Public interface
 
 ```java
-public interface DataSourcePlugin {
+// The host-managed runtime object: identity, lifecycle, and the one command entrypoint.
+public interface Plugin {
   PluginDescriptor descriptor();
   void init(PluginContext ctx);                 // before start; ctx is valid until stop returns
   void start();
   void stop();                                  // idempotent; bounded time, host enforces deadline
   HealthStatus health();                        // cheap, non-blocking; host polls
   default void reconfigure(Config cfg) {}       // O7 hot-patch: adopt patchable config keys live, no restart
+  default void execute(CommandRequest cmd, CommandCallback cb)            { throw unsupported(); }
+}
 
+public interface DataSourcePlugin extends Plugin {
   // capability: SUBSCRIBE
   default Subscription subscribe(TableSpec table, SubscriptionListener l) { throw unsupported(); }
   default SnapshotResult snapshot(TableSpec table, SnapshotRequest req)   { throw unsupported(); }
   // capability: QUERY
   default QueryCursor query(QuerySpec spec)                               { throw unsupported(); }
-  // capability: COMMAND
-  default void execute(CommandRequest cmd, CommandCallback cb)            { throw unsupported(); }
 }
+
+// ADR-0029 §8: services ACTIONS. Implementing it IS the declaration — no capability needed.
+public interface ActionPlugin extends Plugin {
+  default ActionParams params(ActionParamsRequest req) { return ActionParams.of(Map.of(), Map.of()); }
+}
+```
+
+**`execute` is on `Plugin`, not on either subinterface.** Command execution is no longer intrinsically
+a data-source operation — it is one interaction protocol used by whichever configured instance owns the
+command's source. Declaring it on both subinterfaces would give a both-implementing plugin two
+inherited defaults with one signature (which does not compile) and, worse, give the host two handlers
+to choose between. One method, one dispatch.
+
+**Declaring it is not the same as being eligible for it.** Eligibility is role-specific: a
+`DataSourcePlugin` must declare `Capability.COMMAND`; implementing `ActionPlugin` *is* the declaration.
+`Capability.COMMAND` therefore means "supports the data-source command path", not "can service UI
+actions" — which is the conflation ADR-0029 set out to remove.
+
+**Versions are per interface.** `PluginDescriptor` carries `spiVersion` (data-source) and
+`actionSpiVersion` (action); each is null when the plugin does not implement that interface, and a
+descriptor claiming neither describes nothing. `capabilities` enumerates interaction shapes *within*
+the data-source SPI, so an action-only plugin declares none. The jar states the same versions in its
+manifest — `SolisCode-SPI-Version` and `SolisCode-Action-SPI-Version` — and each header is required
+**if and only if** the matching `META-INF/services` file is present, so a data-source-only plugin is
+untouched and a mis-packaged jar fails at boot rather than at the first request that needs it.
+
+```java
 
 record PluginDescriptor(String pluginId,            // e.g. "soliscode.kafka-consumer"
                         Version pluginVersion,
-                        Version spiVersion,         // SPI it was compiled against
-                        Set<Capability> capabilities,   // SUBSCRIBE, QUERY, COMMAND
-                        Set<String> patchableConfigKeys) {}  // O7: keys adoptable live via reconfigure()
+                        Version spiVersion,         // data-source SPI, or null if it serves no data
+                        Set<Capability> capabilities,   // SUBSCRIBE, QUERY, COMMAND — data-source only
+                        Set<String> patchableConfigKeys,  // O7: keys adoptable live via reconfigure()
+                        Version actionSpiVersion) {}  // action SPI, or null if it services no actions
 
 // Hot-patchable config (ADR-0021 / O7): the Plugin Host hot-patches a source whose config change touches
 // ONLY keys in patchableConfigKeys (it calls reconfigure(newConfig) on the live instance and remembers the
@@ -154,6 +187,11 @@ A reusable JUnit 5 kit (`webui-datasource-spi` test-jar) every plugin module run
    timeout honored; fieldErrors mapping.
 6. **Containment**: a listener that throws does not break subsequent deliveries; health reflects
    induced backend failure.
+
+`AbstractActionPluginTck` is the action-SPI counterpart (ADR-0029 §8), and a plugin implementing both
+runs both suites. It pins what the host relies on and cannot check per call: that `params` **answers**
+rather than throws, that an answer is a result or a failure and never an incoherent mixture, that
+asking twice asks the same question, and that the answer's collections are immutable.
 
 The TCK runs against the in-proc transport in monolith wiring, so passing it means the plugin
 behaves identically in production two-tier mode.

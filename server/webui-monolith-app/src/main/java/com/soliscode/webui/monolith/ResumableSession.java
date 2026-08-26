@@ -99,6 +99,14 @@ final class ResumableSession {
     // A selection larger than this cannot usefully drive one set of defaults, and bounding it here
     // keeps one reply well inside the frame budget — the same reasoning as MAX_RANGE_KEYS beside it.
     private static final int MAX_ACTION_PARAM_KEYS = 1_000;
+
+    /**
+     * ACTION_PARAMS_GET per second, per session. A form or a dropdown OPENS on a user gesture, so this
+     * is far above anything a person generates and only bites on a client in a loop or a hostile one —
+     * which is the case worth bounding, because each request costs a metadata filter before it costs a
+     * servicer anything.
+     */
+    private static final double ACTION_PARAMS_PER_SECOND = 5.0;
     // A RANGE spanning more rows than this, or whose keys exceed the byte budget, truncates (no keys) rather
     // than partial-selecting. The byte budget keeps one RANGED reply well under the 1 MB default max frame
     // size and a small fraction of the resume buffer, whatever the key lengths.
@@ -126,13 +134,14 @@ final class ResumableSession {
      * document declares. Volatile because WELCOME is built on the connect thread and a bind may come
      * from wiring on another.
      */
-    // ONE ACTION_PARAMS_GET in flight per session. §7 asks for four bounds; this is the one that
-    // removes the amplification, because each request costs a metadata filter, a second parse for the
-    // index and a SHA-256 of the whole definition before a servicer is even reached. A second request
-    // supersedes rather than queues — the client's own loader already treats a newer question as the
-    // only one that matters, so refusing the older is the same rule enforced from the other side.
-    // (Option count/byte caps wait for a servicer to produce any; the constant below marks the gap.)
-    private final AtomicLong actionParamsInFlight = new AtomicLong(-1);
+    // ACTION_PARAMS_GET token bucket, same shape as the SUBSCRIBE one and touched from the same
+    // per-socket message thread. This is the bound the ADR's "one in flight per session" was reaching
+    // for and could not deliver: the cost is a metadata filter, a second parse for the index and a
+    // SHA-256 of the whole definition, all spent BEFORE a servicer is reached — so the only place a
+    // bound bites is before the filter, and an in-flight slot cannot refuse the request a user
+    // actually wants (the newest one) without inverting the client's own supersession rule.
+    private double actionParamsTokens = ACTION_PARAMS_PER_SECOND;
+    private long actionParamsRefillNanos = System.nanoTime();
     private volatile ActionParamsService actionParams;
     // Per-subscription column types, so a SUBSCRIBE_UPDATE can recompile its user filter (tables.md T8).
     private final Map<Integer, Map<String, FieldType>> subFieldTypes = new ConcurrentHashMap<>();
@@ -723,11 +732,12 @@ final class ResumableSession {
      */
     void resolveActionParams(final Session src, final long correlation,
             final ActionParamsGet request, final ActionIndex index, final String activeVersion,
-            final String activeEtag) {
-        // Supersede, not queue: claim the slot, and let any request already in flight lose it. The
-        // loser's reply is still sent — its caller is waiting — but it no longer holds the session's
-        // one slot, so a user clicking through a selection cannot stack up metadata filters.
-        actionParamsInFlight.set(correlation);
+            final String activeEtag, final long tenure, final long admittedNanos) {
+        // There is DELIBERATELY no per-session in-flight slot. Slice 6 kept one — set, cleared, and
+        // read by nothing — under a comment describing a supersession it did not perform, which is
+        // worse than no bound at all: the next reader takes it for a guarantee. The bound that does
+        // exist is the caller's own `deadline_ms` (1.17), checked below before any servicer runs, and
+        // it is enforced where the cost actually is.
         final ActionParamsService service = actionParams;
         // `table_ref` is CLIENT-SUPPLIED and reaches the servicer, which will read rows for the
         // selection keys under it. Resource RBAC is the same check a SUBSCRIBE makes (doc 09), and
@@ -738,19 +748,46 @@ final class ResumableSession {
         final boolean tableAllowed = request.getTableRef().isEmpty()
                 || authorizer.canSubscribe(roles, request.getTableRef());
         final Rejection rejection = classifyActionParams(request, index, activeVersion, activeEtag,
-                service != null, tableAllowed);
+                service != null, tableAllowed, (System.nanoTime() - admittedNanos) / 1_000_000L);
+        // ADMISSION AND REPLY MUST BE THE SAME TENURE. Everything above — the index, the ETag, the
+        // roles, the table check — was computed outside the lifecycle lock, on purpose (it is a full
+        // metadata filter plus, below, arbitrary plugin code). The cost of being out there is that a
+        // RESUME can rebind and REAUTHORIZE this session underneath it, and `runIfCurrent` alone does
+        // not see that: a reauthorize on the SAME socket leaves the socket identical and changes the
+        // principal. `bindGen` is bumped by every bind, rebind and detach, so pinning both ends of this
+        // handler to the generation the admission was computed under is what makes them agree.
+        //
+        // Dropping silently is right: the client that asked is gone with its tenure, and a reply on the
+        // new one would answer a question the new principal never asked.
+        //
+        // What this does NOT do is make entering the servicer atomic with the check — a detach or
+        // rebind can land between these two statements, and closing that would mean holding the
+        // lifecycle lock across plugin code, which is the thing the earlier fix removed. The bound it
+        // buys is the one that matters: the staleness shrinks from "however long a metadata filter,
+        // a second parse and a SHA-256 take" to two adjacent statements, and the REPLY is fenced
+        // regardless, so nothing a doomed servicer produces is ever delivered.
+        if (!sameTenure(src, tenure)) {
+            return;
+        }
         if (rejection != null) {
-            replyActionParamsError(src, correlation, rejection.code(), rejection.message());
+            replyActionParamsError(src, correlation, tenure, rejection.code(), rejection.message());
             return;
         }
         final ActionParamsService.Answer answer;
         try {
-            answer = service.resolve(ActionId.parse(request.getAction()), request.getTableRef(),
-                    List.copyOf(request.getSelectionKeysList()));
+            // The TARGET COMMAND comes from the same index entry that proved the action exists, not
+            // from a catalog looked up separately. Two lookups against two snapshots can disagree
+            // about the same id, and the servicer would then answer about a different command than
+            // the one the client is about to invoke.
+            final ActionIndex.Entry entry = index.entry(request.getAction());
+            answer = service.resolve(new ActionParamsService.Request(
+                    ActionId.parse(request.getAction()), request.getAction(), entry.commandId(),
+                    entry.sourceId(), request.getTableRef(),
+                    List.copyOf(request.getSelectionKeysList())));
         } catch (final RuntimeException e) {
             // Containment, as the command bridge does it: a servicer that throws must fail ONE surface,
             // not the session.
-            replyActionParamsError(src, correlation, "ACTION_PARAMS_FAILED",
+            replyActionParamsError(src, correlation, tenure, "ACTION_PARAMS_FAILED",
                     e.getMessage() == null ? "the servicer failed" : e.getMessage());
             return;
         }
@@ -762,12 +799,54 @@ final class ResumableSession {
             // list holding a null string, would otherwise NPE past `runIfCurrent`, land in @OnError,
             // and be logged — leaving the client with NO REPLY AT ALL, which this method's own
             // contract calls unacceptable: an unanswered request is indistinguishable from a lost one.
-            replyActionParamsError(src, correlation, "ACTION_PARAMS_FAILED",
+            replyActionParamsError(src, correlation, tenure, "ACTION_PARAMS_FAILED",
                     "the servicer answered something that could not be encoded");
             return;
         }
-        actionParamsInFlight.compareAndSet(correlation, -1);
-        runIfCurrent(src, () -> send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation, built));
+        // The far end of the same fence, and the half that IS total: the servicer ran outside the
+        // lock, so the tenure may have ended while it was running, and this is what guarantees its
+        // answer never leaves on anyone else's.
+        sendIfSameTenure(src, tenure, () -> send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation, built));
+    }
+
+    /**
+     * Admit an ACTION_PARAMS_GET, or refuse it as rate-limited — BEFORE the caller spends a metadata
+     * filter on it. Refused rather than dropped, for this handler's standing reason: an unanswered
+     * request is indistinguishable from a lost one, and the client would sit on it until its deadline.
+     */
+    boolean admitActionParams(final Session src, final long correlation, final long tenure) {
+        final long now = System.nanoTime();
+        actionParamsTokens = Math.min(ACTION_PARAMS_PER_SECOND, actionParamsTokens
+                + (now - actionParamsRefillNanos) / 1e9 * ACTION_PARAMS_PER_SECOND);
+        actionParamsRefillNanos = now;
+        if (actionParamsTokens >= 1.0) {
+            actionParamsTokens -= 1.0;
+            return true;
+        }
+        replyActionParamsError(src, correlation, tenure, "ACTION_PARAMS_RATE_LIMITED",
+                "at most " + (int) ACTION_PARAMS_PER_SECOND + " action-parameter requests per second");
+        return false;
+    }
+
+    /** True while {@code origin} is still this session's socket AND the binding generation is unchanged. */
+    @SuppressWarnings("ReferenceEquality") // Session identity (same instance), not value equality.
+    private boolean sameTenure(final Session origin, final long tenure) {
+        synchronized (lifecycleLock) {
+            return !closed && this.socket == origin && bindGen.get() == tenure;
+        }
+    }
+
+    /** {@link #runIfCurrent}, additionally fenced on the binding generation. */
+    private boolean sendIfSameTenure(final Session origin, final long tenure, final Runnable action) {
+        synchronized (lifecycleLock) {
+            // The lock is reentrant, so this is the SAME predicate the admission used — one definition,
+            // not two that could be corrected apart.
+            if (!sameTenure(origin, tenure)) {
+                return false;
+            }
+            action.run();
+            return true;
+        }
     }
 
     /** Encode a servicer's answer, or throw — the caller contains it. */
@@ -828,7 +907,7 @@ final class ResumableSession {
      */
     static Rejection classifyActionParams(final ActionParamsGet request, final ActionIndex index,
             final String activeVersion, final String activeEtag, final boolean serviceable,
-            final boolean tableAllowed) {
+            final boolean tableAllowed, final long elapsedMs) {
         if (request.getSelectionKeysCount() > MAX_ACTION_PARAM_KEYS) {
             return new Rejection("ACTION_PARAMS_TOO_MANY_KEYS",
                     "at most " + MAX_ACTION_PARAM_KEYS + " selection keys");
@@ -845,8 +924,12 @@ final class ResumableSession {
             return new Rejection("ACTION_PARAMS_STALE_METADATA",
                     "the client resolved against a different filtered view of this version");
         }
-        if (ActionId.parse(request.getAction()) == null || !index.contains(request.getAction())
-                || !tableAllowed) {
+        // ONE lookup, used by every check below it. Two — a `contains` here and an `entry` later —
+        // would make the later one's non-nullness an invariant held by the ORDER of the checks, and
+        // this method's whole subject is that the order is free to change.
+        final ActionIndex.Entry entry = index.entry(request.getAction());
+        if (ActionId.parse(request.getAction()) == null || entry == null
+                || !tableAllowed || !tableBelongsToAction(request, entry)) {
             // `tableAllowed` folds in with existence, and answers with the SAME code, because a
             // distinct one would prove the table is real and merely forbidden. The table is
             // client-supplied and reaches the servicer, which will read rows under it — the action
@@ -855,21 +938,84 @@ final class ResumableSession {
             return new Rejection("ACTION_PARAMS_UNKNOWN_ACTION",
                     "no such action in the active metadata");
         }
+        if (entry.kind() != ActionIndex.TargetKind.COMMAND) {
+            // The action is real; it simply has no server-side parameters, because only a command has
+            // a parameter schema for a servicer to answer about. Its own code, not UNKNOWN_ACTION:
+            // the client knows the target kind at interpret time and should not have asked, and
+            // overloading UNKNOWN_ACTION here would make one code mean "absent", "hidden" AND "not
+            // this kind of thing" — three different bugs behind one message.
+            return new Rejection("ACTION_PARAMS_NOT_PARAMETERIZED",
+                    "action '" + request.getAction() + "' does not target a command");
+        }
         if (!serviceable) {
-            // The client should never reach this: the capability was not advertised, so it should not
-            // have asked. Answering rather than ignoring is deliberate — a request that gets no reply
-            // is indistinguishable from a lost one, and the client would sit on it until its deadline.
+            // BEFORE the deadline, though it costs nothing and the deadline guards the expensive part.
+            // UNAVAILABLE is a DEPLOYMENT FACT the client acts on permanently — it stops asking and
+            // falls back to what its document declares. DEADLINE_EXCEEDED is transient and invites a
+            // retry. Reporting the transient one for the permanent condition would have every client
+            // on a slow server retry forever against a feature that is not there.
+            //
+            // The client should never reach this at all: the capability was not advertised, so it
+            // should not have asked. Answering rather than ignoring is deliberate — a request that
+            // gets no reply is indistinguishable from a lost one.
             return new Rejection("ACTION_PARAMS_UNAVAILABLE",
                     "this deployment services no action parameters");
+        }
+        // UNSIGNED. The field is a proto `uint32` and Java's accessor returns a signed int, so a
+        // deadline above 2^31-1 arrives negative and `> 0` would read it as "no deadline" — the check
+        // turning itself off for exactly the values that most want bounding.
+        final long deadlineMs = Integer.toUnsignedLong(request.getDeadlineMs());
+        if (deadlineMs > 0 && elapsedMs >= deadlineMs) {
+            // The CALLER'S deadline (1.17), checked last of all: every check above is a map lookup or
+            // a string compare, and what this actually guards is the servicer below — plugin code of
+            // unbounded duration. A client past its deadline has closed the form it was opening, so
+            // running a plugin for it buys nothing and can cost a query.
+            //
+            // Measured from when this SERVER started work, which is the only clock either end can read.
+            // The client's deadline started earlier, so this is conservative in the safe direction: it
+            // never gives up on a caller that is still waiting.
+            return new Rejection("ACTION_PARAMS_DEADLINE_EXCEEDED",
+                    "the caller's " + deadlineMs + "ms deadline passed before a servicer ran");
         }
         return null;
     }
 
-    private void replyActionParamsError(final Session src, final long correlation, final String code,
-            final String message) {
-        // Through the lock, like every other reply: a stale socket that lost the session to a
-        // reconnect mid-flight must not answer through the newly bound one.
-        runIfCurrent(src, () -> send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation,
+    /**
+     * Does the request's {@code table_ref} belong to the action it names?
+     *
+     * <p>The table is CLIENT-SUPPLIED and reaches a servicer that will read rows under it. Checking
+     * only that the session may subscribe to it proves the caller is entitled to the table — not that
+     * the table has anything to do with the action, so a row action on one grid could be asked about a
+     * selection in another. A view- or row-scoped action is declared inside a view, and that view's
+     * own table is the answer; the document knows it, and the request does not get to.
+     *
+     * <p>A global or panel action is declared against no view, so there is nothing to match and the
+     * RBAC check stands alone — that is the honest limit of what this can prove, not an oversight.
+     * A request that carries no table is asking about no selection.
+     */
+    private static boolean tableBelongsToAction(final ActionParamsGet request,
+            final ActionIndex.Entry entry) {
+        if (entry.viewTable().isEmpty()) {
+            return true;
+        }
+        if (request.getTableRef().isEmpty()) {
+            // An absent table is only a hole when there is a SELECTION to read under it. `tableAllowed`
+            // short-circuits on empty too, so keys-without-a-table would otherwise slip past both
+            // checks and reach a servicer with rows to look up and nothing saying where — and a plugin
+            // holding one symbol-keyed table and one order-keyed one has nothing left to tell them
+            // apart. With no keys there is nothing to read, and a view action opening a dropdown over
+            // no selection is an ordinary shape; refusing it would break the request the ADR's own
+            // `optionsFromServer` describes.
+            return request.getSelectionKeysCount() == 0;
+        }
+        return entry.viewTable().equals(request.getTableRef());
+    }
+
+    void replyActionParamsError(final Session src, final long correlation, final long tenure,
+            final String code, final String message) {
+        // Through the lock, like every other reply, and fenced on the TENURE like this handler's
+        // success path: a stale socket that lost the session to a reconnect mid-flight must not answer
+        // through the newly bound one, and every reply from here leaves on the tenure that asked.
+        sendIfSameTenure(src, tenure, () -> send(0, MsgType.MSG_TYPE_ACTION_PARAMS, correlation,
                 ActionParams.newBuilder()
                         .setError(ActionParamsError.newBuilder().setCode(code).setMessage(message)
                                 .build())

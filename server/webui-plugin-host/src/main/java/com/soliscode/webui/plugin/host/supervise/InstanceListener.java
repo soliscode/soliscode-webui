@@ -1,6 +1,6 @@
 package com.soliscode.webui.plugin.host.supervise;
 
-import com.soliscode.webui.datasource.spi.DataSourcePlugin;
+import com.soliscode.webui.plugin.spi.Plugin;
 
 /**
  * Notified by a {@link SourceSupervisor} as the supervised plugin instance enters and leaves service,
@@ -20,7 +20,7 @@ public interface InstanceListener {
     /** Does nothing; the default when a supervisor has no ingest wiring (e.g. status-only sources). */
     InstanceListener NOOP = new InstanceListener() {
         @Override
-        public void onActivate(final DataSourcePlugin instance) {
+        public void onActivate(final Plugin instance) {
         }
 
         @Override
@@ -34,7 +34,7 @@ public interface InstanceListener {
      * first health evaluation, so subscriptions open as soon as the instance is usable rather than
      * waiting on the backend to report healthy.
      */
-    void onActivate(DataSourcePlugin instance);
+    void onActivate(Plugin instance);
 
     /**
      * The active instance is leaving service (restart or stop) and is about to be stopped. Any

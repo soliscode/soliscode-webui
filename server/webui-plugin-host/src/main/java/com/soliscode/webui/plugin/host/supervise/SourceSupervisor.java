@@ -7,12 +7,12 @@ import java.util.Objects;
 import java.util.function.BooleanSupplier;
 import java.util.function.Supplier;
 
-import com.soliscode.webui.datasource.spi.DataSourcePlugin;
 import com.soliscode.webui.datasource.spi.HealthStatus;
 import com.soliscode.webui.datasource.spi.PluginContext;
 import com.soliscode.webui.datasource.spi.ScheduledHandle;
 import com.soliscode.webui.datasource.spi.Scheduler;
 import com.soliscode.webui.datasource.spi.TableSpec;
+import com.soliscode.webui.plugin.spi.Plugin;
 import com.soliscode.webui.transport.spi.TableStatus;
 
 /**
@@ -42,7 +42,7 @@ public final class SourceSupervisor {
 
     private static final System.Logger LOG = System.getLogger(SourceSupervisor.class.getName());
 
-    private final Supplier<DataSourcePlugin> pluginFactory;
+    private final Supplier<Plugin> pluginFactory;
     private final PluginContext context;
     private final List<TableSpec> tables;
     private final Scheduler scheduler;
@@ -54,7 +54,7 @@ public final class SourceSupervisor {
     private final String sourceId;
 
     private SupervisionState state = SupervisionState.NEW;
-    private DataSourcePlugin instance;
+    private Plugin instance;
     private boolean instanceActivated;
     private ScheduledHandle healthPoll;
     private boolean closed;
@@ -64,14 +64,14 @@ public final class SourceSupervisor {
     // generation never becomes externally visible. Default never-cancelled for direct/test callers.
     private BooleanSupplier cancelled = () -> false;
 
-    public SourceSupervisor(final Supplier<DataSourcePlugin> factory, final PluginContext pluginContext,
+    public SourceSupervisor(final Supplier<Plugin> factory, final PluginContext pluginContext,
             final List<TableSpec> tableSpecs, final Scheduler taskScheduler, final Clock wallClock,
             final RestartPolicy policy, final TableStatusSink sink, final SupervisionConfig supervisionConfig) {
         this(factory, pluginContext, tableSpecs, taskScheduler, wallClock, policy, sink,
                 InstanceListener.NOOP, supervisionConfig);
     }
 
-    public SourceSupervisor(final Supplier<DataSourcePlugin> factory, final PluginContext pluginContext,
+    public SourceSupervisor(final Supplier<Plugin> factory, final PluginContext pluginContext,
             final List<TableSpec> tableSpecs, final Scheduler taskScheduler, final Clock wallClock,
             final RestartPolicy policy, final TableStatusSink sink, final InstanceListener listener,
             final SupervisionConfig supervisionConfig) {
@@ -232,7 +232,7 @@ public final class SourceSupervisor {
      * bounding the leak). Caller holds the monitor.
      */
     private void stopInstance() {
-        final DataSourcePlugin stopping = instance;
+        final Plugin stopping = instance;
         instance = null;
         // Tell the host the instance is leaving service before we stop it, so it drops the subscriptions
         // opened on it (they die with its stop()). Only for an instance that was actually activated — a
