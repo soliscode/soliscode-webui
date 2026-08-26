@@ -23,6 +23,7 @@ import type {
   TableViewConfig,
 } from '@soliscode/components';
 import { isSafeAssetRef } from '@soliscode/components';
+import { formatActionId } from '@soliscode/protocol';
 import { compile, memberPathsOf, referencesRoot, type CompiledExpr } from '@soliscode/expr';
 import { SOUND_DEFAULT_SENTINEL, SOUND_OVERRIDE_WIDGET } from '@soliscode/settings';
 import type { Scope, SettingDeclaration, SettingType } from '@soliscode/settings';
@@ -305,6 +306,18 @@ type ToggleState =
 
 export interface ActionModel {
   id: string;
+  /**
+   * The SCOPE-QUALIFIED id this action is known by on the wire (ADR-0029 §7) — e.g.
+   * `row:panel.prices/view0#row-order`. Absent when the action, its panel or its view cannot be
+   * spelled unambiguously under the shared grammar, or for a menu-lowered action.
+   */
+  scopedId?: string;
+  /**
+   * The table of the view that DECLARES this action, for a view- or row-scoped one. It is what a §7
+   * request must name: the server proves a selection's table against the declaring view's, so sending
+   * anything else — including nothing, alongside selection keys — is refused.
+   */
+  subjectTable?: string;
   label: string;
   icon?: IconRef;
   description?: string;
@@ -716,7 +729,20 @@ export type DialogPresentation = (typeof DIALOG_PRESENTATIONS)[number];
  */
 export const KNOWN_DIALOGS: Record<
   string,
-  { title: string; ceiling: readonly DialogPresentation[]; default: DialogPresentation }
+  {
+    title: string;
+    ceiling: readonly DialogPresentation[];
+    default: DialogPresentation;
+    /**
+     * Presentations whose host exists FOR THIS DIALOG, when that is narrower than
+     * {@link HOSTED_PRESENTATIONS}. Absent means "whatever the framework hosts".
+     *
+     * A per-dialog gate is needed because hosting is not uniform: every framework dialog can be a
+     * drawer, but a detached `window` needs a body the dialog-window shell can actually build, and
+     * that shell has no `CommandTracker` (ADR-0029 §9 — the window case is its own slice).
+     */
+    hosted?: readonly DialogPresentation[];
+  }
 > = {
   'dialog.sc-panel-catalog': {
     title: 'Panel catalog',
@@ -725,6 +751,17 @@ export const KNOWN_DIALOGS: Record<
   },
   'dialog.sc-settings': { title: 'Settings', ceiling: DIALOG_PRESENTATIONS, default: 'floating' },
   'dialog.sc-themes': { title: 'Themes', ceiling: DIALOG_PRESENTATIONS, default: 'floating' },
+  // ADR-0029 §9. ONE dialog for every command parameter form, not one per action: the setting is
+  // addressed by dialog id, so a per-action allowed set would have nowhere to live — and a settings
+  // row that silently does not apply to some actions is worse than one that applies to all.
+  // The CEILING keeps all four so the `dialogs` block can still name `window` and a stored choice
+  // survives; `hosted` is what stops it being offered until that host exists.
+  'dialog.sc-command-params': {
+    title: 'Command parameters',
+    ceiling: DIALOG_PRESENTATIONS,
+    default: 'floating',
+    hosted: ['floating', 'drawer-right', 'drawer-left'],
+  },
 };
 /**
  * Host-gating (ADR-0022 §Delivery): a presentation joins the emitted enums only once its host
@@ -744,6 +781,7 @@ const HOSTED_DIALOGS: ReadonlySet<string> = new Set([
   'dialog.sc-settings',
   'dialog.sc-themes',
   'dialog.sc-panel-catalog',
+  'dialog.sc-command-params',
 ]);
 
 /**
@@ -767,8 +805,11 @@ function dialogPresentationSettings(root: Json): SettingDeclaration[] {
     // tolerant client is treated as INVALID and ignored: fall back to the ceiling (corpus-pinned).
     const narrowedValid = narrowed.length > 0 && narrowed.some((p) => p !== 'window');
     const allowedFull = narrowedValid ? narrowed : [...known.ceiling];
+    // Per-dialog hosting narrows the framework-wide gate, never widens it: a presentation must be
+    // hosted by the framework AND by this dialog to be offered.
+    const hostedFor = known.hosted ?? HOSTED_PRESENTATIONS;
     const hosted = DIALOG_PRESENTATIONS.filter(
-      (p) => allowedFull.includes(p) && HOSTED_PRESENTATIONS.includes(p)
+      (p) => allowedFull.includes(p) && HOSTED_PRESENTATIONS.includes(p) && hostedFor.includes(p)
     );
     // Host-gating can never empty the set (`floating` is always hosted); the degrade arm is
     // defensive only.
@@ -1146,6 +1187,9 @@ export function interpret(json: string): AppModel {
       title: str(c['title']) || undefined,
       timeoutMs: typeof c['timeoutMs'] === 'number' ? c['timeoutMs'] : 0,
       unknownOutcomeGuidance: str(c['unknownOutcomeGuidance']) || undefined,
+      // ADR-0029 §9. Only `true` counts: anything else (absent, a string "true", a number) leaves the
+      // form on its declared static defaults, which is the behaviour every document has today.
+      ...(c['defaultsFromServer'] === true ? { defaultsFromServer: true } : {}),
       // Keep every declared param, even an unrecognised type: the field contract validates it as
       // "unsupported type", so a required newer-than-client param fails the form closed (forms-engine.md
       // failure modes) rather than being silently dropped and submitted incomplete.
@@ -2017,13 +2061,53 @@ function registerActions(
   actions: ActionRegistry,
   scope: ActionScope,
   raw: unknown[],
-  deps: ActionDeps
+  deps: ActionDeps,
+  /** The table of the view declaring these actions, for a view/row scope. */
+  subjectTable?: string,
+  /**
+   * Whether the view id in `scope` was DECLARED rather than defaulted. A defaulted one is a client
+   * invention: the server's action index deliberately does not reconstruct it, so an action under an
+   * id-less view is not addressable and must not be given a wire id that would resolve to nothing.
+   */
+  viewIdDeclared = true
 ): void {
   for (const entry of raw.map(obj)) {
     const action = interpretAction(entry, scope.kind, deps);
     if (action) {
-      actions.register(scope, action);
+      actions.register(scope, {
+        ...action,
+        // The SCOPE-QUALIFIED wire id (ADR-0029 §7), spelled by the shared grammar rather than a
+        // second copy of it: `@soliscode/protocol` owns the syntax and the vectors pin it against the
+        // Java `ActionId`. `id` above stays the bare declared name — the scope lives in the registry
+        // key, so nothing else in the client had ever needed the two joined.
+        //
+        // `undefined` when a part cannot be spelled unambiguously, which is not an error: an action
+        // that cannot be NAMED on the wire cannot use a feature that has to name it, and the server
+        // index leaves it out for the same reason.
+        ...(viewIdDeclared && scopedActionId(scope, action.id) !== undefined
+          ? { scopedId: scopedActionId(scope, action.id) }
+          : {}),
+        ...(subjectTable !== undefined && subjectTable !== '' ? { subjectTable } : {}),
+      });
     }
+  }
+}
+
+/** The §7 wire id for an action at `scope`, or undefined when it cannot be spelled. */
+function scopedActionId(scope: ActionScope, name: string): string | undefined {
+  switch (scope.kind) {
+    case 'global':
+      return formatActionId({ kind: 'global' }, name);
+    case 'panel':
+      return formatActionId({ kind: 'panel', panelId: scope.panelId }, name);
+    case 'view':
+    case 'row':
+      return formatActionId(
+        { kind: scope.kind, panelId: scope.panelId, viewId: scope.viewId },
+        name
+      );
+    case 'menu':
+      return undefined; // a menu-lowered action has no §7 scope of its own
   }
 }
 
@@ -2051,12 +2135,30 @@ function interpretPanel(
   const leaf = (v: Json): LayoutNode => {
     const viewId = str(v['id']) || `view${String(nextLeaf++)}`;
     // A view's `actions[]` scope to that view; a table view's `config.rowActions[]` scope to its rows.
-    registerActions(actions, { kind: 'view', panelId: id, viewId }, arr(v['actions']), deps);
+    // The declaring view's own table rides onto every action it declares: a §7 request has to name it,
+    // and the shell would otherwise have to rediscover it from the panel at invoke time.
+    const viewTable = str(v['table']) || undefined;
+    // A DEFAULTED view id (`view0`, `view1`, …) is this client's own numbering. The server's action
+    // index does not reconstruct it — deliberately, because a second implementation of the numbering
+    // would agree until a nested split made it disagree — so an action under an id-less view has no
+    // wire id there, and inventing one here would send an id that resolves to nothing and come back
+    // UNKNOWN_ACTION. The two sides agree about what is addressable, or neither does.
+    const viewIdDeclared = str(v['id']) !== '';
+    registerActions(
+      actions,
+      { kind: 'view', panelId: id, viewId },
+      arr(v['actions']),
+      deps,
+      viewTable,
+      viewIdDeclared
+    );
     registerActions(
       actions,
       { kind: 'row', panelId: id, viewId },
       arr(obj(v['config'])['rowActions']),
-      deps
+      deps,
+      viewTable,
+      viewIdDeclared
     );
     return { kind: 'view', view: interpretView(viewId, v, tables, gates) };
   };

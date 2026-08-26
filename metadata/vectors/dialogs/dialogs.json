@@ -1,5 +1,5 @@
 {
-  "description": "ADR-0022 dialog-block cross-language contract (#108). The server validates the optional `dialogs` block against the framework-fixed KNOWN_DIALOGS table (MetadataValidator.KNOWN_DIALOGS ↔ interpreter.ts KNOWN_DIALOGS — the two MUST NOT drift); the client asserts the emitted `dialog.<id>.presentation` declarations (effective allowed set ∩ HOSTED presentations, resolved default). All four presentations are hosted from slice 4, so `window` appears wherever a ceiling allows it (settings/themes; never the catalog).",
+  "description": "ADR-0022 dialog-block cross-language contract (#108), extended by ADR-0029 §9 (#148 slice 5) with `dialog.sc-command-params`. The server validates the optional `dialogs` block against the framework-fixed KNOWN_DIALOGS table (MetadataValidator.KNOWN_DIALOGS ↔ interpreter.ts KNOWN_DIALOGS — the two MUST NOT drift); the client asserts the emitted `dialog.<id>.presentation` declarations (effective allowed set ∩ HOSTED presentations, resolved default). All four presentations are hosted from slice 4, so `window` appears wherever a ceiling allows it (settings/themes; never the catalog).",
   "cases": [
     {
       "name": "no dialogs block: every known dialog emits its declaration with framework defaults (host-gated)",
@@ -28,6 +28,11 @@
           {
             "id": "dialog.sc-themes.presentation",
             "values": ["floating", "drawer-right", "drawer-left", "window"],
+            "default": "floating"
+          },
+          {
+            "id": "dialog.sc-command-params.presentation",
+            "values": ["floating", "drawer-right", "drawer-left"],
             "default": "floating"
           }
         ]
@@ -324,6 +329,127 @@
           {
             "id": "dialog.sc-settings.presentation",
             "values": ["floating", "drawer-right", "drawer-left", "window"],
+            "default": "floating"
+          }
+        ]
+      }
+    },
+    {
+      "name": "command params narrowed to two in-page presentations: accepted, and the emission follows",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dialogs": {
+          "dialog.sc-command-params": {
+            "presentations": ["drawer-left", "floating"],
+            "default": "drawer-left"
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-command-params.presentation",
+            "values": ["floating", "drawer-left"],
+            "default": "drawer-left"
+          }
+        ]
+      }
+    },
+    {
+      "name": "command params narrowed to window only: rejected, like every other dialog",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dialogs": {
+          "dialog.sc-command-params": {
+            "presentations": ["window"]
+          }
+        }
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["non-window"]
+      },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-command-params.presentation",
+            "values": ["floating", "drawer-right", "drawer-left"],
+            "default": "floating"
+          }
+        ]
+      }
+    },
+    {
+      "name": "command params may legally name window (it is in the ceiling) and the client still does not offer it",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dialogs": {
+          "dialog.sc-command-params": {
+            "presentations": ["window", "floating"],
+            "default": "floating"
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-command-params.presentation",
+            "values": ["floating"],
+            "default": "floating"
+          }
+        ]
+      }
+    },
+    {
+      "name": "the window host gate is PER DIALOG: settings still offers window under the same narrowing",
+      "metadata": {
+        "metadataVersion": "1.1",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "dialogs": {
+          "dialog.sc-settings": {
+            "presentations": ["window", "floating"],
+            "default": "floating"
+          },
+          "dialog.sc-command-params": {
+            "presentations": ["window", "floating"],
+            "default": "floating"
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "declarations": [
+          {
+            "id": "dialog.sc-settings.presentation",
+            "values": ["floating", "window"],
+            "default": "floating"
+          },
+          {
+            "id": "dialog.sc-command-params.presentation",
+            "values": ["floating"],
             "default": "floating"
           }
         ]

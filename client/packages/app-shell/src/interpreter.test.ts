@@ -1211,7 +1211,14 @@ describe('interpret — settings[] (M6.23 #54)', () => {
       'dialog.sc-panel-catalog.presentation',
       'dialog.sc-settings.presentation',
       'dialog.sc-themes.presentation',
+      'dialog.sc-command-params.presentation',
     ]);
+    // ADR-0029 §9's dialog, and the PER-DIALOG host gate: its ceiling carries `window` but this
+    // client hosts no detached command window, so the enum does not offer one. `dialog.sc-settings`
+    // below still does — a blanket gate would have taken it away from every dialog at once.
+    const params = model2.settings.find((d) => d.id === 'dialog.sc-command-params.presentation');
+    expect(params?.values).toEqual(['floating', 'drawer-right', 'drawer-left']);
+    expect(params?.default).toBe('floating');
     // Host-gating (slice 2: floating + both drawers hosted; `window` still gated to slice 4):
     // the narrowing to drawer-right holds, and the unknown id is inert.
     const catalog = model2.settings.find((d) => d.id === 'dialog.sc-panel-catalog.presentation');
@@ -1245,7 +1252,159 @@ describe('interpret — settings[] (M6.23 #54)', () => {
         ceiling: ['floating', 'drawer-right', 'drawer-left', 'window'],
         default: 'floating',
       },
+      'dialog.sc-command-params': {
+        title: 'Command parameters',
+        ceiling: ['floating', 'drawer-right', 'drawer-left', 'window'],
+        default: 'floating',
+        // The CEILING keeps `window` — a document may legally narrow to it and a stored choice must
+        // survive — while `hosted` is what stops it being OFFERED until that host exists (ADR-0029
+        // §9 defers the detached command window). Two different questions, two different fields.
+        hosted: ['floating', 'drawer-right', 'drawer-left'],
+      },
     });
+  });
+
+  it("gives every action its SCOPE-QUALIFIED wire id and its declaring view's table", () => {
+    // Without these a `defaultsFromServer` request cannot be made at all: the server routes on the
+    // scoped id, and proves a selection's table against the declaring view's — so an action carrying
+    // neither would be refused on every open. `id` stays the bare declared name.
+    const m = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        tables: [
+          {
+            id: 'prices',
+            source: 's',
+            key: ['symbol'],
+            columns: [{ id: 'symbol', type: 'string' }],
+          },
+        ],
+        commands: [
+          {
+            id: 'cmd.order',
+            title: 'O',
+            source: 's',
+            timeoutMs: 1000,
+            unknownOutcomeGuidance: 'g',
+            params: [{ id: 'symbol', type: 'string' }],
+          },
+        ],
+        panels: [
+          {
+            id: 'panel.prices',
+            actions: [{ name: 'panel-act', label: 'P', target: { openPanel: 'panel.prices' } }],
+            view: {
+              id: 'view0',
+              type: 'table',
+              table: 'prices',
+              actions: [{ name: 'view-act', label: 'V', target: { command: 'cmd.order' } }],
+              config: {
+                rowActions: [{ name: 'row-act', label: 'R', target: { command: 'cmd.order' } }],
+              },
+            },
+          },
+        ],
+      })
+    );
+    const rowAct = m.actions.atScope({ kind: 'row', panelId: 'panel.prices', viewId: 'view0' })[0];
+    expect(rowAct?.id).toBe('row-act');
+    expect(rowAct?.scopedId).toBe('row:panel.prices/view0#row-act');
+    expect(rowAct?.subjectTable).toBe('prices');
+    const viewAct = m.actions.atScope({
+      kind: 'view',
+      panelId: 'panel.prices',
+      viewId: 'view0',
+    })[0];
+    expect(viewAct?.scopedId).toBe('view:panel.prices/view0#view-act');
+    expect(viewAct?.subjectTable).toBe('prices');
+    // A PANEL action is declared against no view, so it carries no subject table — and the server's
+    // rule agrees: only a view/row action's table is proven against the declaring view's.
+    const panelAct = m.actions.atScope({ kind: 'panel', panelId: 'panel.prices' })[0];
+    expect(panelAct?.scopedId).toBe('panel:panel.prices#panel-act');
+    expect(panelAct?.subjectTable).toBeUndefined();
+  });
+
+  it('gives an action under an ID-LESS view no wire id, because the server would not know it', () => {
+    // `view0` is THIS client's numbering. The server's action index deliberately does not reconstruct
+    // a defaulted view id — a second implementation of the numbering would agree until a nested split
+    // made it disagree — so an action under an id-less view is not addressable there. Inventing a wire
+    // id here would send one that resolves to nothing and come back UNKNOWN_ACTION, which is the
+    // publish-clean-then-fail-at-runtime shape this framework keeps paying for.
+    const m = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        panels: [
+          {
+            id: 'panel.p',
+            view: {
+              type: 'table',
+              table: 't',
+              actions: [{ name: 'view-act', label: 'V', target: { builtin: 'settings' } }],
+              config: {
+                rowActions: [{ name: 'row-act', label: 'R', target: { builtin: 'settings' } }],
+              },
+            },
+          },
+        ],
+      })
+    );
+    // The action is still REGISTERED and clickable — only its WIRE id is withheld, so the surfaces
+    // and the guards are untouched and only the features that must name it are unavailable.
+    const view = m.actions.atScope({ kind: 'view', panelId: 'panel.p', viewId: 'view0' })[0];
+    expect(view?.id).toBe('view-act');
+    expect(view?.scopedId).toBeUndefined();
+    expect(view?.subjectTable).toBe('t');
+    const row = m.actions.atScope({ kind: 'row', panelId: 'panel.p', viewId: 'view0' })[0];
+    expect(row?.scopedId).toBeUndefined();
+  });
+
+  it('leaves an unspellable action without a wire id rather than guessing one', () => {
+    // The transitional half of the identifier rule (ADR-0029 §7): until action names are identifiers
+    // by schema, one carrying a delimiter would produce an id that parses back as something else.
+    // The server index omits it for the same reason, so the two agree about what is addressable.
+    const m = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        panels: [
+          {
+            id: 'panel.p',
+            actions: [{ name: 'has#hash', label: 'X', target: { builtin: 'settings' } }],
+          },
+        ],
+      })
+    );
+    expect(m.actions.atScope({ kind: 'panel', panelId: 'panel.p' })[0]?.scopedId).toBeUndefined();
+  });
+
+  it('carries defaultsFromServer off the COMMAND, and only when literally true', () => {
+    const m = interpret(
+      JSON.stringify({
+        app: { id: 'a' },
+        commands: [
+          {
+            id: 'c.yes',
+            title: 'Y',
+            source: 's',
+            timeoutMs: 1,
+            unknownOutcomeGuidance: 'g',
+            defaultsFromServer: true,
+          },
+          { id: 'c.no', title: 'N', source: 's', timeoutMs: 1, unknownOutcomeGuidance: 'g' },
+          {
+            id: 'c.str',
+            title: 'S',
+            source: 's',
+            timeoutMs: 1,
+            unknownOutcomeGuidance: 'g',
+            defaultsFromServer: 'true',
+          },
+        ],
+      })
+    );
+    expect(m.commands.get('c.yes')?.defaultsFromServer).toBe(true);
+    expect(m.commands.get('c.no')?.defaultsFromServer).toBeUndefined();
+    // A string "true" is not an opt-in. Coercing it would make a typo cost a round trip per open.
+    expect(m.commands.get('c.str')?.defaultsFromServer).toBeUndefined();
   });
 
   it('drops app settings[] squatting the reserved dialog.* namespace', () => {

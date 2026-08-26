@@ -182,6 +182,7 @@
       "title": "Submit Order",
       "source": "prices-sim",
       "timeoutMs": 5000,
+      "defaultsFromServer": true,
       "unknownOutcomeGuidance": "Check the blotter before resubmitting — the order may have been accepted.",
       "params": [
         {

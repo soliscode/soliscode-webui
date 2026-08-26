@@ -711,15 +711,52 @@ subset and default per action; the interpreter emits the presentation setting; t
 through the settings cascade and the in-chrome "present as" switcher. All four presentations, including
 `window`.
 
-```jsonc
-"params": { "presentations": ["floating", "drawer-right", "window"], "default": "floating",
-            "defaultsFromServer": true }
-```
-
 The detached `window` case is a slice of its own: a dialog window already carries its own
 `ConnectionClient`, but the command definition, `CommandTracker` and prefilled values have to be
 carried across, and the §7 fail-closed rule means the defaults round-trip must resolve **before** the
 window opens rather than opening a window that then closes.
+
+#### §9 as gated (2026-08-26, slice 5)
+
+**ONE framework dialog, narrowed app-wide.** `dialog.sc-command-params` joins ADR-0022's fixed
+`KNOWN_DIALOGS` table (ceiling: all four; framework default `floating`), and narrowing happens where
+every other dialog's does — the top-level `dialogs` block, keyed by dialog id.
+
+This **amends the sketch above**, which drew `presentations` and `default` on the *action*:
+
+```jsonc
+// WAS, and is not what shipped:
+"params": { "presentations": [...], "default": "floating", "defaultsFromServer": true }
+```
+
+ADR-0022's setting is addressed **by dialog id, not by invocation site**, so a per-action allowed set
+has no setting to live in. Narrowing per action would leave `dialog.sc-command-params.presentation`
+resolving successfully and then being silently vetoed for some actions — a settings row that means
+something different depending on what you clicked, which is the same shape of defect this ADR keeps
+finding. A dialog id per action was rejected too: it grows the settings surface with the document and
+orphans a stored preference every time an action is renamed. **"How should command parameter forms
+present?" is one preference**; parameter forms are one dialog class with dynamic content.
+
+**`defaultsFromServer` is declared on the COMMAND, not the action.** It is the opt-in to ask the server
+what *that command's* parameters should default to, and slice 7 routes the request by the target
+command. On the action, two actions targeting one command could disagree about whether server defaults
+are part of correctness — which is either two commands, or one servicer varying its answer by the
+action context it already receives.
+
+Its sibling `optionsFromServer` **stays on the action**, and the asymmetry is the point: that one is
+about a *dropdown control's* value list, which is a property of the affordance, not of the command.
+
+**The seam is body-agnostic.** Slice 4's `confirm` is a different BODY in the same host, sharing the
+presentation resolution, the settings cascade and the invocation snapshot — not a second dialog path.
+That is the whole content of this slice's dependency on slice 4, which therefore does not have to land
+first.
+
+**`window` is deferred** to a follow-up, and not advertised until its host exists. The paragraph above
+is the stronger signal than the slice table's "incl. detached `window`": carrying the command
+definition, the `CommandTracker` and the resolved values into a shell root that today has none of them
+is a different mechanism from rendering a body in a drawer. ADR-0022's host gate is what keeps the
+enum honest meanwhile — the declaration still emits and persists, so a stored choice survives, but
+nothing offers a presentation with nothing behind it.
 
 **An open form owns an immutable invocation snapshot.** Invoking captures the selection keys, every
 resolved `bind` value and the server defaults *once*; the form then operates on that snapshot alone.
