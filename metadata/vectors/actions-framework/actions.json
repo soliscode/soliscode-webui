@@ -107,7 +107,7 @@
       }
     },
     {
-      "name": "command target with a submit mode: deferred — client drops (fail-closed)",
+      "name": "command target with a submit mode: RUN from ADR-0029 slice 4 — the client dropped it while the mode was deferred, and the fixture said so",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -149,7 +149,7 @@
         "valid": true
       },
       "client": {
-        "actionIds": ["run-x"]
+        "actionIds": ["submit-x", "run-x"]
       }
     },
     {
@@ -1891,7 +1891,7 @@
       }
     },
     {
-      "name": "bulk array with submit mode — both reject (array is form-only until submit lands)",
+      "name": "bulk array with submit mode — accepted from ADR-0029 slice 4; the old rejection existed only because submit was deferred, and the client now runs it",
       "metadata": {
         "metadataVersion": "1.0",
         "app": {
@@ -1935,11 +1935,10 @@
         ]
       },
       "server": {
-        "valid": false,
-        "errorsContain": ["bulk 'array' requires mode 'form'"]
+        "valid": true
       },
       "client": {
-        "actionIds": []
+        "actionIds": ["bulk-x"]
       }
     },
     {
@@ -8359,6 +8358,1152 @@
               "panelId": "panel.x"
             },
             "ids": ["set#venue"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §9b: `mode: \"submit\"` is accepted — the client runs it from slice 4",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "go",
+                "label": "G",
+                "target": {
+                  "command": "cmd.go",
+                  "mode": "submit"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "p",
+                "type": "string"
+              },
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["go"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §9b: an unknown invocation mode is rejected (the client fails closed on it)",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "go",
+                "label": "G",
+                "target": {
+                  "command": "cmd.go",
+                  "mode": "fire"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "p",
+                "type": "string"
+              },
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["invocation mode must be"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §9b: `confirm` under `form` mode is rejected — it would gate opening the form",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "go",
+                "label": "G",
+                "target": {
+                  "command": "cmd.go",
+                  "mode": "form",
+                  "confirm": "Sure?"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "p",
+                "type": "string"
+              },
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires an explicit mode 'submit'"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §9b: `confirm` with NO mode is rejected — the legacy spelling cannot acquire one",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "go",
+                "label": "G",
+                "target": {
+                  "command": "cmd.go",
+                  "confirm": "Sure?"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "p",
+                "type": "string"
+              },
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["requires an explicit mode 'submit'"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §9b: `confirm` on a submit target is accepted, placeholders and all",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "go",
+                "label": "G",
+                "control": "button",
+                "target": {
+                  "command": "cmd.go",
+                  "mode": "submit",
+                  "confirm": "Cancel {selection.count} order(s) from {row.key}?"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "p",
+                "type": "string"
+              },
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["go"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §9b: an unknown confirm placeholder is rejected before a user is asked to say yes",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "go",
+                "label": "G",
+                "target": {
+                  "command": "cmd.go",
+                  "mode": "submit",
+                  "confirm": "Cancel {selection.cont}?"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "p",
+                "type": "string"
+              },
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown confirm placeholder"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["go"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §9b: an expression in a confirm is just an unknown placeholder",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "go",
+                "label": "G",
+                "target": {
+                  "command": "cmd.go",
+                  "mode": "submit",
+                  "confirm": "Cancel {selection.count + 1}?"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "p",
+                "type": "string"
+              },
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown confirm placeholder"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["go"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §9b: `bulk: \"array\"` with submit now publishes — the restriction was only the deferral",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "go",
+                "label": "G",
+                "target": {
+                  "command": "cmd.go",
+                  "mode": "submit",
+                  "bulk": "array",
+                  "bind": {
+                    "ids": "selection.keys"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "p",
+                "type": "string"
+              },
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["go"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §9b: a submit-mode action must BIND every required param — it opens no form to collect them",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "go",
+                "label": "G",
+                "target": {
+                  "command": "cmd.go",
+                  "mode": "submit"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "p",
+                "type": "string",
+                "required": true
+              },
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["required"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": ["go"]
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §9b: an EXPLICIT malformed mode is an error, not a silent 'form'",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "go",
+                "label": "G",
+                "target": {
+                  "command": "cmd.go",
+                  "mode": "",
+                  "bind": {
+                    "p": "'x'"
+                  }
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "p",
+                "type": "string"
+              },
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["invocation mode must be"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
+          }
+        ]
+      }
+    },
+    {
+      "name": "ADR-0029 §9b: a dropdown cannot declare confirm — it submits the moment a value is picked",
+      "metadata": {
+        "metadataVersion": "1.0",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "tables": [
+          {
+            "id": "t",
+            "type": "source",
+            "key": ["c"],
+            "columns": [
+              {
+                "id": "c",
+                "type": "string"
+              }
+            ],
+            "source": "s"
+          }
+        ],
+        "settings": [
+          {
+            "id": "grid.quickSearch",
+            "title": "Quick search",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app", "panel"]
+          }
+        ],
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "table",
+              "table": "t",
+              "config": {
+                "columns": [
+                  {
+                    "ref": "c"
+                  }
+                ]
+              }
+            },
+            "actions": [
+              {
+                "name": "go",
+                "label": "G",
+                "control": "dropdown",
+                "target": {
+                  "command": "cmd.go",
+                  "mode": "submit",
+                  "param": "p",
+                  "confirm": "Sure?"
+                }
+              }
+            ]
+          }
+        ],
+        "dataSources": [
+          {
+            "id": "s",
+            "plugin": "p"
+          }
+        ],
+        "commands": [
+          {
+            "id": "cmd.go",
+            "title": "Go",
+            "source": "s",
+            "timeoutMs": 1000,
+            "unknownOutcomeGuidance": "g",
+            "params": [
+              {
+                "id": "p",
+                "type": "string"
+              },
+              {
+                "id": "ids",
+                "type": "list",
+                "items": "string"
+              }
+            ]
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["a dropdown cannot declare 'confirm'"]
+      },
+      "client": {
+        "actionIds": [],
+        "scopedActions": [
+          {
+            "scope": {
+              "kind": "panel",
+              "panelId": "panel.x"
+            },
+            "ids": []
           }
         ]
       }

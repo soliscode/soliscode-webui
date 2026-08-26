@@ -247,7 +247,12 @@ describe('data-backed toggles on the inline surface (ADR-0029 §2, slice 1b-1b)'
     icons: { on: 'check', off: 'close' },
     placement: 'row-inline',
     state: { kind: 'when', when: compile("row.status == 'ACTIVE'") },
-    target: { kind: 'command', command: 'cmd.setActive', bind: { on: compile('state.next') } },
+    target: {
+      kind: 'command',
+      mode: 'form',
+      command: 'cmd.setActive',
+      bind: { on: compile('state.next') },
+    },
     ...over,
   });
 
@@ -616,7 +621,12 @@ describe('bound toggles on the inline surface (`state.table`, ADR-0029 §2, slic
       column: 'active',
       keyColumn: 'id',
     },
-    target: { kind: 'command', command: 'cmd.setActive', bind: { on: compile('state.next') } },
+    target: {
+      kind: 'command',
+      mode: 'form',
+      command: 'cmd.setActive',
+      bind: { on: compile('state.next') },
+    },
   });
 
   function buildBound(fake: ReturnType<typeof fakeConnection>) {
@@ -748,7 +758,7 @@ describe('dropdowns on the inline surface (ADR-0029 §3, slice 1c)', () => {
     icon: 'globe',
     placement: 'row-inline',
     choiceValues: ['LSE', 'XETR'],
-    target: { kind: 'command', command: 'cmd.setVenue', param: 'venue' },
+    target: { kind: 'command', mode: 'form', command: 'cmd.setVenue', param: 'venue' },
   });
 
   function build(invoke = vi.fn()) {
@@ -870,7 +880,12 @@ describe('bound inline toggles — subject identity and pending (round 3)', () =
       column: 'active',
       keyColumn: 'id',
     },
-    target: { kind: 'command', command: 'cmd.setActive', bind: { on: compile('state.next') } },
+    target: {
+      kind: 'command',
+      mode: 'form',
+      command: 'cmd.setActive',
+      bind: { on: compile('state.next') },
+    },
   });
 
   function build(fake: ReturnType<typeof fakeConnection>, pending = new TogglePendingStore()) {

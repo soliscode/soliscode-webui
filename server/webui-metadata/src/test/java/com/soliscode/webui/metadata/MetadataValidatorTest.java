@@ -1082,8 +1082,10 @@ class MetadataValidatorTest {
     }
 
     @Test
-    void aCommandBulkArrayWithSubmitModeIsRejected() {
-        // `array` runs only in form mode on the client, so a submit-mode array would publish yet be dropped.
+    void aCommandBulkArrayWithSubmitModeIsAcceptedFromSlice4() {
+        // It USED to be rejected, because `array` ran only in form mode on the client and a submit-mode
+        // array would have published yet been dropped. ADR-0029 slice 4 runs submit mode, so the
+        // restriction went with the deferral that created it — the rule was never about `array`.
         final String json = """
                 { "metadataVersion": "1.0", "app": { "id": "a", "version": "1" },
                   "dataSources": [ { "id": "s", "plugin": "p" } ],
@@ -1093,7 +1095,7 @@ class MetadataValidatorTest {
                   "actions": [ { "name": "bulk", "target": { "command": "cmd.bulk", "bulk": "array",
                     "mode": "submit", "bind": { "ids": "selection.keys" } } } ] }
                 """;
-        assertRejected(json, "bulk 'array' requires mode 'form'");
+        assertValid(json);
     }
 
     @Test

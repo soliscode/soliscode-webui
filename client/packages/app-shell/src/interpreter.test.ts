@@ -244,6 +244,7 @@ describe('interpret', () => {
       ]);
       expect(model2.actions.get('run-cmd')?.target).toEqual({
         kind: 'command',
+        mode: 'form',
         command: 'cmd.order',
       });
       expect(model2.actions.get('go')?.target).toEqual({ kind: 'intent', intent: 'navigate' });
@@ -317,15 +318,17 @@ describe('interpret', () => {
           name: 'bulk-array',
           target: { command: 'cmd.x', bulk: 'array', bind: { ids: 'selection.keys' } },
         },
-        // `array` runs only in form mode; a submit-mode array is dropped like any non-form command target.
+        // A submit-mode array RUNS from ADR-0029 slice 4 — it was dropped only while the mode was
+        // deferred, and this fixture said exactly that.
         { name: 'bulk-array-submit', target: { command: 'cmd.x', bulk: 'array', mode: 'submit' } },
         { name: 'bulk-bogus', target: { command: 'cmd.x', bulk: 'nope' } },
         { name: 'no-bulk', target: { command: 'cmd.x' } },
       ]);
-      // `array` (form mode) is now kept (#67 slice 3); an unknown bulk mode and a submit-mode target drop.
+      // An UNKNOWN bulk mode still drops; a submit-mode target no longer does.
       expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual([
         'bulk-perrow',
         'bulk-array',
+        'bulk-array-submit',
         'no-bulk',
       ]);
       const target = model2.actions.get('bulk-perrow')?.target;
@@ -345,14 +348,40 @@ describe('interpret', () => {
       }
     });
 
-    it('drops a command action whose bind wont parse, a non-string bind, or a non-form mode (fail-closed)', () => {
+    it('drops a command action whose bind wont parse, a non-string bind, or an UNKNOWN mode', () => {
       const model2 = withActions([
         { name: 'bad-bind', target: { command: 'cmd.x', bind: { qty: '1 +' } } },
         { name: 'non-string-bind', target: { command: 'cmd.x', bind: { qty: 42 } } },
-        { name: 'submit-mode', target: { command: 'cmd.x', mode: 'submit' } },
+        // An unrecognised mode still fails closed, exactly as an unknown bulk mode does.
+        { name: 'bogus-mode', target: { command: 'cmd.x', mode: 'fire' } },
+        // A `confirm` under form mode is dropped too: publish rejects it, and dropping here keeps the
+        // two sides agreeing about what the document means rather than silently ignoring the confirm.
+        { name: 'confirm-without-submit', target: { command: 'cmd.x', confirm: 'Sure?' } },
         { name: 'ok', target: { command: 'cmd.x' } },
       ]);
       expect(model2.actions.atScope({ kind: 'global' }).map((a) => a.id)).toEqual(['ok']);
+    });
+
+    it('normalises `mode` and keeps a submit target with its confirm (ADR-0029 §9b)', () => {
+      const model2 = withActions([
+        { name: 'implicit', target: { command: 'cmd.x' } },
+        { name: 'explicit-form', target: { command: 'cmd.x', mode: 'form' } },
+        {
+          name: 'submits',
+          target: { command: 'cmd.x', mode: 'submit', confirm: 'Cancel {row.key}?' },
+        },
+      ]);
+      const modeOf = (id: string): unknown => {
+        const t = model2.actions.get(id)?.target;
+        return t?.kind === 'command' ? t.mode : undefined;
+      };
+      // Never absent: an omitted mode is `form`, which is what every published document has meant so
+      // far — so no consumer has to re-derive the default.
+      expect(modeOf('implicit')).toBe('form');
+      expect(modeOf('explicit-form')).toBe('form');
+      expect(modeOf('submits')).toBe('submit');
+      const submit = model2.actions.get('submits')?.target;
+      expect(submit?.kind === 'command' ? submit.confirm : undefined).toBe('Cancel {row.key}?');
     });
 
     it('keeps actions with guards/selection, compiling enabledWhen/visibleWhen (Phase B)', () => {

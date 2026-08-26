@@ -327,6 +327,34 @@
                   "qty": "1"
                 }
               }
+            },
+            {
+              "name": "row-order-now",
+              "label": "Buy 1 now",
+              "description": "Submits with no form, behind a confirmation (ADR-0029 slice 4)",
+              "target": {
+                "command": "cmd.order",
+                "bind": {
+                  "symbol": "row.key",
+                  "qty": "1"
+                },
+                "mode": "submit",
+                "confirm": "Buy 1 {row.key} at {row.price}?"
+              }
+            },
+            {
+              "name": "row-order-refused",
+              "label": "Buy too many",
+              "description": "Submits over the position limit so the server refuses it — exercises the reject path with no form to show it on",
+              "target": {
+                "command": "cmd.order",
+                "bind": {
+                  "symbol": "row.key",
+                  "qty": "2000000"
+                },
+                "mode": "submit",
+                "confirm": "Buy 2,000,000 {row.key}?"
+              }
             }
           ],
           "columns": [

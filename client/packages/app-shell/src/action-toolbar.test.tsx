@@ -194,7 +194,7 @@ describe('ActionToolbar — dropdown (ADR-0029 §3, slice 1c)', () => {
       label: 'Venue',
       control: 'dropdown',
       choiceValues: ['LSE', 'XETR'],
-      target: { kind: 'command', command: 'cmd.setVenue', param: 'venue' },
+      target: { kind: 'command', mode: 'form', command: 'cmd.setVenue', param: 'venue' },
     });
 
   it('renders a PICKER, not a button — a dropdown is a different control', () => {
@@ -273,7 +273,12 @@ describe('ActionToolbar — bound toggle (`state.table`, ADR-0029 §2, slice 1b-
         column: 'active',
         keyColumn: 'id',
       },
-      target: { kind: 'command', command: 'cmd.setActive', bind: { on: compile('state.next') } },
+      target: {
+        kind: 'command',
+        mode: 'form',
+        command: 'cmd.setActive',
+        bind: { on: compile('state.next') },
+      },
     });
 
   function renderBound(

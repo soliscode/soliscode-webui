@@ -774,6 +774,58 @@ The consequences are the point, and they apply identically to all four presentat
   the panel, it must state its subject — the row keys or the count it captured — rather than leaving
   the user to assume it follows the grid.
 
+### 9b. `mode: "submit"` and `confirm` — as gated (2026-08-26, slice 4)
+
+ADR-0019 defined both and deferred them; the client has been dropping any non-`form` mode ever since,
+so a `submit` action publishes and then does not exist. This is what shipped.
+
+**A confirm is NOT a framework dialog.** It reuses §9's invocation host — the same surface, the same
+immutable snapshot, the same subject line, the same focus and stacking — but it gets **no
+`KNOWN_DIALOGS` entry, no `dialog.<id>.presentation` setting and no "present as" switcher**. A confirm
+is a blocking gate on a command, not a surface the user chooses how to see: "present my confirmations
+as a left drawer" is a preference nobody has, and a drawer is a non-modal working surface, which is the
+opposite of what a question blocking a command needs. This **narrows §9's "body-agnostic seam"**: a
+confirm shares the host and the invocation model, not the ADR-0022 settings cascade.
+
+**`confirm` interpolates a restricted placeholder set, not expressions.** `{selection.count}`,
+`{row.key}` and `{row.<column-id>}`, resolved by lookup against the invocation snapshot. Not
+`@soliscode/expr`: a confirm message is UI copy, and putting an evaluator inside it makes `{a + b}`
+legal in a sentence and adds a runtime-error surface in front of an irreversible action. `row.*` is
+only legal where the action actually has a row context — a view-scope multi-select confirm asks about
+`{selection.count}`, never about an arbitrary row of the selection. A placeholder that cannot resolve
+**statically fails publish**; one that is permitted but missing at runtime **aborts without
+submitting**, rather than showing a literal `{selection.cont}` to a user about to confirm something.
+
+**`confirm` requires `mode: "submit"`.** Under `form` it would gate opening the form rather than
+submitting the command — a question in front of a question, and dead metadata whose author believes
+there is a confirmation.
+
+**A rejected submit gets ONE notification, with every field error flattened into it.** There is no form
+for `field_errors` to land on (forms.md T5), and the three form-less paths that already exist
+(`invokeBulkPerRow`, `submitChoice`, the toggle) drop them today — so nothing is lost only if the
+flattening is explicit. A rejected submit deliberately does **not** auto-open the form: that changes
+the action's contract after the fact, and a bound param is not necessarily a value the user should be
+editing. An explicit recovery affordance — a notification action, or a sibling `form`-mode action the
+author exposes — is the honest version, and is future work.
+
+**Non-button controls are implicitly submit-only.** A toggle sets a value through a command and
+collects nothing, so an absent `mode` stays valid, an explicit `mode: "submit"` is accepted as a
+redundant restatement, and **`mode: "form"` is a publish error** — a contradiction, not a preference.
+
+**`confirm` is rejected on a toggle in this slice.** §2's pending semantics are tight: a click claims a
+concrete requested state and pending clears only when authoritative data matches it. A confirm inserts
+a window between the click and the submission, so either pending lies before a command exists, or the
+command that eventually goes no longer matches what the user clicked. Adding it later needs a separate
+"awaiting confirmation" latch — pending must begin *after* the confirm, after re-reading state, and
+abort if the state or the subjects moved.
+
+**`bulk: "per-row"` keeps its shipped spelling here.** It already submits N commands and opens no form,
+yet is reachable only under `mode: "form"` — a declaration that does not describe its own behaviour.
+Requiring `mode: "submit"` for it is the end state, but it **breaks a published spelling and therefore
+rides `metadataVersion` 1.9** with slices 2 and 3. Until then it is a documented legacy alias. What
+this slice does refuse is letting the misleading spelling spread: `confirm` requires an **explicit**
+`mode: "submit"`, so a legacy `form` + `per-row` action cannot acquire one.
+
 ### 10. Validation and fixtures
 
 Every rule above is a `MetadataValidator` check mirrored by an interpreter drop, pinned by shared

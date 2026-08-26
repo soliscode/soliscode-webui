@@ -12,16 +12,12 @@
  * delta shows whatever actually happened.
  */
 import type { CommandDefinition } from '@soliscode/components';
-import type { CommandTracker } from '@soliscode/data';
 import type { ExprContext } from '@soliscode/expr';
 
+import { submitAndReport, type SubmitReportDeps } from './submit-invoke.js';
 import { bindParams, type CommandTarget } from './toggle-invoke.js';
 
-export interface ChoiceSubmitDeps {
-  tracker: Pick<CommandTracker, 'submit'>;
-  /** Surfaced when the command is rejected or times out. */
-  onFailure?: (message: string) => void;
-}
+export type ChoiceSubmitDeps = SubmitReportDeps;
 
 /**
  * Bind and submit the command with `value` supplied for the dropdown's param.
@@ -49,24 +45,11 @@ export function submitChoice(
   // interpret both reject a dropdown that binds its own param, precisely so the picker's value can
   // never be the one that loses.
   params[param] = value;
-  let handle;
-  try {
-    handle = deps.tracker.submit(command.id, params as never, { timeoutMs: command.timeoutMs });
-  } catch (error) {
-    deps.onFailure?.(error instanceof Error ? error.message : 'The command could not be sent.');
-    return false;
-  }
-  const unknownOutcome = (): void => {
-    deps.onFailure?.(command.unknownOutcomeGuidance ?? 'The outcome of this command is unknown.');
-  };
-  // One chain, rejection as `then`'s second argument — a separate `.catch` would leave the `.then`'s
-  // own derived promise unhandled, which is an unhandled rejection reported nowhere near its cause.
-  void handle.settled.then((state) => {
-    if (state.phase === 'reject') {
-      deps.onFailure?.(state.message);
-    } else if (state.phase === 'timeout') {
-      unknownOutcome();
-    }
-  }, unknownOutcome);
-  return true;
+  // `bindParams` yields plain values; `submitAndReport` converts them through the command's own
+  // declaration. That conversion was MISSING here before — the raw map was cast `as never` at the
+  // submit call, which types clean and hands the worker encoder a value it cannot encode.
+  // The submit + terminal reporting is shared with `mode: "submit"` (slice 4): one implementation, so
+  // a dropdown's rejection reads the same as a button's — and gained the field-error flattening this
+  // path had been dropping.
+  return submitAndReport(command, params, deps);
 }

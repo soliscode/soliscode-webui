@@ -11,6 +11,7 @@ type CommandTarget = Extract<ActionTarget, { kind: 'command' }>;
 
 const target = (bind: Record<string, string>): CommandTarget => ({
   kind: 'command',
+  mode: 'form',
   command: 'cmd.setActive',
   bind: Object.fromEntries(Object.entries(bind).map(([k, v]) => [k, compile(v)])),
 });

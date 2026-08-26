@@ -372,11 +372,30 @@ not accept-then-silently-drop), and an FDC3 `context` — if present — must be
 string `type`. Matching is by intent name only for now, and delivering the `context` into the resolved view
 is a tracked follow-up (the context is validated + audited, never silently dropped). **`bulk: "array"`**
 (#67 slice 3) binds the current selection into ONE command's `list` param and opens that command's form
-prefilled (invocation `mode: "form"`) — a `list`-param bind spelled `row.<col>`/`row.key` is collected once
+prefilled — a `list`-param bind spelled `row.<col>`/`row.key` is collected once
 per selected row, one spelled `selection.keys` is evaluated once and must be an array, and a scalar param is
-evaluated once. It is a **validation error** unless the action binds ≥1 of the command's `list` params and
-runs in form mode (a `submit`-mode array would publish yet be dropped client-side; `submit` mode is still
-deferred). `bulk: "per-row"` (fan out one command per row) remains the other mode.
+evaluated once. It is a **validation error** unless the action binds ≥1 of the command's `list` params;
+the additional requirement to run in form mode is gone with ADR-0029 slice 4, which runs `submit`.
+`bulk: "per-row"` (fan out one command per row) remains the other mode.
+
+**Invocation `mode` and `confirm`** (ADR-0019; ADR-0029 §9b). A command target declares
+`mode: "form"` (open the command's form prefilled from `bind` — the default, and what an omitted `mode`
+means) or `mode: "submit"` (bind and submit directly, no form). An unknown mode is a validation error,
+and a non-button control may not declare `mode: "form"` — a toggle sets a value and a dropdown carries
+its own single param, so neither collects anything through a form.
+
+`confirm` is an optional question shown before a submit. It interpolates only `{selection.count}`,
+`{row.key}` and `{row.<column-id>}`, resolved by lookup rather than evaluated: a confirm is UI copy in
+front of an irreversible action, not a computation. An unknown placeholder is a validation error, and a
+permitted one with no value at runtime aborts the invocation rather than showing a sentence the author
+did not write. `confirm` requires an **explicit** `mode: "submit"` — under `form` it would gate opening
+the form rather than submitting the command — and is rejected on a toggle, whose optimistic pending
+state is claimed at click and cannot survive a window in which the underlying data may change.
+
+Note that `bulk: "per-row"` already submits without a form while still being spelled `mode: "form"`.
+Requiring `mode: "submit"` for it is the end state, but it breaks a published spelling and so rides
+`metadataVersion` 1.9 with the pin model and `menuLocation`; until then it is a legacy alias, and
+`confirm`'s requirement of an EXPLICIT submit is what stops the misleading spelling spreading.
 
 **Guards and binds are parse-checked at publish** (ADR-0019 B5b-2): `enabledWhen`/`visibleWhen` at every
 scope, plus every `bind` source, must parse as an action expression or the document is rejected — so
