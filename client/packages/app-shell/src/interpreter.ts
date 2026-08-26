@@ -1399,7 +1399,12 @@ export function interpret(json: string): AppModel {
         !d.id.startsWith(CHROME_SETTING_PREFIX) &&
         !d.id.startsWith(THEME_SETTING_PREFIX) &&
         !d.id.startsWith(DIALOG_SETTING_PREFIX) &&
-        !d.id.startsWith(SOUND_SETTING_PREFIX)
+        !d.id.startsWith(SOUND_SETTING_PREFIX) &&
+        // `action:` joins the reserved namespaces at 1.9 (ADR-0029 §6): one pin list holds both
+        // settings ids and `action:` entries, and a setting named like one would make a single
+        // stored string mean two things. The server rejects it; this is the mirroring DROP, which
+        // every other rule in this slice has and which this one was missing.
+        !(gates.v19 && d.id.startsWith(ACTION_PIN_PREFIX))
     );
   const settings: SettingDeclaration[] = [
     ...appSettings,

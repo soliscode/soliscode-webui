@@ -142,7 +142,7 @@ import {
 } from './action-context.js';
 import { collectArrayBulkValues, invokeBulkPerRow } from './bulk-invoke.js';
 import { readThemePreference, writeThemePreference } from './theme-preference-cache.js';
-import { readPins, togglePin } from './pin-policy.js';
+import { pinnableIn, readPins, togglePin } from './pin-policy.js';
 import { PinEditor } from './pin-editor.js';
 import { registerThemeWidgets, ThemeEngineContext } from './theme-widgets.js';
 import { TopbarPins } from './topbar-pins.js';
@@ -1196,12 +1196,17 @@ function MainShell({
           accessor: accessorFor(scope),
           container: 'topbar',
           defaultList: defaultPins,
-          pinnableHere: pinnable,
+          // The SHARED predicate: this list also holds `action:` entries, and a settings-only rule
+          // here pruned every one of them on an unrelated settings toggle (ADR-0029 §6).
+          pinnableHere: pinnableIn('topbar', {
+            settingPinnable: pinnable,
+            actions: model.actions,
+          }),
           frameworkIds: FRAMEWORK_PINNABLE_IDS,
         });
       },
     };
-  }, [pinnable, chromeAccessor, globalSettingsAccessor, defaultPins]);
+  }, [pinnable, chromeAccessor, globalSettingsAccessor, defaultPins, model.actions]);
   // Framework action-item handlers (ADR-0023): shared by the Settings dialog rows and the strip.
   const settingActions = useMemo(
     () => ({

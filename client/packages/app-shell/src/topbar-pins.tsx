@@ -36,11 +36,11 @@ function warnOnce(id: string, reason: string): void {
 /**
  * Whether an entry can be drawn in the topbar at all — the filter the cap is applied AFTER.
  *
- * The `action:` arm checks **pinnability**, not merely existence: `chrome.topbar.pins` may name any
- * action, and the server accepts `action:` entries there without resolving them, so without this a
- * document could pin a panel action — or a global one that never declared `toolbars.topbar` — into the
- * top bar and have it render and INVOKE with app-only context, bypassing the container/scope rule
- * every other surface enforces.
+ * The `action:` arm checks **pinnability**, not merely existence. A DOCUMENT can no longer declare one
+ * (publish rejects that from 1.9), but a user's STORED list carries them, and it outlives the metadata
+ * that justified it: a republish can retire an action's `toolbars.topbar`, or re-scope it below the top
+ * bar, and the stored entry would otherwise still render — and INVOKE — with app-only context. This is
+ * the mirroring client drop, and it is what keeps a =<1.8 or pre-1.9-validator document honest too.
  */
 function renderable(
   id: string,
@@ -73,8 +73,20 @@ function renderable(
     warnOnce(id, 'hidden settings are not pinnable');
     return false;
   }
-  if (decl.type === 'action' && actions[decl.id] === undefined) {
-    warnOnce(id, 'action item has no registered handler');
+  if (decl.type === 'action') {
+    if (actions[decl.id] === undefined) {
+      warnOnce(id, 'action item has no registered handler');
+      return false;
+    }
+    return true; // an action item has no value widget, so the compact rule below does not apply
+  }
+  // The fourth check, and the one that stayed behind when the other three moved here: publish
+  // guarantees global scope but NOT a compact rendition, so a `string` or `int` setting can be
+  // legitimately pinned and draw nothing. Left inline it sat AFTER the cap, consuming one of the
+  // 32 slots to render an empty span — which is precisely what "the cap bounds what this strip
+  // DRAWS" says it must not do.
+  if (!widgetSupportsCompact(decl) || !decl.scopes.includes('global')) {
+    warnOnce(id, 'no compact rendition or no global scope');
     return false;
   }
   return true;
@@ -195,10 +207,6 @@ export function TopbarPins({
                 }}
               />
             );
-          }
-          if (!widgetSupportsCompact(decl) || !decl.scopes.includes('global')) {
-            warnOnce(id, 'no compact rendition or no global scope');
-            return null;
           }
           return (
             <span

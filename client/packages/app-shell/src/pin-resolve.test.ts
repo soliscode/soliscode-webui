@@ -229,3 +229,38 @@ describe('`placement` and `toolbars` are orthogonal at 1.9 (ADR-0029 §6)', () =
     expect(toolbarSlot(scoped({ placement: 'context' }), 'view')).toBe('hidden');
   });
 });
+
+describe('a GLOBAL action now carries the §7 wire id (ADR-0029 §6)', () => {
+  it('changes a behaviour that used to fail closed: a defaultsFromServer command can be addressed', () => {
+    // Global actions register through `buildActions`, not `registerActions`, and so had never been
+    // given a `scopedId`. A global action targeting a `defaultsFromServer` command therefore hit
+    // `params-invocation`'s "no wire id" refusal and would not open its form at all. It can now.
+    const model = interpret(
+      JSON.stringify({
+        metadataVersion: '1.9',
+        app: { id: 'a', version: '1' },
+        commands: [
+          {
+            id: 'cmd.x',
+            title: 'X',
+            defaultsFromServer: true,
+            unknownOutcomeGuidance: 'unknown',
+            params: [{ name: 'p', type: 'string', required: true }],
+          },
+        ],
+        actions: [
+          {
+            name: 'run',
+            label: 'Run',
+            target: { command: 'cmd.x' },
+            toolbars: { topbar: 'pinned' },
+          },
+        ],
+      })
+    );
+    expect(model.actions.get('run')?.scopedId).toBe('global:#run');
+    expect(model.actions.getScoped('global:#run')?.action.id).toBe('run');
+    // A menu-lowered action cannot collide: `scopedActionId` withholds an id for `menu` scope.
+    expect(model.actions.getScoped('menu:#run')).toBeUndefined();
+  });
+});

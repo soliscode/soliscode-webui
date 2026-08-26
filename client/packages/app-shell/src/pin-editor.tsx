@@ -19,6 +19,7 @@ import type { Scope, SettingDeclaration, SettingsService } from '@soliscode/sett
 
 import {
   ACTION_PIN_PREFIX,
+  FRAMEWORK_PINNABLE_IDS,
   TOOLBAR_CONTAINERS,
   containerInScope,
   type ActionRegistry,
@@ -28,6 +29,7 @@ import {
   effectivePins,
   movePin,
   PIN_SCOPES,
+  pinnableIn,
   pinsSettingId,
   resetPins,
   togglePin,
@@ -136,27 +138,15 @@ function ContainerPins({
   const declarations = service.declarations();
   const pins = effectivePins(service, accessor, container);
 
-  /** Pinnable in THIS container anywhere in this app — instance-agnostic, as the write path requires. */
-  const pinnableHere = (id: string): boolean => {
-    if (!id.startsWith(ACTION_PIN_PREFIX)) {
-      // Settings items are pinnable in the topbar only: that is the surface ADR-0023 built the compact
-      // rendition for, so a bare id in another container's list is not renderable anywhere.
-      return container === 'topbar' && settingPinnable(id);
-    }
-    const found = actions.getScoped(id.slice(ACTION_PIN_PREFIX.length));
-    return (
-      found !== undefined &&
-      found.action.toolbars?.[container] !== undefined &&
-      containerInScope(container, found.scope.kind)
-    );
-  };
-
   const ctx: PinWriteContext = {
     accessor,
     container,
     defaultList: pins,
-    pinnableHere,
-    frameworkIds: [],
+    // The SHARED predicate — the shell's pin toggle writes this same list with it (ADR-0029 §6).
+    pinnableHere: pinnableIn(container, { settingPinnable, actions }),
+    // Framework ids prune at EITHER scope; passing [] here would give the two writers of one list
+    // different prune semantics at global scope, which is the divergence this slice already had once.
+    frameworkIds: FRAMEWORK_PINNABLE_IDS,
   };
 
   // A rejected persist must be SEEN. The topbar's existing toggle discards its promise, which is

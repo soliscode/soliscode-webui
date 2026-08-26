@@ -1,10 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import type { Scope, SettingsAccessor } from '@soliscode/settings';
 
+import { interpret, type ActionRegistry } from './interpreter.js';
 import {
   capSurface,
   MAX_PINS,
   movePin,
+  pinnableIn,
   readPins,
   resetPins,
   togglePin,
@@ -216,5 +218,77 @@ describe('the WRITE predicate is container-aware and instance-AGNOSTIC (ADR-0029
       ctxFor(accessor, () => true)
     );
     expect(writes).toEqual([{ value: '<reset>', scope: 'app' }]);
+  });
+});
+
+describe('pinnableIn — the ONE write-time predicate both writers share (ADR-0029 §6)', () => {
+  const registry = (): ActionRegistry => {
+    const model = interpret(
+      JSON.stringify({
+        metadataVersion: '1.9',
+        app: { id: 'a', version: '1' },
+        actions: [
+          {
+            name: 'save',
+            label: 'Save',
+            target: { builtin: 'settings' },
+            toolbars: { topbar: 'pinned' },
+          },
+          { name: 'plain', label: 'Plain', target: { builtin: 'settings' } },
+        ],
+        panels: [
+          {
+            id: 'panel.x',
+            title: 'X',
+            actions: [
+              {
+                name: 'exp',
+                label: 'Exp',
+                target: { builtin: 'settings' },
+                toolbars: { 'panel-header': 'pinned' },
+              },
+            ],
+            view: { id: 'grid', type: 'custom' },
+          },
+        ],
+      })
+    );
+    return model.actions;
+  };
+
+  it('keeps an action pin the SETTINGS-only predicate would have deleted', async () => {
+    // The blocker: the Settings dialog's per-row pin toggle writes this same list, and its predicate
+    // was still settings-only. Toggling any settings row at app scope therefore pruned every
+    // `action:` entry — including ones the document seeded, so a user who never opened the pin editor
+    // lost their toolbar actions on an unrelated click.
+    const { accessor, writes } = fakeAccessor(
+      JSON.stringify(['theme.color', 'action:global:#save'])
+    );
+    await togglePin('theme.density', 'app', {
+      accessor,
+      container: 'topbar',
+      defaultList: DEFAULT,
+      pinnableHere: pinnableIn('topbar', {
+        settingPinnable: (id) => DEFAULT.includes(id) || id === 'theme.density',
+        actions: registry(),
+      }),
+      frameworkIds: ['theme.color', 'theme.density', 'chrome.themes'],
+    });
+    expect(JSON.parse(writes[0]?.value ?? '[]')).toEqual([
+      'theme.color',
+      'action:global:#save',
+      'theme.density',
+    ]);
+  });
+
+  it('still prunes an action that is not pinnable in THIS container', () => {
+    const isPinnable = pinnableIn('topbar', {
+      settingPinnable: () => false,
+      actions: registry(),
+    });
+    expect(isPinnable('action:global:#save')).toBe(true);
+    expect(isPinnable('action:global:#plain')).toBe(false); // declares no `toolbars.topbar`
+    expect(isPinnable('action:panel:panel.x#exp')).toBe(false); // below top-bar scope
+    expect(isPinnable('action:global:#gone')).toBe(false); // no such action
   });
 });

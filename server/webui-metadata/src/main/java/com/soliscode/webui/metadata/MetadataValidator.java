@@ -21,7 +21,6 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.expr.ExprParseException;
 import com.soliscode.webui.expr.ExprParser;
 import com.soliscode.webui.metadata.ActionControls.Scope;
-import com.soliscode.webui.protocol.ActionId;
 
 /**
  * Validates an Application Definition (doc 07) at publish time, returning every precise
@@ -232,13 +231,6 @@ public final class MetadataValidator {
         private boolean schema18;
         /** True for metadataVersion 1.9+ (ADR-0029 §5/§6: the pin model and the required menu path). */
         private boolean schema19;
-        /**
-         * The `action:` pin entries {@code chrome.topbar.pins} may legally name — collected while the
-         * actions are validated, and checked once {@code validateChrome} runs (it runs after).
-         * A pin naming an action that never declared {@code toolbars.topbar} is dead chrome exactly as
-         * a pin naming an unknown setting is, and ADR-0023 already rejects that at publish.
-         */
-        private final Set<String> topbarPinnableActions = new HashSet<>();
 
         private Context(final JsonNode document) {
             this.root = document;
@@ -1431,22 +1423,6 @@ public final class MetadataValidator {
                         err(abase + "/name", "duplicate action name: " + name);
                     }
                 }
-                // Only a GLOBAL action can be pinned to the top bar: `topbar` sits at global depth, and
-                // the at-or-below rule in ActionControls denies every deeper scope. Collecting by the
-                // `toolbars` value alone would let a PANEL action that wrongly declares `toolbars.topbar`
-                // legitimise a topbar pin naming it — the declaration errors, but the pin would not, and
-                // one error for two mistakes is how the second one gets fixed by deleting the first.
-                final String topbarState = node.path("toolbars").path("topbar").asText(null);
-                if (scope == Scope.GLOBAL
-                        && ("pinned".equals(topbarState) || "available".equals(topbarState))) {
-                    // GLOBAL takes neither id, and `format` refuses a name that is not an identifier —
-                    // which is why an unspellable action is simply absent from the set rather than
-                    // mapped to something that could collide.
-                    final String pinId = ActionId.format(ActionId.Kind.GLOBAL, "", "", nameNode.asText(""));
-                    if (pinId != null) {
-                        topbarPinnableActions.add(ChromePins.ACTION_PIN_PREFIX + pinId);
-                    }
-                }
                 AssetRef.checkIcon(node.path("icon"), abase + "/icon", this::err);
                 final boolean targetRequired =
                         ActionControls.check(node, abase,
@@ -1636,7 +1612,7 @@ public final class MetadataValidator {
                 }
             }
             ChromePins.checkTopbarPins(chrome, root.path("settings"), schema12, CLIENT_SETTING_TYPES,
-                    CLIENT_SETTING_SCOPES, FRAMEWORK_PINNABLE_IDS, topbarPinnableActions, this::err);
+                    CLIENT_SETTING_SCOPES, FRAMEWORK_PINNABLE_IDS, schema19, this::err);
             ChromePins.checkContainerPins(chrome, CHROME_CONTAINERS, schema19, this::err);
         }
 

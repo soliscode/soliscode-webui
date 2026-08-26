@@ -10,7 +10,12 @@
  */
 import type { Scope, SettingsAccessor, SettingsService } from '@soliscode/settings';
 
-import type { ToolbarContainer } from './interpreter.js';
+import {
+  ACTION_PIN_PREFIX,
+  containerInScope,
+  type ActionRegistry,
+  type ToolbarContainer,
+} from './interpreter.js';
 
 /** The setting each container's pin list is stored in. */
 export function pinsSettingId(container: ToolbarContainer): string {
@@ -86,6 +91,39 @@ export function readPins(
   id: string = TOPBAR_PINS_ID
 ): string[] {
   return parsePins(accessor.get<string | undefined>(id)) ?? normalize(defaultList);
+}
+
+/**
+ * The ONE write-time pinnability predicate, shared by every writer of a pin list.
+ *
+ * There are two writers — the Settings dialog's per-row pin toggle and the pin editor — and they write
+ * the SAME list. The first kept a settings-only predicate after actions joined the list, so toggling
+ * any settings row at app scope pruned every `action:` entry the document had seeded: a user who never
+ * opened the pin editor watched their toolbar actions disappear on an unrelated click. That is the
+ * defect the two-predicate rule was written to prevent, in the writer nobody re-read. One function now,
+ * so a third writer cannot reintroduce it.
+ *
+ * Instance-agnostic (a write rewrites the whole list, so "resolves on the surface I am looking at"
+ * would delete other panels' entries) and container-aware (a view-only action must not survive in the
+ * topbar list forever).
+ */
+export function pinnableIn(
+  container: ToolbarContainer,
+  deps: { settingPinnable: (id: string) => boolean; actions: ActionRegistry }
+): (id: string) => boolean {
+  return (id: string): boolean => {
+    if (!id.startsWith(ACTION_PIN_PREFIX)) {
+      // Settings items are pinnable in the topbar only: that is the surface ADR-0023 built the
+      // compact rendition for, so a bare id in another container's list renders nowhere.
+      return container === 'topbar' && deps.settingPinnable(id);
+    }
+    const found = deps.actions.getScoped(id.slice(ACTION_PIN_PREFIX.length));
+    return (
+      found !== undefined &&
+      found.action.toolbars?.[container] !== undefined &&
+      containerInScope(container, found.scope.kind)
+    );
+  };
 }
 
 export interface PinWriteContext {

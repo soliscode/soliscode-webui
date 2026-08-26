@@ -74,13 +74,14 @@ final class ChromePins {
      * What publish guarantees is reference existence only; compact renderability is a client capability
      * (the runtime skip is the documented contract for a valid-but-unpinnable id).
      *
-     * <p>From 1.9 the same list also carries {@code action:}-prefixed entries, checked against the set
-     * of actions that declared {@code toolbars.topbar} at or above top-bar scope — collected while the
-     * actions themselves were validated, since only that pass knows each action's scope.
+     * <p>A DOCUMENT declares only settings ids here; from 1.9 an {@code action:} entry is an error,
+     * because action defaults come from each action's own {@code toolbars.topbar} and this list is
+     * filtered to settings ids by the interpreter. A USER's stored list does carry {@code action:}
+     * entries — that is what the pin editor writes — and is not this method's business.
      */
     static void checkTopbarPins(final JsonNode chrome, final JsonNode settings, final boolean schema12,
             final Set<String> clientTypes, final Set<String> clientScopes,
-            final Set<String> frameworkIds, final Set<String> pinnableActions,
+            final Set<String> frameworkIds, final boolean schema19,
             final BiConsumer<String, String> err) {
         final JsonNode pins = chrome.path("topbar").path("pins");
         if (!schema12 || pins.isMissingNode() || pins.isNull()) {
@@ -99,17 +100,19 @@ final class ChromePins {
                 continue;
             }
             final String id = entry.asText();
-            if (id.startsWith(ACTION_PIN_PREFIX)) {
-                // An action entry must name an action that DECLARED `toolbars.topbar`. Accepting any
-                // `action:` string was a hole: the list may name an action at any scope, so a panel
-                // action could be pinned into the top bar, publish clean, and then be rendered and
-                // INVOKED there with app-only context — bypassing the container/scope rule every other
-                // surface enforces. The client also fails closed, but a document that publishes and is
-                // silently skipped is the failure a publish check exists to prevent.
-                if (!pinnableActions.contains(id)) {
-                    err.accept(pbase, "pin '" + id + "' does not name an action declaring "
-                            + "'toolbars.topbar' at or above top-bar scope");
-                }
+            if (schema19 && id.startsWith(ACTION_PIN_PREFIX)) {
+                // A DOCUMENT may not declare an action pin here. Action defaults come from the action's
+                // own `toolbars.topbar: "pinned"`, which the interpreter appends after the settings
+                // pins (ADR-0029 §6, "Default order") — and `chromeTopbarPinsSetting` filters this list
+                // to settings ids, so an `action:` entry written here is DROPPED and takes the whole
+                // framework default with it (a present `pins` array means "deliberately bare"). It
+                // published clean and left the author with an empty top bar and no diagnostic, which is
+                // the same reason a `pins` key on a non-topbar container is an error.
+                //
+                // A user's STORED list is a different thing and does carry `action:` entries: that is
+                // what the pin editor writes, and the strip resolves them.
+                err.accept(pbase, "an action is pinned by declaring 'toolbars.topbar' on the action, "
+                        + "not by naming it here (ADR-0029 §6): " + id);
                 continue;
             }
             if (!globalAppIds.contains(id) && !frameworkIds.contains(id)) {

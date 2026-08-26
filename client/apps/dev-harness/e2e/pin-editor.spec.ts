@@ -48,5 +48,17 @@ test('the view-toolbar pin list is editable, and unpinning moves the action to t
     .click();
   await page.keyboard.press('Escape');
   await expect(detail).toBeVisible();
-  await page.waitForTimeout(1200); // let the reset persist before teardown
+
+  // Assert the RESET actually persisted rather than sleeping for it: reopen the editor and require
+  // the Reset control to be disabled again, which is true only once no override remains at this
+  // scope. A fixed wait would pass while the write was still in flight, and is how a test that
+  // guards persistence stops guarding it.
+  await page.locator('[data-action="settings"]').click();
+  await dialog.getByRole('tab', { name: /^App:/ }).click();
+  await expect(
+    dialog
+      .locator('[data-pin-container="view-toolbar"]')
+      .getByRole('button', { name: 'Reset to inherited' })
+  ).toBeDisabled();
+  await page.keyboard.press('Escape');
 });

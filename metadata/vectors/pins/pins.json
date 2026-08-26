@@ -368,6 +368,9 @@
       "server": {
         "valid": false,
         "errorsContain": ["is reserved for pinned actions"]
+      },
+      "client": {
+        "absentSettingIds": ["action:global:#save"]
       }
     },
     {
@@ -390,36 +393,13 @@
       },
       "server": {
         "valid": true
-      }
-    },
-    {
-      "name": "1.9: an `action:` entry in chrome.topbar.pins is accepted — validated on the action, not here",
-      "metadata": {
-        "metadataVersion": "1.9",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "actions": [
-          {
-            "name": "save",
-            "label": "Save",
-            "target": {
-              "builtin": "settings"
-            },
-            "toolbars": {
-              "topbar": "pinned"
-            }
-          }
-        ],
-        "chrome": {
-          "topbar": {
-            "pins": ["action:global:#save"]
-          }
-        }
       },
-      "server": {
-        "valid": true
+      "client": {
+        "declarations": [
+          {
+            "id": "action:global:#save"
+          }
+        ]
       }
     },
     {
@@ -664,106 +644,7 @@
       }
     },
     {
-      "name": "1.9: a topbar pin naming an action that never declared `toolbars.topbar` is rejected",
-      "metadata": {
-        "metadataVersion": "1.9",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "actions": [
-          {
-            "name": "nope",
-            "label": "Nope",
-            "target": {
-              "builtin": "settings"
-            }
-          }
-        ],
-        "chrome": {
-          "topbar": {
-            "pins": ["action:global:#nope"]
-          }
-        }
-      },
-      "server": {
-        "valid": false,
-        "errorsContain": ["does not name an action declaring 'toolbars.topbar'"]
-      }
-    },
-    {
-      "name": "1.9: a topbar pin naming a PANEL action is rejected — it is below top-bar scope",
-      "metadata": {
-        "metadataVersion": "1.9",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "panels": [
-          {
-            "id": "panel.x",
-            "title": "X",
-            "actions": [
-              {
-                "name": "below",
-                "label": "Below",
-                "toolbars": {
-                  "panel-header": "pinned"
-                },
-                "target": {
-                  "builtin": "settings"
-                }
-              }
-            ],
-            "view": {
-              "id": "grid",
-              "type": "custom"
-            }
-          }
-        ],
-        "chrome": {
-          "topbar": {
-            "pins": ["action:panel:panel.x#below"]
-          }
-        }
-      },
-      "server": {
-        "valid": false,
-        "errorsContain": ["does not name an action declaring 'toolbars.topbar'"]
-      }
-    },
-    {
-      "name": "1.9: a topbar pin naming an `available` topbar action is accepted",
-      "metadata": {
-        "metadataVersion": "1.9",
-        "app": {
-          "id": "a",
-          "version": "1"
-        },
-        "actions": [
-          {
-            "name": "ok",
-            "label": "Ok",
-            "toolbars": {
-              "topbar": "available"
-            },
-            "target": {
-              "builtin": "settings"
-            }
-          }
-        ],
-        "chrome": {
-          "topbar": {
-            "pins": ["action:global:#ok"]
-          }
-        }
-      },
-      "server": {
-        "valid": true
-      }
-    },
-    {
-      "name": "1.9: a topbar pin naming an unknown action is rejected",
+      "name": "1.9: a DOCUMENT may not declare an `action:` topbar pin — actions pin via `toolbars.topbar`",
       "metadata": {
         "metadataVersion": "1.9",
         "app": {
@@ -784,57 +665,113 @@
         ],
         "chrome": {
           "topbar": {
-            "pins": ["action:global:#gone"]
+            "pins": ["action:global:#ok"]
           }
         }
       },
       "server": {
         "valid": false,
-        "errorsContain": ["does not name an action declaring 'toolbars.topbar'"]
+        "errorsContain": ["an action is pinned by declaring 'toolbars.topbar' on the action"]
       }
     },
     {
-      "name": "1.9: a PANEL action wrongly declaring `toolbars.topbar` does not legitimise a topbar pin",
+      "name": "1.9: the emitted default is settings pins THEN pinned actions — the document never spells the action entry",
       "metadata": {
         "metadataVersion": "1.9",
         "app": {
           "id": "a",
           "version": "1"
         },
-        "panels": [
+        "settings": [
           {
-            "id": "panel.x",
-            "title": "X",
-            "actions": [
-              {
-                "name": "wrong",
-                "label": "Wrong",
-                "toolbars": {
-                  "topbar": "pinned"
-                },
-                "target": {
-                  "builtin": "settings"
-                }
-              }
-            ],
-            "view": {
-              "id": "grid",
-              "type": "custom"
+            "id": "my.rate",
+            "title": "T",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app"]
+          }
+        ],
+        "actions": [
+          {
+            "name": "ok",
+            "label": "Ok",
+            "toolbars": {
+              "topbar": "pinned"
+            },
+            "target": {
+              "builtin": "settings"
             }
           }
         ],
         "chrome": {
           "topbar": {
-            "pins": ["action:panel:panel.x#wrong"]
+            "pins": ["my.rate"]
           }
         }
       },
       "server": {
-        "valid": false,
-        "errorsContain": [
-          "which is above it",
-          "does not name an action declaring 'toolbars.topbar'"
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": ["my.rate", "action:global:#ok"]
+      }
+    },
+    {
+      "name": "1.8: an `action:`-shaped SETTINGS id may still be pinned — the rule is 1.9-only",
+      "metadata": {
+        "metadataVersion": "1.8",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "settings": [
+          {
+            "id": "action:mine",
+            "title": "T",
+            "type": "boolean",
+            "default": false,
+            "scopes": ["global", "app"]
+          }
+        ],
+        "chrome": {
+          "topbar": {
+            "pins": ["action:mine"]
+          }
+        }
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": ["action:mine"]
+      }
+    },
+    {
+      "name": "1.8: `toolbars` is not validated and contributes no topbar pin — the field is 1.9+",
+      "metadata": {
+        "metadataVersion": "1.8",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "ok",
+            "label": "Ok",
+            "toolbars": {
+              "topbar": "pinned"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
         ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "pinsDefault": ["theme.color", "theme.density", "chrome.themes"]
       }
     }
   ]

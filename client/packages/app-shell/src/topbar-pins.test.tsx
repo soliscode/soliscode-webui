@@ -189,8 +189,9 @@ describe('the topbar enforces pinnability, and caps what it DRAWS', () => {
   });
 
   it('skips an action declared BELOW the top bar, which could never surface there', () => {
-    // `chrome.topbar.pins` may name any action and the server does not resolve `action:` entries, so
-    // without this a panel action would render — and INVOKE — with app-only context.
+    // A stored list outlives the metadata that justified it: a republish can re-scope an action below
+    // the top bar, and without this the stored entry would still render — and INVOKE — with app-only
+    // context. Publish rejects a DOCUMENT-declared action pin outright; this is the stored-list half.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
     mountWith(DOC_MIXED, ['action:panel:panel.x#below']);
     expect(screen.queryByText('Below')).toBeNull();
@@ -203,6 +204,60 @@ describe('the topbar enforces pinnability, and caps what it DRAWS', () => {
     const stale = Array.from({ length: MAX_PINS }, (_, i) => `action:global:#gone${String(i)}`);
     mountWith(DOC_MIXED, [...stale, 'action:global:#ok']);
     expect(screen.queryByText('Pinnable')).not.toBeNull();
+    warn.mockRestore();
+  });
+});
+
+describe('a pinned setting with no compact rendition (ADR-0029 §6)', () => {
+  it('is skipped BEFORE the cap, so it cannot consume a slot and draw nothing', () => {
+    // Publish guarantees global scope but not compact renderability, so this is reachable from a
+    // valid document. Left after the cap it burned one of the 32 slots on an empty span.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const doc = JSON.stringify({
+      metadataVersion: '1.9',
+      app: { id: 'a', version: '1' },
+      settings: [
+        // `string` has no compact widget; `boolean` does.
+        { id: 'no.compact', title: 'No Compact', type: 'string', default: '', scopes: ['global'] },
+      ],
+      actions: [
+        {
+          name: 'ok',
+          label: 'Pinnable',
+          target: { builtin: 'settings' },
+          toolbars: { topbar: 'available' },
+        },
+      ],
+    });
+    const model = interpret(doc);
+    const service = new SettingsService();
+    service.setMetadataDeclarations(model.settings);
+    const filler = Array.from({ length: MAX_PINS - 1 }, () => 'no.compact');
+    void service.accessor({ appId: 'a' }).set(
+      'chrome.topbar.pins',
+      // Deduped to one by `normalize`, so pad with distinct unresolvable ids instead.
+      JSON.stringify([
+        ...filler.map((_, i) => `action:global:#gone${String(i)}`),
+        'no.compact',
+        'action:global:#ok',
+      ]),
+      'app'
+    );
+    render(
+      <TopbarPins
+        service={service}
+        appId="a"
+        declarations={model.settings}
+        actions={{}}
+        actionRegistry={model.actions}
+        invokeAction={() => undefined}
+        labelStyle="both"
+        settingsLoaded
+      />
+    );
+    // Every entry ahead of it is unrenderable, so the one valid action still draws.
+    expect(screen.queryByText('Pinnable')).not.toBeNull();
+    expect(document.querySelector('[data-pinned-setting="no.compact"]')).toBeNull();
     warn.mockRestore();
   });
 });

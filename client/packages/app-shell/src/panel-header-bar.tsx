@@ -129,27 +129,25 @@ export function PanelHeaderBar({
   }
   for (const { scoped, enabled } of split.inline) {
     const { action } = scoped;
-    {
-      inline.push(
-        <ActionControl
-          key={action.id}
-          name={action.id}
-          size="small"
-          labelStyle={labelStyle}
-          action={action}
-          ctx={ctx}
-          enabled={enabled}
-          settings={{ service: settingsService, appId, ctx }}
-          {...(bound === undefined ? {} : { bound })}
-          onInvoke={() => {
-            invoke(action, ctx);
-          }}
-          onSelect={(value) => {
-            invoke(action, ctx, value);
-          }}
-        />
-      );
-    }
+    inline.push(
+      <ActionControl
+        key={action.id}
+        name={action.id}
+        size="small"
+        labelStyle={labelStyle}
+        action={action}
+        ctx={ctx}
+        enabled={enabled}
+        settings={{ service: settingsService, appId, ctx }}
+        {...(bound === undefined ? {} : { bound })}
+        onInvoke={() => {
+          invoke(action, ctx);
+        }}
+        onSelect={(value) => {
+          invoke(action, ctx, value);
+        }}
+      />
+    );
   }
 
   // The panel settings gear (ADR-0028 / #146): the same `settings` icon the topbar builtin uses, so
