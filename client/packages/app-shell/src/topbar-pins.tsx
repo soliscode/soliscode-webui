@@ -17,7 +17,12 @@ import {
 } from '@soliscode/settings';
 
 import { capSurface, readPins } from './pin-policy.js';
-import { ACTION_PIN_PREFIX, type ActionModel, type ActionRegistry } from './interpreter.js';
+import {
+  ACTION_PIN_PREFIX,
+  containerInScope,
+  type ActionModel,
+  type ActionRegistry,
+} from './interpreter.js';
 import { ActionControl, type BoundToggleRuntime } from './action-control.js';
 
 const warned = new Set<string>();
@@ -26,6 +31,53 @@ function warnOnce(id: string, reason: string): void {
     warned.add(id);
     console.warn(`[topbar-pins] skipping pinned id "${id}": ${reason}`);
   }
+}
+
+/**
+ * Whether an entry can be drawn in the topbar at all — the filter the cap is applied AFTER.
+ *
+ * The `action:` arm checks **pinnability**, not merely existence: `chrome.topbar.pins` may name any
+ * action, and the server accepts `action:` entries there without resolving them, so without this a
+ * document could pin a panel action — or a global one that never declared `toolbars.topbar` — into the
+ * top bar and have it render and INVOKE with app-only context, bypassing the container/scope rule
+ * every other surface enforces.
+ */
+function renderable(
+  id: string,
+  declarations: SettingDeclaration[],
+  actions: Record<string, () => void>,
+  actionRegistry: ActionRegistry
+): boolean {
+  if (id.startsWith(ACTION_PIN_PREFIX)) {
+    const found = actionRegistry.getScoped(id.slice(ACTION_PIN_PREFIX.length));
+    if (found === undefined) {
+      warnOnce(id, 'no such action in this app');
+      return false;
+    }
+    if (found.action.toolbars?.topbar === undefined) {
+      warnOnce(id, 'action does not declare `toolbars.topbar`');
+      return false;
+    }
+    if (!containerInScope('topbar', found.scope.kind)) {
+      warnOnce(id, 'action is declared below the top bar and cannot surface there');
+      return false;
+    }
+    return true;
+  }
+  const decl = declarations.find((d) => d.id === id);
+  if (decl === undefined) {
+    warnOnce(id, 'no such setting in this app');
+    return false;
+  }
+  if (decl.ui?.hidden === true) {
+    warnOnce(id, 'hidden settings are not pinnable');
+    return false;
+  }
+  if (decl.type === 'action' && actions[decl.id] === undefined) {
+    warnOnce(id, 'action item has no registered handler');
+    return false;
+  }
+  return true;
 }
 
 export function TopbarPins({
@@ -87,96 +139,95 @@ export function TopbarPins({
       data-topbar-pins=""
       style={{ display: 'flex', alignItems: 'center', gap: 12 }}
     >
-      {capSurface(pins).map((id) => {
-        if (id.startsWith(ACTION_PIN_PREFIX)) {
-          const found = actionRegistry.getScoped(id.slice(ACTION_PIN_PREFIX.length));
-          if (found === undefined) {
-            warnOnce(id, 'no such action in this app');
+      {/* The cap is applied AFTER resolution, not before: capping the raw list would let 32 stale or
+          unrenderable entries consume the whole allowance and hide every valid entry behind them.
+          What the cap bounds is what this strip DRAWS. */}
+      {capSurface(pins.filter((id) => renderable(id, declarations, actions, actionRegistry))).map(
+        (id) => {
+          if (id.startsWith(ACTION_PIN_PREFIX)) {
+            const found = actionRegistry.getScoped(id.slice(ACTION_PIN_PREFIX.length));
+            if (found === undefined) {
+              return null; // already reported by `renderable`
+            }
+            return (
+              <ActionControl
+                key={id}
+                name={found.action.id}
+                size="small"
+                labelStyle={labelStyle}
+                action={found.action}
+                // The topbar carries only the app context — no selection, no row — exactly as the menu
+                // bar does, so a guard reading `selection`/`row` fails closed rather than guessing.
+                ctx={{ app: { id: appId } }}
+                enabled
+                settings={{ service, appId, ctx: { app: { id: appId } } }}
+                {...(bound === undefined ? {} : { bound })}
+                onInvoke={() => {
+                  invokeAction(found.action);
+                }}
+                onSelect={(value) => {
+                  invokeAction(found.action, value);
+                }}
+              />
+            );
+          }
+          const decl = declarations.find((d) => d.id === id);
+          if (decl === undefined || decl.ui?.hidden === true) {
+            return null; // already reported by `renderable`
+          }
+          if (decl.type === 'action') {
+            const handler = actions[id];
+            if (handler === undefined) {
+              warnOnce(id, 'action item has no registered handler');
+              return null;
+            }
+            return (
+              <LabeledAction
+                key={id}
+                name={id}
+                size="small"
+                labelStyle={labelStyle}
+                action={{
+                  label: decl.title,
+                  icon: decl.ui?.icon !== undefined ? decl.ui.icon : undefined,
+                  description: decl.ui?.help,
+                  onInvoke: handler,
+                }}
+              />
+            );
+          }
+          if (!widgetSupportsCompact(decl) || !decl.scopes.includes('global')) {
+            warnOnce(id, 'no compact rendition or no global scope');
             return null;
           }
           return (
-            <ActionControl
+            <span
               key={id}
-              name={found.action.id}
-              size="small"
-              labelStyle={labelStyle}
-              action={found.action}
-              // The topbar carries only the app context — no selection, no row — exactly as the menu
-              // bar does, so a guard reading `selection`/`row` fails closed rather than guessing.
-              ctx={{ app: { id: appId } }}
-              enabled
-              settings={{ service, appId, ctx: { app: { id: appId } } }}
-              {...(bound === undefined ? {} : { bound })}
-              onInvoke={() => {
-                invokeAction(found.action);
-              }}
-              onSelect={(value) => {
-                invokeAction(found.action, value);
-              }}
-            />
+              data-pinned-setting={id}
+              style={settingsLoaded ? undefined : { pointerEvents: 'none', opacity: 0.6 }}
+            >
+              {renderWidget(
+                decl,
+                globalAccessor.get(id),
+                (next) => {
+                  if (settingsLoaded && next !== null && next !== undefined) {
+                    // Audit AFTER persistence succeeds (the dialog-row rule): a rejected save
+                    // rolls back locally and must leave no "changed" audit event.
+                    globalAccessor.set(id, next, 'global').then(
+                      () => {
+                        onCommit?.(id, decl.sensitive === true ? '[redacted]' : next);
+                      },
+                      () => undefined
+                    );
+                  }
+                },
+                (next) => globalAccessor.validates(id, next),
+                'compact'
+              )}
+            </span>
           );
         }
-        const decl = declarations.find((d) => d.id === id);
-        if (decl === undefined) {
-          warnOnce(id, 'no such setting in this app');
-          return null;
-        }
-        if (decl.ui?.hidden === true) {
-          warnOnce(id, 'hidden settings are not pinnable');
-          return null;
-        }
-        if (decl.type === 'action') {
-          const handler = actions[id];
-          if (handler === undefined) {
-            warnOnce(id, 'action item has no registered handler');
-            return null;
-          }
-          return (
-            <LabeledAction
-              key={id}
-              name={id}
-              size="small"
-              labelStyle={labelStyle}
-              action={{
-                label: decl.title,
-                icon: decl.ui?.icon !== undefined ? decl.ui.icon : undefined,
-                description: decl.ui?.help,
-                onInvoke: handler,
-              }}
-            />
-          );
-        }
-        if (!widgetSupportsCompact(decl) || !decl.scopes.includes('global')) {
-          warnOnce(id, 'no compact rendition or no global scope');
-          return null;
-        }
-        return (
-          <span
-            key={id}
-            data-pinned-setting={id}
-            style={settingsLoaded ? undefined : { pointerEvents: 'none', opacity: 0.6 }}
-          >
-            {renderWidget(
-              decl,
-              globalAccessor.get(id),
-              (next) => {
-                if (settingsLoaded && next !== null && next !== undefined) {
-                  // Audit AFTER persistence succeeds (the dialog-row rule): a rejected save
-                  // rolls back locally and must leave no "changed" audit event.
-                  globalAccessor.set(id, next, 'global').then(
-                    () => {
-                      onCommit?.(id, decl.sensitive === true ? '[redacted]' : next);
-                    },
-                    () => undefined
-                  );
-                }
-              },
-              (next) => globalAccessor.validates(id, next),
-              'compact'
-            )}
-          </span>
-        );
-      })}
+      )}
     </div>
   );
 }

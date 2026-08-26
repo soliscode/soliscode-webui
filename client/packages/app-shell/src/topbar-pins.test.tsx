@@ -83,27 +83,126 @@ describe('TopbarPins and action entries', () => {
   it('caps what it RENDERS at MAX_PINS, since the stored list is no longer capped', () => {
     // The cap moved to the surface when a pin list became an app-wide union across panels and views.
     // The topbar is the one surface that predates that move, and it is where the old cap used to live.
+    //
+    // The stored list is set EXPLICITLY so the assertion measures the cap and nothing else: relying on
+    // the emitted default mixes in the framework trio, whose renderability depends on theme context
+    // this bare harness does not supply — so the boundary would move for a reason unrelated to the cap.
     const many = Array.from({ length: MAX_PINS + 5 }, (_, i) => ({
       name: `a${String(i)}`,
       label: `Action ${String(i)}`,
       target: { builtin: 'settings' },
       toolbars: { topbar: 'pinned' },
     }));
-    mount(
-      JSON.stringify({
-        metadataVersion: '1.9',
-        app: { id: 'a', version: '1' },
-        actions: many,
-      })
+    const doc = JSON.stringify({
+      metadataVersion: '1.9',
+      app: { id: 'a', version: '1' },
+      actions: many,
+    });
+    const model = interpret(doc);
+    const service = new SettingsService();
+    service.setMetadataDeclarations(model.settings);
+    void service
+      .accessor({ appId: 'a' })
+      .set(
+        'chrome.topbar.pins',
+        JSON.stringify(many.map((a) => `action:global:#${a.name}`)),
+        'app'
+      );
+    render(
+      <TopbarPins
+        service={service}
+        appId="a"
+        declarations={model.settings}
+        actions={{}}
+        actionRegistry={model.actions}
+        invokeAction={() => undefined}
+        labelStyle="both"
+        settingsLoaded
+      />
     );
-    // The emitted default is the framework trio (theme.color, theme.density, chrome.themes) FIRST,
-    // then the pinned actions — ADR-0023's list order, preserved so an existing topbar is unchanged.
-    // The cap therefore falls INSIDE the actions, three short of their start; asserting at that
-    // boundary pins the cap itself rather than a total that also counts whatever else the strip
-    // happens to render (the trio needs theme context this bare harness does not supply).
-    const kept = MAX_PINS - 3;
-    expect(screen.queryByText(`Action ${String(kept - 1)}`)).not.toBeNull();
-    expect(screen.queryByText(`Action ${String(kept)}`)).toBeNull();
-    expect(document.querySelectorAll('[data-topbar-pins] [data-action]')).toHaveLength(kept);
+    expect(screen.queryByText(`Action ${String(MAX_PINS - 1)}`)).not.toBeNull();
+    expect(screen.queryByText(`Action ${String(MAX_PINS)}`)).toBeNull();
+    expect(document.querySelectorAll('[data-topbar-pins] [data-action]')).toHaveLength(MAX_PINS);
+  });
+});
+
+describe('the topbar enforces pinnability, and caps what it DRAWS', () => {
+  function mountWith(doc: string, stored: string[]): SettingsService {
+    const model = interpret(doc);
+    const service = new SettingsService();
+    service.setMetadataDeclarations(model.settings);
+    void service.accessor({ appId: 'a' }).set('chrome.topbar.pins', JSON.stringify(stored), 'app');
+    render(
+      <TopbarPins
+        service={service}
+        appId="a"
+        declarations={model.settings}
+        actions={{}}
+        actionRegistry={model.actions}
+        invokeAction={() => undefined}
+        labelStyle="both"
+        settingsLoaded
+      />
+    );
+    return service;
+  }
+
+  const DOC_MIXED = JSON.stringify({
+    metadataVersion: '1.9',
+    app: { id: 'a', version: '1' },
+    actions: [
+      {
+        name: 'ok',
+        label: 'Pinnable',
+        target: { builtin: 'settings' },
+        toolbars: { topbar: 'available' },
+      },
+      { name: 'nope', label: 'Not Pinnable', target: { builtin: 'settings' } },
+    ],
+    panels: [
+      {
+        id: 'panel.x',
+        title: 'X',
+        actions: [
+          // Declares `toolbars.topbar` at PANEL scope, which the server rejects (a container above
+          // the action's scope). The client must fail closed on it anyway — that is what a document
+          // slipping past an older validator looks like, and it is the only way to isolate the scope
+          // rule from the "declares no topbar entry" check above it.
+          {
+            name: 'below',
+            label: 'Below',
+            target: { builtin: 'settings' },
+            toolbars: { topbar: 'pinned' },
+          },
+        ],
+        view: { id: 'grid', type: 'custom' },
+      },
+    ],
+  });
+
+  it('skips an action that never declared `toolbars.topbar`', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mountWith(DOC_MIXED, ['action:global:#nope', 'action:global:#ok']);
+    expect(screen.queryByText('Not Pinnable')).toBeNull();
+    expect(screen.queryByText('Pinnable')).not.toBeNull(); // the valid entry after it still renders
+    warn.mockRestore();
+  });
+
+  it('skips an action declared BELOW the top bar, which could never surface there', () => {
+    // `chrome.topbar.pins` may name any action and the server does not resolve `action:` entries, so
+    // without this a panel action would render — and INVOKE — with app-only context.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    mountWith(DOC_MIXED, ['action:panel:panel.x#below']);
+    expect(screen.queryByText('Below')).toBeNull();
+    warn.mockRestore();
+  });
+
+  it('caps what it DRAWS, so unrenderable entries do not consume the allowance', () => {
+    // Capping the raw list would let 32 stale entries hide every valid one behind them.
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const stale = Array.from({ length: MAX_PINS }, (_, i) => `action:global:#gone${String(i)}`);
+    mountWith(DOC_MIXED, [...stale, 'action:global:#ok']);
+    expect(screen.queryByText('Pinnable')).not.toBeNull();
+    warn.mockRestore();
   });
 });

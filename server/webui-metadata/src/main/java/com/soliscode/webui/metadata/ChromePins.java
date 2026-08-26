@@ -74,13 +74,14 @@ final class ChromePins {
      * What publish guarantees is reference existence only; compact renderability is a client capability
      * (the runtime skip is the documented contract for a valid-but-unpinnable id).
      *
-     * <p>From 1.9 the same list also carries {@code action:}-prefixed entries. Their referents are
-     * validated where they are declared — on the action's own {@code toolbars} map, which is the only
-     * place that knows the action's scope — so they are skipped rather than re-checked here.
+     * <p>From 1.9 the same list also carries {@code action:}-prefixed entries, checked against the set
+     * of actions that declared {@code toolbars.topbar} at or above top-bar scope — collected while the
+     * actions themselves were validated, since only that pass knows each action's scope.
      */
     static void checkTopbarPins(final JsonNode chrome, final JsonNode settings, final boolean schema12,
             final Set<String> clientTypes, final Set<String> clientScopes,
-            final Set<String> frameworkIds, final BiConsumer<String, String> err) {
+            final Set<String> frameworkIds, final Set<String> pinnableActions,
+            final BiConsumer<String, String> err) {
         final JsonNode pins = chrome.path("topbar").path("pins");
         if (!schema12 || pins.isMissingNode() || pins.isNull()) {
             return;
@@ -99,7 +100,17 @@ final class ChromePins {
             }
             final String id = entry.asText();
             if (id.startsWith(ACTION_PIN_PREFIX)) {
-                continue; // an action entry: pinnability is validated on the action's `toolbars`
+                // An action entry must name an action that DECLARED `toolbars.topbar`. Accepting any
+                // `action:` string was a hole: the list may name an action at any scope, so a panel
+                // action could be pinned into the top bar, publish clean, and then be rendered and
+                // INVOKED there with app-only context — bypassing the container/scope rule every other
+                // surface enforces. The client also fails closed, but a document that publishes and is
+                // silently skipped is the failure a publish check exists to prevent.
+                if (!pinnableActions.contains(id)) {
+                    err.accept(pbase, "pin '" + id + "' does not name an action declaring "
+                            + "'toolbars.topbar' at or above top-bar scope");
+                }
+                continue;
             }
             if (!globalAppIds.contains(id) && !frameworkIds.contains(id)) {
                 err.accept(pbase, "pin '" + id + "' is not an app setting with global scope"

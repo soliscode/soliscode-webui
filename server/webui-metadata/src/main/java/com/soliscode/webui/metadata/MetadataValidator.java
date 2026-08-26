@@ -21,6 +21,7 @@ import com.fasterxml.jackson.databind.ObjectMapper;
 import com.soliscode.webui.expr.ExprParseException;
 import com.soliscode.webui.expr.ExprParser;
 import com.soliscode.webui.metadata.ActionControls.Scope;
+import com.soliscode.webui.protocol.ActionId;
 
 /**
  * Validates an Application Definition (doc 07) at publish time, returning every precise
@@ -231,6 +232,13 @@ public final class MetadataValidator {
         private boolean schema18;
         /** True for metadataVersion 1.9+ (ADR-0029 §5/§6: the pin model and the required menu path). */
         private boolean schema19;
+        /**
+         * The `action:` pin entries {@code chrome.topbar.pins} may legally name — collected while the
+         * actions are validated, and checked once {@code validateChrome} runs (it runs after).
+         * A pin naming an action that never declared {@code toolbars.topbar} is dead chrome exactly as
+         * a pin naming an unknown setting is, and ADR-0023 already rejects that at publish.
+         */
+        private final Set<String> topbarPinnableActions = new HashSet<>();
 
         private Context(final JsonNode document) {
             this.root = document;
@@ -1423,6 +1431,15 @@ public final class MetadataValidator {
                         err(abase + "/name", "duplicate action name: " + name);
                     }
                 }
+                if ("pinned".equals(node.path("toolbars").path("topbar").asText(null))
+                        || "available".equals(node.path("toolbars").path("topbar").asText(null))) {
+                    final String pinId = ActionId.format(ActionId.Kind.valueOf(scope.name()),
+                            panelId == null ? "" : panelId, viewId == null ? "" : viewId,
+                            nameNode.asText(""));
+                    if (pinId != null) {
+                        topbarPinnableActions.add(ChromePins.ACTION_PIN_PREFIX + pinId);
+                    }
+                }
                 AssetRef.checkIcon(node.path("icon"), abase + "/icon", this::err);
                 final boolean targetRequired =
                         ActionControls.check(node, abase,
@@ -1612,7 +1629,7 @@ public final class MetadataValidator {
                 }
             }
             ChromePins.checkTopbarPins(chrome, root.path("settings"), schema12, CLIENT_SETTING_TYPES,
-                    CLIENT_SETTING_SCOPES, FRAMEWORK_PINNABLE_IDS, this::err);
+                    CLIENT_SETTING_SCOPES, FRAMEWORK_PINNABLE_IDS, topbarPinnableActions, this::err);
             ChromePins.checkContainerPins(chrome, CHROME_CONTAINERS, schema19, this::err);
         }
 
