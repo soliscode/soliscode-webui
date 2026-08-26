@@ -21,7 +21,6 @@ import {
   ACTION_PIN_PREFIX,
   FRAMEWORK_PINNABLE_IDS,
   TOOLBAR_CONTAINERS,
-  containerInScope,
   type ActionRegistry,
   type ToolbarContainer,
 } from './interpreter.js';
@@ -167,15 +166,16 @@ function ContainerPins({
 
   const source = service.effective(settingId, scope === 'global' ? {} : { appId }).source;
   const overridden = service.hasOverride(settingId, scope, scope === 'global' ? {} : { appId });
-  const offered = actions
-    .all()
-    .filter(
-      ({ scope: declaredAt, action }) =>
-        action.scopedId !== undefined &&
-        action.toolbars?.[container] !== undefined &&
-        containerInScope(container, declaredAt.kind) &&
-        !pins.includes(`${ACTION_PIN_PREFIX}${action.scopedId}`)
-    );
+  // Offered = pinnable here and not already listed. Asking `ctx.pinnableHere` rather than restating
+  // its rule keeps this from becoming a THIRD copy: if the rule ever narrows, a hand-written twin
+  // would offer actions that the very next write prunes.
+  const offered = actions.all().filter(({ action }) => {
+    if (action.scopedId === undefined) {
+      return false;
+    }
+    const entry = `${ACTION_PIN_PREFIX}${action.scopedId}`;
+    return ctx.pinnableHere(entry) && !pins.includes(entry);
+  });
 
   const entries = pins.map((id) => resolveEntry(id, declarations, actions));
   return (

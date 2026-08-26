@@ -49,10 +49,20 @@ test('the view-toolbar pin list is editable, and unpinning moves the action to t
   await page.keyboard.press('Escape');
   await expect(detail).toBeVisible();
 
-  // Assert the RESET actually persisted rather than sleeping for it: reopen the editor and require
-  // the Reset control to be disabled again, which is true only once no override remains at this
-  // scope. A fixed wait would pass while the write was still in flight, and is how a test that
-  // guards persistence stops guarding it.
+  // Assert the reset actually PERSISTED, by reloading. `hasOverride` reads the optimistic local map
+  // and is true the instant the click lands, so asserting "Reset is disabled" in the same page
+  // proves nothing about the server — it was already true before the write left. Only a fresh load,
+  // which repopulates settings from the server resource, distinguishes persisted from in-flight.
+  //
+  // The wait is for the settings service's debounced WS_PUT, the same one `settings.spec.ts` waits
+  // on; it is not the assertion. Reloading without it raced the write and this spec failed — which
+  // is the whole point of having replaced a sleep that WAS the assertion with one that is not.
+  await page.waitForTimeout(1200);
+  await page.reload();
+  await expect(page.getByTestId('state')).toHaveText('connected');
+  await openPanels(page, 'panel.prices');
+  await expect(page.locator('.sc-grid')).toBeVisible();
+  await expect(detail).toBeVisible();
   await page.locator('[data-action="settings"]').click();
   await dialog.getByRole('tab', { name: /^App:/ }).click();
   await expect(

@@ -112,10 +112,20 @@ export function pinnableIn(
   deps: { settingPinnable: (id: string) => boolean; actions: ActionRegistry }
 ): (id: string) => boolean {
   return (id: string): boolean => {
-    if (!id.startsWith(ACTION_PIN_PREFIX)) {
+    // The SETTINGS namespace resolves first, and the order is the rule rather than a preference.
+    // `action:` is reserved only from 1.9; below it an app may legally declare a setting spelled
+    // `action:mine`, and `toolbars` is not interpreted there at all — so every `action:`-prefixed
+    // entry in a =<1.8 list is necessarily a settings id. Branching on the PREFIX first misrouted it
+    // into the action arm, where it resolves to no action and is pruned: the blocker's own shape,
+    // reintroduced one version down. At 1.9 this costs nothing, because a declaration with that
+    // prefix cannot exist (publish rejects it and the interpreter drops it).
+    if (deps.settingPinnable(id)) {
       // Settings items are pinnable in the topbar only: that is the surface ADR-0023 built the
       // compact rendition for, so a bare id in another container's list renders nowhere.
-      return container === 'topbar' && deps.settingPinnable(id);
+      return container === 'topbar';
+    }
+    if (!id.startsWith(ACTION_PIN_PREFIX)) {
+      return false;
     }
     const found = deps.actions.getScoped(id.slice(ACTION_PIN_PREFIX.length));
     return (

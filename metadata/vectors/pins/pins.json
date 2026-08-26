@@ -672,6 +672,9 @@
       "server": {
         "valid": false,
         "errorsContain": ["an action is pinned by declaring 'toolbars.topbar' on the action"]
+      },
+      "client": {
+        "pinsDefault": ["action:global:#ok"]
       }
     },
     {

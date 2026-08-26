@@ -601,6 +601,17 @@ action has shadowed it, the entry is **skipped, never re-bound**. Note that neit
 `ActionRegistry.byId` indexes only menu- and global-scope actions, and both the editor and the prune
 need an all-scopes `scopedId → action` index this slice must add.
 
+**A DOCUMENT declares only settings ids in `chrome.topbar.pins`.** An `action:` entry there is a
+publish error at 1.9 — which reverses this slice's own first answer, where such an entry was merely
+checked against the actions declaring `toolbars.topbar`. The reason it cannot be allowed at all is that
+`chromeTopbarPinsSetting` filters the declared list to settings ids, so the entry was **dropped and
+took the framework default with it** (a present `pins` array means "deliberately bare"): an empty top
+bar, published clean, with no diagnostic anywhere. The fixture that was supposed to cover it asserted
+`valid: true` and carried no client expectation, which is why the corpus stayed green — a fixture
+pinning one side of a cross-language rule. An action reaches the default list by declaring
+`toolbars.topbar: "pinned"` on the action, and only that way. A USER's stored list is a different
+thing and does carry `action:` entries: that is what the pin editor writes.
+
 **Default order.** `topbar` = the ADR-0023 metadata/framework settings pins first in declared order,
 then `toolbars.topbar: "pinned"` actions in declaration order — every existing document's topbar is
 visually unchanged and action pins append. `panel-header` and `view-toolbar` take no metadata pin list

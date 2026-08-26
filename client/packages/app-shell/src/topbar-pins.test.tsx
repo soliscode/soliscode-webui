@@ -212,14 +212,23 @@ describe('a pinned setting with no compact rendition (ADR-0029 §6)', () => {
   it('is skipped BEFORE the cap, so it cannot consume a slot and draw nothing', () => {
     // Publish guarantees global scope but not compact renderability, so this is reachable from a
     // valid document. Left after the cap it burned one of the 32 slots on an empty span.
+    //
+    // The filler must be renderable-but-non-COMPACT, not unresolvable: unresolvable ids are dropped
+    // by both the old and new code, so the cap never bites and the test passes either way. An
+    // earlier version made exactly that mistake and went green against the pre-fix implementation.
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    const fillers = Array.from({ length: MAX_PINS }, (_, i) => `no.compact.${String(i)}`);
     const doc = JSON.stringify({
       metadataVersion: '1.9',
       app: { id: 'a', version: '1' },
-      settings: [
-        // `string` has no compact widget; `boolean` does.
-        { id: 'no.compact', title: 'No Compact', type: 'string', default: '', scopes: ['global'] },
-      ],
+      settings: fillers.map((id) => ({
+        // `string` has no compact widget; `boolean` and `enum` do.
+        id,
+        title: id,
+        type: 'string',
+        default: '',
+        scopes: ['global'],
+      })),
       actions: [
         {
           name: 'ok',
@@ -232,17 +241,9 @@ describe('a pinned setting with no compact rendition (ADR-0029 §6)', () => {
     const model = interpret(doc);
     const service = new SettingsService();
     service.setMetadataDeclarations(model.settings);
-    const filler = Array.from({ length: MAX_PINS - 1 }, () => 'no.compact');
-    void service.accessor({ appId: 'a' }).set(
-      'chrome.topbar.pins',
-      // Deduped to one by `normalize`, so pad with distinct unresolvable ids instead.
-      JSON.stringify([
-        ...filler.map((_, i) => `action:global:#gone${String(i)}`),
-        'no.compact',
-        'action:global:#ok',
-      ]),
-      'app'
-    );
+    void service
+      .accessor({ appId: 'a' })
+      .set('chrome.topbar.pins', JSON.stringify([...fillers, 'action:global:#ok']), 'app');
     render(
       <TopbarPins
         service={service}
@@ -255,9 +256,49 @@ describe('a pinned setting with no compact rendition (ADR-0029 §6)', () => {
         settingsLoaded
       />
     );
-    // Every entry ahead of it is unrenderable, so the one valid action still draws.
+    // 32 non-compact settings sit ahead of the action. Filtered before the cap, they take no slots
+    // and the action draws; capped before filtering, they would take all 32 and it would not.
     expect(screen.queryByText('Pinnable')).not.toBeNull();
-    expect(document.querySelector('[data-pinned-setting="no.compact"]')).toBeNull();
+    expect(document.querySelector('[data-pinned-setting="no.compact.0"]')).toBeNull();
     warn.mockRestore();
+  });
+});
+
+describe('=<1.8: an `action:`-shaped SETTINGS id still behaves exactly as it did (ADR-0029 §6)', () => {
+  const DOC_18 = JSON.stringify({
+    metadataVersion: '1.8',
+    app: { id: 'a', version: '1' },
+    settings: [
+      {
+        id: 'action:mine',
+        title: 'Mine',
+        type: 'boolean',
+        default: false,
+        scopes: ['global', 'app'],
+      },
+    ],
+    chrome: { topbar: { pins: ['action:mine'] } },
+  });
+
+  it('RENDERS as a compact setting rather than being misrouted into the action arm', () => {
+    // The `action:` namespace is reserved only from 1.9. Below it an app may legally declare a
+    // setting spelled this way, and branching on the PREFIX first stopped rendering a pin that
+    // worked before this slice — a regression one version down from the blocker itself.
+    const model = interpret(DOC_18);
+    const service = new SettingsService();
+    service.setMetadataDeclarations(model.settings);
+    render(
+      <TopbarPins
+        service={service}
+        appId="a"
+        declarations={model.settings}
+        actions={{}}
+        actionRegistry={model.actions}
+        invokeAction={() => undefined}
+        labelStyle="both"
+        settingsLoaded
+      />
+    );
+    expect(document.querySelector('[data-pinned-setting="action:mine"]')).not.toBeNull();
   });
 });

@@ -48,7 +48,12 @@ function renderable(
   actions: Record<string, () => void>,
   actionRegistry: ActionRegistry
 ): boolean {
-  if (id.startsWith(ACTION_PIN_PREFIX)) {
+  const declared = declarations.find((d) => d.id === id);
+  // A DECLARED setting wins over the `action:` prefix, whatever its spelling. Below 1.9 the prefix is
+  // not reserved, so `action:mine` can be a perfectly ordinary boolean setting — and entering the
+  // action arm for it would silently stop rendering a pin that worked before this slice. At 1.9 no
+  // such declaration can exist, so the branch is unreachable there rather than merely unlikely.
+  if (declared === undefined && id.startsWith(ACTION_PIN_PREFIX)) {
     const found = actionRegistry.getScoped(id.slice(ACTION_PIN_PREFIX.length));
     if (found === undefined) {
       warnOnce(id, 'no such action in this app');
@@ -64,7 +69,7 @@ function renderable(
     }
     return true;
   }
-  const decl = declarations.find((d) => d.id === id);
+  const decl = declared;
   if (decl === undefined) {
     warnOnce(id, 'no such setting in this app');
     return false;
@@ -156,7 +161,12 @@ export function TopbarPins({
           What the cap bounds is what this strip DRAWS. */}
       {capSurface(pins.filter((id) => renderable(id, declarations, actions, actionRegistry))).map(
         (id) => {
-          if (id.startsWith(ACTION_PIN_PREFIX)) {
+          // Same ordering as `renderable`: a declared setting wins over the `action:` prefix, which is
+          // only reserved from 1.9.
+          if (
+            declarations.find((d) => d.id === id) === undefined &&
+            id.startsWith(ACTION_PIN_PREFIX)
+          ) {
             const found = actionRegistry.getScoped(id.slice(ACTION_PIN_PREFIX.length));
             if (found === undefined) {
               return null; // already reported by `renderable`

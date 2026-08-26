@@ -53,7 +53,10 @@ function mount(): { service: SettingsService; stored: () => string[] } {
       actions={model.actions}
       appId="a"
       scope="app"
-      settingPinnable={() => true}
+      // A realistic stub: only DECLARED settings are pinnable. `() => true` claimed every id
+      // was a settings declaration, including the `action:` ones, which the settings-first ordering
+      // in `pinnableIn` then correctly pruned from a non-topbar list.
+      settingPinnable={(id) => model.settings.some((d) => d.id === id)}
     />
   );
   const stored = (): string[] => {
@@ -152,7 +155,10 @@ describe('PinEditor', () => {
         actions={model.actions}
         appId="a"
         scope="global"
-        settingPinnable={() => true}
+        // A realistic stub: only DECLARED settings are pinnable. `() => true` claimed every id
+        // was a settings declaration, including the `action:` ones, which the settings-first ordering
+        // in `pinnableIn` then correctly pruned from a non-topbar list.
+        settingPinnable={(id) => model.settings.some((d) => d.id === id)}
       />
     );
     // `panel-header` and `view-toolbar` are app-scope only: a global list is shared by every app and
