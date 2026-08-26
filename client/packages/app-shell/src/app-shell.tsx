@@ -38,6 +38,8 @@ import { CommandTracker } from '@soliscode/data';
 import type { ExprContext } from '@soliscode/expr';
 
 import { createActionParamsLoader, type ActionParamsLoader } from './action-params-loader.js';
+import { resolveConfirmMessage } from './confirm-message.js';
+import { submitAndReport } from './submit-invoke.js';
 import {
   resolveParamsDefaults,
   subjectOf,
@@ -54,7 +56,7 @@ import {
   widgetSupportsCompact,
 } from '@soliscode/settings';
 import { ThemeEngine } from '@soliscode/theme';
-import { ConfigProvider } from 'antd';
+import { Button, ConfigProvider } from 'antd';
 import {
   useCallback,
   useEffect,
@@ -170,6 +172,14 @@ import {
 const NOTIFICATIONS_PANEL_ID = 'panel.sc-notifications';
 /** The one framework dialog every command parameter form is presented through (ADR-0029 §9). */
 const PARAMS_DIALOG_ID = 'dialog.sc-command-params';
+/**
+ * The confirm gate (ADR-0029 §9b). Framework-owned, so it takes the reserved `dialog.sc-*` prefix —
+ * but deliberately **not** in `KNOWN_DIALOGS`: it emits no presentation setting and gets no "present
+ * as" switcher, because a blocking question in front of a command is not a surface the user chooses
+ * how to see. An id the host has no `presentationOptions` entry for resolves to `floating` and renders
+ * no switcher (one option), which is exactly the intent.
+ */
+const CONFIRM_DIALOG_ID = 'dialog.sc-confirm-action';
 /** How many captured keys a form lists before it summarises instead. */
 const SUBJECT_KEY_LIMIT = 3;
 
@@ -218,6 +228,54 @@ function ParamsDialogBody({
         onClose={close}
       />
     </>
+  );
+}
+
+/**
+ * The confirm body: a question, and the two answers.
+ *
+ * Cancel is the default focus and the outside-click outcome. A confirm exists because the command is
+ * worth pausing over, so the accidental answer must be the one that does nothing — and like the
+ * parameter form, ANY close path (chrome button, Esc, mask) has to reach `onDismiss`, or the prompt
+ * would linger in state and a later `open()` would show a question about an invocation that is gone.
+ */
+function ConfirmDialogBody({
+  prompt,
+  close,
+  onDismiss,
+}: {
+  prompt: { message: string; run: () => void };
+  close: () => void;
+  onDismiss: () => void;
+}): ReactElement {
+  // ALWAYS clears on unmount, whichever way the dialog went away — the two buttons included. An
+  // earlier version skipped the cleanup after a button decision, which left the prompt and its
+  // captured closure sitting in shell state until something else happened to clear them.
+  useEffect(() => onDismiss, [onDismiss]);
+  // One shot: `close()` unmounts this body, so a second click cannot normally land — but the command
+  // is the thing being confirmed, and "normally" is not the standard for how many times it is sent.
+  const fired = useRef(false);
+  return (
+    <div className="sc-confirm-action">
+      <p className="sc-confirm-action-message">{prompt.message}</p>
+      <div className="sc-confirm-action-actions">
+        <Button onClick={close}>Cancel</Button>
+        <Button
+          type="primary"
+          data-confirm-action="run"
+          onClick={() => {
+            if (fired.current) {
+              return;
+            }
+            fired.current = true;
+            close();
+            prompt.run();
+          }}
+        >
+          Confirm
+        </Button>
+      </div>
+    </div>
   );
 }
 
@@ -1260,6 +1318,16 @@ function MainShell({
     paramsLoaderRef.current = createActionParamsLoader(connection);
   }
 
+  // The open confirm gate (ADR-0029 §9b): the question and the invocation it is holding back.
+  const [confirmPrompt, setConfirmPrompt] = useState<{ message: string; run: () => void } | null>(
+    null
+  );
+
+  const dismissConfirm = useCallback(() => {
+    setConfirmPrompt(null);
+    dialogServiceRef.current?.close(CONFIRM_DIALOG_ID);
+  }, []);
+
   const closeParamsForm = useCallback(() => {
     paramsLoaderRef.current?.cancel(PARAMS_DIALOG_ID);
     setParamsInvocation(null);
@@ -1324,6 +1392,13 @@ function MainShell({
             onClosed={forgetParamsInvocation}
           />
         ),
+      // ADR-0029 §9b. Not in KNOWN_DIALOGS: the host has no `presentationOptions` entry for this id,
+      // so it resolves to `floating` and renders no "present as" switcher — a blocking question in
+      // front of a command is not a surface the user picks a shape for.
+      [CONFIRM_DIALOG_ID]: (host: { close: () => void }) =>
+        confirmPrompt === null ? null : (
+          <ConfirmDialogBody prompt={confirmPrompt} close={host.close} onDismiss={dismissConfirm} />
+        ),
       'dialog.sc-panel-catalog': (host: { presentation: string; close: () => void }) => (
         <CatalogDialog
           panels={
@@ -1362,6 +1437,10 @@ function MainShell({
       // The open invocation snapshot: the params body reads it, so the map must be rebuilt when it
       // changes. A ref would not re-render, and this content is only ever rendered inside DialogHost.
       paramsInvocation,
+      forgetParamsInvocation,
+      // The open confirm gate, for the same reason: its body reads the prompt.
+      confirmPrompt,
+      dismissConfirm,
     ]
   );
   // Settings service per window (settings-framework.md): the declaration registry + cascade + optimistic
@@ -3591,6 +3670,33 @@ function MainShell({
     [openView, raiseIntent]
   );
 
+  /**
+   * Run `submit`, behind the target's `confirm` when it declares one.
+   *
+   * An unresolvable placeholder ABORTS: the user would otherwise be asked to say yes to a sentence
+   * the author did not write, and the next thing that happens is a command.
+   */
+  const gateOnConfirm = useCallback(
+    (target: { confirm?: string }, ctx: ExprContext, submit: () => void): void => {
+      if (target.confirm === undefined) {
+        submit();
+        return;
+      }
+      const resolved = resolveConfirmMessage(target.confirm, ctx);
+      if (resolved.kind === 'unresolved') {
+        notificationRef.current?.center.raise({
+          severity: 'warning',
+          title: 'Not submitted',
+          body: `The confirmation could not be shown: {${resolved.placeholder}} has no value here. Nothing was submitted.`,
+        });
+        return;
+      }
+      setConfirmPrompt({ message: resolved.message, run: submit });
+      dialogServiceRef.current?.open(CONFIRM_DIALOG_ID);
+    },
+    []
+  );
+
   // Invoke a scoped action against a surface's context (ADR-0019 B5a). Re-checks enablement (never fires a
   // disabled action), routes openPanel/builtin through the dispatcher, and — for a `command` target —
   // evaluates each `bind` expression against the context to prefill the command's form modal. Bind fails
@@ -3697,17 +3803,22 @@ function MainShell({
         if (!bulkCommand || !bulkTracker) {
           return;
         }
-        void invokeBulkPerRow(
-          bulkCommand,
-          target.bind,
-          ctx,
-          selectionRows(ctx),
-          selectionCount(ctx),
-          {
-            tracker: bulkTracker,
-            raise: (notification) => notificationRef.current?.center.raise(notification),
-          }
-        );
+        // Behind the confirm when one is declared. This is the ADR's own flagship example — "Cancel
+        // {selection.count} order(s)?" — and a fan-out over a selection is the invocation MOST worth
+        // pausing over, so a gate that skipped it would be missing from the case it was drawn for.
+        gateOnConfirm(target, ctx, () => {
+          void invokeBulkPerRow(
+            bulkCommand,
+            target.bind,
+            ctx,
+            selectionRows(ctx),
+            selectionCount(ctx),
+            {
+              tracker: bulkTracker,
+              raise: (notification) => notificationRef.current?.center.raise(notification),
+            }
+          );
+        });
         return;
       }
       if (target.bulk === 'array') {
@@ -3728,6 +3839,23 @@ function MainShell({
         );
         if (!result.ok) {
           notificationRef.current?.center.raise(result.error);
+          return;
+        }
+        if (target.mode === 'submit') {
+          // ONE command carrying the collected list, submitted without review. The publish rule that
+          // required `form` here existed only while `submit` was deferred (ADR-0029 §9b).
+          gateOnConfirm(target, ctx, () => {
+            submitAndReport(arrayCommand, result.values, {
+              tracker: arrayTracker,
+              onFailure: (message) => {
+                notificationRef.current?.center.raise({
+                  severity: 'warning',
+                  title: `${arrayCommand.title ?? arrayCommand.id}: not applied`,
+                  body: message,
+                });
+              },
+            });
+          });
           return;
         }
         openParamsForm({
@@ -3760,6 +3888,23 @@ function MainShell({
           initialValues[param] = value;
         }
       }
+      if (target.mode === 'submit') {
+        // No form: everything the command needs is bound, so the invocation is complete by
+        // construction — the same reason a toggle and a dropdown open none.
+        gateOnConfirm(target, ctx, () => {
+          submitAndReport(command, initialValues, {
+            tracker,
+            onFailure: (message) => {
+              notificationRef.current?.center.raise({
+                severity: 'warning',
+                title: `${command.title ?? command.id}: not applied`,
+                body: message,
+              });
+            },
+          });
+        });
+        return;
+      }
       openParamsForm({
         command,
         initialValues,
@@ -3772,7 +3917,7 @@ function MainShell({
         ...(action.subjectTable !== undefined ? { tableRef: action.subjectTable } : {}),
       });
     },
-    [dispatchAction, openParamsForm]
+    [dispatchAction, openParamsForm, gateOnConfirm]
   );
 
   // Metadata-declared global actions (not lowered from a menu); rendered as the menu bar's trailing group.

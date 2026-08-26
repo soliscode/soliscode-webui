@@ -1380,8 +1380,8 @@ public final class MetadataValidator {
          * EXACTLY ONE of `command`/`builtin`/`openPanel`/`intent`: `openPanel` → a known panel, `builtin` →
          * a supported framework builtin, `command` → a known command whose params cover the `bind`. The
          * guard/bind EXPRESSIONS are parse-checked with the shared action-expression grammar (B5b-2), so a
-         * document that publishes can't silently drop an action client-side. `selection` and
-         * `intent`/`submit` mode are accepted (the client fails closed on what it can't run yet).
+         * document that publishes can't silently drop an action client-side. `selection` and `intent`
+         * are accepted; `mode`/`confirm` are checked by {@link ActionControls} (ADR-0029 §9b).
          */
         private void validateActionList(final JsonNode actions, final String base, final Scope scope) {
             if (actions.isMissingNode() || actions.isNull()) {
@@ -1535,9 +1535,10 @@ public final class MetadataValidator {
          * {@code list} param) awaits slice-3 selection→array binding — the wire carrier + list param now
          * one {@code COMMAND} per selected row) or {@code array} (#67 slice 3: ONE command carrying a
          * {@code list} param collected from the selection). {@code array} additionally requires the action to
-         * bind at least one of the command's {@code list} params (else the flag is decorative) and invocation
-         * {@code mode: "form"} — the only mode the client runs, so a {@code submit}-mode array would publish
-         * yet be dropped client-side. Anything else is unknown; all rejections fail closed on the client too.
+         * bind at least one of the command's {@code list} params (else the flag is decorative). It no longer
+         * requires {@code mode: "form"}: that restriction existed only because {@code submit} was deferred
+         * and would have been dropped client-side, and ADR-0029 slice 4 runs it. Anything else is unknown;
+         * all rejections fail closed on the client too.
          */
         private void validateBulkMode(final JsonNode target, final String base, final String command) {
             if (!target.has("bulk")) {
@@ -1551,10 +1552,6 @@ public final class MetadataValidator {
                 if (!bindsAListParam(target.path("bind"), command)) {
                     err(base + "/bulk", "bulk 'array' requires the action to bind at least one 'list' param of "
                             + "command " + command);
-                }
-                final String mode = target.path("mode").asText("form");
-                if (!"form".equals(mode)) {
-                    err(base + "/bulk", "bulk 'array' requires mode 'form' (submit mode is deferred): " + mode);
                 }
                 return;
             }

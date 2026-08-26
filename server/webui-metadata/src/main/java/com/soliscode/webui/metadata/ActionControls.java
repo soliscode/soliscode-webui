@@ -5,6 +5,7 @@ import java.util.Locale;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BiConsumer;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 import com.fasterxml.jackson.databind.JsonNode;
@@ -34,6 +35,14 @@ public final class ActionControls {
      * scope-qualified wire id. The same pattern {@code MetadataValidator.ID} applies to panel and
      * view ids, and the one {@code ActionId} enforces on both sides.
      */
+    /** The invocation modes a command target may declare (ADR-0019; ADR-0029 §9b). */
+    private static final Set<String> INVOCATION_MODES = Set.of("form", "submit");
+
+    /** The placeholder names a `confirm` message may interpolate — mirrored in `confirm-message.ts`. */
+    private static final Pattern CONFIRM_PLACEHOLDER = Pattern.compile("\\{([^{}]*)\\}");
+
+    private static final Pattern CONFIRM_ROW_FIELD = Pattern.compile("^row\\.[A-Za-z0-9_-]+$");
+
     private static final Pattern ACTION_NAME_ID =
             Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
 
@@ -94,6 +103,14 @@ public final class ActionControls {
         // button as readily as by anything else, so this rule cannot live in the dropdown branch —
         // where its `optionsFromServer` twin correctly does, that flag being dropdown-only.
         checkDefaultsAddressable(action, base, err, commands);
+        checkInvocationMode(action, base, control, err);
+        if ("submit".equals(action.path("target").path("mode").asText(""))) {
+            // A submit-mode target opens no form, so it is under the same obligation a toggle and a
+            // dropdown already carry: everything the command REQUIRES has to be bound already.
+            // Without this a submit button publishes, renders, and then sends a command the server has
+            // to reject — the control that works right up until it is used.
+            checkRequiredBound(action, base, err, commands);
+        }
         final boolean isDropdown = "dropdown".equals(control);
         if (isDropdown) {
             checkDropdown(action, base, err, commands);
@@ -568,6 +585,91 @@ public final class ActionControls {
      * rule is why a guard and a `bind` value are not checked by the same helper — a blank bind source
      * IS a parse error client-side (it gets no trim/blank path).
      */
+    /**
+     * `mode` and `confirm` on a command target (ADR-0029 §9b).
+     *
+     * <p>Four rules, and each exists because the alternative is a declaration that publishes and then
+     * means something other than what it says:
+     *
+     * <ul>
+     *   <li><b>An unknown mode is rejected.</b> The client fails closed on one, so it would publish and
+     *       the action would silently not exist.</li>
+     *   <li><b>A non-button control may not declare {@code mode: "form"}.</b> A toggle sets a value and
+     *       a dropdown carries its own single param — neither collects anything through a form, so this
+     *       is a contradiction rather than a preference. An absent mode stays valid, and an explicit
+     *       {@code submit} is accepted as a redundant restatement of what they already do.</li>
+     *   <li><b>{@code confirm} requires an explicit {@code mode: "submit"}.</b> Under {@code form} it
+     *       would gate OPENING the form rather than submitting the command — a question in front of a
+     *       question. Requiring it EXPLICITLY also stops the legacy {@code bulk: "per-row"} + form
+     *       spelling (which already submits without a form) from acquiring a confirmation while still
+     *       calling itself a form.</li>
+     *   <li><b>{@code confirm} is rejected on a toggle.</b> ADR-0029 §2's pending token is claimed at
+     *       click and cleared only when authoritative data matches the requested state; a confirm opens
+     *       a window between the two in which the data can move, so pending would either lie before a
+     *       command exists or describe a click the eventual command no longer matches.</li>
+     * </ul>
+     *
+     * <p>Placeholders are checked statically here: an unknown one would otherwise render as literal
+     * brace text in front of a user about to confirm something irreversible.
+     */
+    private static void checkInvocationMode(final JsonNode action, final String base,
+            final String control, final BiConsumer<String, String> err) {
+        final JsonNode target = action.path("target");
+        if (target.path("command").asText("").isEmpty()) {
+            return; // `mode`/`confirm` are command-target concepts; other targets ignore them
+        }
+        final JsonNode modeNode = target.path("mode");
+        final boolean modeDeclared = !modeNode.isMissingNode() && !modeNode.isNull();
+        final String mode = modeNode.asText("");
+        // ABSENT means `form`. PRESENT-but-not-one-of-the-two is an error, including a non-string and
+        // an empty string: `asText("")` flattens `{}`, `[]`, `42` and `""` to the same value as an
+        // omitted key, so without the declared check a malformed mode would quietly mean `form` — and
+        // the author would never learn that the mode they wrote is not the one running.
+        if (modeDeclared && !INVOCATION_MODES.contains(mode)) {
+            err.accept(base + "/target/mode",
+                    "invocation mode must be 'form' or 'submit': " + modeNode.toString());
+            return;
+        }
+        if ("form".equals(mode) && !"button".equals(control)) {
+            err.accept(base + "/target/mode", "a " + control
+                    + " collects no parameters through a form; it is implicitly 'submit'");
+        }
+        final JsonNode confirmNode = target.path("confirm");
+        if (confirmNode.isMissingNode() || confirmNode.isNull()) {
+            return;
+        }
+        if (!confirmNode.isTextual() || confirmNode.asText("").isBlank()) {
+            err.accept(base + "/target/confirm", "'confirm' must be a non-blank string");
+            return;
+        }
+        if (!"submit".equals(mode)) {
+            err.accept(base + "/target/confirm",
+                    "'confirm' requires an explicit mode 'submit' (under 'form' it would gate opening "
+                            + "the form, not submitting the command)");
+        }
+        if ("toggle".equals(control)) {
+            err.accept(base + "/target/confirm",
+                    "a toggle cannot declare 'confirm': its pending state is claimed at click, and a "
+                            + "confirmation would open a window in which the data can change");
+        }
+        if ("dropdown".equals(control)) {
+            // A dropdown submits the moment a value is picked, through its own path. There is nowhere
+            // for a gate to sit that is not "after the user already chose", and a confirmation the
+            // client never shows is worse than none — it publishes, and everyone believes it is there.
+            err.accept(base + "/target/confirm",
+                    "a dropdown cannot declare 'confirm': it submits the value the moment it is picked");
+        }
+        final Matcher placeholders = CONFIRM_PLACEHOLDER.matcher(confirmNode.asText(""));
+        while (placeholders.find()) {
+            final String name = placeholders.group(1).trim();
+            if (!"selection.count".equals(name) && !"row.key".equals(name)
+                    && !CONFIRM_ROW_FIELD.matcher(name).matches()) {
+                err.accept(base + "/target/confirm", "unknown confirm placeholder '{" + name
+                        + "}' (expected {selection.count}, {row.key} or {row.<column-id>})");
+            }
+        }
+    }
+
     /**
      * An action aiming at a {@code defaultsFromServer} command must be NAMEABLE on the wire.
      *

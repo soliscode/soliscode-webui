@@ -227,6 +227,22 @@ export type ActionTarget =
       bind?: Record<string, CompiledExpr>;
       bulk?: 'per-row' | 'array';
       /**
+       * How the command is invoked (ADR-0019; ADR-0029 §9b): `form` opens the command's form prefilled
+       * from `bind`, `submit` binds and submits directly.
+       *
+       * Normalised, never absent — an omitted `mode` is `form`, which is what every published document
+       * has meant so far.
+       */
+      mode: 'form' | 'submit';
+      /**
+       * A confirmation question shown before a `submit` (ADR-0029 §9b), with `{selection.count}` /
+       * `{row.key}` / `{row.<column-id>}` placeholders resolved against the invocation snapshot.
+       *
+       * `submit` only: under `form` it would gate opening the form rather than submitting the command,
+       * which is a question in front of a question. Publish rejects that, and so does this.
+       */
+      confirm?: string;
+      /**
        * A dropdown's chosen param (ADR-0029 §3): the ONE param the user supplies by picking a value.
        * Present only for `control: "dropdown"`, and validated against the command's declaration —
        * the param must exist, be `enum`-typed with a non-empty `values[]`, and be the only one the
@@ -1450,8 +1466,13 @@ function commandTarget(t: Json): ActionTarget | null {
   if (command === '') {
     return null;
   }
-  if ((str(t['mode']) || 'form') !== 'form') {
-    return null; // `submit`/other invocation modes are deferred (fail-closed)
+  // ABSENT means `form`; PRESENT-but-not-one-of-the-two fails closed, including a non-string and an
+  // empty string. `str()` flattens `{}`, `42` and `""` to '', so without the presence check a
+  // malformed mode would silently mean `form` — the publish check refuses it for the same reason.
+  const modeDeclared = t['mode'] !== undefined && t['mode'] !== null;
+  const rawMode = modeDeclared ? str(t['mode']) : 'form';
+  if (rawMode !== 'form' && rawMode !== 'submit') {
+    return null; // an unknown invocation mode fails closed, as an unknown bulk mode does
   }
   const rawBulk = t['bulk'];
   if (rawBulk !== undefined && rawBulk !== 'per-row' && rawBulk !== 'array') {
@@ -1463,7 +1484,19 @@ function commandTarget(t: Json): ActionTarget | null {
     bind?: Record<string, CompiledExpr>;
     bulk?: 'per-row' | 'array';
     param?: string;
-  } = { kind: 'command', command };
+    mode: 'form' | 'submit';
+    confirm?: string;
+  } = { kind: 'command', command, mode: rawMode };
+  const confirm = str(t['confirm']);
+  if (confirm !== '') {
+    if (rawMode !== 'submit') {
+      // A confirm under `form` mode would gate OPENING the form, not submitting the command. Publish
+      // rejects it; dropping the action here rather than silently ignoring the confirm keeps the two
+      // sides agreeing about what the document means.
+      return null;
+    }
+    target.confirm = confirm;
+  }
   // Kept verbatim; whether it is REQUIRED, and whether it names a usable param, is a control-type
   // question and so belongs with the control rules in `interpretAction`, which can see the command.
   const param = str(t['param']);
@@ -1813,6 +1846,12 @@ function interpretAction(
     choiceValues = [...(chosen.values ?? [])];
   } else if (target.kind === 'command' && target.param !== undefined) {
     return null; // `param` is the dropdown's chosen value; on anything else it is dead metadata
+  }
+  if (control === 'dropdown' && target.kind === 'command' && target.confirm !== undefined) {
+    // A dropdown submits the moment a value is picked, through its own path, so there is nowhere a
+    // gate could sit that is not "after the user already chose". Publish rejects this; dropping it
+    // here keeps the two sides agreeing rather than rendering a control whose confirmation never runs.
+    return null;
   }
   if (control !== 'dropdown' && raw['optionsFromServer'] === true) {
     // Only a dropdown has a value set for the server to replace. On anything else the flag would

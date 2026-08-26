@@ -93,7 +93,7 @@ describe('useBoundToggle (the hook, not just its key resolver)', () => {
       column: 'active',
       keyColumn: 'id',
     },
-    target: { kind: 'command', command: 'c' },
+    target: { kind: 'command', mode: 'form', command: 'c' },
   });
 
   const plainButton = (): ActionModel => ({

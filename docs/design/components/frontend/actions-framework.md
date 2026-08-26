@@ -119,9 +119,9 @@ of `command` / `builtin` / `openPanel` / `intent` (no separate `kind` tag in met
 interpreter normalizes it to the tagged `ActionTarget` in the interface below).
 
 ```jsonc
-{ "command": "cmd.amend", "mode": "form",            // form | submit
-  "confirm": "Cancel {selection.count} order(s)?",   // optional confirm (submit); interpolates the context
-  "bulk": "array",                                   // multi-select: array | per-row (submit mode; see below)
+{ "command": "cmd.amend", "mode": "submit",          // form | submit; omitted = form
+  "confirm": "Cancel {selection.count} order(s)?",   // submit ONLY; {selection.count}|{row.key}|{row.<col>}
+  "bulk": "per-row",                                 // multi-select: array | per-row (see below)
   "bind": { "orderId": "row.key", "qty": "row.qty" } } // context → command params (see binding)
 { "builtin": "saveWorkspace" }                       // settings | openNotifications | saveWorkspace | …
 { "openPanel": "panel.blotter", "position": {…} }    // navigation (subsumes menu open-panel)
@@ -161,7 +161,8 @@ forms-engine's prefill mapping rather than introducing a second spelling (CLAUDE
                   "bind": { "orderIds": "selection.keys" } } }
       // `bulk:"array"` (#67 slice 3) collects the selection into `cmd.cancel`'s `orderIds` list param and
       // opens the command form prefilled for review. `orderIds` here is a `list` param; a `row.<col>` bind
-      // would instead collect one element per selected row. `mode:"submit"` (+ optional `confirm`) is deferred.
+      // would instead collect one element per selected row. `mode:"submit"` (+ optional `confirm`) lands
+      // in ADR-0029 slice 4; `bulk: "array"` no longer requires form mode.
   ] }
 
 // Row (operates on the one row)
@@ -253,8 +254,29 @@ gets no such path — a blank bind **is** a parse error on both sides.
 - **command / `mode: "form"`** → open a forms-engine form for the command, **prefilled** with the
   bound params (forms-engine.md already supports prefill from a selected row); submission rides the
   normal `CommandTracker` lifecycle.
-- **command / `mode: "submit"`** → optional `confirm` dialog (placeholders interpolate the context,
-  e.g. `{selection.count}`), then submit through `CommandTracker` with the bound params.
+- **command / `mode: "submit"`** → optional `confirm` dialog, then submit through `CommandTracker`
+  with the bound params. **Implemented in ADR-0029 slice 4**; `mode` is normalised on the model and is
+  never absent (an omitted one is `form`).
+
+  `confirm` interpolates a **restricted placeholder set** — `{selection.count}`, `{row.key}` and
+  `{row.<column-id>}` — resolved by lookup, never evaluated: a confirm is UI copy in front of an
+  irreversible action, and an expression evaluator inside it would make `{a + b}` legal in a sentence.
+  Publish rejects an unknown placeholder; one that is permitted but has no value at runtime **aborts
+  the invocation** rather than showing a sentence the author did not write. `row.*` resolves only
+  where the action has a row context, so a view-scope multi-select confirm asks about
+  `{selection.count}`.
+
+  The confirm is presented through the ADR-0029 §9 invocation host but is **not** an ADR-0022
+  framework dialog: no presentation setting, no "present as" switcher — a blocking gate on a command
+  is not a surface the user chooses a shape for. Cancel is the outside-click and Escape outcome.
+
+  A rejected submit surfaces **one notification carrying every field error**, since there is no form
+  for `field_errors` to land on; it deliberately does not auto-open the form, which would change the
+  action's contract after the fact.
+
+  `confirm` requires an **explicit** `mode: "submit"` (under `form` it would gate opening the form),
+  and is rejected on a toggle, whose pending token is claimed at click and would have to survive a
+  window in which the data can change.
   **Multi-select** is governed by the target's `bulk`: `"array"` binds the selection to one
   **array/list-typed** param (e.g. `selection.keys`) and submits a single command; `"per-row"`
   submits one command per selected row, surfaced as a grouped progress toast. `MetadataValidator`
