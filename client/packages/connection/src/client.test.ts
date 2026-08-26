@@ -455,7 +455,7 @@ describe('createConnectionClient', () => {
     }
   });
 
-  it('actionParams sends an INTEGER deadline, whatever the caller passed', async () => {
+  it('actionParams sends an INTEGER deadline, whatever the caller passed', () => {
     // The deadline is written to a wire `uint32`, and protobuf-es throws on a non-integer — so a
     // fractional `timeoutMs` would fail during frame encoding, the request would never leave, and the
     // window would wait out its whole timer for a reply nobody sent. `timeoutMs` is a public
@@ -478,7 +478,7 @@ describe('createConnectionClient', () => {
     expect(Number.isInteger(deadline)).toBe(true);
   });
 
-  it('actionParams floors a NaN deadline instead of encoding one', async () => {
+  it('actionParams floors a NaN deadline instead of encoding one', () => {
     // Worse than a fraction: `Math.min(Math.max(NaN, 8000), 12000)` is NaN, so the timer fires at 0
     // AND the encode throws — the request fails instantly and invisibly.
     const { worker, emit, sent } = fakeWorker();
