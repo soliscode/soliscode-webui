@@ -1,5 +1,5 @@
 {
-  "metadataVersion": "1.1",
+  "metadataVersion": "1.9",
   "app": {
     "id": "dev-harness",
     "version": "0.1.0",
@@ -210,39 +210,47 @@
           "name": "panel-open-order",
           "label": "New order",
           "icon": "table",
-          "primary": true,
           "description": "Open the order panel",
           "target": {
             "openPanel": "panel.order"
+          },
+          "toolbars": {
+            "panel-header": "pinned"
           }
         },
         {
           "name": "panel-settings",
           "label": "Settings",
-          "placement": "overflow",
           "description": "Placed in the header overflow menu (#70), not inline",
           "target": {
             "builtin": "settings"
+          },
+          "toolbars": {
+            "panel-header": "available"
           }
         },
         {
           "name": "panel-scoped-guard",
           "label": "Prices only",
-          "primary": true,
           "description": "visibleWhen gates on the panel context (panel.id)",
           "visibleWhen": "panel.id == \"panel.prices\"",
           "target": {
             "openPanel": "panel.watchlist"
+          },
+          "toolbars": {
+            "panel-header": "pinned"
           }
         },
         {
           "name": "panel-needs-selection",
           "label": "Needs a row",
-          "primary": true,
           "description": "Always disabled: a panel context carries no selection (fails closed)",
           "enabledWhen": "selection.count == 1",
           "target": {
             "openPanel": "panel.watchlist"
+          },
+          "toolbars": {
+            "panel-header": "pinned"
           }
         }
       ],
@@ -255,26 +263,29 @@
             "name": "prices-open-watchlist",
             "label": "Watchlist",
             "icon": "table",
-            "primary": true,
             "description": "Open the watchlist panel",
             "target": {
               "openPanel": "panel.watchlist"
+            },
+            "toolbars": {
+              "view-toolbar": "pinned"
             }
           },
           {
             "name": "prices-detail",
             "label": "Detail",
-            "primary": true,
             "description": "Enabled when exactly one row is selected",
             "enabledWhen": "selection.count == 1",
             "target": {
               "openPanel": "panel.watchlist"
+            },
+            "toolbars": {
+              "view-toolbar": "pinned"
             }
           },
           {
             "name": "bulk-order",
             "label": "Order all",
-            "primary": true,
             "description": "Submit an order for each selected row (one command per row)",
             "enabledWhen": "selection.count >= 1",
             "target": {
@@ -284,15 +295,20 @@
                 "symbol": "row.symbol",
                 "qty": "1"
               }
+            },
+            "toolbars": {
+              "view-toolbar": "pinned"
             }
           },
           {
             "name": "prices-overflow",
             "label": "Open detail (overflow)",
-            "placement": "overflow",
             "description": "A view action placed in the toolbar overflow menu (#70)",
             "target": {
               "openPanel": "panel.watchlist"
+            },
+            "toolbars": {
+              "view-toolbar": "available"
             }
           }
         ],

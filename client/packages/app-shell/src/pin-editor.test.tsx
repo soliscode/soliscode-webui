@@ -1,0 +1,147 @@
+/**
+ * The pin editor (ADR-0029 §6). These are BEHAVIOURAL: they assert what the stored list becomes, not
+ * that a handler was called — the failure this slice is guarding against is a control that moves and
+ * writes nothing, which a spy-based test cannot see.
+ */
+import { SettingsService } from '@soliscode/settings';
+import { act, fireEvent, render, screen, within } from '@testing-library/react';
+import { describe, expect, it } from 'vitest';
+
+import { interpret } from './interpreter.js';
+import { PinEditor } from './pin-editor.js';
+import { pinsSettingId } from './pin-policy.js';
+
+const DOC = JSON.stringify({
+  metadataVersion: '1.9',
+  app: { id: 'a', version: '1' },
+  panels: [
+    {
+      id: 'panel.x',
+      title: 'X',
+      actions: [
+        {
+          name: 'alpha',
+          label: 'Alpha',
+          target: { builtin: 'settings' },
+          toolbars: { 'panel-header': 'pinned' },
+        },
+        {
+          name: 'beta',
+          label: 'Beta',
+          target: { builtin: 'settings' },
+          toolbars: { 'panel-header': 'pinned' },
+        },
+        {
+          name: 'gamma',
+          label: 'Gamma',
+          target: { builtin: 'settings' },
+          toolbars: { 'panel-header': 'available' },
+        },
+      ],
+      view: { id: 'grid', type: 'custom' },
+    },
+  ],
+});
+
+function mount(): { service: SettingsService; stored: () => string[] } {
+  const model = interpret(DOC);
+  const service = new SettingsService();
+  service.setMetadataDeclarations(model.settings);
+  render(<PinEditor service={service} actions={model.actions} appId="a" scope="app" />);
+  const stored = (): string[] => {
+    const raw = service
+      .accessor({ appId: 'a' })
+      .get<string | undefined>(pinsSettingId('panel-header'));
+    return typeof raw === 'string' ? (JSON.parse(raw) as string[]) : [];
+  };
+  return { service, stored };
+}
+
+const click = async (label: string): Promise<void> => {
+  await act(async () => {
+    fireEvent.click(screen.getByLabelText(label));
+    await Promise.resolve();
+  });
+};
+
+describe('PinEditor', () => {
+  it('lists the container default, in order, resolving each entry to its LABEL', () => {
+    mount();
+    const list = document.querySelector('[data-pin-list="panel-header"]');
+    expect(list?.textContent).toContain('Alpha');
+    expect(list?.textContent).toContain('Beta');
+    // `available` is pinnable, not pinned — it belongs under Available, never in the list.
+    expect(list?.textContent).not.toContain('Gamma');
+    const offered = document.querySelector('[data-pin-offered="panel-header"]')?.textContent;
+    expect(offered).toContain('Gamma');
+    // And the already-pinned ones are NOT offered: the offer button toggles, so listing a pinned
+    // action there would give the user a "+ Alpha" control that unpins Alpha.
+    expect(offered).not.toContain('Alpha');
+    expect(offered).not.toContain('Beta');
+  });
+
+  it('reorders with the keyboard-operable controls, and PERSISTS the new order', async () => {
+    const { stored } = mount();
+    await click('Move Beta up');
+    expect(stored()).toEqual(['action:panel:panel.x#beta', 'action:panel:panel.x#alpha']);
+  });
+
+  it('unpins an entry, leaving the order of the rest intact', async () => {
+    const { stored } = mount();
+    await click('Unpin Alpha');
+    expect(stored()).toEqual(['action:panel:panel.x#beta']);
+  });
+
+  it('pins an offered `available` action by appending it', async () => {
+    const { stored } = mount();
+    await act(async () => {
+      fireEvent.click(screen.getByText('+ Gamma'));
+      await Promise.resolve();
+    });
+    expect(stored()).toEqual([
+      'action:panel:panel.x#alpha',
+      'action:panel:panel.x#beta',
+      'action:panel:panel.x#gamma',
+    ]);
+  });
+
+  it('reset is disabled until this scope holds an override, then clears it', async () => {
+    const { service, stored } = mount();
+    const overridden = (): boolean =>
+      service.hasOverride(pinsSettingId('panel-header'), 'app', { appId: 'a' });
+    // Scoped to THIS container: the App tab renders one editor per container editable at that scope,
+    // so an unscoped query would find three Reset buttons and silently assert about the wrong one.
+    const section = (): HTMLElement =>
+      document.querySelector('[data-pin-container="panel-header"]') as HTMLElement;
+    const resetButton = (): HTMLElement =>
+      within(section()).getByText('Reset to inherited').closest('button') as HTMLElement;
+    expect((resetButton() as HTMLButtonElement).disabled).toBe(true);
+    expect(overridden()).toBe(false);
+    await click('Unpin Alpha');
+    expect(stored()).toEqual(['action:panel:panel.x#beta']);
+    expect(overridden()).toBe(true);
+    await act(async () => {
+      fireEvent.click(resetButton());
+      await Promise.resolve();
+    });
+    // The OVERRIDE is gone — not overwritten with `[]`, which would be an override meaning
+    // "deliberately bare" and would survive every future republish of the app's defaults.
+    expect(overridden()).toBe(false);
+    // And the effective list is the emitted default again, which is what the user sees.
+    expect(stored()).toEqual(['action:panel:panel.x#alpha', 'action:panel:panel.x#beta']);
+    expect(document.querySelector('[data-pin-list="panel-header"]')?.textContent).toContain(
+      'Alpha'
+    );
+  });
+
+  it('the two action-only lists are not offered on the GLOBAL tab', () => {
+    const model = interpret(DOC);
+    const service = new SettingsService();
+    service.setMetadataDeclarations(model.settings);
+    render(<PinEditor service={service} actions={model.actions} appId="a" scope="global" />);
+    // `panel-header` and `view-toolbar` are app-scope only: a global list is shared by every app and
+    // these hold nothing app-invariant, so offering the tab would invite corrupting another app.
+    expect(document.querySelector('[data-pin-container="panel-header"]')).toBeNull();
+    expect(document.querySelector('[data-pin-container="view-toolbar"]')).toBeNull();
+  });
+});

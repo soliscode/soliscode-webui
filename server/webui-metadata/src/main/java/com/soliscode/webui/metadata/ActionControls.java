@@ -1,7 +1,9 @@
 package com.soliscode.webui.metadata;
 
+import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Map;
 import java.util.Set;
 import java.util.TreeSet;
 import java.util.function.BiConsumer;
@@ -30,11 +32,6 @@ public final class ActionControls {
     /** The control types an action may render as (ADR-0029 §1); mirrors the client's ACTION_CONTROLS. */
     private static final Set<String> CONTROLS = Set.of("button", "toggle", "dropdown");
 
-    /**
-     * The namespaced-identifier rule, for an action name that has to survive being spelled as a
-     * scope-qualified wire id. The same pattern {@code MetadataValidator.ID} applies to panel and
-     * view ids, and the one {@code ActionId} enforces on both sides.
-     */
     /** The invocation modes a command target may declare (ADR-0019; ADR-0029 §9b). */
     private static final Set<String> INVOCATION_MODES = Set.of("form", "submit");
 
@@ -43,8 +40,31 @@ public final class ActionControls {
 
     private static final Pattern CONFIRM_ROW_FIELD = Pattern.compile("^row\\.[A-Za-z0-9_-]+$");
 
+    /**
+     * The namespaced-identifier rule, for an action name that has to survive being spelled as a
+     * scope-qualified wire id. The same pattern {@code MetadataValidator.ID} applies to panel and
+     * view ids, and the one {@code ActionId} enforces on both sides.
+     */
     private static final Pattern ACTION_NAME_ID =
             Pattern.compile("^[A-Za-z][A-Za-z0-9]*([._-][A-Za-z0-9]+)*$");
+
+    /**
+     * The three chrome containers that are TOOLBARS and therefore pinnable (ADR-0029 §6). Deliberately
+     * NOT {@code MetadataValidator.CHROME_CONTAINERS}, which also holds {@code menubar} and {@code row}:
+     * those take a label style like the rest but neither is a toolbar and neither can hold a pin.
+     * Mapped to the scope depth of the surface each one belongs to.
+     */
+    private static final Map<String, Integer> TOOLBAR_CONTAINERS =
+            Map.of("topbar", 0, "panel-header", 1, "view-toolbar", 2);
+
+    /** What an action may ask for in a container: pinned by default, or merely offerable. */
+    private static final Set<String> TOOLBAR_STATES = Set.of("pinned", "available");
+
+    /** Placements that survive 1.9 — {@code toolbar} and {@code overflow} become the pin model. */
+    private static final Set<String> PLACEMENTS_1_9 = Set.of("menu", "context", "row-inline");
+
+    /** Placements 1.9 rejects by name, so the error can say what replaced them. */
+    private static final Set<String> TOOLBAR_PLACEMENTS = Set.of("toolbar", "overflow");
 
     /** Framework-reserved settings prefixes; mirrors MetadataValidator's list and the client's drop. */
     private static final List<String> RESERVED_SETTING_PREFIXES =
@@ -53,42 +73,54 @@ public final class ActionControls {
     /** Where an actions[] was declared — the scope rules of ADR-0029 §2 depend on it. */
     public enum Scope { GLOBAL, PANEL, VIEW, ROW }
 
+    /**
+     * Where an action was declared and under which schema — everything the placement rules need that
+     * the action node itself cannot say.
+     *
+     * <p>{@code viewId} is null unless a VIEW- or ROW-scope action's view declared an explicit
+     * {@code id}. That distinction is load-bearing: a defaulted view id is a client invention (slice 5),
+     * so an action beneath one cannot be spelled as a wire id and therefore cannot be pinned. The
+     * interpreter already withholds {@code scopedId} in exactly that case, and this is the publish-side
+     * half of the same rule.
+     */
+    public record Site(Scope scope, String panelId, String viewId, boolean schema19) {
+
+        /** GLOBAL 0, PANEL 1, VIEW 2, ROW 3 — compared against a container's depth in {@link #check}. */
+        private int depth() {
+            return scope.ordinal();
+        }
+    }
+
     private ActionControls() {
     }
 
     /**
-     * Validate `control`, `icons` and a toggle's `state` (ADR-0029 §1/§2/§4).
+     * Validate `control`, `icons`, a toggle's `state` and an action's placement (ADR-0029 §1/§2/§4/§6),
+     * cross-checking a settings-backed toggle against the document's {@code settings[]} and a dropdown
+     * against its {@code commands[]} when those are given.
      *
      * <p>Every rule here is mirrored by an interpreter DROP, and the pair is pinned by
      * {@code metadata/vectors/actions-framework/}. Rejecting at publish what the client would drop is
      * the whole point: a document that publishes and then renders a missing control is the failure
      * this framework keeps having to chase.
      *
-     * @return whether the action is expected to carry a {@code target}. False only for a well-formed
-     *     settings-backed toggle, which declares none — the caller must then skip its target check, or
-     *     the very action this method just accepted is rejected on the next line. The shared vectors
-     *     caught exactly that, because the client synthesises the target and the server did not know to.
-     */
-    public static boolean check(final JsonNode action, final String base, final Scope scope,
-            final BiConsumer<String, String> err) {
-        return check(action, base, scope, err, null, null, null);
-    }
-
-    /**
-     * As {@link #check(JsonNode, String, Scope, BiConsumer)}, additionally cross-checking a
-     * settings-backed toggle against the document's {@code settings[]}, and a dropdown against the
-     * document's {@code commands[]}, when those are given.
-     *
      * <p>Two failures found in MR review that both publish and then do nothing at click time: a toggle
      * over a <strong>non-boolean</strong> setting, and one whose <strong>resolved scope</strong> the
      * declaration does not permit (a global toggle resolves to {@code app}, so a setting declared only
      * {@code ["global"]} rejects the write). {@code SettingsAccessor.set} refuses both, so the user gets
      * a control that moves and springs back — worse than one that was never published.
+     *
+     * @return whether the action is expected to carry a {@code target}. False only for a well-formed
+     *     settings-backed toggle, which declares none — the caller must then skip its target check, or
+     *     the very action this method just accepted is rejected on the next line. The shared vectors
+     *     caught exactly that, because the client synthesises the target and the server did not know to.
      */
-    public static boolean check(final JsonNode action, final String base, final Scope scope,
+    public static boolean check(final JsonNode action, final String base, final Site site,
             final BiConsumer<String, String> err, final JsonNode settings, final JsonNode commands,
             final JsonNode tables) {
+        final Scope scope = site.scope();
         checkRowInline(action, base, err);
+        checkPlacement(action, base, site, err);
         final JsonNode controlNode = action.path("control");
         String control = "button";
         if (!controlNode.isMissingNode() && !controlNode.isNull()) {
@@ -102,7 +134,7 @@ public final class ActionControls {
         // EVERY control, not just a dropdown: a `defaultsFromServer` command's form is opened by a
         // button as readily as by anything else, so this rule cannot live in the dropdown branch —
         // where its `optionsFromServer` twin correctly does, that flag being dropdown-only.
-        checkDefaultsAddressable(action, base, err, commands);
+        checkDefaultsAddressable(action, base, err, commands, site.schema19());
         checkInvocationMode(action, base, control, err);
         if ("submit".equals(action.path("target").path("mode").asText(""))) {
             // A submit-mode target opens no form, so it is under the same obligation a toggle and a
@@ -132,7 +164,7 @@ public final class ActionControls {
         if (!isDropdown && action.path("optionsFromServer").asBoolean(false)) {
             err.accept(base + "/optionsFromServer", "'optionsFromServer' is only valid on a dropdown");
         }
-        if (action.path("optionsFromServer").asBoolean(false)
+        if (!site.schema19() && action.path("optionsFromServer").asBoolean(false)
                 && !ACTION_NAME_ID.matcher(action.path("name").asText("")).matches()) {
             // The TRANSITIONAL half of ADR-0029 §7's identifier rule. An action asking the server for
             // its options has to be NAMEABLE on the wire, and the scope-qualified id refuses a name
@@ -140,8 +172,9 @@ public final class ActionControls {
             // formatted, the server index silently omits it, and the author gets no diagnostic
             // anywhere. Which is exactly the failure a publish check exists to prevent.
             //
-            // The general rule — every action name is an identifier — is BREAKING and rides
-            // metadataVersion 1.9 with slices 2 and 3. This narrow one is deleted when it lands.
+            // From 1.9 the GENERAL rule in checkPlacement subsumes this one for every action, so it is
+            // gated off there rather than deleted: a =<1.8 document still needs the narrow protection,
+            // and running both would report the same name twice.
             err.accept(base + "/name", "an action declaring 'optionsFromServer' requires a namespaced "
                     + "identifier name (it must be addressable on the wire): "
                     + action.path("name").asText(""));
@@ -681,11 +714,14 @@ public final class ActionControls {
      *
      * <p>Checked on the ACTION rather than the command because it is the action's name that has to be
      * spellable; the command only says that someone will ask. The general rule — every action name is
-     * an identifier — is BREAKING and rides metadataVersion 1.9 with slices 2 and 3, which deletes
-     * this one and its `optionsFromServer` twin together.
+     * an identifier — is BREAKING and rides metadataVersion 1.9, from which {@code checkPlacement}
+     * subsumes this rule and its {@code optionsFromServer} twin for every action, and both gate off.
      */
     private static void checkDefaultsAddressable(final JsonNode action, final String base,
-            final BiConsumer<String, String> err, final JsonNode commands) {
+            final BiConsumer<String, String> err, final JsonNode commands, final boolean schema19) {
+        if (schema19) {
+            return; // the general identifier rule already covers this name
+        }
         final JsonNode target = action.path("target");
         final String commandId = target.path("command").asText("");
         if (commandId.isEmpty() || commands == null || !commands.isArray()) {
@@ -702,6 +738,101 @@ public final class ActionControls {
             err.accept(base + "/name", "an action targeting a 'defaultsFromServer' command requires a "
                     + "namespaced identifier name (it must be addressable on the wire): "
                     + action.path("name").asText(""));
+        }
+    }
+
+    /**
+     * Placement at metadataVersion 1.9 (ADR-0029 §6): `toolbars` replaces `primary` and the two toolbar
+     * placements entirely, and an action must be reachable from a surface that actually renders.
+     *
+     * <p>Nothing here fires below 1.9 — a =<1.8 document keeps `primary`, `placement: "toolbar"` and
+     * `placement: "overflow"`, and the client keeps its legacy toolbar split for them. That is the whole
+     * of the version gate: one boolean, checked once, rather than a second set of rules threaded through
+     * every branch.
+     *
+     * <p>There is deliberately NO reachability rule here, and one was written and withdrawn at the gate.
+     * Slice 2 keeps the own-scope-to-overflow fallback that is the framework's actual reachability
+     * guarantee, so nothing this slice does can strand an action — which means such a rule could only
+     * ever fire on configurations that were already unreachable before it. It lands in slice 3, where
+     * the fallback retires and `menuLocation` starts placing things, and where "reachable" is therefore
+     * checkable. A publish rule that cannot fail for the reason it was written reads to the next author
+     * as a guarantee.
+     */
+    private static void checkPlacement(final JsonNode action, final String base, final Site site,
+            final BiConsumer<String, String> err) {
+        final JsonNode toolbars = action.path("toolbars");
+        if (!site.schema19()) {
+            return;
+        }
+        final String name = action.path("name").asText("");
+        // The GENERAL identifier rule. A pin entry is `action:` + the §7 wire id, so a name carrying
+        // `:`, `/` or `#` cannot be spelled — and an unspellable name silently drops out of the pin
+        // list, the server action index and the §7 frames alike, with no diagnostic anywhere.
+        if (!name.isEmpty() && !ACTION_NAME_ID.matcher(name).matches()) {
+            err.accept(base + "/name", "an action name must be a namespaced identifier from "
+                    + "metadataVersion 1.9 (it is spelled as a scope-qualified wire id): " + name);
+        }
+        if (action.has("primary")) {
+            err.accept(base + "/primary", "'primary' was removed at metadataVersion 1.9 — declare "
+                    + "toolbar membership with 'toolbars' (ADR-0029 §6)");
+        }
+        final String placement = action.path("placement").asText(null);
+        if (placement != null && TOOLBAR_PLACEMENTS.contains(placement)) {
+            err.accept(base + "/placement", "placement '" + placement + "' was removed at "
+                    + "metadataVersion 1.9 — declare toolbar membership with 'toolbars' (ADR-0029 §6)");
+        } else if (placement != null && !PLACEMENTS_1_9.contains(placement)) {
+            err.accept(base + "/placement", "unknown placement '" + placement + "' (expected one of "
+                    + new TreeSet<>(PLACEMENTS_1_9) + ")");
+        }
+        checkToolbars(toolbars, base, site, err);
+    }
+
+    /**
+     * The `toolbars` map: container -> "pinned" | "available" (ADR-0029 §6).
+     *
+     * <p>The scope rule is one comparison. A container may be named when it sits at or BELOW the
+     * action's own scope, which is what lets a panel-scope action reach every view toolbar beneath it —
+     * the capability the retired inherited `placement: "toolbar"` had. It also gives row scope its
+     * answer for free: ROW is deeper than every container, so a row action can name none of them, with
+     * no special case to forget.
+     */
+    private static void checkToolbars(final JsonNode toolbars, final String base, final Site site,
+            final BiConsumer<String, String> err) {
+        if (toolbars.isMissingNode() || toolbars.isNull()) {
+            return;
+        }
+        if (!toolbars.isObject()) {
+            err.accept(base + "/toolbars", "toolbars must be an object of container -> "
+                    + new TreeSet<>(TOOLBAR_STATES));
+            return;
+        }
+        final Iterator<String> containers = toolbars.fieldNames();
+        while (containers.hasNext()) {
+            final String container = containers.next();
+            final String at = base + "/toolbars/" + container;
+            final Integer depth = TOOLBAR_CONTAINERS.get(container);
+            if (depth == null) {
+                err.accept(at, "unknown toolbar container '" + container + "' (expected one of "
+                        + new TreeSet<>(TOOLBAR_CONTAINERS.keySet()) + ")");
+                continue;
+            }
+            final String state = toolbars.path(container).asText(null);
+            if (state == null || !TOOLBAR_STATES.contains(state)) {
+                err.accept(at, "toolbar membership must be one of " + new TreeSet<>(TOOLBAR_STATES));
+                continue;
+            }
+            if (depth < site.depth()) {
+                err.accept(at, "an action declared at " + site.scope() + " scope cannot surface in '"
+                        + container + "', which is above it — its context does not exist there");
+                continue;
+            }
+            // A view-scope action beneath a view with no declared `id` cannot be spelled as a wire id,
+            // so the pin it is asking for could never be stored. Publish is where that has to be said:
+            // the client withholds the id silently, which is right at runtime and useless to an author.
+            if ((site.scope() == Scope.VIEW || site.scope() == Scope.ROW) && site.viewId() == null) {
+                err.accept(at, "an action under a view that declares no 'id' cannot be pinned — "
+                        + "give the view an explicit id");
+            }
         }
     }
 

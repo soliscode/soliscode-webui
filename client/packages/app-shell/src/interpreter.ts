@@ -381,12 +381,31 @@ export interface ActionModel {
    * rather than silently rendering one glyph in both states.
    */
   icons?: { on: IconRef; off: IconRef };
-  /** Where a surface places the affordance (menu | toolbar | context | row-inline | overflow). */
+  /**
+   * Where a surface places the affordance. `menu | context | row-inline` at every version, plus the
+   * retired `toolbar | overflow` in a =<1.8 document — those two are dropped at 1.9, where `toolbars`
+   * replaces them.
+   */
   placement?: string;
   /** A hierarchical menu path (e.g. `Market/Blotter`) for menu placement. */
   menuLocation?: string;
-  /** Promote to a visible button vs the overflow menu. */
+  /** Promote to a visible button vs the overflow menu. Retired at 1.9; dropped from a 1.9 document. */
   primary?: boolean;
+  /**
+   * Per-container toolbar membership (ADR-0029 §6), 1.9+. Both states make the action **pinnable** in
+   * that container — which is what the pin editor offers — and `pinned` additionally seeds the
+   * container's emitted default list. Absent means not pinnable there, which is the default.
+   */
+  toolbars?: Readonly<Record<string, 'pinned' | 'available'>>;
+  /**
+   * True when this action came from a metadataVersion 1.9+ document, so the pin model governs its
+   * toolbar membership and `menuLocation` no longer bars it from a surface.
+   *
+   * Carried on the MODEL rather than read from the document at each surface deliberately: `toolbarSlot`
+   * and `showsInRowMenu` are pure functions of a ScopedAction, used from three call sites, and threading
+   * a version flag to each is how one surface ends up gated and another does not.
+   */
+  pinModel?: boolean;
   /**
    * Roles the user must have for this action (#68). A CLIENT-SIDE HIDE HINT only, carried for symmetry — it
    * is NOT used to filter here: the server entitlement-filters metadata DELIVERY so a non-permitted action
@@ -453,6 +472,17 @@ export class ActionRegistry {
   // `menu`- and `global`-scope ids share no namespace (`legacy-menu:` is reserved), so a flat id lookup
   // is unambiguous — it backs the menu bar's `get(actionId)` resolution.
   private readonly byId = new Map<string, ActionModel>();
+  /**
+   * Every registration, in order, and the all-scopes `scopedId` index.
+   *
+   * `byId` above deliberately holds only menu- and global-scope ids, which is right for the menu bar and
+   * useless for a pin list: a pin entry names an action at ANY scope, by its scope-qualified wire id.
+   * Resolving one through a surface's `resolveWithScope` map instead would be worse than useless —
+   * that map is keyed by BARE id with nearest-scope winning, so a pin naming a panel action could
+   * silently bind to a different, nearer action of the same name and invoke another command.
+   */
+  private readonly registrations: { scope: ActionScope; action: ActionModel }[] = [];
+  private readonly byScopedId = new Map<string, { scope: ActionScope; action: ActionModel }>();
 
   /** Register `action` at `scope`; returns false (keeping the incumbent) if that id is already at that scope. */
   register(scope: ActionScope, action: ActionModel): boolean {
@@ -463,6 +493,10 @@ export class ActionRegistry {
     }
     list.push(action);
     this.byScope.set(key, list);
+    this.registrations.push({ scope, action });
+    if (action.scopedId !== undefined) {
+      this.byScopedId.set(action.scopedId, { scope, action });
+    }
     if (scope.kind === 'menu' || scope.kind === 'global') {
       this.byId.set(action.id, action);
     }
@@ -472,6 +506,21 @@ export class ActionRegistry {
   /** Resolve a menu-lowered or top-level global action by id (used to render a menu item). */
   get(id: string): ActionModel | undefined {
     return this.byId.get(id);
+  }
+
+  /**
+   * Resolve by EXACT scope-qualified wire id, across every scope — what a pin entry names.
+   *
+   * Exact is the whole point: an entry matches one action identity, and where a nearer same-name action
+   * has shadowed it on some surface the entry is skipped there, never re-bound to the shadow.
+   */
+  getScoped(scopedId: string): { scope: ActionScope; action: ActionModel } | undefined {
+    return this.byScopedId.get(scopedId);
+  }
+
+  /** Every registration, in document order — the source for each container's default pin list. */
+  all(): readonly { scope: ActionScope; action: ActionModel }[] {
+    return this.registrations;
   }
 
   /** Actions declared exactly at `scope`, in document order. */
@@ -909,7 +958,8 @@ function chromeThemesAction(): SettingDeclaration {
 function chromeTopbarPinsSetting(
   root: Json,
   schema12: boolean,
-  appSettings: SettingDeclaration[]
+  appSettings: SettingDeclaration[],
+  actions: ActionRegistry
 ): SettingDeclaration {
   let dflt: string[] = [...FRAMEWORK_PINNABLE_IDS];
   const pinsNode = obj(obj(root['chrome'])['topbar'])['pins'];
@@ -930,13 +980,69 @@ function chromeTopbarPinsSetting(
       ),
     ];
   }
+  // Settings pins FIRST, in their declared order, then `toolbars.topbar: "pinned"` actions. Every
+  // ADR-0023 document's topbar is therefore visually unchanged and action pins append, rather than
+  // interleaving into a list users have already arranged.
   return {
     id: 'chrome.topbar.pins',
     title: 'Top bar pins',
     type: 'string',
-    default: JSON.stringify(dflt),
+    default: JSON.stringify([...dflt, ...containerPinDefaults(actions, 'topbar')]),
     scopes: ['global', 'app'],
     ui: { hidden: true }, // its UI is the per-row pin affordance, never a raw text row
+  };
+}
+
+/**
+ * How specific a scope is, for the default ORDER of a container's pin list (ADR-0029 §6):
+ * view before panel before global. It matches the intuition every other surface already follows — the
+ * nearest declaration is the most relevant — and it is deterministic, which a set union is not.
+ */
+const PIN_SCOPE_RANK: Record<string, number> = { view: 0, panel: 1, global: 2 };
+
+/**
+ * A container's DEFAULT pin list: the actions declaring `toolbars.<container>: "pinned"`, as
+ * `action:`-prefixed scope-qualified ids.
+ *
+ * `"available"` is deliberately absent — it makes an action **pinnable** (offerable in the editor), not
+ * pinned. An action with no spellable wire id is skipped: it could not be stored, so a default naming
+ * it would be an entry that never resolves.
+ */
+function containerPinDefaults(actions: ActionRegistry, container: ToolbarContainer): string[] {
+  const matched = actions
+    .all()
+    .filter(
+      ({ scope, action }) =>
+        action.scopedId !== undefined &&
+        action.toolbars?.[container] === 'pinned' &&
+        containerInScope(container, scope.kind)
+    )
+    .map(({ scope, action }, index) => ({
+      id: `${ACTION_PIN_PREFIX}${String(action.scopedId)}`,
+      rank: PIN_SCOPE_RANK[scope.kind] ?? 3,
+      index,
+    }));
+  matched.sort((a, b) => (a.rank === b.rank ? a.index - b.index : a.rank - b.rank));
+  return matched.map((m) => m.id);
+}
+
+/**
+ * The two action-only pin lists (ADR-0029 §6). Hidden, like the topbar's, and **app-scope only**: a
+ * global list is shared by every app, and these hold nothing app-invariant, so a global copy written in
+ * one app would shadow another app's emitted default with ids that do not resolve there.
+ */
+function containerPinsSetting(
+  container: ToolbarContainer,
+  title: string,
+  actions: ActionRegistry
+): SettingDeclaration {
+  return {
+    id: `chrome.${container}.pins`,
+    title,
+    type: 'string',
+    default: JSON.stringify(containerPinDefaults(actions, container)),
+    scopes: ['app'],
+    ui: { hidden: true }, // its UI is the pin editor, never a raw text row
   };
 }
 
@@ -1066,6 +1172,8 @@ interface SchemaGates {
   v17: boolean;
   /** 1.8+: the selectable x-axis range list (#137 T24). */
   v18: boolean;
+  /** 1.9+: the pin model — `toolbars` replaces `primary`/`placement: toolbar|overflow` (ADR-0029 §6). */
+  v19: boolean;
 }
 
 /** Duration suffixes a `time` axis range accepts, in milliseconds (features/charts.md T22). */
@@ -1155,6 +1263,8 @@ export function interpret(json: string): AppModel {
     v15: schema15,
     v17: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 7,
     v18: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 8,
+    // 1.9 (ADR-0029 §6): `toolbars` replaces `primary` and the two toolbar placements.
+    v19: versionMajor === '1' && Number(versionParts?.[2] ?? '0') >= 9,
   };
   const appNode = obj(root['app']);
   const app: AppInfo = {
@@ -1219,7 +1329,7 @@ export function interpret(json: string): AppModel {
   // The scoped action registry is populated as panels are interpreted (panel/view/row `actions[]`), then
   // completed with the top-level global actions + the lowered menu items (buildActions, below).
   const actions = new ActionRegistry();
-  const actionDeps: ActionDeps = { commands, tables };
+  const actionDeps: ActionDeps = { commands, tables, schema19: gates.v19 };
   const panels = new Map<string, PanelModel>();
   for (const raw of arr(root['panels'])) {
     const p = obj(raw);
@@ -1271,6 +1381,10 @@ export function interpret(json: string): AppModel {
     density: str(dt['density']) || undefined,
   };
 
+  // Global actions register LAST, and each container's default pin list is derived from every
+  // registered action — so the registry has to be complete before the settings below are built.
+  const menus = buildActions(root, actions, actionDeps);
+
   // settings[] (doc 07): app-declared setting declarations; invalid ones (bad type / no valid scope /
   // blank id / the framework-only `action` type) are dropped, and `chrome.*` / `theme.*` / `dialog.*`
   // ids are framework-reserved (dropped). The framework-emitted chrome label-style, dialog
@@ -1294,7 +1408,13 @@ export function interpret(json: string): AppModel {
     ...dialogPresentationSettings(root),
     ...themeAxisSettings(defaultThemes),
     chromeThemesAction(),
-    chromeTopbarPinsSetting(root, schema12, appSettings),
+    chromeTopbarPinsSetting(root, schema12, appSettings, actions),
+    ...(gates.v19
+      ? [
+          containerPinsSetting('panel-header', 'Panel header pins', actions),
+          containerPinsSetting('view-toolbar', 'View toolbar pins', actions),
+        ]
+      : []),
   ];
 
   // Resolve chart time-axis units (issue #111): a `time` x-axis over a wire `timestamp` column
@@ -1341,8 +1461,6 @@ export function interpret(json: string): AppModel {
     };
     resolveChartAxes(panel.layout);
   }
-
-  const menus = buildActions(root, actions, actionDeps);
 
   // Top-level app-declared custom context types (panel linking, ADR-0016 / doc 07).
   const contextTypes: ContextTypeDecl[] = arr(root['contextTypes'])
@@ -1753,6 +1871,72 @@ function dropdownParam(
   return unbound.length === 1 ? chosen : undefined;
 }
 
+/** The two placements the pin model retired at 1.9 (ADR-0029 §6). */
+const RETIRED_PLACEMENTS = new Set(['toolbar', 'overflow']);
+
+/**
+ * The prefix distinguishing an action entry from a settings id in one ordered pin list (ADR-0029 §6).
+ * Defined here rather than in `pin-policy` because the interpreter builds the DEFAULT lists and
+ * `pin-policy` already depends on this module — the constant travels the way the dependency does.
+ */
+export const ACTION_PIN_PREFIX = 'action:';
+
+/** The chrome containers that are toolbars, and therefore pinnable. Mirrors the Java TOOLBAR_CONTAINERS. */
+export const TOOLBAR_CONTAINERS = ['topbar', 'panel-header', 'view-toolbar'] as const;
+export type ToolbarContainer = (typeof TOOLBAR_CONTAINERS)[number];
+
+/**
+ * How deep a container's surface sits, against ActionScope: global 0, panel 1, view 2, row 3.
+ *
+ * Maps rather than object literals because both are looked up by a plain `string` — an unvalidated
+ * container name out of a document. A `Record<ToolbarContainer, number>` would need a cast at the
+ * lookup, and that cast would assert the key exists, quietly turning the `undefined` check below into
+ * dead code the compiler then flags as unnecessary. The Map's `get` is honestly partial.
+ */
+const CONTAINER_DEPTH = new Map<string, number>([
+  ['topbar', 0],
+  ['panel-header', 1],
+  ['view-toolbar', 2],
+]);
+const SCOPE_DEPTH = new Map<string, number>([
+  ['global', 0],
+  ['panel', 1],
+  ['view', 2],
+  ['row', 3],
+  ['menu', 0],
+]);
+
+/**
+ * A container is addressable from a scope when it sits at or BELOW it — how a panel-scope action
+ * reaches every view toolbar beneath it (ADR-0029 §6). Row scope gets its answer for free: ROW is
+ * deeper than every container, so it addresses none.
+ */
+export function containerInScope(container: string, scope: string): boolean {
+  const depth = CONTAINER_DEPTH.get(container);
+  return depth !== undefined && depth >= (SCOPE_DEPTH.get(scope) ?? 0);
+}
+
+/**
+ * Parse an action's `toolbars` map, dropping anything the server rejects — an unknown container, an
+ * unknown state, a non-object. The publish rules are the authority; this is the mirroring DROP, so a
+ * document that slipped past validation renders nothing rather than something invented.
+ */
+function toolbarMembership(raw: unknown): Record<string, 'pinned' | 'available'> | undefined {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) {
+    return undefined;
+  }
+  const out: Record<string, 'pinned' | 'available'> = {};
+  for (const [container, state] of Object.entries(raw as Record<string, unknown>)) {
+    if (
+      (TOOLBAR_CONTAINERS as readonly string[]).includes(container) &&
+      (state === 'pinned' || state === 'available')
+    ) {
+      out[container] = state;
+    }
+  }
+  return Object.keys(out).length > 0 ? out : undefined;
+}
+
 function interpretAction(
   raw: Json,
   scope: ActionScope['kind'],
@@ -1766,6 +1950,12 @@ function interpretAction(
   if (control === null) {
     return null; // an unrecognized control — never render it as something else
   }
+  const declaredPlacement = str(raw['placement']);
+  const placement =
+    declaredPlacement === '' || (deps.schema19 && RETIRED_PLACEMENTS.has(declaredPlacement))
+      ? undefined
+      : declaredPlacement;
+  const toolbars = deps.schema19 ? toolbarMembership(raw['toolbars']) : undefined;
   const isToggle = control === 'toggle';
   // Icons are exclusive BY CONTROL TYPE (§4). A toggle declaring a single `icon` would render the same
   // glyph in both states; a button declaring `icons` would render none. Both are drops, not fallbacks.
@@ -1886,9 +2076,13 @@ function interpretAction(
     ...(enabledWhen ? { enabledWhen } : {}),
     ...(visibleWhen ? { visibleWhen } : {}),
     ...(selectionSpec(raw['selection']) ? { selection: selectionSpec(raw['selection']) } : {}),
-    ...(str(raw['placement']) ? { placement: str(raw['placement']) } : {}),
+    ...(placement !== undefined ? { placement } : {}),
     ...(str(raw['menuLocation']) ? { menuLocation: str(raw['menuLocation']) } : {}),
-    ...(raw['primary'] === true ? { primary: true } : {}),
+    // `primary` and the two toolbar placements are publish ERRORS at 1.9 and dropped here, so a
+    // document that slipped past an older validator cannot render from a field 1.9 retired.
+    ...(!deps.schema19 && raw['primary'] === true ? { primary: true } : {}),
+    ...(deps.schema19 ? { pinModel: true } : {}),
+    ...(toolbars !== undefined ? { toolbars } : {}),
     ...(control !== undefined ? { control } : {}),
     ...(icons !== undefined ? { icons } : {}),
     ...(state?.kind === 'when' || state?.kind === 'table' ? { state } : {}),
@@ -1923,7 +2117,14 @@ function toggleIcons(value: unknown): { on: IconRef; off: IconRef } | undefined 
  */
 function buildActions(root: Json, actions: ActionRegistry, deps: ActionDeps): MenuModel[] {
   for (const raw of arr(root['actions']).map(obj)) {
-    const action = interpretAction(raw, 'global', deps);
+    const interpreted = interpretAction(raw, 'global', deps);
+    // Global actions register through THIS path rather than `registerActions`, and so had never been
+    // given the §7 scope-qualified wire id that path mints — a pre-existing gap, harmless while nothing
+    // addressed a global action, and load-bearing now that a pin entry names one.
+    const scopedId =
+      interpreted === null ? undefined : scopedActionId({ kind: 'global' }, interpreted.id);
+    const action =
+      interpreted === null || scopedId === undefined ? interpreted : { ...interpreted, scopedId };
     if (action && !actions.register({ kind: 'global' }, action)) {
       console.warn(
         `[actions] duplicate action name "${action.id}" — dropping the later declaration`
@@ -2094,6 +2295,8 @@ function interpretParam(p: Json): FieldDeclaration {
 interface ActionDeps {
   commands: Map<string, CommandDefinition>;
   tables: Map<string, TableModel>;
+  /** metadataVersion 1.9+: the pin model governs toolbar membership (ADR-0029 §6). */
+  schema19: boolean;
 }
 
 function registerActions(

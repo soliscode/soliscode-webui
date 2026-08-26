@@ -143,6 +143,7 @@ import {
 import { collectArrayBulkValues, invokeBulkPerRow } from './bulk-invoke.js';
 import { readThemePreference, writeThemePreference } from './theme-preference-cache.js';
 import { readPins, togglePin } from './pin-policy.js';
+import { PinEditor } from './pin-editor.js';
 import { registerThemeWidgets, ThemeEngineContext } from './theme-widgets.js';
 import { TopbarPins } from './topbar-pins.js';
 import {
@@ -1193,8 +1194,9 @@ function MainShell({
       toggle: (id: string, scope: 'global' | 'app' | 'panel' | 'view') => {
         void togglePin(id, scope, {
           accessor: accessorFor(scope),
+          container: 'topbar',
           defaultList: defaultPins,
-          resolvesHere: pinnable,
+          pinnableHere: pinnable,
           frameworkIds: FRAMEWORK_PINNABLE_IDS,
         });
       },
@@ -1422,6 +1424,19 @@ function MainShell({
           }}
           actions={settingActions}
           pinning={pinningApi}
+          // The pin editor is a render SLOT: it resolves `action:` entries through the action
+          // registry, which the settings package deliberately knows nothing about (ADR-0029 §6).
+          pinEditor={(scope) => (
+            <PinEditor
+              service={settingsService}
+              actions={model.actions}
+              appId={model.app.id}
+              scope={scope}
+              onAction={(action, detail) => {
+                connection.recordAction(action, { detail });
+              }}
+            />
+          )}
         />
       ),
     }),

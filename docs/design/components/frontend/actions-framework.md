@@ -104,8 +104,12 @@ scope *sets* differ — actions add a **row** scope and key the view scope per *
   "icon": "edit",                   // named icon token (built-in inline-SVG registry) or { "asset": "icons/amend.svg" }
   "description": "Amend the order", // hover tooltip (optional)
   "menuLocation": "Order/Amend",    // hierarchical menu path (menu surfaces)
-  "placement": "toolbar",           // menu | toolbar | context | row-inline | overflow (optional)
-  "primary": true,                  // promote to a visible button vs the overflow menu (optional)
+  "placement": "menu",              // menu | context | row-inline (optional)
+                                    // `toolbar` / `overflow` were RETIRED at metadataVersion 1.9
+  "toolbars": {                     // 1.9+ (ADR-0029 §6): per-container toolbar membership.
+    "view-toolbar": "pinned"        //   "pinned" = pinnable AND in that container's default pin
+  },                                //   list; "available" = pinnable, off by default; absent =
+                                    //   not pinnable there. Replaces `primary`.
   "requiredRoles": ["trader"],      // optional client-side HIDE hint (server authz authoritative); client hiding DEFERRED (see the ADR amendment)
   "enabledWhen": "status == 'OPEN'",// optional action-expression over the context (see Resolution)
   "visibleWhen": "true",            // optional action-expression; default visible
@@ -178,6 +182,7 @@ forms-engine's prefill mapping rather than introducing a second spelling (CLAUDE
 
 ```ts
 type ActionScope = 'global' | 'panel' | 'view' | 'row';
+// `toolbar` and `overflow` are =<1.8 only — the pin model replaced them at 1.9 (ADR-0029 §6).
 type Placement = 'menu' | 'toolbar' | 'context' | 'row-inline' | 'overflow';
 type IconRef = string | { asset: string };
 
@@ -192,7 +197,8 @@ type ActionTarget =
 
 interface ActionModel {                 // resolved from metadata
   name: string; label: string; icon?: IconRef; scope: ActionScope;
-  menuLocation?: string; placement: Placement; primary: boolean;
+  menuLocation?: string; placement: Placement; primary: boolean; // `primary` =<1.8 only
+  toolbars?: Record<'topbar' | 'panel-header' | 'view-toolbar', 'pinned' | 'available'>; // 1.9+
   selection?: { mode: 'single' | 'multi'; min?: number; max?: number };
   enabledWhen?: string; visibleWhen?: string; requiredRoles: string[];
   target: ActionTarget;
@@ -299,6 +305,11 @@ gets no such path — a blank bind **is** a parse error on both sides.
   item into a generated global action (fully rendered through the action-derived tree; separators/order
   stay menu-layout data), so `menus[]` keeps working. Demoting `menus[]` to ordering/grouping hints only
   is the later target, once the action schema grows explicit ordering/grouping (see Migration).
+> **From metadataVersion 1.9** the inline/overflow split below is the USER's pin list, not a declared
+> flag: `toolbars` says which container an action may be pinned to (and which pins it by default), and
+> the overflow remains every own-scope action's default home until ADR-0029 slice 3 builds the
+> per-surface menus that replace it. The `primary` wording in this section describes =<1.8.
+
 - **Panel header** (panel) — `primary` actions as toolbar buttons, the rest in the header overflow
   menu, beside the framework built-ins (close/float/pop-out — #118, #119) the layout manager already
   renders. **As built (B3c, see the ADR's 2026-07-20 amendment)** this is a panel-level *content*
@@ -310,7 +321,9 @@ gets no such path — a blank bind **is** a parse error on both sides.
 - **View toolbar / context menu** (view) — selection-aware; an action with `selection.min` is
   disabled until the selection satisfies it. The toolbar shares the panel header's inline/overflow
   split (same `toolbarSlot` predicate + overflow menu), so the two surfaces can't drift.
-- **Row** (row) — `rowActions[]` as the right-click context menu and, for `primary` ones, inline
+- **Row** (row) — `rowActions[]` as the right-click context menu and, for `placement: "row-inline"`
+  ones, inline (this line previously said `primary`, which was never what the code did — the inline
+  row affordance has always been the explicit `row-inline` placement, and row scope is not pinnable)
   hover buttons. Inline **cell editing** stays governed by `editable[]` (grid.md); `rowActions` are
   row-level operations.
 

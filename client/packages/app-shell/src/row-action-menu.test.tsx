@@ -7,7 +7,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { ScopedAction } from './action-toolbar.js';
 import { buildScopeContext } from './action-context.js';
 import type { ActionModel } from './interpreter.js';
-import { RowActionMenu } from './row-action-menu.js';
+import { RowActionMenu, showsInRowMenu } from './row-action-menu.js';
 import { TogglePendingStore } from './toggle-pending.js';
 
 function settings(): SettingsService {
@@ -210,5 +210,43 @@ describe('RowActionMenu — a BOUND toggle still dismisses the menu (round 3)', 
     expect(screen.getByRole('button', { name: 'Active' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Active' }));
     expect(onDismiss).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('showsInRowMenu and the pin model (ADR-0029 §6, slice 2)', () => {
+  const rowAction = (pinModel: boolean): ScopedAction => ({
+    action: {
+      id: 'cancel',
+      label: 'Cancel',
+      target: { kind: 'builtin', action: 'settings' },
+      menuLocation: 'Cancel',
+      ...(pinModel ? { pinModel: true } : {}),
+    },
+    scope: 'row',
+  });
+
+  it('=<1.8: a menuLocation row action is hidden from the row menu', () => {
+    expect(showsInRowMenu(rowAction(false))).toBe(false);
+  });
+
+  it('1.9: it shows — otherwise slice 3 would empty every row context menu', () => {
+    // The twin of `toolbarSlot`'s rule, and the one this slice's own proposal missed. §5 requires
+    // `menuLocation` on EVERY action from 1.9, including row scope, so leaving this in place would
+    // hide every row action the moment the field became mandatory.
+    expect(showsInRowMenu(rowAction(true))).toBe(true);
+  });
+
+  it('1.9: an unplaced row action keeps its default home, as it always had', () => {
+    expect(
+      showsInRowMenu({
+        action: {
+          id: 'plain',
+          label: 'Plain',
+          target: { kind: 'builtin', action: 'settings' },
+          pinModel: true,
+        },
+        scope: 'row',
+      })
+    ).toBe(true);
   });
 });

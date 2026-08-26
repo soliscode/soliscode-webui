@@ -9507,6 +9507,740 @@
           }
         ]
       }
+    },
+    {
+      "name": "1.9 is a known metadataVersion",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "menuLocation": "File/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "`toolbars` at 1.8: tolerated as an unknown field, and IGNORED by the client",
+      "metadata": {
+        "metadataVersion": "1.8",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "primary": true,
+            "toolbars": {
+              "topbar": "pinned"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "`primary` at 1.9: rejected, and the error names its replacement",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "primary": true,
+            "menuLocation": "File/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["'primary' was removed at metadataVersion 1.9"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "`placement: \"toolbar\"` at 1.9: rejected (the pin model replaced it)",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "placement": "toolbar",
+            "menuLocation": "File/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["placement 'toolbar' was removed at metadataVersion 1.9"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "`placement: \"overflow\"` at 1.9: rejected (the pin model replaced it)",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "placement": "overflow",
+            "menuLocation": "File/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["placement 'overflow' was removed at metadataVersion 1.9"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "`primary` at 1.8: still accepted — the legacy toolbar split stays alive below 1.9",
+      "metadata": {
+        "metadataVersion": "1.8",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "primary": true,
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "toolbars: a global action pinned into the topbar",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "toolbars": {
+              "topbar": "pinned"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "toolbars: \"available\" is a legal state (offerable, not rendered)",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "toolbars": {
+              "topbar": "available"
+            },
+            "menuLocation": "File/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "toolbars: an unknown container is rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "toolbars": {
+              "sidebar": "pinned"
+            },
+            "menuLocation": "File/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown toolbar container 'sidebar'"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "toolbars: `menubar` is a chrome container but NOT a toolbar — rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "toolbars": {
+              "menubar": "pinned"
+            },
+            "menuLocation": "File/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown toolbar container 'menubar'"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "toolbars: `row` is a chrome container but NOT a toolbar — rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "toolbars": {
+              "row": "pinned"
+            },
+            "menuLocation": "File/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["unknown toolbar container 'row'"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "toolbars: an unknown membership value is rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "toolbars": {
+              "topbar": "maybe"
+            },
+            "menuLocation": "File/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["toolbar membership must be one of"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "toolbars: a VIEW action naming `topbar` is rejected — above its scope",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "zoom",
+                  "label": "Zoom",
+                  "toolbars": {
+                    "topbar": "pinned"
+                  },
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["which is above it"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "toolbars: a PANEL action naming `view-toolbar` is accepted — the inherited opt-in",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "actions": [
+              {
+                "name": "export",
+                "label": "Export",
+                "toolbars": {
+                  "view-toolbar": "pinned"
+                },
+                "target": {
+                  "builtin": "settings"
+                }
+              }
+            ],
+            "view": {
+              "id": "grid",
+              "type": "custom"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "toolbars: a ROW action can name no container — every toolbar is above row scope",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "toolbars": {
+                      "view-toolbar": "pinned"
+                    },
+                    "placement": "context",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["which is above it"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "toolbars: an empty map is accepted and inert",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "toolbars": {},
+            "menuLocation": "File/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "toolbars: a non-object is rejected",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "toolbars": ["topbar"],
+            "menuLocation": "File/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["toolbars must be an object"]
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: an action name that is not an identifier is rejected (it must be spellable)",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save/now",
+            "label": "Save/Now",
+            "menuLocation": "File/Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["must be a namespaced identifier from metadataVersion 1.9"]
+      },
+      "client": {
+        "actionIds": ["save/now"]
+      }
+    },
+    {
+      "name": "1.8: the same name is accepted — the identifier rule is 1.9-only",
+      "metadata": {
+        "metadataVersion": "1.8",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save/now",
+            "label": "Save/Now",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save/now"]
+      }
+    },
+    {
+      "name": "toolbars on a view action whose view declares NO id: rejected (unpinnable)",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "zoom",
+                  "label": "Zoom",
+                  "toolbars": {
+                    "view-toolbar": "pinned"
+                  },
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": false,
+        "errorsContain": ["declares no 'id' cannot be pinned"]
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "toolbars on a view action whose view DECLARES an id: accepted",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "PANEL.X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "actions": [
+                {
+                  "name": "zoom",
+                  "label": "Zoom",
+                  "toolbars": {
+                    "view-toolbar": "pinned"
+                  },
+                  "target": {
+                    "builtin": "settings"
+                  }
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: an action declaring no placement at all is ACCEPTED — slice 2 keeps the overflow fallback",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
+    },
+    {
+      "name": "1.9: an unplaced ROW action is accepted — the row context menu is its default home",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "panels": [
+          {
+            "id": "panel.x",
+            "title": "X",
+            "view": {
+              "id": "grid",
+              "type": "custom",
+              "config": {
+                "rowActions": [
+                  {
+                    "name": "cancel",
+                    "label": "Cancel",
+                    "target": {
+                      "builtin": "settings"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": []
+      }
+    },
+    {
+      "name": "1.9: `available` alone is accepted — it makes an action pinnable, and pinnable is not a surface",
+      "metadata": {
+        "metadataVersion": "1.9",
+        "app": {
+          "id": "a",
+          "version": "1"
+        },
+        "actions": [
+          {
+            "name": "save",
+            "label": "Save",
+            "toolbars": {
+              "topbar": "available"
+            },
+            "target": {
+              "builtin": "settings"
+            }
+          }
+        ]
+      },
+      "server": {
+        "valid": true
+      },
+      "client": {
+        "actionIds": ["save"]
+      }
     }
   ]
 }

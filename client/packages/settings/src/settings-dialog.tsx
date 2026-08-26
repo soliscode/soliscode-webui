@@ -1,5 +1,5 @@
 import { Alert, Button, Space, Tabs, Tag, Typography } from 'antd';
-import { useEffect, useMemo, useReducer, useState, type ReactElement } from 'react';
+import { useEffect, useMemo, useReducer, useState, type ReactElement, type ReactNode } from 'react';
 
 import type { SettingsService } from './settings-service.js';
 import type { Scope, SettingDeclaration, SettingsContext } from './types.js';
@@ -31,6 +31,15 @@ export interface SettingsDialogProps {
     isPinned: (id: string, scope: Scope) => boolean;
     toggle: (id: string, scope: Scope) => void;
   };
+  /**
+   * The per-container pin editor (ADR-0029 §6), rendered at the top of each scope tab.
+   *
+   * A RENDER SLOT rather than a component this package owns, because a pin list holds `action:` entries
+   * and resolving those needs the action registry — which lives in the shell. ADR-0023 fences
+   * `SettingDeclaration` `type: "action"` to framework-emitted items, so app actions must not be
+   * modelled as settings rows just to make them renderable here.
+   */
+  pinEditor?: (scope: Scope) => ReactNode;
 }
 
 /**
@@ -62,6 +71,7 @@ export function SettingsDialog({
   onAction,
   actions,
   pinning,
+  pinEditor,
 }: SettingsDialogProps): ReactElement {
   const tabs = useMemo<ScopeTab[]>(
     () => [
@@ -100,45 +110,49 @@ export function SettingsDialog({
           return {
             key: tab.key,
             label: tab.label,
-            children:
-              decls.length === 0 ? (
-                <Typography.Text type="secondary">
-                  No configurable settings at this scope.
-                </Typography.Text>
-              ) : (
-                <div>
-                  {ordered.map(([group, members]) => (
-                    <div key={group || '(ungrouped)'} data-settings-group={group}>
-                      {group !== '' && (
-                        <Typography.Title level={5} style={{ marginTop: 12 }}>
-                          {group}
-                        </Typography.Title>
-                      )}
-                      {members.map((decl) =>
-                        decl.type === 'action' ? (
-                          <ActionRow
-                            key={decl.id}
-                            decl={decl}
-                            handler={actions?.[decl.id]}
-                            pinning={pinning}
-                            scope={tab.scope}
-                          />
-                        ) : (
-                          <SettingRow
-                            key={decl.id}
-                            service={service}
-                            decl={decl}
-                            scope={tab.scope}
-                            ctx={tab.ctx}
-                            onAction={onAction}
-                            pinning={pinning}
-                          />
-                        )
-                      )}
-                    </div>
-                  ))}
-                </div>
-              ),
+            children: (
+              <div>
+                {pinEditor?.(tab.scope)}
+                {decls.length === 0 ? (
+                  <Typography.Text type="secondary">
+                    No configurable settings at this scope.
+                  </Typography.Text>
+                ) : (
+                  <div>
+                    {ordered.map(([group, members]) => (
+                      <div key={group || '(ungrouped)'} data-settings-group={group}>
+                        {group !== '' && (
+                          <Typography.Title level={5} style={{ marginTop: 12 }}>
+                            {group}
+                          </Typography.Title>
+                        )}
+                        {members.map((decl) =>
+                          decl.type === 'action' ? (
+                            <ActionRow
+                              key={decl.id}
+                              decl={decl}
+                              handler={actions?.[decl.id]}
+                              pinning={pinning}
+                              scope={tab.scope}
+                            />
+                          ) : (
+                            <SettingRow
+                              key={decl.id}
+                              service={service}
+                              decl={decl}
+                              scope={tab.scope}
+                              ctx={tab.ctx}
+                              onAction={onAction}
+                              pinning={pinning}
+                            />
+                          )
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            ),
           };
         })}
       />

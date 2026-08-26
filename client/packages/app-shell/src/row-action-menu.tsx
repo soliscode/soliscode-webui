@@ -33,7 +33,10 @@ export function showsInRowMenu({ action, scope }: ScopedAction): boolean {
   if (placement !== undefined && NON_MENU_PLACEMENTS.has(placement)) {
     return false;
   }
-  if (action.menuLocation !== undefined) {
+  if (action.menuLocation !== undefined && action.pinModel !== true) {
+    // =<1.8 ONLY — the row-menu twin of the rule in `toolbarSlot`, and the one that was missed at the
+    // gate. §5 requires `menuLocation` on every action from 1.9, so leaving this in place would empty
+    // every row context menu the moment slice 3 lands.
     return false;
   }
   return scope === 'row'

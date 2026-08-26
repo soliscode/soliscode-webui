@@ -1,19 +1,62 @@
 /**
- * Topbar pin-list policy (ADR-0023 §1/§4): the SINGLE reader/writer for `chrome.topbar.pins`.
- * The generic settings resolver treats the value as an opaque string; all structural rules live
- * here — parse-or-default, normalization (first-wins dedupe, 32-entry cap), copy-on-write for a
- * first App-tab toggle, and the scope-aware stale prune on write. Render never writes.
+ * Pin-list policy (ADR-0023 §1/§4, generalised per container by ADR-0029 §6): the SINGLE reader/writer
+ * for every `chrome.<container>.pins`. The generic settings resolver treats the value as an opaque
+ * string; all structural rules live here — parse-or-default, normalization, copy-on-write for a first
+ * App-tab toggle, reorder, reset, and the scope-aware stale prune on write. Render never writes.
+ *
+ * One list per container holds TWO kinds of entry: bare settings ids (ADR-0023) and `action:`-prefixed
+ * scope-qualified action ids (ADR-0029 §6), which is why `action:` is a reserved settings namespace from
+ * metadataVersion 1.9.
  */
-import type { Scope, SettingsAccessor } from '@soliscode/settings';
+import type { Scope, SettingsAccessor, SettingsService } from '@soliscode/settings';
 
-export const TOPBAR_PINS_ID = 'chrome.topbar.pins';
+import type { ToolbarContainer } from './interpreter.js';
 
-/** The normalization cap: entries beyond it drop on read (ADR-0023 stored-value contract). */
+/** The setting each container's pin list is stored in. */
+export function pinsSettingId(container: ToolbarContainer): string {
+  return `chrome.${container}.pins`;
+}
+
+/** ADR-0023's id, unchanged — the topbar list is still the one settings items may join. */
+export const TOPBAR_PINS_ID = pinsSettingId('topbar');
+
+/**
+ * The scopes each container's list may be written at.
+ *
+ * `topbar` keeps ADR-0023's `[global, app]`. The other two are **app-scope only**, and that is a
+ * decision rather than an omission: a global-scope list is shared by every app, and ADR-0023 could
+ * store one safely only because its entries were the three app-invariant framework ids. A
+ * `view-toolbar` list contains nothing app-invariant, and the cascade finds a global value before a
+ * declaration default — so a global copy written in app A would shadow app B's emitted default with
+ * ids that do not resolve in B, and B's toolbars would render empty.
+ */
+export const PIN_SCOPES: Readonly<Record<ToolbarContainer, readonly Scope[]>> = {
+  topbar: ['global', 'app'],
+  'panel-header': ['app'],
+  'view-toolbar': ['app'],
+};
+
+/**
+ * How many pins one RENDERED SURFACE shows. ADR-0023 capped the stored list, which meant the same
+ * thing while every entry rendered in one place. A `view-toolbar` list is now the union of every pinned
+ * action across every view in the app, so capping the list would silently drop the tail of a document
+ * that publishes clean — and under specificity-first ordering the entries cut would be the *global*
+ * ones, which are exactly those appearing on every toolbar. Capping what a surface renders keeps the
+ * number's original meaning: how many affordances fit in one strip.
+ */
 export const MAX_PINS = 32;
 
-/** First-wins dedupe + cap. */
-function normalize(ids: string[]): string[] {
-  return [...new Set(ids)].slice(0, MAX_PINS);
+/** First-wins dedupe. Ordering is the user's; only duplicates are removed. */
+function normalize(ids: readonly string[]): string[] {
+  return [...new Set(ids)];
+}
+
+/**
+ * What one surface renders, after it has filtered the list to entries it can resolve. Generic because
+ * the topbar caps ids and a toolbar caps resolved members — the cap belongs to the SURFACE either way.
+ */
+export function capSurface<T>(entries: readonly T[]): T[] {
+  return entries.slice(0, MAX_PINS);
 }
 
 /** Parse a stored pin-list string; null when structurally invalid (→ caller falls back). */
@@ -37,34 +80,52 @@ function parsePins(raw: unknown): string[] | null {
  * emitted DEFAULT list (an invalid scoped value masks lower scopes — accepted, ADR-0023 — and
  * self-heals on the next write). The default comes from the emitted declaration.
  */
-export function readPins(accessor: SettingsAccessor, defaultList: string[]): string[] {
-  return parsePins(accessor.get<string | undefined>(TOPBAR_PINS_ID)) ?? normalize(defaultList);
+export function readPins(
+  accessor: SettingsAccessor,
+  defaultList: readonly string[],
+  id: string = TOPBAR_PINS_ID
+): string[] {
+  return parsePins(accessor.get<string | undefined>(id)) ?? normalize(defaultList);
 }
 
 export interface PinWriteContext {
   accessor: SettingsAccessor;
+  /** Which container's list is being written — the prune predicate is container-specific. */
+  container: ToolbarContainer;
   /** The emitted declaration's default list (the copy-on-write seed when no override exists). */
-  defaultList: string[];
+  defaultList: readonly string[];
   /**
-   * The scope-aware prune predicate (ADR-0023 §1): whether `id` currently resolves to a
-   * pinnable item IN THIS APP. On an `app`-scope write, anything failing it prunes; on a
-   * `global`-scope write only stale FRAMEWORK ids prune — app-declared ids unknown here are
-   * PRESERVED (they may be a valid pin in another app).
+   * Whether `id` is pinnable in THIS CONTAINER anywhere in this app — **instance-agnostic**.
+   *
+   * This is deliberately NOT the render-time predicate, and conflating the two is a data-loss bug
+   * rather than an untidiness: a write rewrites the whole list, so if "resolves" meant "resolves on the
+   * surface I am looking at", one reorder performed on `panel.prices`'s toolbar would silently delete
+   * every `panel.blotter` entry from the app-scoped list. It is also container-AWARE, or a view-only
+   * action would survive in the topbar list forever.
    */
-  resolvesHere: (id: string) => boolean;
+  pinnableHere: (id: string) => boolean;
   /** Framework ids are app-invariant: stale ones prune at EITHER scope. */
   frameworkIds: readonly string[];
 }
 
-/** The prune rule for one write (see {@link PinWriteContext.resolvesHere}). */
+/** The prune rule for one write (see {@link PinWriteContext.pinnableHere}). */
 function prune(ids: string[], scope: Scope, ctx: PinWriteContext): string[] {
   return ids.filter((id) => {
-    if (ctx.resolvesHere(id)) {
+    if (ctx.pinnableHere(id)) {
       return true;
     }
     const isFramework = ctx.frameworkIds.includes(id);
     return scope === 'global' && !isFramework;
   });
+}
+
+/** Persist `next` at `scope`, normalized and pruned — the one place a pin list is written. */
+function write(next: string[], scope: Scope, ctx: PinWriteContext): Promise<void> {
+  return ctx.accessor.set(
+    pinsSettingId(ctx.container),
+    JSON.stringify(prune(normalize(next), scope, ctx)),
+    scope
+  );
 }
 
 /**
@@ -74,11 +135,76 @@ function prune(ids: string[], scope: Scope, ctx: PinWriteContext): string[] {
  * scope-aware-pruned form.
  */
 export function togglePin(id: string, scope: Scope, ctx: PinWriteContext): Promise<void> {
-  const current = readPins(ctx.accessor, ctx.defaultList);
+  const current = readPins(ctx.accessor, ctx.defaultList, pinsSettingId(ctx.container));
   const next = current.includes(id) ? current.filter((p) => p !== id) : [...current, id];
-  return ctx.accessor.set(
-    TOPBAR_PINS_ID,
-    JSON.stringify(prune(normalize(next), scope, ctx)),
-    scope
-  );
+  return write(next, scope, ctx);
+}
+
+/**
+ * Move `id` one place earlier (`-1`) or later (`+1`) in the list. A no-op at either end, and a no-op
+ * for an id that is not pinned — both return a resolved promise rather than writing, so a reorder
+ * control held down at the top of the list cannot churn the settings store.
+ */
+export function movePin(
+  id: string,
+  delta: -1 | 1,
+  scope: Scope,
+  ctx: PinWriteContext
+): Promise<void> {
+  const current = readPins(ctx.accessor, ctx.defaultList, pinsSettingId(ctx.container));
+  const from = current.indexOf(id);
+  const to = from + delta;
+  if (from < 0 || to < 0 || to >= current.length) {
+    return Promise.resolve();
+  }
+  const next = [...current];
+  const moved = next[from];
+  const displaced = next[to];
+  if (moved === undefined || displaced === undefined) {
+    return Promise.resolve();
+  }
+  next[to] = moved;
+  next[from] = displaced;
+  return write(next, scope, ctx);
+}
+
+/**
+ * Clear the override at `scope`, so the list falls back through the cascade.
+ *
+ * This is reset-to-**inherited**, not reset-to-app-default: clearing the App-scope override with a
+ * global override present falls back to the user's GLOBAL list, and only then to the emitted default.
+ * The editor labels it accordingly — a control named for an outcome it does not always produce is
+ * worse than one named for the mechanism.
+ */
+export function resetPins(scope: Scope, ctx: PinWriteContext): Promise<void> {
+  return ctx.accessor.reset(pinsSettingId(ctx.container), scope);
+}
+
+/** Parse an emitted pin declaration's `default` (a JSON array in a string), or an empty list. */
+function parsePinDefault(raw: unknown): string[] {
+  if (typeof raw !== 'string') {
+    return [];
+  }
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    return Array.isArray(parsed) ? (parsed as string[]).filter((e) => typeof e === 'string') : [];
+  } catch {
+    return [];
+  }
+}
+
+/**
+ * The effective list for one container: the user's stored value if any, else the emitted default.
+ *
+ * The default is read from the registered DECLARATION rather than recomputed, so the surface and the
+ * pin editor cannot disagree about what "unset" means.
+ */
+export function effectivePins(
+  service: SettingsService,
+  accessor: SettingsAccessor,
+  container: ToolbarContainer
+): string[] {
+  const id = pinsSettingId(container);
+  const declared = service.declarations().find((d) => d.id === id);
+  return readPins(accessor, parsePinDefault(declared?.default), id);
 }

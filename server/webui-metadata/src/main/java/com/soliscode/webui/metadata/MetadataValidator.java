@@ -78,7 +78,7 @@ public final class MetadataValidator {
     // The metadataVersions this validator knows; an unknown one is rejected at publish (doc 07
     // §Versioning, ADR-0022 extending ADR-0015). Rules may be version-conditional (see schema11).
     private static final Set<String> KNOWN_METADATA_VERSIONS =
-            Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8");
+            Set.of("1.0", "1.1", "1.2", "1.3", "1.4", "1.5", "1.6", "1.7", "1.8", "1.9");
 
     /** Framework-pinnable ids (ADR-0023): the only non-app ids {@code chrome.topbar.pins} may reference. */
     private static final Set<String> FRAMEWORK_PINNABLE_IDS =
@@ -229,6 +229,8 @@ public final class MetadataValidator {
         private boolean schema16;
         private boolean schema17;
         private boolean schema18;
+        /** True for metadataVersion 1.9+ (ADR-0029 §5/§6: the pin model and the required menu path). */
+        private boolean schema19;
 
         private Context(final JsonNode document) {
             this.root = document;
@@ -254,6 +256,7 @@ public final class MetadataValidator {
             this.schema16 = this.schema15 && !"1.5".equals(version);
             this.schema17 = this.schema16 && !"1.6".equals(version);
             this.schema18 = this.schema17 && !"1.7".equals(version);
+            this.schema19 = this.schema18 && !"1.8".equals(version);
             validateApp();
             collectIds();
             validateDataSources();
@@ -549,19 +552,24 @@ public final class MetadataValidator {
                 // (defaulted to view0, view1, … in document order), mirroring the client interpreter,
                 // so per-view workspace state keyed `<panelId>/<viewId>` never collides (doc 07).
                 final Set<String> viewIds = new HashSet<>();
+                // The panel id is threaded down so an action's Site can spell its scope-qualified pin
+                // id (ADR-0029 §6). Parsing it back out of `base` would work today and break the first
+                // time a path segment changes.
+                final String panelId = node.path("id").asText("");
                 final int[] nextLeaf = {0};
                 final int[] nodeCount = {0}; // total layout nodes visited in this panel (depth + fanout cap)
                 if (node.has("layout") && node.has("view")) {
                     err(base, "a panel declares exactly one of 'view' or 'layout', not both");
                 } else if (node.has("layout")) {
-                    validateLayout(node.path("layout"), base + "/layout", viewIds, nextLeaf, nodeCount, 1);
+                    validateLayout(node.path("layout"), base + "/layout", viewIds, nextLeaf, nodeCount, 1,
+                            panelId);
                 } else if (node.has("view")) {
-                    validateView(node.path("view"), base + "/view", viewIds, nextLeaf);
+                    validateView(node.path("view"), base + "/view", viewIds, nextLeaf, panelId);
                 } else {
                     err(base, "a panel requires a 'view' or a 'layout'");
                 }
                 // Panel-scope actions[] (ADR-0019 B5b): their own name namespace.
-                validateActionList(node.path("actions"), base + "/actions", Scope.PANEL);
+                validateActionList(node.path("actions"), base + "/actions", Scope.PANEL, panelId, null);
                 // Panel intent handlers (FDC3 `listensFor`, #69): each entry a non-empty string name.
                 final JsonNode intents = node.path("intents");
                 if (!intents.isMissingNode() && !intents.isNull()) {
@@ -587,7 +595,7 @@ public final class MetadataValidator {
          * all, and can never reach the client's unbounded interpret/mount recursion.
          */
         private boolean validateLayout(final JsonNode node, final String base, final Set<String> viewIds,
-                final int[] nextLeaf, final int[] nodeCount, final int depth) {
+                final int[] nextLeaf, final int[] nodeCount, final int depth, final String panelId) {
             if (++nodeCount[0] > MAX_LAYOUT_NODES) {
                 err(base, "layout has too many nodes (limit " + MAX_LAYOUT_NODES + ")");
                 return false;
@@ -606,12 +614,12 @@ public final class MetadataValidator {
                     final JsonNode child = children.get(j);
                     validateSize(child, base + "/children/" + j);
                     if (!validateLayout(child, base + "/children/" + j, viewIds, nextLeaf, nodeCount,
-                            depth + 1)) {
+                            depth + 1, panelId)) {
                         return false; // budget blown downstream — abort the whole traversal
                     }
                 }
             } else if (node.has("view")) {
-                validateView(node.path("view"), base + "/view", viewIds, nextLeaf);
+                validateView(node.path("view"), base + "/view", viewIds, nextLeaf, panelId);
             } else {
                 err(base, "a layout node requires 'children' (a split) or a 'view' (a leaf)");
             }
@@ -649,7 +657,7 @@ public final class MetadataValidator {
 
         /** A view (a content widget): a known type, a valid table (table views) + command (form views). */
         private void validateView(final JsonNode view, final String base, final Set<String> viewIds,
-                final int[] nextLeaf) {
+                final int[] nextLeaf, final String panelId) {
             final String explicitId = optionalViewId(view, base);
             final String viewId = explicitId.isEmpty() ? "view" + nextLeaf[0]++ : explicitId;
             if (!viewIds.add(viewId)) {
@@ -659,8 +667,12 @@ public final class MetadataValidator {
             validateViewContent(view, base);
             // View-scope actions[] and a table view's row-scope config.rowActions[] (ADR-0019 B5b): each is
             // its own name namespace.
-            validateActionList(view.path("actions"), base + "/actions", Scope.VIEW);
-            validateActionList(view.path("config").path("rowActions"), base + "/config/rowActions", Scope.ROW);
+            // An EXPLICIT id only: a defaulted `view0` is the validator's invention, not the author's,
+            // so an action beneath it has no id it could be pinned by (ADR-0029 §6, slice 5's lesson).
+            final String pinnableViewId = explicitId.isEmpty() ? null : explicitId;
+            validateActionList(view.path("actions"), base + "/actions", Scope.VIEW, panelId, pinnableViewId);
+            validateActionList(view.path("config").path("rowActions"), base + "/config/rowActions",
+                    Scope.ROW, panelId, pinnableViewId);
         }
 
         /**
@@ -1348,6 +1360,7 @@ public final class MetadataValidator {
                     return;
                 }
                 final String id = node.path("id").asText("");
+                ChromePins.checkSettingId(id, base + "/id", schema19, this::err);
                 for (final String prefix : RESERVED_SETTING_PREFIXES) {
                     if (id.startsWith(prefix)) {
                         err(base + "/id", "setting id namespace '" + prefix
@@ -1371,7 +1384,7 @@ public final class MetadataValidator {
          * name namespace (the client registry dedupes per scope, nearest-wins across the inheritance chain).
          */
         private void validateActions() {
-            validateActionList(root.path("actions"), "/actions", Scope.GLOBAL);
+            validateActionList(root.path("actions"), "/actions", Scope.GLOBAL, null, null);
         }
 
         /**
@@ -1383,7 +1396,8 @@ public final class MetadataValidator {
          * document that publishes can't silently drop an action client-side. `selection` and `intent`
          * are accepted; `mode`/`confirm` are checked by {@link ActionControls} (ADR-0029 §9b).
          */
-        private void validateActionList(final JsonNode actions, final String base, final Scope scope) {
+        private void validateActionList(final JsonNode actions, final String base, final Scope scope,
+                final String panelId, final String viewId) {
             if (actions.isMissingNode() || actions.isNull()) {
                 return;
             }
@@ -1411,8 +1425,9 @@ public final class MetadataValidator {
                 }
                 AssetRef.checkIcon(node.path("icon"), abase + "/icon", this::err);
                 final boolean targetRequired =
-                        ActionControls.check(node, abase, scope, this::err, root.path("settings"),
-                                root.path("commands"), root.path("tables"));
+                        ActionControls.check(node, abase,
+                                new ActionControls.Site(scope, panelId, viewId, schema19), this::err,
+                                root.path("settings"), root.path("commands"), root.path("tables"));
                 ActionControls.checkGuard(node, "enabledWhen", abase, this::err);
                 ActionControls.checkGuard(node, "visibleWhen", abase, this::err);
                 if (targetRequired) {
@@ -1596,68 +1611,9 @@ public final class MetadataValidator {
                             "labelStyle must be one of " + LABEL_STYLES);
                 }
             }
-            validateTopbarPins(chrome);
-        }
-
-        /**
-         * {@code chrome.topbar.pins} (ADR-0023): the app's DEFAULT topbar pin list. Validated (and
-         * honored by the client) only from metadataVersion 1.2 — in older documents the field is
-         * IGNORED here (unknown chrome subfields stay tolerated) and by the interpreter. Entries must
-         * be strings referencing either an app-declared setting whose scopes include {@code global}
-         * (the compact surface reads/writes the global value — an app-only setting could never honor
-         * a pinned write) or a framework-pinnable id. What publish guarantees is reference existence
-         * only; compact renderability is a client capability (the runtime skip is the documented
-         * contract for a valid-but-unpinnable id).
-         */
-        private void validateTopbarPins(final JsonNode chrome) {
-            final JsonNode pins = chrome.path("topbar").path("pins");
-            if (!schema12 || pins.isMissingNode() || pins.isNull()) {
-                return;
-            }
-            if (!pins.isArray()) {
-                err("/chrome/topbar/pins", "pins must be an array of setting ids");
-                return;
-            }
-            // Index only settings that SURVIVE client interpretation (interpretSettingDecl: a
-            // non-blank NUL-free id, a known type, ≥1 valid scope) AND include `global` — a pin
-            // to anything else is dead chrome even though the entry exists in the document.
-            final Set<String> globalAppIds = new HashSet<>();
-            final JsonNode settings = root.path("settings");
-            if (settings.isArray()) {
-                for (final JsonNode setting : settings) {
-                    final String sid = setting.path("id").asText("");
-                    if (sid.isBlank() || sid.indexOf('\u0000') >= 0
-                            || !CLIENT_SETTING_TYPES.contains(setting.path("type").asText(""))) {
-                        continue;
-                    }
-                    final JsonNode scopes = setting.path("scopes");
-                    boolean anyValid = false;
-                    boolean hasGlobal = false;
-                    if (scopes.isArray()) {
-                        for (final JsonNode scope : scopes) {
-                            final String token = scope.asText("");
-                            anyValid |= CLIENT_SETTING_SCOPES.contains(token);
-                            hasGlobal |= "global".equals(token);
-                        }
-                    }
-                    if (anyValid && hasGlobal) {
-                        globalAppIds.add(sid);
-                    }
-                }
-            }
-            for (int i = 0; i < pins.size(); i++) {
-                final JsonNode entry = pins.get(i);
-                final String pbase = "/chrome/topbar/pins/" + i;
-                if (!entry.isTextual() || entry.asText().isBlank()) {
-                    err(pbase, "pin must be a non-empty setting id string");
-                    continue;
-                }
-                final String id = entry.asText();
-                if (!globalAppIds.contains(id) && !FRAMEWORK_PINNABLE_IDS.contains(id)) {
-                    err(pbase, "pin '" + id + "' is not an app setting with global scope"
-                            + " or a framework-pinnable id " + new TreeSet<>(FRAMEWORK_PINNABLE_IDS));
-                }
-            }
+            ChromePins.checkTopbarPins(chrome, root.path("settings"), schema12, CLIENT_SETTING_TYPES,
+                    CLIENT_SETTING_SCOPES, FRAMEWORK_PINNABLE_IDS, this::err);
+            ChromePins.checkContainerPins(chrome, CHROME_CONTAINERS, schema19, this::err);
         }
 
         /**
