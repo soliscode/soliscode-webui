@@ -18,9 +18,18 @@ import com.soliscode.webui.plugin.spi.Plugin;
  *
  * <p><strong>The route is action → target command → source → running instance.</strong> An action's
  * own scope (global, panel, view, row) is a UI fact and says nothing about which plugin owns it, so
- * the routing goes through the command: the catalog knows the command's {@code source}, and the plugin
- * host knows which instance is currently serving that source. The action id still travels to the
- * plugin — it is what the plugin is being asked about — but it is not what selects the plugin.
+ * the routing goes through the command. The action id still travels to the plugin — it is what the
+ * plugin is being asked about — but it is not what selects the plugin.
+ *
+ * <p><strong>The source arrives with the request; the catalog is only asked for the schema.</strong>
+ * Both come from the active metadata, but not necessarily the same activation of it: the request was
+ * admitted against one snapshot, and a republish can land before this runs. Which half that matters
+ * for is not symmetric. Getting the SOURCE from a newer document would send the answer to a different
+ * plugin than the one the client is about to invoke, so it rides on the request, resolved from the
+ * snapshot that proved the action exists. The param SCHEMA is deliberately read live, because the
+ * answer is about to be submitted as a command and submission validates against the live catalog —
+ * validating here against anything else would reject values the command will accept, and accept
+ * values it will reject.
  *
  * <p><strong>Every failure fails ONE surface.</strong> A dropdown that cannot list its options, or a
  * form that cannot prefill, shows its declared fallback and an error; nothing here can fail a session.
@@ -61,21 +70,21 @@ final class PluginActionParamsService implements ActionParamsService {
     public Answer resolve(final Request request) {
         final CompiledCommand command = catalog.get().find(request.commandId()).orElse(null);
         if (command == null) {
-            // The index and the catalog are compiled from the same document, so this is a republish
-            // landing between them — transient, and honest to report as such.
+            // A republish landing between the admission and here. Transient, and reported as the
+            // action being gone rather than as a plugin fault, because that is what happened.
             return Answer.failed("ACTION_PARAMS_UNKNOWN_ACTION",
                     "no command '" + request.commandId() + "' in the active metadata");
         }
-        final Optional<Plugin> active = sources.activePlugin(command.sourceId());
+        final Optional<Plugin> active = sources.activePlugin(request.sourceId());
         if (active.isEmpty()) {
             return Answer.failed("ACTION_PARAMS_SOURCE_UNAVAILABLE",
-                    "no running source '" + command.sourceId() + "'");
+                    "no running source '" + request.sourceId() + "'");
         }
         if (!(active.get() instanceof final ActionPlugin plugin)) {
             // The deployment services action parameters — this action's plugin does not. Distinct from
             // ACTION_PARAMS_UNAVAILABLE, which is the whole deployment saying no.
             return Answer.failed("ACTION_PARAMS_NOT_SERVICED",
-                    "source '" + command.sourceId() + "' services no action parameters");
+                    "source '" + request.sourceId() + "' services no action parameters");
         }
         final ActionPlugin.ActionParams answer = plugin.params(new ActionPlugin.ActionParamsRequest(
                 request.actionId(), request.tableRef(), request.selectionKeys()));
@@ -106,13 +115,27 @@ final class PluginActionParamsService implements ActionParamsService {
             }
         }
         for (final Map.Entry<String, List<String>> entry : answer.options().entrySet()) {
-            if (paramOf(command, entry.getKey()) == null) {
+            final ParamValidator param = paramOf(command, entry.getKey());
+            if (param == null) {
                 return "options for unknown parameter '" + entry.getKey() + "' of command "
                         + command.commandId();
             }
             if (entry.getValue().size() > MAX_OPTIONS_PER_PARAM) {
                 return "parameter '" + entry.getKey() + "' offered " + entry.getValue().size()
                         + " options; the limit is " + MAX_OPTIONS_PER_PARAM;
+            }
+            for (final String option : entry.getValue()) {
+                // EVERY option through the parameter's own validator, exactly as a default goes. An
+                // option is a value the user is about to pick, so a list the command would reject is
+                // a dropdown whose every choice fails on submit — the same defect as a bad default,
+                // and checking only the param's NAME and the list's LENGTH could not see it. This is
+                // also what confines options to parameters a string can actually be a value of: an
+                // enum's declared set, or a string.
+                final Optional<String> rejected = param.validate(option);
+                if (rejected.isPresent()) {
+                    return "option '" + option + "' for '" + entry.getKey()
+                            + "' is not valid for that parameter: " + rejected.get();
+                }
             }
         }
         return null;

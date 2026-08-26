@@ -45,6 +45,13 @@ public record PluginDescriptor(String pluginId,
             throw new IllegalArgumentException(
                     "a data-source plugin must declare at least one capability");
         }
+        // ...and the inverse, which is the half that keeps the rule from being decorative. A
+        // capability is a DATA-SOURCE interaction shape, so a descriptor claiming SUBSCRIBE while
+        // implementing no data-source SPI is a contradiction — and one the host would route on.
+        if (spiVersion == null && !capabilities.isEmpty()) {
+            throw new IllegalArgumentException(
+                    "capabilities describe the data-source SPI; a plugin that implements none has none");
+        }
         capabilities = Set.copyOf(capabilities);
         patchableConfigKeys = Set.copyOf(patchableConfigKeys);
     }

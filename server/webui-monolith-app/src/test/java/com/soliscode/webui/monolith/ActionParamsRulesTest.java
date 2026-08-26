@@ -80,6 +80,36 @@ class ActionParamsRulesTest {
     }
 
     @Test
+    void aSelectionWithNoTableIsRefusedForAViewScopedAction() {
+        // The hole an "empty table_ref means nothing to check" rule left open: the RBAC check ALSO
+        // short-circuits on empty, so a row action could carry selection keys past both and reach a
+        // servicer with rows to look up and nothing saying where.
+        final ActionParamsGet get = request().setTableRef("").addSelectionKeys("O-1").build();
+
+        assertEquals("ACTION_PARAMS_UNKNOWN_ACTION", classify(get, true).code());
+    }
+
+    @Test
+    void noSelectionAndNoTableIsAnOrdinaryRequest() {
+        // The other side of that rule, and the reason it is not simply "the table is required": a view
+        // action opening a dropdown over NO selection has nothing to read, and refusing it would break
+        // the very request `optionsFromServer` describes.
+        assertNull(classify(request().setTableRef("").build(), true));
+    }
+
+    @Test
+    void unavailableWinsOverAnExpiredDeadline() {
+        // UNAVAILABLE is a DEPLOYMENT FACT the client acts on permanently — it stops asking and falls
+        // back to what its document declares. DEADLINE_EXCEEDED is transient and invites a retry.
+        // Reporting the transient one for the permanent condition would have every client on a slow
+        // server retry forever against a feature that is not there.
+        final ActionParamsGet get = request().setTableRef("t").setDeadlineMs(1).build();
+
+        assertEquals("ACTION_PARAMS_UNAVAILABLE",
+                ResumableSession.classifyActionParams(get, INDEX, "3", "e", false, true, 5_000L).code());
+    }
+
+    @Test
     void anActionDeclaredAgainstNoViewCarriesNoTableToMatch() {
         // A global or panel action is declared inside no view, so there is nothing to match against and
         // the entitlement check stands alone — the honest limit of what this can prove.
@@ -107,6 +137,18 @@ class ActionParamsRulesTest {
         final ActionParamsGet get = request().setTableRef("t").setDeadlineMs(500).build();
 
         assertNull(ResumableSession.classifyActionParams(get, INDEX, "3", "e", true, true, 499L));
+    }
+
+    @Test
+    void aDeadlineAbove2Pow31IsStillADeadline() {
+        // The field is a proto `uint32` and Java's accessor returns a SIGNED int, so this value
+        // arrives negative. Read with `> 0` it would mean "no deadline" — the check switching itself
+        // off for exactly the values that most want bounding, and silently.
+        final ActionParamsGet get =
+                request().setTableRef("t").setDeadlineMs(Integer.MIN_VALUE).build();
+
+        assertEquals("ACTION_PARAMS_DEADLINE_EXCEEDED", ResumableSession
+                .classifyActionParams(get, INDEX, "3", "e", true, true, 3_000_000_000L).code());
     }
 
     @Test

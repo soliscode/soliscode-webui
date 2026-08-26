@@ -483,6 +483,12 @@ public final class SwpEndpoint {
         // the work this server actually did. A receive timestamp is the only honest clock here — the
         // client's own deadline started earlier, and neither end can measure the other's.
         final long admittedNanos = System.nanoTime();
+        // The rate limit is checked HERE, before the filter — everything below this line is the cost
+        // it exists to bound (a full metadata filter, a second parse for the index, and a SHA-256 of
+        // the whole definition), and a bound applied after them would be bounding nothing.
+        if (!target.admitActionParams(src, correlation, tenure)) {
+            return;
+        }
         final String active = trustedAppId();
         final Optional<AppDefinition> definition =
                 metadata == null ? Optional.empty() : metadata.active(active);

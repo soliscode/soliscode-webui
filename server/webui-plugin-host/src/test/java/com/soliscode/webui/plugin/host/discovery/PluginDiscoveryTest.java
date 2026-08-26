@@ -280,6 +280,20 @@ class PluginDiscoveryTest {
     }
 
     @Test
+    void aServiceFileThatNamesNobodyIsNotAWayToPromiseAnSpiAndProvideNone(@TempDir final Path dir) {
+        // The gap in checking only that the UNION of providers is non-empty: a jar with a real
+        // data-source provider and an empty ActionPlugin service file passes the header gate (the
+        // header and the file are both present, so the iff-rule is satisfied) and then loads as if it
+        // had never promised the action SPI at all. It says it serves actions; it serves none.
+        PluginJars.builder(dir, "hollow.jar").className("acme.hollow.Plugin").pluginId("acme.hollow")
+                .dataSpi("0.1.0").manifestActionSpi("0.1.0").emptyActionServiceFile().build();
+
+        final PluginLoadException ex =
+                assertThrows(PluginLoadException.class, () -> PluginDiscovery.discover(dir));
+        assertTrue(ex.getMessage().contains("provides no ActionPlugin"), ex.getMessage());
+    }
+
+    @Test
     void actionManifestHeaderWithoutAServiceFileFails(@TempDir final Path dir) {
         // The mirror image: a header promising an SPI the jar never registers a provider for. Left
         // unchecked it is silent — the jar loads, serves data, and answers no action ever.

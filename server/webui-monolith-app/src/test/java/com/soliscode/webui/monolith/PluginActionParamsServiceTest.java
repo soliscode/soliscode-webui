@@ -42,14 +42,16 @@ class PluginActionParamsServiceTest {
             "monolith", 5_000L, Set.of(),
             List.of(ParamValidator.scalar("symbol", FieldType.STRING, true, Set.of(), null, null),
                     ParamValidator.scalar("qty", FieldType.INT64, true, Set.of(),
-                            BigDecimal.ONE, null)),
+                            BigDecimal.ONE, null),
+                    ParamValidator.scalar("side", FieldType.ENUM, false, Set.of("BUY", "SELL"),
+                            null, null)),
             Set.of());
 
     private static final CommandCatalog CATALOG = new CommandCatalog(Map.of("cmd.order", ORDER));
 
     private static ActionParamsService.Request request() {
-        return new ActionParamsService.Request(ActionId.parse(ACTION), ACTION, "cmd.order", "prices",
-                List.of("SYM1"));
+        return new ActionParamsService.Request(ActionId.parse(ACTION), ACTION, "cmd.order",
+                "prices-sim", "prices", List.of("SYM1"));
     }
 
     private static PluginActionParamsService serviceOver(final Plugin plugin) {
@@ -140,6 +142,59 @@ class PluginActionParamsServiceTest {
 
         assertEquals("ACTION_PARAMS_INVALID", answer.error().code());
         assertTrue(answer.error().message().contains("qty"), answer.error().message());
+    }
+
+    @Test
+    void theSourceComesFromTheREQUEST_notFromWhateverTheCatalogSaysNow() {
+        // Routing must not re-resolve the command: the request was admitted against one metadata
+        // snapshot, and a republish landing before this runs would point the same action at a
+        // different plugin than the one the client is about to invoke. Here the live catalog says
+        // `prices-sim` and the request says `other-src`; the request wins, so the resolver is asked
+        // about `other-src` and nothing is found there.
+        final ActionParamsService.Answer answer = new PluginActionParamsService(() -> CATALOG,
+                sourceId -> Optional.ofNullable("prices-sim".equals(sourceId)
+                        ? new RecordingActionPlugin(null) : null))
+                .resolve(new ActionParamsService.Request(ActionId.parse(ACTION), ACTION, "cmd.order",
+                        "other-src", "prices", List.of("SYM1")));
+
+        assertEquals("ACTION_PARAMS_SOURCE_UNAVAILABLE", answer.error().code());
+        assertTrue(answer.error().message().contains("other-src"), answer.error().message());
+    }
+
+    @Test
+    void anOptionTheParameterItselfWouldRejectIsRefused() {
+        // Checking the param's NAME and the list's LENGTH cannot see this: every option is a value the
+        // user is about to pick, so a list the command would reject is a dropdown whose every choice
+        // fails on submit — the same defect as a bad default, one interaction later.
+        final ActionParamsService.Answer answer = serviceOver(new RecordingActionPlugin(
+                ActionPlugin.ActionParams.of(Map.of(), Map.of("side", List.of("BUY", "HOLD")))))
+                .resolve(request());
+
+        assertEquals("ACTION_PARAMS_INVALID", answer.error().code());
+        assertTrue(answer.error().message().contains("HOLD"), answer.error().message());
+    }
+
+    @Test
+    void optionsInsideTheParametersOwnEnumSetAreAllowed() {
+        // The ACCEPT direction: a validator applied to options could reject everything and every
+        // rejection test would still pass.
+        final ActionParamsService.Answer answer = serviceOver(new RecordingActionPlugin(
+                ActionPlugin.ActionParams.of(Map.of(), Map.of("side", List.of("BUY", "SELL")))))
+                .resolve(request());
+
+        assertNull(answer.error(), "a declared enum value is a legal option");
+        assertEquals(List.of("BUY", "SELL"), answer.options().get("side"));
+    }
+
+    @Test
+    void optionsForAParameterAStringCannotBeAValueOfAreRefused() {
+        // `qty` is an int64. An option list is strings on the wire, so offering choices for it is
+        // offering values the command cannot take — caught by the same validator, not a second rule.
+        final ActionParamsService.Answer answer = serviceOver(new RecordingActionPlugin(
+                ActionPlugin.ActionParams.of(Map.of(), Map.of("qty", List.of("100", "200")))))
+                .resolve(request());
+
+        assertEquals("ACTION_PARAMS_INVALID", answer.error().code());
     }
 
     @Test

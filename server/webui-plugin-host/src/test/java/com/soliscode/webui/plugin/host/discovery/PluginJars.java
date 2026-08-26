@@ -126,6 +126,7 @@ final class PluginJars {
         private String descriptorActionSpi;
         private boolean descriptorActionSpiSet;
         private Boolean actionServiceFile;
+        private boolean emptyActionService;
         private String extraServiceClassName;
         private final List<String> bundledClasses = new ArrayList<>();
 
@@ -202,6 +203,17 @@ final class PluginJars {
         }
 
         /**
+         * Ship an action service file that names NOBODY — a real shape (an empty file, a file of only
+         * comments, a file naming a class the plugin's loader does not own) that promises the SPI and
+         * provides none of it.
+         */
+        Builder emptyActionServiceFile() {
+            this.actionServiceFile = true;
+            this.emptyActionService = true;
+            return this;
+        }
+
+        /**
          * Bundle the host's own copy of an SPI class INTO the jar — what a badly shaded plugin does.
          * Under child-first loading an unpinned copy shadows the host's, and every cast across the
          * boundary fails; this is how the parent-pinning policy is proved rather than assumed.
@@ -249,7 +261,7 @@ final class PluginJars {
                     writeServiceEntry(out, DATA_SERVICE, className, extraServiceClassName);
                 }
                 if (actionServiceFile != null ? actionServiceFile : implementsActions) {
-                    writeServiceEntry(out, ACTION_SERVICE, className);
+                    writeServiceEntry(out, ACTION_SERVICE, emptyActionService ? null : className);
                 }
             } catch (final IOException e) {
                 throw new UncheckedIOException("building plugin jar " + jar, e);

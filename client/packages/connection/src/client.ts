@@ -1186,8 +1186,14 @@ export function createConnectionClient(
         // The ONE deadline: what this caller waits for, and what the server is told it waits for. Two
         // numbers derived separately would drift, and the drift is invisible — the server would keep
         // running a plugin for a form that closed, or give up while the caller was still waiting.
+        // TRUNCATED, because this number is also written to a wire `uint32` and protobuf-es throws on
+        // a non-integer. `timeoutMs` is a public parameter on this client, not only a metadata-derived
+        // one: a fractional value would throw during frame encoding, so the request would never leave
+        // and the window would wait out its whole timer for a reply that was never sent. A NaN is
+        // worse — the timer fires at 0 AND the encode throws — so it is floored to the minimum here.
+        const requested = Math.trunc(request.timeoutMs ?? 0);
         const deadlineMs = Math.min(
-          Math.max(request.timeoutMs ?? 0, ACTION_PARAMS_TIMEOUT_MS),
+          Math.max(Number.isFinite(requested) ? requested : 0, ACTION_PARAMS_TIMEOUT_MS),
           ACTION_PARAMS_MAX_TIMEOUT_MS
         );
         const timer = setTimeout(() => {

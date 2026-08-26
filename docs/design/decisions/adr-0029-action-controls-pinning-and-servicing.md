@@ -570,10 +570,21 @@ is disabled with the error in its tooltip until the selection, the action or the
 disabled, not errored. Errors are for timeout, a failed request, a malformed reply, or missing data the
 request required.
 
-**Bounds, because a click-driven request still fans out across clients**: one in-flight request of this
-type per session, a session rate limit, a cap on selection keys, and caps on option count and bytes —
-beside the existing `MAX_LOCATE_PREFIX` / `MAX_RANGE_KEYS` constants. The deadline is the target
-command's `timeoutMs`, capped.
+**Bounds, because a click-driven request still fans out across clients**: a session rate limit, a cap on
+selection keys, and a cap on option count — beside the existing `MAX_LOCATE_PREFIX` / `MAX_RANGE_KEYS`
+constants. The deadline is the target command's `timeoutMs`, capped, and it now rides on the request
+(SWP 1.17) so the server can stop before a servicer runs.
+
+*Amended during implementation (slice 7).* This paragraph first asked for **one in-flight request per
+session** as well. Slice 6 added the field for it, and slice 7 found that nothing read it — a bound
+that had a comment and no effect, which is worse than none, because the next reader takes it for a
+guarantee. It is removed rather than completed, because it could not do the job it was named for: the
+cost is a metadata filter, a second parse and a SHA-256, all spent *before* a servicer is reached, so
+the only place a bound bites is before the filter — and an in-flight slot cannot refuse the request a
+user actually wants (the newest) without inverting the client's own supersession rule. **A per-session
+token bucket on `ACTION_PARAMS_GET`, checked before the filter, is what that bound should have been**,
+and it is what exists. A byte cap on options remains outstanding; the count cap bounds the reply in
+practice.
 
 **Server-side rules.** Defaults and options are **entitlement-filtered server-side** and not trusted
 from metadata; the returned values are re-validated against the current command param schema; and

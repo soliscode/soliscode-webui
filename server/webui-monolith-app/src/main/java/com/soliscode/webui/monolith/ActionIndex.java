@@ -63,13 +63,16 @@ public final class ActionIndex {
      * @param kind what it targets
      * @param commandId the target command id when {@link #kind()} is {@link TargetKind#COMMAND},
      *     otherwise the empty string — never null, so a caller cannot accidentally route on a null
+     * @param sourceId the data source of the target command, read from the SAME document — so
+     *     routing never resolves the command through a catalog that can be swapped underneath it.
+     *     Empty when {@link #kind()} is not {@link TargetKind#COMMAND}
      * @param viewTable the table of the VIEW that declares it, for a view- or row-scoped action;
      *     empty for a global or panel action, which is declared against no view. This is the only
      *     server-side statement of which table an action belongs to, and it comes from the document
      *     rather than from the request — which is the point: the request's {@code table_ref} is
      *     client-supplied and reaches a plugin that will read rows under it
      */
-    public record Entry(TargetKind kind, String commandId, String viewTable) { }
+    public record Entry(TargetKind kind, String commandId, String sourceId, String viewTable) { }
 
     /**
      * Index a definition as ONE PRINCIPAL sees it: filter first, then index.
@@ -109,19 +112,29 @@ public final class ActionIndex {
         } catch (final Exception e) {
             return empty(); // an unparseable definition indexes nothing; the caller reports separately
         }
+        // commandId → its source, from THIS document. One field read, not a second implementation of
+        // CommandCatalog: the catalog still owns compilation and validation, and this owns only the
+        // fact that has to come from the same snapshot as the action it routes.
+        final Map<String, String> commandSources = new HashMap<>();
+        for (final JsonNode command : root.path("commands")) {
+            final String commandId = command.path("id").asText("");
+            if (!commandId.isEmpty()) {
+                commandSources.put(commandId, command.path("source").asText(""));
+            }
+        }
         for (final JsonNode action : root.path("actions")) {
-            add(ids, ActionId.Kind.GLOBAL, "", "", action);
+            add(ids, commandSources, ActionId.Kind.GLOBAL, "", "", action);
         }
         for (final JsonNode panel : root.path("panels")) {
             final String panelId = panel.path("id").asText("");
             for (final JsonNode action : panel.path("actions")) {
-                add(ids, ActionId.Kind.PANEL, panelId, "", action);
+                add(ids, commandSources, ActionId.Kind.PANEL, panelId, "", action);
             }
             // A panel carries EITHER a single `view` OR a `layout` tree — never both, and never a
             // `views` array. A first draft walked one, which the schema has no such thing as: dead
             // code that looks exactly like coverage. This traversal mirrors MetadataValidator's.
-            indexView(ids, panelId, panel.path("view"));
-            indexLayout(ids, panelId, panel.path("layout"));
+            indexView(ids, commandSources, panelId, panel.path("view"));
+            indexLayout(ids, commandSources, panelId, panel.path("layout"));
         }
         return new ActionIndex(Map.copyOf(ids));
     }
@@ -147,7 +160,8 @@ public final class ActionIndex {
     }
 
     /** A view node's own actions and its row actions; recursion into splits is {@link #indexLayout}. */
-    private static void indexView(final Map<String, Entry> ids, final String panelId, final JsonNode view) {
+    private static void indexView(final Map<String, Entry> ids, final Map<String, String> commandSources,
+            final String panelId, final JsonNode view) {
         if (view.isMissingNode() || view.isNull()) {
             return;
         }
@@ -157,10 +171,10 @@ public final class ActionIndex {
         // client-supplied.
         final String viewTable = view.path("table").asText("");
         for (final JsonNode action : view.path("actions")) {
-            add(ids, ActionId.Kind.VIEW, panelId, viewId, viewTable, action);
+            add(ids, commandSources, ActionId.Kind.VIEW, panelId, viewId, viewTable, action);
         }
         for (final JsonNode action : view.path("config").path("rowActions")) {
-            add(ids, ActionId.Kind.ROW, panelId, viewId, viewTable, action);
+            add(ids, commandSources, ActionId.Kind.ROW, panelId, viewId, viewTable, action);
         }
     }
 
@@ -173,7 +187,8 @@ public final class ActionIndex {
      * it disagree. An action under an id-less view is therefore not addressable, which is a bounded
      * loss with a one-word fix in the document.
      */
-    private static void indexLayout(final Map<String, Entry> ids, final String panelId, final JsonNode node) {
+    private static void indexLayout(final Map<String, Entry> ids, final Map<String, String> commandSources,
+            final String panelId, final JsonNode node) {
         if (node.isMissingNode() || node.isNull()) {
             return;
         }
@@ -181,27 +196,28 @@ public final class ActionIndex {
         // node that is neither is a document the validator already rejected.
         if (node.path("children").isArray()) {
             for (final JsonNode child : node.path("children")) {
-                indexLayout(ids, panelId, child);
+                indexLayout(ids, commandSources, panelId, child);
             }
             return;
         }
-        indexView(ids, panelId, node.path("view"));
+        indexView(ids, commandSources, panelId, node.path("view"));
     }
 
-    private static void add(final Map<String, Entry> ids, final ActionId.Kind kind, final String panelId,
-            final String viewId, final JsonNode action) {
-        add(ids, kind, panelId, viewId, "", action);
+    private static void add(final Map<String, Entry> ids, final Map<String, String> commandSources,
+            final ActionId.Kind kind, final String panelId, final String viewId, final JsonNode action) {
+        add(ids, commandSources, kind, panelId, viewId, "", action);
     }
 
-    private static void add(final Map<String, Entry> ids, final ActionId.Kind kind, final String panelId,
-            final String viewId, final String viewTable, final JsonNode action) {
+    private static void add(final Map<String, Entry> ids, final Map<String, String> commandSources,
+            final ActionId.Kind kind, final String panelId, final String viewId, final String viewTable,
+            final JsonNode action) {
         final String name = action.path("name").asText("");
         if (name.isEmpty()) {
             return;
         }
         final String id = ActionId.format(kind, panelId, viewId, name);
         if (id != null) {
-            ids.put(id, target(action.path("target"), viewTable));
+            ids.put(id, target(action.path("target"), commandSources, viewTable));
         }
     }
 
@@ -210,20 +226,22 @@ public final class ActionIndex {
      * validator has already enforced that on the published document — so this reads rather than
      * re-decides, and anything it does not recognise is {@link TargetKind#NONE} rather than a guess.
      */
-    private static Entry target(final JsonNode target, final String viewTable) {
+    private static Entry target(final JsonNode target, final Map<String, String> commandSources,
+            final String viewTable) {
         final String command = target.path("command").asText("");
         if (!command.isEmpty()) {
-            return new Entry(TargetKind.COMMAND, command, viewTable);
+            return new Entry(TargetKind.COMMAND, command,
+                    commandSources.getOrDefault(command, ""), viewTable);
         }
         if (!target.path("openPanel").asText("").isEmpty()) {
-            return new Entry(TargetKind.OPEN_PANEL, "", viewTable);
+            return new Entry(TargetKind.OPEN_PANEL, "", "", viewTable);
         }
         if (!target.path("builtin").asText("").isEmpty()) {
-            return new Entry(TargetKind.BUILTIN, "", viewTable);
+            return new Entry(TargetKind.BUILTIN, "", "", viewTable);
         }
         if (!target.path("intent").asText("").isEmpty()) {
-            return new Entry(TargetKind.INTENT, "", viewTable);
+            return new Entry(TargetKind.INTENT, "", "", viewTable);
         }
-        return new Entry(TargetKind.NONE, "", viewTable);
+        return new Entry(TargetKind.NONE, "", "", viewTable);
     }
 }

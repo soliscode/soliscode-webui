@@ -43,11 +43,15 @@ public interface ActionParamsService {
      * @param actionId the same id as it arrived on the wire — what a servicer passes to a plugin
      * @param commandId the action's TARGET command, read from the same metadata snapshot that proved
      *     the action exists. Never blank: an action targeting anything else is rejected before here
+     * @param sourceId the data source that command names, from that SAME snapshot. Routing reads this
+     *     rather than looking the command up again, because the second lookup is against whatever is
+     *     active by then — and a republish landing between the two would route the answer to a
+     *     different plugin than the one the client is about to invoke
      * @param tableRef the table the selection belongs to; empty for a scope that has none
      * @param selectionKeys the selected row KEYS, already bounded by the frame handler
      */
-    record Request(ActionId.Parsed action, String actionId, String commandId, String tableRef,
-            List<String> selectionKeys) { }
+    record Request(ActionId.Parsed action, String actionId, String commandId, String sourceId,
+            String tableRef, List<String> selectionKeys) { }
 
     /** Resolve defaults and options for one action over one selection. */
     Answer resolve(Request request);

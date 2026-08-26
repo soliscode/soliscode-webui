@@ -131,12 +131,18 @@ public final class PluginDiscovery {
         loaders.add(loader);
         // Group by CLASS before constructing anything: a class listed in both service files must
         // become ONE plugin with one lifecycle, not two objects that each think they own its state.
+        //
+        // PER SPI, then unioned. Checking only that the union is non-empty would let a jar ship an
+        // empty (or comment-only, or host-classpath-only) service file for one SPI alongside a real
+        // one for the other, pass the header gate, and load as if it had never promised the first —
+        // which is the same silence the header/service-file iff-rule exists to break. A jar that says
+        // it serves an SPI must have a provider for it.
         final Set<Class<? extends Plugin>> classes = new LinkedHashSet<>();
         if (gates.servesData()) {
-            classes.addAll(providerClasses(jar, loader, DataSourcePlugin.class));
+            classes.addAll(requireProviders(jar, loader, DataSourcePlugin.class));
         }
         if (gates.servesActions()) {
-            classes.addAll(providerClasses(jar, loader, ActionPlugin.class));
+            classes.addAll(requireProviders(jar, loader, ActionPlugin.class));
         }
         if (classes.isEmpty()) {
             throw new PluginLoadException(name(jar)
@@ -145,6 +151,17 @@ public final class PluginDiscovery {
         for (final Class<? extends Plugin> pluginClass : classes) {
             register(jar, pluginClass, gates, byId, jarById);
         }
+    }
+
+    /** The providers a jar declares for one SPI — at least one, since it declared that SPI at all. */
+    private static <T extends Plugin> List<Class<? extends Plugin>> requireProviders(final Path jar,
+            final ChildFirstClassLoader loader, final Class<T> service) {
+        final List<Class<? extends Plugin>> classes = providerClasses(jar, loader, service);
+        if (classes.isEmpty()) {
+            throw new PluginLoadException(name(jar) + ": declares a " + service.getSimpleName()
+                    + " service file but provides no " + service.getSimpleName());
+        }
+        return classes;
     }
 
     private static <T extends Plugin> List<Class<? extends Plugin>> providerClasses(final Path jar,

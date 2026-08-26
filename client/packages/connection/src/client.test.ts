@@ -19,6 +19,16 @@ import type {
 } from './status.js';
 
 // Fake SharedWorker/MessagePort — the window client is pure message-passing, no browser needed.
+/** The ACTION_PARAMS_GET port request a test just caused, so its deadline can be asserted. */
+function actionParamsRequest(
+  sent: unknown[]
+): Extract<PortRequest, { type: 'actionParams' }> | undefined {
+  return sent.find(
+    (m): m is Extract<PortRequest, { type: 'actionParams' }> =>
+      (m as PortRequest).type === 'actionParams'
+  );
+}
+
 function fakeWorker(): { worker: SharedWorker; emit: (data: unknown) => void; sent: unknown[] } {
   const sent: unknown[] = [];
   let onmessage: ((e: MessageEvent) => void) | null = null;
@@ -417,7 +427,7 @@ describe('createConnectionClient', () => {
     // fallback — resolving "ok, no defaults" would open a form on values nobody supplied.
     vi.useFakeTimers();
     try {
-      const { worker, emit } = fakeWorker();
+      const { worker, emit, sent } = fakeWorker();
       const client = createConnectionClient(worker, 'ws://x/swp');
       emit({ state: 'connected', capabilities: ['action-params'] } satisfies ConnStatus);
       const pending = client.actionParams({
@@ -428,6 +438,12 @@ describe('createConnectionClient', () => {
         metadataEtag: 'e',
         timeoutMs: 1_000,
       });
+      // ONE deadline: the number that arms this timer is the number the SERVER is told to use
+      // (SWP 1.17), so the two cannot drift. Deriving them separately is invisible when it goes
+      // wrong — the server would run a plugin for a form that had already closed, or give up while
+      // the caller was still waiting. Asserting the sent value here pins the floor and the identity
+      // in one place.
+      expect(actionParamsRequest(sent)?.deadlineMs).toBe(8_000);
       await vi.advanceTimersByTimeAsync(9_000);
       await expect(pending).resolves.toEqual({
         kind: 'error',
@@ -437,6 +453,48 @@ describe('createConnectionClient', () => {
     } finally {
       vi.useRealTimers();
     }
+  });
+
+  it('actionParams sends an INTEGER deadline, whatever the caller passed', async () => {
+    // The deadline is written to a wire `uint32`, and protobuf-es throws on a non-integer — so a
+    // fractional `timeoutMs` would fail during frame encoding, the request would never leave, and the
+    // window would wait out its whole timer for a reply nobody sent. `timeoutMs` is a public
+    // parameter on this client, not only a metadata-derived one, so the value is not pre-validated.
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit({ state: 'connected', capabilities: ['action-params'] } satisfies ConnStatus);
+
+    void client.actionParams({
+      action: 'view:p/v#a',
+      tableRef: 't',
+      selectionKeys: [],
+      metadataVersion: '3',
+      metadataEtag: 'e',
+      timeoutMs: 9_000.5,
+    });
+
+    const deadline = actionParamsRequest(sent)?.deadlineMs;
+    expect(deadline).toBe(9_000);
+    expect(Number.isInteger(deadline)).toBe(true);
+  });
+
+  it('actionParams floors a NaN deadline instead of encoding one', async () => {
+    // Worse than a fraction: `Math.min(Math.max(NaN, 8000), 12000)` is NaN, so the timer fires at 0
+    // AND the encode throws — the request fails instantly and invisibly.
+    const { worker, emit, sent } = fakeWorker();
+    const client = createConnectionClient(worker, 'ws://x/swp');
+    emit({ state: 'connected', capabilities: ['action-params'] } satisfies ConnStatus);
+
+    void client.actionParams({
+      action: 'view:p/v#a',
+      tableRef: 't',
+      selectionKeys: [],
+      metadataVersion: '3',
+      metadataEtag: 'e',
+      timeoutMs: Number.NaN,
+    });
+
+    expect(actionParamsRequest(sent)?.deadlineMs).toBe(8_000);
   });
 
   it('actionParams CAPS a caller deadline, so it cannot outlive the worker route', async () => {
@@ -449,7 +507,7 @@ describe('createConnectionClient', () => {
     // settled at 31 s.
     vi.useFakeTimers();
     try {
-      const { worker, emit } = fakeWorker();
+      const { worker, emit, sent } = fakeWorker();
       const client = createConnectionClient(worker, 'ws://x/swp');
       emit({ state: 'connected', capabilities: ['action-params'] } satisfies ConnStatus);
       const pending = client.actionParams({
@@ -460,6 +518,8 @@ describe('createConnectionClient', () => {
         metadataEtag: 'e',
         timeoutMs: 30_000,
       });
+      // ...and the CAP is the number the server is told too, not just the one this timer uses.
+      expect(actionParamsRequest(sent)?.deadlineMs).toBe(12_000);
       let settled = false;
       void pending.then(() => (settled = true));
       await vi.advanceTimersByTimeAsync(9_000);

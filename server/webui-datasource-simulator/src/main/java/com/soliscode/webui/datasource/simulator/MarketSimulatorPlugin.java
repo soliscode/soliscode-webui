@@ -114,6 +114,7 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     /** The action SPI this plugin implements; discovery cross-checks it against the jar manifest. */
     private static final Version ACTION_SPI_VERSION = Version.of(0, 1, 0);
 
+
     private static final String KIND_ORDER = "order";
     private static final String KIND_EXEC = "exec";
     private static final String STATUS_NEW = "NEW";
@@ -161,6 +162,9 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
     // captures it, so a mid-bar interval change would split bars inconsistently — a restart is cleaner.
     private int barIntervalMs;
 
+    /** Table ids this instance serves that are keyed by {@link #COL_SYMBOL}; populated by subscribe. */
+    private final Set<String> symbolKeyedTables = ConcurrentHashMap.newKeySet();
+
     @Override
     public PluginDescriptor descriptor() {
         return new PluginDescriptor("soliscode.market-simulator", Version.of(0, 1, 0), Version.of(0, 2, 0),
@@ -177,14 +181,17 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
      * caller is about to submit one order per row and binds each symbol itself — and the quantity
      * defaults either way, because the plugin owns the house lot size and the client cannot know it.
      *
-     * <p>The prices table's id is CONFIGURED, not a constant here, so this cannot test for it. It tests
-     * the other way round, against the one table of its own it knows is not keyed by symbol: guessing
-     * that an unfamiliar table's key is a symbol would prefill an order with an order id.
+     * <p><strong>It prefills a symbol only for a table it KNOWS is keyed by one</strong>, learned from
+     * the {@code TableSpec}s the host subscribes it to. {@code table_ref} is client-supplied and, for a
+     * global- or panel-scoped action, only entitlement-checked — so "anything that is not the blotter
+     * must be prices" is precisely the guess that prefills an order with an order id, and it fails
+     * OPEN: {@code symbol} is a bare string, so nothing downstream would reject it. Not knowing yields
+     * the quantity alone, which is the fail-closed direction.
      */
     @Override
     public ActionParams params(final ActionParamsRequest request) {
         final List<String> selection = request.selectionKeys();
-        if (selection.size() != 1 || BLOTTER_TABLE.equals(request.tableRef())) {
+        if (selection.size() != 1 || !symbolKeyedTables.contains(request.tableRef())) {
             return ActionParams.of(Map.of("qty", DEFAULT_ORDER_QTY), Map.of());
         }
         return ActionParams.of(Map.of("symbol", selection.get(0), "qty", DEFAULT_ORDER_QTY), Map.of());
@@ -291,6 +298,12 @@ public final class MarketSimulatorPlugin implements DataSourcePlugin, ActionPlug
 
     @Override
     public Subscription subscribe(final TableSpec table, final SubscriptionListener listener) {
+        // Remember which of THIS source's tables are keyed by symbol, from the spec the host hands
+        // over. `params()` needs to know whether a selection key IS an instrument, and this is the
+        // only place the plugin is ever told: the prices table's id is configured, not a constant here.
+        if (List.of(COL_SYMBOL).equals(table.keyColumns())) {
+            symbolKeyedTables.add(table.tableId());
+        }
         if (BLOTTER_TABLE.equals(table.tableId())) {
             return subscribeBlotter(listener);
         }

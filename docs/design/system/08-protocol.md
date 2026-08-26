@@ -142,7 +142,8 @@ deployment fact, not a failure. That is the one place the fail-closed rule below
 Everything else IS fail-closed, per surface: a request that is refused or times out means a form does
 not open and a dropdown renders disabled with the error. `error` carries a stable code plus a message
 (`ACTION_PARAMS_UNKNOWN_ACTION` | `STALE_METADATA` | `UNAVAILABLE` | `TOO_MANY_KEYS` | `FAILED` |
-`NOT_PARAMETERIZED` | `DEADLINE_EXCEEDED` | `SOURCE_UNAVAILABLE` | `NOT_SERVICED` | `INVALID`), and
+`NOT_PARAMETERIZED` | `DEADLINE_EXCEEDED` | `SOURCE_UNAVAILABLE` | `NOT_SERVICED` | `INVALID` |
+`RATE_LIMITED`), and
 **`error` wins**: proto3 maps cannot live in a `oneof`, so a reply could structurally carry both, and a
 receiver that painted defaults first would show values a failing servicer never vouched for. An
 **empty** option list is a valid answer meaning "no choices in this context" — disabled, not errored.
@@ -164,12 +165,20 @@ several of them is a code a client cannot act on:
 | `SOURCE_UNAVAILABLE` | the target command's source is not running, restarting, or not the leader |
 | `NOT_SERVICED` | the deployment services action parameters; the plugin serving *this* action's source does not implement the action SPI |
 | `INVALID` | the plugin answered something its own command's parameter schema rejects, or an option list past what any control can show |
+| `RATE_LIMITED` | more `ACTION_PARAMS_GET`s per second than a session is allowed. Checked before the metadata filter, since that is the cost it bounds |
 
 `table_ref` is client-supplied and reaches a plugin that reads rows under it, so it is checked twice:
 the session must be entitled to subscribe to it, **and** — for a view- or row-scoped action — it must
 be the table of the view that *declares* the action. Both failures answer `UNKNOWN_ACTION`, because a
 distinct code would prove the table is real. A global or panel action is declared against no view, so
-only the entitlement check applies.
+only the entitlement check applies. An **absent** `table_ref` is legal only with an empty selection: a
+view action opening a dropdown over no selection reads nothing, while selection keys with no table
+would reach a plugin with rows to look up and nothing saying where — and both checks short-circuit on
+an empty table, so that combination would otherwise pass unchecked.
+
+The plugin's answer is validated against the target command's own `ParamValidator`s before it reaches
+the client — **every default and every option value**, not just their parameter names — because an
+option the command would reject is a dropdown whose every choice fails on submit.
 
 The server resolves `action` against the **entitlement-filtered** definition, so an action the
 principal's roles hide answers `UNKNOWN_ACTION`, never "forbidden" — a distinct code is exactly what

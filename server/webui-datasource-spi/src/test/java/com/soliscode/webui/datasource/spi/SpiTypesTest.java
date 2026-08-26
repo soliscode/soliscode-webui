@@ -73,6 +73,17 @@ class SpiTypesTest {
     }
 
     @Test
+    void anActionOnlyDescriptorCannotClaimADataSourceCapability() {
+        // The inverse of "a data-source plugin must declare a capability", and the half that keeps the
+        // rule from being decorative: a capability IS a data-source interaction shape, so claiming
+        // SUBSCRIBE while implementing no data-source SPI is a contradiction the host would route on.
+        final IllegalArgumentException ex = assertThrows(IllegalArgumentException.class,
+                () -> new PluginDescriptor("p", Version.of(1, 0, 0), null,
+                        Set.of(Capability.SUBSCRIBE), Set.of(), Version.of(0, 1, 0)));
+        assertTrue(ex.getMessage().contains("implements none has none"), ex.getMessage());
+    }
+
+    @Test
     void actionParamsCopiesTheMapsAndTheirOptionLists() {
         final Map<String, Object> defaults = new HashMap<>(Map.of("qty", 100));
         final List<String> venues = new ArrayList<>(List.of("XNAS"));

@@ -756,7 +756,9 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
       selectionKeys: ['O-1'],
       metadataVersion: '3',
       metadataEtag: 'W/"abc"',
-      deadlineMs: 8_000,
+      // A value that is NOT the layer's own floor or cap, so the assertion below cannot be satisfied
+      // by a hard-coded constant — only by actually forwarding what the window asked for.
+      deadlineMs: 9_500,
     });
     const frame = lastFrame(socket().sent);
     expect(frame.type).toBe(MsgType.ACTION_PARAMS_GET);
@@ -766,6 +768,10 @@ describe('worker LOCATE (full-table type-ahead, #53)', () => {
       tableRef: 'blotter',
       selectionKeys: ['O-1'],
       metadataVersion: '3',
+      // The caller's deadline REACHES THE WIRE (1.17). `toMatchObject` is a subset match, so leaving
+      // this out let the forwarding line be deleted with all 291 tests still green — and the server
+      // would silently revert to pre-1.17 behaviour for every request.
+      deadlineMs: 9_500,
     });
 
     socket().emit(

@@ -2,6 +2,7 @@ package com.soliscode.webui.monolith;
 
 import java.net.URI;
 import java.nio.ByteBuffer;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.BlockingQueue;
@@ -191,7 +192,8 @@ class SwpActionParamsIntegrationTest {
             hello(client, session);
             final String action = firstIndexedAction();
             send(session, new SwpFrame(2, MsgType.MSG_TYPE_ACTION_PARAMS_GET, 0, 76L,
-                    ActionParamsGet.newBuilder().setAction(action).addSelectionKeys("SYM1").build()));
+                    ActionParamsGet.newBuilder().setAction(action).setTableRef("prices")
+                            .addSelectionKeys("SYM1").build()));
             assertNotNull(await(client, MsgType.MSG_TYPE_ACTION_PARAMS, 5_000), "no ACTION_PARAMS");
 
             assertNotNull(servicer.seen, "the servicer was called");
@@ -313,6 +315,38 @@ class SwpActionParamsIntegrationTest {
             if (secondSocket != null) {
                 secondSocket.close();
             }
+        }
+    }
+
+    @Test
+    void aClientInALoopIsRateLimitedBeforeItCostsAMetadataFilter() throws Exception {
+        // The bound the ADR asked for and slice 6 did not deliver. It is checked BEFORE the filter,
+        // because everything after it is the cost it exists to bound — a bound applied later would be
+        // bounding nothing. Refused rather than dropped: an unanswered request is indistinguishable
+        // from a lost one.
+        ActionParamsRegistry.bind(new StubServicer());
+        final Client client = new Client();
+        final Session session = connect(client);
+        try {
+            hello(client, session);
+            final String action = firstIndexedAction();
+            final List<String> codes = new ArrayList<>();
+            for (int i = 0; i < 12; i++) {
+                send(session, new SwpFrame(2, MsgType.MSG_TYPE_ACTION_PARAMS_GET, 0, 80L + i,
+                        ActionParamsGet.newBuilder().setAction(action).build()));
+            }
+            for (int i = 0; i < 12; i++) {
+                final SwpFrame reply = await(client, MsgType.MSG_TYPE_ACTION_PARAMS, 5_000);
+                assertNotNull(reply, "every request is answered, including a refused one");
+                codes.add(((ActionParams) reply.payload()).getError().getCode());
+            }
+
+            assertTrue(codes.contains("ACTION_PARAMS_RATE_LIMITED"),
+                    "a burst past the per-second budget is refused: " + codes);
+            assertTrue(codes.stream().anyMatch(String::isEmpty),
+                    "and the ones inside the budget are still answered: " + codes);
+        } finally {
+            session.close();
         }
     }
 
